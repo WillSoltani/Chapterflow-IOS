@@ -100,6 +100,8 @@ extension CommitmentsModel {
 // MARK: - Preview API client
 
 /// A minimal `APIClientProtocol` that serves pre-loaded commitment fixtures.
+/// concurrency-invariant: preview/fixture-only helper; its `commitments` array is
+/// an immutable `let` set at init and never mutated, so it cannot race.
 private final class PreviewCommitmentAPIClient: APIClientProtocol, @unchecked Sendable {
     private let commitments: [Commitment]
 

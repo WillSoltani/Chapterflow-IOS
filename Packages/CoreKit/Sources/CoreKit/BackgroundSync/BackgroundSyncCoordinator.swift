@@ -10,11 +10,15 @@ import os
 // (setTaskCompleted, expirationHandler) are thread-safe by design.  Wrapping them
 // in a private @unchecked Sendable box lets us cross the actor boundary without
 // adding a retroactive conformance that might conflict with AuthKit's own extension.
+// concurrency-invariant: the box stores an immutable `let task`; the wrapped
+// system task's own mutation points are thread-safe, so the box adds no
+// unsynchronized shared state of its own.
 private final class AppRefreshTaskBox: @unchecked Sendable {
     let task: BGAppRefreshTask
     init(_ task: BGAppRefreshTask) { self.task = task }
 }
 
+// concurrency-invariant: immutable `let task`; see AppRefreshTaskBox above.
 private final class ProcessingTaskBox: @unchecked Sendable {
     let task: BGProcessingTask
     init(_ task: BGProcessingTask) { self.task = task }
@@ -44,11 +48,14 @@ public final class BackgroundSyncCoordinator {
 
     /// Identifier for the lightweight BGAppRefresh task: drains the outbox and
     /// refreshes entitlement. Must appear in `BGTaskSchedulerPermittedIdentifiers`.
+    /// concurrency-invariant: an immutable compile-time constant `let` string;
+    /// never written, so concurrent reads cannot race.
     nonisolated(unsafe) public static let appRefreshIdentifier = "com.chapterflow.ios.syncRefresh"
 
     /// Identifier for the heavier BGProcessing task: resumes interrupted downloads
     /// and prefetches the next chapter of in-progress books.
     /// Must appear in `BGTaskSchedulerPermittedIdentifiers`.
+    /// concurrency-invariant: immutable constant `let` string; read-only, no race.
     nonisolated(unsafe) public static let processingIdentifier = "com.chapterflow.ios.contentPrefetch"
 
     // MARK: - Dependencies (closure-injected)
@@ -86,6 +93,9 @@ public final class BackgroundSyncCoordinator {
     // BGTaskScheduler throws if the same identifier is registered twice.
     // AppModel.init is called on every SwiftUI body evaluation so guard with
     // a static flag (the coordinator instance changes but the scheduler does not).
+    // concurrency-invariant: written only from `registerBackgroundTasks()`, which
+    // is invoked once during app launch on the main thread; it is a launch-time
+    // idempotency latch, never mutated concurrently.
     nonisolated(unsafe) private static var bgTasksRegistered = false
 
     /// Registers both BG task handlers with `BGTaskScheduler`.

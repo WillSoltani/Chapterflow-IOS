@@ -153,6 +153,9 @@ struct TagChip: View {
 
 // MARK: - ISO8601DateFormatter helper
 
+// concurrency-invariant: configured once at first access and never mutated
+// afterwards; Foundation date formatters are safe for concurrent read-only
+// (parse/format) use, so the shared instance cannot race.
 nonisolated(unsafe) private let rowDateFormatter: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

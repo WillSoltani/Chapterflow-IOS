@@ -181,6 +181,8 @@ private struct PreviewSavedWrapper: Encodable {
 
 // MARK: - NotebookPreviewAPIClient
 
+// concurrency-invariant: preview/fixture-only helper; stores only immutable
+// `let` fixture arrays set at init and never mutated, so it cannot race.
 private final class NotebookPreviewAPIClient: APIClientProtocol, @unchecked Sendable {
     private let entries: [NotebookEntry]
     private let savedIds: [String]

@@ -7,6 +7,8 @@ import Sentry
 /// code works through the ``CrashReporter`` protocol obtained via
 /// ``CrashReporterFactory/make(dsn:environment:)``. No symbol from the Sentry
 /// SDK is visible outside this file.
+/// concurrency-invariant: holds no mutable stored state; every method forwards
+/// to `SentrySDK`, whose API is documented thread-safe. Nothing to synchronize.
 final class SentryCrashReporter: CrashReporter, @unchecked Sendable {
 
     init(dsn: String, environment: String) {

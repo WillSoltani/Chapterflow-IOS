@@ -100,4 +100,7 @@ public enum AppError: Error, LocalizedError {
 // payload is the `Error` carried by `.decoding`, which in practice is an
 // immutable value (`DecodingError`) captured at the failure site and never
 // mutated thereafter.
+// concurrency-invariant: every stored payload is a value type or an immutable
+// captured `Error`; `AppError` is never mutated after construction, so sharing
+// a value across isolation domains cannot race.
 extension AppError: @unchecked Sendable {}

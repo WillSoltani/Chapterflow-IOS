@@ -7,6 +7,8 @@ import CoreKit
 
 /// A closure-driven `APIClientProtocol` for previews.
 /// (Separate from `Networking.MockAPIClient` which is an actor with per-path stubs.)
+/// concurrency-invariant: preview/fixture-only helper; its sole stored property
+/// is an immutable `@Sendable` handler `let`, so there is no mutable shared state.
 final class PreviewAPIClient: APIClientProtocol, @unchecked Sendable {
     private let handler: @Sendable (Endpoint) async throws -> Data
 

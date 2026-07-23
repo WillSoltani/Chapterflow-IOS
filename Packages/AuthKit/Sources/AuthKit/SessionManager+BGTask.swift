@@ -4,6 +4,9 @@ import BackgroundTasks
 
 // BGAppRefreshTask is an ObjC class designed for cross-thread use; the
 // @unchecked Sendable conformance is safe here.
+// concurrency-invariant: the system task exposes no client-mutable state
+// beyond its own thread-safe callbacks (setTaskCompleted/expirationHandler),
+// so passing it across isolation domains introduces no data race.
 extension BGAppRefreshTask: @unchecked Sendable {}
 
 extension SessionManager {
@@ -18,6 +21,8 @@ extension SessionManager {
     // BGTaskScheduler throws if the same identifier is registered twice.
     // AppModel.init is called on every SwiftUI body evaluation (the @State
     // initialValue is discarded after the first), so guard with a static flag.
+    // concurrency-invariant: written only from the launch-time registration path
+    // on the main thread; a one-shot idempotency latch, never mutated concurrently.
     nonisolated(unsafe) private static var bgRefreshRegistered = false
 
     /// Registers the background app-refresh handler with `BGTaskScheduler`.
