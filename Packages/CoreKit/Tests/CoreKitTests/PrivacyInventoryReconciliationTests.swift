@@ -182,6 +182,75 @@ struct PrivacyInventoryReconciliationTests {
         }
     }
 
+    // MARK: - Typed funnel ⇄ enum-declaration reconciliation (CF-054 falsifiability)
+
+    /// The Swift case identifier for an event value, recovered by reflection: an
+    /// enum's `Mirror` child carries the case name as its label, and a no-payload
+    /// case (no children) reflects to its bare case name via `description`.
+    private func caseLabel(_ event: AnalyticsEvent) -> String {
+        let mirror = Mirror(reflecting: event)
+        if let label = mirror.children.first?.label { return label }
+        return String(describing: event)
+    }
+
+    /// Extracts every case identifier DECLARED in the `AnalyticsEvent` enum from
+    /// real source. A declaration is `case <identifier>`; an exhaustive-switch arm
+    /// is `case .<identifier>` (a dot follows `case`), so requiring the capture to
+    /// begin with an identifier character rules switch arms out. This walks the
+    /// real enum, not a hand-curated mirror of it.
+    private func declaredAnalyticsEventCases(root: URL) throws -> Set<String> {
+        let url = root.appendingPathComponent(
+            "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsEvent.swift"
+        )
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let regex = try NSRegularExpression(pattern: #"(?m)^\s*case\s+([a-zA-Z_][a-zA-Z0-9_]*)"#)
+        let range = NSRange(source.startIndex..., in: source)
+        var names: Set<String> = []
+        for match in regex.matches(in: source, range: range) {
+            guard let r = Range(match.range(at: 1), in: source) else { continue }
+            names.insert(String(source[r]))
+        }
+        return names
+    }
+
+    /// The typed-event twin of `customAndBeaconCallSitesReconcile`.
+    ///
+    /// `funnelSurface` is a hand-written array literal, and Swift does not force it
+    /// to stay complete the way it forces the `name`/`properties` switches to be
+    /// exhaustive. So a new typed `AnalyticsEvent` case could be added (with its
+    /// compiler-required `name`/`properties` arms) and emitted through the facade,
+    /// yet be absent from `funnelSurface` — and therefore from `allSignals` and
+    /// every inventory reconciliation. This scans the enum's real declared cases
+    /// and fails if any is missing from `funnelSurface`, closing the typed path of
+    /// the exact CF-054 hole the `.custom`/`beacon` scan closes for the free-form
+    /// path. Once a case is forced into `funnelSurface`, `emitterSurfaceReconciles`
+    /// forces it into `docs/privacy-inventory.json` too.
+    @Test("every declared AnalyticsEvent case is represented in funnelSurface")
+    func typedFunnelCasesReconcile() throws {
+        try withKnownIssueIfNoRepo {
+            let root = try #require(Self.repoRoot())
+            let declared = try declaredAnalyticsEventCases(root: root)
+            #expect(!declared.isEmpty,
+                    "case-declaration scan found no AnalyticsEvent cases — scan is broken")
+
+            // `.custom` is the caller-named escape hatch, reconciled by the real
+            // `.custom`/`beacon` call-site scan rather than by `funnelSurface`.
+            let expectedFunnelCases = declared.subtracting(["custom"])
+            let representedCases = Set(AnalyticsEvent.funnelSurface.map(caseLabel))
+
+            // A declared typed case absent from funnelSurface is invisible to the
+            // inventory — the typed twin of the free-form emitter hole. Fail loudly.
+            let missingFromSurface = expectedFunnelCases.subtracting(representedCases)
+            #expect(missingFromSurface.isEmpty,
+                    "AnalyticsEvent cases missing from funnelSurface (so absent from the privacy inventory): \(missingFromSurface.sorted())")
+
+            // A funnelSurface entry whose case no longer exists is stale drift.
+            let phantom = representedCases.subtracting(expectedFunnelCases)
+            #expect(phantom.isEmpty,
+                    "funnelSurface entries with no matching AnalyticsEvent case: \(phantom.sorted())")
+        }
+    }
+
     // MARK: - Minimum-diagnostics privacy schema (AGENTS §12)
 
     @Test("api health diagnostics allow only method, safe path, status, timing, requestId")
