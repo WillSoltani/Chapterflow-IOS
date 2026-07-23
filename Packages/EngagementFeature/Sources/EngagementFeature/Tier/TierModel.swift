@@ -3,10 +3,6 @@ import Observation
 import CoreKit
 import Models
 
-#if canImport(UIKit)
-import UIKit
-#endif
-
 // MARK: - TierModel
 
 /// View model for the tier screen.
@@ -121,6 +117,11 @@ public final class TierModel {
     private func performFetch(forceRefresh: Bool) async {
         do {
             let tierState = try await repository.fetchTier(forceRefresh: forceRefresh)
+            // Superseded-state guard: a re-trigger / account switch cancels this
+            // task via `loadSlot`. If the fetch still resolved (e.g. served from
+            // cache without throwing), a cancelled task must not publish stale
+            // tier state or fire a stale promotion celebration.
+            guard !Task.isCancelled else { return }
             checkAndFireCelebration(tierState)
             loadState = .loaded(tierState)
         } catch let appErr as AppError {
@@ -147,17 +148,11 @@ public final class TierModel {
 
         userDefaults.set(newTierRaw, forKey: Self.celebratedTierKey)
 
-        fireHaptic()
-
+        // Haptic is owned by the celebration layer (CelebrationView →
+        // DesignSystem `Haptics.milestone`); the model no longer touches
+        // UIKit feedback generators directly.
         let previousRaw = state.previousTier?.rawValue
         celebrationPresenter.enqueue(.tierUp(newTier: newTierRaw, previousTier: previousRaw))
         celebrationPresenter.present()
-    }
-
-    private func fireHaptic() {
-        #if canImport(UIKit)
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.success)
-        #endif
     }
 }

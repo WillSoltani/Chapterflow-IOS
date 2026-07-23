@@ -140,13 +140,11 @@ extension CelebrationEvent {
     }
 
     /// Whether this event warrants confetti (off when Reduce Motion is enabled).
+    ///
+    /// Delegates to ``MilestonePolicy`` so the confetti taxonomy has a single
+    /// source of truth shared with the presenter's milestone gate.
     var wantsConfetti: Bool {
-        switch self {
-        case .loopComplete, .tierUp, .streakMilestone, .badgeEarned, .journeyComplete, .eventComplete:
-            return true
-        case .flowPointsGained, .streakIncrement, .insightSpark:
-            return false
-        }
+        MilestonePolicy.decision(for: self).wantsConfetti
     }
 
     /// How long (in seconds) the card stays on screen before auto-advancing.

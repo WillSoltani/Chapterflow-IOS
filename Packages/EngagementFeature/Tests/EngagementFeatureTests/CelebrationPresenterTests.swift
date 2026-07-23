@@ -16,35 +16,82 @@ struct CelebrationPresenterTests {
         #expect(!sut.isPresenting)
     }
 
-    @Test("enqueue then present shows first event")
-    func enqueueThenPresent() {
+    // RED PROOF (WP-ENGAGE-01, DESIGN_LANGUAGE_SPEC §Motion): a non-milestone
+    // event (a daily streak increment) must NOT trigger a full-screen
+    // celebration — "celebration inflation is a defect". Fails before the
+    // MilestonePolicy gate is added to the presenter.
+    @Test("non-milestone event does not trigger a celebration (no inflation)")
+    func nonMilestoneEventDoesNotCelebrate() {
+        let sut = CelebrationPresenter()
+        sut.enqueue(.streakIncrement(newStreak: 3))
+        sut.present()
+        #expect(sut.currentEvent == nil)
+        #expect(!sut.isPresenting)
+    }
+
+    @Test("flow-points gain is not a celebration milestone")
+    func flowPointsGainDoesNotCelebrate() {
         let sut = CelebrationPresenter()
         sut.enqueue(.flowPointsGained(points: 50))
         sut.present()
-        #expect(sut.currentEvent == .flowPointsGained(points: 50))
+        #expect(sut.currentEvent == nil)
+    }
+
+    @Test("a real milestone still celebrates")
+    func realMilestoneCelebrates() {
+        let sut = CelebrationPresenter()
+        sut.enqueue(.streakMilestone(streak: 7))
+        sut.present()
+        #expect(sut.currentEvent == .streakMilestone(streak: 7))
+        #expect(sut.isPresenting)
+    }
+
+    @Test("a mixed sequence drops non-milestones and keeps milestones in order")
+    func mixedSequenceDropsNonMilestones() {
+        let sut = CelebrationPresenter()
+        sut.enqueue([
+            .streakMilestone(streak: 7),
+            .flowPointsGained(points: 10),
+            .journeyComplete(title: "Focus"),
+            .streakIncrement(newStreak: 8),
+        ])
+        sut.present()
+        #expect(sut.currentEvent == .streakMilestone(streak: 7))
+        sut.advance()
+        #expect(sut.currentEvent == .journeyComplete(title: "Focus"))
+        sut.advance()
+        #expect(sut.currentEvent == nil)
+    }
+
+    @Test("enqueue then present shows first event")
+    func enqueueThenPresent() {
+        let sut = CelebrationPresenter()
+        sut.enqueue(.streakMilestone(streak: 7))
+        sut.present()
+        #expect(sut.currentEvent == .streakMilestone(streak: 7))
         #expect(sut.isPresenting)
     }
 
     @Test("present on already-presenting is a no-op — does not skip current event")
     func presentWhilePresenting() {
         let sut = CelebrationPresenter()
-        sut.enqueue(.streakIncrement(newStreak: 3))
-        sut.enqueue(.flowPointsGained(points: 10))
+        sut.enqueue(.streakMilestone(streak: 7))
+        sut.enqueue(.journeyComplete(title: "Focus"))
         sut.present()
         // call present again — must NOT advance
         sut.present()
-        #expect(sut.currentEvent == .streakIncrement(newStreak: 3))
+        #expect(sut.currentEvent == .streakMilestone(streak: 7))
     }
 
     @Test("advance moves to the next queued event")
     func advanceMovesToNextEvent() {
         let sut = CelebrationPresenter()
         sut.enqueue(.loopComplete(chapterTitle: "Ch 1"))
-        sut.enqueue(.flowPointsGained(points: 25))
+        sut.enqueue(.tierUp(newTier: "analyst", previousTier: "reader"))
         sut.present()
 
         sut.advance()
-        #expect(sut.currentEvent == .flowPointsGained(points: 25))
+        #expect(sut.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
     }
 
     @Test("advance on last event clears presenter")
@@ -74,22 +121,24 @@ struct CelebrationPresenterTests {
         #expect(!sut.isPresenting)
     }
 
-    @Test("enqueue array convenience enqueues all events in order")
+    @Test("enqueue array convenience keeps milestones in order")
     func enqueueArray() {
         let sut = CelebrationPresenter()
         let events: [CelebrationEvent] = [
             .loopComplete(chapterTitle: "X"),
-            .streakIncrement(newStreak: 2),
-            .flowPointsGained(points: 10),
+            .streakMilestone(streak: 14),
+            .badgeEarned(badge: BadgeItem(badgeId: "b", name: "B", description: "d",
+                                          category: "c", isEarned: true, earnedAt: nil, icon: nil)),
         ]
         sut.enqueue(events)
         sut.present()
 
         #expect(sut.currentEvent == .loopComplete(chapterTitle: "X"))
         sut.advance()
-        #expect(sut.currentEvent == .streakIncrement(newStreak: 2))
+        #expect(sut.currentEvent == .streakMilestone(streak: 14))
         sut.advance()
-        #expect(sut.currentEvent == .flowPointsGained(points: 10))
+        #expect(sut.currentEvent == .badgeEarned(badge: BadgeItem(badgeId: "b", name: "B",
+                    description: "d", category: "c", isEarned: true, earnedAt: nil, icon: nil)))
         sut.advance()
         #expect(sut.currentEvent == nil)
     }
@@ -100,10 +149,10 @@ struct CelebrationPresenterTests {
         sut.enqueue(.loopComplete(chapterTitle: "Chapter A"))
         sut.present()
 
-        // Append a second event while already presenting the first
-        sut.enqueue(.flowPointsGained(points: 100))
+        // Append a second milestone while already presenting the first
+        sut.enqueue(.journeyComplete(title: "Deep Work"))
         sut.advance()
-        #expect(sut.currentEvent == .flowPointsGained(points: 100))
+        #expect(sut.currentEvent == .journeyComplete(title: "Deep Work"))
     }
 
     @Test("present on empty queue is a no-op")
@@ -114,21 +163,31 @@ struct CelebrationPresenterTests {
         #expect(!sut.isPresenting)
     }
 
-    @Test("auto-advance fires after the event's duration")
+    @Test("present then advance past the last event returns to idle")
     func autoAdvanceFires() async throws {
         let sut = CelebrationPresenter()
-        // Use insightSpark which has a 5s duration; we'd rather not wait 5s in tests.
-        // Instead fire a flowPointsGained (2s) and verify it auto-advances.
-        // We can't mock time here, so just verify the mechanism exists by checking
-        // that advance() correctly transitions — the Timer test above is sufficient.
-        // This test validates the full present→auto-advance→idle path with a small
-        // artificial event duration is unnecessary in unit tests; instead verify
-        // that after advance() past the last event the presenter becomes idle.
-        sut.enqueue(.flowPointsGained(points: 5))
+        // Verify the full present → advance → idle path without racing a timer:
+        // advancing past the last (milestone) event leaves the presenter idle.
+        sut.enqueue(.streakMilestone(streak: 30))
         sut.present()
         #expect(sut.isPresenting)
         sut.advance() // simulate auto-advance completing
         #expect(!sut.isPresenting)
+    }
+
+    @Test("celebrationTick advances on each new milestone but not on dismissal")
+    func celebrationTickTracksPresentations() {
+        let sut = CelebrationPresenter()
+        #expect(sut.celebrationTick == 0)
+        sut.enqueue(.streakMilestone(streak: 7))
+        sut.enqueue(.tierUp(newTier: "analyst", previousTier: "reader"))
+        sut.present()
+        #expect(sut.celebrationTick == 1)
+        sut.advance()
+        #expect(sut.celebrationTick == 2)
+        sut.advance() // queue drains → idle; tick must NOT move on dismissal
+        #expect(sut.currentEvent == nil)
+        #expect(sut.celebrationTick == 2)
     }
 }
 

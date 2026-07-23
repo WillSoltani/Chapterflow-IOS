@@ -3,10 +3,6 @@ import Observation
 import CoreKit
 import Models
 
-#if canImport(UIKit)
-import UIKit
-#endif
-
 // MARK: - Milestone constants
 
 let streakMilestoneDays = [7, 14, 30, 60, 100, 365]
@@ -166,6 +162,10 @@ public final class StreakModel {
     private func performFetch(forceRefresh: Bool) async {
         do {
             let streak = try await repository.fetchStreak(forceRefresh: forceRefresh)
+            // Superseded-state guard: a re-trigger / account switch cancels this
+            // task via `loadSlot`. A cancelled task must not publish stale streak
+            // state or fire a stale milestone celebration.
+            guard !Task.isCancelled else { return }
             loadState = .loaded(streak)
             checkAndFireCelebration(streak)
         } catch let appErr as AppError {
@@ -194,21 +194,17 @@ public final class StreakModel {
         // Record celebration date before presenting to guard against re-entry.
         userDefaults.set(today, forKey: Self.celebrationDateKey)
 
-        fireHaptic()
-
+        // Both events are enqueued through the presenter, but only a real
+        // milestone (a streak multiple) survives the MilestonePolicy gate and
+        // is actually presented — a plain daily increment is dropped, so no
+        // celebration inflation. The milestone haptic is owned by the
+        // celebration layer, not fired here.
         if streakMilestoneDays.contains(streak.currentStreak) {
             celebrationPresenter.enqueue(.streakMilestone(streak: streak.currentStreak))
         } else {
             celebrationPresenter.enqueue(.streakIncrement(newStreak: streak.currentStreak))
         }
         celebrationPresenter.present()
-    }
-
-    private func fireHaptic() {
-        #if canImport(UIKit)
-        let generator = UIImpactFeedbackGenerator(style: .medium)
-        generator.impactOccurred()
-        #endif
     }
 
     // MARK: - Date utilities

@@ -3,10 +3,6 @@ import Observation
 import CoreKit
 import Models
 
-#if canImport(UIKit)
-import UIKit
-#endif
-
 // MARK: - SeasonalEventModel
 
 /// View model for the seasonal-events screen.
@@ -194,7 +190,10 @@ public final class SeasonalEventModel {
     // MARK: - Celebration
 
     private func fireCelebration(event: SeasonalEvent, progress: EventProgress) {
-        fireHaptic()
+        // Milestones (event completion, badge) survive the MilestonePolicy gate
+        // in the presenter; the bonus flow-points enqueue is dropped there. The
+        // milestone haptic is owned by the celebration layer (CelebrationView →
+        // DesignSystem `Haptics.milestone`), not fired directly here.
         celebrationPresenter.enqueue(.eventComplete(eventTitle: event.title, badge: event.badge))
         if let badge = event.badge {
             celebrationPresenter.enqueue(.badgeEarned(badge: badge))
@@ -203,12 +202,6 @@ public final class SeasonalEventModel {
             celebrationPresenter.enqueue(.flowPointsGained(points: event.bonusIp))
         }
         celebrationPresenter.present()
-    }
-
-    private func fireHaptic() {
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-        #endif
     }
 }
 

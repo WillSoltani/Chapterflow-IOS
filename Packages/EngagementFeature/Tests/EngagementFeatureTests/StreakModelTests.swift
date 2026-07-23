@@ -294,23 +294,24 @@ private func isolatedDefaults() -> UserDefaults {
 @MainActor
 struct StreakModelCelebrationGuardTests {
 
-    @Test("celebration fires on first load when activity is today")
+    @Test("milestone celebration fires on first load when activity is today")
     func firesOnFirstLoad() async throws {
         let defaults = isolatedDefaults()
         let presenter = CelebrationPresenter()
-        let streak = streakWithActivityToday(currentStreak: 5)
+        // 7 is a real streak milestone — a milestone day celebrates on first load.
+        let streak = streakWithActivityToday(currentStreak: 7)
         let repo = makeStreakRepository(streak: streak)
         let sut = StreakModel(repository: repo, celebrationPresenter: presenter, userDefaults: defaults)
         sut.load()
         await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(presenter.isPresenting, "Celebration should fire on first load with today's activity")
+        #expect(presenter.isPresenting, "A milestone day should celebrate on first load")
     }
 
     @Test("celebration does not fire on second load the same calendar day")
     func doesNotFireTwice() async throws {
         let defaults = isolatedDefaults()
         let presenter = CelebrationPresenter()
-        let streak = streakWithActivityToday(currentStreak: 5)
+        let streak = streakWithActivityToday(currentStreak: 7)
         let repo = makeStreakRepository(streak: streak)
         let sut = StreakModel(repository: repo, celebrationPresenter: presenter, userDefaults: defaults)
 
@@ -363,8 +364,11 @@ struct StreakModelCelebrationGuardTests {
         #expect(presenter.currentEvent == .streakMilestone(streak: 7))
     }
 
-    @Test("regular increment event fires on non-milestone day")
-    func incrementEventOnNormalDay() async throws {
+    // Anti-inflation (WP-ENGAGE-01, DESIGN_LANGUAGE_SPEC §Motion): a plain daily
+    // streak increment is NOT a real milestone (only streak multiples are), so it
+    // must not inflate into a full-screen celebration.
+    @Test("no celebration on a non-milestone streak-increment day")
+    func noCelebrationOnNormalDay() async throws {
         let defaults = isolatedDefaults()
         let presenter = CelebrationPresenter()
         let streak = streakWithActivityToday(currentStreak: 5) // 5 is not a milestone
@@ -372,8 +376,14 @@ struct StreakModelCelebrationGuardTests {
         let sut = StreakModel(repository: repo, celebrationPresenter: presenter, userDefaults: defaults)
         sut.load()
         await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(presenter.currentEvent == .streakIncrement(newStreak: 5))
+        #expect(sut.loadState.isLoaded, "State still loads normally")
+        #expect(presenter.currentEvent == nil)
+        #expect(!presenter.isPresenting)
     }
+}
+
+private extension StreakModel.LoadState {
+    var isLoaded: Bool { if case .loaded = self { return true } else { return false } }
 }
 
 // MARK: - StreakState model decoding tests
