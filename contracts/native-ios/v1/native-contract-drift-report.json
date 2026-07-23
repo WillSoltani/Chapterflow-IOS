@@ -1,0 +1,371 @@
+{
+  "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+  "backendRevisionMatchesPin": true,
+  "comparisons": [
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "bodyOptional": [
+          "history"
+        ],
+        "bodyRequired": [
+          "question"
+        ],
+        "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:46-388",
+        "successEnvelopeKeys": []
+      },
+      "backendRoute": "/book/books/{bookId}/ask",
+      "backendSuccessTransport": "sse_stream",
+      "iosProducer": "Endpoints.askBook@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosQueryKeys": [],
+      "iosRoute": "/book/books/{bookId}/ask",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [],
+      "method": "POST",
+      "methodMatch": true,
+      "operationId": "ask-book.post",
+      "pathMatch": true
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "queryKeys": [
+          "mode",
+          "tone",
+          "variant"
+        ],
+        "sourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549",
+        "successEnvelopeKeys": []
+      },
+      "backendRoute": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
+      "backendSuccessTransport": "raw_json_body",
+      "iosProducer": "Endpoints.getAudioPlan@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosQueryKeys": [
+        "mode"
+      ],
+      "iosRoute": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [],
+      "method": "GET",
+      "methodMatch": true,
+      "operationId": "audio-plan.get",
+      "pathMatch": true
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "queryKeys": [
+          "id",
+          "highlightId"
+        ],
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:239-255",
+        "successEnvelopeKeys": [
+          "deleted"
+        ]
+      },
+      "backendRoute": "/book/me/notebook",
+      "backendSuccessTransport": "book_ok_envelope",
+      "iosProducer": "Endpoints.deleteNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosQueryKeys": [],
+      "iosRoute": "/book/me/notebook/{entryId}",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [
+        "path"
+      ],
+      "method": "DELETE",
+      "methodMatch": true,
+      "operationId": "notebook.delete",
+      "pathMatch": false
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "queryKeys": [
+          "bookId",
+          "chapter",
+          "search",
+          "limit",
+          "cursor"
+        ],
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:66-208",
+        "successEnvelopeKeys": [
+          "entries",
+          "items",
+          "totalCount",
+          "nextCursor",
+          "hasMore"
+        ]
+      },
+      "backendRoute": "/book/me/notebook",
+      "backendSuccessTransport": "book_ok_envelope",
+      "iosProducer": "Endpoints.getNotebook@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosQueryKeys": [
+        "bookId",
+        "chapterId"
+      ],
+      "iosRoute": "/book/me/notebook",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [],
+      "method": "GET",
+      "methodMatch": true,
+      "operationId": "notebook.get",
+      "pathMatch": true
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "bodyOptional": [
+          "color",
+          "snippet",
+          "anchor"
+        ],
+        "bodyRequired": [
+          "highlightId"
+        ],
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:220-237",
+        "successEnvelopeKeys": [
+          "entry"
+        ]
+      },
+      "backendRoute": "/book/me/notebook",
+      "backendSuccessTransport": "book_ok_envelope",
+      "iosProducer": "Endpoints.patchNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosQueryKeys": [],
+      "iosRoute": "/book/me/notebook/{entryId}",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [
+        "path"
+      ],
+      "method": "PATCH",
+      "methodMatch": true,
+      "operationId": "notebook.patch",
+      "pathMatch": false
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "bodyOptional": [
+          "bookTitle",
+          "chapterTitle",
+          "type"
+        ],
+        "bodyRequired": [
+          "bookId",
+          "chapterNumber",
+          "color",
+          "snippet",
+          "anchor"
+        ],
+        "sourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-192",
+        "successEnvelopeKeys": [
+          "entry"
+        ],
+        "successStatus": 201
+      },
+      "backendRoute": "/book/me/notebook",
+      "backendSuccessTransport": "book_ok_envelope",
+      "iosProducer": "Endpoints.postNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosQueryKeys": [],
+      "iosRoute": "/book/me/notebook",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [],
+      "method": "POST",
+      "methodMatch": true,
+      "operationId": "notebook.post",
+      "pathMatch": true
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "bodyRequired": [
+          "responses",
+          "attemptNumber"
+        ],
+        "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts:217",
+        "successEnvelopeKeys": [
+          "results"
+        ]
+      },
+      "backendRoute": "/book/me/quiz/{bookId}/{chapterNumber}/check",
+      "backendSuccessTransport": "book_ok_envelope",
+      "iosProducer": "checkQuizAnswer@Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift:24",
+      "iosQueryKeys": [],
+      "iosRoute": "/book/books/{bookId}/chapters/{chapterNumber}/quiz/check",
+      "iosSurfaceSource": "contract_bundle",
+      "mechanicalDrifts": [
+        "path"
+      ],
+      "method": "POST",
+      "methodMatch": true,
+      "operationId": "quiz-check.post",
+      "pathMatch": false
+    },
+    {
+      "auth": "active_user",
+      "backendRecorded": {
+        "bodyOptional": [
+          "attemptNumber",
+          "timeSpentSeconds",
+          "tone",
+          "timezone"
+        ],
+        "bodyRequired": [
+          "responses"
+        ],
+        "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts:61-74",
+        "successEnvelopeKeys": [
+          "__learning_loop_payload__"
+        ]
+      },
+      "backendRoute": "/book/me/quiz/{bookId}/{chapterNumber}/submit",
+      "backendSuccessTransport": "book_ok_envelope",
+      "iosProducer": "submitQuiz.online@Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift:9",
+      "iosQueryKeys": [],
+      "iosRoute": "/book/me/quiz/{bookId}/{chapterNumber}/submit",
+      "iosSurfaceSource": "contract_bundle",
+      "mechanicalDrifts": [],
+      "method": "POST",
+      "methodMatch": true,
+      "operationId": "quiz-submit.post",
+      "pathMatch": true
+    }
+  ],
+  "deployedAssumption": "deployed_equals_source_pin",
+  "deployedEvidence": "recorded_fact",
+  "generatedBy": "scripts/contracts/compare_native_contract_surface.py",
+  "inScopeOperationCount": 8,
+  "mechanicalDriftCount": 3,
+  "mechanicalDrifts": [
+    {
+      "backendValue": "/book/me/notebook",
+      "dimension": "path",
+      "documented": true,
+      "iosProducer": "Endpoints.deleteNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosValue": "/book/me/notebook/{entryId}",
+      "ledgerSeverity": "major",
+      "operationId": "notebook.delete",
+      "resolutionOwner": "coordinated",
+      "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + Packages/Networking"
+    },
+    {
+      "backendValue": "/book/me/notebook",
+      "dimension": "path",
+      "documented": true,
+      "iosProducer": "Endpoints.patchNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosValue": "/book/me/notebook/{entryId}",
+      "ledgerSeverity": "major",
+      "operationId": "notebook.patch",
+      "resolutionOwner": "coordinated",
+      "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + backend note-update decision"
+    },
+    {
+      "backendValue": "/book/me/quiz/{bookId}/{chapterNumber}/check",
+      "dimension": "path",
+      "documented": true,
+      "iosProducer": "checkQuizAnswer@Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift:24",
+      "iosValue": "/book/books/{bookId}/chapters/{chapterNumber}/quiz/check",
+      "ledgerSeverity": "critical",
+      "operationId": "quiz-check.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-QUIZ-02 / Packages/QuizFeature (OUTSIDE WP-CONTRACT-02 write roots)"
+    }
+  ],
+  "resolvedLedgerDriftCount": 0,
+  "resolvedLedgerDrifts": [],
+  "schemaVersion": "chapterflow-native-contract-drift-report-v1",
+  "semanticFindingCount": 6,
+  "semanticRoutedFindings": [
+    {
+      "backendSourceRef": "app/app/api/book/me/notebook/route.ts:44-49,66-70",
+      "backendSurface": "GET /book/me/notebook?bookId=&chapter=<integer>&search=&limit=&cursor=",
+      "dimension": "query_key",
+      "finding": "CF2-017",
+      "fixSpec": "Send the numeric chapter as ?chapter=<int>; reconcile the iOS notebook chapter identity (string chapterId) with the backend integer chapterNumber across the notebook model.",
+      "impact": "iOS sends chapterId (string) but the backend chapter filter reads the integer 'chapter' param; the chapter filter is silently ignored, returning unfiltered entries. Part of the systemic string-chapterId vs integer-chapterNumber model drift shared with notebook.post.",
+      "iosProducer": "Endpoints.getNotebook@Packages/Networking/Sources/Networking/Endpoint.swift:336",
+      "iosSurface": "GET /book/me/notebook?bookId=&chapterId=<string>",
+      "operationId": "notebook.get",
+      "resolutionOwner": "coordinated",
+      "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
+      "severity": "minor",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:162-192",
+      "backendSurface": "body { bookId, chapterNumber:Int, color, snippet, anchor } (+ optional bookTitle, chapterTitle, type); type must be 'highlight' if present",
+      "dimension": "request_body",
+      "finding": "CF2-017",
+      "fixSpec": "For highlights: send chapterNumber:Int, top-level snippet, color, and the backend HighlightAnchor. Notes/bookmarks require a separate backend route or must be dropped from the native create path. Consumers live outside WP-CONTRACT-02 write roots.",
+      "impact": "POST /me/notebook is highlight-only. iOS sends chapterId (string, backend wants integer chapterNumber), a top-level snippet as 'quote', anchor with extra keys, and type in {note,bookmark}; the backend rejects non-highlight types (400 unsupported_type) and non-integer chapterNumber (400 invalid_input). Notes/bookmarks have no create route here.",
+      "iosProducer": "Endpoints.postNotebookEntry / NotebookEntryRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
+      "iosSurface": "body { bookId, chapterId:String, type, content, quote, color, anchor:{variantKey,toneKey,blockIndex,blockType,startChar,endChar,snippet} }",
+      "operationId": "notebook.post",
+      "resolutionOwner": "coordinated",
+      "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/me/notebook/route.ts:192-218; notebook-highlights-core.ts:222-244",
+      "backendSurface": "returns { entry: NotebookEntry } with HTTP 201",
+      "dimension": "response_envelope",
+      "finding": "CF2-017",
+      "fixSpec": "Decode { entry: NotebookEntry } and read entry.id (formatted 'highlight:<uuid>'). Note the id prefix when later calling delete.",
+      "impact": "The backend success body has no top-level entryId key; NotebookCreateResponse decoding fails on every successful create.",
+      "iosProducer": "NotebookCreateResponse@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
+      "iosSurface": "decodes { entryId: String } (NotebookCreateResponse)",
+      "operationId": "notebook.post",
+      "resolutionOwner": "coordinated",
+      "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:196-223",
+      "backendSurface": "body { highlightId (required) } + at least one of { color, snippet, anchor }",
+      "dimension": "request_body",
+      "finding": "CF2-017",
+      "fixSpec": "Requires a product/backend decision: either add a note content/tags update route, or remove the native note-update path. Not unilaterally fixable on iOS.",
+      "impact": "The PATCH route updates a HIGHLIGHT's color/snippet/anchor keyed by highlightId in the body; it does not accept content/tags and rejects a body with none of color/snippet/anchor (400 invalid_input). iOS note content/tags updates have no server support at this route.",
+      "iosProducer": "Endpoints.patchNotebookEntry / NotebookUpdateRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
+      "iosSurface": "body { content, tags }",
+      "operationId": "notebook.patch",
+      "resolutionOwner": "product_or_security_decision",
+      "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:237-241,384-388",
+      "backendSurface": "text/event-stream (Server-Sent Events) response, not a JSON envelope",
+      "dimension": "response_transport",
+      "finding": "CF2-023",
+      "fixSpec": "Consume the SSE stream in LiveAIRepository (incremental token events + a terminal answer/citations event) instead of decoding a single JSON body.",
+      "impact": "The producer path and method are correct, but the backend streams SSE tokens; a JSON-body decode of { answer, citations } cannot consume the stream. The Ask feature must parse text/event-stream.",
+      "iosProducer": "Endpoints.askBook@Packages/Networking/Sources/Networking/Endpoint.swift:415 (path matches); consumer LiveAIRepository@Packages/AIFeature/Sources/AIFeature/Repository/LiveAIRepository.swift",
+      "iosSurface": "producer doc + consumer expect JSON { answer, citations, remainingQuestions? }",
+      "operationId": "ask-book.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-AI / Packages/AIFeature (OUTSIDE WP-CONTRACT-02 write roots)",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549",
+      "backendSurface": "returns the RAW plan object (NextResponse JSON.stringify(result.plan)); no { plan } wrapper",
+      "dimension": "response_envelope",
+      "finding": "CF2-023",
+      "fixSpec": "Decode the raw AudioNarrationPlan directly (or via decodeFirst against both the raw and enveloped shapes) rather than requiring a { plan } wrapper.",
+      "impact": "The producer path/method/query (mode=plan) are correct, but the backend body IS the plan; decoding a { plan: ... } envelope fails. Confirmed by the existing bundle note ('Backend emits a raw plan while production iOS decodes a plan envelope').",
+      "iosProducer": "Endpoints.getAudioPlan@Packages/Networking/Sources/Networking/Endpoint.swift:453 (path matches); consumer AudioNarrationPlan@Packages/Models/Sources/Models/Audio/AudioNarrationPlan.swift",
+      "iosSurface": "decodes an envelope { plan: AudioNarrationPlan }",
+      "operationId": "audio-plan.get",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-AUDIO / Packages/Models (OUTSIDE WP-CONTRACT-02 write roots)",
+      "severity": "major",
+      "status": "open_routed"
+    }
+  ],
+  "undocumentedDriftCount": 0,
+  "undocumentedDrifts": []
+}
