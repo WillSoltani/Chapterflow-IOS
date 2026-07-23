@@ -58,18 +58,35 @@ private struct CFHapticModifier<T: Equatable>: ViewModifier {
     let trigger: T
 
     @State private var followUpTick = 0
+    @State private var followUpTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
-        content
-            .sensoryFeedback(event.feedback, trigger: trigger)
-            .sensoryFeedback(event.followUp?.feedback ?? .selection, trigger: followUpTick)
-            .onChange(of: trigger) { _, _ in
-                guard let followUp = event.followUp else { return }
-                let delay = Double(followUp.delayMilliseconds) / 1000
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(delay))
-                    followUpTick &+= 1
+        // Only events with a spec follow-up (currently `.milestone`) attach a
+        // second `sensoryFeedback`; other events previously carried a dummy
+        // `.selection` feedback wired to a tick that could never fire, which
+        // is misleading structure even though it never played.
+        if let followUp = event.followUp {
+            content
+                .sensoryFeedback(event.feedback, trigger: trigger)
+                .sensoryFeedback(followUp.feedback, trigger: followUpTick)
+                .onChange(of: trigger) { _, _ in
+                    scheduleFollowUp(delayMilliseconds: followUp.delayMilliseconds)
                 }
-            }
+                .onDisappear { followUpTask?.cancel() }
+        } else {
+            content
+                .sensoryFeedback(event.feedback, trigger: trigger)
+        }
+    }
+
+    /// Cancels any in-flight follow-up before scheduling a new one, so a rapid
+    /// re-trigger (or view teardown) can never fire a stale delayed haptic.
+    private func scheduleFollowUp(delayMilliseconds: Int) {
+        followUpTask?.cancel()
+        followUpTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Double(delayMilliseconds) / 1000))
+            guard !Task.isCancelled else { return }
+            followUpTick &+= 1
+        }
     }
 }
