@@ -12,11 +12,14 @@ extension SessionManager {
         }
         #endif
         guard let currentIdentity else { return nil }
-        // Corrupt/unreadable local auth state degrades read-only with a typed
-        // reason instead of being silently treated as "no session".
+        // Synchronous getter invoked during SwiftUI body evaluation: it MUST be
+        // side-effect-free. Mutating the @Observable degrade state here would be
+        // undefined behavior on a degrade<->healthy transition during view
+        // update. Corrupt/unreadable state returns nil WITHOUT recording; the
+        // typed degrade transition is recorded only on the async validToken()
+        // path, which is off the render path.
         switch tokenStore.inspectHealth() {
-        case .degradedReadOnly(let reason):
-            degradeToReadOnly(reason)
+        case .degradedReadOnly:
             return nil
         case .healthy(hasSession: false):
             return nil
@@ -25,7 +28,6 @@ extension SessionManager {
                   UserProfile.from(idToken: tokens.idToken)?.sub == currentIdentity.subject else {
                 return nil
             }
-            clearLocalAuthDegrade()
             return tokens.idToken
         }
     }

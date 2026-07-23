@@ -28,6 +28,8 @@ struct LocalAuthCorruptionTests {
             testIdentity: try makeIdentity()
         )
 
+        // The async accessor is off the render path, so it records the typed
+        // degrade transition on a corrupt mirror.
         await #expect(throws: LocalAuthDegraded(reason: .corruptTokenData)) {
             try await session.validToken()
         }
@@ -36,6 +38,25 @@ struct LocalAuthCorruptionTests {
         #expect(store.snapshot == original)
         #expect(session.localAuthDegrade == .corruptTokenData)
         #expect(session.currentIdToken() == nil)
+
+        // The synchronous getter runs during SwiftUI body evaluation, so it MUST
+        // be side-effect-free: on a corrupt mirror it returns nil and never
+        // mutates the @Observable degrade state (both when already clear and when
+        // already degraded).
+        let sync = SessionManager(
+            authService: AuthService(
+                config: makeAuthConfig(),
+                tokenStore: ThrowingLoadTokenStore(tokens: makeSessionTokens(), loadFailures: .max),
+                sessionClient: ScriptedCognitoSessionClient(
+                    session: .init(isSignedIn: true, tokens: makeSessionTokens(marker: "repaired")),
+                    user: .init(userId: subjectA, username: "reader", email: nil)
+                )
+            ),
+            testIdentity: try makeIdentity()
+        )
+        #expect(sync.localAuthDegrade == nil)
+        #expect(sync.currentIdToken() == nil)
+        #expect(sync.localAuthDegrade == nil)
     }
 
     @Test("consent-gated reset is the only path that clears a corrupt mirror")
@@ -46,8 +67,11 @@ struct LocalAuthCorruptionTests {
             refresher: StubTokenRefresher(),
             testIdentity: try makeIdentity()
         )
-        // Enter the degraded state.
-        _ = session.currentIdToken()
+        // Enter the degraded state via the async accessor — the synchronous
+        // getter is now side-effect-free and never records the degrade.
+        await #expect(throws: LocalAuthDegraded(reason: .corruptTokenData)) {
+            try await session.validToken()
+        }
         #expect(session.localAuthDegrade == .corruptTokenData)
 
         // Withheld consent is a no-op: the corrupt bytes are retained.
