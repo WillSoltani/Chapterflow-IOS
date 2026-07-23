@@ -55,7 +55,7 @@ public struct HomeView: View {
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
         onShowNotificationInbox: (() -> Void)? = nil
     ) {
-        _model = State(initialValue: HomeModel(repository: repository))
+        _model = State(initialValue: HomeModel(repository: repository, isGuest: isGuest))
         self.repository = repository
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -205,6 +205,25 @@ public struct HomeView: View {
                     OfflineBannerView(isOffline: true)
                         .padding(.horizontal, Space.md)
                 }
+                // Private-lane fault isolation (WP-DISCOVER-01): a failed private
+                // lane shows its OWN inline error + retry here without blanking the
+                // public catalog below. Cached lanes stay `.loaded` and render
+                // normally through `orderedSections`, so these appear only when a
+                // lane failed with nothing to fall back on.
+                if model.progressState.isError {
+                    laneErrorRow(
+                        title: "Continue Reading",
+                        message: "We couldn't load where you left off.",
+                        retry: { Task { await model.retryProgress() } }
+                    )
+                }
+                if model.savedState.isError {
+                    laneErrorRow(
+                        title: "Your Library",
+                        message: "We couldn't load your saved books.",
+                        retry: { Task { await model.retrySaved() } }
+                    )
+                }
                 // Today-first: lanes render in the model's ordered, actionable order.
                 ForEach(model.orderedSections, id: \.self) { section in
                     switch section {
@@ -216,6 +235,40 @@ public struct HomeView: View {
             }
             .padding(.bottom, Space.xxl)
         }
+    }
+
+    // MARK: - Inline private-lane error (fault isolation — spec §State treatments)
+
+    /// A compact, lane-scoped error treatment: it names the lane, explains the
+    /// failure in human copy, and offers a retry that reloads ONLY that lane —
+    /// the public catalog and healthy siblings are never disturbed.
+    private func laneErrorRow(
+        title: String,
+        message: String,
+        retry: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            sectionHeader(title)
+            HStack(alignment: .center, spacing: Space.sm) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfStateDanger)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentSecondary)
+                Spacer(minLength: Space.sm)
+                Button("Try Again", action: retry)
+                    .buttonStyle(.bordered)
+                    .tint(Color.cfAccent)
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, Space.md)
+        }
+        .padding(.top, Space.md)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title). \(message)")
+        .accessibilityHint("Double tap Try Again to reload just this section.")
     }
 
     // MARK: - Continue Reading (Today)

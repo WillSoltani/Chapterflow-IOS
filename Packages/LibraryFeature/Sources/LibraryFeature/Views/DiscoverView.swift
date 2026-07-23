@@ -143,6 +143,13 @@ public struct DiscoverView: View {
                     offlineBanner
                 }
 
+                // Private saved-lane fault isolation (WP-DISCOVER-01): a failed
+                // saved lane shows its own inline retry without blanking the
+                // public shelves below.
+                if model.savedState.isError {
+                    savedLaneErrorRow
+                }
+
                 // Lead: artwork-forward "For You" editorial grid (CF-050).
                 if !model.forYouBooks.isEmpty {
                     VStack(alignment: .leading, spacing: Space.md) {
@@ -212,6 +219,29 @@ public struct DiscoverView: View {
     private var offlineBanner: some View {
         OfflineBannerView(isOffline: true)
             .padding(.horizontal, Space.md)
+    }
+
+    /// Compact inline error for the private saved lane — retry reloads ONLY the
+    /// saved lane, leaving the public shelves untouched.
+    private var savedLaneErrorRow: some View {
+        HStack(alignment: .center, spacing: Space.sm) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.cf(.subhead))
+                .foregroundStyle(Color.cfStateDanger)
+                .accessibilityHidden(true)
+            Text("We couldn't load your saved books.")
+                .cfTextStyle(.subhead)
+                .foregroundStyle(Color.cfContentSecondary)
+            Spacer(minLength: Space.sm)
+            Button("Try Again") { Task { await model.retrySaved() } }
+                .buttonStyle(.bordered)
+                .tint(Color.cfAccent)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, Space.md)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your saved books couldn't load.")
+        .accessibilityHint("Double tap Try Again to reload just your saved books.")
     }
 
     // MARK: - Journeys / Events banners (accent-only — no decorative colours)
