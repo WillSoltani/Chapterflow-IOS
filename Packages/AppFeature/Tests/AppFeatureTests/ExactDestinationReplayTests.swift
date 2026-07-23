@@ -1,5 +1,6 @@
 import CoreKit
 import Foundation
+import Persistence
 import Testing
 @testable import AppFeature
 
@@ -17,9 +18,9 @@ import Testing
 // | 3 | Spotlight item                | onContinueUserActivity(CSSearchableItemActionType) → id URL → handle(url:)               | same typed pipeline as #1                                                        | same as #1                                             |
 // | 4 | Push-notification tap         | PushRoutingBridge.onNotificationTapped → handle(url:)                                    | same typed pipeline as #1                                                        | same as #1                                             |
 // | 5 | Handoff (iOS→iOS + web cont.) | onContinueUserActivity(HandoffActivityType.reading) → handleHandoff → pendingHandoffFlow  | ReadingFlow(bookId, chapter, variant)                                           | takePresentableHandoffFlow (queue + replay-once) ★FIX  |
-// | 6 | Quick actions                 | QuickActionBridge + consumeQuickAction()                                                 | continue→.library (neutral, WP-ID-01B); reviews→.review; ask→.engagement          | single consume-and-clear of pendingShortcutType        |
+// | 6 | Quick actions                 | QuickActionBridge → consumeQuickAction() on the activation seam                          | continue→.library (neutral, WP-ID-01B); reviews→.review; ask→.engagement          | consume-and-clear of pendingShortcutType on scenePhase .active + startRootServices ★FIX |
 // | 7 | App Intents (openApp)         | IntentActionStore.pendingDeepLink / pendingAudioPlay → handle(deepLink:) / audio         | StartReview→.review; StartDaily/Audio→neutral library; audio=AudioPlayRequest     | store cleared before dispatch (AppRootView.onChange)   |
-// | 7b| App Intents (inline)          | LogDailyReading / ReadingFocusFilter → App Group UserDefaults (IntentKeys)               | reading-minutes / focus flag (not a navigation)                                 | consumePendingReadingMinutes / consumeFocusFilter      |
+// | 7b| App Intents (inline)          | LogDailyReading (reading-minutes, already live) + ReadingFocusFilter → App Group defaults | reading-minutes / focus flag (not a navigation)                                 | consumePendingReadingMinutes (live) + consumeFocusFilter on scenePhase .active + startRootServices ★FIX |
 // | 8 | journey(id) / event(id) link  | AppRouter.handle default → safe tab fallback (.home)                                     | NO current-catalog destination — JourneyDetailView is UNMOUNTED (no by-id route)  | tab select only — see note below                       |
 // | 9 | Unknown / malformed URL       | DeepLink(url:) == nil, or DeepLink.unknown → AppRouter.handle `break`                    | none — no-op                                                                     | safe degrade: no crash, no wrong screen                |
 //
@@ -38,6 +39,17 @@ import Testing
 // replayed ZERO times instead of exactly once. Fixed via a testable router seam
 // (AppRouter.takePresentableHandoffFlow) that keeps the flow queued until scope
 // is active and hands it back exactly once.
+//
+// Continuation round (entries #6, #7b-focus): the consumers existed and were
+// unit-tested, but NO production code path invoked them — the scenePhase .active
+// branch and AppModel.startRootServices() both omitted consumeQuickAction() and
+// consumeFocusFilter(). Two more "live" entry points replayed ZERO times in
+// production (only tests called the consumers). Fixed by wiring both consumers
+// into the activation seam: startRootServices() (cold-launch first render, since
+// the scenePhase change never fires for the initial .active value) AND the
+// scenePhase .active branch (every foreground). Each consumer is
+// consume-and-clear (quick action) or an idempotent state mirror (focus flag),
+// so a repeated activation cannot double-replay. See ActivationSeamReplayTests.
 
 @Suite("WP-NAV-02 — exact Handoff destination replay")
 @MainActor
@@ -124,4 +136,107 @@ struct UnknownDestinationTests {
         #expect(model.pendingHandoffFlow == nil)
         #expect(!model.showAuthGate)
     }
+}
+
+// MARK: - WP-NAV-02 — activation-seam intent replay (entries #6 + #7b-focus)
+//
+// Red proof for the continuation round. At HEAD 1cdeb00 the quick-action and
+// Reading-Focus-filter consumers were wired to NOTHING in production: the
+// scenePhase .active branch and `AppModel.startRootServices()` both omitted
+// them, so these two live entry points replayed ZERO times outside tests. The
+// focus-filter test below drives the real cold-launch seam
+// (`startRootServices()`) and fails at HEAD because the seam never called
+// `consumeFocusFilter()`.
+//
+// `.serialized`: these tests read/write the shared App Group defaults suite
+// (`AppGroup.identifier`) — no other suite touches the focus key, so serializing
+// within this suite is sufficient isolation under `--parallel`.
+
+@Suite("WP-NAV-02 — activation-seam intent replay", .serialized)
+@MainActor
+struct ActivationSeamReplayTests {
+
+    // Red proof (macOS/AppFeature lane): the cold-launch activation seam must
+    // consume the Reading Focus filter. At HEAD `startRootServices()` never
+    // called `consumeFocusFilter()`, so `isReadingFocusActive` stayed false for
+    // the whole session no matter the device Focus state.
+    @Test("startRootServices consumes the Reading Focus filter on cold launch")
+    func focusFilterReplaysThroughColdLaunchSeam() async {
+        let defaults = UserDefaults(suiteName: AppGroup.identifier)
+        defaults?.set(true, forKey: FocusFilterKeys.isReadingFocusActive)
+        defer { defaults?.removeObject(forKey: FocusFilterKeys.isReadingFocusActive) }
+
+        let model = makeTestAppModel()
+        #expect(!model.isReadingFocusActive)      // nothing consumed yet
+
+        model.startRootServices()                 // production cold-launch seam
+        #expect(model.isReadingFocusActive)       // FAILS at HEAD — seam skipped the consumer
+
+        // Double activation (a later foreground `.active`) re-reads the same flag
+        // and must not corrupt the mirrored state.
+        model.consumeFocusFilter()
+        #expect(model.isReadingFocusActive)
+    }
+
+    // A→B teardown / EC-3: the Reading Focus flag is a device-level OS Focus
+    // state, not account-private. After A signs out and B signs in, the seam must
+    // reflect the CURRENT device flag, never a stale account-A value.
+    @Test("focus filter reflects current device state across account A→B")
+    func focusFilterNotStaleAcrossAccountSwitch() async throws {
+        let defaults = UserDefaults(suiteName: AppGroup.identifier)
+        defer { defaults?.removeObject(forKey: FocusFilterKeys.isReadingFocusActive) }
+        let (model, session) = makeSignedOutRouteModel()
+
+        defaults?.set(true, forKey: FocusFilterKeys.isReadingFocusActive)
+        try await activate(model: model, session: session, subject: "focus-a")
+        model.consumeFocusFilter()
+        #expect(model.isReadingFocusActive)
+
+        await model.signOut()
+        defaults?.set(false, forKey: FocusFilterKeys.isReadingFocusActive)  // device Focus turned off
+        try await activate(model: model, session: session, subject: "focus-b")
+        model.consumeFocusFilter()
+        #expect(!model.isReadingFocusActive)      // B sees current device state, not stale A
+    }
+
+    // Quick actions route through `QuickActionBridge`, which is UIKit-only, so
+    // these run on the UIKit-backed lanes (not the macOS `swift test` lane where
+    // `consumeQuickAction()` compiles to a no-op). They prove the same seam wiring
+    // for entry #6: exactly-once replay + A→B teardown safety.
+    #if canImport(UIKit)
+    @Test("startRootServices replays a pending quick action exactly once")
+    func quickActionReplaysThroughColdLaunchSeamOnce() async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        try await activate(model: model, session: session, subject: "qa-seam")
+        QuickActionBridge.shared.pendingShortcutType = QuickActionBridge.ShortcutType.reviews
+        #expect(model.selectedTab == .home)
+
+        model.startRootServices()                                       // production cold-launch seam
+        #expect(QuickActionBridge.shared.pendingShortcutType == nil)    // consumed-and-cleared
+        #expect(model.selectedTab == .reviews)                          // FAILS at HEAD — seam skipped it
+
+        // Double activation: a later foreground `.active` finds an empty bridge.
+        model.selectedTab = .home
+        model.consumeQuickAction()
+        #expect(model.selectedTab == .home)                             // no double replay
+        QuickActionBridge.shared.pendingShortcutType = nil
+    }
+
+    @Test("account A→sign out→B: a consumed quick action never re-routes for B")
+    func quickActionTornDownAcrossAccountSwitch() async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        try await activate(model: model, session: session, subject: "qa-a")
+        QuickActionBridge.shared.pendingShortcutType = QuickActionBridge.ShortcutType.reviews
+        model.consumeQuickAction()
+        #expect(model.selectedTab == .reviews)
+        #expect(QuickActionBridge.shared.pendingShortcutType == nil)
+
+        await model.signOut()
+        try await activate(model: model, session: session, subject: "qa-b")
+        model.selectedTab = .home
+        model.consumeQuickAction()                                      // bridge empty → B inherits nothing
+        #expect(model.selectedTab == .home)
+        QuickActionBridge.shared.pendingShortcutType = nil
+    }
+    #endif
 }

@@ -152,6 +152,14 @@ public final class AppModel {
         guard !didStartRootServices else { return }
         didStartRootServices = true
         wirePushRouting()
+        // Cold-launch replay seam: App Intents / AppDelegate write a pending
+        // quick action (entry #6) and the Reading Focus flag (entry #7b) BEFORE
+        // the scene reaches `.active`, so the `scenePhase` change never fires for
+        // the initial value. Consume both here on first render — both are
+        // consume-and-clear / idempotent, so the later `.active` foreground pass
+        // finds nothing to replay (exactly-once).
+        consumeQuickAction()
+        consumeFocusFilter()
         Task { await environment.appConfigService.refresh() }
         Task(priority: .utility) {
             IntentDonationManager.update()

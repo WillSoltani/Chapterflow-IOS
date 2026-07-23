@@ -61,6 +61,12 @@ public struct AppRootView: View {
                     model.consumeAudioControlCommand()
                     model.consumePendingReadingMinutes()
                     model.consumeControlIntentAction()
+                    // Home-screen quick-action taps (entry #6) and the Reading
+                    // Focus filter (entry #7b) replay on every foreground; each
+                    // consumer is consume-and-clear / idempotent, so a repeated
+                    // .active never double-routes.
+                    model.consumeQuickAction()
+                    model.consumeFocusFilter()
                     model.triggerForegroundSync()
                     model.drainExtensionOutbox()
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
