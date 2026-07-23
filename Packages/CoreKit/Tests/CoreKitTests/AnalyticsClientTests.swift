@@ -34,7 +34,8 @@ struct AnalyticsClientTests {
     @Test("events are buffered and flushed once the batch is full")
     func batching() async {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 3, now: fixedNow)
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 3, now: fixedNow)
 
         await client.record(.appOpen)
         await client.record(.signIn(method: "cognito"))
@@ -51,7 +52,8 @@ struct AnalyticsClientTests {
     @Test("explicit flush delivers a partial batch, and is a no-op when empty")
     func explicitFlush() async {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 100, now: fixedNow)
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 100, now: fixedNow)
 
         await client.flush()                   // nothing buffered → no send
         #expect(await spy.isEmpty)
@@ -66,7 +68,8 @@ struct AnalyticsClientTests {
     @Test("a failing transport never throws and retains the batch")
     func nonThrowingOnFailure() async {
         let spy = SpyTransport(failure: AppError.offline)
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 1, now: fixedNow)
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 1, now: fixedNow)
 
         // record() auto-flushes at batchSize 1; must not throw despite failure.
         await client.record(.appOpen)
@@ -80,7 +83,8 @@ struct AnalyticsClientTests {
     @Test("beacons post immediately to the beacon path")
     func beaconDelivery() async {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, now: fixedNow)
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, now: fixedNow)
 
         await client.deliverBeacon(
             name: "app_will_terminate",
@@ -97,7 +101,8 @@ struct AnalyticsClientTests {
     @Test("opting out discards buffered events and drops new ones")
     func optOut() async {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 100, now: fixedNow)
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 100, now: fixedNow)
 
         await client.record(.appOpen)
         await client.setOptedOut(true)
@@ -112,7 +117,8 @@ struct AnalyticsClientTests {
     @Test("the fire-and-forget track API eventually delivers")
     func fireAndForgetTrack() async throws {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 1, now: fixedNow)
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 1, now: fixedNow)
 
         client.track(.appOpen)   // sync, non-throwing
 
@@ -130,6 +136,7 @@ struct AnalyticsClientTests {
         let transport = BlockingFirstAnalyticsTransport()
         let client = DefaultAnalyticsClient(
             transport: transport,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow
         )
@@ -157,6 +164,7 @@ struct AnalyticsClientTests {
         let transport = BlockingFirstAnalyticsTransport()
         let client = DefaultAnalyticsClient(
             transport: transport,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow
         )
@@ -249,7 +257,8 @@ struct AnalyticsEventTests {
     @Test("reviewCompleted encodes through the client")
     func reviewCompletedEncodes() async {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 1,
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 1,
                                             now: { Date(timeIntervalSince1970: 1_700_000_000) })
         await client.record(.reviewCompleted(reviewed: 3))
         #expect(await spy.count == 1)
@@ -262,7 +271,8 @@ struct AnalyticsEventTests {
     @Test("share encodes through the client")
     func shareEncodes() async {
         let spy = SpyTransport()
-        let client = DefaultAnalyticsClient(transport: spy, batchSize: 1,
+        let client = DefaultAnalyticsClient(transport: spy,
+            consent: .granted, batchSize: 1,
                                             now: { Date(timeIntervalSince1970: 1_700_000_000) })
         await client.record(.share(cardType: "badge"))
         #expect(await spy.count == 1)

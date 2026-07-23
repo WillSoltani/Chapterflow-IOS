@@ -67,6 +67,39 @@ public enum AnalyticsEvent: Sendable, Equatable {
         }
     }
 
+    /// Every funnel case as a representative value — the walkable facade surface
+    /// used by the privacy-inventory reconciliation test (CF-054). `.custom` is
+    /// excluded because its name is caller-supplied; known custom emitters are
+    /// enumerated separately in ``AnalyticsCollectionSurface``.
+    ///
+    /// A new case added to this enum must be added here (and to the committed
+    /// inventory) or the reconciliation test fails.
+    public static let funnelSurface: [AnalyticsEvent] = [
+        .appOpen,
+        .signIn(method: ""),
+        .signOut,
+        .onboardingStep(index: 0),
+        .bookStarted(bookId: ""),
+        .chapterOpened(bookId: "", chapter: 0),
+        .chapterCompleted(bookId: "", chapter: 0),
+        .quizStarted(bookId: "", chapter: 0),
+        .quizSubmitted(bookId: "", chapter: 0, score: 0),
+        .paywallViewed(source: ""),
+        .purchase(productId: ""),
+        .referralShared,
+        .notificationPrimingShown,
+        .notificationPrimingAccepted,
+        .notificationPrimingDismissed,
+        .notificationOSGranted,
+        .notificationOSDenied,
+        .notificationProvisionalGranted,
+        .notificationSent(type: ""),
+        .notificationReceived(type: ""),
+        .notificationOpened(type: "", action: ""),
+        .reviewCompleted(reviewed: 0),
+        .share(cardType: "")
+    ]
+
     /// The event's properties, as a flat string dictionary suitable for JSON.
     public var properties: [String: String] {
         switch self {

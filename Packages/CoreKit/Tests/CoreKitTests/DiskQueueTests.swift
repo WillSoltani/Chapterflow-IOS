@@ -137,6 +137,7 @@ struct DiskBackedAnalyticsClientTests {
         // Session 1: record two events but do NOT flush.
         let client1 = DefaultAnalyticsClient(
             transport: spy,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow,
             diskQueue: diskQueue
@@ -151,6 +152,7 @@ struct DiskBackedAnalyticsClientTests {
         let diskQueue2 = DiskQueue(fileURL: fileURL)
         let client2 = DefaultAnalyticsClient(
             transport: spy,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow,
             diskQueue: diskQueue2
@@ -167,6 +169,7 @@ struct DiskBackedAnalyticsClientTests {
         let spy = SpyTransport()
         let client = DefaultAnalyticsClient(
             transport: spy,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow,
             diskQueue: diskQueue
@@ -187,6 +190,7 @@ struct DiskBackedAnalyticsClientTests {
         let oldTransport = SpyTransport()
         let oldClient = try DefaultAnalyticsClient.makeDurable(
             transport: oldTransport,
+            consent: .granted,
             batchSize: 100,
             storageNamespace: accountA,
             applicationSupportDirectory: applicationSupport
@@ -202,6 +206,7 @@ struct DiskBackedAnalyticsClientTests {
         let resumedTransport = SpyTransport()
         let resumedClient = try DefaultAnalyticsClient.makeDurable(
             transport: resumedTransport,
+            consent: .granted,
             batchSize: 100,
             storageNamespace: accountA,
             applicationSupportDirectory: applicationSupport
@@ -218,6 +223,7 @@ struct DiskBackedAnalyticsClientTests {
         let spy = SpyTransport(failure: AppError.offline)
         let client = DefaultAnalyticsClient(
             transport: spy,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow,
             diskQueue: diskQueue
@@ -238,6 +244,7 @@ struct DiskBackedAnalyticsClientTests {
         let transport = BlockingDiskAnalyticsTransport()
         let client = DefaultAnalyticsClient(
             transport: transport,
+            consent: .granted,
             batchSize: 100,
             now: fixedNow,
             diskQueue: diskQueue
@@ -273,12 +280,14 @@ struct DiskBackedAnalyticsClientTests {
         let transportB = SpyTransport()
         let clientA = try DefaultAnalyticsClient.makeDurable(
             transport: transportA,
+            consent: .granted,
             batchSize: 100,
             storageNamespace: accountA,
             applicationSupportDirectory: applicationSupport
         )
         let clientB = try DefaultAnalyticsClient.makeDurable(
             transport: transportB,
+            consent: .granted,
             batchSize: 100,
             storageNamespace: accountB,
             applicationSupportDirectory: applicationSupport
@@ -293,6 +302,7 @@ struct DiskBackedAnalyticsClientTests {
 
         let relaunchedA = try DefaultAnalyticsClient.makeDurable(
             transport: transportA,
+            consent: .granted,
             batchSize: 100,
             storageNamespace: accountA,
             applicationSupportDirectory: applicationSupport
@@ -316,6 +326,7 @@ struct DiskBackedAnalyticsClientTests {
 
         let client = try DefaultAnalyticsClient.makeDurable(
             transport: SpyTransport(),
+            consent: .granted,
             storageNamespace: accountA,
             applicationSupportDirectory: applicationSupport
         )
@@ -334,6 +345,7 @@ struct DiskBackedAnalyticsClientTests {
         #expect(throws: AnalyticsDurableStorageFailure.invalidStorageNamespace) {
             _ = try DefaultAnalyticsClient.makeDurable(
                 transport: SpyTransport(),
+            consent: .granted,
                 storageNamespace: rawValue,
                 applicationSupportDirectory: applicationSupport
             )

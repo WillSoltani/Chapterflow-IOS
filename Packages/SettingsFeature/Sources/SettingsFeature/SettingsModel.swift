@@ -41,6 +41,11 @@ public final class SettingsModel {
     private let workPermit: SessionWorkPermit
     private let readingSettingsJournal: any ReadingSettingsJournaling
 
+    /// Authoritative, account-scoped analytics-consent service (CF-029). Owns the
+    /// persisted consent decision (default OFF) for this account and, once the
+    /// composition root wires `applyConsent`, configures the analytics facade.
+    @ObservationIgnored private let privacyService: PrivacySettingsService
+
     // MARK: - Async state
 
     public private(set) var isLoading = false
@@ -75,6 +80,27 @@ public final class SettingsModel {
         set { UserDefaults.standard.set(newValue, forKey: "appLockEnabled") }
     }
 
+    // MARK: - Analytics consent (CF-029)
+
+    /// Whether the account has opted in to optional analytics. Default OFF.
+    ///
+    /// Model API for a Privacy Settings consent toggle. The setter persists the
+    /// account-scoped decision immediately; the visible toggle and the live
+    /// composition-root wiring that connects this to the running analytics
+    /// client are tracked as WP findings (no new screen is built here).
+    public var analyticsConsentEnabled: Bool {
+        get { privacyService.isAnalyticsGranted }
+        set {
+            let consent: AnalyticsConsent = newValue ? .granted : .denied
+            Task { [privacyService] in await privacyService.setAnalyticsConsent(consent) }
+        }
+    }
+
+    /// Awaitable form of the consent setter for deterministic call sites/tests.
+    public func setAnalyticsConsent(_ enabled: Bool) async {
+        await privacyService.setAnalyticsConsent(enabled ? .granted : .denied)
+    }
+
     // MARK: - Debounce
 
     @ObservationIgnored private var patchTask: Task<Void, Never>?
@@ -88,7 +114,8 @@ public final class SettingsModel {
         downloadInfoProvider: (any DownloadInfoProviding)? = nil,
         accountContext: AccountContext,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
-        readingSettingsJournal: any ReadingSettingsJournaling = NoopReadingSettingsJournal()
+        readingSettingsJournal: any ReadingSettingsJournaling = NoopReadingSettingsJournal(),
+        privacyService: PrivacySettingsService? = nil
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -97,6 +124,11 @@ public final class SettingsModel {
         self.accountContext = accountContext
         self.workPermit = workPermit
         self.readingSettingsJournal = readingSettingsJournal
+        // Default to an account-scoped service that persists the consent decision
+        // for this account (default OFF). Wiring `applyConsent` into the live
+        // analytics facade is owned by the composition root (see WP finding).
+        self.privacyService = privacyService
+            ?? PrivacySettingsService(namespace: accountContext.storageNamespace)
     }
 
     // MARK: - Lifecycle

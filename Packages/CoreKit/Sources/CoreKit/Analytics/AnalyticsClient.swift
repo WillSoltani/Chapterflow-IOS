@@ -89,7 +89,9 @@ struct AnalyticsTrackBatch: Encodable, Sendable {
 // MARK: - Default client
 
 /// The production `AnalyticsClient`: buffers events and flushes them in batches,
-/// never throwing to callers. Honors an analytics opt-out.
+/// never throwing to callers. Enforces the account's analytics consent at a
+/// single choke point — optional events are collected only while consent is
+/// `.granted` (default `.denied`) and are dropped, never queued, otherwise.
 ///
 /// When initialised with a `diskQueue`, events are persisted to disk immediately
 /// on every `track()` call and survive process kills / crashes. On next launch,
@@ -115,7 +117,10 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
     // In-memory fallback used when diskQueue is nil.
     private var memoryBuffer: [QueuedAnalyticsEvent] = []
-    private var optedOut: Bool
+    /// The consent choke point (CF-029): optional events are collected only
+    /// while this is `.granted`. Default `.denied` so nothing is collected
+    /// before the account explicitly opts in.
+    private var consent: AnalyticsConsent
     private var sessionSuspended = false
     private var pendingWork: [UUID: Task<Void, Never>] = [:]
     private var isFlushInProgress = false
@@ -129,18 +134,21 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     }()
 
     /// Public initializer with in-memory buffering only. Use
-    /// ``makeDurable(transport:batchSize:optedOut:storageNamespace:)``
+    /// ``makeDurable(transport:batchSize:consent:storageNamespace:workPermit:)``
     /// for the disk-backed production path.
+    ///
+    /// Consent defaults to `.denied`: a freshly constructed facade collects
+    /// nothing until `setConsent(.granted)` is called.
     public init(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.transport = transport
         self.batchSize = max(1, batchSize)
-        self.optedOut = optedOut
+        self.consent = consent
         self.workPermit = workPermit
         self.now = now
         self.diskQueue = nil
@@ -150,15 +158,15 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     /// (`DiskQueue` is internal so it cannot appear in a `public` signature).
     init(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         now: @escaping @Sendable () -> Date = { Date() },
         diskQueue: DiskQueue?,
         workPermit: SessionWorkPermit = SessionWorkPermit()
     ) {
         self.transport = transport
         self.batchSize = max(1, batchSize)
-        self.optedOut = optedOut
+        self.consent = consent
         self.now = now
         self.diskQueue = diskQueue
         self.workPermit = workPermit
@@ -172,8 +180,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     /// the app lifecycle to drain any events from the previous session.
     public static func makeDurable(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         storageNamespace: String,
         workPermit: SessionWorkPermit = SessionWorkPermit()
     ) throws -> DefaultAnalyticsClient {
@@ -191,8 +199,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
         return try makeDurable(
             transport: transport,
+            consent: consent,
             batchSize: batchSize,
-            optedOut: optedOut,
             storageNamespace: storageNamespace,
             applicationSupportDirectory: applicationSupport,
             workPermit: workPermit
@@ -202,8 +210,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     /// Deterministic filesystem seam used by package tests.
     static func makeDurable(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         storageNamespace: String,
         applicationSupportDirectory: URL,
         workPermit: SessionWorkPermit = SessionWorkPermit()
@@ -230,8 +238,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         )
         return DefaultAnalyticsClient(
             transport: transport,
+            consent: consent,
             batchSize: batchSize,
-            optedOut: optedOut,
             diskQueue: queue,
             workPermit: workPermit
         )
@@ -259,18 +267,25 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         Task { await self.scheduleBeacon(name: name, properties: properties, ticket: ticket) }
     }
 
-    // MARK: - Opt-out
+    // MARK: - Consent
 
-    /// Toggles analytics collection. When opting out, buffered events (memory
-    /// and disk) are discarded so nothing already queued is sent.
-    public func setOptedOut(_ value: Bool) async {
-        optedOut = value
-        if value {
-            memoryBuffer.removeAll()
-            if let ticket = try? workPermit.begin() {
-                _ = try? await diskQueue?.clear(permit: workPermit, ticket: ticket)
-            }
+    /// The single consent choke point (CF-029). Optional events are collected
+    /// only while consent is `.granted`. Revoking consent discards buffered
+    /// events (memory and disk) so nothing already queued is sent; subsequent
+    /// optional events are dropped, never buffered.
+    public func setConsent(_ value: AnalyticsConsent) async {
+        consent = value
+        guard value == .denied else { return }
+        memoryBuffer.removeAll()
+        if let ticket = try? workPermit.begin() {
+            _ = try? await diskQueue?.clear(permit: workPermit, ticket: ticket)
         }
+    }
+
+    /// Back-compatible opt-out shim expressed in terms of consent: opting out
+    /// denies consent, opting back in grants it.
+    public func setOptedOut(_ value: Bool) async {
+        await setConsent(value ? .denied : .granted)
     }
 
     /// Stops this account-owned client without deleting its durable queue.
@@ -304,7 +319,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     }
 
     private func record(_ event: AnalyticsEvent, ticket: UInt64) async {
-        guard !Task.isCancelled, !optedOut, !sessionSuspended else { return }
+        guard !Task.isCancelled, consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         let wireEvent = AnalyticsWireEvent(
             name: event.name,
@@ -342,7 +357,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
     public func flush() async {
         guard let ticket = try? workPermit.begin() else { return }
-        guard !Task.isCancelled, !optedOut, !sessionSuspended else { return }
+        guard !Task.isCancelled, consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         if isFlushInProgress {
             flushRequested = true
@@ -413,7 +428,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     private func finishFlushCycle(ticket: UInt64) async {
         let shouldRepeat = flushRequested &&
             !Task.isCancelled &&
-            !optedOut &&
+            consent == .granted &&
             !sessionSuspended &&
             (try? workPermit.validate(ticket)) != nil
         isFlushInProgress = false
@@ -431,7 +446,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
     func deliverBeacon(name: String, properties: [String: String]) async {
         guard let ticket = try? workPermit.begin() else { return }
-        guard !Task.isCancelled, !optedOut, !sessionSuspended else { return }
+        guard !Task.isCancelled, consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         do {
             let event = AnalyticsWireEvent(name: name, properties: properties, timestamp: now())
@@ -456,7 +471,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     }
 
     private func scheduleRecord(_ event: AnalyticsEvent, ticket: UInt64) {
-        guard !optedOut, !sessionSuspended else { return }
+        guard consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         let id = UUID()
         let task = Task { [weak self] in
@@ -472,7 +487,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         properties: [String: String],
         ticket: UInt64
     ) {
-        guard !optedOut, !sessionSuspended else { return }
+        guard consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         let id = UUID()
         let task = Task { [weak self] in

@@ -1,0 +1,143 @@
+import Testing
+import Foundation
+@testable import CoreKit
+
+/// WP-PRIV-02 — CF-054: the committed privacy inventory is mechanically
+/// reconciled with the runtime collection surface, and the always-on minimum
+/// diagnostics carry no identifiers or content.
+///
+/// This is the falsifiable form of the "privacy manifest is reconciled with
+/// runtime collection" obligation: if an analytics emitter exists that is not in
+/// `docs/privacy-inventory.json` (or vice versa), or a field drifts, the test
+/// fails. G-1 is satisfied mechanically, not by prose.
+@Suite("Privacy inventory reconciliation")
+struct PrivacyInventoryReconciliationTests {
+
+    /// Walks up from this source file to the monorepo root (the directory that
+    /// contains `ChapterFlow.xcodeproj`). Returns nil for an isolated checkout.
+    static func repoRoot(from filePath: String = #filePath) -> URL? {
+        var dir = URL(fileURLWithPath: filePath).deletingLastPathComponent()
+        for _ in 0..<8 {
+            if FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent("ChapterFlow.xcodeproj").path
+            ) {
+                return dir
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    private func loadInventory() throws -> PrivacyInventory {
+        let root = try #require(Self.repoRoot(), "repo root not found from #filePath")
+        let url = root.appendingPathComponent("docs/privacy-inventory.json")
+        let data = try Data(contentsOf: url)
+        return try PrivacyInventory.decode(from: data)
+    }
+
+    private func withKnownIssueIfNoRepo(_ body: () throws -> Void) throws {
+        if Self.repoRoot() == nil {
+            withKnownIssue("privacy inventory unavailable outside the monorepo") {
+                try body()
+            }
+        } else {
+            try body()
+        }
+    }
+
+    // MARK: - Emitter ⇄ inventory reconciliation
+
+    @Test("every runtime emitter is in the inventory and vice versa")
+    func emitterSurfaceReconciles() throws {
+        try withKnownIssueIfNoRepo {
+            let inventory = try loadInventory()
+            let inventoryNames = Set(inventory.signals.map(\.name))
+            let surfaceNames = Set(AnalyticsCollectionSurface.allSignals.map(\.name))
+
+            let missingFromInventory = surfaceNames.subtracting(inventoryNames)
+            #expect(missingFromInventory.isEmpty,
+                    "emitters missing from docs/privacy-inventory.json: \(missingFromInventory.sorted())")
+
+            let phantomEntries = inventoryNames.subtracting(surfaceNames)
+            #expect(phantomEntries.isEmpty,
+                    "inventory entries with no runtime emitter: \(phantomEntries.sorted())")
+        }
+    }
+
+    @Test("each signal's consent class and fields match the runtime surface")
+    func consentClassAndFieldsReconcile() throws {
+        try withKnownIssueIfNoRepo {
+            let inventory = try loadInventory()
+            let byName = Dictionary(
+                uniqueKeysWithValues: inventory.signals.map { ($0.name, $0) }
+            )
+            for signal in AnalyticsCollectionSurface.allSignals {
+                let entry = try #require(byName[signal.name], "missing inventory entry: \(signal.name)")
+                #expect(entry.consentClass == signal.consentClass,
+                        "consent class mismatch for \(signal.name)")
+                #expect(entry.fields.sorted() == signal.fields,
+                        "field mismatch for \(signal.name): inventory \(entry.fields.sorted()) vs runtime \(signal.fields)")
+            }
+        }
+    }
+
+    @Test("optional analytics is the gated class; diagnostics are the only always-on class")
+    func consentClassPartition() throws {
+        try withKnownIssueIfNoRepo {
+            let inventory = try loadInventory()
+            let optional = inventory.signals.filter { $0.consentClass == .optionalAnalytics }
+            let required = inventory.signals.filter { $0.consentClass == .requiredDiagnostic }
+
+            // Every typed funnel event is optional-analytics (consent-gated).
+            let optionalNames = Set(optional.map(\.name))
+            for event in AnalyticsEvent.funnelSurface {
+                #expect(optionalNames.contains(event.name),
+                        "funnel event \(event.name) must be optional-analytics")
+            }
+            // The always-on minimum is exactly the required diagnostics.
+            #expect(Set(required.map(\.name)) == ["api_observation_health", "crash_report"])
+        }
+    }
+
+    // MARK: - Minimum-diagnostics privacy schema (AGENTS §12)
+
+    @Test("api health diagnostics allow only method, safe path, status, timing, requestId")
+    func apiHealthDiagnosticFieldsAreSafe() throws {
+        try withKnownIssueIfNoRepo {
+            let inventory = try loadInventory()
+            let entry = try #require(
+                inventory.signals.first { $0.name == "api_observation_health" }
+            )
+            #expect(entry.consentClass == .requiredDiagnostic)
+            #expect(Set(entry.fields) == ["method", "route", "status", "timing", "requestId"])
+        }
+    }
+
+    @Test("APIRequestObservation carries only privacy-safe non-identifying fields")
+    func healthRecorderSchemaHasNoIdentifiers() {
+        let observation = APIRequestObservation(
+            method: .get,
+            route: "/book/me",
+            attempt: 1,
+            elapsed: .milliseconds(12),
+            outcome: .success,
+            statusCode: 200,
+            requestId: nil,
+            retryDisposition: .final
+        )
+        let labels = Set(Mirror(reflecting: observation).children.compactMap(\.label))
+
+        // Exact allow-list: any added field forces a review here and fails.
+        #expect(labels == [
+            "method", "route", "attempt", "elapsed",
+            "outcome", "statusCode", "requestId", "retryDisposition"
+        ])
+
+        // No identifier/content-bearing field may ever appear.
+        let forbidden: Set<String> = [
+            "userId", "accountId", "email", "token", "authorization",
+            "body", "payload", "deviceId", "name", "url", "query", "content"
+        ]
+        #expect(labels.isDisjoint(with: forbidden))
+    }
+}
