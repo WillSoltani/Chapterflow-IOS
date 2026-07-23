@@ -120,6 +120,12 @@ struct AccountLifetimeServiceTests {
             licenseExpiresAt: nil
         )
         try store.set(cached, forKey: "com.chapterflow.entitlement.v1")
+        // CF2-019: warming the cached Pro offline requires a fresh lease. It is
+        // retained (never deleted) across pause/stop, so `restored` still sees it.
+        let verifiedNow = Date()
+        EntitlementLeaseStore(store: store).save(
+            EntitlementLeaseRecord(lastVerifiedAt: verifiedNow, highWaterMark: verifiedNow)
+        )
         let storeKit = LifecycleStoreKitStub()
         let service = EntitlementService(
             storeKitService: storeKit,

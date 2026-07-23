@@ -515,6 +515,12 @@ struct EntitlementServiceInitTests {
             makeEntitlement(plan: .pro, proStatus: "active"),
             forKey: "com.chapterflow.entitlement.v1"
         )
+        // CF2-019: warming a cached Pro offline now requires a fresh lease proving
+        // recent server-verified authority.
+        let verifiedNow = Date()
+        EntitlementLeaseStore(store: store).save(
+            EntitlementLeaseRecord(lastVerifiedAt: verifiedNow, highWaterMark: verifiedNow)
+        )
         let service = EntitlementService(
             storeKitService: StubSKService(),
             apiClient: MockAPIClient(),
@@ -529,6 +535,12 @@ struct EntitlementServiceInitTests {
         try store.set(
             makeEntitlement(plan: .free, remainingFreeStarts: 2),
             forKey: "com.chapterflow.entitlement.v1"
+        )
+        // CF2-019: a cached free entitlement's start allowance is also honored only
+        // under a fresh lease.
+        let verifiedNow = Date()
+        EntitlementLeaseStore(store: store).save(
+            EntitlementLeaseRecord(lastVerifiedAt: verifiedNow, highWaterMark: verifiedNow)
         )
         let service = EntitlementService(
             storeKitService: StubSKService(),

@@ -215,8 +215,21 @@ public final class EntitlementService {
     /// Returns `true` when Pro (any book is unlocked), or when the book appears
     /// in the server-issued `unlockedBookIds` list (e.g. purchased via Flow Points).
     public func isBookUnlocked(_ bookId: String) -> Bool {
+        // Evaluate the lease live at the decision point so a long-lived offline
+        // session cannot keep granting access past the lease window.
+        guard isAuthorityHonoredNow else { return false }
         if isPro { return true }
         return backendEntitlement?.unlockedBookIds.contains(bookId) ?? false
+    }
+
+    /// `true` when the offline lease honors previously-granted access at this exact
+    /// instant. Evaluated live against the injected clock (CF2-019).
+    private var isAuthorityHonoredNow: Bool {
+        leasePolicy.evaluate(
+            lastVerifiedAt: leaseState.lastVerifiedAt,
+            highWaterMark: leaseState.highWaterMark,
+            now: now()
+        ).verdict == .honored
     }
 
     /// The reason the book cannot be accessed, or `nil` when no lock applies.
@@ -229,7 +242,7 @@ public final class EntitlementService {
     ///   - isLockedByQuiz: Pass `true` when the calling feature knows the book
     ///     requires a prerequisite quiz to be completed first.
     public func lockReason(for bookId: String, isLockedByQuiz: Bool = false) -> LockReason? {
-        if isBookUnlocked(bookId) || canStartNewBook { return nil }
+        if isBookUnlocked(bookId) || (isAuthorityHonoredNow && canStartNewBook) { return nil }
         if isLockedByQuiz { return .lockedBehindQuiz }
         let freeBookSlots = backendEntitlement?.freeBookSlots ?? 0
         return freeBookSlots > 0 ? .needsFreeSlotOrPro : .needsPro
@@ -485,10 +498,13 @@ public final class EntitlementService {
         let backendIsPro = backendEntitlement.map { e in
             e.plan == .pro && e.proStatus == "active"
         } ?? false
-        // NOTE(red): lease evaluated above but not yet applied — cached Pro has no
-        // expiry. The green step narrows these grants by `entitlementAuthorityHonored`.
-        let newIsPro = backendIsPro
-        let newCanStart = backendIsPro || (backendEntitlement?.remainingFreeStarts ?? 0) > 0
+        // The lease only ever NARROWS: an expired/unknown authority degrades the
+        // presentation to unentitled without granting anything the server had not
+        // already granted. Server authority is preserved — this never grants beyond
+        // the last server-verified state.
+        let newIsPro = backendIsPro && entitlementAuthorityHonored
+        let newCanStart = entitlementAuthorityHonored
+            && (backendIsPro || (backendEntitlement?.remainingFreeStarts ?? 0) > 0)
         let newIsAwaitingBackendVerification = storeKitStatus.isPro && !backendIsPro
         let newProSource = backendEntitlement?.proSource
         if isPro != newIsPro { isPro = newIsPro }
