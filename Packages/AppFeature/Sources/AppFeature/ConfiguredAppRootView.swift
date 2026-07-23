@@ -58,6 +58,8 @@ struct LiveAppGraphFactory: AppGraphFactory {
         authService = AuthService(config: config.value)
         #endif
         let session = SessionManager(authService: authService)
+        // AUTH-02: bind the persistence-owning sign-out wiper (else the retain+warn half is inert).
+        session.unsyncedRetentionWiper = Self.makeUnsyncedRetentionWiper(persistence: persistence)
         try session.configure()
 
         let model = AppModel(
@@ -68,6 +70,13 @@ struct LiveAppGraphFactory: AppGraphFactory {
         )
         model.activateRequiredServices()
         return model
+    }
+
+    /// Production sign-out wiper (retain unsynced + warn). Factored out so the
+    /// composition seam is testable without booting Amplify.
+    static func makeUnsyncedRetentionWiper(persistence: AppPersistenceResources)
+    -> @MainActor @Sendable (String) throws -> UnsyncedRetentionWarning? {
+        { try UserDataWipe.wipeCacheRetainingUnsyncedWrites(userId: $0, context: persistence.controller.mainContext) }
     }
 }
 
