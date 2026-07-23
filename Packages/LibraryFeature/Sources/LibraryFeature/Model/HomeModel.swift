@@ -5,22 +5,37 @@ import CoreKit
 
 /// Observable model driving ``HomeView``.
 ///
-/// Loads catalog, per-book progress, and saved book IDs concurrently.
+/// Loads catalog, per-book progress, and saved book IDs as INDEPENDENT lanes
+/// (WP-DISCOVER-01, CF-040): the public catalog (guest-visible shelves) and the
+/// private lanes (continue-reading / progress, saved) each carry their own
+/// ``LibraryLaneState`` so a private-lane outage never blanks the public
+/// catalog and never leaks its error into a sibling. Cached content is retained
+/// through a transient failure; each lane can be retried on its own.
 /// All mutations are on the main actor; the underlying repository is actor-isolated.
 @Observable
 @MainActor
 public final class HomeModel {
 
-    public enum LoadState: Equatable {
-        case idle
-        case loading
-        case loaded
-        case error(String)
-    }
+    public typealias LoadState = LibraryLaneState
+
+    // MARK: - Per-lane state (independent fault isolation)
+
+    /// Public catalog lane — drives the whole-screen skeleton / error / empty
+    /// treatment. Private lanes NEVER pull this down.
+    public private(set) var catalogState: LibraryLaneState = .idle
+    /// Private continue-reading / progress lane. Absent (`.idle`) for guests.
+    public private(set) var progressState: LibraryLaneState = .idle
+    /// Private saved-books lane. Absent (`.idle`) for guests.
+    public private(set) var savedState: LibraryLaneState = .idle
+
+    /// Whole-screen load state, projected from the PUBLIC catalog lane only, so
+    /// a failed private lane can never blank the public shelves. Preserved for
+    /// call sites (and the WP-DS-02 `HomeView` content switch) that read a
+    /// single screen-level state.
+    public var loadState: LoadState { catalogState }
 
     // MARK: - State
 
-    public private(set) var loadState: LoadState = .idle
     public private(set) var books: [BookCatalogItem] = []
     public private(set) var progressItems: [ProgressOverviewItem] = []
     public private(set) var savedBookIds: Set<String> = []
@@ -28,18 +43,33 @@ public final class HomeModel {
     /// True when the most recent refresh failed offline but cached content from a
     /// prior successful load is still on screen (DESIGN_LANGUAGE_SPEC §State
     /// treatments: offline shows cached content behind a quiet banner, never a
-    /// modal wall). Drives the Home offline footnote banner.
+    /// modal wall). Drives the Home offline footnote banner. Owned solely by the
+    /// public catalog lane so concurrent private lanes cannot race it.
     public private(set) var isShowingCachedContentOffline = false
 
     /// O(1) lookup map rebuilt once per fetch — avoids O(n×m) scan in `continueReadingBooks`.
     @ObservationIgnored private var bookMap: [String: BookCatalogItem] = [:]
 
     private let repository: any LibraryRepository
+    private let isGuest: Bool
+
+    // Per-lane generation tokens. Each lane commits its result only while its
+    // token is still current, so a stale completion cannot overwrite a newer
+    // refresh, and a per-lane retry invalidates only its own in-flight load.
+    @ObservationIgnored private var catalogGeneration: UInt64 = 0
+    @ObservationIgnored private var progressGeneration: UInt64 = 0
+    @ObservationIgnored private var savedGeneration: UInt64 = 0
 
     // MARK: - Init
 
-    public init(repository: any LibraryRepository) {
+    /// - Parameters:
+    ///   - repository: the library data source.
+    ///   - isGuest: when `true`, the private lanes (progress / saved) are absent
+    ///     rather than loaded — a signed-out Home renders the public catalog
+    ///     fully and never surfaces a private-lane error (D2-GUEST-SCOPE).
+    public init(repository: any LibraryRepository, isGuest: Bool = false) {
         self.repository = repository
+        self.isGuest = isGuest
     }
 
     // MARK: - Today-first structure (CF-050)
@@ -104,36 +134,135 @@ public final class HomeModel {
 
     // MARK: - Actions
 
-    /// Fetches catalog, progress, and saved state concurrently.
+    /// Fetches catalog, progress, and saved state as independent lanes.
+    ///
+    /// The lanes run concurrently but commit their results separately, so the
+    /// public catalog renders even when a private lane fails, and vice versa.
+    /// For guests the private lanes are skipped entirely (absent, not errored).
     public func fetch() async {
-        loadState = .loading
+        catalogGeneration &+= 1
+        let catalogGen = catalogGeneration
+        catalogState = .loading
+
+        guard !isGuest else {
+            // Guest: only the public catalog loads. Private lanes are absent.
+            progressState = .idle
+            savedState = .idle
+            progressItems = []
+            savedBookIds = []
+            await loadCatalog(generation: catalogGen)
+            return
+        }
+
+        progressGeneration &+= 1
+        savedGeneration &+= 1
+        let progressGen = progressGeneration
+        let savedGen = savedGeneration
+        progressState = .loading
+        savedState = .loading
+
+        async let catalog: Void = loadCatalog(generation: catalogGen)
+        async let progress: Void = loadProgress(generation: progressGen)
+        async let saved: Void = loadSaved(generation: savedGen)
+        _ = await (catalog, progress, saved)
+    }
+
+    /// Reloads ONLY the public catalog lane, leaving the private lanes untouched.
+    public func retryCatalog() async {
+        catalogGeneration &+= 1
+        let generation = catalogGeneration
+        catalogState = .loading
+        await loadCatalog(generation: generation)
+    }
+
+    /// Reloads ONLY the private progress lane. No-op for guests.
+    public func retryProgress() async {
+        guard !isGuest else { return }
+        progressGeneration &+= 1
+        let generation = progressGeneration
+        progressState = .loading
+        await loadProgress(generation: generation)
+    }
+
+    /// Reloads ONLY the private saved lane. No-op for guests.
+    public func retrySaved() async {
+        guard !isGuest else { return }
+        savedGeneration &+= 1
+        let generation = savedGeneration
+        savedState = .loading
+        await loadSaved(generation: generation)
+    }
+
+    // MARK: - Lane loaders
+
+    private func loadCatalog(generation: UInt64) async {
         do {
-            async let catalogTask = repository.getCatalog()
-            async let progressTask = repository.getProgressOverview()
-            async let savedTask = repository.getSaved()
-            let (catalog, progress, saved) = try await (catalogTask, progressTask, savedTask)
+            let catalog = try await repository.getCatalog()
+            guard generation == catalogGeneration else { return } // superseded
             books = catalog
             bookMap = Dictionary(uniqueKeysWithValues: catalog.map { ($0.bookId, $0) })
-            progressItems = progress.progress
-            savedBookIds = Set(saved)
             isShowingCachedContentOffline = false
-            loadState = .loaded
+            catalogState = .loaded
+        } catch is CancellationError {
+            return // benign stop — never a user-facing failure (AGENTS §9)
         } catch let appErr as AppError {
-            // Offline with cached content already on screen: keep the cached
-            // catalog and surface a quiet offline banner rather than an error
-            // wall (fault isolation — a failed refresh never discards a prior
-            // successful load). Any other failure, or a cold offline start with
-            // nothing cached, still shows the full error state.
+            guard generation == catalogGeneration else { return }
+            // Offline with a prior catalog on screen: retain it behind the quiet
+            // offline banner rather than replacing it with an error wall.
             if case .offline = appErr, !books.isEmpty {
                 isShowingCachedContentOffline = true
-                loadState = .loaded
+                catalogState = .loaded
             } else {
                 isShowingCachedContentOffline = false
-                loadState = .error(appErr.errorDescription ?? appErr.code)
+                catalogState = .error(appErr.errorDescription ?? appErr.code)
             }
         } catch {
+            guard generation == catalogGeneration else { return }
             isShowingCachedContentOffline = false
-            loadState = .error(error.localizedDescription)
+            catalogState = .error(error.localizedDescription)
+        }
+    }
+
+    private func loadProgress(generation: UInt64) async {
+        do {
+            let progress = try await repository.getProgressOverview()
+            guard generation == progressGeneration else { return }
+            progressItems = progress.progress
+            progressState = .loaded
+        } catch is CancellationError {
+            return
+        } catch let appErr as AppError {
+            guard generation == progressGeneration else { return }
+            // Retain cached progress through an offline refresh; never erase it.
+            if case .offline = appErr, !progressItems.isEmpty {
+                progressState = .loaded
+            } else {
+                progressState = .error(appErr.errorDescription ?? appErr.code)
+            }
+        } catch {
+            guard generation == progressGeneration else { return }
+            progressState = .error(error.localizedDescription)
+        }
+    }
+
+    private func loadSaved(generation: UInt64) async {
+        do {
+            let saved = try await repository.getSaved()
+            guard generation == savedGeneration else { return }
+            savedBookIds = Set(saved)
+            savedState = .loaded
+        } catch is CancellationError {
+            return
+        } catch let appErr as AppError {
+            guard generation == savedGeneration else { return }
+            if case .offline = appErr, !savedBookIds.isEmpty {
+                savedState = .loaded
+            } else {
+                savedState = .error(appErr.errorDescription ?? appErr.code)
+            }
+        } catch {
+            guard generation == savedGeneration else { return }
+            savedState = .error(error.localizedDescription)
         }
     }
 

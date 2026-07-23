@@ -13,27 +13,34 @@ import CoreKit
 @MainActor
 public final class DiscoverModel {
 
-    public enum LoadState: Equatable {
-        case idle
-        case loading
-        case loaded
-        case error(String)
-    }
+    public typealias LoadState = LibraryLaneState
+
+    // MARK: - Per-lane state (independent fault isolation — WP-DISCOVER-01)
+
+    /// Public catalog lane — drives the whole-screen skeleton / error / empty
+    /// treatment. The private saved lane never pulls the catalog down.
+    public private(set) var catalogState: LibraryLaneState = .idle
+    /// Private saved-books lane. Absent (`.idle`) for guests.
+    public private(set) var savedState: LibraryLaneState = .idle
+
+    /// Whole-screen load state, projected from the PUBLIC catalog lane only, so
+    /// a failed private (saved) lane can never blank the public shelves.
+    public var loadState: LoadState { catalogState }
 
     // MARK: - State
 
-    public private(set) var loadState: LoadState = .idle
     public private(set) var books: [BookCatalogItem] = []
     public private(set) var savedBookIds: Set<String> = []
 
     /// True when the latest refresh failed offline but a prior successful catalog
     /// load is still on screen — drives the quiet offline footnote banner instead
-    /// of an error wall (DESIGN_LANGUAGE_SPEC §State treatments).
+    /// of an error wall (DESIGN_LANGUAGE_SPEC §State treatments). Owned solely by
+    /// the public catalog lane so the concurrent saved lane cannot race it.
     public private(set) var isShowingCachedContentOffline = false
 
     /// True when a loaded catalog has no books — the designed empty-state signal.
     public var isContentEmpty: Bool {
-        if case .loaded = loadState { return books.isEmpty }
+        if case .loaded = catalogState { return books.isEmpty }
         return false
     }
 
@@ -41,12 +48,26 @@ public final class DiscoverModel {
     public var userInterests: [String]
 
     private let repository: any LibraryRepository
+    private let isGuest: Bool
+
+    // Per-lane generation tokens — a stale completion cannot overwrite a newer
+    // refresh, and a per-lane retry invalidates only its own in-flight load.
+    @ObservationIgnored private var catalogGeneration: UInt64 = 0
+    @ObservationIgnored private var savedGeneration: UInt64 = 0
 
     // MARK: - Init
 
-    public init(repository: any LibraryRepository, userInterests: [String] = []) {
+    /// - Parameters:
+    ///   - isGuest: when `true`, the private saved lane is absent (not errored) —
+    ///     a signed-out Discover renders the public catalog fully (D2-GUEST-SCOPE).
+    public init(
+        repository: any LibraryRepository,
+        userInterests: [String] = [],
+        isGuest: Bool = false
+    ) {
         self.repository = repository
         self.userInterests = userInterests
+        self.isGuest = isGuest
     }
 
     // MARK: - Curated shelves
@@ -104,30 +125,92 @@ public final class DiscoverModel {
 
     // MARK: - Actions
 
-    /// Fetches the full catalog and saved state concurrently.
+    /// Fetches the catalog (public) and saved state (private) as independent
+    /// lanes: the shelves render even when the saved lane fails, and for guests
+    /// the saved lane is skipped entirely (absent, not errored).
     public func fetch() async {
-        loadState = .loading
+        catalogGeneration &+= 1
+        let catalogGen = catalogGeneration
+        catalogState = .loading
+
+        guard !isGuest else {
+            savedState = .idle
+            savedBookIds = []
+            await loadCatalog(generation: catalogGen)
+            return
+        }
+
+        savedGeneration &+= 1
+        let savedGen = savedGeneration
+        savedState = .loading
+
+        async let catalog: Void = loadCatalog(generation: catalogGen)
+        async let saved: Void = loadSaved(generation: savedGen)
+        _ = await (catalog, saved)
+    }
+
+    /// Reloads ONLY the public catalog lane.
+    public func retryCatalog() async {
+        catalogGeneration &+= 1
+        let generation = catalogGeneration
+        catalogState = .loading
+        await loadCatalog(generation: generation)
+    }
+
+    /// Reloads ONLY the private saved lane. No-op for guests.
+    public func retrySaved() async {
+        guard !isGuest else { return }
+        savedGeneration &+= 1
+        let generation = savedGeneration
+        savedState = .loading
+        await loadSaved(generation: generation)
+    }
+
+    // MARK: - Lane loaders
+
+    private func loadCatalog(generation: UInt64) async {
         do {
-            async let catalogTask = repository.getCatalog()
-            async let savedTask = repository.getSaved()
-            let (catalog, saved) = try await (catalogTask, savedTask)
+            let catalog = try await repository.getCatalog()
+            guard generation == catalogGeneration else { return }
             books = catalog
-            savedBookIds = Set(saved)
             isShowingCachedContentOffline = false
-            loadState = .loaded
+            catalogState = .loaded
+        } catch is CancellationError {
+            return
         } catch let appErr as AppError {
-            // Retain cached shelves on an offline refresh; only a cold offline
-            // start (or a non-offline failure) shows the full error state.
+            guard generation == catalogGeneration else { return }
             if case .offline = appErr, !books.isEmpty {
                 isShowingCachedContentOffline = true
-                loadState = .loaded
+                catalogState = .loaded
             } else {
                 isShowingCachedContentOffline = false
-                loadState = .error(appErr.errorDescription ?? appErr.code)
+                catalogState = .error(appErr.errorDescription ?? appErr.code)
             }
         } catch {
+            guard generation == catalogGeneration else { return }
             isShowingCachedContentOffline = false
-            loadState = .error(error.localizedDescription)
+            catalogState = .error(error.localizedDescription)
+        }
+    }
+
+    private func loadSaved(generation: UInt64) async {
+        do {
+            let saved = try await repository.getSaved()
+            guard generation == savedGeneration else { return }
+            savedBookIds = Set(saved)
+            savedState = .loaded
+        } catch is CancellationError {
+            return
+        } catch let appErr as AppError {
+            guard generation == savedGeneration else { return }
+            if case .offline = appErr, !savedBookIds.isEmpty {
+                savedState = .loaded
+            } else {
+                savedState = .error(appErr.errorDescription ?? appErr.code)
+            }
+        } catch {
+            guard generation == savedGeneration else { return }
+            savedState = .error(error.localizedDescription)
         }
     }
 
