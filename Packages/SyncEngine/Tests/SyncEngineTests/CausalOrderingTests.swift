@@ -106,6 +106,40 @@ struct CausalOrderingTests {
         #expect(accountA.status == .pending)
         #expect(accountA.attemptCount == 0)
     }
+
+    // MARK: - No-silent-loss: terminal-error policy moves a stuck row to quarantine
+
+    @Test("a persistently failing mutation is quarantined (not deleted) and counted")
+    @MainActor
+    func persistentFailureBecomesCountedQuarantineNotLoss() async throws {
+        let container = causalContainer
+        let context = try freshCausalContext()
+        insertCursor(id: "stuck", bookID: "book-1", chapterID: "ch-1", in: context)
+        try context.save()
+
+        // Non-retryable error on every call: fails once per drain pass, no backoff.
+        let client = AlwaysFailClient()
+        let engine = SyncEngine(apiClient: client, container: container)
+
+        // Drain up to the terminal retry ceiling. Each pass records one failure.
+        let ceiling = SyncStore.defaultTerminalRetryCeiling
+        for _ in 0..<ceiling {
+            await engine.drainAndWait(userId: "account-a")
+        }
+
+        // The row is HELD in quarantine (never deleted), with a closed safe code.
+        let row = try #require(fetchMutation("stuck", from: context))
+        #expect(row.status == .quarantined)
+        #expect(row.lastError == MutationQuarantineReason.terminalRetryExhausted.safeCode)
+        #expect(row.attemptCount == ceiling)
+        // Count is exposed via API and observable status — no silent loss.
+        #expect(await engine.quarantinedMutationCount(userId: "account-a") == 1)
+        #expect(engine.status.quarantinedCount == 1)
+        // A further drain does not resurrect or retry the quarantined row.
+        let callsBefore = await client.callCount
+        await engine.drainAndWait(userId: "account-a")
+        #expect(await client.callCount == callsBefore)
+    }
 }
 
 // MARK: - Fixtures
@@ -177,5 +211,16 @@ private actor AlwaysApplyClient: APIClientProtocol {
         _ = endpoint
         callCount += 1
         return try JSONDecoder().decode(T.self, from: Data("{}".utf8))
+    }
+}
+
+/// Throws a terminal (non-retryable, no-backoff) error on every call.
+private actor AlwaysFailClient: APIClientProtocol {
+    private(set) var callCount = 0
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        _ = endpoint
+        callCount += 1
+        throw AppError.invalidInput("server rejected")
     }
 }

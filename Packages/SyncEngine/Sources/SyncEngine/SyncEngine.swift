@@ -46,6 +46,37 @@ enum MutationFailureCode: String, Sendable, Equatable {
     }
 }
 
+// MARK: - DispatchOutcomeClass
+
+/// Explicit per-dispatch outcome classification (WP-SYNC-03 / AMEND-SYNC-03).
+///
+/// Every drained mutation resolves to exactly one of these. **Only
+/// ``applied``/``alreadyApplied`` may remove a journal entry** — every other
+/// class retains the durable row. A non-applied class also *blocks* later
+/// mutations in the same causal stream from dispatching this pass.
+enum DispatchOutcomeClass: String, Sendable, Equatable {
+    /// Server applied the mutation; the row is removed.
+    case applied
+    /// Server proved the mutation was already applied; the row is removed.
+    case alreadyApplied = "already_applied"
+    /// A retryable failure. The row is held as `failed` and retried on a later pass.
+    case retryable
+    /// The terminal retry ceiling was crossed. The row is moved to quarantine
+    /// (held, counted, no longer retried).
+    case terminal
+    /// The row is structurally undispatchable (unknown kind, malformed payload,
+    /// missing field, unsupported version); held in quarantine.
+    case quarantined
+    /// Authentication failed; the drain pauses. The row is retained and the user
+    /// must re-authenticate before it is retried. Not success, not deletion.
+    case authPause
+
+    /// Whether this outcome removed the journal entry.
+    var didRemoveEntry: Bool {
+        self == .applied || self == .alreadyApplied
+    }
+}
+
 // MARK: - SyncEngine
 
 /// Drains the offline write outbox when connectivity is restored.
@@ -155,6 +186,16 @@ public actor SyncEngine {
         if self.lifecycleID == lifecycleID {
             activeQuizSessionOwners.removeAll()
         }
+    }
+
+    // MARK: - Quarantine visibility
+
+    /// The number of quarantined (terminal, held) mutations for a user.
+    ///
+    /// These rows are never deleted and never retried automatically; exposing the
+    /// count lets the UI/API surface that writes are held rather than vanishing.
+    public func quarantinedMutationCount(userId: String) async -> Int {
+        (try? await store.countQuarantinedMutations(userId: userId)) ?? 0
     }
 
     // MARK: - Drain trigger
@@ -303,65 +344,114 @@ public actor SyncEngine {
         await updateStatus(phase: .syncing, pendingCount: retainedCount)
         logger.info("SyncEngine: draining \(total) mutation(s)")
 
+        // Causal ordering: mutations that share a stream key (same account + same
+        // entity/book scope) are causally dependent. Once an earlier mutation in a
+        // stream does not apply, every later mutation in that same stream is held
+        // — never dispatched out of order. Independent streams keep draining.
         var remaining = retainedCount
-        for snapshot in snapshots {
-            do {
-                try Task.checkCancellation()
-                try await store.markInflight(mutationId: snapshot.mutationId)
-                try Task.checkCancellation()
-            } catch is CancellationError {
-                return
-            } catch {
-                logger.warning("SyncEngine: could not mark mutation inflight")
+        var blockedStreams: Set<String> = []
+        drainLoop: for snapshot in snapshots {
+            guard !Task.isCancelled else { return }
+
+            let streamKey = snapshot.streamKey
+            if blockedStreams.contains(streamKey) {
+                // A causal predecessor in this stream did not apply. Leave the
+                // dependent row durable and untouched (no inflight, no dispatch).
+                logger.info("SyncEngine: holding a dependent mutation behind a blocked stream")
+                continue
             }
 
+            let classification: DispatchOutcomeClass
             do {
-                try Task.checkCancellation()
-                let outcome = try await withAsyncRetry(
-                    maxAttempts: 3,
-                    initialDelay: .milliseconds(500),
-                    multiplier: 2.0,
-                    shouldRetry: { ($0 as? AppError)?.isRetryable ?? false }
-                ) { [self] in
-                    try await self.dispatchMutation(snapshot)
-                }
-                try Task.checkCancellation()
-                let didDelete = try await resolveDispatchOutcome(outcome, for: snapshot)
-                try Task.checkCancellation()
-                if didDelete {
-                    remaining -= 1
-                    await updateStatus(phase: .syncing, pendingCount: remaining)
-                    logger.info("SyncEngine: applied mutation")
-                }
+                classification = try await processSnapshot(snapshot)
             } catch is CancellationError {
                 return
-            } catch let error as AppError {
-                if error.isAuthenticationFailure {
-                    // Stop the drain — user needs to re-authenticate before we retry.
-                    logger.warning("SyncEngine: auth failure during drain, stopping")
-                    await recordFailure(snapshot: snapshot, error: error)
-                    await updateStatus(
-                        phase: .error,
-                        pendingCount: remaining,
-                        error: MutationFailureCode.authentication.rawValue
-                    )
-                    break
-                }
-                await recordFailure(snapshot: snapshot, error: error)
             } catch {
-                await recordFailure(snapshot: snapshot, error: error)
+                // processSnapshot only rethrows cancellation; any other error is a
+                // conservative hold so nothing is lost or dispatched out of order.
+                blockedStreams.insert(streamKey)
+                continue
+            }
+
+            switch classification {
+            case .applied, .alreadyApplied:
+                remaining -= 1
+                await updateStatus(phase: .syncing, pendingCount: remaining)
+                logger.info("SyncEngine: applied mutation")
+            case .authPause:
+                // Pause the whole drain — re-auth is required before any retry.
+                logger.warning("SyncEngine: auth failure during drain, pausing")
+                blockedStreams.insert(streamKey)
+                await updateStatus(
+                    phase: .error,
+                    pendingCount: remaining,
+                    error: MutationFailureCode.authentication.rawValue
+                )
+                break drainLoop
+            case .retryable, .terminal, .quarantined:
+                // Held (failed or quarantined). Block later dependents in this stream.
+                blockedStreams.insert(streamKey)
             }
         }
 
         await publishFinalDrainStatus(userId: userId, fallbackCount: remaining)
     }
 
+    /// Dispatches a single mutation and resolves its journal effect, returning the
+    /// explicit outcome class. Only cancellation is rethrown; all failure classes
+    /// are recorded durably here and reported via the return value.
+    private func processSnapshot(_ snapshot: SyncMutationSnapshot) async throws -> DispatchOutcomeClass {
+        // Best-effort inflight marking so a rapid retrigger does not double-drain.
+        do {
+            try Task.checkCancellation()
+            try await store.markInflight(mutationId: snapshot.mutationId)
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            logger.warning("SyncEngine: could not mark mutation inflight")
+        }
+
+        do {
+            try Task.checkCancellation()
+            let outcome = try await withAsyncRetry(
+                maxAttempts: 3,
+                initialDelay: .milliseconds(500),
+                multiplier: 2.0,
+                shouldRetry: { ($0 as? AppError)?.isRetryable ?? false }
+            ) { [self] in
+                try await self.dispatchMutation(snapshot)
+            }
+            try Task.checkCancellation()
+            try await resolveDispatchOutcome(outcome, for: snapshot)
+            try Task.checkCancellation()
+            switch outcome {
+            case .applied: return .applied
+            case .alreadyApplied: return .alreadyApplied
+            case .quarantined: return .quarantined
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AppError where error.isAuthenticationFailure {
+            await recordFailure(snapshot: snapshot, error: error)
+            return .authPause
+        } catch {
+            let didQuarantine = await recordFailure(snapshot: snapshot, error: error)
+            return didQuarantine ? .terminal : .retryable
+        }
+    }
+
     private func publishFinalDrainStatus(userId: String, fallbackCount: Int) async {
         guard !Task.isCancelled else { return }
         let finalCount = (try? await store.countPendingMutations(userId: userId)) ?? fallbackCount
+        let quarantinedCount = (try? await store.countQuarantinedMutations(userId: userId)) ?? 0
         guard !Task.isCancelled else { return }
         let finalPhase: SyncPhase = finalCount == 0 ? .idle : .error
-        await updateStatus(phase: finalPhase, pendingCount: finalCount)
+        await updateStatus(
+            phase: finalPhase,
+            pendingCount: finalCount,
+            quarantinedCount: quarantinedCount
+        )
 
         if finalCount == 0 {
             let now = Date()
@@ -395,33 +485,44 @@ public actor SyncEngine {
         }
     }
 
-    private func recordFailure(snapshot: SyncMutationSnapshot, error: Error) async {
-        guard !(error is CancellationError), !Task.isCancelled else { return }
+    /// Records a durable failure under the terminal-error policy.
+    /// - Returns: `true` when the row crossed the terminal retry ceiling and was
+    ///   moved to quarantine (held, counted, no longer retried).
+    @discardableResult
+    private func recordFailure(snapshot: SyncMutationSnapshot, error: Error) async -> Bool {
+        guard !(error is CancellationError), !Task.isCancelled else { return false }
         let failureCode = MutationFailureCode(error: error)
         logger.error(
             "SyncEngine: mutation failed: \(failureCode.rawValue, privacy: .public)"
         )
         do {
             try Task.checkCancellation()
-            try await store.markFailed(
+            return try await store.markFailed(
                 mutationId: snapshot.mutationId,
                 failureCode: failureCode
             )
         } catch is CancellationError {
-            return
+            return false
         } catch {
             logger.error("SyncEngine: could not record mutation failure")
+            return false
         }
     }
 
     // MARK: - Status update
 
-    private func updateStatus(phase: SyncPhase, pendingCount: Int, error: String? = nil) async {
-        let p = phase; let c = pendingCount; let e = error
+    private func updateStatus(
+        phase: SyncPhase,
+        pendingCount: Int,
+        error: String? = nil,
+        quarantinedCount: Int? = nil
+    ) async {
+        let p = phase; let c = pendingCount; let e = error; let q = quarantinedCount
         await MainActor.run {
             status.phase = p
             status.pendingCount = c
             status.lastError = e
+            if let q { status.quarantinedCount = q }
         }
     }
 }

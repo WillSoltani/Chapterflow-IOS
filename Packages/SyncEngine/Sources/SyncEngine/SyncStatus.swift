@@ -36,6 +36,11 @@ public final class SyncStatus: @unchecked Sendable {
     /// Number of mutations still waiting in the outbox (including in-flight ones).
     public var pendingCount: Int = 0
 
+    /// Number of mutations held in quarantine — terminal rows that will not be
+    /// retried and need operator recovery. Surfaced so the UI/API can show that
+    /// writes are held (not silently lost) rather than vanishing.
+    public var quarantinedCount: Int = 0
+
     /// Human-readable description of the most recent terminal failure, if any.
     public var lastError: String?
 

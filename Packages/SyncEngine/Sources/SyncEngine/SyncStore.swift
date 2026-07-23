@@ -93,6 +93,17 @@ actor SyncStore {
         return try modelContext.fetchCount(descriptor)
     }
 
+    /// Counts the quarantined mutations for a user — the terminal, held rows that
+    /// require operator recovery. Exposed so the UI/API can surface a non-zero
+    /// count instead of letting terminal failures vanish silently.
+    func countQuarantinedMutations(userId: String) throws -> Int {
+        let quarantinedStatus = MutationStatus.quarantined.rawValue
+        let descriptor = FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.userId == userId && $0.statusRaw == quarantinedStatus }
+        )
+        return try modelContext.fetchCount(descriptor)
+    }
+
     // MARK: - Status updates
 
     /// Marks a mutation as `inflight` so it isn't double-drained on rapid retriggers.
@@ -102,14 +113,34 @@ actor SyncStore {
         try modelContext.save()
     }
 
-    /// Records a failure using a closed, privacy-safe code.
-    func markFailed(mutationId: String, failureCode: MutationFailureCode) throws {
-        guard let mutation = try fetchMutation(mutationId: mutationId) else { return }
+    /// Records a failure using a closed, privacy-safe code, applying the terminal
+    /// retry policy: once a row has failed `maxAttempts` times it is moved to
+    /// `quarantined` (held, never deleted, exposed as a count) instead of being
+    /// retried forever. Returns `true` when the row crossed into quarantine.
+    @discardableResult
+    func markFailed(
+        mutationId: String,
+        failureCode: MutationFailureCode,
+        maxAttempts: Int = SyncStore.defaultTerminalRetryCeiling
+    ) throws -> Bool {
+        guard let mutation = try fetchMutation(mutationId: mutationId) else { return false }
+        let nextAttempt = mutation.attemptCount + 1
+        mutation.attemptCount = nextAttempt
+        if nextAttempt >= maxAttempts {
+            mutation.statusRaw = MutationStatus.quarantined.rawValue
+            mutation.lastError = MutationQuarantineReason.terminalRetryExhausted.safeCode
+            try modelContext.save()
+            return true
+        }
         mutation.statusRaw = MutationStatus.failed.rawValue
         mutation.lastError = failureCode.rawValue
-        mutation.attemptCount += 1
         try modelContext.save()
+        return false
     }
+
+    /// The number of failed dispatch attempts after which a mutation is
+    /// quarantined rather than retried again (terminal-error policy).
+    static let defaultTerminalRetryCeiling = 8
 
     /// Retains an unsafe-to-dispatch mutation with a closed quarantine reason.
     func markQuarantined(

@@ -17,6 +17,10 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
     case missingRequiredField = "missing_required_field"
     case ambiguousLocalDuplicate = "ambiguous_local_duplicate"
     case unsupportedPayloadVersion = "unsupported_payload_version"
+    /// A dispatch failed repeatedly up to the terminal retry ceiling. The row is
+    /// held (never deleted) and exposed as a quarantine count so it stops being
+    /// retried forever — the terminal-error policy required by AGENTS §13.
+    case terminalRetryExhausted = "terminal_retry_exhausted"
 
     var safeCode: String { "sync.quarantine.\(rawValue)" }
 }
