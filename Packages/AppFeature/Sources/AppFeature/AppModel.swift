@@ -7,6 +7,9 @@ import Networking
 import Persistence
 import PaywallFeature
 import CoreSpotlight
+#if canImport(UIKit)
+import NotificationsFeature
+#endif
 
 /// The top-level observable app state that drives `AppRootView`.
 ///
