@@ -89,6 +89,17 @@ public final class EntitlementService {
     private var storeKitStatus: SubscriptionStatus = .unknown
     private let reconciler = EntitlementReconciler()
 
+    // MARK: - Offline entitlement lease (CF2-019)
+
+    /// `true` when the last server-verified authority is recent enough that
+    /// previously-granted access is honored offline. `false` degrades the
+    /// presentation to unentitled without destroying the cached record.
+    private var entitlementAuthorityHonored = true
+    private var leaseState = EntitlementLeaseRecord()
+    private let leaseStore: EntitlementLeaseStore
+    private let leasePolicy = EntitlementLeasePolicy()
+    private let now: @Sendable () -> Date
+
     // MARK: - Dependencies
 
     private let storeKitService: any StoreKitServicing
@@ -119,18 +130,29 @@ public final class EntitlementService {
     ///   - apiClient: The authenticated API client.
     ///   - storeKitConfig: The StoreKit product ID configuration.
     ///   - store: Key-value store for the offline entitlement cache.
+    ///   - now: Injected wall-clock provider (NET-02 pattern). Defaults to the
+    ///     system clock; tests inject a fixed instant so the offline lease can be
+    ///     evaluated deterministically with no sleeps.
     public init(
         storeKitService: any StoreKitServicing,
         apiClient: any APIClientProtocol,
         storeKitConfig: StoreKitConfig,
-        store: KeyValueStore = KeyValueStore()
+        store: KeyValueStore = KeyValueStore(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.storeKitService = storeKitService
         self.apiClient = apiClient
         self.storeKitConfig = storeKitConfig
         self.store = store
+        self.now = now
+        self.leaseStore = EntitlementLeaseStore(store: store)
         // Warm from cache — offline reads work before the first network fetch.
         self.backendEntitlement = store.value(Entitlement.self, forKey: Self.cacheKey)
+        // Load the account-scoped lease sidecar and advance the monotonic
+        // high-water mark for this launch so a later clock rollback cannot extend
+        // the lease.
+        self.leaseState = leaseStore.load() ?? EntitlementLeaseRecord()
+        bumpHighWaterMark()
         updateDerivedState()
     }
 
@@ -139,13 +161,15 @@ public final class EntitlementService {
     public convenience init(
         storeKitService: any StoreKitServicing,
         apiClient: any APIClientProtocol,
-        store: KeyValueStore = KeyValueStore()
+        store: KeyValueStore = KeyValueStore(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.init(
             storeKitService: storeKitService,
             apiClient: apiClient,
             storeKitConfig: StoreKitConfig(monthlyProductID: "", annualProductID: ""),
-            store: store
+            store: store,
+            now: now
         )
     }
 
@@ -296,6 +320,8 @@ public final class EntitlementService {
             let response: EntitlementResponse = try await apiClient.send(Endpoints.getEntitlements())
             guard acceptsWork(generation: generation) else { return }
             backendEntitlement = response.entitlement
+            // Server contact succeeded — stamp fresh authority before deriving state.
+            recordAuthorityVerified()
             updateDerivedState()
             try? store.set(response.entitlement, forKey: Self.cacheKey)
         } catch is CancellationError {
@@ -420,12 +446,47 @@ public final class EntitlementService {
             lifecycleState != .paused && lifecycleState != .stopped
     }
 
+    // MARK: - Offline lease (CF2-019)
+
+    /// Records that the server just confirmed authority: stamps `lastVerifiedAt`
+    /// to the current instant and advances the monotonic high-water mark, then
+    /// persists the account-scoped sidecar.
+    private func recordAuthorityVerified() {
+        let instant = now()
+        leaseState.lastVerifiedAt = instant
+        leaseState.highWaterMark = max(leaseState.highWaterMark ?? instant, instant)
+        leaseStore.save(leaseState)
+    }
+
+    /// Advances and persists the monotonic high-water mark to the current instant
+    /// when there is an established lease to protect. Called at launch so a later
+    /// backward clock jump cannot make a stale verification look recent.
+    private func bumpHighWaterMark() {
+        guard leaseState.lastVerifiedAt != nil || leaseState.highWaterMark != nil else { return }
+        let instant = now()
+        let bumped = max(leaseState.highWaterMark ?? instant, instant)
+        guard bumped != leaseState.highWaterMark else { return }
+        leaseState.highWaterMark = bumped
+        leaseStore.save(leaseState)
+    }
+
     // MARK: - Derived state
 
     private func updateDerivedState() {
+        // Evaluate the offline lease against the injected clock. The high-water
+        // mark makes a backward clock jump unable to extend the lease.
+        let evaluation = leasePolicy.evaluate(
+            lastVerifiedAt: leaseState.lastVerifiedAt,
+            highWaterMark: leaseState.highWaterMark,
+            now: now()
+        )
+        entitlementAuthorityHonored = evaluation.verdict == .honored
+
         let backendIsPro = backendEntitlement.map { e in
             e.plan == .pro && e.proStatus == "active"
         } ?? false
+        // NOTE(red): lease evaluated above but not yet applied — cached Pro has no
+        // expiry. The green step narrows these grants by `entitlementAuthorityHonored`.
         let newIsPro = backendIsPro
         let newCanStart = backendIsPro || (backendEntitlement?.remainingFreeStarts ?? 0) > 0
         let newIsAwaitingBackendVerification = storeKitStatus.isPro && !backendIsPro
