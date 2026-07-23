@@ -270,63 +270,7 @@ public struct AppRootView: View {
         #endif
     }
 
-    // MARK: - Guest tab view
-
-    /// Tab shell for unauthenticated guests — same layout as `mainTabView` but
-    /// with the auth gate sheet and affordance pill layered on top.
-    private var guestTabView: some View {
-        guestTabShell
-            #if os(iOS)
-            .sheet(isPresented: Binding(
-                get: { model.showAuthGate },
-                set: { isPresented in
-                    if isPresented {
-                        model.showAuthGate = true
-                    } else {
-                        if model.session.authState == .signedOut {
-                            model.cancelPendingAuthNavigation()
-                        } else {
-                            model.showAuthGate = false
-                        }
-                    }
-                }
-            )) {
-                authGateSheetContent
-            }
-            #endif
-    }
-
-    private var guestTabShell: some View {
-        TabView(selection: $model.selectedTab) {
-            Tab("Home", systemImage: "house", value: AppTab.home) {
-                guestTabContent(for: .home)
-            }
-            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                guestTabContent(for: .library)
-            }
-            Tab("Reviews", systemImage: "star", value: AppTab.reviews) {
-                guestTabContent(for: .reviews)
-            }
-            Tab("Profile", systemImage: "person.crop.circle", value: AppTab.profile) {
-                guestTabContent(for: .profile)
-            }
-            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                guestTabContent(for: .settings)
-            }
-        }
-        .tabViewStyle(.sidebarAdaptable)
-        .tint(.cfAccent)
-        .safeAreaInset(edge: .bottom) {
-            GuestAffordancePill {
-                model.requestAuth(intent: .none)
-            }
-        }
-        .overlay(alignment: .top) {
-            OfflineBannerView(isOffline: !model.reachability.isConnected)
-                .padding(.top, .cfSpacing8)
-                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: model.reachability.isConnected)
-        }
-    }
+    // `guestTabView` / `guestTabShell` are defined in AppRootView+TabContent.swift (WP-NAV-02).
 
     // MARK: - Main tab view
 
