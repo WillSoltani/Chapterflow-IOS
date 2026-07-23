@@ -159,8 +159,11 @@ public struct DiscoverView: View {
 
                 // Private saved-lane fault isolation (WP-DISCOVER-01): a failed
                 // saved lane shows its own inline retry without blanking the
-                // public shelves below.
-                if model.savedState.isError {
+                // public shelves below. Gated on the lane having no retained saved
+                // state (`shouldShowSavedError`), so a refresh that fails while the
+                // shelf cards already show correct bookmarks never renders a
+                // false-failure message contradicting them.
+                if model.shouldShowSavedError {
                     savedLaneErrorRow
                 }
 

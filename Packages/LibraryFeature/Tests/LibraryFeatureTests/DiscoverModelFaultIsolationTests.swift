@@ -79,6 +79,50 @@ struct DiscoverModelFaultIsolationTests {
         #expect(savedCalls == 0)
     }
 
+    /// A NON-offline transient failure on a REFRESH that already retains saved
+    /// IDs must not render the inline saved-error row: the shelf cards still show
+    /// correct bookmarks, so the row would be a false-failure message over valid
+    /// content (AGENTS §3/§15). The lane still records the error (retryable); only
+    /// the contradicting row is suppressed.
+    @Test("a non-offline saved refresh failure keeps the row quiet over retained state")
+    func nonOfflineSavedRefreshFailureKeepsRowQuiet() async {
+        let repo = FaultInjectingLibraryRepository(
+            catalog: Fixtures.books,
+            savedBookIds: Fixtures.savedBookIds
+        )
+        let model = DiscoverModel(repository: repo)
+        await model.fetch()
+        #expect(!model.savedBookIds.isEmpty)
+        let cachedSaved = model.savedBookIds
+
+        await repo.setSavedError(.server(code: "boom", message: "saved down", requestId: nil))
+        await model.retrySaved()
+
+        // Retained saved state — the bookmarks stay correct.
+        #expect(model.savedBookIds == cachedSaved)
+        // The lane records the error…
+        #expect(model.savedState.isError)
+        // …but the inline row stays quiet over the still-correct bookmarks.
+        #expect(!model.shouldShowSavedError)
+    }
+
+    /// The complement: a saved-lane failure with NO retained saved state DOES
+    /// surface the inline row (first load over an empty saved set).
+    @Test("a saved-lane failure with no retained state surfaces the row")
+    func emptySavedFailureSurfacesRow() async {
+        let repo = FaultInjectingLibraryRepository(
+            catalog: Fixtures.books,
+            savedBookIds: Fixtures.savedBookIds,
+            savedError: .server(code: "x", message: "down", requestId: nil)
+        )
+        let model = DiscoverModel(repository: repo)
+        await model.fetch()
+
+        #expect(model.savedBookIds.isEmpty)
+        #expect(model.savedState.isError)
+        #expect(model.shouldShowSavedError)
+    }
+
     @Test("retrying the saved lane does not re-request the catalog")
     func retrySavedIsolated() async {
         let repo = FaultInjectingLibraryRepository(
@@ -108,7 +152,7 @@ struct DiscoverModelFaultIsolationTests {
 
         await repo.armCatalogHold()
         let fetch1 = Task { await model.fetch() }
-        await waitUntil { await repo.isCatalogHeld }
+        await repo.waitForCatalogHold()
 
         await repo.setCatalog(v2)
         await model.fetch()

@@ -106,6 +106,59 @@ struct HomeModelFaultIsolationTests {
         #expect(model.progressState == .loaded)
     }
 
+    /// A NON-offline transient failure (server 500 / timeout) on a REFRESH that
+    /// already has cached content must not render the inline error row over the
+    /// still-visible cards — that would be a false-failure message contradicting
+    /// valid content (AGENTS §3 truthful states, §15 cache survives). Regression
+    /// guard for the row that keyed purely on `…State.isError` while the cache was
+    /// retained. The lane still RECORDS the error (pull-to-refresh recovers it);
+    /// only the contradicting row is suppressed.
+    @Test("a non-offline refresh failure keeps cached lane rows quiet")
+    func nonOfflineRefreshFailureKeepsRowsQuiet() async {
+        let repo = Self.healthyRepo()
+        let model = HomeModel(repository: repo)
+        await model.fetch()
+        #expect(!model.continueReadingBooks.isEmpty)
+        #expect(!model.savedBooks.isEmpty)
+        let cachedProgress = model.progressItems.count
+        let cachedSaved = model.savedBookIds
+
+        // Server (non-offline) refresh failures on both private lanes.
+        await repo.setProgressError(.server(code: "boom", message: "progress down", requestId: nil))
+        await repo.setSavedError(.server(code: "boom", message: "saved down", requestId: nil))
+        await model.retryProgress()
+        await model.retrySaved()
+
+        // Cache retained — never erased by the transient failure.
+        #expect(model.progressItems.count == cachedProgress)
+        #expect(model.savedBookIds == cachedSaved)
+        #expect(!model.continueReadingBooks.isEmpty)
+        #expect(!model.savedBooks.isEmpty)
+        // The lanes RECORD the failure (retryable)…
+        #expect(model.progressState.isError)
+        #expect(model.savedState.isError)
+        // …but the inline error rows stay QUIET over the visible cached content.
+        #expect(!model.shouldShowProgressError)
+        #expect(!model.shouldShowSavedError)
+    }
+
+    /// The complement: a private-lane failure with NO cached content to fall back
+    /// on DOES surface its inline row (first load over an empty cache).
+    @Test("a private-lane failure with an empty cache surfaces the inline row")
+    func emptyCacheFailureSurfacesRow() async {
+        let repo = Self.healthyRepo(
+            progressError: .server(code: "x", message: "down", requestId: nil),
+            savedError: .server(code: "x", message: "down", requestId: nil)
+        )
+        let model = HomeModel(repository: repo)
+        await model.fetch()
+
+        #expect(model.continueReadingBooks.isEmpty)
+        #expect(model.savedBooks.isEmpty)
+        #expect(model.shouldShowProgressError)
+        #expect(model.shouldShowSavedError)
+    }
+
     // MARK: Guest scope (D2-GUEST-SCOPE) — private lanes absent, not erroring
 
     @Test("guest Home renders the public catalog and has no private lanes")
@@ -146,7 +199,7 @@ struct HomeModelFaultIsolationTests {
         // already captured.
         await repo.armCatalogHold()
         let fetch1 = Task { await model.fetch() }
-        await waitUntil { await repo.isCatalogHeld }
+        await repo.waitForCatalogHold()
 
         // Fetch #2 supersedes it and completes with v2.
         await repo.setCatalog(v2)

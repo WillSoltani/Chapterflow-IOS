@@ -207,17 +207,18 @@ public struct HomeView: View {
                 }
                 // Private-lane fault isolation (WP-DISCOVER-01): a failed private
                 // lane shows its OWN inline error + retry here without blanking the
-                // public catalog below. Cached lanes stay `.loaded` and render
-                // normally through `orderedSections`, so these appear only when a
-                // lane failed with nothing to fall back on.
-                if model.progressState.isError {
+                // public catalog below. The row is gated on the lane having NO
+                // cached content to fall back on (`shouldShow…Error`), so a
+                // refresh that fails over still-visible cards never renders a
+                // false-failure message above the very content it claims failed.
+                if model.shouldShowProgressError {
                     laneErrorRow(
                         title: "Continue Reading",
                         message: "We couldn't load where you left off.",
                         retry: { Task { await model.retryProgress() } }
                     )
                 }
-                if model.savedState.isError {
+                if model.shouldShowSavedError {
                     laneErrorRow(
                         title: "Your Library",
                         message: "We couldn't load your saved books.",

@@ -44,6 +44,20 @@ public final class DiscoverModel {
         return false
     }
 
+    // MARK: - Inline lane-error visibility (fault isolation — CF-040)
+
+    /// Whether the saved lane should surface its inline error row. The saved
+    /// lane's data (`savedBookIds`) is reflected in the bookmark state of every
+    /// shelf card; when a REFRESH fails but prior saved IDs are retained, the row
+    /// would contradict the still-correct bookmarks it sits above — a false-failure
+    /// message over valid content (AGENTS §3 truthful states, §15 cache survives a
+    /// transient failure). The lane state still RECORDS the error (pull-to-refresh
+    /// recovers it); the row appears only when the lane errored with no retained
+    /// saved state to contradict.
+    public var shouldShowSavedError: Bool {
+        savedState.isError && savedBookIds.isEmpty
+    }
+
     /// Categories the user expressed interest in (from onboarding or in-progress books).
     public var userInterests: [String]
 

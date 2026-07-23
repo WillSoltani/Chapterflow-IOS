@@ -33,6 +33,11 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
     // Catalog gate: when armed, the next `getCatalog()` suspends until released.
     private var holdCatalog = false
     private var catalogGate: CheckedContinuation<Void, Never>?
+    // Deterministic park signal: set once a `getCatalog()` call has actually
+    // suspended on the gate, so a waiter can be woken the instant it parks
+    // instead of polling a clock (which races CPU contention under `--parallel`).
+    private var catalogParked = false
+    private var parkSignal: CheckedContinuation<Void, Never>?
 
     public init(
         catalog: [BookCatalogItem] = [],
@@ -62,7 +67,10 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
     /// Arms the catalog gate so the NEXT `getCatalog()` suspends until
     /// ``releaseCatalog()`` is called. The return value is captured before the
     /// suspension, so mutating `catalogStub` afterwards affects only later calls.
-    public func armCatalogHold() { holdCatalog = true }
+    public func armCatalogHold() {
+        holdCatalog = true
+        catalogParked = false
+    }
 
     /// Releases a suspended `getCatalog()` call.
     public func releaseCatalog() {
@@ -74,6 +82,17 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
     /// `true` while a `getCatalog()` call is parked on the gate.
     public var isCatalogHeld: Bool { catalogGate != nil }
 
+    /// Suspends until an armed `getCatalog()` call has ACTUALLY parked on the
+    /// gate, then returns. This is a deterministic replacement for polling
+    /// ``isCatalogHeld`` on a wall-clock loop: the stale-completion test can no
+    /// longer flake when CPU contention under `--parallel` starves the poll.
+    /// Ordering-safe either way — if the call parks first, this returns at once;
+    /// if the waiter arrives first, it is resumed the instant the call parks.
+    public func waitForCatalogHold() async {
+        if catalogParked { return }
+        await withCheckedContinuation { parkSignal = $0 }
+    }
+
     // MARK: - LibraryRepository
 
     public func getCatalog() async throws -> [BookCatalogItem] {
@@ -82,7 +101,13 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
         let err = catalogError
         if holdCatalog {
             holdCatalog = false
-            await withCheckedContinuation { catalogGate = $0 }
+            await withCheckedContinuation { continuation in
+                catalogGate = continuation
+                // Announce the park to any deterministic waiter.
+                catalogParked = true
+                parkSignal?.resume()
+                parkSignal = nil
+            }
         }
         try Task.checkCancellation()
         if let err { throw err }

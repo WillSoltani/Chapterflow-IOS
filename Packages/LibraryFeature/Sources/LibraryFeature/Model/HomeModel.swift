@@ -101,6 +101,27 @@ public final class HomeModel {
     /// signal to show the designed empty state instead of a bare scroll view.
     public var isContentEmpty: Bool { orderedSections.isEmpty }
 
+    // MARK: - Inline lane-error visibility (fault isolation — CF-040)
+
+    /// Whether the Continue Reading lane should surface its inline error+retry
+    /// row. A lane that errored on a REFRESH but still has cached cards visible
+    /// stays QUIET: the row would otherwise sit directly above the very content
+    /// it claims failed to load — a false-failure message contradicting valid
+    /// data (AGENTS §3 truthful states, §15 cached content survives a transient
+    /// failure). The lane state still RECORDS the error so pull-to-refresh can
+    /// recover it; only the row is gated. It appears solely when the lane errored
+    /// with nothing cached to fall back on (e.g. a first load with an empty cache).
+    public var shouldShowProgressError: Bool {
+        progressState.isError && continueReadingBooks.isEmpty
+    }
+
+    /// Whether the saved lane ("Your Library") should surface its inline error
+    /// row — only when it errored AND the saved shelf has no cached books to
+    /// show, so the message never contradicts a still-populated shelf.
+    public var shouldShowSavedError: Bool {
+        savedState.isError && savedBooks.isEmpty
+    }
+
     // MARK: - Derived data
 
     /// Books the user is currently reading, sorted by most-recently-opened first.
