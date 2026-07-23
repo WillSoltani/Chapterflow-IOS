@@ -246,13 +246,12 @@ final class AppRouter {
     /// be dropped. Explicit teardown (``clearNavigationState``) is the only path
     /// that discards a queued Handoff (sign-out / account switch).
     func takePresentableHandoffFlow(hasActiveScope: Bool) -> ReadingFlow? {
-        // NOTE (WP-NAV-02 red proof): faithful relocation of the current
-        // `AppRootView.onChange(of: pendingHandoffFlow)` rule, which clears the
-        // flow BEFORE the scope guard — silently dropping a pre-scope Handoff so
-        // it can never replay. The queue-preserving fix lands in the green step.
-        let flow = pendingHandoffFlow
+        // Scope guard runs BEFORE the clear: while scope is inactive the flow
+        // stays queued in `pendingHandoffFlow` (its typed identity is preserved
+        // for replay). It is cleared only when it is actually handed back for
+        // presentation, guaranteeing exactly-once replay.
+        guard hasActiveScope, let flow = pendingHandoffFlow else { return nil }
         pendingHandoffFlow = nil
-        guard hasActiveScope else { return nil }
         return flow
     }
 

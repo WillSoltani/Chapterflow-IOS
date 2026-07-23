@@ -97,6 +97,7 @@ public struct AppRootView: View {
                     return
                 }
                 model.replayPendingNavigationRequest()
+                presentHandoffIfReady()   // replays a Handoff queued before scope was active
                 if !model.pendingAuthIntent.isNone {
                     Task { await model.replayPendingIntent { readingFlow = $0 } }
                 }
@@ -133,15 +134,8 @@ public struct AppRootView: View {
                 model.handleHandoff(bookId: bookId, chapterNumber: chapter, variantFamilyRaw: variantRaw)
             }
             // Open the reader directly when a Handoff or intent sets pendingHandoffFlow.
-            .onChange(of: model.pendingHandoffFlow) { _, flow in
-                guard let flow else { return }
-                model.pendingHandoffFlow = nil
-                guard model.hasActiveMatchingSessionScope else {
-                    readingFlow = nil
-                    return
-                }
-                if readingFlow != flow { readingFlow = flow }
-            }
+            // Pre-scope Handoffs stay queued; presented exactly once when ready.
+            .onChange(of: model.pendingHandoffFlow) { _, _ in presentHandoffIfReady() }
             .onChange(of: model.sessionCoordinator.syncStatus?.pendingCount) { oldCount, newCount in
                 guard !model.reachability.isConnected else { return }
                 guard let old = oldCount, let new = newCount, new > old else { return }
@@ -168,6 +162,13 @@ public struct AppRootView: View {
             } message: {
                 Text(SignOutFailureContent.message)
             }
+    }
+
+    /// Presents a queued Handoff reader flow iff scope is active, replaying its
+    /// exact typed identity at most once; otherwise it stays queued (not dropped).
+    private func presentHandoffIfReady() {
+        guard let flow = model.takePresentableHandoffFlow() else { return }
+        if readingFlow != flow { readingFlow = flow }
     }
 
     // MARK: - Auth-gated root content
