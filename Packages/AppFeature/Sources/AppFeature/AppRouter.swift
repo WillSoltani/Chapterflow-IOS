@@ -1,0 +1,383 @@
+import CoreKit
+import Foundation
+import LibraryFeature
+import Observation
+import PaywallFeature
+import SwiftUI
+
+/// One exact external navigation request owned by the application shell.
+///
+/// This intentionally covers only WP-NAV-01A. Journey and event destinations
+/// retain their existing safe tab fallback until WP-NAV-01B owns them.
+enum AppNavigationRequest: Sendable, Equatable {
+    case book(id: String)
+    case chapter(bookId: String, chapter: Int)
+    case review
+    case pairAccept(code: String)
+    case gift(code: String)
+    case referral(code: String)
+    case notifications
+    case paywall
+
+    var requiresActiveScope: Bool {
+        if case .book = self { return false }
+        return true
+    }
+}
+
+/// The single mutually-exclusive modal presented over the authenticated shell.
+///
+/// CF-045 (elevated to spec by AMEND-ARCH-02 §2) requires the router to own a
+/// modal enum rather than a scattered set of independent presentation booleans.
+enum AppModalRoute: Equatable {
+    case paywall(PaywallContext)
+    case subscriptionManagement
+    case notificationInbox
+}
+
+/// The single authoritative owner of all app-shell navigation.
+///
+/// WP-ARCH-02 / CF-045: this narrow `@Observable` scope owns the per-tab
+/// `NavigationPath`s (via `Router`), the selected tab, the modal enum, and the
+/// one pending prerequisite route that replays after auth. It stores **no**
+/// session-graph state — the composition root passes the session facts it needs
+/// as parameters — so no single type both stores session state and performs
+/// navigation.
+///
+/// Splitting navigation into its own observable narrows invalidation fan-out:
+/// a view that reads only `selectedTab` or a tab `Router` no longer re-renders
+/// when unrelated session-lifecycle state (display name, sync status, API
+/// health) mutates on the composition root.
+@Observable
+@MainActor
+final class AppRouter {
+
+    // MARK: - Tab selection
+
+    var selectedTab: AppTab = .home
+
+    // MARK: - Per-tab navigation stacks
+
+    let homeRouter     = Router()
+    let libraryRouter  = Router()
+    let reviewsRouter  = Router()
+    let profileRouter  = Router()
+    let settingsRouter = Router()
+
+    // MARK: - Pending prerequisite route (auth-gated replay)
+
+    /// One exact external request, plus the account it is bound to, waiting for
+    /// private-scope authority. First request wins until consumption or explicit
+    /// cancellation.
+    private struct PendingNavigation: Equatable {
+        var request: AppNavigationRequest
+        var accountID: String?
+    }
+
+    private var pendingNavigation: PendingNavigation?
+
+    /// The one exact external request waiting for private-scope authority.
+    /// Read-only to collaborators so payload and account affinity stay owned here.
+    var pendingNavigationRequest: AppNavigationRequest? { pendingNavigation?.request }
+
+    // MARK: - Deep-link presentation payloads
+
+    /// Set when a Handoff or chapter deep link should open the reader immediately.
+    var pendingHandoffFlow: ReadingFlow?
+
+    /// Set when a `chapterflow://gift/{code}` deep link lands.
+    var pendingGiftCode: String?
+
+    /// Set when a `chapterflow://ref/{code}` deep link lands.
+    var pendingReferralCode: String = ""
+
+    /// Set when a `chapterflow://pair/accept/{code}` Universal Link lands.
+    var pendingPairAcceptCode: String = ""
+
+    // MARK: - Guest auth gate
+
+    /// `true` when the user has chosen to browse without signing in.
+    var isGuestMode: Bool = false
+
+    /// Whether the auth gate sheet is currently presented.
+    var showAuthGate: Bool = false
+
+    /// The action a guest was trying to perform when they hit an auth gate.
+    var pendingAuthIntent: AuthGateIntent = .none
+
+    // MARK: - Modal presentation
+
+    /// The single mutually-exclusive modal presented over the shell.
+    var presentedModal: AppModalRoute?
+
+    // MARK: - Modal convenience accessors
+    //
+    // These preserve the historical boolean/context API for `AppRootView` sheet
+    // bindings and existing tests while the underlying storage is a single enum.
+
+    var showPaywall: Bool {
+        get { if case .paywall = presentedModal { return true } else { return false } }
+        set {
+            if newValue {
+                if case .paywall = presentedModal { return }
+                presentedModal = .paywall(.settings)
+            } else if case .paywall = presentedModal {
+                presentedModal = nil
+            }
+        }
+    }
+
+    var paywallContext: PaywallContext {
+        get {
+            if case .paywall(let context) = presentedModal { return context }
+            return .settings
+        }
+        set { presentedModal = .paywall(newValue) }
+    }
+
+    var showSubscriptionManagement: Bool {
+        get { presentedModal == .subscriptionManagement }
+        set {
+            if newValue {
+                presentedModal = .subscriptionManagement
+            } else if presentedModal == .subscriptionManagement {
+                presentedModal = nil
+            }
+        }
+    }
+
+    var showNotificationInbox: Bool {
+        get { presentedModal == .notificationInbox }
+        set {
+            if newValue {
+                presentedModal = .notificationInbox
+            } else if presentedModal == .notificationInbox {
+                presentedModal = nil
+            }
+        }
+    }
+
+    /// Presents the paywall with an exact context in one atomic mutation.
+    func presentPaywall(context: PaywallContext) {
+        presentedModal = .paywall(context)
+    }
+
+    // MARK: - Guest mode
+
+    func enterGuestMode() {
+        isGuestMode = true
+    }
+
+    // MARK: - Auth gate
+
+    func requestAuth(intent: AuthGateIntent) {
+        // One actionable request owns the auth transition. A later tap may keep
+        // the sheet visible, but cannot overwrite an exact external route.
+        guard pendingNavigation == nil else {
+            showAuthGate = true
+            return
+        }
+        guard pendingAuthIntent.isNone || pendingAuthIntent == intent else {
+            showAuthGate = true
+            return
+        }
+        pendingAuthIntent = intent
+        showAuthGate = true
+    }
+
+    /// Explicit user cancellation is the only pre-consumption path that drops
+    /// an exact pending route.
+    func cancelPendingAuthNavigation() {
+        pendingNavigation = nil
+        pendingAuthIntent = .none
+        showAuthGate = false
+    }
+
+    // MARK: - Deep-link entry
+
+    func handle(
+        deepLink: DeepLink,
+        hasActiveScope: Bool,
+        currentAccountID: String?,
+        authIsSignedOutOrUnknown: Bool
+    ) {
+        if let request = navigationRequest(from: deepLink) {
+            if request.requiresActiveScope {
+                enqueuePrivateNavigationRequest(
+                    request,
+                    hasActiveScope: hasActiveScope,
+                    currentAccountID: currentAccountID,
+                    authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+                )
+            } else {
+                if !hasActiveScope { isGuestMode = true }
+                consumeNavigationRequest(request)
+            }
+            return
+        }
+
+        // WP-NAV-01B owns exact journey/event and external-source routing.
+        // Preserve the existing safe tab fallback without inventing a detail.
+        switch deepLink {
+        case .journey, .event:
+            if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
+        case .library:
+            if !hasActiveScope { isGuestMode = true }
+            selectedTab = .library
+        case .profile:
+            if hasActiveScope { selectedTab = .profile } else { requestAuth(intent: .none) }
+        case .engagement:
+            if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
+        case .book, .chapter, .review, .pairAccept, .gift, .referral,
+             .notifications, .paywall, .unknown:
+            break
+        }
+    }
+
+    // MARK: - Pending route lifecycle
+
+    func bindPendingNavigationRequest(to accountID: String) {
+        guard var pending = pendingNavigation else { return }
+        guard let boundAccountID = pending.accountID else {
+            pending.accountID = accountID
+            pendingNavigation = pending
+            return
+        }
+        guard boundAccountID == accountID else {
+            cancelPendingAuthNavigation()
+            return
+        }
+    }
+
+    private func enqueuePrivateNavigationRequest(
+        _ request: AppNavigationRequest,
+        hasActiveScope: Bool,
+        currentAccountID: String?,
+        authIsSignedOutOrUnknown: Bool
+    ) {
+        guard request.requiresActiveScope else {
+            consumeNavigationRequest(request)
+            return
+        }
+        if hasActiveScope {
+            consumeNavigationRequest(request)
+            return
+        }
+
+        // First request wins until consumption or explicit cancellation.
+        if let pending = pendingNavigation {
+            if pending.request == request { showAuthGate = true }
+            return
+        }
+        guard pendingAuthIntent.isNone else { return }
+
+        pendingNavigation = PendingNavigation(request: request, accountID: currentAccountID)
+        if authIsSignedOutOrUnknown { isGuestMode = true }
+        showAuthGate = true
+    }
+
+    /// Replays one exact external route after the matching account scope is
+    /// active. The request remains pending if authority is not yet available.
+    func replayPendingNavigationRequest(hasActiveScope: Bool, activeAccountID: String?) {
+        guard let pending = pendingNavigation,
+              pending.request.requiresActiveScope,
+              hasActiveScope,
+              let activeAccountID else {
+            return
+        }
+        if let boundAccountID = pending.accountID, boundAccountID != activeAccountID {
+            cancelPendingAuthNavigation()
+            return
+        }
+
+        consumeNavigationRequest(pending.request)
+        pendingNavigation = nil
+        showAuthGate = false
+        isGuestMode = false
+    }
+
+    private func consumeNavigationRequest(_ request: AppNavigationRequest) {
+        switch request {
+        case .book(let id):
+            selectedTab = .library
+            libraryRouter.popToRoot()
+            libraryRouter.push(LibraryRoute.bookDetail(bookId: id))
+        case .chapter(let bookId, let chapter):
+            selectedTab = .library
+            let flow = ReadingFlow(
+                bookId: bookId,
+                chapterNumber: chapter,
+                variantFamily: .emh
+            )
+            if pendingHandoffFlow != flow { pendingHandoffFlow = flow }
+        case .review:
+            selectedTab = .reviews
+        case .pairAccept(let code):
+            pendingPairAcceptCode = code
+            selectedTab = .profile
+        case .gift(let code):
+            pendingGiftCode = code
+            selectedTab = .profile
+        case .referral(let code):
+            pendingReferralCode = code
+            selectedTab = .profile
+        case .notifications:
+            selectedTab = .home
+            presentedModal = .notificationInbox
+        case .paywall:
+            presentedModal = .paywall(.settings)
+        }
+    }
+
+    private func navigationRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
+        switch deepLink {
+        case .book(let id) where Self.isValidRouteValue(id):
+            .book(id: id)
+        case .chapter(let bookId, let chapter)
+            where Self.isValidRouteValue(bookId) && chapter > 0:
+            .chapter(bookId: bookId, chapter: chapter)
+        case .review:
+            .review
+        case .pairAccept(let code) where Self.isValidRouteValue(code):
+            .pairAccept(code: code)
+        case .gift(let code) where Self.isValidRouteValue(code):
+            .gift(code: code)
+        case .referral(let code) where Self.isValidRouteValue(code):
+            .referral(code: code)
+        case .notifications:
+            .notifications
+        case .paywall:
+            .paywall
+        default:
+            nil
+        }
+    }
+
+    private static func isValidRouteValue(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - Teardown
+
+    /// Clears the navigation surface on sign-out / account switch. The composition
+    /// root owns non-navigation presentation resets (banners, intent stores,
+    /// widget reloads) separately.
+    func clearNavigationState(preservingPendingNavigation: Bool = false) {
+        pendingHandoffFlow = nil
+        if !preservingPendingNavigation {
+            pendingNavigation = nil
+        }
+        pendingGiftCode = nil
+        pendingReferralCode = ""
+        pendingPairAcceptCode = ""
+        presentedModal = nil
+        pendingAuthIntent = .none
+        showAuthGate = false
+        homeRouter.popToRoot()
+        libraryRouter.popToRoot()
+        reviewsRouter.popToRoot()
+        profileRouter.popToRoot()
+        settingsRouter.popToRoot()
+        selectedTab = .home
+    }
+}

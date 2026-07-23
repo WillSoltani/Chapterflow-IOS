@@ -38,26 +38,6 @@ private enum SessionTransitionTarget: Equatable {
     }
 }
 
-/// One exact external navigation request owned by the application shell.
-///
-/// This intentionally covers only WP-NAV-01A. Journey and event destinations
-/// retain their existing safe tab fallback until WP-NAV-01B owns them.
-enum AppNavigationRequest: Sendable, Equatable {
-    case book(id: String)
-    case chapter(bookId: String, chapter: Int)
-    case review
-    case pairAccept(code: String)
-    case gift(code: String)
-    case referral(code: String)
-    case notifications
-    case paywall
-
-    var requiresActiveScope: Bool {
-        if case .book = self { return false }
-        return true
-    }
-}
-
 /// The top-level observable app state that drives `AppRootView`.
 ///
 /// Responsibilities:
@@ -90,24 +70,41 @@ public final class AppModel {
     public let authService: AuthService
     public let session: SessionManager
 
+    // MARK: - Navigation (owned by AppRouter)
+
+    /// The single authoritative owner of the app-shell navigation surface:
+    /// per-tab stacks, selected tab, the modal enum, and the pending
+    /// prerequisite route (WP-ARCH-02 / CF-045). The composition root holds a
+    /// stable reference and forwards its historical navigation API through it,
+    /// so no single type both stores session state and performs navigation.
+    let router = AppRouter()
+
     // MARK: - Guest browse mode
 
     /// `true` when the user has chosen to browse without signing in.
     /// `AppRootView` shows the main tab shell (Library/Discover fully public)
     /// while `authState == .signedOut && isGuestMode`.
-    public var isGuestMode: Bool = false
+    public var isGuestMode: Bool {
+        get { router.isGuestMode }
+        set { router.isGuestMode = newValue }
+    }
 
     /// Whether the auth gate sheet is currently presented.
-    public var showAuthGate: Bool = false
+    public var showAuthGate: Bool {
+        get { router.showAuthGate }
+        set { router.showAuthGate = newValue }
+    }
 
     /// The action a guest was trying to perform when they hit an auth gate.
     /// Cleared and replayed by `replayPendingIntent()` after sign-in.
-    public var pendingAuthIntent: AuthGateIntent = .none
+    public var pendingAuthIntent: AuthGateIntent {
+        get { router.pendingAuthIntent }
+        set { router.pendingAuthIntent = newValue }
+    }
 
     /// The one exact external request waiting for private-scope authority.
     /// Internal so deterministic tests can prove payload and account affinity.
-    private(set) var pendingNavigationRequest: AppNavigationRequest?
-    private var pendingNavigationAccountID: String?
+    var pendingNavigationRequest: AppNavigationRequest? { router.pendingNavigationRequest }
 
     // MARK: - Focus filter
 
@@ -123,7 +120,10 @@ public final class AppModel {
 
     // MARK: - Tab selection
 
-    public var selectedTab: AppTab = .home
+    public var selectedTab: AppTab {
+        get { router.selectedTab }
+        set { router.selectedTab = newValue }
+    }
 
     // MARK: - Handoff / deep-link reading flow
 
@@ -131,13 +131,19 @@ public final class AppModel {
     /// ``AppRootView`` observes this and presents the `ReadingFlowView` full-screen cover.
     /// Cleared by `AppRootView` once consumed.
     /// Internal because `ReadingFlow` is an AppFeature-module type.
-    var pendingHandoffFlow: ReadingFlow?
+    var pendingHandoffFlow: ReadingFlow? {
+        get { router.pendingHandoffFlow }
+        set { router.pendingHandoffFlow = newValue }
+    }
 
     // MARK: - Gift deep-link state
 
     /// Set when a `chapterflow://gift/{code}` deep link lands; cleared when the
     /// claim sheet is dismissed. `AppRootView` watches this and presents the sheet.
-    public var pendingGiftCode: String?
+    public var pendingGiftCode: String? {
+        get { router.pendingGiftCode }
+        set { router.pendingGiftCode = newValue }
+    }
 
     // MARK: - Referral deep-link state
 
@@ -148,15 +154,18 @@ public final class AppModel {
     /// through an App Store install cannot carry the code into the app automatically.
     /// This property handles the case where the app is already installed and the
     /// link opens it directly. New installs must use the manual entry flow.
-    public var pendingReferralCode: String = ""
+    public var pendingReferralCode: String {
+        get { router.pendingReferralCode }
+        set { router.pendingReferralCode = newValue }
+    }
 
-    // MARK: - Per-tab routers
+    // MARK: - Per-tab routers (owned by AppRouter)
 
-    public let homeRouter     = Router()
-    public let libraryRouter  = Router()
-    public let reviewsRouter  = Router()
-    public let profileRouter  = Router()
-    public let settingsRouter = Router()
+    public var homeRouter: Router { router.homeRouter }
+    public var libraryRouter: Router { router.libraryRouter }
+    public var reviewsRouter: Router { router.reviewsRouter }
+    public var profileRouter: Router { router.profileRouter }
+    public var settingsRouter: Router { router.settingsRouter }
 
     // MARK: - Library
 
@@ -178,7 +187,10 @@ public final class AppModel {
     /// Set when the app opens via a `chapterflow://pair/accept/{code}` Universal Link.
     /// ``ProfileView`` reads this to surface the ``AcceptInviteView`` immediately.
     /// Cleared after the sheet is dismissed.
-    public var pendingPairAcceptCode: String = ""
+    public var pendingPairAcceptCode: String {
+        get { router.pendingPairAcceptCode }
+        set { router.pendingPairAcceptCode = newValue }
+    }
 
     // MARK: - AI
 
@@ -241,13 +253,27 @@ public final class AppModel {
     public var entitlementService: EntitlementService { requiredGraph.entitlementService }
 
     /// Whether the paywall sheet is currently presented.
-    public var showPaywall: Bool = false
+    public var showPaywall: Bool {
+        get { router.showPaywall }
+        set { router.showPaywall = newValue }
+    }
 
     /// Context that controls the copy shown inside the paywall.
-    public var paywallContext: PaywallContext = .settings
+    public var paywallContext: PaywallContext {
+        get { router.paywallContext }
+        set { router.paywallContext = newValue }
+    }
 
     /// Whether the full subscription management sheet is presented.
-    public var showSubscriptionManagement: Bool = false
+    public var showSubscriptionManagement: Bool {
+        get { router.showSubscriptionManagement }
+        set { router.showSubscriptionManagement = newValue }
+    }
+
+    /// Presents the paywall with an exact context in one atomic mutation.
+    public func presentPaywall(context: PaywallContext) {
+        router.presentPaywall(context: context)
+    }
 
     // MARK: - Push notifications
 
@@ -267,7 +293,10 @@ public final class AppModel {
     public var notificationInboxModel: NotificationInboxModel { requiredGraph.notificationInboxModel }
 
     /// Whether the notification inbox sheet is currently presented.
-    public var showNotificationInbox: Bool = false
+    public var showNotificationInbox: Bool {
+        get { router.showNotificationInbox }
+        set { router.showNotificationInbox = newValue }
+    }
 
     // MARK: - Extension inbox
 
@@ -808,19 +837,10 @@ public final class AppModel {
     private func clearAccountPresentationState(
         preservingPendingNavigation: Bool = false
     ) {
-        pendingHandoffFlow = nil
-        if !preservingPendingNavigation {
-            pendingNavigationRequest = nil
-            pendingNavigationAccountID = nil
-        }
-        pendingGiftCode = nil
-        pendingReferralCode = ""
-        pendingPairAcceptCode = ""
-        showPaywall = false
-        showSubscriptionManagement = false
-        showNotificationInbox = false
-        pendingAuthIntent = .none
-        showAuthGate = false
+        // Navigation surface (tabs, stacks, modal, pending route, auth gate) is
+        // owned by the router; reset it there.
+        router.clearNavigationState(preservingPendingNavigation: preservingPendingNavigation)
+        // Non-navigation presentation state owned by the composition root.
         showsSignOutFailure = false
         extensionInboxCount = 0
         showExtensionInboxBanner = false
@@ -837,12 +857,6 @@ public final class AppModel {
             ControlCenter.shared.reloadAllControls()
         }
         #endif
-        homeRouter.popToRoot()
-        libraryRouter.popToRoot()
-        reviewsRouter.popToRoot()
-        profileRouter.popToRoot()
-        settingsRouter.popToRoot()
-        selectedTab = .home
     }
 
     private func cancelAccountBackgroundWork() async {
@@ -989,7 +1003,7 @@ public final class AppModel {
     /// Transitions into guest mode: the user browses the catalog without signing in.
     /// Called from `WelcomeView`'s "Browse without account" button.
     public func enterGuestMode() {
-        isGuestMode = true
+        router.enterGuestMode()
     }
 
     /// Captures a gated-action intent and presents the auth gate sheet.
@@ -997,27 +1011,13 @@ public final class AppModel {
     /// After the user signs in, `AppRootView` calls `replayPendingIntent()` to
     /// execute the captured action.
     public func requestAuth(intent: AuthGateIntent) {
-        // One actionable request owns the auth transition. A later tap may
-        // keep the sheet visible, but cannot overwrite an exact external route.
-        guard pendingNavigationRequest == nil else {
-            showAuthGate = true
-            return
-        }
-        guard pendingAuthIntent.isNone || pendingAuthIntent == intent else {
-            showAuthGate = true
-            return
-        }
-        pendingAuthIntent = intent
-        showAuthGate = true
+        router.requestAuth(intent: intent)
     }
 
     /// Explicit user cancellation is the only pre-consumption path that drops
     /// an exact pending route.
     public func cancelPendingAuthNavigation() {
-        pendingNavigationRequest = nil
-        pendingNavigationAccountID = nil
-        pendingAuthIntent = .none
-        showAuthGate = false
+        router.cancelPendingAuthNavigation()
     }
 
     /// Executes the pending intent after a successful sign-in.
@@ -1055,96 +1055,16 @@ public final class AppModel {
     /// Replays one exact external route after the matching account scope is
     /// active. The request remains pending if authority is not yet available.
     func replayPendingNavigationRequest() {
-        guard let request = pendingNavigationRequest,
-              request.requiresActiveScope,
-              let scope = activeMatchingScope else {
-            return
-        }
-        if let pendingNavigationAccountID,
-           pendingNavigationAccountID != scope.context.accountID {
-            cancelPendingAuthNavigation()
-            return
-        }
-
-        consumeNavigationRequest(request)
-        pendingNavigationRequest = nil
-        pendingNavigationAccountID = nil
-        showAuthGate = false
-        isGuestMode = false
+        router.replayPendingNavigationRequest(
+            hasActiveScope: activeMatchingScope != nil,
+            activeAccountID: activeMatchingScope?.context.accountID
+        )
     }
 
+    /// Binds the pending route to the authenticating account so a replay under a
+    /// different account is rejected. Session-owned; delegates to the router.
     private func bindPendingNavigationRequest(to accountID: String) {
-        guard pendingNavigationRequest != nil else { return }
-        guard let pendingNavigationAccountID else {
-            self.pendingNavigationAccountID = accountID
-            return
-        }
-        guard pendingNavigationAccountID == accountID else {
-            cancelPendingAuthNavigation()
-            return
-        }
-    }
-
-    private func enqueuePrivateNavigationRequest(_ request: AppNavigationRequest) {
-        guard request.requiresActiveScope else {
-            consumeNavigationRequest(request)
-            return
-        }
-        if activeMatchingScope != nil {
-            consumeNavigationRequest(request)
-            return
-        }
-
-        // First request wins until consumption or explicit cancellation.
-        if let pendingNavigationRequest {
-            if pendingNavigationRequest == request { showAuthGate = true }
-            return
-        }
-        guard pendingAuthIntent.isNone else { return }
-
-        pendingNavigationRequest = request
-        pendingNavigationAccountID = session.currentIdentity?.subject
-        switch session.authState {
-        case .unknown, .signedOut:
-            isGuestMode = true
-        case .signedIn, .reauthRequired, .reconnecting:
-            break
-        }
-        showAuthGate = true
-    }
-
-    private func consumeNavigationRequest(_ request: AppNavigationRequest) {
-        switch request {
-        case .book(let id):
-            selectedTab = .library
-            libraryRouter.popToRoot()
-            libraryRouter.push(LibraryRoute.bookDetail(bookId: id))
-        case .chapter(let bookId, let chapter):
-            selectedTab = .library
-            let flow = ReadingFlow(
-                bookId: bookId,
-                chapterNumber: chapter,
-                variantFamily: .emh
-            )
-            if pendingHandoffFlow != flow { pendingHandoffFlow = flow }
-        case .review:
-            selectedTab = .reviews
-        case .pairAccept(let code):
-            pendingPairAcceptCode = code
-            selectedTab = .profile
-        case .gift(let code):
-            pendingGiftCode = code
-            selectedTab = .profile
-        case .referral(let code):
-            pendingReferralCode = code
-            selectedTab = .profile
-        case .notifications:
-            selectedTab = .home
-            showNotificationInbox = true
-        case .paywall:
-            paywallContext = .settings
-            showPaywall = true
-        }
+        router.bindPendingNavigationRequest(to: accountID)
     }
 
     #if DEBUG
@@ -1250,72 +1170,19 @@ public final class AppModel {
     }
 
     public func handle(deepLink: DeepLink) {
-        if let request = navigationRequest(from: deepLink) {
-            if request.requiresActiveScope {
-                enqueuePrivateNavigationRequest(request)
-            } else {
-                if activeMatchingScope == nil { isGuestMode = true }
-                consumeNavigationRequest(request)
-            }
-            return
+        let authIsSignedOutOrUnknown: Bool
+        switch session.authState {
+        case .unknown, .signedOut:
+            authIsSignedOutOrUnknown = true
+        case .signedIn, .reauthRequired, .reconnecting:
+            authIsSignedOutOrUnknown = false
         }
-
-        // WP-NAV-01B owns exact journey/event and external-source routing.
-        // Preserve the existing safe tab fallback without inventing a detail.
-        switch deepLink {
-        case .journey, .event:
-            if activeMatchingScope != nil {
-                selectedTab = .home
-            } else {
-                requestAuth(intent: .none)
-            }
-        case .library:
-            if activeMatchingScope == nil { isGuestMode = true }
-            selectedTab = .library
-        case .profile:
-            if activeMatchingScope != nil {
-                selectedTab = .profile
-            } else {
-                requestAuth(intent: .none)
-            }
-        case .engagement:
-            if activeMatchingScope != nil {
-                selectedTab = .home
-            } else {
-                requestAuth(intent: .none)
-            }
-        case .book, .chapter, .review, .pairAccept, .gift, .referral,
-             .notifications, .paywall, .unknown:
-            break
-        }
-    }
-
-    private func navigationRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
-        switch deepLink {
-        case .book(let id) where Self.isValidRouteValue(id):
-            .book(id: id)
-        case .chapter(let bookId, let chapter)
-            where Self.isValidRouteValue(bookId) && chapter > 0:
-            .chapter(bookId: bookId, chapter: chapter)
-        case .review:
-            .review
-        case .pairAccept(let code) where Self.isValidRouteValue(code):
-            .pairAccept(code: code)
-        case .gift(let code) where Self.isValidRouteValue(code):
-            .gift(code: code)
-        case .referral(let code) where Self.isValidRouteValue(code):
-            .referral(code: code)
-        case .notifications:
-            .notifications
-        case .paywall:
-            .paywall
-        default:
-            nil
-        }
-    }
-
-    private static func isValidRouteValue(_ value: String) -> Bool {
-        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        router.handle(
+            deepLink: deepLink,
+            hasActiveScope: activeMatchingScope != nil,
+            currentAccountID: session.currentIdentity?.subject,
+            authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+        )
     }
 
     // MARK: - Push notification routing
