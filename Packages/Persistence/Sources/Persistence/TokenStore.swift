@@ -48,6 +48,40 @@ public protocol TokenStoring: Sendable {
     func save(_ tokens: StoredTokens) throws
     func load() throws -> StoredTokens?
     func delete() throws
+
+    /// Non-destructively reports the health of the persisted mirror
+    /// (D2-CORRUPTION-POLICY). Corrupt or unreadable state degrades read-only
+    /// with a typed reason; the stored bytes are never mutated.
+    func inspectHealth() -> LocalAuthStateHealth
+
+    /// The only destructive clear on a corruption. Requires explicit consent;
+    /// a non-granted consent is a no-op that returns `false`.
+    @discardableResult
+    func resetWithConsent(_ consent: LocalResetConsent) throws -> Bool
+}
+
+extension TokenStoring {
+    /// Default health probe derived from ``load()``: a decodable item is
+    /// `healthy`, a ``PersistenceError/invalidTokenData`` failure is
+    /// `corruptTokenData`, and any other read failure is `unreadableKeychain`.
+    /// Concrete stores (e.g. ``TokenStore``) may override with a probe that
+    /// avoids decoding the whole item.
+    public func inspectHealth() -> LocalAuthStateHealth {
+        do {
+            return .healthy(hasSession: try load() != nil)
+        } catch PersistenceError.invalidTokenData {
+            return .degradedReadOnly(.corruptTokenData)
+        } catch {
+            return .degradedReadOnly(.unreadableKeychain)
+        }
+    }
+
+    @discardableResult
+    public func resetWithConsent(_ consent: LocalResetConsent) throws -> Bool {
+        guard consent.isGranted else { return false }
+        try delete()
+        return true
+    }
 }
 
 // MARK: - TokenStore
