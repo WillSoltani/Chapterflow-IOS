@@ -33,6 +33,12 @@ public struct DiscoverView: View {
     private let onShowJourneys: (() -> Void)?
     private let onShowEvents: (() -> Void)?
 
+    /// - Parameter isGuest: when `true`, the private saved lane is skipped
+    ///   entirely (absent, not errored) so a signed-out Discover renders the
+    ///   public catalog fully and never surfaces `savedLaneErrorRow` to a guest
+    ///   (D2-GUEST-SCOPE). Forwarded to ``DiscoverModel`` — this is the view
+    ///   choke point that owns whether the guest flag reaches the model, mirroring
+    ///   ``HomeView``.
     public init(
         repository: any LibraryRepository,
         bookDetailRepository: any BookDetailRepository,
@@ -41,6 +47,7 @@ public struct DiscoverView: View {
         store: KeyValueStore,
         downloadManager: DownloadManager? = nil,
         accountID: String? = nil,
+        isGuest: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         userInterests: [String] = [],
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
@@ -50,7 +57,8 @@ public struct DiscoverView: View {
     ) {
         _model = State(initialValue: DiscoverModel(
             repository: repository,
-            userInterests: userInterests
+            userInterests: userInterests,
+            isGuest: isGuest
         ))
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -80,6 +88,12 @@ public struct DiscoverView: View {
         self.onShowJourneys = nil
         self.onShowEvents = nil
     }
+
+    #if DEBUG
+    /// Test-only accessor exposing the view's owned model so a view-level test can
+    /// prove the public `init` forwards guest scope to it (the choke point).
+    var testModel: DiscoverModel { model }
+    #endif
 
     // MARK: - Body
 

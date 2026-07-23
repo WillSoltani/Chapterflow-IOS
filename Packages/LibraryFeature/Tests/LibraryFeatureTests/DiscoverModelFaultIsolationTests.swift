@@ -3,6 +3,7 @@ import Testing
 import Fixtures
 import Models
 import CoreKit
+import Persistence
 
 // MARK: - WP-DISCOVER-01 — Discover lane fault isolation (CF-040)
 
@@ -47,6 +48,33 @@ struct DiscoverModelFaultIsolationTests {
         #expect(model.catalogState == .loaded)
         #expect(model.savedState == .idle)
         #expect(model.savedBookIds.isEmpty)
+        let savedCalls = await repo.savedCalls
+        #expect(savedCalls == 0)
+    }
+
+    @Test("DiscoverView public init forwards guest scope to its model (choke point)")
+    func viewInitForwardsGuestScope() async {
+        let repo = FaultInjectingLibraryRepository(
+            catalog: Fixtures.books,
+            savedBookIds: Fixtures.savedBookIds,
+            savedError: .unauthenticated
+        )
+        // Build through the PUBLIC init a signed-out surface would use. Before the
+        // fix this defaulted isGuest:false, the model called getSaved(), and the
+        // private saved lane went .error — rendering savedLaneErrorRow to a guest.
+        let view = DiscoverView(
+            repository: repo,
+            bookDetailRepository: PreviewData.bookDetailFreeLocked,
+            preferences: AppPreferences(keyPrefix: "test.discover-guest."),
+            store: KeyValueStore(keyPrefix: "test.discover-guest."),
+            isGuest: true
+        )
+        await view.testModel.fetch()
+
+        #expect(!view.testModel.books.isEmpty)
+        #expect(view.testModel.catalogState == .loaded)
+        #expect(view.testModel.savedState == .idle)
+        #expect(!view.testModel.savedState.isError)
         let savedCalls = await repo.savedCalls
         #expect(savedCalls == 0)
     }
