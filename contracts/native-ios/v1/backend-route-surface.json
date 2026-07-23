@@ -1,0 +1,218 @@
+{
+  "backendRepository": "WillSoltani/ChapterFlow",
+  "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+  "backendRevisionTimestamp": "2026-07-22T23:32:17-03:00",
+  "baselineReference": "ChapterFlow-S-Tier-Plan/revisions/v05/BASELINE_REPIN.md#backend",
+  "deployedAssumption": "deployed_equals_source_pin",
+  "deployedEvidence": "recorded_fact",
+  "expectedBackendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+  "generator": "scripts/contracts/generate_backend_route_surface.py",
+  "inScopeInputDigestSha256": "f5c5e7affbd814633627cff8d293ae6c4ae61cffa20682b6796fa09d05ae22b8",
+  "revisionMatchesPin": true,
+  "routeRoot": "app/app/api/book",
+  "routes": [
+    {
+      "exportedMethods": [
+        "DELETE",
+        "GET",
+        "PATCH",
+        "POST"
+      ],
+      "matrixRowId": "notebook",
+      "methods": {
+        "DELETE": {
+          "auth": "active_user",
+          "operationId": "notebook.delete",
+          "recorded": {
+            "queryKeys": [
+              "id",
+              "highlightId"
+            ],
+            "sourceRef": "app/app/api/book/me/notebook/route.ts:239-255",
+            "successEnvelopeKeys": [
+              "deleted"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        },
+        "GET": {
+          "auth": "active_user",
+          "operationId": "notebook.get",
+          "recorded": {
+            "queryKeys": [
+              "bookId",
+              "chapter",
+              "search",
+              "limit",
+              "cursor"
+            ],
+            "sourceRef": "app/app/api/book/me/notebook/route.ts:66-208",
+            "successEnvelopeKeys": [
+              "entries",
+              "items",
+              "totalCount",
+              "nextCursor",
+              "hasMore"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        },
+        "PATCH": {
+          "auth": "active_user",
+          "operationId": "notebook.patch",
+          "recorded": {
+            "bodyOptional": [
+              "color",
+              "snippet",
+              "anchor"
+            ],
+            "bodyRequired": [
+              "highlightId"
+            ],
+            "sourceRef": "app/app/api/book/me/notebook/route.ts:220-237",
+            "successEnvelopeKeys": [
+              "entry"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        },
+        "POST": {
+          "auth": "active_user",
+          "operationId": "notebook.post",
+          "recorded": {
+            "bodyOptional": [
+              "bookTitle",
+              "chapterTitle",
+              "type"
+            ],
+            "bodyRequired": [
+              "bookId",
+              "chapterNumber",
+              "color",
+              "snippet",
+              "anchor"
+            ],
+            "sourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-192",
+            "successEnvelopeKeys": [
+              "entry"
+            ],
+            "successStatus": 201
+          },
+          "successTransport": "book_ok_envelope"
+        }
+      },
+      "routeTemplate": "/book/me/notebook",
+      "sourcePath": "app/app/api/book/me/notebook/route.ts",
+      "sourceSha256": "0c101cc0b8e309753c56bf6de9908709800b0862eb329fa8b52ff6f63c86bffe"
+    },
+    {
+      "exportedMethods": [
+        "POST"
+      ],
+      "matrixRowId": "ask-the-book",
+      "methods": {
+        "POST": {
+          "auth": "active_user",
+          "operationId": "ask-book.post",
+          "recorded": {
+            "bodyOptional": [
+              "history"
+            ],
+            "bodyRequired": [
+              "question"
+            ],
+            "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:46-388",
+            "successEnvelopeKeys": []
+          },
+          "successTransport": "sse_stream"
+        }
+      },
+      "routeTemplate": "/book/books/{bookId}/ask",
+      "sourcePath": "app/app/api/book/books/[bookId]/ask/route.ts",
+      "sourceSha256": "b88e6130a4a4c08171b6bef54ad8ed97015f12be5578207da4e38eca9b2ee18c"
+    },
+    {
+      "exportedMethods": [
+        "GET"
+      ],
+      "matrixRowId": "audio-narration-plan",
+      "methods": {
+        "GET": {
+          "auth": "active_user",
+          "operationId": "audio-plan.get",
+          "recorded": {
+            "queryKeys": [
+              "mode",
+              "tone",
+              "variant"
+            ],
+            "sourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549",
+            "successEnvelopeKeys": []
+          },
+          "successTransport": "raw_json_body"
+        }
+      },
+      "routeTemplate": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
+      "sourcePath": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts",
+      "sourceSha256": "8606442d7ec3e0893c67c4f19d74151f8927970eed5f591bc54973dd76e6d717"
+    },
+    {
+      "exportedMethods": [
+        "POST"
+      ],
+      "matrixRowId": "quiz-submit",
+      "methods": {
+        "POST": {
+          "auth": "active_user",
+          "operationId": "quiz-submit.post",
+          "recorded": {
+            "bodyOptional": [
+              "attemptNumber",
+              "timeSpentSeconds",
+              "tone",
+              "timezone"
+            ],
+            "bodyRequired": [
+              "responses"
+            ],
+            "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts:61-74",
+            "successEnvelopeKeys": [
+              "__learning_loop_payload__"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        }
+      },
+      "routeTemplate": "/book/me/quiz/{bookId}/{chapterNumber}/submit",
+      "sourcePath": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts",
+      "sourceSha256": "0a8d212960237680bd95deac0900c73d68cecc26d45df408ae10b2b18dd6b2f5"
+    },
+    {
+      "exportedMethods": [
+        "POST"
+      ],
+      "matrixRowId": "quiz-load-check-events",
+      "methods": {
+        "POST": {
+          "auth": "active_user",
+          "operationId": "quiz-check.post",
+          "recorded": {
+            "bodyRequired": [
+              "responses",
+              "attemptNumber"
+            ],
+            "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts:217",
+            "successEnvelopeKeys": [
+              "results"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        }
+      },
+      "routeTemplate": "/book/me/quiz/{bookId}/{chapterNumber}/check",
+      "sourcePath": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts",
+      "sourceSha256": "8f16866c63e7588bd77c371f69d0b55ad234bbabe29dbc36077893f155b2df9e"
+    }
+  ],
+  "schemaVersion": "chapterflow-backend-route-surface-v1"
+}
