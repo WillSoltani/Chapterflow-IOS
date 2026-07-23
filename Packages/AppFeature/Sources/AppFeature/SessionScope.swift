@@ -187,6 +187,10 @@ final class SessionPrivateGraph {
     let syncEngine: SyncEngine
     let downloadManager: DownloadManager
     let analytics: DefaultAnalyticsClient
+    /// Account-scoped analytics-consent service (CF-029 / PRIV-02). Owns the
+    /// persisted consent decision and drives `analytics.setConsent`; handed to
+    /// `SettingsModel` so the Privacy toggle reaches the live facade (WP-WIRE-02).
+    let privacyService: PrivacySettingsService
 
     let permit: SessionWorkPermit
     private let teardownPermit: SessionWorkPermit
@@ -359,11 +363,25 @@ final class SessionPrivateGraph {
                 try? await analyticsTokenProvider.validToken()
             }
         )
-        analytics = try DefaultAnalyticsClient.makeDurable(
-            transport: analyticsTransport,
+        // Hydrate the live facade from the account's PERSISTED consent (PRIV-02):
+        // a returning reader who opted in starts collecting, everyone else stays
+        // deny-by-default. The same store backs the Settings toggle below, so the
+        // hydration read and later writes can never disagree (WP-WIRE-02).
+        let consentStore = UserDefaultsAnalyticsConsentStore()
+        let analyticsWiring = try AccountAnalyticsComposition.make(
             storageNamespace: context.storageNamespace,
-            workPermit: permit
+            store: consentStore,
+            makeClient: { consent in
+                try DefaultAnalyticsClient.makeDurable(
+                    transport: analyticsTransport,
+                    consent: consent,
+                    storageNamespace: context.storageNamespace,
+                    workPermit: permit
+                )
+            }
         )
+        analytics = analyticsWiring.analytics
+        privacyService = analyticsWiring.privacyService
     }
 
     func activate() async {

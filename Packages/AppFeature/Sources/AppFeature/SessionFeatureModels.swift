@@ -40,7 +40,10 @@ final class SessionFeatureModels {
                 triggerSync: { [syncEngine = graph.syncEngine] userId in
                     await syncEngine.triggerDrain(userId: userId)
                 }
-            )
+            ),
+            // Real consent seam (WP-WIRE-02): the toggle reaches the live
+            // analytics facade instead of the default no-op applyConsent.
+            privacyService: graph.privacyService
         )
     }
 
