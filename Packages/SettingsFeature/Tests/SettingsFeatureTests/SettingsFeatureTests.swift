@@ -461,9 +461,9 @@ struct SettingsModelReadingSettingsJournalTests {
         #expect(repo.patchedSettings == nil)
     }
 
-    @Test("the live journal writes a coalesced, retryable outbox row and triggers a drain")
+    @Test("the live journal appends a fresh-UUID retryable row per write and triggers a drain")
     @MainActor
-    func liveJournalWritesCoalescedRetryableRow() async throws {
+    func liveJournalAppendsFreshRowPerWrite() async throws {
         let container = try PersistenceController.makeDefault(storage: .inMemory).container
         let drained = DrainSpy()
         let journal = PendingMutationReadingSettingsJournal(
@@ -481,19 +481,30 @@ struct SettingsModelReadingSettingsJournalTests {
         )
 
         let rows = try container.mainContext.fetch(FetchDescriptor<PendingMutation>(
-            predicate: #Predicate { $0.userId == "live-account" }
+            predicate: #Predicate { $0.userId == "live-account" },
+            sortBy: [SortDescriptor(\.createdAt)]
         ))
-        // Coalesced last-write-wins: a single retryable row carrying the newest values.
-        #expect(rows.count == 1)
-        let row = try #require(rows.first)
-        #expect(row.mutationId == "reading-settings:live-account")
-        #expect(row.kind == .readingSettings)
-        #expect(row.status == .pending)
-        let payload = try row.decodePayload(as: ReadingSettingsPayload.self)
+        // Fresh-UUID row per write (progressCursor pattern): a distinct durable row
+        // for each edit rather than an in-place overwrite that a concurrent drain
+        // could race. The `settings` causal stream drains them FIFO, so the newest
+        // write wins server-side without destroying an inflight row.
+        #expect(rows.count == 2)
+        #expect(Set(rows.map(\.mutationId)).count == 2)
+        for row in rows {
+            #expect(row.kind == .readingSettings)
+            #expect(row.status == .pending)
+        }
+        // Ordered last-write-wins: the newest values are the final row in the stream.
+        let latest = try #require(rows.last)
+        let payload = try latest.decodePayload(as: ReadingSettingsPayload.self)
         #expect(payload.defaultDepth == "hard")
         #expect(payload.readingTone == "competitive")
         #expect(payload.fontScale == 1.4)
         #expect(payload.audioSpeed == 2.0)
+        // The earlier write is retained as its own row (not silently dropped).
+        let first = try #require(rows.first)
+        let firstPayload = try first.decodePayload(as: ReadingSettingsPayload.self)
+        #expect(firstPayload.defaultDepth == "easy")
         #expect(await drained.userIds == ["live-account", "live-account"])
     }
 }

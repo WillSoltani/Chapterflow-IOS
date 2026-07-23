@@ -29,9 +29,11 @@ public enum MutationKind: String, Sendable, CaseIterable {
     case readingSession
     /// Persist the user's reading preferences (`PATCH /book/me/settings`).
     ///
-    /// Last-write-wins per account: the outbox coalesces rapid preference edits
-    /// into a single durable row (stable per-account `mutationId`) so an offline
-    /// or failed settings PATCH is retried later rather than silently discarded.
+    /// Last-write-wins per account: each preference edit appends a fresh-UUID row
+    /// (like `progressCursor`) and the account-wide `settings` causal stream drains
+    /// them in `createdAt` order, so an offline or failed settings PATCH is retried
+    /// later rather than silently discarded — and no row is overwritten while a
+    /// concurrent drain holds it inflight.
     case readingSettings
 }
 

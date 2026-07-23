@@ -15,17 +15,31 @@ private let journalLog = Logger(subsystem: "com.chapterflow.settings", category:
 /// outbox as a retryable ``PendingMutation`` and drains through the SyncEngine, so
 /// no preference change is lost when the network is down or the PATCH fails.
 public protocol ReadingSettingsJournaling: Sendable {
-    /// Durably queues `settings` for `userId` as a retryable outbox mutation
-    /// (last-write-wins per account), then requests a sync drain.
+    /// Durably queues `settings` for `userId` as a retryable outbox mutation, then
+    /// requests a sync drain. Each call appends a distinct row; the account-wide
+    /// `settings` causal stream serialises them FIFO so the newest write wins.
     func enqueueReadingSettings(_ settings: UserReadingSettings, userId: String) async
 }
 
 // MARK: - Live implementation
 
 /// Writes reading-settings changes into the account-scoped ``PendingMutation``
-/// outbox and triggers a drain. Rapid picker edits coalesce into a single durable
-/// row per account (stable `mutationId`) so the outbox never accumulates one PATCH
-/// per tick, matching the `settings` causal-stream, last-write-wins contract.
+/// outbox and triggers a drain.
+///
+/// Every call appends a **fresh-UUID** row — the same last-write-wins pattern as
+/// `progressCursor` — rather than overwriting a single stable-id row. Overwriting
+/// was unsafe: the journal writes on `SettingsModel`'s MainActor debounce task via
+/// one `ModelContext` while the `SyncEngine` drains on its actor via another
+/// context on the same container, and nothing serialises them. A coalescing
+/// overwrite could reset a row the drain had already marked `.inflight` and
+/// snapshotted, so when that in-flight write applied and its row was deleted by
+/// `mutationId`, the newer overwritten value was destroyed with no journal row and
+/// no failed state (silent mutation loss, AGENTS §13). It also reused one
+/// idempotency key across distinct payloads, which an idempotency-honouring backend
+/// would collapse into the first write. Appending a distinct row per write closes
+/// both: the account-wide `settings` causal stream drains these in `createdAt`
+/// order so the newest preference wins server-side, and each row carries its own
+/// idempotency key.
 public struct PendingMutationReadingSettingsJournal: ReadingSettingsJournaling {
     private let container: ModelContainer
     private let triggerSync: @Sendable (String) async -> Void
@@ -39,7 +53,6 @@ public struct PendingMutationReadingSettingsJournal: ReadingSettingsJournaling {
     }
 
     public func enqueueReadingSettings(_ settings: UserReadingSettings, userId: String) async {
-        let mutationId = Self.mutationId(userId: userId)
         let payload = ReadingSettingsPayload(
             defaultDepth: settings.defaultDepth,
             readingTone: settings.readingTone,
@@ -48,43 +61,22 @@ public struct PendingMutationReadingSettingsJournal: ReadingSettingsJournaling {
         )
         do {
             let context = ModelContext(container)
-            let json = try Self.encode(payload)
-            let existing = try context.fetch(
-                FetchDescriptor<PendingMutation>(
-                    predicate: #Predicate { $0.mutationId == mutationId }
-                )
-            ).first
-            if let existing {
-                // Coalesce: overwrite the still-queued row with the newest values
-                // and reset it to a fresh retryable state (last-write-wins).
-                existing.payloadJSON = json
-                existing.kindRaw = MutationKind.readingSettings.rawValue
-                existing.statusRaw = MutationStatus.pending.rawValue
-                existing.attemptCount = 0
-                existing.lastError = nil
-            } else {
-                context.insert(PendingMutation(
-                    mutationId: mutationId,
-                    userId: userId,
-                    kindRaw: MutationKind.readingSettings.rawValue,
-                    payloadJSON: json
-                ))
-            }
+            // Fresh-UUID row per write (default `mutationId`): never mutate a row a
+            // concurrent drain may have already marked inflight. The `settings`
+            // causal stream orders these last-write-wins; the distinct id is also
+            // the per-write idempotency key stamped by the SyncEngine dispatch.
+            let mutation = try PendingMutation.make(
+                userId: userId,
+                kind: .readingSettings,
+                payload: payload
+            )
+            context.insert(mutation)
             try context.save()
         } catch {
             journalLog.warning("Failed to enqueue reading-settings mutation")
             return
         }
         await triggerSync(userId)
-    }
-
-    /// Stable per-account outbox identity so repeated edits coalesce rather than
-    /// accumulate, and every retry of one logical write reuses one idempotency key.
-    static func mutationId(userId: String) -> String { "reading-settings:\(userId)" }
-
-    private static func encode(_ payload: ReadingSettingsPayload) throws -> String {
-        let data = try JSONEncoder().encode(payload)
-        return String(bytes: data, encoding: .utf8) ?? "{}"
     }
 }
 
