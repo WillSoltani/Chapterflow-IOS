@@ -222,6 +222,39 @@ struct NetworkingTests {
         #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer bearer-token")
     }
 
+    // MARK: WP-IDEMPOTENCY-01 — stable mutation identity on the wire
+
+    @Test("an idempotency key is emitted as the Idempotency-Key header")
+    func idempotencyKeyEmittedAsHeader() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in
+            .init(statusCode: 200, body: #"{"savedBookIds":[]}"#.data(using: .utf8)!)
+        }
+        let (client, _) = TestFactory.client(token: "bearer-token")
+
+        let endpoint = try Endpoints.toggleSaved(bookId: "book-a", saved: true)
+        let _: [String: [String]] = try await client.send(endpoint, idempotencyKey: "mutation-uuid-123")
+
+        let req = try #require(StubURLProtocol.recordedRequests.first)
+        #expect(req.value(forHTTPHeaderField: "Idempotency-Key") == "mutation-uuid-123")
+    }
+
+    @Test("a request without an idempotency key sends no Idempotency-Key header")
+    func noIdempotencyKeyMeansNoHeader() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in
+            .init(statusCode: 200, body: #"{"savedBookIds":[]}"#.data(using: .utf8)!)
+        }
+        let (client, _) = TestFactory.client(token: "bearer-token")
+
+        let _: [String: [String]] = try await client.send(
+            try Endpoints.toggleSaved(bookId: "book-a", saved: true)
+        )
+
+        let req = try #require(StubURLProtocol.recordedRequests.first)
+        #expect(req.value(forHTTPHeaderField: "Idempotency-Key") == nil)
+    }
+
     // MARK: 401 refresh + retry
 
     @Test("401 unauthenticated triggers one refresh then retries and succeeds")

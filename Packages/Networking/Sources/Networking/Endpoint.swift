@@ -10,11 +10,8 @@ public enum HTTPMethod: String, Sendable {
 }
 
 /// A value-type description of a single API request, resolved against
-/// `AppConfig.apiBaseURL` by the ``APIClient``.
-///
-/// `Endpoint` is `Sendable`: any request body is encoded to `Data` at
-/// construction time (via ``JSONCoding``), so the value can cross actor
-/// boundaries freely.
+/// `AppConfig.apiBaseURL` by the ``APIClient``. `Sendable`: any request body is
+/// encoded to `Data` at construction, so it can cross actor boundaries freely.
 public struct Endpoint: Sendable, Equatable {
     /// The HTTP method.
     public let method: HTTPMethod
@@ -30,6 +27,9 @@ public struct Endpoint: Sendable, Equatable {
     /// An explicit reliability override. Existing endpoint factories leave this
     /// unset so the conservative HTTP-method default remains authoritative.
     var reliabilityPolicyOverride: EndpointReliabilityPolicy? = nil
+    /// Stable client mutation identity → `Idempotency-Key` header; stamped by
+    /// ``APIClientProtocol/send(_:idempotencyKey:)`` for retryable durable writes.
+    public internal(set) var idempotencyKey: String? = nil
 
     /// Creates an endpoint with an already-encoded (or absent) body.
     public init(

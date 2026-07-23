@@ -544,6 +544,13 @@ public actor APIClient: APIClientProtocol {
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
+        // Stable client mutation identity for retryable durable writes. The same
+        // value is reused across every retry of a journal entry, so the backend
+        // can dedupe repeat submissions. A backend without dedupe ignores it.
+        if let idempotencyKey = endpoint.idempotencyKey, !idempotencyKey.isEmpty {
+            request.setValue(idempotencyKey, forHTTPHeaderField: idempotencyHeaderName)
+        }
+
         if endpoint.requiresAuth {
             guard let token = try await tokenProvider.validToken() else {
                 throw AppError.unauthenticated

@@ -72,7 +72,7 @@ extension SyncEngine {
         let endpoint = try Endpoints.patchBookCursor(
             bookId: payload.bookId, chapterId: payload.chapterId
         )
-        let _: BookStateResponseEnvelope = try await apiClient.send(endpoint)
+        let _: BookStateResponseEnvelope = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
     }
 
@@ -84,7 +84,7 @@ extension SyncEngine {
             // Update existing entry.
             let body = NotebookUpdateRequest(content: payload.content, tags: nil)
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
-            let _: NotebookUpdateResponse = try await apiClient.send(endpoint)
+            let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
             if let localAnnotationID = payload.localAnnotationId {
                 guard !localAnnotationID.isEmpty else {
@@ -119,7 +119,7 @@ extension SyncEngine {
                 anchor: anchor
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
-            let response: NotebookCreateResponse = try await apiClient.send(endpoint)
+            let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
             try Task.checkCancellation()
             if let localAnnotationID = payload.localAnnotationId {
                 try await store.reconcileAnnotationCreate(
@@ -139,7 +139,7 @@ extension SyncEngine {
         if let entryId = payload.entryId {
             let body = NotebookUpdateRequest(content: nil, tags: nil)
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
-            let _: NotebookUpdateResponse = try await apiClient.send(endpoint)
+            let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
             if let localAnnotationID = payload.localAnnotationId {
                 guard !localAnnotationID.isEmpty else {
@@ -171,7 +171,7 @@ extension SyncEngine {
                 anchor: anchor
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
-            let response: NotebookCreateResponse = try await apiClient.send(endpoint)
+            let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
             try Task.checkCancellation()
             if let localAnnotationID = payload.localAnnotationId {
                 try await store.reconcileAnnotationCreate(
@@ -192,7 +192,7 @@ extension SyncEngine {
             return .quarantined(.missingRequiredField)
         }
         let endpoint = Endpoints.deleteNotebookEntry(entryId: payload.serverEntryId)
-        let _: NotebookDeleteResponse = try await apiClient.send(endpoint)
+        let _: NotebookDeleteResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         try Task.checkCancellation()
         try await store.removeConfirmedAnnotationDelete(
             localAnnotationId: payload.localAnnotationId,
@@ -213,7 +213,7 @@ extension SyncEngine {
             }
             let card: WrappedCard?
         }
-        let _: GradeResponse = try await apiClient.send(endpoint)
+        let _: GradeResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
     }
 
@@ -236,7 +236,7 @@ extension SyncEngine {
                 struct WrappedCommitment: Decodable, Sendable { let commitmentId: String? }
                 let commitment: WrappedCommitment?
             }
-            let _: CommitmentUpdateResponse = try await apiClient.send(endpoint)
+            let _: CommitmentUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
             // Create new commitment.
             guard let ifStatement = payload.ifStatement,
@@ -255,7 +255,7 @@ extension SyncEngine {
                 struct WrappedCommitment: Decodable, Sendable { let commitmentId: String? }
                 let commitment: WrappedCommitment?
             }
-            let _: CommitmentCreateResponse = try await apiClient.send(endpoint)
+            let _: CommitmentCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         }
         return .applied
     }
@@ -265,7 +265,7 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: SavedTogglePayload.self)
         let endpoint = try Endpoints.toggleSaved(bookId: payload.bookId, saved: payload.saved)
-        let _: SavedBooksResponse = try await apiClient.send(endpoint)
+        let _: SavedBooksResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
     }
 
@@ -282,7 +282,7 @@ extension SyncEngine {
         struct SessionResponse: Decodable, Sendable {
             let sessionId: String?
         }
-        let _: SessionResponse = try await apiClient.send(endpoint)
+        let _: SessionResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
     }
 
