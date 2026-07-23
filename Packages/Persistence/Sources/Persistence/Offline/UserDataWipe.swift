@@ -1,14 +1,40 @@
 import Foundation
 import SwiftData
 
+// MARK: - UnsyncedRetentionWarning
+
+/// A typed warning surfaced when signing out leaves unsynced, account-bound
+/// writes retained on device (D2-UNSYNCED-SIGNOUT =
+/// RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN).
+///
+/// The retained ``PendingMutation`` rows stay account-scoped (`userId`) in the
+/// data-protected SwiftData store and replay only after the same account signs
+/// back in — a different account never observes or replays them. UI copy for this
+/// warning is owned by the presentation layer (DESIGN_LANGUAGE_SPEC voice); this
+/// value is the model-level signal it renders.
+public struct UnsyncedRetentionWarning: Sendable, Equatable {
+    /// The account (Cognito subject) whose unsynced writes were retained.
+    public let accountID: String
+    /// How many account-bound writes were retained across sign-out.
+    public let retainedWriteCount: Int
+
+    public init(accountID: String, retainedWriteCount: Int) {
+        self.accountID = accountID
+        self.retainedWriteCount = retainedWriteCount
+    }
+}
+
 // MARK: - UserDataWipe
 
-/// Deletes all cached rows and pending mutations owned by a given user.
-///
-/// Called on sign-out. Leaves rows belonging to other users intact
+/// Deletes cached rows owned by a given user, leaving other users' rows intact
 /// (relevant when the device is shared or has multiple accounts).
 public enum UserDataWipe {
-    /// Deletes every offline-schema row for `userId` from `context` and saves.
+    /// Deletes every offline-schema row for `userId` from `context` and saves,
+    /// including unsynced ``PendingMutation`` writes.
+    ///
+    /// This is the **consented account-erasure** primitive (delete-account /
+    /// explicit reset), NOT the sign-out path. Sign-out must retain unsynced writes
+    /// via ``wipeCacheRetainingUnsyncedWrites(userId:context:)``.
     ///
     /// This is a synchronous main-actor operation. For background wipes,
     /// use ``BackgroundStore.wipeUserData(userId:)``.
@@ -40,6 +66,57 @@ public enum UserDataWipe {
         try context.delete(model: CachedDownloadedSegment.self,
                            where: #Predicate<CachedDownloadedSegment> { $0.userId == uid })
         try context.save()
+    }
+
+    /// Sign-out wipe that RETAINS unsynced account-bound writes.
+    ///
+    /// Deletes only the rebuildable, server-authoritative cache for `userId`
+    /// (re-fetched on next sign-in) and deliberately leaves that user's
+    /// ``PendingMutation`` outbox in place, account-scoped and data-protected, so
+    /// no unsynced write is silently lost at sign-out
+    /// (RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN). Rows owned by other accounts are
+    /// untouched.
+    ///
+    /// - Returns: a typed ``UnsyncedRetentionWarning`` when one or more writes were
+    ///   retained, or `nil` when the account had nothing unsynced.
+    @MainActor
+    @discardableResult
+    public static func wipeCacheRetainingUnsyncedWrites(
+        userId: String,
+        context: ModelContext
+    ) throws -> UnsyncedRetentionWarning? {
+        let uid = userId
+        try context.delete(model: CachedBook.self,
+                           where: #Predicate<CachedBook> { $0.userId == uid })
+        try context.delete(model: CachedChapter.self,
+                           where: #Predicate<CachedChapter> { $0.userId == uid })
+        try context.delete(model: CachedManifest.self,
+                           where: #Predicate<CachedManifest> { $0.userId == uid })
+        try context.delete(model: CachedProgress.self,
+                           where: #Predicate<CachedProgress> { $0.userId == uid })
+        try context.delete(model: CachedBookState.self,
+                           where: #Predicate<CachedBookState> { $0.userId == uid })
+        try context.delete(model: CachedQuizState.self,
+                           where: #Predicate<CachedQuizState> { $0.userId == uid })
+        try context.delete(model: CachedNotebookEntry.self,
+                           where: #Predicate<CachedNotebookEntry> { $0.userId == uid })
+        try context.delete(model: CachedHighlight.self,
+                           where: #Predicate<CachedHighlight> { $0.userId == uid })
+        try context.delete(model: CachedReviewCard.self,
+                           where: #Predicate<CachedReviewCard> { $0.userId == uid })
+        try context.delete(model: CachedBookDownload.self,
+                           where: #Predicate<CachedBookDownload> { $0.userId == uid })
+        try context.delete(model: CachedDownloadedSegment.self,
+                           where: #Predicate<CachedDownloadedSegment> { $0.userId == uid })
+        // PendingMutation is intentionally NOT deleted — unsynced writes are retained.
+        try context.save()
+
+        let retained = try context.fetchCount(
+            FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == uid })
+        )
+        return retained > 0
+            ? UnsyncedRetentionWarning(accountID: userId, retainedWriteCount: retained)
+            : nil
     }
 }
 

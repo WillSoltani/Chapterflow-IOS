@@ -584,6 +584,69 @@ struct OfflineSchemaTests {
             )
             #expect(mutationsB.count == 1)
         }
+
+        // D2-UNSYNCED-SIGNOUT = RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN.
+        @MainActor
+        @Test("sign-out wipe retains the account's unsynced writes and warns")
+        func signOutRetainsUnsyncedWrites() throws {
+            let context = try OfflineSchemaTests().freshContext()
+
+            // Account A has rebuildable cache AND two unsynced writes; account B has one.
+            context.insert(try CachedBook.from(sampleBook, userId: "user-A"))
+            context.insert(try CachedManifest.from(sampleManifest, userId: "user-A"))
+            for _ in 0..<2 {
+                context.insert(PendingMutation(
+                    mutationId: UUID().uuidString,
+                    userId: "user-A",
+                    kindRaw: MutationKind.reviewGrade.rawValue,
+                    payloadJSON: "{}"
+                ))
+            }
+            context.insert(PendingMutation(
+                mutationId: UUID().uuidString,
+                userId: "user-B",
+                kindRaw: MutationKind.progressCursor.rawValue,
+                payloadJSON: "{}"
+            ))
+            try context.save()
+
+            // Contrast: the consented-erasure primitive DROPS unsynced writes.
+            // The sign-out primitive must RETAIN them instead.
+            let warning = try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+                userId: "user-A", context: context
+            )
+
+            // Rebuildable cache for A is gone.
+            #expect(try context.fetchCount(
+                FetchDescriptor<CachedBook>(predicate: #Predicate { $0.userId == "user-A" })
+            ) == 0)
+            // A's unsynced writes are RETAINED, account-scoped.
+            #expect(try context.fetchCount(
+                FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == "user-A" })
+            ) == 2)
+            // A typed warning is surfaced with the retained count.
+            #expect(warning == UnsyncedRetentionWarning(accountID: "user-A", retainedWriteCount: 2))
+            // Account B is untouched — no cross-account effect.
+            #expect(try context.fetchCount(
+                FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == "user-B" })
+            ) == 1)
+        }
+
+        @MainActor
+        @Test("sign-out wipe with nothing unsynced surfaces no warning")
+        func signOutNoUnsyncedNoWarning() throws {
+            let context = try OfflineSchemaTests().freshContext()
+            context.insert(try CachedBook.from(sampleBook, userId: "user-A"))
+            try context.save()
+
+            let warning = try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+                userId: "user-A", context: context
+            )
+            #expect(warning == nil)
+            #expect(try context.fetchCount(
+                FetchDescriptor<CachedBook>(predicate: #Predicate { $0.userId == "user-A" })
+            ) == 0)
+        }
     }
 
     // MARK: - V7 schema boot
