@@ -25,6 +25,12 @@ public final class HomeModel {
     public private(set) var progressItems: [ProgressOverviewItem] = []
     public private(set) var savedBookIds: Set<String> = []
 
+    /// True when the most recent refresh failed offline but cached content from a
+    /// prior successful load is still on screen (DESIGN_LANGUAGE_SPEC §State
+    /// treatments: offline shows cached content behind a quiet banner, never a
+    /// modal wall). Drives the Home offline footnote banner.
+    public private(set) var isShowingCachedContentOffline = false
+
     /// O(1) lookup map rebuilt once per fetch — avoids O(n×m) scan in `continueReadingBooks`.
     @ObservationIgnored private var bookMap: [String: BookCatalogItem] = [:]
 
@@ -35,6 +41,35 @@ public final class HomeModel {
     public init(repository: any LibraryRepository) {
         self.repository = repository
     }
+
+    // MARK: - Today-first structure (CF-050)
+
+    /// The ordered content lanes of the Home screen. "Today" — what to read /
+    /// continue NOW — always leads when the user has in-progress books, then the
+    /// saved shelf, then the discover catalog. Empty lanes are omitted so the
+    /// lead is always an actionable next step (DESIGN_LANGUAGE_SPEC: "remove one
+    /// thing and it gets worse"; CF-050: Today-first Home).
+    public enum HomeSection: String, CaseIterable, Hashable, Sendable {
+        /// Continue-reading rail — the next meaningful action.
+        case today
+        /// Saved books ("Your Library").
+        case saved
+        /// Catalog grouped by category.
+        case discover
+    }
+
+    /// The present, ordered Home lanes (Today-first). Omits empty lanes.
+    public var orderedSections: [HomeSection] {
+        var sections: [HomeSection] = []
+        if !continueReadingBooks.isEmpty { sections.append(.today) }
+        if !savedBooks.isEmpty { sections.append(.saved) }
+        if !booksByCategory.isEmpty { sections.append(.discover) }
+        return sections
+    }
+
+    /// True when a loaded screen has no actionable content in any lane — the
+    /// signal to show the designed empty state instead of a bare scroll view.
+    public var isContentEmpty: Bool { orderedSections.isEmpty }
 
     // MARK: - Derived data
 
@@ -81,10 +116,23 @@ public final class HomeModel {
             bookMap = Dictionary(uniqueKeysWithValues: catalog.map { ($0.bookId, $0) })
             progressItems = progress.progress
             savedBookIds = Set(saved)
+            isShowingCachedContentOffline = false
             loadState = .loaded
         } catch let appErr as AppError {
-            loadState = .error(appErr.errorDescription ?? appErr.code)
+            // Offline with cached content already on screen: keep the cached
+            // catalog and surface a quiet offline banner rather than an error
+            // wall (fault isolation — a failed refresh never discards a prior
+            // successful load). Any other failure, or a cold offline start with
+            // nothing cached, still shows the full error state.
+            if case .offline = appErr, !books.isEmpty {
+                isShowingCachedContentOffline = true
+                loadState = .loaded
+            } else {
+                isShowingCachedContentOffline = false
+                loadState = .error(appErr.errorDescription ?? appErr.code)
+            }
         } catch {
+            isShowingCachedContentOffline = false
             loadState = .error(error.localizedDescription)
         }
     }

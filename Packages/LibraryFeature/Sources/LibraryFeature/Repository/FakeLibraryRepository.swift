@@ -10,7 +10,7 @@ public actor FakeLibraryRepository: LibraryRepository {
     private var catalogStub: [BookCatalogItem]
     private var progressStub: ProgressOverviewResponse
     private var savedStub: [String]
-    private let forcedError: AppError?
+    private var forcedError: AppError?
     private let searchIndexStub: SearchIndexResponse?
 
     public init(
@@ -25,6 +25,12 @@ public actor FakeLibraryRepository: LibraryRepository {
         self.savedStub = savedBookIds
         self.forcedError = error
         self.searchIndexStub = searchIndex
+    }
+
+    /// Makes every subsequent read throw `error` (or clears the override with
+    /// `nil`). Used to simulate a later offline refresh after a good first load.
+    public func setForcedError(_ error: AppError?) {
+        forcedError = error
     }
 
     // MARK: - LibraryRepository

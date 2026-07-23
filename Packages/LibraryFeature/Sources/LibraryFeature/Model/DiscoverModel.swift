@@ -26,6 +26,17 @@ public final class DiscoverModel {
     public private(set) var books: [BookCatalogItem] = []
     public private(set) var savedBookIds: Set<String> = []
 
+    /// True when the latest refresh failed offline but a prior successful catalog
+    /// load is still on screen — drives the quiet offline footnote banner instead
+    /// of an error wall (DESIGN_LANGUAGE_SPEC §State treatments).
+    public private(set) var isShowingCachedContentOffline = false
+
+    /// True when a loaded catalog has no books — the designed empty-state signal.
+    public var isContentEmpty: Bool {
+        if case .loaded = loadState { return books.isEmpty }
+        return false
+    }
+
     /// Categories the user expressed interest in (from onboarding or in-progress books).
     public var userInterests: [String]
 
@@ -102,10 +113,20 @@ public final class DiscoverModel {
             let (catalog, saved) = try await (catalogTask, savedTask)
             books = catalog
             savedBookIds = Set(saved)
+            isShowingCachedContentOffline = false
             loadState = .loaded
         } catch let appErr as AppError {
-            loadState = .error(appErr.errorDescription ?? appErr.code)
+            // Retain cached shelves on an offline refresh; only a cold offline
+            // start (or a non-offline failure) shows the full error state.
+            if case .offline = appErr, !books.isEmpty {
+                isShowingCachedContentOffline = true
+                loadState = .loaded
+            } else {
+                isShowingCachedContentOffline = false
+                loadState = .error(appErr.errorDescription ?? appErr.code)
+            }
         } catch {
+            isShowingCachedContentOffline = false
             loadState = .error(error.localizedDescription)
         }
     }
