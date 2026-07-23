@@ -3,7 +3,9 @@ import CoreKit
 
 struct APIClientObservationAttempt {
     let number: Int
-    let started: ContinuousClock.Instant
+    /// Monotonic elapsed time (since client creation) at which this attempt
+    /// began, read from the injected clock.
+    let started: Duration
     let context: APIObservationContext
 }
 
@@ -11,6 +13,10 @@ struct APIClientRetryState {
     var backoffAttempt = 0
     var didRefreshToken = false
     var didStepUp = false
+    /// `true` once the injected clock has advanced past the endpoint's overall
+    /// ceiling; set per iteration so the next failure terminates instead of
+    /// scheduling another HTTP-level (verifier) retry.
+    var deadlineReached = false
 }
 
 enum APIClientTransportAttemptResult {
@@ -26,6 +32,9 @@ enum APIClientTerminalTransportFailurePolicy {
 struct APIClientTransportRetryPlan {
     let backoffAttempt: Int
     let retryLimit: Int
+    /// `true` once the overall-operation deadline has been crossed; forces the
+    /// next transient failure to terminate instead of scheduling another retry.
+    let deadlineReached: Bool
     let terminalFailurePolicy: APIClientTerminalTransportFailurePolicy
 }
 
@@ -54,6 +63,34 @@ struct APIClientFailedHTTPAttempt {
 }
 
 extension APIClient {
+    /// Erases an injected `Clock` into a sleeper plus a monotonic elapsed
+    /// source. Opening the existential here lets the closures capture the
+    /// concrete `Instant`, so elapsed measurement and sleeping share one
+    /// timeline without exposing the clock as a generic parameter (the actor
+    /// stays non-generic for its call sites in AppFeature).
+    static func timeSources(
+        from clock: some Clock<Duration>
+    ) -> (@Sendable (Duration) async throws -> Void, @Sendable () -> Duration) {
+        let origin = clock.now
+        let sleepFor: @Sendable (Duration) async throws -> Void = { duration in
+            try await clock.sleep(for: duration)
+        }
+        let elapsedNow: @Sendable () -> Duration = {
+            origin.duration(to: clock.now)
+        }
+        return (sleepFor, elapsedNow)
+    }
+
+    /// Whether the injected clock has advanced past the endpoint's overall
+    /// ceiling since the operation began. `false` when no ceiling is set.
+    func overallDeadlineReached(
+        policy: EndpointReliabilityPolicy,
+        since operationStart: Duration
+    ) -> Bool {
+        guard let deadline = policy.overallDeadline else { return false }
+        return elapsedNow() - operationStart >= deadline
+    }
+
     static func retryAfter(from response: HTTPURLResponse) -> TimeInterval? {
         guard let value = response.value(forHTTPHeaderField: "Retry-After") else {
             return nil
@@ -88,8 +125,8 @@ extension APIClient {
         }
     }
 
-    func elapsedSince(_ started: ContinuousClock.Instant) -> Duration {
-        started.duration(to: observationNow())
+    func elapsedSince(_ started: Duration) -> Duration {
+        elapsedNow() - started
     }
 
     func recordObservation(

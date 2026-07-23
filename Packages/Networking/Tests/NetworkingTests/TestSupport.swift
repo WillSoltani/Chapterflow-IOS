@@ -119,11 +119,13 @@ enum TestFactory {
         return URLSession(configuration: config)
     }
 
-    /// An APIClient with instant backoff, backed by the stubbed session.
+    /// An APIClient backed by the stubbed session and a deterministic fake
+    /// clock (no real time passes; backoff sleeps are recorded, not awaited).
     static func client(
         token: String? = "initial-token",
         maxRetries: Int = 3,
-        sleeper: @escaping @Sendable (Duration) async throws -> Void = { _ in }
+        retryBaseDelay: Duration = .zero,
+        clock: any Clock<Duration> = FakeClock()
     ) -> (APIClient, FakeTokenProvider) {
         let provider = FakeTokenProvider(token: token)
         let client = APIClient(
@@ -131,8 +133,8 @@ enum TestFactory {
             tokenProvider: provider,
             session: session(),
             maxRetries: maxRetries,
-            retryBaseDelay: .zero,
-            sleeper: sleeper
+            retryBaseDelay: retryBaseDelay,
+            clock: clock
         )
         return (client, provider)
     }
@@ -142,10 +144,8 @@ enum TestFactory {
         observer: any APIClientObserver,
         token: String? = "initial-token",
         maxRetries: Int = 0,
-        sleeper: @escaping @Sendable (Duration) async throws -> Void = { _ in },
-        observationNow: @escaping @Sendable () -> ContinuousClock.Instant = {
-            ContinuousClock().now
-        }
+        retryBaseDelay: Duration = .zero,
+        clock: any Clock<Duration> = FakeClock()
     ) -> (APIClient, FakeTokenProvider) {
         let provider = FakeTokenProvider(token: token)
         let client = APIClient(
@@ -154,9 +154,8 @@ enum TestFactory {
             session: session(),
             observer: observer,
             maxRetries: maxRetries,
-            retryBaseDelay: .zero,
-            sleeper: sleeper,
-            observationNow: observationNow
+            retryBaseDelay: retryBaseDelay,
+            clock: clock
         )
         return (client, provider)
     }
@@ -196,21 +195,76 @@ final class SpyAPIClientObserver: APIClientObserver, @unchecked Sendable {
     }
 }
 
-/// Deterministic monotonic time source for per-attempt duration assertions.
-final class SteppingObservationClock: @unchecked Sendable {
+/// A `Duration`-offset instant shared by the test clocks below.
+struct FakeInstant: InstantProtocol {
+    var offset: Duration
+    func advanced(by duration: Duration) -> FakeInstant { FakeInstant(offset: offset + duration) }
+    func duration(to other: FakeInstant) -> Duration { other.offset - offset }
+    static func < (lhs: FakeInstant, rhs: FakeInstant) -> Bool { lhs.offset < rhs.offset }
+}
+
+/// A deterministic, non-suspending `Clock` for retry/backoff/timeout tests.
+///
+/// `sleep(for:)` records the requested duration and advances logical `now`
+/// immediately — no real time passes, so a fake-clock test proving the exact
+/// backoff schedule and overall-timeout firing runs instantly and reliably.
+/// An optional `onSleep` hook (indexed by backoff number) can inject
+/// `CancellationError` to model cancellation arriving mid-backoff.
+final class FakeClock: Clock, @unchecked Sendable {
+    typealias Instant = FakeInstant
+
+    private let lock = NSLock()
+    private var _now = FakeInstant(offset: .zero)
+    private var _recorded: [Duration] = []
+    private let onSleep: (@Sendable (Int) throws -> Void)?
+
+    init(onSleep: (@Sendable (Int) throws -> Void)? = nil) {
+        self.onSleep = onSleep
+    }
+
+    var now: FakeInstant { lock.withLock { _now } }
+    var minimumResolution: Duration { .zero }
+
+    /// The durations passed to `sleep(for:)`, in order — the observed schedule.
+    var recordedSleeps: [Duration] { lock.withLock { _recorded } }
+
+    func sleep(until deadline: FakeInstant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
+        let index: Int = lock.withLock {
+            let idx = _recorded.count
+            _recorded.append(_now.duration(to: deadline))
+            _now = deadline
+            return idx
+        }
+        try onSleep?(index)
+        try Task.checkCancellation()
+    }
+}
+
+/// Deterministic monotonic time source for per-attempt duration assertions:
+/// every `now` read advances by a fixed `step`, so an attempt measures exactly
+/// one step of elapsed time. `sleep` is a no-op (these tests don't retry).
+final class SteppingObservationClock: Clock, @unchecked Sendable {
+    typealias Instant = FakeInstant
+
     private let lock = NSLock()
     private let step: Duration
-    private var instant = ContinuousClock().now
+    private var _now = FakeInstant(offset: .zero)
 
     init(step: Duration = .milliseconds(25)) {
         self.step = step
     }
 
-    func now() -> ContinuousClock.Instant {
+    var now: FakeInstant {
         lock.withLock {
-            defer { instant = instant.advanced(by: step) }
-            return instant
+            defer { _now = _now.advanced(by: step) }
+            return _now
         }
+    }
+    var minimumResolution: Duration { .zero }
+
+    func sleep(until deadline: FakeInstant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
     }
 }
 

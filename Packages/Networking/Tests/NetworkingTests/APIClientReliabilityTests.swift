@@ -74,7 +74,8 @@ extension NetworkingTests {
         let (client, _) = TestFactory.clientWithObserver(
             observer: spy,
             maxRetries: 3,
-            sleeper: { _ in throw CancellationError() }
+            retryBaseDelay: .milliseconds(300),
+            clock: FakeClock(onSleep: { _ in throw CancellationError() })
         )
 
         do {
@@ -372,12 +373,14 @@ private func policy(
     timeout: TimeInterval = 60,
     retryPolicy: EndpointReliabilityPolicy.RetryPolicy = .boundedTransientRead(maxRetries: 3),
     successStatusPolicy: EndpointReliabilityPolicy.SuccessStatusPolicy = .successfulResponses,
-    emptyBodyPolicy: EndpointReliabilityPolicy.EmptyBodyPolicy = .disallowed
+    emptyBodyPolicy: EndpointReliabilityPolicy.EmptyBodyPolicy = .disallowed,
+    overallDeadline: Duration? = .seconds(30)
 ) -> EndpointReliabilityPolicy {
     EndpointReliabilityPolicy(
         timeout: timeout,
         retryPolicy: retryPolicy,
         successStatusPolicy: successStatusPolicy,
-        emptyBodyPolicy: emptyBodyPolicy
+        emptyBodyPolicy: emptyBodyPolicy,
+        overallDeadline: overallDeadline
     )
 }

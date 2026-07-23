@@ -44,17 +44,29 @@ public struct EndpointReliabilityPolicy: Sendable, Equatable {
     public let retryPolicy: RetryPolicy
     public let successStatusPolicy: SuccessStatusPolicy
     public let emptyBodyPolicy: EmptyBodyPolicy
+    /// A bounded ceiling on the *whole* operation, spanning every retry and
+    /// backoff. Enforced against the client's injected `Clock`, so it fires
+    /// deterministically under a fake clock in tests and against real
+    /// monotonic time in production. `nil` means only the per-attempt
+    /// ``timeout`` and the bounded retry count constrain the operation.
+    ///
+    /// The ceiling is checked between attempts (never mid-flight), so it caps
+    /// the retry sequence rather than interrupting an in-progress transport
+    /// attempt — that remains the per-attempt ``timeout``'s job.
+    public let overallDeadline: Duration?
 
     public init(
         timeout: TimeInterval = 60,
         retryPolicy: RetryPolicy,
         successStatusPolicy: SuccessStatusPolicy = .successfulResponses,
-        emptyBodyPolicy: EmptyBodyPolicy = .disallowed
+        emptyBodyPolicy: EmptyBodyPolicy = .disallowed,
+        overallDeadline: Duration? = .seconds(30)
     ) {
         self.timeout = timeout.isFinite && timeout > 0 ? timeout : 60
         self.retryPolicy = retryPolicy
         self.successStatusPolicy = successStatusPolicy
         self.emptyBodyPolicy = emptyBodyPolicy
+        self.overallDeadline = overallDeadline.map { $0 > .zero ? $0 : .seconds(30) }
     }
 }
 
