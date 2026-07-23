@@ -20,16 +20,12 @@ public final class DashboardModel {
     // MARK: Dependencies
 
     private let repository: EngagementRepository
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     // MARK: Init
 
     public init(repository: EngagementRepository) {
         self.repository = repository
-    }
-
-    deinit {
-        loadTask?.cancel()
     }
 
     // MARK: - Intent: load on appear
@@ -50,8 +46,7 @@ public final class DashboardModel {
     // MARK: - Internal
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }

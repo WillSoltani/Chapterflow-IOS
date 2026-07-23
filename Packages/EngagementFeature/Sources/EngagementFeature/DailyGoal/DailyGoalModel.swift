@@ -44,7 +44,7 @@ public final class DailyGoalModel {
     private var cachedTodayMinutes: Int?
     private var cachedStreakDays: [StreakDay] = []
 
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     // MARK: Init
 
@@ -52,9 +52,6 @@ public final class DailyGoalModel {
         self.repository = repository
         self.store = store
     }
-
-    deinit { loadTask?.cancel() }
-
     // MARK: - Intents
 
     public func load() {
@@ -93,8 +90,7 @@ public final class DailyGoalModel {
     // MARK: - Private
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }

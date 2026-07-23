@@ -51,18 +51,13 @@ public final class FlowPointsModel {
     // MARK: - Dependencies
 
     private let repository: EngagementRepository
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
-    nonisolated(unsafe) private var shopTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
+    private let shopSlot = TaskSlot()
 
     // MARK: - Init
 
     public init(repository: EngagementRepository) {
         self.repository = repository
-    }
-
-    deinit {
-        loadTask?.cancel()
-        shopTask?.cancel()
     }
 
     // MARK: - Intents
@@ -165,15 +160,13 @@ public final class FlowPointsModel {
     // MARK: - Private
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }
 
     private func beginShopLoad() {
-        shopTask?.cancel()
-        shopTask = Task { [weak self] in
+        shopSlot.start { [weak self] in
             await self?.performShopFetch(forceRefresh: false)
         }
     }

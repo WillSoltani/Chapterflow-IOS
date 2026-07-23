@@ -54,7 +54,7 @@ public final class BadgesModel {
     private var seenEarnedIds: Set<String> = []
     private var initialLoadComplete = false
 
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     // MARK: - Init
 
@@ -62,11 +62,6 @@ public final class BadgesModel {
         self.repository = repository
         self.presenter = presenter
     }
-
-    deinit {
-        loadTask?.cancel()
-    }
-
     // MARK: - Intents
 
     public func load() {
@@ -83,8 +78,7 @@ public final class BadgesModel {
     // MARK: - Private
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }

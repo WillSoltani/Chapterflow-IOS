@@ -267,11 +267,10 @@ public final class PaywallModel {
     /// Live `Product` objects keyed by product ID, used at purchase time.
     private var liveProducts: [String: Product] = [:]
 
-    /// Cancels the entitlement-change listener when the model is torn down.
-    /// `nonisolated(unsafe)` allows `deinit` to cancel it without hopping to the main actor.
-    /// Safe: only written from `startListening()` (always @MainActor); `deinit` runs
-    /// after all strong references are gone so there is no concurrent writer at that point.
-    nonisolated(unsafe) private var entitlementListenerTask: Task<Void, Never>?
+    /// Owns the entitlement-change listener. The ``TaskSlot`` cancels it when
+    /// this model is torn down (its `isolated deinit` runs the cancellation on
+    /// the main actor), so no `nonisolated(unsafe)` opt-out is needed here.
+    private let entitlementListenerSlot = TaskSlot()
 
     // MARK: - Init
 
@@ -304,10 +303,6 @@ public final class PaywallModel {
         self.proSource = proSource
         self.serverBenefits = serverBenefits
         self.winBackDisplay = winBackDisplay
-    }
-
-    deinit {
-        entitlementListenerTask?.cancel()
     }
 
     // MARK: - On-appear
@@ -358,9 +353,9 @@ public final class PaywallModel {
     /// entitlement from the backend whenever StoreKit signals a change.
     /// Call once on `onAppear` / app launch.
     public func startListening() {
-        guard entitlementListenerTask == nil else { return }
+        guard !entitlementListenerSlot.isRunning else { return }
         let stream = storeKitService.entitlementChanges
-        entitlementListenerTask = Task { [weak self] in
+        entitlementListenerSlot.start { [weak self] in
             for await _ in stream {
                 await self?.refreshEntitlement()
             }

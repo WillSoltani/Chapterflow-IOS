@@ -40,7 +40,7 @@ public final class JourneyDetailModel {
 
     private let repository: JourneysRepository
     private let userDefaults: UserDefaults
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     private static func celebrationKey(journeyId: String) -> String {
         "com.chapterflow.journey.completion.\(journeyId)"
@@ -59,9 +59,6 @@ public final class JourneyDetailModel {
         self.celebrationPresenter = celebrationPresenter
         self.userDefaults = userDefaults
     }
-
-    deinit { loadTask?.cancel() }
-
     // MARK: - Intents
 
     public func load() {
@@ -135,8 +132,7 @@ public final class JourneyDetailModel {
     // MARK: - Private
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }

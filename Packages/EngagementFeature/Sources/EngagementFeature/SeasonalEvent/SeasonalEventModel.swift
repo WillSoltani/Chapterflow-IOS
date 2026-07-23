@@ -53,8 +53,8 @@ public final class SeasonalEventModel {
 
     // MARK: Tasks
 
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
-    nonisolated(unsafe) private var countdownTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
+    private let countdownSlot = TaskSlot()
 
     // MARK: Init
 
@@ -64,11 +64,6 @@ public final class SeasonalEventModel {
     ) {
         self.repository = repository
         self.celebrationPresenter = celebrationPresenter
-    }
-
-    deinit {
-        loadTask?.cancel()
-        countdownTask?.cancel()
     }
 
     // MARK: - Intents
@@ -92,8 +87,7 @@ public final class SeasonalEventModel {
               let event, !event.hasJoined, !isJoining else { return }
 
         isJoining = true
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             guard let self else { return }
             do {
                 try await self.repository.joinEvent(eventId: event.eventId)
@@ -117,8 +111,7 @@ public final class SeasonalEventModel {
               let event, event.hasJoined,
               let progress, !progress.isCompleted else { return }
 
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             guard let self else { return }
             do {
                 let updated = try await self.repository.postEventProgress(eventId: event.eventId)
@@ -139,8 +132,7 @@ public final class SeasonalEventModel {
     // MARK: - Private load
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }
@@ -182,9 +174,11 @@ public final class SeasonalEventModel {
     }
 
     private func startCountdownLoop(for event: SeasonalEvent?) {
-        countdownTask?.cancel()
-        guard let event, event.isActive else { return }
-        countdownTask = Task { [weak self] in
+        guard let event, event.isActive else {
+            countdownSlot.cancel()
+            return
+        }
+        countdownSlot.start { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { break }

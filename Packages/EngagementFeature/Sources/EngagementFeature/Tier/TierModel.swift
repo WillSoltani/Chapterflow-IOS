@@ -41,7 +41,7 @@ public final class TierModel {
 
     // MARK: - Internal
 
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     // MARK: - Constants
 
@@ -59,9 +59,6 @@ public final class TierModel {
         self.celebrationPresenter = celebrationPresenter
         self.userDefaults = userDefaults
     }
-
-    deinit { loadTask?.cancel() }
-
     // MARK: - Intents
 
     public func load() {
@@ -116,8 +113,7 @@ public final class TierModel {
     // MARK: - Private load
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }

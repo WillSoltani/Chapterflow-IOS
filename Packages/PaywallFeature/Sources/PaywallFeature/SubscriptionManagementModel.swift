@@ -143,7 +143,10 @@ public final class SubscriptionManagementModel {
     private let apiClient: any APIClientProtocol
     private let log = AppLog(category: .billing)
 
-    nonisolated(unsafe) private var messageListenerTask: Task<Void, Never>?
+    /// Owns the StoreKit `Message` listener. The ``TaskSlot`` cancels it on
+    /// teardown via its `isolated deinit`, so no `nonisolated(unsafe)` opt-out
+    /// is needed.
+    private let messageListenerSlot = TaskSlot()
 
     // MARK: - Init
 
@@ -153,10 +156,6 @@ public final class SubscriptionManagementModel {
     ) {
         self.storeKitService = storeKitService
         self.apiClient = apiClient
-    }
-
-    nonisolated deinit {
-        messageListenerTask?.cancel()
     }
 
     // MARK: - Preview / test injection
@@ -245,8 +244,8 @@ public final class SubscriptionManagementModel {
     /// Listens for StoreKit price-increase-consent messages and presents the
     /// system UI. Runs for the lifetime of this model.
     private func startPriceConsentListener() {
-        guard messageListenerTask == nil else { return }
-        messageListenerTask = Task { [weak self] in
+        guard !messageListenerSlot.isRunning else { return }
+        messageListenerSlot.start { [weak self] in
             #if canImport(UIKit)
             for await message in Message.messages {
                 guard message.reason == .priceIncreaseConsent else { continue }

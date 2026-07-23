@@ -29,16 +29,13 @@ public final class JourneysModel {
     // MARK: Dependencies
 
     private let repository: JourneysRepository
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     // MARK: Init
 
     public init(repository: JourneysRepository) {
         self.repository = repository
     }
-
-    deinit { loadTask?.cancel() }
-
     // MARK: - Intents
 
     public func load() {
@@ -55,8 +52,7 @@ public final class JourneysModel {
     // MARK: - Private
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }
