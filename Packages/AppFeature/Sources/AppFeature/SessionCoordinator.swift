@@ -1,0 +1,715 @@
+// swiftlint:disable file_length
+// The session state machine, its cancellation/generation guards, and the
+// account-scoped feature-repository accessors form one cohesive owner carved
+// out of the former AppModel god object (WP-ARCH-02b). Splitting it further
+// would fragment a single lifetime responsibility across files.
+import AIFeature
+import AuthKit
+import CoreKit
+import EngagementFeature
+import Foundation
+import LibraryFeature
+import Models
+import Networking
+import NotificationsFeature
+import Observation
+import OnboardingFeature
+import PaywallFeature
+import Persistence
+import QuizFeature
+import ReaderFeature
+import SettingsFeature
+import SocialFeature
+import SyncEngine
+#if os(iOS)
+import WidgetKit
+#endif
+
+private enum SessionTransitionTarget: Equatable {
+    case signedIn(SessionIdentity)
+    case signedOut
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case (.signedOut, .signedOut):
+            true
+        case (.signedIn(let lhs), .signedIn(let rhs)):
+            lhs.subject == rhs.subject
+        default:
+            false
+        }
+    }
+}
+
+/// The single lifetime owner of the authenticated session state machine.
+///
+/// WP-ARCH-02b carves the ~12-property session-transition state machine out of
+/// the composition root into this narrow `@Observable` scope. It owns the active
+/// account scope, the transition/sign-out tasks and generations, and vends every
+/// account-scoped feature repository/service by reading the active private graph
+/// (falling back to the process-scope guest graph where a public surface exists).
+///
+/// Splitting session state into its own observable narrows invalidation
+/// fan-out: a view that reads only `sessionScopePhase` no longer re-renders when
+/// navigation state (selected tab, modal, pending route) mutates on `AppRouter`,
+/// and vice versa.
+@Observable
+@MainActor
+final class SessionCoordinator {
+
+    // MARK: - Collaborators
+
+    @ObservationIgnored let environment: AppEnvironment
+    @ObservationIgnored let router: AppRouter
+    @ObservationIgnored weak var appModel: AppModel?
+    @ObservationIgnored
+    private let sessionFeatureModelsBuilder:
+        @MainActor (SessionScope, AppModel) -> SessionFeatureModels
+
+    // MARK: - Session-transition state machine
+
+    private(set) var activeSessionScope: SessionScope?
+    private var sessionFeatureModelsStorage: SessionFeatureModels?
+    private(set) var sessionScopePhase: SessionScopePhase = .none
+    @ObservationIgnored private var sessionTransitionTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionTransitionTarget: SessionTransitionTarget?
+    @ObservationIgnored private var sessionTransitionID: UUID?
+    @ObservationIgnored private var sessionPreparationGeneration: UInt64 = 0
+    @ObservationIgnored private var signOutTask: Task<Bool, Never>?
+    private(set) var isCoordinatingSignOut = false
+    public private(set) var showsSignOutFailure = false
+
+    /// Display name resolved from the Cognito id_token JWT; owned here because it
+    /// is written and cleared by the session transition, not by presentation.
+    private(set) var displayName: String = ""
+
+    @ObservationIgnored private var spotlightIndexTask: Task<Void, Never>?
+    @ObservationIgnored private var spotlightIndexTaskID: UUID?
+
+    // MARK: - Init
+
+    init(
+        environment: AppEnvironment,
+        router: AppRouter,
+        sessionFeatureModelsBuilder:
+            @escaping @MainActor (SessionScope, AppModel) -> SessionFeatureModels
+    ) {
+        self.environment = environment
+        self.router = router
+        self.sessionFeatureModelsBuilder = sessionFeatureModelsBuilder
+    }
+
+    /// Binds the composition root and starts observing session transitions.
+    /// Called once from `AppModel.init` after the coordinator is stored.
+    func bind(appModel: AppModel) {
+        self.appModel = appModel
+        observeAPIObservationSessionTransitions()
+    }
+
+    // MARK: - Authentication entry gate
+
+    /// Authentication entry must stay closed until every A-owned scope has
+    /// finished teardown. `SessionManager` may publish `.signedOut` before the
+    /// app-level transaction or an auth-observer transition has completed.
+    var canPresentSignedOutEntry: Bool {
+        environment.session.authState == .signedOut
+            && !isCoordinatingSignOut
+            && sessionScopePhase == .none
+            && activeSessionScope == nil
+    }
+
+    // MARK: - Sign-out
+
+    /// Runs one idempotent reversible sign-out transaction.
+    func signOut() async {
+        if environment.session.authState == .signedOut, activeSessionScope == nil,
+           sessionTransitionTask == nil {
+            sessionFeatureModelsStorage = nil
+            showsSignOutFailure = false
+            environment.apiObservationHealthRecorder.transition(to: .signedOut)
+            router.isGuestMode = false
+            clearAccountPresentationState()
+            return
+        }
+        if let signOutTask {
+            _ = await signOutTask.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            await self?.performSignOutTransaction() ?? false
+        }
+        signOutTask = task
+        _ = await task.value
+        signOutTask = nil
+    }
+
+    private func performSignOutTransaction() async -> Bool {
+        guard !isCoordinatingSignOut else { return false }
+        showsSignOutFailure = false
+        isCoordinatingSignOut = true
+        defer { isCoordinatingSignOut = false }
+
+        await cancelSessionTransition()
+        await cancelSpotlightIndexing()
+        await cancelAccountBackgroundWork()
+        let scope = activeSessionScope
+        if let scope {
+            sessionScopePhase = .quiescing
+            await scope.quiesce()
+        }
+
+        let succeeded = await environment.session.signOut()
+        if succeeded {
+            environment.apiObservationHealthRecorder.transition(to: .signedOut)
+            sessionFeatureModelsStorage = nil
+            if let scope { await scope.invalidate() }
+            activeSessionScope = nil
+            sessionScopePhase = .none
+            displayName = ""
+            router.isGuestMode = false
+            router.showAuthGate = false
+            clearAccountPresentationState()
+            await environment.spotlightIndexer.removeAll()
+        } else if let scope {
+            await scope.resume()
+            activeSessionScope = scope
+            sessionScopePhase = .active
+            showsSignOutFailure = true
+            startSpotlightIndexing()
+        } else {
+            sessionScopePhase = .none
+            showsSignOutFailure = true
+        }
+        return succeeded
+    }
+
+    func dismissSignOutFailure() {
+        showsSignOutFailure = false
+    }
+
+    // MARK: - API observation
+
+    /// Returns only bounded, already-sanitized API health for tests and a later
+    /// internal diagnostics surface. No account identifier is retained.
+    func apiObservationHealthSnapshot() -> APIObservationHealthSnapshot {
+        environment.apiObservationHealthRecorder.snapshot()
+    }
+
+    /// Clears synchronously in Observation's will-change callback, then rearms
+    /// against the new auth state on the main actor. Requests started before the
+    /// transition carry the older generation and are rejected on completion.
+    private func observeAPIObservationSessionTransitions() {
+        let recorder = environment.apiObservationHealthRecorder
+        let session = environment.session
+        withObservationTracking {
+            _ = session.authState
+        } onChange: { [weak self, recorder] in
+            recorder.beginSessionTransition()
+            Task { @MainActor [weak self, recorder] in
+                guard let self else { return }
+                recorder.completeSessionTransition(
+                    to: AppEnvironment.apiObservationSessionState(for: self.environment.session.authState)
+                )
+                self.observeAPIObservationSessionTransitions()
+                await self.reconcileCurrentSession()
+            }
+        }
+    }
+
+    // MARK: - Session reconciliation
+
+    /// Deterministic test seam and the sole auth-observer reconciliation path.
+    func reconcileCurrentSession() async {
+        guard !isCoordinatingSignOut else { return }
+        let target: SessionTransitionTarget
+        switch environment.session.authState {
+        case .signedIn(let identity):
+            let context = AccountContext(identity: identity, config: environment.validatedConfig)
+            if let activeMatchingScope,
+               activeMatchingScope.context.accountID == context.accountID,
+               activeMatchingScope.context.environmentNamespace == context.environmentNamespace,
+               sessionTransitionTask == nil {
+                installSessionFeatureModels(for: activeMatchingScope)
+                sessionScopePhase = .active
+                return
+            }
+            target = .signedIn(identity)
+        case .signedOut:
+            if canPresentSignedOutEntry,
+               sessionTransitionTask == nil,
+               sessionTransitionTarget == nil,
+               sessionTransitionID == nil {
+                return
+            }
+            target = .signedOut
+        case .unknown, .reauthRequired, .reconnecting:
+            return
+        }
+
+        if let task = sessionTransitionTask, sessionTransitionTarget == target {
+            await task.value
+            return
+        }
+        if sessionTransitionTask != nil {
+            await cancelSessionTransition()
+        }
+        guard !isCoordinatingSignOut else { return }
+
+        sessionPreparationGeneration &+= 1
+        let generation = sessionPreparationGeneration
+        let transitionID = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performSessionTransition(target, generation: generation)
+            self.finishSessionTransition(transitionID)
+        }
+        sessionTransitionID = transitionID
+        sessionTransitionTarget = target
+        sessionTransitionTask = task
+        await task.value
+    }
+
+    private func performSessionTransition(
+        _ target: SessionTransitionTarget,
+        generation: UInt64
+    ) async {
+        switch target {
+        case .signedIn(let identity):
+            await prepareScope(for: identity, generation: generation)
+        case .signedOut:
+            await tearDownForAuthoritativeSignedOut()
+        }
+    }
+
+    private func prepareScope(for identity: SessionIdentity, generation: UInt64) async {
+        bindPendingNavigationRequest(to: identity.subject)
+        let context = AccountContext(identity: identity, config: environment.validatedConfig)
+        if let activeSessionScope,
+           activeSessionScope.context.accountID == context.accountID,
+           activeSessionScope.context.environmentNamespace == context.environmentNamespace,
+           activeSessionScope.state == .active,
+           sessionCanPublish(context, generation: generation) {
+            installSessionFeatureModels(for: activeSessionScope)
+            sessionScopePhase = .active
+            return
+        }
+
+        if let oldScope = activeSessionScope {
+            let preservesPendingNavigation = oldScope.context.accountID == context.accountID
+            sessionScopePhase = .quiescing
+            activeSessionScope = nil
+            sessionFeatureModelsStorage = nil
+            await cancelSpotlightIndexingAndRemoveAll()
+            await cancelAccountBackgroundWork()
+            await oldScope.invalidate()
+            clearAccountPresentationState(
+                preservingPendingNavigation: preservesPendingNavigation
+            )
+
+            // A production SessionManager requires A's sign-out transaction to
+            // finish before B can authenticate. If an unsupported/test-only
+            // identity replacement bypasses that boundary, fail closed instead
+            // of constructing B after A's authenticated teardown opportunity is
+            // already gone.
+            guard oldScope.context.accountID == context.accountID else {
+                sessionScopePhase = .failure
+                return
+            }
+        }
+
+        guard sessionCanPublish(context, generation: generation) else {
+            sessionScopePhase = .none
+            return
+        }
+        sessionScopePhase = .preparing
+        let builder = environment.scopeBuilder
+
+        do {
+            let scope = try await builder(context)
+            guard sessionCanPublish(context, generation: generation) else {
+                await scope.invalidate()
+                if generation == sessionPreparationGeneration { sessionScopePhase = .none }
+                return
+            }
+            await scope.activate()
+            guard sessionCanPublish(context, generation: generation),
+                  scope.state == .active else {
+                await scope.invalidate()
+                if generation == sessionPreparationGeneration { sessionScopePhase = .none }
+                return
+            }
+            activeSessionScope = scope
+            installSessionFeatureModels(for: scope)
+            #if DEBUG
+            if AppModel.isHermeticDeferredAuthUITest() {
+                scope.graph?.preferences.onboardingCompleted = true
+            }
+            #endif
+            sessionScopePhase = .active
+            hydrateDisplayName()
+            router.showAuthGate = false
+            router.isGuestMode = false
+            scope.graph?.analytics.track(.appOpen)
+            startSpotlightIndexing()
+        } catch is CancellationError {
+            if generation == sessionPreparationGeneration {
+                sessionScopePhase = .none
+            }
+        } catch {
+            if generation == sessionPreparationGeneration {
+                activeSessionScope = nil
+                sessionFeatureModelsStorage = nil
+                // The Recovery retry is still bound to this same proven
+                // identity, so preserve its exact request until retry,
+                // cancellation, sign-out, or an account mismatch.
+                clearAccountPresentationState(preservingPendingNavigation: true)
+                sessionScopePhase = .failure
+            }
+        }
+    }
+
+    private func cancelSessionTransition() async {
+        guard let task = sessionTransitionTask else { return }
+        sessionPreparationGeneration &+= 1
+        task.cancel()
+        await task.value
+    }
+
+    private func finishSessionTransition(_ transitionID: UUID) {
+        guard sessionTransitionID == transitionID else { return }
+        sessionTransitionTask = nil
+        sessionTransitionTarget = nil
+        sessionTransitionID = nil
+    }
+
+    private func sessionCanPublish(
+        _ context: AccountContext,
+        generation: UInt64
+    ) -> Bool {
+        !Task.isCancelled
+            && generation == sessionPreparationGeneration
+            && !isCoordinatingSignOut
+            && environment.session.currentIdentity?.subject == context.accountID
+    }
+
+    private func tearDownForAuthoritativeSignedOut() async {
+        let scope = activeSessionScope
+        activeSessionScope = nil
+        sessionFeatureModelsStorage = nil
+        sessionScopePhase = .quiescing
+        await cancelSpotlightIndexingAndRemoveAll()
+        await cancelAccountBackgroundWork()
+        if let scope {
+            await scope.invalidate()
+        }
+        sessionScopePhase = .none
+        displayName = ""
+        clearAccountPresentationState()
+    }
+
+    private func clearAccountPresentationState(
+        preservingPendingNavigation: Bool = false
+    ) {
+        // Navigation surface (tabs, stacks, modal, pending route, auth gate) is
+        // owned by the router; reset it there.
+        router.clearNavigationState(preservingPendingNavigation: preservingPendingNavigation)
+        // Non-navigation presentation state owned by the composition root.
+        showsSignOutFailure = false
+        appModel?.resetExtensionInboxPresentation()
+        IntentActionStore.shared.pendingDeepLink = nil
+        IntentActionStore.shared.pendingAudioPlay = nil
+        #if canImport(UIKit)
+        QuickActionBridge.shared.pendingShortcutType = nil
+        #endif
+        #if os(iOS)
+        // WidgetKit may otherwise keep an already-materialized A timeline or
+        // control value visible after the app has closed A's presentation gate.
+        WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
+        #endif
+    }
+
+    private func cancelAccountBackgroundWork() async {
+        #if os(iOS)
+        await environment.platform.backgroundSyncCoordinator.cancelActiveWork()
+        #endif
+    }
+
+    // MARK: - Active scope authority
+
+    /// The sole private-presentation authority. Auth state and the immutable
+    /// scope context must agree synchronously; deferred reconciliation is never
+    /// allowed to keep vending the prior account's graph.
+    private var activeMatchingScope: SessionScope? {
+        guard sessionScopePhase == .active,
+              let scope = activeSessionScope,
+              scope.state == .active,
+              let identity = environment.session.currentIdentity else {
+            return nil
+        }
+        switch environment.session.authState {
+        case .signedIn(let signedInIdentity):
+            guard signedInIdentity.subject == identity.subject else { return nil }
+        case .reauthRequired, .reconnecting:
+            break
+        case .unknown, .signedOut:
+            return nil
+        }
+        let currentContext = AccountContext(identity: identity, config: environment.validatedConfig)
+        guard scope.context.accountID == currentContext.accountID,
+              scope.context.environmentNamespace == currentContext.environmentNamespace else {
+            return nil
+        }
+        return scope
+    }
+
+    private var activeGraph: SessionPrivateGraph? {
+        activeMatchingScope?.graph
+    }
+
+    var hasActiveMatchingSessionScope: Bool {
+        activeMatchingScope != nil
+    }
+
+    var activeScopeInstanceID: UUID? {
+        activeMatchingScope?.context.instanceID
+    }
+
+    /// The active scope's stable feature-model owner, or `nil` when private
+    /// presentation authority is closed or the stored generation is stale.
+    var activeSessionFeatureModels: SessionFeatureModels? {
+        guard let activeScopeInstanceID,
+              sessionFeatureModelsStorage?.scopeID == activeScopeInstanceID else {
+            return nil
+        }
+        return sessionFeatureModelsStorage
+    }
+
+    var requiredSessionFeatureModels: SessionFeatureModels {
+        guard let activeSessionFeatureModels else {
+            preconditionFailure(
+                "Session feature model requested without an active matching session scope"
+            )
+        }
+        return activeSessionFeatureModels
+    }
+
+    private func installSessionFeatureModels(for scope: SessionScope) {
+        guard sessionFeatureModelsStorage?.scopeID != scope.context.instanceID else { return }
+        guard let appModel else {
+            preconditionFailure("SessionCoordinator must be bound to its AppModel before use")
+        }
+        sessionFeatureModelsStorage = sessionFeatureModelsBuilder(scope, appModel)
+    }
+
+    private var requiredGraph: SessionPrivateGraph {
+        guard let graph = activeGraph else {
+            preconditionFailure("Account-private dependency requested without an active matching session scope")
+        }
+        return graph
+    }
+
+    // MARK: - Account-scoped feature repositories & services
+
+    /// Public-only when signed out; account-scoped when the matching scope is active.
+    var libraryRepository: any LibraryRepository {
+        activeGraph?.libraryRepository ?? environment.guest.libraryRepository
+    }
+
+    /// Shared repository for the Book Detail screen.
+    var bookDetailRepository: any BookDetailRepository {
+        activeGraph?.bookDetailRepository ?? environment.guest.bookDetailRepository
+    }
+
+    var socialRepository: any SocialRepository { requiredGraph.socialRepository }
+    var aiRepository: any AIRepository { requiredGraph.aiRepository }
+    var readerRepository: any ReaderRepository { requiredGraph.readerRepository }
+    var quizRepository: any QuizRepository { requiredGraph.quizRepository }
+    var annotationRepository: any AnnotationRepository { requiredGraph.annotationRepository }
+    var reviewsRepository: ReviewsRepository { requiredGraph.reviewsRepository }
+    var onboardingRepository: any OnboardingRepository { requiredGraph.onboardingRepository }
+    var settingsRepository: any SettingsRepository { requiredGraph.settingsRepository }
+    var storeKitService: StoreKitService { requiredGraph.storeKitService }
+    var entitlementService: EntitlementService { requiredGraph.entitlementService }
+    var apnsManager: APNSRegistrationManager { requiredGraph.apnsManager }
+    var notificationSettingsModel: NotificationSettingsModel { requiredGraph.notificationSettingsModel }
+    var notificationInboxModel: NotificationInboxModel { requiredGraph.notificationInboxModel }
+    var preferences: AppPreferences { requiredGraph.preferences }
+    var keyValueStore: KeyValueStore { requiredGraph.keyValueStore }
+    var workPermit: SessionWorkPermit { requiredGraph.permit }
+    var dailyGoalStore: DailyGoalStore { requiredGraph.dailyGoalStore }
+    var audioPlayerModel: AudioPlayerModel { requiredGraph.audioPlayerModel }
+
+    var activeAudioPlayerModel: AudioPlayerModel? {
+        activeGraph?.audioPlayerModel
+    }
+
+    /// Drains the offline write outbox when connectivity is restored.
+    var syncStatus: SyncStatus? { activeGraph?.syncEngine.status }
+
+    var downloadInfoProvider: (any DownloadInfoProviding)? {
+        activeGraph?.downloadManager
+    }
+
+    /// The production analytics sink — shared across all feature models.
+    var analytics: any AnalyticsClient {
+        activeGraph?.analytics ?? environment.guest.analytics
+    }
+
+    /// The active account identity used by account-bound UI collaborators.
+    var activeAccountID: String { requiredGraph.context.accountID }
+
+    /// Full immutable authority passed only to private collaborators that require it.
+    var activeAccountContext: AccountContext { requiredGraph.context }
+
+    /// The active account's download coordinator. Guest/public UI never receives it.
+    var activeDownloadManager: DownloadManager { requiredGraph.downloadManager }
+
+    // MARK: - Paywall factories
+
+    /// Creates a fresh `PaywallModel` for the given context.
+    func makePaywallModel(context: PaywallContext) -> PaywallModel {
+        let graph = requiredGraph
+        return PaywallModel(
+            storeKitService: graph.storeKitService,
+            apiClient: graph.apiClient,
+            analytics: graph.analytics,
+            context: context
+        )
+    }
+
+    /// Creates a fresh `SubscriptionManagementModel`.
+    func makeSubscriptionManagementModel() -> SubscriptionManagementModel {
+        let graph = requiredGraph
+        return SubscriptionManagementModel(
+            storeKitService: graph.storeKitService,
+            apiClient: graph.apiClient
+        )
+    }
+
+    // MARK: - Spotlight indexing
+
+    /// Fetches the library catalog and chapter index off the main thread and
+    /// submits them to Core Spotlight. Idempotent — safe to call on every sign-in
+    /// and whenever the library reloads.
+    func startSpotlightIndexing() {
+        guard let scope = activeMatchingScope,
+              let repo = scope.graph?.libraryRepository else {
+            return
+        }
+        spotlightIndexTask?.cancel()
+        let indexer = environment.spotlightIndexer
+        let scopeID = scope.context.instanceID
+        let taskID = UUID()
+        spotlightIndexTaskID = taskID
+        let task = Task(priority: .utility) { [weak self] in
+            defer { self?.finishSpotlightIndexing(taskID) }
+            do {
+                async let catalogTask = repo.getCatalog()
+                async let searchTask = repo.getSearchIndex()
+                let (catalog, searchIndex) = try await (catalogTask, searchTask)
+                try Task.checkCancellation()
+                guard self?.activeScopeInstanceID == scopeID else { return }
+                await indexer.index(books: catalog, searchBooks: searchIndex.books)
+            } catch {
+                // Spotlight indexing is best-effort; never surface errors to the user.
+            }
+        }
+        spotlightIndexTask = task
+    }
+
+    private func finishSpotlightIndexing(_ taskID: UUID) {
+        guard spotlightIndexTaskID == taskID else { return }
+        spotlightIndexTask = nil
+        spotlightIndexTaskID = nil
+    }
+
+    private func cancelSpotlightIndexing() async {
+        guard let task = spotlightIndexTask else { return }
+        spotlightIndexTask = nil
+        spotlightIndexTaskID = nil
+        task.cancel()
+        await task.value
+    }
+
+    private func cancelSpotlightIndexingAndRemoveAll() async {
+        await cancelSpotlightIndexing()
+        await environment.spotlightIndexer.removeAll()
+    }
+
+    // MARK: - Pending intent / navigation replay
+
+    /// Executes the pending intent after a successful sign-in.
+    func replayPendingIntent(readingFlowSetter: (ReadingFlow) -> Void) async {
+        guard activeMatchingScope != nil else { return }
+        let intent = router.pendingAuthIntent
+
+        switch intent {
+        case .startBook(let bookId, let variantFamily):
+            do {
+                async let stateTask = bookDetailRepository.startBook(id: bookId)
+                let stateResponse = try await stateTask
+                let chapterNumber = resolveChapterNumber(from: stateResponse.state)
+                readingFlowSetter(ReadingFlow(
+                    bookId: bookId,
+                    chapterNumber: chapterNumber,
+                    variantFamily: variantFamily
+                ))
+            } catch {
+                // If start fails (e.g. no entitlement), just navigate to library so
+                // the user can see the book detail with the paywall.
+                router.selectedTab = .library
+            }
+
+        case .none:
+            break
+        }
+        router.pendingAuthIntent = .none
+        router.isGuestMode = false
+    }
+
+    /// Replays one exact external route after the matching account scope is
+    /// active. The request remains pending if authority is not yet available.
+    func replayPendingNavigationRequest() {
+        router.replayPendingNavigationRequest(
+            hasActiveScope: activeMatchingScope != nil,
+            activeAccountID: activeMatchingScope?.context.accountID
+        )
+    }
+
+    /// Binds the pending route to the authenticating account so a replay under a
+    /// different account is rejected. Session-owned; delegates to the router.
+    private func bindPendingNavigationRequest(to accountID: String) {
+        router.bindPendingNavigationRequest(to: accountID)
+    }
+
+    private func resolveChapterNumber(from state: BookUserBookState) -> Int {
+        guard let chapterId = state.currentChapterId ?? state.lastReadChapterId else { return 1 }
+        // Without the manifest in scope here, we fall back to chapter 1. The
+        // reader loads its own manifest and handles an invalid chapter number
+        // gracefully by opening the first available chapter.
+        _ = chapterId
+        return 1
+    }
+
+    // MARK: - Display name
+
+    /// Resolves and caches the display name from the stored id_token JWT.
+    func hydrateDisplayName() {
+        // 1. JWT claims (Cognito stores the name attribute).
+        if let token = environment.session.currentIdToken(),
+           let profile = UserProfile.from(idToken: token),
+           !profile.displayName.isEmpty {
+            displayName = profile.displayName
+            return
+        }
+        // 2. Optional display username from the verified Cognito identity.
+        if case .signedIn(let user) = environment.session.authState, !user.username.isEmpty {
+            displayName = user.username
+            return
+        }
+        displayName = "Reader"
+    }
+}

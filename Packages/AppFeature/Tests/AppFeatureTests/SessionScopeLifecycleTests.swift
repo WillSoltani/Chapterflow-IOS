@@ -20,13 +20,13 @@ struct SessionScopeLifecycleTests {
         #expect(model.activeSessionScope == nil)
         #expect(model.sessionScopePhase == .none)
         #expect(await probe.events.isEmpty)
-        #expect(try await model.libraryRepository.getProgressOverview().progress.isEmpty)
-        #expect(try await model.libraryRepository.getSaved().isEmpty)
+        #expect(try await model.sessionCoordinator.libraryRepository.getProgressOverview().progress.isEmpty)
+        #expect(try await model.sessionCoordinator.libraryRepository.getSaved().isEmpty)
         let libraryError = await #expect(throws: AppError.self) {
-            _ = try await model.libraryRepository.toggleSaved(bookId: "book", saved: true)
+            _ = try await model.sessionCoordinator.libraryRepository.toggleSaved(bookId: "book", saved: true)
         }
         let detailError = await #expect(throws: AppError.self) {
-            _ = try await model.bookDetailRepository.startBook(id: "book")
+            _ = try await model.sessionCoordinator.bookDetailRepository.startBook(id: "book")
         }
         assertUnauthenticated(libraryError)
         assertUnauthenticated(detailError)

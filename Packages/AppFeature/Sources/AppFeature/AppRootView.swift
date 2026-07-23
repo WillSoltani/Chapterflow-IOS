@@ -66,13 +66,13 @@ public struct AppRootView: View {
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
                 case .background:
                     model.scheduleBackgroundTasks()
-                    model.analytics.beacon("app_background")
-                    Task { await model.analytics.flush() }
+                    model.sessionCoordinator.analytics.beacon("app_background")
+                    Task { await model.sessionCoordinator.analytics.flush() }
                 default:
                     break
                 }
             }
-            .onChange(of: model.activeAudioPlayerModel?.isPlaying ?? false) { _, isPlaying in
+            .onChange(of: model.sessionCoordinator.activeAudioPlayerModel?.isPlaying ?? false) { _, isPlaying in
                 model.publishAudioPlayingState(isPlaying)
             }
             .onChange(of: intentStore.pendingDeepLink) { _, link in
@@ -83,7 +83,7 @@ public struct AppRootView: View {
             .onChange(of: intentStore.pendingAudioPlay) { _, request in
                 guard let request else { return }
                 intentStore.pendingAudioPlay = nil
-                guard let audioPlayerModel = model.activeAudioPlayerModel else { return }
+                guard let audioPlayerModel = model.sessionCoordinator.activeAudioPlayerModel else { return }
                 Task {
                     await audioPlayerModel.play(
                         bookId: request.bookId,
@@ -142,7 +142,7 @@ public struct AppRootView: View {
                 }
                 if readingFlow != flow { readingFlow = flow }
             }
-            .onChange(of: model.syncStatus?.pendingCount) { oldCount, newCount in
+            .onChange(of: model.sessionCoordinator.syncStatus?.pendingCount) { oldCount, newCount in
                 guard !model.reachability.isConnected else { return }
                 guard let old = oldCount, let new = newCount, new > old else { return }
                 showQueuedToast = true
@@ -219,16 +219,16 @@ public struct AppRootView: View {
                         #if os(iOS)
                         .fullScreenCover(
                             isPresented: Binding(
-                                get: { !model.preferences.onboardingCompleted },
+                                get: { !model.sessionCoordinator.preferences.onboardingCompleted },
                                 set: { _ in }
                             )
                         ) {
                             OnboardingFlowView(
-                                preferences: model.preferences,
-                                repository: model.onboardingRepository,
-                                goalStore: model.dailyGoalStore,
-                                workPermit: model.workPermit,
-                                analytics: model.analytics
+                                preferences: model.sessionCoordinator.preferences,
+                                repository: model.sessionCoordinator.onboardingRepository,
+                                goalStore: model.sessionCoordinator.dailyGoalStore,
+                                workPermit: model.sessionCoordinator.workPermit,
+                                analytics: model.sessionCoordinator.analytics
                             )
                         }
                         #endif
@@ -331,7 +331,7 @@ public struct AppRootView: View {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 tabContent(for: .home)
             }
-            .badge(model.notificationInboxModel.unreadCount)
+            .badge(model.sessionCoordinator.notificationInboxModel.unreadCount)
             Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
                 tabContent(for: .library)
             }
@@ -347,10 +347,10 @@ public struct AppRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.cfAccent)
-        .environment(model.audioPlayerModel)
+        .environment(model.sessionCoordinator.audioPlayerModel)
         .safeAreaInset(edge: .bottom) {
             MiniPlayerBar()
-                .environment(model.audioPlayerModel)
+                .environment(model.sessionCoordinator.audioPlayerModel)
         }
         #if os(iOS)
         .fullScreenCover(
@@ -366,13 +366,13 @@ public struct AppRootView: View {
         ) { flow in
             ReadingFlowView(
                 flow: flow,
-                readerRepository: model.readerRepository,
-                quizRepository: model.quizRepository,
-                annotationRepository: model.annotationRepository,
-                preferences: model.preferences,
-                store: model.keyValueStore,
-                workPermit: model.workPermit,
-                analytics: model.analytics,
+                readerRepository: model.sessionCoordinator.readerRepository,
+                quizRepository: model.sessionCoordinator.quizRepository,
+                annotationRepository: model.sessionCoordinator.annotationRepository,
+                preferences: model.sessionCoordinator.preferences,
+                store: model.sessionCoordinator.keyValueStore,
+                workPermit: model.sessionCoordinator.workPermit,
+                analytics: model.sessionCoordinator.analytics,
                 onDismiss: { readingFlow = nil },
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) }
             )
@@ -382,7 +382,7 @@ public struct AppRootView: View {
             get: { model.showPaywall },
             set: { model.showPaywall = $0 }
         )) {
-            PaywallView(model: model.makePaywallModel(context: model.paywallContext))
+            PaywallView(model: model.sessionCoordinator.makePaywallModel(context: model.paywallContext))
         }
         // Gift-claim sheet — presented when a chapterflow://gift/{code} deep link
         // lands or the user taps "Redeem Gift Code" from the Profile tab.
@@ -393,7 +393,7 @@ public struct AppRootView: View {
             if let code = model.pendingGiftCode {
                 GiftClaimView(
                     code: code,
-                    repository: model.socialRepository,
+                    repository: model.sessionCoordinator.socialRepository,
                     onClaimed: { model.pendingGiftCode = nil }
                 )
             }
@@ -414,7 +414,7 @@ public struct AppRootView: View {
             set: { model.showSubscriptionManagement = $0 }
         )) {
             SubscriptionManagementView(
-                model: model.makeSubscriptionManagementModel(),
+                model: model.sessionCoordinator.makeSubscriptionManagementModel(),
                 onShowPaywall: {
                     model.showSubscriptionManagement = false
                     model.paywallContext = .settings
@@ -426,7 +426,7 @@ public struct AppRootView: View {
         .overlay(alignment: .top) {
             OfflineBannerView(
                 isOffline: !model.reachability.isConnected,
-                pendingCount: model.syncStatus?.pendingCount ?? 0
+                pendingCount: model.sessionCoordinator.syncStatus?.pendingCount ?? 0
             )
             .padding(.top, .cfSpacing8)
             .animation(.spring(response: 0.4, dampingFraction: 0.8), value: model.reachability.isConnected)
@@ -453,7 +453,7 @@ public struct AppRootView: View {
             set: { model.showNotificationInbox = $0 }
         )) {
             NotificationInboxView(
-                model: model.notificationInboxModel,
+                model: model.sessionCoordinator.notificationInboxModel,
                 onOpenURL: { url in
                     model.showNotificationInbox = false
                     model.handle(url: url)
@@ -461,7 +461,7 @@ public struct AppRootView: View {
             )
         }
         // What's New (P10.9) — auto-presents once after an app update (self-contained).
-        .whatsNewLaunchGate(onboardingCompleted: model.preferences.onboardingCompleted)
+        .whatsNewLaunchGate(onboardingCompleted: model.sessionCoordinator.preferences.onboardingCompleted)
     }
 
     // MARK: - Tab content
@@ -472,15 +472,15 @@ public struct AppRootView: View {
         switch tab {
         case .home:
             HomeView(
-                repository: model.libraryRepository,
-                bookDetailRepository: model.bookDetailRepository,
-                aiRepository: model.aiRepository,
-                preferences: model.preferences,
-                store: model.keyValueStore,
-                downloadManager: model.activeDownloadManager,
-                accountID: model.activeAccountID,
-                analytics: model.analytics,
-                workPermit: model.workPermit,
+                repository: model.sessionCoordinator.libraryRepository,
+                bookDetailRepository: model.sessionCoordinator.bookDetailRepository,
+                aiRepository: model.sessionCoordinator.aiRepository,
+                preferences: model.sessionCoordinator.preferences,
+                store: model.sessionCoordinator.keyValueStore,
+                downloadManager: model.sessionCoordinator.activeDownloadManager,
+                accountID: model.sessionCoordinator.activeAccountID,
+                analytics: model.sessionCoordinator.analytics,
+                workPermit: model.sessionCoordinator.workPermit,
                 onOpenReader: { bookId, chapterNumber, variantFamily in
                     readingFlow = ReadingFlow(
                         bookId: bookId,
@@ -498,16 +498,16 @@ public struct AppRootView: View {
             )
         case .library:
             LibraryView(
-                repository: model.libraryRepository,
-                bookDetailRepository: model.bookDetailRepository,
+                repository: model.sessionCoordinator.libraryRepository,
+                bookDetailRepository: model.sessionCoordinator.bookDetailRepository,
                 router: model.libraryRouter,
-                aiRepository: model.aiRepository,
-                preferences: model.preferences,
-                store: model.keyValueStore,
-                downloadManager: model.activeDownloadManager,
-                accountID: model.activeAccountID,
-                analytics: model.analytics,
-                workPermit: model.workPermit,
+                aiRepository: model.sessionCoordinator.aiRepository,
+                preferences: model.sessionCoordinator.preferences,
+                store: model.sessionCoordinator.keyValueStore,
+                downloadManager: model.sessionCoordinator.activeDownloadManager,
+                accountID: model.sessionCoordinator.activeAccountID,
+                analytics: model.sessionCoordinator.analytics,
+                workPermit: model.sessionCoordinator.workPermit,
                 onOpenReader: { bookId, chapterNumber, variantFamily in
                     readingFlow = ReadingFlow(
                         bookId: bookId,
@@ -522,7 +522,7 @@ public struct AppRootView: View {
             )
         case .profile:
             ProfileView(
-                repository: model.socialRepository,
+                repository: model.sessionCoordinator.socialRepository,
                 pendingPairAcceptCode: $model.pendingPairAcceptCode,
                 pendingReferralCode: $model.pendingReferralCode
             )
@@ -530,10 +530,10 @@ public struct AppRootView: View {
             ReviewsView(model: model.requiredSessionFeatureModels.reviews)
         case .settings:
             SettingsView(
-                isPro: model.entitlementService.isPro,
-                remainingFreeStarts: model.entitlementService.remainingFreeStarts,
-                currentPeriodEnd: model.entitlementService.currentPeriodEnd,
-                cancelAtPeriodEnd: model.entitlementService.cancelAtPeriodEnd,
+                isPro: model.sessionCoordinator.entitlementService.isPro,
+                remainingFreeStarts: model.sessionCoordinator.entitlementService.remainingFreeStarts,
+                currentPeriodEnd: model.sessionCoordinator.entitlementService.currentPeriodEnd,
+                cancelAtPeriodEnd: model.sessionCoordinator.entitlementService.cancelAtPeriodEnd,
                 onShowPaywall: {
                     model.paywallContext = .settings
                     model.showPaywall = true
@@ -541,8 +541,8 @@ public struct AppRootView: View {
                 onManageSubscription: {
                     model.showSubscriptionManagement = true
                 },
-                pushStatus: model.apnsManager.pushStatus,
-                pushRegistrationError: model.apnsManager.registrationError,
+                pushStatus: model.sessionCoordinator.apnsManager.pushStatus,
+                pushRegistrationError: model.sessionCoordinator.apnsManager.registrationError,
                 onManagePushSettings: {
                     #if canImport(UIKit)
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -550,9 +550,9 @@ public struct AppRootView: View {
                     }
                     #endif
                 },
-                notificationSettingsModel: model.notificationSettingsModel,
+                notificationSettingsModel: model.sessionCoordinator.notificationSettingsModel,
                 settingsModel: model.requiredSessionFeatureModels.settings,
-                syncStatus: model.syncStatus,
+                syncStatus: model.sessionCoordinator.syncStatus,
                 userEmail: model.displayName.isEmpty ? nil : {
                     if let token = model.session.currentIdToken(),
                        let profile = UserProfile.from(idToken: token) {

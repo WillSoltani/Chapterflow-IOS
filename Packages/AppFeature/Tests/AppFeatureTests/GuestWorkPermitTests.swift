@@ -125,7 +125,7 @@ struct GuestWorkPermitTests {
                 let session = SessionManager(tokenStore: InMemoryTokenStore())
                 let model = makeTestAppModel(session: session)
 
-                _ = model.workPermit
+                _ = model.sessionCoordinator.workPermit
             }
         }
         let standardError = result.flatMap {

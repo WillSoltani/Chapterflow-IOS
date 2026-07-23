@@ -49,7 +49,7 @@ extension AppRootView {
     var referralSheetContent: some View {
         NavigationStack {
             ReferralView(
-                repository: model.socialRepository,
+                repository: model.sessionCoordinator.socialRepository,
                 pendingReferralCode: model.pendingReferralCode
             )
         }
@@ -69,8 +69,8 @@ extension AppRootView {
         switch tab {
         case .home:
             HomeView(
-                repository: model.libraryRepository,
-                bookDetailRepository: model.bookDetailRepository,
+                repository: model.sessionCoordinator.libraryRepository,
+                bookDetailRepository: model.sessionCoordinator.bookDetailRepository,
                 aiRepository: nil,
                 preferences: model.guestPreferences,
                 store: model.guestKeyValueStore,
@@ -83,8 +83,8 @@ extension AppRootView {
             )
         case .library:
             LibraryView(
-                repository: model.libraryRepository,
-                bookDetailRepository: model.bookDetailRepository,
+                repository: model.sessionCoordinator.libraryRepository,
+                bookDetailRepository: model.sessionCoordinator.bookDetailRepository,
                 router: model.libraryRouter,
                 aiRepository: nil,
                 preferences: model.guestPreferences,

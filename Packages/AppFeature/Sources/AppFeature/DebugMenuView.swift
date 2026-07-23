@@ -67,7 +67,7 @@ struct DebugMenuView: View {
             LabeledContent("Buffered (memory)", value: "\(analyticsBuffered)")
             LabeledContent("Queued (disk)", value: "\(analyticsDisk)")
             Button("Flush now") {
-                Task { await model.analytics.flush() }
+                Task { await model.sessionCoordinator.analytics.flush() }
             }
         }
     }
@@ -106,7 +106,7 @@ struct DebugMenuView: View {
     }
 
     private func refreshAnalyticsCounts() async {
-        guard let defaultClient = model.analytics as? DefaultAnalyticsClient else { return }
+        guard let defaultClient = model.sessionCoordinator.analytics as? DefaultAnalyticsClient else { return }
         analyticsBuffered = await defaultClient.bufferedCount
         analyticsDisk = await defaultClient.diskQueueCount()
     }
