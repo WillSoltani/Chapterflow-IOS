@@ -16,6 +16,7 @@ import Persistence
 //     (falling back to `entry:<serverEntryId>`, then `book:<bookId>`)
 //   - review grade → `card:<cardId>`
 //   - quiz submit → `quiz:<bookId>:<chapterNumber>`
+//   - reading settings → `settings` (account-wide, last-write-wins)
 //
 // When the payload cannot be decoded or a kind is unknown, the mutation gets a
 // unique singleton stream keyed by its mutation id: it neither blocks nor is
@@ -64,6 +65,11 @@ extension SyncMutationSnapshot {
             case .quizSubmit:
                 let payload = try decodePayload(as: QuizSubmitPayload.self)
                 return "quiz:\(payload.bookId):\(payload.chapterNumber)"
+            case .readingSettings:
+                // Account-wide settings scope: every reading-settings write for one
+                // account shares a single causal stream, so a stalled earlier PATCH
+                // blocks later ones and last-write-wins ordering is preserved.
+                return "settings"
             }
         } catch {
             return singletonScope

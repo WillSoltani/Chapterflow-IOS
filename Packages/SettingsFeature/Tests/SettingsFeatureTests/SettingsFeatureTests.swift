@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftData
 @testable import SettingsFeature
 import AuthKit
 import CoreKit
@@ -404,6 +405,102 @@ struct UserReadingSettingsTests {
         #expect(s.fontScale == nil)
         #expect(s.audioSpeed == nil)
     }
+}
+
+// MARK: - Reading-settings durable journal (WP-WIRE-01, CF2-026)
+
+/// Records enqueued reading-settings writes so the test can prove `SettingsModel`
+/// routes preference changes into the durable outbox instead of the fire-and-forget
+/// repository PATCH whose failure was silently discarded.
+private actor SpyReadingSettingsJournal: ReadingSettingsJournaling {
+    private(set) var enqueued: [(settings: UserReadingSettings, userId: String)] = []
+
+    func enqueueReadingSettings(_ settings: UserReadingSettings, userId: String) async {
+        enqueued.append((settings, userId))
+    }
+
+    var count: Int { enqueued.count }
+    var last: (settings: UserReadingSettings, userId: String)? { enqueued.last }
+}
+
+@Suite("SettingsModel reading-settings journal")
+struct SettingsModelReadingSettingsJournalTests {
+
+    @Test("a preference change is recorded as a durable journal write, not a fire-and-forget PATCH")
+    @MainActor
+    func preferenceChangeEnqueuesDurableJournalWrite() async throws {
+        let prefs = AppPreferences(defaults: UserDefaults(suiteName: "test.settings.journal.enqueue"))
+        prefs.depthVariant = .hard
+        prefs.readingTone = .competitive
+        prefs.readerFontScale = 1.25
+        prefs.audioSpeed = 1.5
+
+        let journal = SpyReadingSettingsJournal()
+        // Even a repository that would fail its PATCH must not cause a silent loss:
+        // the write is owned by the durable journal, not the repository call.
+        let repo = FakeSettingsRepository(shouldFail: true)
+        let context = try makeSettingsAccountContext(accountID: "journal-account-a")
+        let model = SettingsModel(
+            repository: repo,
+            preferences: prefs,
+            onSignOut: {},
+            accountContext: context,
+            readingSettingsJournal: journal
+        )
+
+        await model.enqueueReadingSettingsWrite()
+
+        #expect(await journal.count == 1)
+        let recorded = try #require(await journal.last)
+        #expect(recorded.userId == "journal-account-a")
+        #expect(recorded.settings.defaultDepth == "hard")
+        #expect(recorded.settings.readingTone == "competitive")
+        #expect(recorded.settings.fontScale == 1.25)
+        #expect(recorded.settings.audioSpeed == 1.5)
+        // The failing repository PATCH was never the durability path.
+        #expect(repo.patchedSettings == nil)
+    }
+
+    @Test("the live journal writes a coalesced, retryable outbox row and triggers a drain")
+    @MainActor
+    func liveJournalWritesCoalescedRetryableRow() async throws {
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let drained = DrainSpy()
+        let journal = PendingMutationReadingSettingsJournal(
+            container: container,
+            triggerSync: { userId in await drained.record(userId) }
+        )
+
+        await journal.enqueueReadingSettings(
+            UserReadingSettings(defaultDepth: "easy", readingTone: "gentle", fontScale: 1.0, audioSpeed: 1.0),
+            userId: "live-account"
+        )
+        await journal.enqueueReadingSettings(
+            UserReadingSettings(defaultDepth: "hard", readingTone: "competitive", fontScale: 1.4, audioSpeed: 2.0),
+            userId: "live-account"
+        )
+
+        let rows = try container.mainContext.fetch(FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.userId == "live-account" }
+        ))
+        // Coalesced last-write-wins: a single retryable row carrying the newest values.
+        #expect(rows.count == 1)
+        let row = try #require(rows.first)
+        #expect(row.mutationId == "reading-settings:live-account")
+        #expect(row.kind == .readingSettings)
+        #expect(row.status == .pending)
+        let payload = try row.decodePayload(as: ReadingSettingsPayload.self)
+        #expect(payload.defaultDepth == "hard")
+        #expect(payload.readingTone == "competitive")
+        #expect(payload.fontScale == 1.4)
+        #expect(payload.audioSpeed == 2.0)
+        #expect(await drained.userIds == ["live-account", "live-account"])
+    }
+}
+
+private actor DrainSpy {
+    private(set) var userIds: [String] = []
+    func record(_ userId: String) { userIds.append(userId) }
 }
 
 // MARK: - MockAPIClient sendData

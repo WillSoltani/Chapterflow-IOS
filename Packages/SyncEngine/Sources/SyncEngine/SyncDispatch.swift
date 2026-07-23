@@ -61,6 +61,8 @@ extension SyncEngine {
                 return try await dispatchSavedToggle(snapshot)
             case .readingSession:
                 return try await dispatchReadingSession(snapshot)
+            case .readingSettings:
+                return try await dispatchReadingSettings(snapshot)
             }
         } catch is StoredPayloadDecodeFailure {
             return .quarantined(.malformedPayload)
@@ -287,6 +289,36 @@ extension SyncEngine {
             let sessionId: String?
         }
         let _: SessionResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
+        return .applied
+    }
+
+    private func dispatchReadingSettings(
+        _ snapshot: SyncMutationSnapshot
+    ) async throws -> MutationDispatchOutcome {
+        let payload = try decodeStoredPayload(snapshot, as: ReadingSettingsPayload.self)
+        // Replays the same `{ settings: {...} }` wire shape the online repository
+        // sends to `PATCH /book/me/settings`. Reconstructed inline because the
+        // dispatch layer must not depend on the SettingsFeature repository type.
+        struct ReadingSettingsBody: Encodable, Sendable {
+            struct Settings: Encodable, Sendable {
+                let defaultDepth: String?
+                let readingTone: String?
+                let fontScale: Double?
+                let audioSpeed: Double?
+            }
+            let settings: Settings
+        }
+        struct SettingsResponse: Decodable, Sendable {}
+        let body = ReadingSettingsBody(
+            settings: .init(
+                defaultDepth: payload.defaultDepth,
+                readingTone: payload.readingTone,
+                fontScale: payload.fontScale,
+                audioSpeed: payload.audioSpeed
+            )
+        )
+        let endpoint = try Endpoints.updateSettings(body)
+        let _: SettingsResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
     }
 

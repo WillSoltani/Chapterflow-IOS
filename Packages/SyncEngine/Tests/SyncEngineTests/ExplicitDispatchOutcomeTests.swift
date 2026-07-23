@@ -600,6 +600,14 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
                 sessionId: "reading-session-a"
             )
         )
+    case .readingSettings:
+        return try makeSnapshot(
+            kind: kind,
+            payload: ReadingSettingsPayload(
+                defaultDepth: "medium", readingTone: "direct",
+                fontScale: 1.0, audioSpeed: 1.0
+            )
+        )
     }
 }
 

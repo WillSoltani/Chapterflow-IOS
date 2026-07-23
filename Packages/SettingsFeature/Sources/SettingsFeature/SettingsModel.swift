@@ -39,6 +39,7 @@ public final class SettingsModel {
     let preferences: AppPreferences
     private let onSignOut: () async -> Void
     private let workPermit: SessionWorkPermit
+    private let readingSettingsJournal: any ReadingSettingsJournaling
 
     // MARK: - Async state
 
@@ -86,7 +87,8 @@ public final class SettingsModel {
         onSignOut: @escaping () async -> Void,
         downloadInfoProvider: (any DownloadInfoProviding)? = nil,
         accountContext: AccountContext,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        readingSettingsJournal: any ReadingSettingsJournaling = NoopReadingSettingsJournal()
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -94,6 +96,7 @@ public final class SettingsModel {
         self.downloadInfoProvider = downloadInfoProvider
         self.accountContext = accountContext
         self.workPermit = workPermit
+        self.readingSettingsJournal = readingSettingsJournal
     }
 
     // MARK: - Lifecycle
@@ -153,14 +156,28 @@ public final class SettingsModel {
             do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
             guard !Task.isCancelled else { return }
             guard (try? self.workPermit.validate(ticket)) != nil else { return }
-            let patch = UserReadingSettings(
-                defaultDepth: preferences.depthVariant.rawValue,
-                readingTone: preferences.readingTone.rawValue,
-                fontScale: preferences.readerFontScale,
-                audioSpeed: preferences.audioSpeed
-            )
-            try? await repository.patchReadingSettings(patch)
+            await self.enqueueReadingSettingsWrite()
         }
+    }
+
+    /// Builds the current reading-settings snapshot and records it as a durable,
+    /// retryable outbox write via the injected journal seam. Extracted from the
+    /// debounced wrapper so the write path is testable without the debounce timer.
+    ///
+    /// This replaces the previous fire-and-forget `try? await repository.patch…`
+    /// whose failure was silently discarded (no journal row, no failed state); the
+    /// SyncEngine now drains the queued mutation and retries a failed PATCH later.
+    func enqueueReadingSettingsWrite() async {
+        let patch = UserReadingSettings(
+            defaultDepth: preferences.depthVariant.rawValue,
+            readingTone: preferences.readingTone.rawValue,
+            fontScale: preferences.readerFontScale,
+            audioSpeed: preferences.audioSpeed
+        )
+        await readingSettingsJournal.enqueueReadingSettings(
+            patch,
+            userId: accountContext.accountID
+        )
     }
 
     // MARK: - Downloads

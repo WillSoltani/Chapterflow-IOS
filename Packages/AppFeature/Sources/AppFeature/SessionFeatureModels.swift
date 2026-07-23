@@ -1,6 +1,7 @@
 import EngagementFeature
 import Foundation
 import SettingsFeature
+import SyncEngine
 
 /// Feature models whose state belongs to one authenticated session scope.
 ///
@@ -30,7 +31,16 @@ final class SessionFeatureModels {
             onSignOut: onSignOut,
             downloadInfoProvider: graph.downloadManager,
             accountContext: graph.context,
-            workPermit: graph.permit
+            workPermit: graph.permit,
+            // Durable, retryable reading-settings writes (WP-WIRE-01, CF2-026):
+            // preference changes land in the account-scoped outbox and drain via
+            // the SyncEngine instead of a fire-and-forget PATCH that could be lost.
+            readingSettingsJournal: PendingMutationReadingSettingsJournal(
+                container: graph.persistence.controller.container,
+                triggerSync: { [syncEngine = graph.syncEngine] userId in
+                    await syncEngine.triggerDrain(userId: userId)
+                }
+            )
         )
     }
 

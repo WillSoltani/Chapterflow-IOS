@@ -27,6 +27,12 @@ public enum MutationKind: String, Sendable, CaseIterable {
     case savedToggle
     /// Log a completed reading session (`POST /book/me/sessions`).
     case readingSession
+    /// Persist the user's reading preferences (`PATCH /book/me/settings`).
+    ///
+    /// Last-write-wins per account: the outbox coalesces rapid preference edits
+    /// into a single durable row (stable per-account `mutationId`) so an offline
+    /// or failed settings PATCH is retried later rather than silently discarded.
+    case readingSettings
 }
 
 // MARK: - MutationStatus

@@ -124,6 +124,31 @@ public struct HighlightWritePayload: Codable, Sendable, Equatable {
     }
 }
 
+/// Payload for ``MutationKind/readingSettings``.
+///
+/// Mirrors the editable reading-preference fields sent to `PATCH /book/me/settings`.
+/// Every field is optional so absent keys leave the corresponding server value
+/// unchanged (RF2 forward compatibility) and the payload round-trips losslessly
+/// through JSON when replayed verbatim by the SyncEngine.
+public struct ReadingSettingsPayload: Codable, Sendable, Equatable {
+    public let defaultDepth: String?
+    public let readingTone: String?
+    public let fontScale: Double?
+    public let audioSpeed: Double?
+
+    public init(
+        defaultDepth: String? = nil,
+        readingTone: String? = nil,
+        fontScale: Double? = nil,
+        audioSpeed: Double? = nil
+    ) {
+        self.defaultDepth = defaultDepth
+        self.readingTone = readingTone
+        self.fontScale = fontScale
+        self.audioSpeed = audioSpeed
+    }
+}
+
 /// Payload for ``MutationKind/notebookDelete``.
 public struct NotebookDeletePayload: Codable, Sendable, Equatable {
     public let localAnnotationId: String
