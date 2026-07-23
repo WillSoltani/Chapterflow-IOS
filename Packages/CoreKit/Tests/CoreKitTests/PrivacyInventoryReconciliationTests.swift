@@ -99,6 +99,89 @@ struct PrivacyInventoryReconciliationTests {
         }
     }
 
+    // MARK: - Real call-site scan (CF-054 falsifiability)
+
+    /// Production Swift sources that can emit through the analytics facade:
+    /// every `.swift` under a package `Sources/` tree and the app host, excluding
+    /// build artifacts, checkouts, and test targets.
+    private func productionSwiftSources(root: URL) -> [URL] {
+        var files: [URL] = []
+        for top in ["Packages", "ChapterFlow"] {
+            let base = root.appendingPathComponent(top)
+            guard let walker = FileManager.default.enumerator(
+                at: base,
+                includingPropertiesForKeys: nil
+            ) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let path = url.path
+                if path.contains("/.build/") || path.contains("/Tests/")
+                    || path.contains("/checkouts/") || path.contains("/.git/") {
+                    continue
+                }
+                files.append(url)
+            }
+        }
+        return files
+    }
+
+    /// Extracts every free-form emitter name literal actually passed to the
+    /// facade — `.custom(name: "…")` and `beacon("…")`/`beacon(name: "…")` — from
+    /// real source. This walks the RUNTIME call sites, not a hand-curated list,
+    /// so a new emitter added anywhere is discovered mechanically.
+    private func emittedCustomAndBeaconNames(in files: [URL]) throws -> Set<String> {
+        let patterns = [
+            #"\.custom\(name:\s*"([^"]+)""#,
+            #"\.beacon\(\s*"([^"]+)""#,
+            #"\bbeacon\(name:\s*"([^"]+)""#
+        ]
+        let regexes = try patterns.map {
+            try NSRegularExpression(pattern: $0)
+        }
+        var names: Set<String> = []
+        for url in files {
+            guard let source = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let range = NSRange(source.startIndex..., in: source)
+            for regex in regexes {
+                for match in regex.matches(in: source, range: range) {
+                    guard let r = Range(match.range(at: 1), in: source) else { continue }
+                    names.insert(String(source[r]))
+                }
+            }
+        }
+        return names
+    }
+
+    @Test("every real .custom/beacon call-site name is a registered, inventoried signal")
+    func customAndBeaconCallSitesReconcile() throws {
+        try withKnownIssueIfNoRepo {
+            let root = try #require(Self.repoRoot())
+            let sources = productionSwiftSources(root: root)
+            #expect(!sources.isEmpty, "no production Swift sources found to scan")
+
+            let emitted = try emittedCustomAndBeaconNames(in: sources)
+            #expect(!emitted.isEmpty, "call-site scan found no .custom/beacon emitters — scan is broken")
+
+            let registered = Set(AnalyticsCollectionSurface.customAndBeaconSignals.map(\.name))
+
+            // Any real emitter not registered in the runtime surface fails here —
+            // the exact hole that let a fake emitter slip past before.
+            let unregistered = emitted.subtracting(registered)
+            #expect(unregistered.isEmpty,
+                    "real .custom/beacon emitters missing from AnalyticsCollectionSurface: \(unregistered.sorted())")
+
+            // A registry entry with no live call site is stale and must be pruned.
+            let phantom = registered.subtracting(emitted)
+            #expect(phantom.isEmpty,
+                    "registered custom/beacon signals with no live call site: \(phantom.sorted())")
+
+            // And every discovered emitter must also be in the committed inventory.
+            let inventoryNames = Set(try loadInventory().signals.map(\.name))
+            let missingFromInventory = emitted.subtracting(inventoryNames)
+            #expect(missingFromInventory.isEmpty,
+                    "real emitters missing from docs/privacy-inventory.json: \(missingFromInventory.sorted())")
+        }
+    }
+
     // MARK: - Minimum-diagnostics privacy schema (AGENTS §12)
 
     @Test("api health diagnostics allow only method, safe path, status, timing, requestId")

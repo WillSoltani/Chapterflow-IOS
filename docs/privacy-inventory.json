@@ -13,6 +13,8 @@
     { "name": "chapter_completed", "category": "product-interaction", "consentClass": "optional-analytics", "fields": ["bookId", "chapter"] },
     { "name": "quiz_started", "category": "product-interaction", "consentClass": "optional-analytics", "fields": ["bookId", "chapter"] },
     { "name": "quiz_submitted", "category": "product-interaction", "consentClass": "optional-analytics", "fields": ["bookId", "chapter", "score"] },
+    { "name": "quiz_passed", "category": "product-interaction", "consentClass": "optional-analytics", "fields": ["bookId", "chapter", "score"] },
+    { "name": "app_background", "category": "product-interaction", "consentClass": "optional-analytics", "fields": [] },
     { "name": "paywall_viewed", "category": "product-interaction", "consentClass": "optional-analytics", "fields": ["source"] },
     { "name": "purchase", "category": "product-interaction", "consentClass": "optional-analytics", "fields": ["productId"] },
     { "name": "referral_shared", "category": "product-interaction", "consentClass": "optional-analytics", "fields": [] },

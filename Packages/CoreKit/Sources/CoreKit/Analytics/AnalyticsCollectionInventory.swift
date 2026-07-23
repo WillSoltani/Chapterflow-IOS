@@ -22,10 +22,26 @@ public enum AnalyticsCollectionSurface {
         }
     }
 
+    /// Every free-form emitter that flows through the consent-gated facade by a
+    /// caller-supplied name rather than a typed ``AnalyticsEvent`` case: the
+    /// `.custom(name:)` calls (MetricKit diagnostic counters + `quiz_passed`) and
+    /// the `beacon(_:)` calls (`app_background`). Because these names are not
+    /// enforced by the enum, they are the emitters a new call site can add
+    /// silently — so `PrivacyInventoryReconciliationTests` scans the real source
+    /// for `.custom(name:)`/`beacon(...)` literals and fails unless the emitted
+    /// name set equals this registry exactly (CF-054, mechanical not by prose).
+    public static let customAndBeaconSignals: [Signal] = [
+        Signal(name: "metrickit_crash", consentClass: .optionalAnalytics, fields: ["count"]),
+        Signal(name: "metrickit_hang", consentClass: .optionalAnalytics, fields: ["count"]),
+        Signal(name: "metrickit_cpu_exception", consentClass: .optionalAnalytics, fields: ["count"]),
+        Signal(name: "metrickit_disk_write_exception", consentClass: .optionalAnalytics, fields: ["count"]),
+        Signal(name: "quiz_passed", consentClass: .optionalAnalytics, fields: ["bookId", "chapter", "score"]),
+        Signal(name: "app_background", consentClass: .optionalAnalytics, fields: [])
+    ]
+
     /// Optional-analytics emitters that flow through the consent-gated analytics
-    /// facade: the typed funnel plus the known `.custom` MetricKit diagnostic
-    /// counters (`MetricKitCrashSubscriber`). All are dropped until consent is
-    /// granted.
+    /// facade: the typed funnel plus the free-form `.custom`/`beacon` emitters in
+    /// ``customAndBeaconSignals``. All are dropped until consent is granted.
     public static var optionalAnalytics: [Signal] {
         let funnel = AnalyticsEvent.funnelSurface.map { event in
             Signal(
@@ -34,13 +50,7 @@ public enum AnalyticsCollectionSurface {
                 fields: Array(event.properties.keys)
             )
         }
-        let metricKit = [
-            "metrickit_crash",
-            "metrickit_hang",
-            "metrickit_cpu_exception",
-            "metrickit_disk_write_exception"
-        ].map { Signal(name: $0, consentClass: .optionalAnalytics, fields: ["count"]) }
-        return funnel + metricKit
+        return funnel + customAndBeaconSignals
     }
 
     /// Privacy-safe minimum diagnostics that run WITHOUT consent
