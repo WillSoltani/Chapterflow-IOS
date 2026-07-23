@@ -234,6 +234,28 @@ final class AppRouter {
         }
     }
 
+    // MARK: - Handoff presentation (queue-and-replay-once)
+
+    /// Returns the queued Handoff `ReadingFlow` to present now, or `nil` to keep
+    /// it queued.
+    ///
+    /// A Handoff / web-continuation activity can arrive before the private
+    /// session scope is active (cold launch, or while signed out). Such a flow
+    /// lands in ``pendingHandoffFlow`` and its typed identity (book + chapter +
+    /// variant) MUST replay exactly once when scope becomes active — it must not
+    /// be dropped. Explicit teardown (``clearNavigationState``) is the only path
+    /// that discards a queued Handoff (sign-out / account switch).
+    func takePresentableHandoffFlow(hasActiveScope: Bool) -> ReadingFlow? {
+        // NOTE (WP-NAV-02 red proof): faithful relocation of the current
+        // `AppRootView.onChange(of: pendingHandoffFlow)` rule, which clears the
+        // flow BEFORE the scope guard — silently dropping a pre-scope Handoff so
+        // it can never replay. The queue-preserving fix lands in the green step.
+        let flow = pendingHandoffFlow
+        pendingHandoffFlow = nil
+        guard hasActiveScope else { return nil }
+        return flow
+    }
+
     // MARK: - Pending route lifecycle
 
     func bindPendingNavigationRequest(to accountID: String) {

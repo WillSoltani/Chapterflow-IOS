@@ -22,4 +22,12 @@ extension AppModel {
             variantFamily: family
         )
     }
+
+    /// Consumes a queued Handoff flow for presentation, replaying its exact typed
+    /// identity at most once. Returns `nil` while private scope is not yet active,
+    /// keeping the flow queued so a cold-launch / pre-auth Handoff is never
+    /// dropped. See ``AppRouter/takePresentableHandoffFlow(hasActiveScope:)``.
+    func takePresentableHandoffFlow() -> ReadingFlow? {
+        router.takePresentableHandoffFlow(hasActiveScope: hasActiveMatchingSessionScope)
+    }
 }
