@@ -116,6 +116,72 @@ struct TierModelLoadTests {
     }
 }
 
+// MARK: - Rapid re-trigger cancellation (TaskSlot integration)
+
+/// One-shot cross-isolation signal, awaited without polling.
+private final class Signal: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    init() { (stream, continuation) = AsyncStream<Void>.makeStream() }
+    func fire() { continuation.yield(()); continuation.finish() }
+    func wait() async { for await _ in stream { break } }
+}
+
+private actor CallLog {
+    private var count = 0
+    private(set) var firstObservedCancellation = false
+    func nextIndex() -> Int { count += 1; return count }
+    func recordFirstCancelled(_ cancelled: Bool) { firstObservedCancellation = cancelled }
+}
+
+@Suite("TierModel rapid re-trigger")
+@MainActor
+struct TierModelReTriggerTests {
+
+    /// Re-triggering `load()` while the first fetch is still in flight must
+    /// cancel the prior task. Deterministic: the first fetch parks on a
+    /// cancellation-sensitive sleep and signals through gates — no fixed
+    /// timing window, no sleeps racing an assertion.
+    @Test("re-triggering load cancels the prior in-flight fetch")
+    func reTriggerCancelsPriorFetch() async {
+        let firstEntered = Signal()
+        let firstSettled = Signal()
+        let log = CallLog()
+
+        let client = StubAPIClient { endpoint in
+            guard endpoint.path == "/book/me/tier" else { throw AppError.notFound }
+            let index = await log.nextIndex()
+            if index == 1 {
+                firstEntered.fire()
+                // Woken immediately when the task is cancelled by the re-trigger.
+                try? await Task.sleep(for: .seconds(60))
+                await log.recordFirstCancelled(Task.isCancelled)
+                firstSettled.fire()
+                throw CancellationError()
+            }
+            return try JSONCoding.encoder.encode(TierResponse(tier: analystState()))
+        }
+        let sut = TierModel(
+            repository: EngagementRepository(apiClient: client, modelContainer: nil),
+            celebrationPresenter: CelebrationPresenter()
+        )
+
+        sut.load()
+        await firstEntered.wait()   // first fetch is parked in flight
+        sut.load()                  // still .loading → re-trigger → cancels the first
+        await firstSettled.wait()   // first task woke via cancellation
+
+        #expect(await log.firstObservedCancellation)
+        // The replacement fetch still resolves the model to a loaded state.
+        await waitUntil { if case .loaded = sut.loadState { return true } else { return false } }
+        if case .loaded(let state) = sut.loadState {
+            #expect(state.currentTier == .analyst)
+        } else {
+            Issue.record("Expected the replacement fetch to load successfully")
+        }
+    }
+}
+
 // MARK: - TierModel derived state tests
 
 @Suite("TierModel derived state")
