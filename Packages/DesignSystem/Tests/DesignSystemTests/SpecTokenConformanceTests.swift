@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import Testing
 @testable import DesignSystem
@@ -96,6 +97,27 @@ struct SpecTokenConformanceTests {
         _ = Color.cfStateDanger
         // Elevated surfaces are materials, not opaque grays.
         _ = CFMaterial.elevated
+    }
+
+    @Test("accent clears WCAG 4.5:1 against systemBackground in both schemes")
+    func accentContrast() {
+        // WCAG relative luminance from sRGB components.
+        func luminance(_ c: Color.CFAccentRGB) -> Double {
+            func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue)
+        }
+        func contrast(_ a: Double, _ b: Double) -> Double {
+            (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        // systemBackground: white in Light, black in Dark.
+        let white = 1.0
+        let black = 0.0
+        let lightRatio = contrast(luminance(Color.cfAccentLightRGB), white)
+        let darkRatio = contrast(luminance(Color.cfAccentDarkRGB), black)
+        #expect(lightRatio >= 4.5, "Light accent contrast \(lightRatio) < 4.5:1")
+        #expect(darkRatio >= 4.5, "Dark accent contrast \(darkRatio) < 4.5:1")
+        // The two variants must actually differ (accent is not a fixed literal).
+        #expect(Color.cfAccentLightRGB != Color.cfAccentDarkRGB)
     }
 
     // MARK: Motion (spec §Motion)

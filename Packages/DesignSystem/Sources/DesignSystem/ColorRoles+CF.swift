@@ -13,8 +13,9 @@ import SwiftUI
 ///   grays — the blur lightens correctly in Dark Mode automatically.
 /// - Artwork/edges get a 1pt hairline via `cfSeparator` to hold their bounds
 ///   (applied at the call site; documented here as the governing rule).
-/// - The accent desaturates one step in Dark Mode (handled by the asset/system
-///   accent resolution).
+/// - The accent desaturates one step in Dark Mode, resolved by the dynamic
+///   `cfAccent` provider in `Color+CF` (a lighter, one-step-desaturated blue),
+///   so it clears 4.5:1 against `systemBackground` in both schemes.
 public extension Color {
     // MARK: Surfaces
 
