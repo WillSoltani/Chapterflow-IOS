@@ -76,23 +76,40 @@ public extension Font {
     static let cfEditorialCaption = CFEditorialTextRole.caption.font
 
     // MARK: Display
+    //
+    // The properties below predate the ratified type ramp (``CFTextStyle``,
+    // Typography+Ramp.swift) and conflict with it — several assign a
+    // different weight to the same Apple text style than the ramp specifies
+    // (e.g. `cfTitle3` is `.medium`, the ramp's `titleS` is `.semibold`).
+    // Deprecated in place (zero behavior change) in favor of `Font.cf(_:)`.
 
+    @available(*, deprecated, message: "Use Font.cf(.display) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfLargeTitle  = Font.largeTitle.weight(.bold)
+    @available(*, deprecated, message: "Use Font.cf(.titleXL) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfTitle1      = Font.title.weight(.semibold)
+    @available(*, deprecated, message: "Use Font.cf(.title) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfTitle2      = Font.title2.weight(.semibold)
+    @available(*, deprecated, message: "Use Font.cf(.titleS) — weight conflicts with the ratified CFTextStyle ramp (.medium here vs. .semibold in DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfTitle3      = Font.title3.weight(.medium)
 
     // MARK: Body
 
+    @available(*, deprecated, message: "Use Font.cf(.headline) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfHeadline    = Font.headline
+    @available(*, deprecated, message: "Use Font.cf(.subhead) — weight conflicts with the ratified CFTextStyle ramp (.medium here vs. .regular in DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfSubheadline = Font.subheadline.weight(.medium)
+    @available(*, deprecated, message: "Use Font.cf(.body) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfBody        = Font.body
+    @available(*, deprecated, message: "Use Font.cf(.callout) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfCallout     = Font.callout
 
     // MARK: Caption / Label
 
+    @available(*, deprecated, message: "Use Font.cf(.caption) — weight conflicts with the ratified CFTextStyle ramp (.medium here vs. .regular in DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfCaption     = Font.caption.weight(.medium)
+    @available(*, deprecated, message: "Use Font.cf(.caption) — the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography) has no separate caption2 role.")
     static let cfCaption2    = Font.caption2.weight(.medium)
+    @available(*, deprecated, message: "Use Font.cf(.footnote) — conflicts with the ratified CFTextStyle ramp (DESIGN_LANGUAGE_SPEC §Typography).")
     static let cfFootnote    = Font.footnote
 
     // MARK: Reader
