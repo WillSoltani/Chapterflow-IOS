@@ -244,6 +244,49 @@ final class ThrowingLoadTokenStore: TokenStoring, @unchecked Sendable {
     }
 }
 
+/// A `TokenRefreshing` double whose `performRefresh()` blocks on a continuation
+/// gate, so a test can hold a refresh mid-flight, mutate session state, and then
+/// release it deterministically — no sleeps, no polling.
+actor GatedTokenRefresher: TokenRefreshing {
+    private let tokens: StoredTokens
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var gate: CheckedContinuation<Void, Never>?
+    private var released = false
+    private(set) var performCallCount = 0
+
+    init(tokens: StoredTokens) {
+        self.tokens = tokens
+    }
+
+    func performRefresh() async throws -> StoredTokens {
+        performCallCount += 1
+        started = true
+        let waiters = startWaiters
+        startWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+        if !released {
+            await withCheckedContinuation { continuation in
+                gate = continuation
+            }
+        }
+        return tokens
+    }
+
+    /// Suspends until `performRefresh()` has actually begun.
+    func waitUntilStarted() async {
+        guard !started else { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
+    /// Releases the gate so the in-flight `performRefresh()` can complete.
+    func release() {
+        released = true
+        gate?.resume()
+        gate = nil
+    }
+}
+
 extension Data {
     func base64URLEncodedString() -> String {
         base64EncodedString()

@@ -12,14 +12,21 @@ extension SessionManager {
         }
         #endif
         guard let currentIdentity else { return nil }
-        do {
-            guard let tokens = try tokenStore.load(),
+        // Corrupt/unreadable local auth state degrades read-only with a typed
+        // reason instead of being silently treated as "no session".
+        switch tokenStore.inspectHealth() {
+        case .degradedReadOnly(let reason):
+            degradeToReadOnly(reason)
+            return nil
+        case .healthy(hasSession: false):
+            return nil
+        case .healthy(hasSession: true):
+            guard let tokens = try? tokenStore.load(),
                   UserProfile.from(idToken: tokens.idToken)?.sub == currentIdentity.subject else {
                 return nil
             }
+            clearLocalAuthDegrade()
             return tokens.idToken
-        } catch {
-            return nil
         }
     }
 
@@ -40,19 +47,27 @@ extension SessionManager {
         guard expectedAccountID == nil || identity.subject == expectedAccountID else {
             throw AppError.unauthenticated
         }
-        let tokens: StoredTokens?
-        do {
-            tokens = try tokenStore.load()
-        } catch {
+        // Probe the mirror before any network refresh. Corrupt/unreadable local
+        // auth state must degrade read-only with a typed reason — never a silent
+        // refresh (which would mask the corruption) and never an automatic reset
+        // (destructive reset is consent-gated via resetLocalAuthState(consent:)).
+        switch tokenStore.inspectHealth() {
+        case .degradedReadOnly(let reason):
+            degradeToReadOnly(reason)
+            throw LocalAuthDegraded(reason: reason)
+        case .healthy(hasSession: false):
             return try await performRefresh(expectedAccountID: expectedAccountID).idToken
+        case .healthy(hasSession: true):
+            break
         }
-        guard let tokens else {
+        guard let tokens = try tokenStore.load() else {
             return try await performRefresh(expectedAccountID: expectedAccountID).idToken
         }
         guard UserProfile.from(idToken: tokens.idToken)?.sub == identity.subject else {
             await signOut()
             throw AppError.unauthenticated
         }
+        clearLocalAuthDegrade()
         if tokens.isNearlyExpired() {
             return try await performRefresh(expectedAccountID: expectedAccountID).idToken
         }
@@ -81,6 +96,48 @@ extension SessionManager {
     /// Starts step-up only for the expected immutable account.
     public func stepUp(forAccountID accountID: String) async throws {
         try await stepUp(expectedAccountID: accountID)
+    }
+
+    // MARK: - Local auth-state corruption policy (READ_ONLY_DEGRADE_CONSENTED_RESET)
+
+    /// Records a read-only degrade with a typed reason without mutating the
+    /// stored mirror. Idempotent for a repeated reason.
+    func degradeToReadOnly(_ reason: LocalAuthDegradeReason) {
+        if localAuthDegrade != reason { localAuthDegrade = reason }
+    }
+
+    /// Clears the read-only degrade once a healthy mirror is observed again.
+    func clearLocalAuthDegrade() {
+        if localAuthDegrade != nil { localAuthDegrade = nil }
+    }
+
+    /// The only destructive recovery from a corrupt/unreadable local auth
+    /// mirror. Requires explicit user consent; a non-granted consent is a no-op
+    /// that leaves the corrupt bytes in place. On a granted reset the mirror is
+    /// cleared and the session transitions to signed-out.
+    ///
+    /// - Returns: `true` when the corrupt state was cleared, `false` when
+    ///   consent was withheld.
+    @discardableResult
+    public func resetLocalAuthState(consent: LocalResetConsent) throws -> Bool {
+        let cleared = try tokenStore.resetWithConsent(consent)
+        guard cleared else { return false }
+        localAuthDegrade = nil
+        // The mirror was just cleared by resetWithConsent — don't double-delete.
+        transitionToSignedOut(clearMirror: false)
+        return true
+    }
+}
+
+/// Thrown by token acquisition when the local auth mirror is corrupt or
+/// unreadable and the session has degraded to read-only. Callers must not treat
+/// this as an ordinary auth failure: it never triggers a refresh, sign-out, or
+/// automatic reset. Destructive recovery is consent-gated via
+/// ``SessionManager/resetLocalAuthState(consent:)``.
+public struct LocalAuthDegraded: Error, Sendable, Equatable {
+    public let reason: LocalAuthDegradeReason
+    public init(reason: LocalAuthDegradeReason) {
+        self.reason = reason
     }
 }
 

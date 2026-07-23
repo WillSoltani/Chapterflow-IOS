@@ -417,26 +417,6 @@ struct RefreshFlightTests {
         #expect(try store.load() == original)
     }
 
-    @Test("authoritative refresh repairs a throwing token mirror")
-    func refreshRepairsThrowingMirror() async throws {
-        let refreshed = makeSessionTokens(marker: "repaired")
-        let store = ThrowingLoadTokenStore(tokens: makeSessionTokens(), loadFailures: 1)
-        let client = ScriptedCognitoSessionClient(
-            session: .init(isSignedIn: true, tokens: refreshed),
-            user: .init(userId: subjectA, username: "reader", email: nil)
-        )
-        let session = SessionManager(
-            authService: AuthService(
-                config: makeAuthConfig(), tokenStore: store, sessionClient: client
-            ),
-            testIdentity: try makeIdentity()
-        )
-
-        #expect(try await session.validToken() == refreshed.idToken)
-        #expect(store.snapshot == refreshed)
-        #expect(await client.refreshCallCount == 1)
-    }
-
     @Test("synchronous mirror read never exposes another session identity")
     func currentTokenRejectsCrossAccountMirror() async throws {
         let store = InMemoryTokenStore(tokens: makeSessionTokens(subject: subjectA))

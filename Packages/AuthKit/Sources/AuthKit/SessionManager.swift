@@ -10,6 +10,27 @@ public final class SessionManager {
     public private(set) var authState: AuthState
     public private(set) var currentIdentity: SessionIdentity?
 
+    /// Set when the local auth mirror is corrupt or unreadable and the session
+    /// has degraded to read-only with a typed reason
+    /// (D2-CORRUPTION-POLICY = READ_ONLY_DEGRADE_CONSENTED_RESET). The corrupt
+    /// bytes are retained; only ``resetLocalAuthState(consent:)`` clears them.
+    public internal(set) var localAuthDegrade: LocalAuthDegradeReason?
+
+    /// The unsynced-write retention warning produced by the most recent
+    /// sign-out (D2-UNSYNCED-SIGNOUT = RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN),
+    /// or `nil` when the last sign-out retained nothing. UI copy is owned by the
+    /// presentation layer per DESIGN_LANGUAGE_SPEC.
+    public private(set) var lastUnsyncedRetentionWarning: UnsyncedRetentionWarning?
+
+    /// Injected by the persistence-owning composition layer (AppFeature) so
+    /// sign-out can wipe the rebuildable server cache while RETAINING the
+    /// signed-out account's unsynced writes and surfacing a typed warning. When
+    /// unset, sign-out clears only the token mirror — binding a real
+    /// `ModelContext`-backed wiper is a routed follow-up in the composition
+    /// layer (the `ModelContext` lives outside AuthKit's roots).
+    @ObservationIgnored
+    public var unsyncedRetentionWiper: (@MainActor @Sendable (String) throws -> UnsyncedRetentionWarning?)?
+
     let tokenStore: any TokenStoring
     let authService: AuthService?
 
@@ -182,6 +203,14 @@ public final class SessionManager {
         isSigningOut = false
         switch outcome {
         case .signedOutLocally:
+            // Retain the signed-out account's unsynced writes (account-scoped,
+            // data-protected) and surface a typed warning; clear only the
+            // rebuildable cache. The token mirror is always cleared.
+            if let previousIdentity, let wiper = unsyncedRetentionWiper {
+                lastUnsyncedRetentionWarning = (try? wiper(previousIdentity.subject)) ?? nil
+            } else {
+                lastUnsyncedRetentionWarning = nil
+            }
             try? tokenStore.delete()
             authState = .signedOut
             return true
@@ -262,7 +291,7 @@ public final class SessionManager {
         authState = .signedOut
     }
 
-    private func transitionToSignedOut(clearMirror: Bool) {
+    func transitionToSignedOut(clearMirror: Bool) {
         _ = beginNewGeneration()
         currentIdentity = nil
         authState = .signedOut
@@ -567,24 +596,4 @@ public final class SessionManager {
         authState = .signedIn(Self.hermeticUITestIdentity)
     }
     #endif
-}
-
-private struct RefreshFlight {
-    let id: UUID
-    let generation: UInt64
-    let identity: SessionIdentity
-    var waiters: [UUID: CheckedContinuation<StoredTokens, Error>]
-    var task: Task<Void, Never>?
-}
-
-private struct SignInFlight {
-    let id: UUID
-    let generation: UInt64
-    let task: Task<VerifiedSession, Error>
-}
-
-private struct StepUpWaiter {
-    let generation: UInt64
-    let identity: SessionIdentity
-    let continuation: CheckedContinuation<Void, Error>
 }
