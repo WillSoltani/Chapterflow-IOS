@@ -32,10 +32,14 @@ struct TokenStoreTests {
         #expect(store.configuration.accessibility == .afterFirstUnlockThisDeviceOnly)
     }
 
-    @Test("default configuration includes the App Group access group")
-    func defaultConfigAppGroup() {
+    @Test("default configuration keeps tokens in the app-private Keychain group")
+    func defaultConfigIsAppPrivate() {
+        // D2-AUTH-KEYCHAIN = NO_EXTENSION_TOKEN_SHARING: tokens must never live in
+        // the App Group Keychain that extensions can read. `nil` = the app's
+        // default (application-identifier) private access group.
         let store = TokenStore()
-        #expect(store.configuration.accessGroup == AppGroup.identifier)
+        #expect(store.configuration.accessGroup == nil)
+        #expect(store.configuration.accessGroup != AppGroup.identifier)
     }
 
     @Test("afterFirstUnlockThisDeviceOnly maps to the correct CFString constant")
