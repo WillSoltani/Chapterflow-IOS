@@ -15,8 +15,11 @@
 # Patterns (raw literals that bypass tokens):
 #   Color(red:                  raw RGB color literals            -> Color.cf*
 #   #colorLiteral               Xcode color literals              -> Color.cf*
-#   .font(.system(size:         hardcoded point-size fonts        -> Font.cf / CFTextStyle
-#   cornerRadius: <number>      hardcoded corner radii            -> CFCornerRadius
+#   .font(.system(...           hardcoded system fonts, any form  -> Font.cf / CFTextStyle
+#     (covers .font(.system(size:/.system(.style), and the bare
+#     Font.system(...) form used inside a .font(Font.system(...)) call)
+#   RoundedRectangle(cornerRadius: <number>)   hardcoded radii     -> CFCornerRadius
+#   .cornerRadius(<number>)     hardcoded radii, view-modifier form -> CFCornerRadius
 #   UIImpactFeedbackGenerator   direct haptics                    -> Haptics
 #
 set -o pipefail
@@ -28,13 +31,21 @@ BASELINE_FILE="scripts/design-lint-baseline.txt"
 MODE="${1:-check}"
 
 # Pattern id -> extended-regex. Keep ids stable; they key the baseline file.
-PATTERN_IDS=(color_red color_literal font_system_size corner_radius_literal ui_impact_feedback)
+PATTERN_IDS=(color_red color_literal font_system_size corner_radius_literal corner_radius_modifier ui_impact_feedback)
 pattern_regex() {
   case "$1" in
     color_red)             printf '%s' 'Color\(red:' ;;
     color_literal)         printf '%s' '#colorLiteral' ;;
-    font_system_size)      printf '%s' '\.font\(\.system\(size:' ;;
+    # Broadened (WP-DS-00 round 3): catches every hardcoded-system-font shape,
+    # not just the `.font(.system(size:` subset — `.font(.system(.title, ...))`,
+    # `.font(.system(size: n, weight:))`, and the bare `Font.system(...)` form
+    # (as in `.font(Font.system(size: 8))`) all bypass Font.cf / CFTextStyle.
+    font_system_size)      printf '%s' '\.font\(\.system\(|Font\.system\(' ;;
     corner_radius_literal) printf '%s' 'cornerRadius: *[0-9]' ;;
+    # Broadened (WP-DS-00 round 3): the `.cornerRadius(N)` view-modifier form
+    # is a separate raw-literal shape from `RoundedRectangle(cornerRadius:)`
+    # and was previously invisible to this ratchet.
+    corner_radius_modifier) printf '%s' '\.cornerRadius\(' ;;
     ui_impact_feedback)    printf '%s' 'UIImpactFeedbackGenerator' ;;
   esac
 }
