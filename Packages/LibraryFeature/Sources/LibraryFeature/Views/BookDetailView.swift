@@ -18,10 +18,22 @@ import UIKit
 /// Navigation callbacks (`onOpenReader`, `onShowPaywall`) are injected from
 /// `AppFeature` and default to no-ops until those features are wired.
 public struct BookDetailView: View {
-    @State private var model: BookDetailModel
+    // `internal` (not `private`) so the chapter-list view builders can live in
+    // the companion `BookDetailView+Support.swift` extension (keeps this file
+    // under the file-length budget).
+    @State var model: BookDetailModel
     @State private var showAskSheet = false
     @State private var showPreferencesSheet = false
     @State private var askModel: AskTheBookModel?
+    /// Fires the spec primary-action haptic (`Haptics.primaryConfirm`).
+    @State private var startTick = 0
+    /// Drives the cover entrance (Reduce Motion fallback for the cover→detail
+    /// matched-geometry transition — see ``heroCover``).
+    @State private var heroAppeared = false
+    /// Shared-element namespace for the cover→detail transition seam.
+    @Namespace private var coverNamespace
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let aiRepository: (any AIRepository)?
     private let preferences: AppPreferences
@@ -82,6 +94,7 @@ public struct BookDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar { askToolbarButton }
+            .cfHaptic(.primaryConfirm, trigger: startTick)
             .sheet(isPresented: $showAskSheet) {
                 if let askModel {
                     AskTheBookSheet(model: askModel)
@@ -156,21 +169,20 @@ public struct BookDetailView: View {
 
     // MARK: - Hero
     private var heroSection: some View {
-        VStack(alignment: .center, spacing: .cfSpacing12) {
+        VStack(alignment: .center, spacing: Space.sm) {
             if let manifest = model.manifest {
-                BookCoverView(cover: manifest.cover, coverImageURL: manifest.coverImageURL, size: 120)
-                    .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
-                    .padding(.top, .cfSpacing24)
+                heroCover(manifest)
 
+                // Book title — display-scale serif per spec §Typography.
                 Text(manifest.title)
-                    .font(.cfTitle2)
-                    .foregroundStyle(Color.cfLabel)
+                    .cfTextStyle(.display, serif: true)
+                    .foregroundStyle(Color.cfContentPrimary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, .cfSpacing24)
+                    .padding(.horizontal, Space.xl)
 
                 Text(manifest.author)
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentSecondary)
 
                 if !manifest.categories.isEmpty {
                     categoryPills(manifest.categories)
@@ -178,18 +190,42 @@ public struct BookDetailView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, .cfSpacing16)
+        .padding(.horizontal, Space.md)
+    }
+
+    /// The hero cover with the cover→detail transition seam prepared: it carries
+    /// a `matchedGeometryEffect` id in `coverNamespace` (the shared-element hook a
+    /// future Discover→Detail wire in AppFeature drives with `Motion.standard`),
+    /// and an opacity+scale 0.96→1.0 entrance that is the spec Reduce Motion
+    /// fallback (collapses to a cross-fade when Reduce Motion is on).
+    @ViewBuilder
+    private func heroCover(_ manifest: BookManifest) -> some View {
+        BookCoverView(
+            cover: manifest.cover,
+            coverImageURL: manifest.coverImageURL,
+            size: 132,
+            aspect: CFCoverMetrics.editorialAspect
+        )
+        .matchedGeometryEffect(id: "book-cover-\(model.bookId)", in: coverNamespace)
+        .cfCardShadow()
+        .scaleEffect(heroAppeared || reduceMotion ? 1.0 : 0.96)
+        .opacity(heroAppeared || reduceMotion ? 1.0 : 0.0)
+        .padding(.top, Space.xl)
+        .onAppear {
+            guard !reduceMotion else { heroAppeared = true; return }
+            withAnimation(Motion.standard) { heroAppeared = true }
+        }
     }
 
     private func categoryPills(_ categories: [String]) -> some View {
-        HStack(spacing: .cfSpacing8) {
+        HStack(spacing: Space.xs) {
             ForEach(categories, id: \.self) { category in
                 Text(category)
-                    .font(.cfCaption2)
-                    .padding(.horizontal, .cfSpacing8)
-                    .padding(.vertical, 4)
+                    .cfTextStyle(.caption)
+                    .padding(.horizontal, Space.xs)
+                    .padding(.vertical, Space.xxs)
                     .background(Capsule().fill(Color.cfSecondaryFill))
-                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .foregroundStyle(Color.cfContentSecondary)
             }
         }
     }
@@ -270,7 +306,7 @@ public struct BookDetailView: View {
     // MARK: - Primary action
     private var primaryActionSection: some View {
         Button {
-            triggerHaptic()
+            startTick &+= 1
             Task { await model.performPrimaryAction() }
         } label: {
             HStack {
@@ -281,16 +317,16 @@ public struct BookDetailView: View {
                         .scaleEffect(0.8)
                 } else {
                     Text(primaryActionLabel)
-                        .font(.cfHeadline)
+                        .cfTextStyle(.headline)
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 50)
-            .background(primaryActionBackground, in: RoundedRectangle(cornerRadius: .cfRadius12, style: .continuous))
+            .frame(minHeight: .cfIconLarge + Space.xxs)
+            .background(primaryActionBackground, in: RoundedRectangle(cornerRadius: CFCornerRadius.control, style: .continuous))
             .foregroundStyle(primaryActionForeground)
         }
         .disabled(model.primaryAction == .disabled || model.isStarting)
-        .padding(.horizontal, .cfSpacing16)
+        .padding(.horizontal, Space.md)
         .accessibilityLabel(primaryActionLabel)
     }
 
@@ -379,30 +415,30 @@ public struct BookDetailView: View {
         _ error: UserFacingError,
         onRetry: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
-            HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Color.cfStateWarning)
                     .accessibilityHidden(true)
                 Text(error.title)
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfLabel)
+                    .cfTextStyle(.headline)
+                    .foregroundStyle(Color.cfContentPrimary)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("book-detail-private-state-heading")
             }
 
             Text(error.message)
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
+                .cfTextStyle(.callout)
+                .foregroundStyle(Color.cfContentSecondary)
 
-            VStack(alignment: .leading, spacing: .cfSpacing2) {
+            VStack(alignment: .leading, spacing: Space.xxs / 2) {
                 Text("Support code: \(error.supportCode.rawValue)")
                 if let requestId = error.requestId {
                     Text("Request reference: \(requestId)")
                 }
             }
-            .font(.cfFootnote.monospaced())
-            .foregroundStyle(Color.cfSecondaryLabel)
+            .font(.cf(.footnote).monospaced())
+            .foregroundStyle(Color.cfContentSecondary)
             .textSelection(.enabled)
             .accessibilityIdentifier("book-detail-private-state-support")
 
@@ -416,8 +452,8 @@ public struct BookDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.cfSpacing16)
-        .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: .cfRadius12))
+        .padding(Space.md)
+        .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
     }
 
     // MARK: - Depth & Tone entry point
@@ -452,118 +488,50 @@ public struct BookDetailView: View {
         }
     }
 
-    // MARK: - Chapter list
-    private var chapterListSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Chapters")
-                .font(.cfTitle3)
-                .foregroundStyle(Color.cfLabel)
-                .padding(.horizontal, .cfSpacing16)
-                .padding(.bottom, .cfSpacing8)
+    // MARK: - Loading (skeleton mirrors the hero + chapter layout — spec §State)
 
-            if let chapters = model.manifest?.chapters {
-                ForEach(chapters) { chapter in
-                    Divider().padding(.leading, .cfSpacing16)
-                    if model.hasAuthoritativeStartedState {
-                        ChapterRowView(
-                            chapter: chapter,
-                            isUnlocked: model.isUnlocked(chapter),
-                            isCompleted: model.isCompleted(chapter),
-                            score: model.score(chapter),
-                            applicationState: model.applicationState(chapter),
-                            lockReason: model.lockReason(chapter),
-                            onTap: {
-                                triggerSelectionHaptic()
-                                model.tapChapter(chapter)
-                            }
-                        )
-                        .padding(.horizontal, .cfSpacing16)
-                    } else {
-                        chapterOutlineRow(chapter)
-                            .padding(.horizontal, .cfSpacing16)
+    private var loadingView: some View {
+        VStack(alignment: .center, spacing: Space.sm) {
+            CFSkeleton(RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous))
+                .frame(width: 132, height: 132 * CFCoverMetrics.editorialAspect)
+                .padding(.top, Space.xl)
+            CFSkeleton().frame(width: 220, height: 26)
+            CFSkeleton().frame(width: 140, height: 16)
+
+            VStack(spacing: Space.sm) {
+                ForEach(0..<5, id: \.self) { _ in
+                    HStack(spacing: Space.sm) {
+                        CFSkeleton(Circle()).frame(width: 28, height: 28)
+                        CFSkeleton().frame(height: 16).frame(maxWidth: .infinity)
                     }
                 }
-                Divider().padding(.leading, .cfSpacing16)
             }
+            .padding(.horizontal, Space.md)
+            .padding(.top, Space.xl)
+
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityLabel("Loading book")
     }
 
-    private func chapterOutlineRow(_ chapter: BookManifestChapter) -> some View {
-        HStack(alignment: .top, spacing: .cfSpacing12) {
-            Text("\(chapter.number)")
-                .font(.cfCaption)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .frame(width: 28, height: 28)
-                .background(Color.cfSecondaryFill, in: Circle())
-                .accessibilityHidden(true)
+    // MARK: - Error (human copy + retry, codes behind disclosure — spec §State)
 
-            VStack(alignment: .leading, spacing: .cfSpacing4) {
-                Text(chapter.title)
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfLabel)
-                    .multilineTextAlignment(.leading)
-                Label("\(chapter.readingTimeMinutes) min", systemImage: "clock")
-                    .font(.cfCaption2)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, .cfSpacing12)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "Chapter \(chapter.number): \(chapter.title). " +
-            "\(chapter.readingTimeMinutes) minutes. \(chapterOutlineStatus)"
+    private func errorView(_ error: UserFacingError) -> some View {
+        CFErrorState(
+            title: error.title,
+            message: error.message,
+            detail: errorDetail(error),
+            retry: { Task { await model.fetch() } }
         )
     }
 
-    private var chapterOutlineStatus: String {
-        if model.isGuest { return "Sign in to check access." }
-        switch model.privateState {
-        case .notStarted:
-            return "Start this book to check access."
-        case .loading:
-            return "Reading status is loading."
-        case .unavailable, .compatibilityUnknown:
-            return "Reading status is unavailable."
-        case .started:
-            return ""
+    private func errorDetail(_ error: UserFacingError) -> String {
+        var lines = ["Support code: \(error.supportCode.rawValue)"]
+        if let requestId = error.requestId {
+            lines.append("Request reference: \(requestId)")
         }
-    }
-
-    // MARK: - Loading
-
-    private var loadingView: some View {
-        VStack(spacing: .cfSpacing20) {
-            Spacer()
-            ProgressView()
-                .scaleEffect(1.2)
-                .tint(Color.cfAccent)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - Error
-
-    private func errorView(_ error: UserFacingError) -> some View {
-        ContentUnavailableView {
-            Label(error.title, systemImage: "exclamationmark.triangle")
-        } description: {
-            VStack(spacing: .cfSpacing8) {
-                Text(error.message)
-                Text("Support code: \(error.supportCode.rawValue)")
-                    .font(.cfFootnote.monospaced())
-                if let requestId = error.requestId {
-                    Text("Request reference: \(requestId)")
-                        .font(.cfFootnote.monospaced())
-                }
-            }
-        } actions: {
-            Button("Try Again") { Task { await model.fetch() } }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.cfAccent)
-                .accessibilityHint("Retries loading this book")
-        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Ask the book toolbar

@@ -30,20 +30,25 @@ public struct ShelfCoverCard: View {
 
     public var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: .cfSpacing8) {
-                BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 104)
-                    .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 3)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                BookCoverView(
+                    cover: book.cover,
+                    coverImageURL: book.coverImageURL,
+                    size: 104,
+                    aspect: CFCoverMetrics.editorialAspect
+                )
+                .cfCardShadow()
 
-                VStack(alignment: .leading, spacing: .cfSpacing2) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(book.title)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfLabel)
+                        .cfTextStyle(.subhead)
+                        .foregroundStyle(Color.cfContentPrimary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text(book.author)
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .cfTextStyle(.caption)
+                        .foregroundStyle(Color.cfContentSecondary)
                         .lineLimit(1)
                 }
             }
@@ -76,24 +81,29 @@ public struct ShelfCoverCard: View {
     // MARK: - Context menu preview
 
     private var contextMenuPreview: some View {
-        VStack(spacing: .cfSpacing8) {
-            BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 120)
-                .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-            VStack(spacing: .cfSpacing4) {
+        VStack(spacing: Space.xs) {
+            BookCoverView(
+                cover: book.cover,
+                coverImageURL: book.coverImageURL,
+                size: 120,
+                aspect: CFCoverMetrics.editorialAspect
+            )
+            .cfCardShadow()
+            VStack(spacing: Space.xxs) {
                 Text(book.title)
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfLabel)
+                    .cfTextStyle(.headline)
+                    .foregroundStyle(Color.cfContentPrimary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 Text(book.author)
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentSecondary)
                     .lineLimit(1)
             }
         }
-        .padding(.cfSpacing16)
+        .padding(Space.md)
         .frame(width: 200)
-        .background(Color.cfBackground)
+        .background(Color.cfSurfacePrimary)
     }
 
     // MARK: - Helpers

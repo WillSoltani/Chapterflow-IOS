@@ -8,8 +8,9 @@ import Persistence
 import UIKit
 #endif
 
-/// The Discover tab: curated shelves, "For You", Journeys / Events entry points,
-/// and a full category browser — all routing into ``BookDetailView``.
+/// The Discover tab: an artwork-forward "For You" editorial grid leads, followed
+/// by curated shelves, Journeys / Events entry points, and a category browser —
+/// all routing into ``BookDetailView`` and conforming to `DESIGN_LANGUAGE_SPEC`.
 ///
 /// Journeys and Events are future features; pass closures from AppFeature when
 /// those screens are ready (P5.6 / P5.7). Until then the banners are displayed
@@ -18,6 +19,7 @@ public struct DiscoverView: View {
 
     @State private var model: DiscoverModel
     @State private var router = Router()
+    @State private var saveHapticTick = 0
 
     private let bookDetailRepository: any BookDetailRepository
     private let aiRepository: (any AIRepository)?
@@ -63,6 +65,22 @@ public struct DiscoverView: View {
         self.onShowEvents = onShowEvents
     }
 
+    /// Deterministic render-guard seam for an already-fetched model.
+    init(model: DiscoverModel, bookDetailRepository: any BookDetailRepository) {
+        _model = State(initialValue: model)
+        self.bookDetailRepository = bookDetailRepository
+        self.aiRepository = nil
+        self.preferences = AppPreferences()
+        self.store = KeyValueStore()
+        self.downloadManager = nil
+        self.accountID = nil
+        self.workPermit = SessionWorkPermit()
+        self.onOpenReader = nil
+        self.onShowPaywall = nil
+        self.onShowJourneys = nil
+        self.onShowEvents = nil
+    }
+
     // MARK: - Body
 
     public var body: some View {
@@ -73,6 +91,7 @@ public struct DiscoverView: View {
                 .navigationBarTitleDisplayMode(.large)
                 #endif
                 .refreshable { await model.fetch() }
+                .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     switch route {
                     case .bookDetail(let bookId):
@@ -108,23 +127,29 @@ public struct DiscoverView: View {
         case .error(let msg):
             errorView(msg)
         default:
-            loadedScrollView
+            if model.isContentEmpty {
+                emptyView
+            } else {
+                loadedScrollView
+            }
         }
     }
 
     private var loadedScrollView: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: .cfSpacing32) {
+            LazyVStack(alignment: .leading, spacing: Space.xxl) {
 
-                // "For You" shelf — only shown when interests are set or there's data
+                if model.isShowingCachedContentOffline {
+                    offlineBanner
+                }
+
+                // Lead: artwork-forward "For You" editorial grid (CF-050).
                 if !model.forYouBooks.isEmpty {
-                    BookShelfView(
-                        title: "For You",
-                        books: model.forYouBooks,
-                        savedBookIds: model.savedBookIds,
-                        onToggleSaved: toggleSaved(_:),
-                        onBookTapped: pushBook(_:)
-                    )
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        sectionHeader("For You")
+                            .padding(.horizontal, Space.md)
+                        EditorialShelfGrid(books: model.forYouBooks, onBookTapped: pushBook(_:))
+                    }
                 }
 
                 // New & Updated shelf
@@ -150,18 +175,13 @@ public struct DiscoverView: View {
                     )
                 }
 
-                // Journeys entry point (placeholder for P5.6)
                 journeysBanner
-
-                // Events entry point (placeholder for P5.7)
                 eventsBanner
 
-                // Browse by Category
                 if !model.allCategories.isEmpty {
                     categoryBrowser
                 }
 
-                // Per-category shelves (first 4 categories)
                 ForEach(model.booksByCategory.prefix(4), id: \.category) { group in
                     BookShelfView(
                         title: group.category,
@@ -175,11 +195,26 @@ public struct DiscoverView: View {
                     )
                 }
             }
-            .padding(.bottom, .cfSpacing32)
+            .padding(.top, Space.xs)
+            .padding(.bottom, Space.xxl)
         }
     }
 
-    // MARK: - Journeys banner
+    // MARK: - Section header (titleXL ramp — spec §Typography)
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .cfTextStyle(.titleXL)
+            .foregroundStyle(Color.cfContentPrimary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var offlineBanner: some View {
+        OfflineBannerView(isOffline: true)
+            .padding(.horizontal, Space.md)
+    }
+
+    // MARK: - Journeys / Events banners (accent-only — no decorative colours)
 
     private var journeysBanner: some View {
         Button {
@@ -187,18 +222,15 @@ public struct DiscoverView: View {
         } label: {
             promoBanner(
                 icon: "map.fill",
-                iconColor: Color(hex: "#2D6A4F") ?? .green,
                 title: "Reading Journeys",
                 subtitle: "Curated paths through interconnected books",
                 badge: "Coming Soon"
             )
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, .cfSpacing16)
+        .padding(.horizontal, Space.md)
         .accessibilityLabel("Reading Journeys — curated paths through interconnected books")
     }
-
-    // MARK: - Events banner
 
     private var eventsBanner: some View {
         Button {
@@ -206,84 +238,78 @@ public struct DiscoverView: View {
         } label: {
             promoBanner(
                 icon: "star.fill",
-                iconColor: Color(hex: "#C77DFF") ?? .purple,
                 title: "Reading Events",
                 subtitle: "Join community challenges and group reads",
                 badge: "Coming Soon"
             )
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, .cfSpacing16)
+        .padding(.horizontal, Space.md)
         .accessibilityLabel("Reading Events — join community challenges and group reads")
     }
 
     private func promoBanner(
         icon: String,
-        iconColor: Color,
         title: String,
         subtitle: String,
         badge: String?
     ) -> some View {
-        HStack(spacing: .cfSpacing16) {
+        HStack(spacing: Space.md) {
             ZStack {
-                RoundedRectangle(cornerRadius: .cfRadius12, style: .continuous)
-                    .fill(iconColor.opacity(0.15))
-                    .frame(width: 52, height: 52)
+                RoundedRectangle(cornerRadius: CFCornerRadius.control, style: .continuous)
+                    .fill(Color.cfAccent.opacity(0.12))
+                    .frame(width: .cfIconLarge + Space.xs, height: .cfIconLarge + Space.xs)
                 Image(systemName: icon)
-                    .font(.system(size: 24))
-                    .foregroundStyle(iconColor)
+                    .font(.cf(.title))
+                    .foregroundStyle(Color.cfAccent)
             }
 
-            VStack(alignment: .leading, spacing: .cfSpacing4) {
-                HStack(spacing: .cfSpacing8) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                HStack(spacing: Space.xs) {
                     Text(title)
-                        .font(.cfHeadline)
-                        .foregroundStyle(Color.cfLabel)
+                        .cfTextStyle(.headline)
+                        .foregroundStyle(Color.cfContentPrimary)
 
                     if let badge {
                         Text(badge)
-                            .font(.cfCaption)
-                            .foregroundStyle(Color.cfSecondaryLabel)
-                            .padding(.horizontal, .cfSpacing8)
-                            .padding(.vertical, .cfSpacing2)
-                            .background(
-                                Capsule().fill(Color.cfSecondaryFill)
-                            )
+                            .cfTextStyle(.caption)
+                            .foregroundStyle(Color.cfContentSecondary)
+                            .padding(.horizontal, Space.xs)
+                            .padding(.vertical, Space.xxs / 2)
+                            .background(Capsule().fill(Color.cfSecondaryFill))
                     }
                 }
 
                 Text(subtitle)
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentSecondary)
                     .lineLimit(2)
             }
 
             Spacer()
 
             Image(systemName: "chevron.right")
-                .font(.cfSubheadline)
-                .foregroundStyle(Color.cfTertiaryLabel)
+                .cfTextStyle(.subhead)
+                .foregroundStyle(Color.cfContentTertiary)
         }
-        .padding(.cfSpacing16)
-        .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius16, style: .continuous))
+        .padding(Space.md)
+        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: CFCornerRadius.card, style: .continuous))
     }
 
     // MARK: - Category browser
 
     private var categoryBrowser: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
-            Text("Browse by Category")
-                .font(.cfTitle3)
-                .foregroundStyle(Color.cfLabel)
-                .padding(.horizontal, .cfSpacing16)
+        VStack(alignment: .leading, spacing: Space.sm) {
+            sectionHeader("Browse by Category")
+                .padding(.horizontal, Space.md)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: .cfSpacing8) {
+                LazyHStack(spacing: Space.xs) {
                     ForEach(model.allCategories, id: \.self) { category in
                         categoryChip(category)
                     }
                 }
-                .padding(.horizontal, .cfSpacing16)
+                .padding(.horizontal, Space.md)
             }
         }
     }
@@ -293,14 +319,11 @@ public struct DiscoverView: View {
             router.push(LibraryRoute.categoryDetail(category: category))
         } label: {
             Text(category)
-                .font(.cfSubheadline)
-                .foregroundStyle(Color.cfLabel)
-                .padding(.horizontal, .cfSpacing16)
-                .padding(.vertical, .cfSpacing8)
-                .background(
-                    RoundedRectangle(cornerRadius: .cfRadius20, style: .continuous)
-                        .fill(Color.cfSecondaryBackground)
-                )
+                .cfTextStyle(.subhead)
+                .foregroundStyle(Color.cfContentPrimary)
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.xs)
+                .background(Capsule().fill(Color.cfSurfaceSecondary))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Browse \(category) books")
@@ -333,62 +356,52 @@ public struct DiscoverView: View {
         )
     }
 
-    // MARK: - Skeleton
+    // MARK: - Skeleton (mirrors the final shelf layout — spec §State treatments)
 
     private var discoverSkeleton: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: .cfSpacing32) {
+            LazyVStack(alignment: .leading, spacing: Space.xxl) {
                 ForEach(0..<3, id: \.self) { _ in
                     BookShelfSkeleton()
                 }
             }
-            .padding(.top, .cfSpacing8)
+            .padding(.top, Space.xs)
         }
     }
 
-    // MARK: - Error
+    // MARK: - Empty (designed — spec §State treatments)
+
+    private var emptyView: some View {
+        CFEmptyState(
+            systemImage: "books.vertical",
+            title: "Nothing to discover yet",
+            description: "New books appear here as they're published.",
+            actionLabel: "Reload"
+        ) {
+            Task { await model.fetch() }
+        }
+    }
+
+    // MARK: - Error (human copy + retry, codes behind disclosure — spec §State)
 
     private func errorView(_ message: String) -> some View {
-        ContentUnavailableView {
-            Label("Couldn't Load", systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try Again") { Task { await model.fetch() } }
-                .buttonStyle(.borderedProminent)
-                .tint(.cfAccent)
-        }
+        CFErrorState(
+            title: "Couldn't load Discover",
+            message: "We couldn't load the library just now. Check your connection and try again.",
+            detail: message,
+            retry: { Task { await model.fetch() } }
+        )
     }
 
     // MARK: - Helpers
 
     private func toggleSaved(_ bookId: String) {
-        triggerHaptic()
+        saveHapticTick &+= 1
         Task { await model.toggleSaved(bookId: bookId) }
     }
 
     private func pushBook(_ bookId: String) {
         router.push(LibraryRoute.bookDetail(bookId: bookId))
-    }
-
-    private func triggerHaptic() {
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-    }
-}
-
-// MARK: - Color hex helper (private to this file)
-
-private extension Color {
-    init?(hex: String) {
-        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard clean.count == 6, let rgb = UInt64(clean, radix: 16) else { return nil }
-        self.init(
-            red:   Double((rgb >> 16) & 0xFF) / 255,
-            green: Double((rgb >> 8)  & 0xFF) / 255,
-            blue:  Double( rgb        & 0xFF) / 255
-        )
     }
 }
 

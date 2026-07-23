@@ -8,12 +8,16 @@ import Persistence
 import UIKit
 #endif
 
-/// The Home tab: Continue Reading rail, Your Library (saved books),
-/// and Discover (catalog grouped by category).
+/// The Home tab, structured Today-first (CF-050): the next meaningful action —
+/// Continue Reading — leads the screen, followed by Your Library (saved books)
+/// and Discover (catalog grouped by category). Section order is driven by
+/// ``HomeModel/orderedSections`` so the Today-first hierarchy is testable and
+/// empty lanes never lead.
 public struct HomeView: View {
 
     @State private var model: HomeModel
     @State private var router = Router()
+    @State private var saveHapticTick = 0
 
     private let repository: any LibraryRepository
     private let bookDetailRepository: any BookDetailRepository
@@ -77,6 +81,7 @@ public struct HomeView: View {
                 .navigationBarTitleDisplayMode(.large)
                 #endif
                 .refreshable { await model.fetch() }
+                .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .toolbar { searchToolbarItem }
                 .navigationDestination(for: LibraryRoute.self) { route in
                     switch route {
@@ -123,6 +128,7 @@ public struct HomeView: View {
                             workPermit: workPermit,
                             onToggleSaved: { bookId in
                                 guard !isGuest else { onRequireAuth?(); return }
+                                saveHapticTick &+= 1
                                 Task { await model.toggleSaved(bookId: bookId) }
                             },
                             onOpenReader: onOpenReader,
@@ -177,51 +183,58 @@ public struct HomeView: View {
         switch model.loadState {
         case .idle:
             BookListSkeleton()
-                .padding(.top, .cfSpacing8)
+                .padding(.top, Space.xs)
         case .loading where model.books.isEmpty:
             BookListSkeleton()
-                .padding(.top, .cfSpacing8)
+                .padding(.top, Space.xs)
         case .error(let msg):
             errorView(msg)
         default:
-            loadedScrollView
+            if model.isContentEmpty {
+                emptyView
+            } else {
+                loadedScrollView
+            }
         }
     }
 
     private var loadedScrollView: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: .cfSpacing32) {
-                if !model.continueReadingBooks.isEmpty {
-                    continueReadingSection
+            LazyVStack(alignment: .leading, spacing: Space.xxl) {
+                if model.isShowingCachedContentOffline {
+                    OfflineBannerView(isOffline: true)
+                        .padding(.horizontal, Space.md)
                 }
-                if !model.savedBooks.isEmpty {
-                    savedBooksSection
-                }
-                if !model.booksByCategory.isEmpty {
-                    discoverSection
+                // Today-first: lanes render in the model's ordered, actionable order.
+                ForEach(model.orderedSections, id: \.self) { section in
+                    switch section {
+                    case .today: continueReadingSection
+                    case .saved: savedBooksSection
+                    case .discover: discoverSection
+                    }
                 }
             }
-            .padding(.bottom, .cfSpacing32)
+            .padding(.bottom, Space.xxl)
         }
     }
 
-    // MARK: - Continue Reading
+    // MARK: - Continue Reading (Today)
 
     private var continueReadingSection: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             sectionHeader("Continue Reading")
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: .cfSpacing12) {
+                LazyHStack(spacing: Space.sm) {
                     ForEach(model.continueReadingBooks, id: \.book.bookId) { pair in
                         ContinueReadingCard(book: pair.book, progress: pair.progress) {
                             router.push(LibraryRoute.bookDetail(bookId: pair.book.bookId))
                         }
                     }
                 }
-                .padding(.horizontal, .cfSpacing16)
+                .padding(.horizontal, Space.md)
             }
         }
-        .padding(.top, .cfSpacing16)
+        .padding(.top, Space.md)
     }
 
     // MARK: - Your Library
@@ -229,8 +242,8 @@ public struct HomeView: View {
     private var savedBooksSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeader("Your Library")
-                .padding(.horizontal, .cfSpacing16)
-            Divider().padding(.leading, .cfSpacing16)
+                .padding(.horizontal, Space.md)
+            Divider().padding(.leading, Space.md)
             ForEach(model.savedBooks) { book in
                 BookCardView(
                     book: book,
@@ -238,15 +251,16 @@ public struct HomeView: View {
                     isSaved: true,
                     onSave: {
                         guard !isGuest else { onRequireAuth?(); return }
+                        saveHapticTick &+= 1
                         Task { await model.toggleSaved(bookId: book.bookId) }
                     },
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
-                .padding(.horizontal, .cfSpacing16)
+                .padding(.horizontal, Space.md)
                 .contextMenu {
                     savedContextMenu(for: book)
                 }
-                Divider().padding(.leading, 80)
+                Divider().padding(.leading, Self.rowDividerInset)
             }
         }
     }
@@ -254,9 +268,9 @@ public struct HomeView: View {
     // MARK: - Discover
 
     private var discoverSection: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing24) {
+        VStack(alignment: .leading, spacing: Space.xl) {
             sectionHeader("Discover")
-                .padding(.horizontal, .cfSpacing16)
+                .padding(.horizontal, Space.md)
             ForEach(model.booksByCategory, id: \.category) { group in
                 categorySection(group.category, books: group.books)
             }
@@ -266,49 +280,65 @@ public struct HomeView: View {
     private func categorySection(_ category: String, books: [BookCatalogItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(category)
-                .font(.cfTitle3)
-                .foregroundStyle(Color.cfLabel)
-                .padding(.horizontal, .cfSpacing16)
-                .padding(.bottom, .cfSpacing8)
-            Divider().padding(.leading, .cfSpacing16)
+                .cfTextStyle(.title)
+                .foregroundStyle(Color.cfContentPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Space.md)
+                .padding(.bottom, Space.xs)
+            Divider().padding(.leading, Space.md)
             ForEach(books) { book in
                 BookCardView(
                     book: book,
                     isSaved: model.savedBookIds.contains(book.bookId),
                     onSave: {
                         guard !isGuest else { onRequireAuth?(); return }
+                        saveHapticTick &+= 1
                         Task { await model.toggleSaved(bookId: book.bookId) }
                     },
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
-                .padding(.horizontal, .cfSpacing16)
+                .padding(.horizontal, Space.md)
                 .contextMenu { savedContextMenu(for: book) }
-                Divider().padding(.leading, 80)
+                Divider().padding(.leading, Self.rowDividerInset)
             }
         }
     }
 
-    // MARK: - Error
+    // MARK: - Empty (designed — spec §State treatments)
+
+    private var emptyView: some View {
+        CFEmptyState(
+            systemImage: "books.vertical",
+            title: "Your library is empty",
+            description: "Start a book and it'll show up here to continue anytime.",
+            actionLabel: "Browse the library"
+        ) {
+            router.push(LibraryRoute.globalSearch)
+        }
+    }
+
+    // MARK: - Error (human copy + retry, codes behind disclosure — spec §State)
 
     private func errorView(_ message: String) -> some View {
-        ContentUnavailableView {
-            Label("Couldn't Load", systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try Again") { Task { await model.fetch() } }
-                .buttonStyle(.borderedProminent)
-                .tint(.cfAccent)
-        }
+        CFErrorState(
+            title: "Couldn't load Home",
+            message: "We couldn't load your library just now. Check your connection and try again.",
+            detail: message,
+            retry: { Task { await model.fetch() } }
+        )
     }
 
     // MARK: - Helpers
 
+    /// Divider inset that clears the row artwork so separators start at the text.
+    private static let rowDividerInset: CGFloat = 80
+
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.cfTitle2)
-            .foregroundStyle(Color.cfLabel)
-            .padding(.horizontal, .cfSpacing16)
+            .cfTextStyle(.titleXL)
+            .foregroundStyle(Color.cfContentPrimary)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, Space.md)
     }
 
     private func progressItem(for bookId: String) -> ProgressOverviewItem? {
@@ -319,10 +349,7 @@ public struct HomeView: View {
     private func savedContextMenu(for book: BookCatalogItem) -> some View {
         let isSaved = model.savedBookIds.contains(book.bookId)
         Button {
-            #if canImport(UIKit)
-            let generator = UIImpactFeedbackGenerator(style: .light)
-            generator.impactOccurred()
-            #endif
+            saveHapticTick &+= 1
             Task { await model.toggleSaved(bookId: book.bookId) }
         } label: {
             Label(isSaved ? "Remove from Saved" : "Save",

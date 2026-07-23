@@ -1,14 +1,91 @@
 import SwiftUI
 import Models
+import DesignSystem
 #if canImport(UIKit)
 import UIKit
 #endif
 
-@MainActor
-func triggerHaptic() {
-    #if canImport(UIKit)
-    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    #endif
+// MARK: - Chapter list (extracted to keep BookDetailView under the length budget)
+
+extension BookDetailView {
+    @ViewBuilder
+    var chapterListSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Chapters")
+                .cfTextStyle(.title)
+                .foregroundStyle(Color.cfContentPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Space.md)
+                .padding(.bottom, Space.xs)
+
+            if let chapters = model.manifest?.chapters {
+                ForEach(chapters) { chapter in
+                    Divider().padding(.leading, Space.md)
+                    if model.hasAuthoritativeStartedState {
+                        ChapterRowView(
+                            chapter: chapter,
+                            isUnlocked: model.isUnlocked(chapter),
+                            isCompleted: model.isCompleted(chapter),
+                            score: model.score(chapter),
+                            applicationState: model.applicationState(chapter),
+                            lockReason: model.lockReason(chapter),
+                            onTap: {
+                                triggerSelectionHaptic()
+                                model.tapChapter(chapter)
+                            }
+                        )
+                        .padding(.horizontal, Space.md)
+                    } else {
+                        chapterOutlineRow(chapter)
+                            .padding(.horizontal, Space.md)
+                    }
+                }
+                Divider().padding(.leading, Space.md)
+            }
+        }
+    }
+
+    private func chapterOutlineRow(_ chapter: BookManifestChapter) -> some View {
+        HStack(alignment: .top, spacing: Space.sm) {
+            Text("\(chapter.number)")
+                .cfTextStyle(.caption)
+                .foregroundStyle(Color.cfContentSecondary)
+                .frame(width: 28, height: 28)
+                .background(Color.cfSecondaryFill, in: Circle())
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(chapter.title)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentPrimary)
+                    .multilineTextAlignment(.leading)
+                Label("\(chapter.readingTimeMinutes) min", systemImage: "clock")
+                    .cfTextStyle(.caption)
+                    .foregroundStyle(Color.cfContentTertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, Space.sm)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Chapter \(chapter.number): \(chapter.title). " +
+            "\(chapter.readingTimeMinutes) minutes. \(chapterOutlineStatus)"
+        )
+    }
+
+    private var chapterOutlineStatus: String {
+        if model.isGuest { return "Sign in to check access." }
+        switch model.privateState {
+        case .notStarted:
+            return "Start this book to check access."
+        case .loading:
+            return "Reading status is loading."
+        case .unavailable, .compatibilityUnknown:
+            return "Reading status is unavailable."
+        case .started:
+            return ""
+        }
+    }
 }
 
 @MainActor

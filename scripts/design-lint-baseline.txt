@@ -1,8 +1,16 @@
 # design-lint baseline — raw-literal counts per pattern (burn-down ratchet).
 # Regenerate with: scripts/design-lint.sh --update
+#
+# WP-DS-02 ratchet-down (Discover + Detail editorial conversion):
+#   font_system_size 178 -> 177  (DiscoverView promo-banner icon .font(.system(size:24))
+#                                  now Font.cf(.title))
+#   ui_impact_feedback  12 -> 9   (DiscoverView, HomeView, and BookDetailView primary/
+#                                  save haptics moved onto the DS-00 Haptics map via
+#                                  .cfHaptic(.primaryConfirm/.bookmarkPlaced); the shared
+#                                  UIImpact helper in BookDetailView+Support was removed)
 color_red 71
 color_literal 0
-font_system_size 178
+font_system_size 177
 corner_radius_literal 8
 corner_radius_modifier 6
-ui_impact_feedback 12
+ui_impact_feedback 9
