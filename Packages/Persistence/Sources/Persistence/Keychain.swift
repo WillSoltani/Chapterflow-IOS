@@ -21,13 +21,14 @@ public struct KeychainConfiguration: Sendable {
     /// The Keychain access group items are written to.
     ///
     /// For the token store this is **`nil`** (D2-AUTH-KEYCHAIN =
-    /// NO_EXTENSION_TOKEN_SHARING): `nil` resolves at runtime to the app's default
-    /// (application-identifier) access group, which is app-private. Tokens must
-    /// never be routed to the App Group Keychain (`group.com.chapterflow`) that
-    /// extensions are entitled to read, and no explicit App Group prefix must be
-    /// set here. The application-identifier group requires no extra
-    /// `keychain-access-groups` provisioning, avoiding the on-device
-    /// `errSecMissingEntitlement` failure (CF-004).
+    /// NO_EXTENSION_TOKEN_SHARING): a `nil` `kSecAttrAccessGroup` resolves at runtime
+    /// to the first `keychain-access-groups` entry, which `Config/ChapterFlow.entitlements`
+    /// sets to the *application-identifier* group `$(AppIdentifierPrefix)com.chapterflow.ios`
+    /// (suffix == the app's bundle id). That group is granted automatically by
+    /// code-signing and needs no Keychain-Sharing capability, so it avoids the on-device
+    /// `errSecMissingEntitlement` failure (CF-004) — unlike a custom, non-bundle-id group.
+    /// It is app-private: tokens are never routed to the App Group Keychain
+    /// (`group.com.chapterflow`) that extensions are entitled to read.
     public var accessGroup: String?
     /// The accessibility class applied to written items.
     public var accessibility: KeychainAccessibility
@@ -47,7 +48,8 @@ public struct KeychainConfiguration: Sendable {
     /// Uses `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so tokens survive
     /// device reboots (required for background BGTask refresh) but never migrate to
     /// new devices via iCloud Keychain backup. `accessGroup` is `nil` so tokens
-    /// live in the app-private default access group — never the App Group Keychain,
+    /// live in the app-private application-identifier access group
+    /// (`$(AppIdentifierPrefix)com.chapterflow.ios`) — never the App Group Keychain,
     /// and never reachable by an extension (extensions get no token API).
     public static let `default` = KeychainConfiguration(
         service: "com.chapterflow.tokens",

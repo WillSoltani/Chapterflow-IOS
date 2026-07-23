@@ -8,15 +8,22 @@
 	</array>
 	<!--
 	  Keychain access groups (CF-004 / CF2-018, decision NO_EXTENSION_TOKEN_SHARING).
-	  The Cognito token triple lives in the app-private application-identifier group
-	  below. It is deliberately NOT the App Group Keychain ("group.com.chapterflow"):
+	  The Cognito token triple lives in the app-private *application-identifier* group
+	  below. This entry's suffix MUST equal the app's bundle identifier
+	  (com.chapterflow.ios — ChapterFlow.xcodeproj/project.pbxproj:971/1009): the
+	  application-identifier group is granted automatically by code-signing and needs
+	  NO Keychain-Sharing capability / provisioning-profile entry, so a nil-access-group
+	  SecItem query resolves to it without the on-device errSecMissingEntitlement
+	  failure (CF-004). A bare "com.chapterflow" (non-bundle-id) suffix would be a
+	  custom group that DOES require provisioning and would fail on device.
+	  It is deliberately NOT the App Group Keychain ("group.com.chapterflow"):
 	  ShareExtension / ActionExtension are entitled to the App Group Keychain, so
 	  routing tokens there would leak them cross-process. The token store queries
 	  with a nil access group, which resolves to this first (app-private) entry.
 	-->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.chapterflow</string>
+		<string>$(AppIdentifierPrefix)com.chapterflow.ios</string>
 	</array>
 	<!-- APNs: "development" for debug builds; Xcode/signing uses "production" for distribution. -->
 	<key>aps-environment</key>
