@@ -261,7 +261,92 @@ struct PrivacyInventoryReconciliationTests {
                 inventory.signals.first { $0.name == "api_observation_health" }
             )
             #expect(entry.consentClass == .requiredDiagnostic)
-            #expect(Set(entry.fields) == ["method", "route", "status", "timing", "requestId"])
+            // Reconcile against the recorder's single source of truth, not a
+            // literal duplicated here (which would be self-comparison).
+            #expect(Set(entry.fields)
+                    == Set(APIObservationHealthRecorder.privacySafeDiagnosticFieldKeys))
+        }
+    }
+
+    // MARK: - Always-on diagnostics grounded in real emitter types (CF-054)
+
+    /// The two always-on required diagnostics are reconciled against the REAL
+    /// runtime emitter types, not a hand-authored twin of the inventory. This is
+    /// what breaks the earlier circular check (both sides hand-authored) for the
+    /// `crash_report`/`api_observation_health` rows:
+    ///
+    /// - `crash_report`'s fields must equal the reflected ``CrashBreadcrumb``
+    ///   payload the always-on ``CrashReporter`` emits. A fabricated field set
+    ///   (e.g. the former `["type", "count"]`, which no emitter produces) fails.
+    /// - `api_observation_health`'s fields must equal
+    ///   ``APIObservationHealthRecorder/privacySafeDiagnosticFieldKeys``, and every
+    ///   such key must project onto a real, non-identifying stored property of
+    ///   `APIRequestObservation`.
+    ///
+    /// So a fabricated diagnostic row (a name/field set no emitter type produces)
+    /// fails here, and a real emitter type dropped from the inventory fails too.
+    @Test("required diagnostics reconcile against the real crash + api-health emitter types")
+    func requiredDiagnosticsAreGroundedInRealEmitterTypes() throws {
+        // --- crash_report is exactly the real CrashBreadcrumb payload ---
+        let breadcrumbFields = Mirror(reflecting: CrashBreadcrumb(category: "", message: ""))
+            .children.compactMap(\.label).sorted()
+        #expect(!breadcrumbFields.isEmpty,
+                "CrashBreadcrumb reflection yielded no fields — grounding is broken")
+
+        let crashSignal = try #require(
+            AnalyticsCollectionSurface.requiredDiagnostics.first { $0.name == "crash_report" },
+            "crash_report missing from runtime requiredDiagnostics"
+        )
+        #expect(crashSignal.fields == breadcrumbFields,
+                "crash_report fields \(crashSignal.fields) drifted from the real CrashBreadcrumb payload \(breadcrumbFields)")
+
+        // --- api_observation_health is the recorder's privacy-safe projection ---
+        let apiSignal = try #require(
+            AnalyticsCollectionSurface.requiredDiagnostics.first { $0.name == "api_observation_health" },
+            "api_observation_health missing from runtime requiredDiagnostics"
+        )
+        #expect(apiSignal.fields
+                == APIObservationHealthRecorder.privacySafeDiagnosticFieldKeys.sorted())
+
+        let sample = APIRequestObservation(
+            method: .get, route: "/book/me", attempt: 1, elapsed: .milliseconds(1),
+            outcome: .success, statusCode: 200, requestId: nil, retryDisposition: .final
+        )
+        let realProperties = Set(Mirror(reflecting: sample).children.compactMap(\.label))
+        // Each privacy-safe key is a curated projection of one real, non-identifying
+        // stored property; a key with no backing property would be fabricated.
+        let projection: [String: String] = [
+            "method": "method", "route": "route",
+            "status": "statusCode", "timing": "elapsed", "requestId": "requestId"
+        ]
+        for key in APIObservationHealthRecorder.privacySafeDiagnosticFieldKeys {
+            let backing = try #require(projection[key],
+                "api-health field \(key) has no backing APIRequestObservation property")
+            #expect(realProperties.contains(backing),
+                    "api-health field \(key) projects to missing property \(backing)")
+        }
+
+        // --- exactly these two always-on rows, no fabricated extras ---
+        #expect(Set(AnalyticsCollectionSurface.requiredDiagnostics.map(\.name))
+                == ["api_observation_health", "crash_report"])
+
+        // --- and the committed inventory's always-on rows equal the grounded set ---
+        try withKnownIssueIfNoRepo {
+            let inventory = try loadInventory()
+            let inventoryRequired = inventory.signals
+                .filter { $0.consentClass == .requiredDiagnostic }
+            let inventoryByName = Dictionary(
+                uniqueKeysWithValues: inventoryRequired.map { ($0.name, $0) }
+            )
+            // A fabricated inventory diagnostic (or a dropped real one) fails here.
+            #expect(Set(inventoryRequired.map(\.name)) == ["api_observation_health", "crash_report"])
+
+            for signal in AnalyticsCollectionSurface.requiredDiagnostics {
+                let entry = try #require(inventoryByName[signal.name],
+                    "inventory missing always-on diagnostic \(signal.name)")
+                #expect(entry.fields.sorted() == signal.fields,
+                        "inventory \(signal.name) fields \(entry.fields.sorted()) drifted from grounded surface \(signal.fields)")
+            }
         }
     }
 

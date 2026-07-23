@@ -57,21 +57,40 @@ public enum AnalyticsCollectionSurface {
     /// (D2-ANALYTICS-CONSENT: `OPTIONAL_ANALYTICS_OFF_MIN_DIAGNOSTICS`). These do
     /// not flow through the analytics facade and carry no identifiers or content.
     ///
-    /// `api_observation_health` is `APIObservationHealthRecorder`'s snapshot; its
-    /// allowed fields are exactly method, safe path, status, timing, requestId
-    /// (AGENTS §12). `crash_report` is the always-on crash reporter.
-    public static let requiredDiagnostics: [Signal] = [
-        Signal(
-            name: "api_observation_health",
-            consentClass: .requiredDiagnostic,
-            fields: ["method", "route", "status", "timing", "requestId"]
-        ),
-        Signal(
-            name: "crash_report",
-            consentClass: .requiredDiagnostic,
-            fields: ["type", "count"]
-        )
-    ]
+    /// Both rows are GROUNDED in the real always-on emitter types rather than
+    /// hand-authored, so reconciliation against `docs/privacy-inventory.json` is
+    /// falsifiable instead of a self-comparison:
+    ///
+    /// - `api_observation_health` exposes exactly
+    ///   ``APIObservationHealthRecorder/privacySafeDiagnosticFieldKeys`` — the
+    ///   curated projection of the recorder's `APIRequestObservation` snapshot.
+    /// - `crash_report` reflects the real ``CrashBreadcrumb`` payload that the
+    ///   always-on ``CrashReporter`` (Sentry-backed) surface emits via
+    ///   `addBreadcrumb`, so it can never name a field the emitter does not carry.
+    public static var requiredDiagnostics: [Signal] {
+        [
+            Signal(
+                name: "api_observation_health",
+                consentClass: .requiredDiagnostic,
+                fields: APIObservationHealthRecorder.privacySafeDiagnosticFieldKeys
+            ),
+            Signal(
+                name: "crash_report",
+                consentClass: .requiredDiagnostic,
+                fields: Self.crashDiagnosticFieldKeys
+            )
+        ]
+    }
+
+    /// Field keys of the always-on crash diagnostic, reflected from the real
+    /// ``CrashBreadcrumb`` payload that ``CrashReporter`` emits to its
+    /// Sentry-backed sink. Deriving these by reflection (not a hand-authored
+    /// literal) is what makes `crash_report` falsifiable: it cannot claim a field
+    /// the real emitter type does not carry.
+    static var crashDiagnosticFieldKeys: [String] {
+        Mirror(reflecting: CrashBreadcrumb(category: "", message: ""))
+            .children.compactMap(\.label)
+    }
 
     /// Every collected signal, both consent classes.
     public static var allSignals: [Signal] { optionalAnalytics + requiredDiagnostics }

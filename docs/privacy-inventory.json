@@ -34,6 +34,6 @@
     { "name": "metrickit_cpu_exception", "category": "diagnostic", "consentClass": "optional-analytics", "fields": ["count"] },
     { "name": "metrickit_disk_write_exception", "category": "diagnostic", "consentClass": "optional-analytics", "fields": ["count"] },
     { "name": "api_observation_health", "category": "diagnostic", "consentClass": "required-diagnostic", "fields": ["method", "route", "status", "timing", "requestId"] },
-    { "name": "crash_report", "category": "crash-diagnostic", "consentClass": "required-diagnostic", "fields": ["type", "count"] }
+    { "name": "crash_report", "category": "crash-diagnostic", "consentClass": "required-diagnostic", "fields": ["category", "level", "message", "metadata"] }
   ]
 }
