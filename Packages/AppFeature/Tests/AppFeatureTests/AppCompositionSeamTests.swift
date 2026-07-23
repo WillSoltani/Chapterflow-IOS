@@ -58,6 +58,21 @@ struct AppCompositionSeamTests {
 
     // MARK: - AC (a): successor composition type ≤ 15 stored properties
 
+    /// WP-ARCH-02b red proof. Against the pre-carve baseline `AppModel` stored
+    /// ~38 class-scope properties (auth, navigation, ~16 feature repos/services,
+    /// and the ~12-property session-transition state machine). After the split
+    /// the composition root keeps only its environment/router/session-coordinator
+    /// references plus a handful of presentation flags.
+    @Test("AppModel stays within the 15 stored-property ceiling")
+    func appModelStaysWithinStoredPropertyCeiling() {
+        // Exclude Observation macro plumbing (labels containing "$"); count the
+        // logical stored properties, tolerating the macro's `_`-prefixed backing.
+        let storedCount = Mirror(reflecting: makeTestAppModel()).children
+            .filter { !($0.label ?? "").contains("$") }
+            .count
+        #expect(storedCount <= 15)
+    }
+
     @Test("AppRouter stays within the 15 stored-property ceiling")
     func appRouterStaysWithinStoredPropertyCeiling() {
         // Exclude Observation macro plumbing (labels containing "$"); count the
@@ -66,6 +81,52 @@ struct AppCompositionSeamTests {
             .filter { !($0.label ?? "").contains("$") }
             .count
         #expect(storedCount <= 15)
+    }
+
+    // MARK: - WP-ARCH-02b: AppEnvironment is an immutable process container
+
+    @Test("AppEnvironment is a non-observable immutable process container")
+    func appEnvironmentUsesImmutableLetStorage() {
+        let env = makeTestAppModel().environment
+        let mirror = Mirror(reflecting: env)
+        // Not `@Observable`: the Observation macro adds `$`-labelled plumbing
+        // (`_$observationRegistrar`, `_`-backed tracked vars). An immutable
+        // let-only container has none. This is the runtime-observable proxy for
+        // "let storage only" — Mirror cannot read declared mutability directly.
+        let macroChildren = mirror.children.filter { ($0.label ?? "").contains("$") }
+        #expect(macroChildren.isEmpty)
+        // Aggregation is its job, but it stays within its own 15-property ceiling.
+        let storedCount = mirror.children
+            .filter { !($0.label ?? "").contains("$") }
+            .count
+        #expect(storedCount > 0)
+        #expect(storedCount <= 15)
+        #expect(mirror.displayStyle == .class)
+    }
+
+    // MARK: - WP-ARCH-02b: composition root imports ≤ 3 feature packages
+
+    @Test("AppModel imports at most three feature packages")
+    func appModelImportsAtMostThreeFeaturePackages() throws {
+        let source = try appModelSource()
+        let featurePackages: Set<String> = [
+            "LibraryFeature", "ReaderFeature", "QuizFeature", "PaywallFeature",
+            "EngagementFeature", "AIFeature", "SocialFeature",
+            "NotificationsFeature", "OnboardingFeature", "SettingsFeature",
+        ]
+        let importedModules = Set(
+            source.split(separator: "\n").compactMap { line -> String? in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("import ") else { return nil }
+                return String(trimmed.dropFirst("import ".count))
+                    .trimmingCharacters(in: .whitespaces)
+            }
+        )
+        let featureImports = importedModules.intersection(featurePackages)
+        #expect(
+            featureImports.count <= 3,
+            "AppModel imports feature packages: \(featureImports.sorted())"
+        )
     }
 
     // MARK: - AC (b): navigation factory resolves without the composition root
@@ -124,6 +185,17 @@ struct AppCompositionSeamTests {
         router.showNotificationInbox = false
         #expect(router.presentedModal == nil)
     }
+}
+
+/// Reads `AppModel.swift` from the package `Sources` tree relative to this test
+/// file so the import-bound assertion is deterministic and fixture-free.
+private func appModelSource(file: StaticString = #filePath) throws -> String {
+    let sourceURL = URL(fileURLWithPath: "\(file)")
+        .deletingLastPathComponent() // AppFeatureTests
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // AppFeature (package root)
+        .appendingPathComponent("Sources/AppFeature/AppModel.swift")
+    return try String(contentsOf: sourceURL, encoding: .utf8)
 }
 
 @MainActor
