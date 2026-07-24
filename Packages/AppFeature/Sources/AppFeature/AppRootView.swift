@@ -109,7 +109,13 @@ public struct AppRootView: View {
                 }
             }
             .onChange(of: model.activeScopeInstanceID) { oldScopeID, newScopeID in
-                guard oldScopeID != newScopeID else { return }
+                // Close a stale reader only on a genuine account switch (one active
+                // scope replaced by a different one). The initial activation
+                // (nil → first scope) has no stale reader to close, and clearing it
+                // here would clobber the exact deep-link / Handoff flow that the
+                // `sessionScopePhase` seam presents in this same activation cycle —
+                // both signals derive from the one scope-activation mutation.
+                guard let oldScopeID, oldScopeID != newScopeID else { return }
                 readingFlow = nil
             }
             // Core Spotlight — activity from a Spotlight search result.
