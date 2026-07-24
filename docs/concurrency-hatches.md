@@ -171,3 +171,9 @@ their `// concurrency-invariant:` annotations is deferred to the owner.
 
 > Note: `AIFeature`, `Networking`, and `SyncEngine` clock seams are explicitly
 > out of this WP's scope (owned by WP-AUDIO-02 / WP-NET-02 / WP-SYNC-03).
+
+## Addendum — WP-PRIV-02 (2026-07-24)
+
+| Location | Hatch | Disposition |
+|---|---|---|
+| `Packages/CoreKit/Sources/CoreKit/Privacy/PrivacySettingsService.swift` (`UserDefaultsAnalyticsConsentStore`) | `@unchecked Sendable` | KEEP — invariant documented at the declaration: wraps thread-safe `UserDefaults` only, no other mutable state; mirrors the repository's `SharedStateReader` pattern. Baseline 39 → 40 in the same change per ratchet policy. |
