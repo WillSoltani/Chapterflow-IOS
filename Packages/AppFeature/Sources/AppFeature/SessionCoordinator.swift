@@ -62,6 +62,10 @@ final class SessionCoordinator {
     @ObservationIgnored let environment: AppEnvironment
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored weak var appModel: AppModel?
+    /// Distinguishes "never bound" (a construction-order programming error) from
+    /// "bound, then the AppModel was released" (benign teardown). `appModel` is
+    /// weak, so a `nil` read alone cannot tell the two apart.
+    @ObservationIgnored private var didBindAppModel = false
     @ObservationIgnored
     private let sessionFeatureModelsBuilder:
         @MainActor (SessionScope, AppModel) -> SessionFeatureModels
@@ -103,6 +107,7 @@ final class SessionCoordinator {
     /// Called once from `AppModel.init` after the coordinator is stored.
     func bind(appModel: AppModel) {
         self.appModel = appModel
+        didBindAppModel = true
         observeAPIObservationSessionTransitions()
     }
 
@@ -498,9 +503,16 @@ final class SessionCoordinator {
 
     private func installSessionFeatureModels(for scope: SessionScope) {
         guard sessionFeatureModelsStorage?.scopeID != scope.context.instanceID else { return }
-        guard let appModel else {
-            preconditionFailure("SessionCoordinator must be bound to its AppModel before use")
-        }
+        // `bind(appModel:)` runs inside `AppModel.init` before any transition is
+        // driven, so a missing bind is a genuine construction-order defect.
+        precondition(didBindAppModel, "SessionCoordinator must be bound to its AppModel before use")
+        // `appModel` is weak. A session transition pins *this* coordinator alive
+        // through its local strong `self`, but nothing keeps the owning AppModel
+        // alive for the transition's duration — so the AppModel can be released
+        // mid-flight (e.g. a torn-down test fixture, or app teardown). When that
+        // happens there is nothing left to install feature models into, so abort
+        // the transition quietly instead of trapping on the now-nil weak ref.
+        guard let appModel else { return }
         sessionFeatureModelsStorage = sessionFeatureModelsBuilder(scope, appModel)
     }
 
