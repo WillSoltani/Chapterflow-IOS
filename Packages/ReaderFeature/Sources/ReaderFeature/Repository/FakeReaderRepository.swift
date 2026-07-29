@@ -27,6 +27,24 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// to simulate a server that did not accept the write.
     public var readingTimeIsRecorded = true
 
+    /// When set, `reportReadingTime` awaits this after recording the call and
+    /// before answering — so a test can tear the screen down while a report is
+    /// genuinely in flight rather than hoping to hit a window.
+    public var reportGate: (@Sendable () async -> Void)?
+
+    /// Whether `reportReadingTime` answers `0` when its task has been cancelled.
+    ///
+    /// Models the *conservative* repository: one that cannot tell a cancelled
+    /// request from a rejected one and so reports nothing recorded. The
+    /// controller's guarantee — that teardown never cancels a report in flight —
+    /// has to hold against that repository too, because a controller that leans on
+    /// the repository's cancellation policy is one policy change away from billing
+    /// the same minutes twice.
+    public var readingTimeIsUnrecordedWhenCancelled = false
+
+    /// Whether any `reportReadingTime` call observed its task cancelled.
+    public private(set) var reportSawCancellation = false
+
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
     public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
 
@@ -103,6 +121,11 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         readingTimeReports.append(
             ReadingTimeReport(bookId: bookId, deltaMs: deltaMs, occurredAt: occurredAt)
         )
+        await reportGate?()
+        if Task.isCancelled {
+            reportSawCancellation = true
+            if readingTimeIsUnrecordedWhenCancelled { return 0 }
+        }
         return readingTimeIsRecorded ? deltaMs : 0
     }
 

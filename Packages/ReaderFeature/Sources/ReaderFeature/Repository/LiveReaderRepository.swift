@@ -297,25 +297,40 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     // MARK: - Reading time
 
     /// Reports `deltaMs` of active reading time and answers how much of it the
-    /// server recorded.
+    /// caller must stop holding.
     ///
-    /// The return value is the whole point: a report that did not land answers
+    /// The return value is the whole point: a report the server *rejected* answers
     /// `0`, so ``ReadingSessionController`` keeps the delta and folds it into the
     /// next report instead of quietly losing it — and, because the caller claims
     /// the delta before this call, a retry cannot bill the same milliseconds twice
     /// on the client side.
     ///
-    /// Caveat, stated rather than hidden: the route declares no idempotency for
-    /// this write, so a response lost *after* the server committed it is
-    /// indistinguishable from a rejection and would be re-reported. Closing that
-    /// requires a server-side dedupe key and is not something the client can
-    /// assert on its own.
+    /// **Cancellation is not rejection.** A request cancelled while it was in
+    /// flight may already have been committed by the server, and the route accepts
+    /// no idempotency key (verified in the deployed handler: it reads `bookId`,
+    /// `deltaMs` and `occurredAt` and nothing else), so re-sending it would credit
+    /// the same minutes twice. Cancellation therefore answers `delta` — the time
+    /// is treated as possibly recorded and dropped rather than re-reported. That
+    /// is the controller's stated policy: losing the tail of one window is a
+    /// smaller lie than inflating a reader's minutes (AGENTS §9 — handle
+    /// `CancellationError` separately from user-facing failures). Cancellation
+    /// noticed *before* anything was sent answers `0`, because nothing can have
+    /// been recorded and the time is genuinely still owed.
+    ///
+    /// Caveat, stated rather than hidden: the same missing idempotency key means a
+    /// response lost *after* the server committed it — a dropped connection rather
+    /// than a cancellation — is still indistinguishable from a rejection and would
+    /// be re-reported. Closing that requires a server-side dedupe key and is not
+    /// something the client can assert on its own.
     public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
         guard deltaMs >= ReadingTimeLimits.minDeltaMs else { return 0 }
         // Never send more than the route accepts; the remainder stays with the
         // caller and is reported next time rather than being clamped away.
         let delta = min(deltaMs, ReadingTimeLimits.maxDeltaMs)
         guard isConnected() else { return 0 }
+        // Nothing has gone on the wire yet, so this delta is provably unrecorded:
+        // hand it back rather than dropping it as "possibly recorded".
+        guard !Task.isCancelled else { return 0 }
         do {
             let endpoint = try Endpoints.postReadingSessionEvent(
                 bookId: bookId,
@@ -326,6 +341,14 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
             // in the reader, so it is not modelled — accepting the status is the
             // whole signal this call needs.
             _ = try await client.sendData(endpoint)
+            return delta
+        } catch is CancellationError {
+            // `APIClient` normalises a cancelled transport into `CancellationError`.
+            logger.debug("Reading time report cancelled in flight; not re-sent.")
+            return delta
+        } catch let error as URLError where error.code == .cancelled {
+            // Defensive: a client that does not normalise cancellation.
+            logger.debug("Reading time report cancelled in flight; not re-sent.")
             return delta
         } catch {
             logger.debug("Reading time not recorded; it stays pending: \(error.localizedDescription)")

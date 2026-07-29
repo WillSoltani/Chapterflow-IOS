@@ -44,8 +44,11 @@ public protocol ReaderRepository: Sendable {
     /// - Parameters:
     ///   - deltaMs: Milliseconds of active reading not yet reported.
     ///   - occurredAt: When the reported window ended; the server buckets by day.
-    /// - Returns: How many of those milliseconds the server recorded. `0` means
-    ///   nothing was recorded. Never more than `deltaMs`.
+    /// - Returns: How many of those milliseconds the caller must stop holding —
+    ///   recorded by the server, or (on a request cancelled in flight) possibly
+    ///   recorded and therefore unsafe to send again on a route with no
+    ///   idempotency key. `0` means the write was rejected or never made, and the
+    ///   time is still owed. Never more than `deltaMs`.
     func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int
 
     /// How many durable writes are queued for this account and not yet accepted

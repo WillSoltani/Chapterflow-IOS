@@ -34,6 +34,15 @@ import CoreKit
 ///   synchronously and the report runs on a task that holds this controller
 ///   strongly, because the moment the write must happen is the moment the screen
 ///   is being released.
+/// - **Teardown never cancels a report that is already flying.** `stopReporting()`
+///   cancels the heartbeat *loop*, not the write: the loop hands each report to
+///   the (never-cancelled) lifecycle queue rather than awaiting it inside the
+///   cancellable tick task. A POST cancelled after the server committed it cannot
+///   be told apart from one that was rejected, so restoring its delta on a route
+///   with no idempotency key is how 30 s of reading gets billed as 60 s.
+///   ``ReaderRepository/reportReadingTime(bookId:deltaMs:occurredAt:)`` closes the
+///   same hole from the other side: it answers "possibly recorded" for a
+///   cancellation rather than "rejected".
 ///
 /// Known gap, recorded rather than papered over: time still pending when the
 /// screen is released — because the last report was rejected — is dropped rather
@@ -207,7 +216,20 @@ final class ReadingSessionController {
                 guard (try? self.workPermit.validate(ticket)) != nil else { return }
                 // The window closed: a closed window never reports again.
                 guard self.isAccruing else { return }
-                await self.report(ticket: ticket)
+                // The heartbeat *hands the report to the lifecycle queue* instead
+                // of awaiting it inside this task. Every teardown cancels this
+                // task (`stopReporting()`), and a POST cancelled after the server
+                // committed it is indistinguishable from one that was rejected —
+                // on a route with no idempotency key, that is how a 30 s window
+                // gets restored and re-sent as 60 s. The lifecycle queue is never
+                // cancelled, so a report that has started always finishes.
+                self.enqueue { controller in
+                    await controller.report(ticket: ticket)
+                }
+                // Settle before the next tick so reports cannot pile up behind a
+                // slow network. `self` is held only for this await, never across
+                // the sleep, so the loop still dies with its owner.
+                await self.lifecycleTask?.value
             }
         }
     }
@@ -216,7 +238,9 @@ final class ReadingSessionController {
     ///
     /// The delta is claimed before the write and only the confirmed part is
     /// dropped, which is what makes the accounting exactly-once under a heartbeat
-    /// racing a close.
+    /// racing a close. What counts as confirmed is the repository's call: a
+    /// request cancelled in flight answers "possibly recorded", so it is dropped
+    /// rather than restored and re-sent.
     private func report(ticket: UInt64?) async {
         accrueActiveTime()
         guard unreportedMs >= ReadingTimeLimits.minDeltaMs else { return }

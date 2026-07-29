@@ -152,6 +152,72 @@ struct ReaderRepositoryDurabilityTests {
         #expect(recorded == 0)
     }
 
+    @Test("a reading-time report cancelled in flight is never sent a second time")
+    func cancelledReadingTimeIsNotReReported() async throws {
+        // The failure this exists for: the POST reached the Lambda and the server
+        // committed the minutes, then the reader tapped Done and the request was
+        // cancelled. Answering 0 here is what makes the caller restore the delta
+        // and re-send it — and the route accepts no idempotency key, so the server
+        // credits the same window twice. Cancellation is not rejection.
+        let client = CancellingAPIClient(.cancellation)
+        let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
+
+        let recorded = await repository.reportReadingTime(
+            bookId: "book-a",
+            deltaMs: 30_000,
+            occurredAt: Date()
+        )
+
+        #expect(
+            recorded == 30_000,
+            "a cancelled report was treated as rejected; the same 30 s would be billed twice"
+        )
+        #expect(await client.attempts == 1)
+    }
+
+    @Test("a client that surfaces URLError.cancelled is treated the same way")
+    func cancelledURLErrorIsNotReReported() async throws {
+        let client = CancellingAPIClient(.urlCancelled)
+        let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
+
+        let recorded = await repository.reportReadingTime(
+            bookId: "book-a",
+            deltaMs: 30_000,
+            occurredAt: Date()
+        )
+
+        #expect(recorded == 30_000)
+    }
+
+    @Test("a report cancelled before anything was sent stays owed to the reader")
+    func reportCancelledBeforeSendingStaysPending() async throws {
+        // The other side of the policy: nothing went on the wire, so nothing can
+        // have been recorded, and dropping the time here would lose reading the
+        // reader really did — the loss-over-inflation trade only applies once the
+        // request is actually in flight.
+        let client = MockAPIClient()
+        await client.setDefault(.success(Data("{}".utf8)))
+        let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
+
+        let gate = AsyncGate()
+        let report = Task { () -> Int in
+            await gate.wait()
+            return await repository.reportReadingTime(
+                bookId: "book-a",
+                deltaMs: 30_000,
+                occurredAt: Date()
+            )
+        }
+        // Park the task before the call, cancel it there, then let it through: the
+        // report starts life cancelled rather than racing the cancellation.
+        await waitUntil(timeout: .seconds(5)) { gate.hasWaiter }
+        report.cancel()
+        gate.open()
+
+        #expect(await report.value == 0)
+        #expect(await client.recordedEndpoints.isEmpty)
+    }
+
     @Test("an offline reading-time report is not sent and records nothing")
     func offlineReadingTimeRecordsNothing() async throws {
         let client = MockAPIClient()
@@ -203,7 +269,7 @@ struct ReaderRepositoryDurabilityTests {
     ///   every one of these tests down the offline branch and leave the online
     ///   ones with no coverage at all.
     private func makeLiveRepository(
-        client: MockAPIClient,
+        client: any APIClientProtocol,
         container: ModelContainer?,
         isConnected: @escaping @Sendable () -> Bool
     ) -> LiveReaderRepository {
@@ -216,5 +282,46 @@ struct ReaderRepositoryDurabilityTests {
             accountID: "account-a",
             connectivityCheck: isConnected
         )
+    }
+}
+
+// MARK: - Cancellation test double
+
+/// An `APIClientProtocol` whose every request fails the way a cancelled one does.
+///
+/// `MockAPIClient` can only throw `AppError`, and the case under test is the one
+/// failure that is deliberately *not* an `AppError`: `APIClient` normalises a
+/// cancelled transport into `CancellationError`, because a cancelled request is
+/// the one whose outcome the client does not know.
+private actor CancellingAPIClient: APIClientProtocol {
+
+    enum Failure: Sendable {
+        /// What `APIClient` throws for a cancelled transport.
+        case cancellation
+        /// What a client that does not normalise cancellation would surface.
+        case urlCancelled
+    }
+
+    private let failure: Failure
+    /// How many requests reached this client.
+    private(set) var attempts = 0
+
+    init(_ failure: Failure) { self.failure = failure }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        attempts += 1
+        throw thrownError
+    }
+
+    func sendData(_ endpoint: Endpoint) async throws -> Data {
+        attempts += 1
+        throw thrownError
+    }
+
+    private var thrownError: any Error {
+        switch failure {
+        case .cancellation: return CancellationError()
+        case .urlCancelled: return URLError(.cancelled)
+        }
     }
 }

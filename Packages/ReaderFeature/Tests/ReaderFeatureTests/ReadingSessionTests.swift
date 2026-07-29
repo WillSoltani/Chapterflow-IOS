@@ -104,6 +104,46 @@ struct ReadingSessionTests {
         #expect(fake.readingTimeReports.isEmpty)
     }
 
+    // MARK: - Cancellation is not rejection
+
+    @Test("a report in flight when the screen closes is not cancelled and re-sent")
+    func teardownDoesNotCancelAnInFlightReport() async {
+        // The exact sequence that used to bill 30 s of reading as 60 s: a
+        // heartbeat's POST reaches the server, the reader taps Done ~200 ms later,
+        // teardown cancels the request, the repository cannot tell "cancelled"
+        // from "rejected" and answers 0, and the controller restores the delta and
+        // sends the very same window again on a route with no idempotency key.
+        let fake = FakeReaderRepository()
+        // The conservative repository: cancellation reads as "nothing recorded".
+        // The controller must not need a smarter one to stay honest.
+        fake.readingTimeIsUnrecordedWhenCancelled = true
+        let gate = AsyncGate()
+        fake.reportGate = { await gate.wait() }
+        let clock = TestClock()
+        let model = makeModel(repo: fake)
+        model.readingClock = clock.read
+        model.readingTimeReportInterval = .milliseconds(10)
+        model.load()
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+
+        clock.advance(30)
+        // The heartbeat's report is now parked in the repository, provably in flight.
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count == 1 }
+
+        model.onDisappear()
+        gate.open()
+        await model.session.settle()
+
+        #expect(
+            !fake.reportSawCancellation,
+            "teardown cancelled a reading-time report that was already on the wire"
+        )
+        #expect(
+            fake.totalReportedMs == 30_000,
+            "the reader was billed \(fake.totalReportedMs) ms for 30 s of reading"
+        )
+    }
+
     // MARK: - Inactivity
 
     @Test("inactivityThreshold constant is 60 seconds")
