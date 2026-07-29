@@ -99,8 +99,7 @@ extension BookDetailView {
             ToolbarItem(placement: .primaryAction) {
                 let isSaved = model.isSaved ?? false
                 Button {
-                    saveTick &+= 1
-                    Task { await model.toggleSaved() }
+                    performSave()
                 } label: {
                     Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
                         .foregroundStyle(isSaved ? Color.cfAccent : Color.cfContentSecondary)
@@ -440,60 +439,26 @@ extension BookDetailView {
         }
     }
 
+    /// Book Detail's spelling of the shared ``InlineFailureNotice``. The visual
+    /// treatment, the copy rules and every accessibility identifier are the ones
+    /// this screen already published; the body now lives in one component so the
+    /// shelves surface a failed save in the identical treatment.
     func inlineErrorNotice(
         _ error: UserFacingError,
         message: String? = nil,
         actionTitle: String? = nil,
         onRetry: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.cfStateWarning)
-                    .accessibilityHidden(true)
-                Text(error.title)
-                    .cfTextStyle(.headline)
-                    .foregroundStyle(Color.cfContentPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("book-detail-private-state-heading")
-            }
-
-            Text(message ?? error.message)
-                .cfTextStyle(.callout)
-                .foregroundStyle(Color.cfContentSecondary)
-
-            VStack(alignment: .leading, spacing: Space.xxs / 2) {
-                Text("Support code: \(error.supportCode.rawValue)")
-                if let requestId = error.requestId {
-                    Text("Request reference: \(requestId)")
-                }
-            }
-            .font(.cf(.footnote).monospaced())
-            .foregroundStyle(Color.cfContentSecondary)
-            .textSelection(.enabled)
-            .accessibilityIdentifier("book-detail-private-state-support")
-
-            // The control and the copy must agree: a notice that offers no action
-            // never uses copy that promises one.
-            if let title = actionTitle ?? (error.recovery == .retry ? "Try Again" : nil) {
-                Button(title, action: onRetry)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(Color.cfAccent)
-                    .accessibilityHint(
-                        actionTitle == nil
-                            ? "Retries only the unavailable account-backed information"
-                            : ""
-                    )
-                    .accessibilityIdentifier(
-                        actionTitle == nil
-                            ? "book-detail-private-state-retry"
-                            : "book-detail-notice-action"
-                    )
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.md)
-        .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
+        InlineFailureNotice(
+            error: error,
+            message: message,
+            actionTitle: actionTitle,
+            identifierPrefix: "book-detail-private-state",
+            actionIdentifier: actionTitle == nil ? nil : "book-detail-notice-action",
+            actionHint: actionTitle == nil
+                ? "Retries only the unavailable account-backed information"
+                : "",
+            onRetry: onRetry
+        )
     }
 }

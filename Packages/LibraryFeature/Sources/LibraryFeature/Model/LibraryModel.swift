@@ -50,6 +50,14 @@ public final class LibraryModel {
     /// control with nothing to flip (AGENTS §3).
     public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
 
+    /// The last save write that did not settle, or `nil` when none has.
+    ///
+    /// A failed save rolls the bookmark back to server truth; without this the
+    /// rollback is all the reader gets — a bookmark that flips, plays a confirm
+    /// haptic and springs back is indistinguishable from a bug (AGENTS §3, §15).
+    /// The shelf renders it in the same designed treatment Book Detail uses.
+    public private(set) var saveFailure: ShelfSaveFailure?
+
     /// Whether the "Saved" filter chip may be offered at all.
     ///
     /// The filter is a claim about the account ("these are your saved books"),
@@ -170,6 +178,9 @@ public final class LibraryModel {
         catalogGeneration &+= 1
         let catalogGen = catalogGeneration
         catalogState = .loading
+        // A refresh re-reads the very fact the failed write was about, so the
+        // old notice would be answering a question this fetch is re-asking.
+        saveFailure = nil
 
         guard !isGuest else {
             savedState = .idle
@@ -265,8 +276,21 @@ public final class LibraryModel {
     ///
     /// Returns how the write settled; `.notLoaded` means the tap had nothing to
     /// flip, which callers prevent by gating the control on ``canToggleSaved``.
+    ///
+    /// A write that does NOT settle is recorded in ``saveFailure`` before the
+    /// outcome is returned. The flip stays optimistic and the rollback still
+    /// restores server truth; what changes is that the reader is told why the
+    /// bookmark moved back, exactly as Book Detail already tells them.
     @discardableResult
     public func toggleSaved(bookId: String) async -> SavedBooksStore.WriteOutcome {
-        await savedBooksStore.toggle(bookId)
+        saveFailure = nil
+        let outcome = await savedBooksStore.toggle(bookId)
+        if let error = outcome.userFacingFailure {
+            saveFailure = ShelfSaveFailure(bookId: bookId, error: error)
+        }
+        return outcome
     }
+
+    /// Clears the save-failure notice.
+    public func dismissSaveFailure() { saveFailure = nil }
 }

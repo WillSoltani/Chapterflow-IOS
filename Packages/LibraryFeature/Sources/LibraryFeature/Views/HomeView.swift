@@ -119,10 +119,17 @@ public struct HomeView: View {
         return { performSave($0) }
     }
 
+    /// Runs the write and answers it honestly: the bookmark flips optimistically
+    /// (the model owns that), the confirm haptic waits for the server, and a
+    /// write that fails leaves ``HomeModel/saveFailure`` for ``saveFailureNotice``
+    /// to render — never a silent snap-back (AGENTS §14 "success follows real
+    /// success").
     private func performSave(_ bookId: String) {
         guard !isGuest else { onRequireAuth?(); return }
-        saveHapticTick &+= 1
-        Task { await model.toggleSaved(bookId: bookId) }
+        Task {
+            let outcome = await model.toggleSaved(bookId: bookId)
+            if outcome.playsSaveConfirmationHaptic { saveHapticTick &+= 1 }
+        }
     }
 
     public var body: some View {
@@ -255,6 +262,10 @@ public struct HomeView: View {
                     OfflineBannerView(isOffline: true)
                         .padding(.horizontal, Space.md)
                 }
+                // A save that did not settle answers the reader's own tap, so it
+                // leads: the bookmark has already rolled back to server truth by
+                // the time this appears, and this is what says why.
+                saveFailureNotice
                 // Private-lane fault isolation (WP-DISCOVER-01): a failed private
                 // lane shows its OWN inline error + retry here without blanking the
                 // public catalog below. The row is gated on the lane having NO
@@ -285,6 +296,24 @@ public struct HomeView: View {
                 }
             }
             .padding(.bottom, Space.xxl)
+        }
+    }
+
+    // MARK: - Failed save (same treatment Book Detail uses)
+
+    /// The failed-save notice, or nothing when no save has failed. Retrying
+    /// re-drives the write for that book: the rollback restored the pre-tap
+    /// value, so one more toggle asks for exactly what was asked the first time.
+    @ViewBuilder
+    var saveFailureNotice: some View {
+        if let failure = model.saveFailure {
+            ShelfSaveFailureNotice(
+                failure: failure,
+                identifierPrefix: "home-save-failure"
+            ) {
+                performSave(failure.bookId)
+            }
+            .padding(.horizontal, Space.md)
         }
     }
 

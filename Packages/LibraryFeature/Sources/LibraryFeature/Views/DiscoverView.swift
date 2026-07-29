@@ -165,6 +165,11 @@ public struct DiscoverView: View {
                     offlineBanner
                 }
 
+                // A save that did not settle answers the reader's own tap, so it
+                // leads: the bookmark has already rolled back to server truth by
+                // the time this appears, and this is what says why.
+                saveFailureNotice
+
                 // Private saved-lane fault isolation (WP-DISCOVER-01): a failed
                 // saved lane shows its own inline retry without blanking the
                 // public shelves below. Gated on the lane having no retained saved
@@ -471,9 +476,32 @@ public struct DiscoverView: View {
         return { toggleSaved($0) }
     }
 
+    /// Runs the write and answers it honestly: the bookmark flips optimistically
+    /// (the model owns that), the confirm haptic waits for the server, and a
+    /// write that fails leaves ``DiscoverModel/saveFailure`` for
+    /// ``saveFailureNotice`` to render — never a silent snap-back (AGENTS §14
+    /// "success follows real success").
     private func toggleSaved(_ bookId: String) {
-        saveHapticTick &+= 1
-        Task { await model.toggleSaved(bookId: bookId) }
+        Task {
+            let outcome = await model.toggleSaved(bookId: bookId)
+            if outcome.playsSaveConfirmationHaptic { saveHapticTick &+= 1 }
+        }
+    }
+
+    /// The failed-save notice, or nothing when no save has failed. Retrying
+    /// re-drives the write for that book: the rollback restored the pre-tap
+    /// value, so one more toggle asks for exactly what was asked the first time.
+    @ViewBuilder
+    var saveFailureNotice: some View {
+        if let failure = model.saveFailure {
+            ShelfSaveFailureNotice(
+                failure: failure,
+                identifierPrefix: "discover-save-failure"
+            ) {
+                toggleSaved(failure.bookId)
+            }
+            .padding(.horizontal, Space.md)
+        }
     }
 
     private func pushBook(_ bookId: String) {

@@ -153,7 +153,7 @@ struct SavedBooksConvergenceTests {
         await home.fetch()
 
         await repository.closeGate()
-        async let write: Void = detail.toggleSaved()
+        async let write: SavedBooksStore.WriteOutcome = detail.toggleSaved()
         await repository.waitForWriteInFlight()
 
         #expect(detail.isSaved == true)
@@ -163,7 +163,7 @@ struct SavedBooksConvergenceTests {
         )
 
         await repository.openGate()
-        await write
+        _ = await write
 
         #expect(home.savedBookIds.contains(Self.bookId))
         #expect(await repository.writeLog == [true], "one owner means one write")

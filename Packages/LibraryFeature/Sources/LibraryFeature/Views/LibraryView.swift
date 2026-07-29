@@ -19,6 +19,8 @@ import UIKit
 public struct LibraryView: View {
 
     @State private var model: LibraryModel
+    /// Fires the bookmark haptic (`Haptics.bookmarkPlaced`) on a CONFIRMED save.
+    @State private var saveHapticTick = 0
     private let router: Router
 
     private let repository: any LibraryRepository
@@ -124,10 +126,32 @@ public struct LibraryView: View {
         return { performSave($0) }
     }
 
+    /// Runs the write and answers it honestly: the bookmark flips optimistically
+    /// (the model owns that), the confirm haptic waits for the server, and a
+    /// write that fails leaves ``LibraryModel/saveFailure`` for
+    /// ``saveFailureNotice`` to render — never a silent snap-back (AGENTS §14
+    /// "success follows real success").
     private func performSave(_ bookId: String) {
         guard !isGuest else { onRequireAuth?(); return }
-        triggerHaptic()
-        Task { await model.toggleSaved(bookId: bookId) }
+        Task {
+            let outcome = await model.toggleSaved(bookId: bookId)
+            if outcome.playsSaveConfirmationHaptic { saveHapticTick &+= 1 }
+        }
+    }
+
+    /// The failed-save notice, or nothing when no save has failed. Retrying
+    /// re-drives the write for that book: the rollback restored the pre-tap
+    /// value, so one more toggle asks for exactly what was asked the first time.
+    @ViewBuilder
+    var saveFailureNotice: some View {
+        if let failure = model.saveFailure {
+            ShelfSaveFailureNotice(
+                failure: failure,
+                identifierPrefix: "library-save-failure"
+            ) {
+                performSave(failure.bookId)
+            }
+        }
     }
 
     public var body: some View {
@@ -141,6 +165,7 @@ public struct LibraryView: View {
                 .searchable(text: $model.searchQuery, prompt: "Filter books, authors, tags…")
                 .toolbar { toolbarContent }
                 .refreshable { await model.fetch() }
+                .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     switch route {
                     case .bookDetail(let bookId):
@@ -223,6 +248,19 @@ public struct LibraryView: View {
                 Section {
                     OfflineBannerView(isOffline: true)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
+                                                  bottom: 0, trailing: .cfSpacing16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            // A save that did not settle answers the reader's own tap, so it
+            // leads: the bookmark has already rolled back to server truth by the
+            // time this appears, and this is what says why.
+            if model.saveFailure != nil {
+                Section {
+                    saveFailureNotice
                         .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
                                                   bottom: 0, trailing: .cfSpacing16))
                         .listRowBackground(Color.clear)
@@ -471,13 +509,6 @@ public struct LibraryView: View {
         }
     }
 
-    // MARK: - Haptics
-
-    private func triggerHaptic() {
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-    }
 }
 
 // MARK: - Previews

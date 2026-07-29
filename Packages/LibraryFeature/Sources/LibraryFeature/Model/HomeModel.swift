@@ -57,6 +57,14 @@ public final class HomeModel {
     /// (``shouldShowSavedError``). Mirrors `BookDetailModel.canToggleSaved`.
     public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
 
+    /// The last save write that did not settle, or `nil` when none has.
+    ///
+    /// A failed save rolls the bookmark back to server truth; without this the
+    /// rollback is all the reader gets — a bookmark that flips, plays a confirm
+    /// haptic and springs back is indistinguishable from a bug (AGENTS §3, §15).
+    /// The shelf renders it in the same designed treatment Book Detail uses.
+    public private(set) var saveFailure: ShelfSaveFailure?
+
     /// True when the most recent refresh failed offline but cached content from a
     /// prior successful load is still on screen (DESIGN_LANGUAGE_SPEC §State
     /// treatments: offline shows cached content behind a quiet banner, never a
@@ -189,6 +197,9 @@ public final class HomeModel {
         catalogGeneration &+= 1
         let catalogGen = catalogGeneration
         catalogState = .loading
+        // A refresh re-reads the very fact the failed write was about, so the
+        // old notice would be answering a question this fetch is re-asking.
+        saveFailure = nil
 
         guard !isGuest else {
             // Guest: only the public catalog loads. Private lanes are absent.
@@ -318,8 +329,21 @@ public final class HomeModel {
     /// The outcome is returned rather than swallowed: `.notLoaded` means the tap
     /// had nothing to flip, which callers must prevent by gating the control on
     /// ``canToggleSaved`` instead of rendering a bookmark that does nothing.
+    ///
+    /// A write that does NOT settle is recorded in ``saveFailure`` before the
+    /// outcome is returned. The flip stays optimistic and the rollback still
+    /// restores server truth; what changes is that the reader is told why the
+    /// bookmark moved back, exactly as Book Detail already tells them.
     @discardableResult
     public func toggleSaved(bookId: String) async -> SavedBooksStore.WriteOutcome {
-        await savedBooksStore.toggle(bookId)
+        saveFailure = nil
+        let outcome = await savedBooksStore.toggle(bookId)
+        if let error = outcome.userFacingFailure {
+            saveFailure = ShelfSaveFailure(bookId: bookId, error: error)
+        }
+        return outcome
     }
+
+    /// Clears the save-failure notice.
+    public func dismissSaveFailure() { saveFailure = nil }
 }

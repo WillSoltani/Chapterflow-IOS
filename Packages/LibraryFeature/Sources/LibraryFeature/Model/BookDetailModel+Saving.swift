@@ -114,22 +114,21 @@ extension BookDetailModel {
     ///   fails, with the failure surfaced in `saveError`.
     /// - A denial by the session permit is reported, never swallowed: a bookmark
     ///   that silently springs back is indistinguishable from a bug.
-    public func toggleSaved() async {
-        guard canToggleSaved, let savedBooks else { return }
+    ///
+    /// The outcome is returned (and shared with the shelves through
+    /// ``SavedBooksStore/WriteOutcome/userFacingFailure``) so the caller can also
+    /// hold the confirm haptic until the server has actually taken the write.
+    @discardableResult
+    public func toggleSaved() async -> SavedBooksStore.WriteOutcome {
+        guard canToggleSaved, let savedBooks else { return .notLoaded }
         saveError = nil
 
-        switch await savedBooks.toggle(bookId) {
-        case .confirmed:
+        let outcome = await savedBooks.toggle(bookId)
+        if case .confirmed = outcome {
             savedLaneStatus = .confirmed
             savedRefreshError = nil
-        case .failed(let error):
-            saveError = error
-        case .sessionUnavailable:
-            // The account session was revoked mid-write. Say so rather than
-            // letting the bookmark snap back with no explanation.
-            saveError = UserFacingError(category: .authentication)
-        case .notLoaded, .coalesced, .cancelled:
-            break
         }
+        saveError = outcome.userFacingFailure
+        return outcome
     }
 }

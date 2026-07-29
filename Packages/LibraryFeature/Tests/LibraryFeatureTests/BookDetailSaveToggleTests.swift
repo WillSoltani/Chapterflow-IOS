@@ -44,14 +44,14 @@ struct BookDetailSaveToggleTests {
         #expect(model.isSaved == false)
 
         await repo.closeGate()
-        async let write: Void = model.toggleSaved()
+        async let write: SavedBooksStore.WriteOutcome = model.toggleSaved()
         await repo.waitForWriteInFlight()
 
         #expect(model.isSaved == true, "the UI must flip immediately, not after the round trip")
         #expect(model.isSavingSaved)
 
         await repo.openGate()
-        await write
+        _ = await write
 
         #expect(model.isSaved == true)
         #expect(model.savedState == .known(true))
@@ -118,7 +118,7 @@ struct BookDetailSaveToggleTests {
         await model.fetch()
 
         await repo.closeGate()
-        async let first: Void = model.toggleSaved()
+        async let first: SavedBooksStore.WriteOutcome = model.toggleSaved()
         await repo.waitForWriteInFlight()
 
         // Second tap lands while the first write is still in flight.
@@ -126,7 +126,7 @@ struct BookDetailSaveToggleTests {
         #expect(model.isSaved == false, "the second tap flips the display back at once")
 
         await repo.openGate()
-        await first
+        _ = await first
 
         #expect(await repo.maxConcurrentWrites == 1, "two writes must never overlap")
         #expect(await repo.writeLog == [true, false])
@@ -169,14 +169,14 @@ struct BookDetailSaveToggleTests {
         await model.fetch()
 
         await repo.closeGate()
-        async let write: Void = model.toggleSaved()
+        async let write: SavedBooksStore.WriteOutcome = model.toggleSaved()
         await repo.waitForWriteInFlight()
 
         // A fresh load (e.g. returning to the screen) re-reads the lane while the
         // write is still in flight, and reads the pre-write value.
         await model.fetch()
         await repo.openGate()
-        await write
+        _ = await write
 
         // Two writes prove the first answer was DISCARDED: had the superseded
         // result committed, the confirmed value would already match the tap and

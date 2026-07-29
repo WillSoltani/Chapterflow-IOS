@@ -99,6 +99,20 @@ public struct BookDetailView: View {
         self.automaticallyFetch = automaticallyFetch
     }
 
+    // MARK: - Save
+
+    /// Runs the save write and plays the confirm haptic only once the server has
+    /// taken it. The bookmark still flips on the tap — optimism is not the
+    /// problem; a haptic that celebrates a write about to fail is (AGENTS §14
+    /// "success follows real success"). The failure itself is surfaced by
+    /// ``BookDetailModel/saveError``, in the same notice the shelves now use.
+    func performSave() {
+        Task {
+            let outcome = await model.toggleSaved()
+            if outcome.playsSaveConfirmationHaptic { saveTick &+= 1 }
+        }
+    }
+
     public var body: some View {
         contentView
             .navigationTitle(model.manifest?.title ?? "")
@@ -171,9 +185,7 @@ public struct BookDetailView: View {
                         .padding(.top, .cfSpacing12)
                 }
                 if let error = model.saveError {
-                    inlineErrorNotice(error) {
-                        Task { await model.toggleSaved() }
-                    }
+                    inlineErrorNotice(error) { performSave() }
                     .padding(.horizontal, .cfSpacing16)
                     .padding(.top, .cfSpacing12)
                 }
