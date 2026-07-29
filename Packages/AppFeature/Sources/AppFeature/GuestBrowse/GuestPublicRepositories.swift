@@ -24,18 +24,6 @@ struct GuestPublicLibraryRepository: LibraryRepository {
     func getSearchIndex() async throws -> SearchIndexResponse {
         try await base.getSearchIndex()
     }
-
-    // Provenance must be forwarded, not re-derived. The protocol default would
-    // report `.unknown` here and a signed-out reader would then be shown an
-    // unrevalidated offline cache as if it were current (AGENTS §13).
-
-    func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse> {
-        try await base.loadSearchIndex()
-    }
-
-    func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
-        try await base.loadCatalog()
-    }
 }
 
 /// Public book metadata remains available to guests; every private operation

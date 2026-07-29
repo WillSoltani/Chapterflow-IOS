@@ -229,6 +229,12 @@ public final class SearchModel {
     /// A load that succeeds off an unrevalidated cache while the device is
     /// offline keeps the offline banner up: the results are usable but they are
     /// not current, and AGENTS §13 forbids presenting them as synchronized.
+    ///
+    /// ``LibraryDataOrigin/unknown`` (a repository that does not track
+    /// provenance, including a forwarding wrapper that did not override the
+    /// provenance methods) clears the banner rather than guessing: claiming
+    /// "offline, cached" without evidence is as dishonest as hiding it. Such a
+    /// caller still gets the refresh-failure path in ``applyLoadFailure(_:)``.
     private func commitIndex(_ books: [SearchIndexBook], origin: LibraryDataOrigin) {
         indexBooks = books
         isIndexReady = true

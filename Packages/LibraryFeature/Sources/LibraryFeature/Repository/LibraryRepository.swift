@@ -67,6 +67,15 @@ public protocol LibraryRepository: Sendable {
     /// The default implementation delegates to ``getSearchIndex()`` and reports
     /// ``LibraryDataOrigin/unknown``; a conformer that owns a cache must
     /// override it (see ``LiveLibraryRepository``).
+    ///
+    /// - Important: **A forwarding wrapper must forward this too.** A decorator
+    ///   that only re-implements ``getSearchIndex()`` (a guest/public facade, a
+    ///   logging or throttling wrapper) silently takes the default and erases
+    ///   the provenance of the repository it wraps, so its callers lose the
+    ///   offline label. That degradation is specified and covered by
+    ///   `LibraryProvenanceDefaultTests`, not accidental — but it is a
+    ///   degradation, and a wrapper that can front a caching repository should
+    ///   override both provenance methods with a plain `try await base.…`.
     func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse>
 
     /// Returns the catalog together with its provenance. Same contract as
