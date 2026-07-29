@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import Models
+import Networking
 import Persistence
 
 // MARK: - Fake (in-memory)
@@ -45,13 +46,21 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         public let bookId: String
         public let chapterId: String
         public let sessionId: String?
+        /// The measured increment offered to the server.
+        public let deltaMs: Int
     }
 
     public struct SessionEventCall: Sendable {
         public let bookId: String
         public let chapterId: String
         public let sessionId: String?
+        /// `nil` when the session ended with no measurable reading to report.
+        public let deltaMs: Int?
     }
+
+    /// Whether simulated posts are accepted. Set to `false` to exercise the
+    /// caller's "keep the time banked" path.
+    public var acceptsIncrements = true
 
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
     private var positions: [String: Int] = [:]
@@ -90,12 +99,28 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         return startSessionId
     }
 
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        heartbeatCalls.append(HeartbeatCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
+    public func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        heartbeatCalls.append(HeartbeatCall(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post.deltaMs
+        ))
+        return acceptsIncrements
     }
 
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        endSessionCalls.append(SessionEventCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
+    public func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        endSessionCalls.append(SessionEventCall(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post?.deltaMs
+        ))
+        return post != nil && acceptsIncrements
     }
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {

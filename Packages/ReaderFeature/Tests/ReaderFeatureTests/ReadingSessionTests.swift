@@ -1,3 +1,4 @@
+import Networking
 import Testing
 import Foundation
 @testable import ReaderFeature
@@ -56,7 +57,14 @@ struct ReadingSessionTests {
             return
         }
         let chapterId = controls.resolvedChapter.chapterId
-        await fake.postReadingHeartbeat(bookId: "test-book", chapterId: chapterId, sessionId: "test-session-42")
+        _ = await fake.postReadingHeartbeat(
+            bookId: "test-book",
+            chapterId: chapterId,
+            sessionId: "test-session-42",
+            post: ReadingSessionAccrual.PendingPost(
+                token: 1, deltaMs: 30_000, occurredAt: Date()
+            )
+        )
         #expect(fake.heartbeatCalls.last?.sessionId == "test-session-42")
     }
 

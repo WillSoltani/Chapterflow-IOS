@@ -111,17 +111,41 @@ public struct SavedTogglePayload: Codable, Sendable {
 // MARK: - ReadingSessionPayload
 
 /// Payload for ``MutationKind/readingSession``.
+///
+/// The deployed `POST /book/me/reading-sessions` records an additive `deltaMs`
+/// increment and issues no session identity
+/// (`app/app/api/book/me/reading-sessions/route.ts:52,135`), so a replayable
+/// reading-session row must carry the measured increment and the moment it
+/// ended — the latter selects the server-side reading DAY, keeping a post
+/// drained the next morning on the day it was actually read.
 public struct ReadingSessionPayload: Codable, Sendable {
-    /// `"start"`, `"heartbeat"`, or `"end"`.
+    /// `"start"`, `"heartbeat"`, or `"end"`. Client correlation context; the
+    /// deployed route does not branch on it.
     public let event: String
     public let bookId: String
     public let chapterId: String
+    /// Client-minted session identity. Never server-issued.
     public let sessionId: String?
+    /// Measured active reading, in milliseconds. `nil` in rows written before
+    /// the deltaMs contract landed: such a row cannot be replayed without
+    /// inventing a duration, so dispatch holds it instead of guessing.
+    public let deltaMs: Int?
+    /// When the measured interval ended.
+    public let occurredAt: Date?
 
-    public init(event: String, bookId: String, chapterId: String, sessionId: String?) {
+    public init(
+        event: String,
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        deltaMs: Int?,
+        occurredAt: Date? = nil
+    ) {
         self.event = event
         self.bookId = bookId
         self.chapterId = chapterId
         self.sessionId = sessionId
+        self.deltaMs = deltaMs
+        self.occurredAt = occurredAt
     }
 }

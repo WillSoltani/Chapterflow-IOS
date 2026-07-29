@@ -1,13 +1,74 @@
 import Foundation
 
+// MARK: - Deployed notebook contract
+//
+// `/book/me/notebook` is a single collection route. There is NO
+// `/book/me/notebook/{entryId}` route in the deployed app, and the collection
+// route creates and patches HIGHLIGHTS only.
+//
+// Evidence — `app/app/api/book/me/notebook/route.ts` @ ef6f6a7ee:
+//  - 192-218  POST   → `{ entry: NotebookEntry }` with HTTP 201
+//  - 220-237  PATCH  → `highlightId` read from the request BODY
+//  - 239-253  DELETE → id read from `?id=` (or `?highlightId=`)
+// and `app/app/api/book/_lib/notebook-highlights-core.ts`:
+//  - 178-195  create requires `bookId`, integer `chapterNumber`, `color`,
+//             top-level `snippet`, and `anchor`; a present `type` must be
+//             `"highlight"` (400 `unsupported_type` otherwise)
+//  - 110-127  anchor keys are `variant`, `tone`, `blockType`, `blockIndex`,
+//             `startChar`, `endChar`; every other key is dropped
+//  - 208-221  patch accepts only `color` / `snippet` / `anchor`, and rejects a
+//             body carrying none of them (400 `invalid_input`)
+//  - 224-240  the projected entry id is namespaced: `"highlight:<uuid>"`
+
+/// A notebook mutation the deployed routes cannot serve.
+///
+/// Raised by callers that own a DURABLE write, so a journal row is never
+/// reported as applied on the strength of a request the server must reject. It
+/// is deliberately not raised by the endpoint factories themselves: presentation
+/// callers keep their existing transport-error handling.
+public enum NotebookContractError: Error, Equatable, Sendable {
+    /// The deployed create route only accepts highlights; notes and bookmarks
+    /// have no server-side create route
+    /// (`notebook-highlights-core.ts:178-185`).
+    case unsupportedEntryType(String)
+    /// The patch carries no field the deployed route can apply — it updates only
+    /// `color`, `snippet`, and `anchor` (`notebook-highlights-core.ts:208-221`).
+    case unsupportedUpdateFields
+}
+
+/// Identity helpers for notebook entries.
+public enum NotebookEntryID {
+    /// The namespace `GET`/`POST` project onto highlight entry ids.
+    public static let highlightPrefix = "highlight:"
+
+    /// The bare `highlightId` the highlight routes key on.
+    ///
+    /// `GET`/`POST /me/notebook` return `id = "highlight:<uuid>"`, but
+    /// `DELETE ?id=` and `PATCH { highlightId }` resolve the raw stored id
+    /// (`notebook-highlight-repo` keys on `highlightId`). Passing the namespaced
+    /// form through unchanged silently addresses a row that does not exist.
+    public static func bareHighlightId(_ entryId: String) -> String {
+        guard entryId.hasPrefix(highlightPrefix) else { return entryId }
+        return String(entryId.dropFirst(highlightPrefix.count))
+    }
+}
+
+// MARK: - Create
+
 /// Request body for `POST /book/me/notebook`.
 ///
-/// Used by the annotation feature to create highlights, notes, and bookmarks.
-/// The anchor is optional — standalone bookmarks omit it.
-public struct NotebookEntryRequest: Codable, Sendable {
+/// Only the keys the deployed create route reads are encoded. `chapterId` and
+/// `content` are producer-side context: the route has no such fields, and a
+/// note's text has no create route at all.
+public struct NotebookEntryRequest: Encodable, Sendable {
 
     /// Anchor payload describing where in the chapter the annotation lives.
-    public struct Anchor: Codable, Sendable {
+    ///
+    /// The public property names keep the native vocabulary (`variantKey` /
+    /// `toneKey`); the wire keys are the backend's (`variant` / `tone`). The
+    /// selected text is NOT nested here — the route takes a top-level `snippet`
+    /// and drops unknown anchor keys.
+    public struct Anchor: Encodable, Sendable, Equatable {
         public let variantKey: String
         public let toneKey: String
         public let blockIndex: Int
@@ -33,16 +94,33 @@ public struct NotebookEntryRequest: Codable, Sendable {
             self.endChar = endChar
             self.snippet = snippet
         }
+
+        enum CodingKeys: String, CodingKey {
+            case variant, tone, blockType, blockIndex, startChar, endChar
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(variantKey, forKey: .variant)
+            try container.encode(toneKey, forKey: .tone)
+            try container.encode(blockType, forKey: .blockType)
+            try container.encode(blockIndex, forKey: .blockIndex)
+            try container.encode(startChar, forKey: .startChar)
+            try container.encode(endChar, forKey: .endChar)
+        }
     }
 
     public let bookId: String
+    /// Native string chapter identity. Producer context only — never encoded.
     public let chapterId: String
-    /// "highlight" | "note" | "bookmark"
+    /// The integer chapter the deployed create route requires.
+    public let chapterNumber: Int?
+    /// "highlight" | "note" | "bookmark". Only "highlight" is servable.
     public let type: String
-    /// User-written text (notes only).
+    /// User-written text (notes only). Producer context only — never encoded.
     public let content: String?
-    /// The quoted passage (highlights and bookmarks with a selection).
-    public let quote: String?
+    /// The selected passage. Required by the deployed route as a top-level key.
+    public let snippet: String?
     /// The highlight colour raw value (e.g. "yellow").
     public let color: String?
     /// Where in the chapter the annotation was made.
@@ -51,32 +129,52 @@ public struct NotebookEntryRequest: Codable, Sendable {
     public init(
         bookId: String,
         chapterId: String,
+        chapterNumber: Int? = nil,
         type: String,
         content: String? = nil,
-        quote: String? = nil,
+        snippet: String? = nil,
         color: String? = nil,
         anchor: Anchor? = nil
     ) {
         self.bookId = bookId
         self.chapterId = chapterId
+        self.chapterNumber = chapterNumber
         self.type = type
         self.content = content
-        self.quote = quote
+        self.snippet = snippet
         self.color = color
         self.anchor = anchor
     }
-}
 
-/// Minimal response from `POST /book/me/notebook`.
-public struct NotebookCreateResponse: Codable, Sendable {
-    public let entryId: String
-
-    public init(entryId: String) {
-        self.entryId = entryId
+    enum CodingKeys: String, CodingKey {
+        case bookId, chapterNumber, type, snippet, color, anchor
     }
 }
 
-/// Response from `DELETE /book/me/notebook/{entryId}`.
+/// A notebook entry as the deployed routes project it.
+///
+/// Only `id` is required: the projection is stable but the surrounding fields
+/// are presentation data, and a missing one must not fail a successful write.
+public struct NotebookWireEntry: Decodable, Sendable, Equatable {
+    public let id: String
+    public let type: String?
+    public let bookId: String?
+    public let chapterNumber: Int?
+    public let content: String?
+    public let snippet: String?
+    public let color: String?
+    public let createdAt: String?
+}
+
+/// Response from `POST /book/me/notebook` — `{ entry }`, HTTP 201.
+public struct NotebookCreateResponse: Decodable, Sendable {
+    public let entry: NotebookWireEntry
+
+    /// The bare id later DELETE/PATCH calls key on.
+    public var highlightId: String { NotebookEntryID.bareHighlightId(entry.id) }
+}
+
+/// Response from `DELETE /book/me/notebook` — `{ deleted: true }`.
 public struct NotebookDeleteResponse: Codable, Sendable {
     public let deleted: Bool?
 
@@ -85,31 +183,55 @@ public struct NotebookDeleteResponse: Codable, Sendable {
     }
 }
 
-// MARK: - NotebookUpdateRequest
+// MARK: - Update
 
-/// Request body for `PATCH /book/me/notebook/{entryId}`.
+/// Partial update for `PATCH /book/me/notebook`.
 ///
-/// Partial update — only the fields present in the payload are mutated server-side.
-public struct NotebookUpdateRequest: Codable, Sendable {
-    /// Updated text content (notes, reflections, commitments).
+/// `content` and `tags` are retained for producers that still express note edits
+/// that way, but the deployed route cannot apply them — see
+/// ``NotebookContractError/unsupportedUpdateFields``. Only `color`, `snippet`,
+/// and `anchor` reach the wire.
+public struct NotebookUpdateRequest: Sendable {
+    /// Note text. No deployed route accepts it — never encoded.
     public let content: String?
-    /// Updated tag list. Pass an empty array to clear all tags.
+    /// Tag list. No deployed route accepts it — never encoded.
     public let tags: [String]?
+    public let color: String?
+    public let snippet: String?
+    public let anchor: NotebookEntryRequest.Anchor?
 
-    public init(content: String? = nil, tags: [String]? = nil) {
+    public init(
+        content: String? = nil,
+        tags: [String]? = nil,
+        color: String? = nil,
+        snippet: String? = nil,
+        anchor: NotebookEntryRequest.Anchor? = nil
+    ) {
         self.content = content
         self.tags = tags
+        self.color = color
+        self.snippet = snippet
+        self.anchor = anchor
+    }
+
+    /// Whether the patch carries at least one field the deployed route applies.
+    public var hasServerApplicableFields: Bool {
+        color != nil || snippet != nil || anchor != nil
     }
 }
 
-/// Response from `PATCH /book/me/notebook/{entryId}` — the updated entry.
-public struct NotebookUpdateResponse: Codable, Sendable {
-    public let entry: NotebookUpdateEntry
+/// The wire body of `PATCH /book/me/notebook`: the id travels in the body.
+struct NotebookUpdateWireBody: Encodable, Sendable {
+    let highlightId: String
+    let color: String?
+    let snippet: String?
+    let anchor: NotebookEntryRequest.Anchor?
+}
 
-    public struct NotebookUpdateEntry: Codable, Sendable {
-        public let entryId: String
-        public let content: String?
-        public let tags: [String]?
-        public let updatedAt: String
-    }
+/// Response from `PATCH /book/me/notebook` — the updated entry.
+public struct NotebookUpdateResponse: Decodable, Sendable {
+    public let entry: NotebookWireEntry
+
+    /// The bare id later DELETE/PATCH calls key on.
+    public var highlightId: String { NotebookEntryID.bareHighlightId(entry.id) }
 }

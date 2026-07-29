@@ -1,5 +1,6 @@
 import Foundation
 import Models
+import Networking
 import Persistence
 
 // MARK: - Protocol
@@ -16,16 +17,40 @@ public protocol ReaderRepository: Sendable {
     /// the caller is responsible for never sending a lower chapter number).
     func patchBookCursor(bookId: String, chapterId: String) async throws
 
-    /// Starts a reading session and returns the server-assigned sessionId (nil on failure).
-    /// Fire-and-forget: failures are logged and never surface to the reader UI.
+    /// Opens a reading session and returns its identity.
+    ///
+    /// The identity is **client-side**: the deployed
+    /// `POST /book/me/reading-sessions` answers `{ readingDay,
+    /// trackedMinutesToday }` and issues no session id
+    /// (`app/app/api/book/me/reading-sessions/route.ts:135`). It correlates the
+    /// increments of one sitting and seeds their idempotency keys.
     func startReadingSession(bookId: String, chapterId: String) async -> String?
 
-    /// Posts a heartbeat for an active reading session (fire-and-forget;
-    /// failures are swallowed so they never interrupt reading).
-    func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async
+    /// Posts one measured increment of active reading.
+    ///
+    /// - Returns: `true` only when the server accepted the increment. A `false`
+    ///   result means the time is still unrecorded, so the caller must keep it
+    ///   banked and retry it under the same ``ReadingSessionAccrual/PendingPost``
+    ///   identity rather than counting it as sent.
+    func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
 
-    /// Ends a reading session. Fire-and-forget best-effort call.
-    func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async
+    /// Closes a reading session, posting any final measured increment.
+    ///
+    /// - Parameter post: `nil` when no measurable reading remains. The call is
+    ///   still made so session teardown stays observable, but nothing is sent —
+    ///   the deployed route has no lifecycle event and rejects a zero increment.
+    /// - Returns: `true` only when a final increment was accepted.
+    func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool
 
     /// Fetches the book-level state including per-chapter applicationStates.
     /// Used to drive the two-axis completion display (knowledge + application).

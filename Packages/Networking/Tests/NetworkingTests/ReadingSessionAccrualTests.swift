@@ -1,0 +1,291 @@
+import Foundation
+import Testing
+@testable import Networking
+
+// WP-CONTRACT-03 — the reading-time arithmetic behind "minutes read today".
+// Every expectation here is about a number the product reports back to the user,
+// so the suite is deliberately exhaustive about what must NOT be counted.
+
+private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+private func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
+
+@Suite("Reading-session accrual")
+struct ReadingSessionAccrualTests {
+
+    // MARK: - Measurement
+
+    @Test("accrues the real interval between consecutive observations")
+    func accruesRealInterval() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(10))
+        accrual.observeActivity(at: at(25))
+        #expect(accrual.bankedMs == 25_000)
+    }
+
+    @Test("sub-second intervals are measured, not rounded away")
+    func subSecondIntervals() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(0.4))
+        accrual.observeActivity(at: at(0.9))
+        #expect(accrual.bankedMs == 900)
+    }
+
+    @Test("a fresh accrual with no start anchor measures nothing")
+    func noAnchorMeasuresNothing() {
+        var accrual = ReadingSessionAccrual()
+        accrual.observeActivity(at: at(60))
+        #expect(accrual.bankedMs == 0)
+        // The first observation only sets the reference point.
+        accrual.observeActivity(at: at(80))
+        #expect(accrual.bankedMs == 20_000)
+    }
+
+    // MARK: - What must never be counted
+
+    @Test("a gap longer than the counted ceiling contributes nothing")
+    func longGapContributesNothing() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        let overCeiling = ReadingSessionContract.maxCountedGapSeconds + 1
+        accrual.observeActivity(at: at(overCeiling))
+        #expect(accrual.bankedMs == 0)
+        // …and the clock re-anchors, so the next real interval still counts.
+        accrual.observeActivity(at: at(overCeiling + 10))
+        #expect(accrual.bankedMs == 10_000)
+    }
+
+    @Test("a gap exactly at the ceiling still counts")
+    func gapAtCeilingCounts() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(ReadingSessionContract.maxCountedGapSeconds))
+        #expect(accrual.bankedMs == Int(ReadingSessionContract.maxCountedGapSeconds) * 1000)
+    }
+
+    @Test("a backgrounded stretch between park and resume is never counted")
+    func parkedGapIsNotCounted() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(20))       // 20 s of real reading
+        accrual.park(at: at(25))                  // + 5 s, then the app goes away
+        #expect(accrual.bankedMs == 25_000)
+
+        accrual.resume(at: at(4_000))             // an hour later
+        #expect(accrual.bankedMs == 25_000)       // the hour away is not reading
+
+        accrual.observeActivity(at: at(4_010))
+        #expect(accrual.bankedMs == 35_000)
+    }
+
+    @Test("a backwards clock step contributes nothing and re-anchors")
+    func backwardsClockContributesNothing() {
+        var accrual = ReadingSessionAccrual(startedAt: at(100))
+        accrual.observeActivity(at: at(40))
+        #expect(accrual.bankedMs == 0)
+        accrual.observeActivity(at: at(45))
+        #expect(accrual.bankedMs == 5_000)
+    }
+
+    @Test("banked time is bounded")
+    func bankedTimeIsBounded() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        var cursor: TimeInterval = 0
+        // 30 h of back-to-back 60 s observations, all individually legitimate.
+        for _ in 0..<(30 * 60) {
+            cursor += 60
+            accrual.observeActivity(at: at(cursor))
+        }
+        #expect(accrual.bankedMs == ReadingSessionContract.maxBankedMs)
+    }
+
+    // MARK: - Posting
+
+    @Test("nothing to post when no time has been measured")
+    func noPostWithoutTime() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        #expect(accrual.beginPost(at: t0) == nil)
+    }
+
+    @Test("a post carries the banked interval and empties the bank")
+    func postCarriesBankedInterval() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let post = try #require(offered)
+        #expect(post.deltaMs == 30_000)
+        #expect(post.occurredAt == at(30))
+        #expect(accrual.bankedMs == 0)
+        // Not yet confirmed, so the time is still unrecorded.
+        #expect(accrual.unconfirmedMs == 30_000)
+    }
+
+    @Test("beginPost folds in the time elapsed since the last observation")
+    func beginPostFoldsElapsed() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        let offered = accrual.beginPost(at: at(30))
+        let post = try #require(offered)
+        #expect(post.deltaMs == 30_000)
+    }
+
+    @Test("a post is clamped to the deployed ceiling and keeps the remainder banked")
+    func postClampedWithRemainder() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        var cursor: TimeInterval = 0
+        // 70 minutes of continuous reading in 60 s observations.
+        for _ in 0..<70 {
+            cursor += 60
+            accrual.observeActivity(at: at(cursor))
+        }
+        #expect(accrual.bankedMs == 70 * 60_000)
+
+        let offered = accrual.beginPost(at: at(cursor))
+        let post = try #require(offered)
+        #expect(post.deltaMs == ReadingSessionContract.maxDeltaMs)
+        // The extra 10 minutes are real; they wait for the next post.
+        #expect(accrual.bankedMs == 10 * 60_000)
+        accrual.confirmPost(post.token)
+
+        let nextOffered = accrual.beginPost(at: at(cursor))
+        let next = try #require(nextOffered)
+        #expect(next.deltaMs == 10 * 60_000)
+        #expect(next.token != post.token)
+    }
+
+    @Test("every post is inside the range the deployed validator accepts")
+    func postsAreAlwaysInRange() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        var cursor: TimeInterval = 0
+        for _ in 0..<200 {
+            cursor += 45
+            accrual.observeActivity(at: at(cursor))
+        }
+        while let post = accrual.beginPost(at: at(cursor)) {
+            #expect(throws: Never.self) {
+                try ReadingSessionContract.validate(deltaMs: post.deltaMs)
+            }
+            accrual.confirmPost(post.token)
+        }
+    }
+
+    // MARK: - Retry / double-count safety
+
+    @Test("a retry re-offers the SAME interval under the SAME token")
+    func retryReusesTheSamePost() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let firstOffered = accrual.beginPost(at: at(30))
+        let first = try #require(firstOffered)
+
+        // The post failed. More reading happens, then we retry.
+        accrual.observeActivity(at: at(60))
+        let retryOffered = accrual.beginPost(at: at(60))
+        let retry = try #require(retryOffered)
+        #expect(retry == first)
+        #expect(retry.token == first.token)
+        #expect(retry.deltaMs == 30_000)
+        // The newly measured 30 s waits its turn — it is not merged into the
+        // in-flight interval, which would silently resize an identified post.
+        #expect(accrual.bankedMs == 30_000)
+    }
+
+    @Test("confirming twice does not release time twice")
+    func confirmIsIdempotent() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let post = try #require(offered)
+        accrual.confirmPost(post.token)
+        accrual.confirmPost(post.token)
+        accrual.confirmPost(post.token)
+        #expect(accrual.unconfirmedMs == 0)
+        #expect(accrual.beginPost(at: at(30)) == nil)
+    }
+
+    @Test("confirming a stale token cannot clear the current post")
+    func staleConfirmIsIgnored() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let firstOffered = accrual.beginPost(at: at(30))
+        let first = try #require(firstOffered)
+        accrual.confirmPost(first.token)
+
+        accrual.observeActivity(at: at(60))
+        let secondOffered = accrual.beginPost(at: at(60))
+        let second = try #require(secondOffered)
+        accrual.confirmPost(first.token)          // stale
+        #expect(accrual.unconfirmedMs == second.deltaMs)
+        accrual.confirmPost(second.token)
+        #expect(accrual.unconfirmedMs == 0)
+    }
+
+    @Test("a whole failed-then-retried session accounts for exactly the time read")
+    func failedRetriedSessionTotalsExactly() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        var accepted = 0
+        var cursor: TimeInterval = 0
+
+        // Six 30 s stretches. The 2nd and 3rd posts "fail" (never confirmed).
+        for index in 0..<6 {
+            cursor += 30
+            accrual.observeActivity(at: at(cursor))
+            guard let post = accrual.beginPost(at: at(cursor)) else { continue }
+            if index == 1 || index == 2 { continue }   // transient failure: leave in flight
+            accepted += post.deltaMs
+            accrual.confirmPost(post.token)
+        }
+        // Drain whatever remains.
+        while let post = accrual.beginPost(at: at(cursor)) {
+            accepted += post.deltaMs
+            accrual.confirmPost(post.token)
+        }
+
+        #expect(accepted == 6 * 30_000)       // exactly what was read
+        #expect(accrual.unconfirmedMs == 0)
+    }
+
+    @Test("a discarded post is dropped without re-banking or double-counting")
+    func discardDropsTheInterval() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let post = try #require(offered)
+        accrual.discardPost(post.token)
+        #expect(accrual.unconfirmedMs == 0)
+        #expect(accrual.beginPost(at: at(30)) == nil)
+    }
+
+    // MARK: - Contract bounds
+
+    @Test("contract bounds mirror the deployed validator")
+    func contractBounds() {
+        #expect(ReadingSessionContract.minDeltaMs == 1)
+        #expect(ReadingSessionContract.maxDeltaMs == 3_600_000)
+        #expect(throws: ReadingSessionContractError.deltaOutOfRange(0)) {
+            try ReadingSessionContract.validate(deltaMs: 0)
+        }
+        #expect(throws: ReadingSessionContractError.deltaOutOfRange(-5)) {
+            try ReadingSessionContract.validate(deltaMs: -5)
+        }
+        #expect(throws: ReadingSessionContractError.deltaOutOfRange(3_600_001)) {
+            try ReadingSessionContract.validate(deltaMs: 3_600_001)
+        }
+        #expect((try? ReadingSessionContract.validate(deltaMs: 1)) == 1)
+        #expect((try? ReadingSessionContract.validate(deltaMs: 3_600_000)) == 3_600_000)
+    }
+
+    @Test("incremental seconds convert, clamp, and refuse a non-increment")
+    func incrementalSecondsConversion() throws {
+        #expect(try ReadingSessionContract.deltaMs(fromIncrementalSeconds: 30) == 30_000)
+        #expect(try ReadingSessionContract.deltaMs(fromIncrementalSeconds: 0.0006) == 1)
+        #expect(try ReadingSessionContract.deltaMs(fromIncrementalSeconds: 7_200) == 3_600_000)
+        #expect(throws: ReadingSessionContractError.self) {
+            try ReadingSessionContract.deltaMs(fromIncrementalSeconds: nil)
+        }
+        #expect(throws: ReadingSessionContractError.self) {
+            try ReadingSessionContract.deltaMs(fromIncrementalSeconds: 0)
+        }
+        #expect(throws: ReadingSessionContractError.self) {
+            try ReadingSessionContract.deltaMs(fromIncrementalSeconds: -30)
+        }
+        #expect(throws: ReadingSessionContractError.self) {
+            try ReadingSessionContract.deltaMs(fromIncrementalSeconds: .nan)
+        }
+    }
+}

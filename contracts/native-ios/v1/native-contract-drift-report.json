@@ -66,16 +66,16 @@
       "backendRoute": "/book/me/notebook",
       "backendSuccessTransport": "book_ok_envelope",
       "iosProducer": "Endpoints.deleteNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
-      "iosQueryKeys": [],
-      "iosRoute": "/book/me/notebook/{entryId}",
-      "iosSurfaceSource": "networking_swift",
-      "mechanicalDrifts": [
-        "path"
+      "iosQueryKeys": [
+        "id"
       ],
+      "iosRoute": "/book/me/notebook",
+      "iosSurfaceSource": "networking_swift",
+      "mechanicalDrifts": [],
       "method": "DELETE",
       "methodMatch": true,
       "operationId": "notebook.delete",
-      "pathMatch": false
+      "pathMatch": true
     },
     {
       "auth": "active_user",
@@ -101,7 +101,7 @@
       "iosProducer": "Endpoints.getNotebook@Packages/Networking/Sources/Networking/Endpoint.swift",
       "iosQueryKeys": [
         "bookId",
-        "chapterId"
+        "chapter"
       ],
       "iosRoute": "/book/me/notebook",
       "iosSurfaceSource": "networking_swift",
@@ -131,15 +131,13 @@
       "backendSuccessTransport": "book_ok_envelope",
       "iosProducer": "Endpoints.patchNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
       "iosQueryKeys": [],
-      "iosRoute": "/book/me/notebook/{entryId}",
+      "iosRoute": "/book/me/notebook",
       "iosSurfaceSource": "networking_swift",
-      "mechanicalDrifts": [
-        "path"
-      ],
+      "mechanicalDrifts": [],
       "method": "PATCH",
       "methodMatch": true,
       "operationId": "notebook.patch",
-      "pathMatch": false
+      "pathMatch": true
     },
     {
       "auth": "active_user",
@@ -234,30 +232,8 @@
   "deployedEvidence": "recorded_fact",
   "generatedBy": "scripts/contracts/compare_native_contract_surface.py",
   "inScopeOperationCount": 8,
-  "mechanicalDriftCount": 3,
+  "mechanicalDriftCount": 1,
   "mechanicalDrifts": [
-    {
-      "backendValue": "/book/me/notebook",
-      "dimension": "path",
-      "documented": true,
-      "iosProducer": "Endpoints.deleteNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
-      "iosValue": "/book/me/notebook/{entryId}",
-      "ledgerSeverity": "major",
-      "operationId": "notebook.delete",
-      "resolutionOwner": "coordinated",
-      "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + Packages/Networking"
-    },
-    {
-      "backendValue": "/book/me/notebook",
-      "dimension": "path",
-      "documented": true,
-      "iosProducer": "Endpoints.patchNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
-      "iosValue": "/book/me/notebook/{entryId}",
-      "ledgerSeverity": "major",
-      "operationId": "notebook.patch",
-      "resolutionOwner": "coordinated",
-      "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + backend note-update decision"
-    },
     {
       "backendValue": "/book/me/quiz/{bookId}/{chapterNumber}/check",
       "dimension": "path",
@@ -270,14 +246,63 @@
       "routedTo": "WP-QUIZ-02 / Packages/QuizFeature (OUTSIDE WP-CONTRACT-02 write roots)"
     }
   ],
-  "resolvedLedgerDriftCount": 0,
-  "resolvedLedgerDrifts": [],
+  "resolvedLedgerDriftCount": 2,
+  "resolvedLedgerDrifts": [
+    {
+      "dimension": "path",
+      "ledger": {
+        "backendSourceRef": "app/app/api/book/me/notebook/route.ts:239-255",
+        "backendSurface": "DELETE /book/me/notebook  (highlight id read from ?id= / ?highlightId= query)",
+        "closedBy": "WP-CONTRACT-03",
+        "closedEvidence": "Endpoints.deleteNotebookEntry now emits DELETE /book/me/notebook?id=<bare highlight id>, matching app/app/api/book/me/notebook/route.ts:239-253 (url.searchParams.get(\"id\") ?? get(\"highlightId\")). The namespaced \"highlight:<uuid>\" id that GET/POST project (notebook-highlights-core.ts:226) is normalised to the bare id the highlight repo keys on. Pinned by NetworkingTests DeployedWireContractTests.notebookDeleteTargetsDeployedRoute / notebookDeleteNormalisesEntryId and NativeContractSurfaceTests.notebookMutationProducersMatchBackend.",
+        "dimension": "path",
+        "finding": "CF2-017",
+        "fixSpec": "Change deleteNotebookEntry to Endpoint(method: .delete, path: \"/book/me/notebook\", query: [URLQueryItem(name: \"id\", value: entryId)]). Function signature is preserved so consumers are unaffected. BLOCKED in WP-CONTRACT-02: editing the live producer trips verify_ios_incremental_contract_drift.py (fail-closed) and requires regenerating the pinned contract-bundle.json via the backend-owned generator.",
+        "impact": "The backend has no /book/me/notebook/{entryId} route; every native highlight delete resolves to 404 and the deletion silently never happens.",
+        "iosConsumers": [
+          "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift:194",
+          "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookRepository.swift:153,201"
+        ],
+        "iosProducer": "Endpoints.deleteNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift:344",
+        "iosSurface": "DELETE /book/me/notebook/{entryId}",
+        "operationId": "notebook.delete",
+        "resolutionOwner": "coordinated",
+        "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + Packages/Networking",
+        "severity": "major",
+        "status": "closed"
+      },
+      "operationId": "notebook.delete"
+    },
+    {
+      "dimension": "path",
+      "ledger": {
+        "backendSourceRef": "app/app/api/book/me/notebook/route.ts:220-237",
+        "backendSurface": "PATCH /book/me/notebook  (highlightId read from request BODY)",
+        "closedBy": "WP-CONTRACT-03",
+        "closedEvidence": "Endpoints.patchNotebookEntry now emits PATCH /book/me/notebook with highlightId in the body, matching app/app/api/book/me/notebook/route.ts:220-236. Pinned by DeployedWireContractTests.notebookPatchTargetsDeployedRoute.",
+        "dimension": "path",
+        "finding": "CF2-017",
+        "fixSpec": "Route to PATCH /book/me/notebook with highlightId in the body; see the notebook.patch request_body finding for the body contract, which requires a backend decision (the route only updates highlight color/snippet/anchor, not note content/tags).",
+        "impact": "No /book/me/notebook/{entryId} route exists; the update 404s. See the paired notebook.patch request_body finding — even with the path corrected the body is wrong.",
+        "iosProducer": "Endpoints.patchNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift:349",
+        "iosSurface": "PATCH /book/me/notebook/{entryId}",
+        "operationId": "notebook.patch",
+        "resolutionOwner": "coordinated",
+        "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + backend note-update decision",
+        "severity": "major",
+        "status": "closed"
+      },
+      "operationId": "notebook.patch"
+    }
+  ],
   "schemaVersion": "chapterflow-native-contract-drift-report-v1",
-  "semanticFindingCount": 6,
+  "semanticFindingCount": 10,
   "semanticRoutedFindings": [
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:44-49,66-70",
       "backendSurface": "GET /book/me/notebook?bookId=&chapter=<integer>&search=&limit=&cursor=",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "Endpoints.getNotebook(bookId:chapter:) now sends the integer ?chapter= the route reads (app/app/api/book/me/notebook/route.ts:44-49) instead of the string ?chapterId= it ignored. The remaining native-side work (mapping the reader's opaque chapterId to the integer at the EngagementFeature call site) is tracked by the notebook.post chapterNumber entry.",
       "dimension": "query_key",
       "finding": "CF2-017",
       "fixSpec": "Send the numeric chapter as ?chapter=<int>; reconcile the iOS notebook chapter identity (string chapterId) with the backend integer chapterNumber across the notebook model.",
@@ -288,11 +313,13 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
       "severity": "minor",
-      "status": "open_routed"
+      "status": "closed"
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:162-192",
       "backendSurface": "body { bookId, chapterNumber:Int, color, snippet, anchor } (+ optional bookTitle, chapterTitle, type); type must be 'highlight' if present",
+      "closedBy": "WP-CONTRACT-03 (field names + anchor shape + type gating)",
+      "closedEvidence": "NotebookEntryRequest now encodes ONLY the deployed create keys (bookId, chapterNumber, type, snippet, color, anchor) and the anchor uses the backend key names variant/tone/blockType/blockIndex/startChar/endChar with the extra keys dropped (notebook-highlights-core.ts:110-127,178-195). Endpoints.postNotebookEntry validates the body and refuses one the route cannot serve instead of sending a certain 400. Pinned by DeployedWireContractTests.notebookCreateUsesDeployedFieldNames.",
       "dimension": "request_body",
       "finding": "CF2-017",
       "fixSpec": "For highlights: send chapterNumber:Int, top-level snippet, color, and the backend HighlightAnchor. Notes/bookmarks require a separate backend route or must be dropped from the native create path. Consumers live outside WP-CONTRACT-02 write roots.",
@@ -300,14 +327,18 @@
       "iosProducer": "Endpoints.postNotebookEntry / NotebookEntryRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
       "iosSurface": "body { bookId, chapterId:String, type, content, quote, color, anchor:{variantKey,toneKey,blockIndex,blockType,startChar,endChar,snippet} }",
       "operationId": "notebook.post",
-      "resolutionOwner": "coordinated",
-      "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
+      "remaining": "chapterNumber (integer) is still not carried by the native annotation journal: HighlightWritePayload/NotebookWritePayload (Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift:44,82) store only the opaque string chapterId (\"ch-ah-1\"), which is NOT derivable into the integer the route requires (notebook-highlights-core.ts:156-161). Highlight creates therefore still cannot be applied server-side; SyncDispatch refuses them before transport (NotebookContractError.missingChapterNumber) and the journal row stays queued and replayable rather than being dropped or quarantined.",
+      "remainingFixSpec": "OUTSIDE WP-CONTRACT-03 write roots. (1) Add `chapterNumber: Int?` to HighlightWritePayload and NotebookWritePayload in Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift. (2) Thread the integer chapter through AnnotationRepository.addHighlight/addNote/toggleBookmark (Packages/ReaderFeature/Sources/ReaderFeature/Repository/AnnotationRepository.swift) from AnnotationModel, which ReaderModel already constructs with the chapterNumber it owns (ReaderModel.swift:388-393). (3) Pass payload.chapterNumber into NotebookEntryRequest in SyncDispatch.dispatchHighlightWrite. (4) Do the same for the EngagementFeature notebook producers. No backend change is required for highlights.",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-NOTEBOOK-CHAPTERNUMBER / Packages/Persistence + Packages/ReaderFeature + Packages/EngagementFeature",
       "severity": "major",
-      "status": "open_routed"
+      "status": "partially_closed"
     },
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:192-218; notebook-highlights-core.ts:222-244",
       "backendSurface": "returns { entry: NotebookEntry } with HTTP 201",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "NotebookCreateResponse now decodes { entry: NotebookEntry } (app/app/api/book/me/notebook/route.ts:216) and exposes entry.id plus the bare highlightId used by DELETE/PATCH. Pinned by DeployedWireContractTests.notebookCreateResponseDecodes and NativeContractSurfaceTests.postResponseDecodesDeployedEnvelope.",
       "dimension": "response_envelope",
       "finding": "CF2-017",
       "fixSpec": "Decode { entry: NotebookEntry } and read entry.id (formatted 'highlight:<uuid>'). Note the id prefix when later calling delete.",
@@ -318,11 +349,13 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
       "severity": "major",
-      "status": "open_routed"
+      "status": "closed"
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:196-223",
       "backendSurface": "body { highlightId (required) } + at least one of { color, snippet, anchor }",
+      "closedBy": "WP-CONTRACT-03 (highlight patch)",
+      "closedEvidence": "Highlight updates now send { highlightId, color, snippet, anchor } to PATCH /book/me/notebook, which the route applies (notebook-highlights-core.ts:208-221). SyncDispatch.dispatchHighlightWrite previously sent an EMPTY { content: nil, tags: nil } body that the route rejected with 400 invalid_input, so a highlight recolour never reached the server.",
       "dimension": "request_body",
       "finding": "CF2-017",
       "fixSpec": "Requires a product/backend decision: either add a note content/tags update route, or remove the native note-update path. Not unilaterally fixable on iOS.",
@@ -330,10 +363,12 @@
       "iosProducer": "Endpoints.patchNotebookEntry / NotebookUpdateRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
       "iosSurface": "body { content, tags }",
       "operationId": "notebook.patch",
+      "remaining": "Note content/tags updates still have NO deployed route. Endpoints.patchNotebookEntry now throws NotebookContractError.unsupportedUpdateFields for such a body instead of sending a request that 404'd (before) or 400s (now), and SyncDispatch holds the journal row rather than reporting it applied. EngagementFeature NotebookRepository.editEntry surfaces the thrown error to the caller.",
+      "remainingFixSpec": "Requires a backend product decision: either add a note content/tags update route under /book/me/notebook, or remove the native note-edit affordance (AGENTS §3: no visible control that is unwired). Not unilaterally fixable on iOS.",
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
       "severity": "major",
-      "status": "open_routed"
+      "status": "partially_closed"
     },
     {
       "backendSourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:237-241,384-388",
@@ -362,6 +397,82 @@
       "operationId": "audio-plan.get",
       "resolutionOwner": "ios",
       "routedTo": "WP-AUDIO / Packages/Models (OUTSIDE WP-CONTRACT-02 write roots)",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60",
+      "backendSurface": "body { bookId, deltaMs: Int 1…3_600_000 (REQUIRED), occurredAt?: ISO-8601 }",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "postReadingSessionEvent now requires deltaMs and validates it against the deployed 1…3_600_000 range before building the request (ReadingSessionContract.validate). ReaderModel owns a ReadingSessionAccrual that measures real elapsed active reading, clamps it, keeps it banked until the server accepts it, and re-sends a failed interval under the same token so it can never be counted twice. Pinned by DeployedWireContractTests.readingSessionSendsDeltaMs / readingSessionRejectsOutOfRangeDelta and ReadingSessionAccrualTests.",
+      "dimension": "request_body",
+      "finding": "WP-CONTRACT-03",
+      "fixSpec": "Send the measured deltaMs (and occurredAt, which selects the server reading-day bucket).",
+      "impact": "requireInteger throws 400 invalid_input when deltaMs is absent, so EVERY native reading-session start/heartbeat/end was rejected. LiveReaderRepository swallowed the error via logger.debug, so iOS reading time was recorded as ZERO in production while the reader showed no failure.",
+      "iosConsumers": [
+        "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
+        "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift"
+      ],
+      "iosProducer": "Endpoints.postReadingSessionEvent@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosSurface": "body { event, bookId, chapterId, sessionId } — no deltaMs",
+      "operationId": "reading-sessions.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-CONTRACT-03 / Packages/Networking + Packages/ReaderFeature + Packages/SyncEngine",
+      "severity": "critical",
+      "status": "closed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:135-138",
+      "backendSurface": "returns { readingDay: { totalActiveMs }, trackedMinutesToday } — no sessionId",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "ReadingSessionAcceptedResponse decodes { readingDay, trackedMinutesToday } (all fields optional — the route omits totals when Save Reading History is off, route.ts:70-80). LiveReaderRepository.startReadingSession mints a local UUID and sends no request, because a session start has no elapsed time and the route rejects a zero increment. Pinned by DeployedWireContractTests.readingSessionResponseDecodes.",
+      "dimension": "response_envelope",
+      "finding": "WP-CONTRACT-03",
+      "fixSpec": "Decode the real success body and mint the session identity client-side.",
+      "impact": "The route never issues a session id, so startReadingSession could only ever return nil and every heartbeat carried sessionId: nil.",
+      "iosProducer": "ReadingSessionResponse@Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
+      "iosSurface": "decodes { sessionId } and treats it as the session identity",
+      "operationId": "reading-sessions.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-CONTRACT-03 / Packages/ReaderFeature",
+      "severity": "major",
+      "status": "closed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52",
+      "backendSurface": "same route as reading-sessions: deltaMs REQUIRED",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "postAudioSessionEvent now derives deltaMs from listeningSeconds (AudioPlayerModel.startHeartbeat resets its window on each 30 s tick, so the value is already incremental), clamps it to the deployed ceiling, and throws ReadingSessionContractError rather than sending a lifecycle-only event with no increment. The AIFeature call site is source-compatible and already uses try?, so a zero-increment event is dropped instead of 400ing. Pinned by DeployedWireContractTests.audioSessionSendsDeltaMs / audioSessionRejectsZeroIncrement. NOTE: the AIFeature consumer itself was not modified (outside WP-CONTRACT-03 write roots); it inherits the corrected wire.",
+      "dimension": "request_body",
+      "finding": "WP-CONTRACT-03",
+      "fixSpec": "Derive deltaMs from the INCREMENTAL listeningSeconds the audio heartbeat already computes.",
+      "impact": "Identical omission to reading-sessions: every listening heartbeat was rejected with 400 and listening time was never recorded.",
+      "iosConsumers": [
+        "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift"
+      ],
+      "iosProducer": "Endpoints.postAudioSessionEvent@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosSurface": "body { event, bookId, chapterNumber, sessionId, listeningSeconds, source } — no deltaMs",
+      "operationId": "audio-sessions.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-CONTRACT-03 / Packages/Networking",
+      "severity": "critical",
+      "status": "closed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-185",
+      "backendSurface": "POST /book/me/notebook creates HIGHLIGHTS only (400 unsupported_type otherwise)",
+      "dimension": "request_body",
+      "finding": "WP-CONTRACT-03",
+      "fixSpec": "Requires a backend decision: add a note/bookmark create route, or scope the native create path to highlights only and make notes/bookmarks explicitly local. iOS now refuses the request before transport (NotebookContractError.unsupportedEntryType) and holds the journal row instead of hammering a route that always 400s; nothing is deleted or reported as applied.",
+      "impact": "Reader notes and bookmarks have no server-side create route at all. They were posted anyway and rejected with 400 on every attempt.",
+      "iosConsumers": [
+        "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift (dispatchNotebookWrite)"
+      ],
+      "iosProducer": "Endpoints.postNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosSurface": "creates type=\"note\" and type=\"bookmark\" entries",
+      "operationId": "notebook.post",
+      "resolutionOwner": "product_or_backend_decision",
+      "routedTo": "backend note/bookmark create contract decision",
       "severity": "major",
       "status": "open_routed"
     }

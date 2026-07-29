@@ -179,27 +179,6 @@ public enum Endpoints {
         )
     }
 
-    /// `POST /book/me/reading-sessions` — reading-session event (start / heartbeat / end).
-    /// Full session lifecycle is implemented in P2.7; this delivers heartbeats every ~30 s.
-    public static func postReadingSessionEvent(
-        event: String,
-        bookId: String,
-        chapterId: String,
-        sessionId: String?
-    ) throws -> Endpoint {
-        struct Body: Encodable {
-            let event: String
-            let bookId: String
-            let chapterId: String
-            let sessionId: String?
-        }
-        return try Endpoint(
-            method: .post,
-            path: "/book/me/reading-sessions",
-            body: Body(event: event, bookId: bookId, chapterId: chapterId, sessionId: sessionId)
-        )
-    }
-
     // MARK: - Engagement
 
     /// `GET /book/me/dashboard` → `{ dashboard: { ... } }`.
@@ -327,30 +306,67 @@ public enum Endpoints {
     }
     // MARK: - Notebook
 
-    /// `POST /book/me/notebook` — create a highlight, note, or bookmark entry.
+    /// `POST /book/me/notebook` — create a highlight entry.
+    ///
+    /// Encodes exactly the keys the deployed route reads: `bookId`, integer
+    /// `chapterNumber`, `type`, top-level `snippet`, `color`, and the
+    /// backend-shaped `anchor` (`notebook-highlights-core.ts:178-195`).
+    ///
+    /// Two create gaps remain OPEN and are recorded in the drift ledger rather
+    /// than papered over here: no native producer supplies `chapterNumber` yet,
+    /// and the route serves highlights only — notes and bookmarks have no create
+    /// route at all. Durable callers refuse those writes themselves (see
+    /// ``NotebookContractError``) so no journal row is marked applied.
     public static func postNotebookEntry(_ body: NotebookEntryRequest) throws -> Endpoint {
         try Endpoint(method: .post, path: "/book/me/notebook", body: body)
     }
 
-    /// `GET /book/me/notebook` — list notebook entries, optionally filtered by book/chapter.
-    public static func getNotebook(bookId: String? = nil, chapterId: String? = nil) -> Endpoint {
+    /// `GET /book/me/notebook` — list notebook entries, optionally filtered.
+    ///
+    /// The chapter filter reads an INTEGER `chapter` param
+    /// (`notebook/route.ts:44-49`); the native string `chapterId` was silently
+    /// ignored, returning unfiltered entries.
+    public static func getNotebook(bookId: String? = nil, chapter: Int? = nil) -> Endpoint {
         var query: [URLQueryItem] = []
         if let bookId { query.append(URLQueryItem(name: "bookId", value: bookId)) }
-        if let chapterId { query.append(URLQueryItem(name: "chapterId", value: chapterId)) }
+        if let chapter { query.append(URLQueryItem(name: "chapter", value: String(chapter))) }
         return Endpoint(method: .get, path: "/book/me/notebook", query: query)
     }
 
-    /// `DELETE /book/me/notebook/{entryId}` — remove a notebook entry.
+    /// `DELETE /book/me/notebook?id=` — remove a highlight entry.
+    ///
+    /// There is no `/book/me/notebook/{entryId}` route; the deployed handler
+    /// reads the id from the query (`notebook/route.ts:244-249`) and resolves the
+    /// BARE highlight id, so a namespaced `"highlight:<uuid>"` is normalised.
     public static func deleteNotebookEntry(entryId: String) -> Endpoint {
-        Endpoint(method: .delete, path: "/book/me/notebook/\(entryId)")
+        Endpoint(
+            method: .delete,
+            path: "/book/me/notebook",
+            query: [URLQueryItem(name: "id", value: NotebookEntryID.bareHighlightId(entryId))]
+        )
     }
 
-    /// `PATCH /book/me/notebook/{entryId}` — update content and/or tags.
+    /// `PATCH /book/me/notebook` — update a highlight's colour, snippet, or anchor.
+    ///
+    /// The id travels in the BODY as `highlightId` (`notebook/route.ts:226`), and
+    /// the route applies only `color` / `snippet` / `anchor`. A note's `content`
+    /// or `tags` have no deployed update route and are therefore not encoded;
+    /// callers owning a durable write check
+    /// ``NotebookUpdateRequest/hasServerApplicableFields`` first.
     public static func patchNotebookEntry(
         entryId: String,
         body: NotebookUpdateRequest
     ) throws -> Endpoint {
-        try Endpoint(method: .patch, path: "/book/me/notebook/\(entryId)", body: body)
+        try Endpoint(
+            method: .patch,
+            path: "/book/me/notebook",
+            body: NotebookUpdateWireBody(
+                highlightId: NotebookEntryID.bareHighlightId(entryId),
+                color: body.color,
+                snippet: body.snippet,
+                anchor: body.anchor
+            )
+        )
     }
 
     // MARK: - Seasonal Events
@@ -525,41 +541,6 @@ public enum Endpoints {
             method: .patch,
             path: "/book/me/commitments/\(id)",
             body: Body(reflection: reflection, outcome: outcomeRawValue)
-        )
-    }
-
-    // MARK: - Audio
-
-    /// `POST /book/me/reading-sessions` — audio listening session event.
-    ///
-    /// Mirrors `postReadingSessionEvent` but carries a `source: "audio"` field
-    /// so the backend can count listening time toward reading sessions/streak.
-    public static func postAudioSessionEvent(
-        event: String,
-        bookId: String,
-        chapterNumber: Int,
-        sessionId: String?,
-        listeningSeconds: Double?
-    ) throws -> Endpoint {
-        struct Body: Encodable {
-            let event: String
-            let bookId: String
-            let chapterNumber: Int
-            let sessionId: String?
-            let listeningSeconds: Double?
-            let source: String
-        }
-        return try Endpoint(
-            method: .post,
-            path: "/book/me/reading-sessions",
-            body: Body(
-                event: event,
-                bookId: bookId,
-                chapterNumber: chapterNumber,
-                sessionId: sessionId,
-                listeningSeconds: listeningSeconds,
-                source: "audio"
-            )
         )
     }
 

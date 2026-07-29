@@ -21,6 +21,10 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
     /// held (never deleted) and exposed as a quarantine count so it stops being
     /// retried forever — the terminal-error policy required by AGENTS §13.
     case terminalRetryExhausted = "terminal_retry_exhausted"
+    /// The stored value cannot be expressed in the deployed contract at all
+    /// (e.g. a reading increment outside the accepted 1…3_600_000 ms range).
+    /// Retrying cannot succeed, so the row is held and surfaced, never deleted.
+    case unrepresentableOnDeployedContract = "unrepresentable_on_deployed_contract"
 
     var safeCode: String { "sync.quarantine.\(rawValue)" }
 }
@@ -86,11 +90,14 @@ extension SyncEngine {
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: NotebookWritePayload.self)
-        if let entryId = payload.entryId {
-            // Update existing entry.
-            let body = NotebookUpdateRequest(content: payload.content, tags: nil)
-            let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
-            let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
+        if payload.entryId != nil {
+            // Note/bookmark text edit. `PATCH /book/me/notebook` updates a
+            // HIGHLIGHT's color/snippet/anchor only and rejects a body carrying
+            // none of them (notebook-highlights-core.ts:208-221); no deployed
+            // route updates a note's content or tags. Refusing here keeps a
+            // guaranteed-400 request off the wire; the row is held and counted,
+            // never reported as applied.
+            throw NotebookContractError.unsupportedUpdateFields
         } else {
             if let localAnnotationID = payload.localAnnotationId {
                 guard !localAnnotationID.isEmpty else {
@@ -103,7 +110,11 @@ extension SyncEngine {
                     return .applied
                 }
             }
-            // Create new entry.
+            // Create new entry. `POST /book/me/notebook` creates HIGHLIGHTS only
+            // (notebook-highlights-core.ts:178-185 rejects any other `type` with
+            // 400 unsupported_type), so a note/bookmark create is refused before
+            // transport and the row is held for the backend create route this
+            // needs. See the WP-CONTRACT-02 drift ledger, notebook.post.
             let anchor = payload.anchor.map {
                 NotebookEntryRequest.Anchor(
                     variantKey: $0.variantKey,
@@ -118,9 +129,10 @@ extension SyncEngine {
             let request = NotebookEntryRequest(
                 bookId: payload.bookId,
                 chapterId: payload.chapterId,
+                chapterNumber: nil,
                 type: payload.type,
                 content: payload.content,
-                quote: payload.quote,
+                snippet: payload.quote,
                 color: payload.color,
                 anchor: anchor
             )
@@ -130,7 +142,7 @@ extension SyncEngine {
             if let localAnnotationID = payload.localAnnotationId {
                 try await store.reconcileAnnotationCreate(
                     localAnnotationId: localAnnotationID,
-                    serverEntryId: response.entryId,
+                    serverEntryId: response.highlightId,
                     userId: snapshot.userId
                 )
             }
@@ -143,7 +155,23 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: HighlightWritePayload.self)
         if let entryId = payload.entryId {
-            let body = NotebookUpdateRequest(content: nil, tags: nil)
+            // The deployed PATCH applies color / snippet / anchor keyed by a
+            // body `highlightId`. The previous empty `{ content: nil, tags: nil }`
+            // body carried nothing the route could apply and was rejected with
+            // 400 invalid_input, so a highlight recolour never reached the server.
+            let body = NotebookUpdateRequest(
+                color: payload.color,
+                snippet: payload.snippet,
+                anchor: NotebookEntryRequest.Anchor(
+                    variantKey: payload.variantKey,
+                    toneKey: payload.toneKey,
+                    blockIndex: payload.blockIndex,
+                    blockType: payload.blockType,
+                    startChar: payload.startChar,
+                    endChar: payload.endChar,
+                    snippet: payload.snippet
+                )
+            )
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
@@ -167,12 +195,20 @@ extension SyncEngine {
                 endChar: payload.endChar,
                 snippet: payload.snippet
             )
+            // `chapterNumber` is the one deployed create field the native
+            // annotation journal does not carry: `HighlightWritePayload` stores
+            // the opaque string `chapterId` ("ch-ah-1"), which is not derivable
+            // into the integer the route requires
+            // (notebook-highlights-core.ts:156-161). The create is refused before
+            // transport and the row stays queued and replayable — see the
+            // notebook.post entry in the WP-CONTRACT-02 drift ledger.
             let request = NotebookEntryRequest(
                 bookId: payload.bookId,
                 chapterId: payload.chapterId,
+                chapterNumber: nil,
                 type: "highlight",
                 content: nil,
-                quote: payload.snippet,
+                snippet: payload.snippet,
                 color: payload.color,
                 anchor: anchor
             )
@@ -182,7 +218,7 @@ extension SyncEngine {
             if let localAnnotationID = payload.localAnnotationId {
                 try await store.reconcileAnnotationCreate(
                     localAnnotationId: localAnnotationID,
-                    serverEntryId: response.entryId,
+                    serverEntryId: response.highlightId,
                     userId: snapshot.userId
                 )
             }
@@ -279,16 +315,31 @@ extension SyncEngine {
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: ReadingSessionPayload.self)
-        let endpoint = try Endpoints.postReadingSessionEvent(
-            event: payload.event,
-            bookId: payload.bookId,
-            chapterId: payload.chapterId,
-            sessionId: payload.sessionId
-        )
-        struct SessionResponse: Decodable, Sendable {
-            let sessionId: String?
+        // A row without a measured increment predates the deltaMs contract. The
+        // deployed validator rejects it (400 invalid_input) and there is no
+        // truthful duration to substitute, so hold it in quarantine rather than
+        // replay invented reading time or drop the row as a silent success.
+        guard let deltaMs = payload.deltaMs else {
+            return .quarantined(.missingRequiredField)
         }
-        let _: SessionResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
+        let endpoint: Endpoint
+        do {
+            endpoint = try Endpoints.postReadingSessionEvent(
+                event: payload.event,
+                bookId: payload.bookId,
+                chapterId: payload.chapterId,
+                sessionId: payload.sessionId,
+                increment: ReadingSessionIncrement(
+                    deltaMs: deltaMs, occurredAt: payload.occurredAt
+                )
+            )
+        } catch is ReadingSessionContractError {
+            // Outside the deployed 1…3_600_000 range: unrepresentable, not transient.
+            return .quarantined(.unrepresentableOnDeployedContract)
+        }
+        let _: ReadingSessionAcceptedResponse = try await apiClient.send(
+            endpoint, idempotencyKey: snapshot.mutationId
+        )
         return .applied
     }
 

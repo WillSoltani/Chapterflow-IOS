@@ -220,50 +220,75 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
 
     // MARK: - Session lifecycle
 
+    /// Mints the session identity locally — the deployed route never returns one
+    /// (`reading-sessions/route.ts:135`), so waiting on the server for it left
+    /// `sessionId` permanently nil. No request is sent: a session "start" has no
+    /// elapsed time, and the route only accepts an increment of at least 1 ms.
     public func startReadingSession(bookId: String, chapterId: String) async -> String? {
-        guard reachability.isConnectedSync else { return nil }
-        do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "start",
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: nil
-            )
-            let response: ReadingSessionResponse = try await client.send(endpoint)
-            return response.sessionId
-        } catch {
-            logger.debug("Reading session start failed (suppressed): \(error.localizedDescription)")
-            return nil
-        }
+        UUID().uuidString
     }
 
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        guard reachability.isConnectedSync else { return }
-        do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "heartbeat",
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: sessionId
-            )
-            let _: ReadingSessionResponse = try await client.send(endpoint)
-        } catch {
-            logger.debug("Reading heartbeat failed (suppressed): \(error.localizedDescription)")
-        }
+    public func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await postReadingIncrement(
+            event: "heartbeat",
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            post: post
+        )
     }
 
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        guard reachability.isConnectedSync else { return }
+    public func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        guard let post else { return false }
+        return await postReadingIncrement(
+            event: "end",
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            post: post
+        )
+    }
+
+    /// Sends one measured increment. Returns `true` only on a server-accepted
+    /// post, so the caller keeps unrecorded time banked instead of discarding it.
+    private func postReadingIncrement(
+        event: String,
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        // Offline is not a failure to record — the increment stays banked and is
+        // posted, still carrying its original `occurredAt`, once connectivity returns.
+        guard reachability.isConnectedSync else { return false }
         do {
             let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "end",
+                event: event,
                 bookId: bookId,
                 chapterId: chapterId,
-                sessionId: sessionId
+                sessionId: sessionId,
+                increment: post.increment
             )
-            let _: ReadingSessionResponse = try await client.send(endpoint)
+            // The retry identity is the accrual token: a retried post carries the
+            // same interval under the same key and can never be counted twice.
+            let _: ReadingSessionAcceptedResponse = try await client.send(
+                endpoint,
+                idempotencyKey: "reading-session:\(sessionId ?? "local"):\(post.token)"
+            )
+            return true
         } catch {
-            logger.debug("Reading session end failed (suppressed): \(error.localizedDescription)")
+            logger.debug("Reading increment post failed (suppressed): \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -378,9 +403,8 @@ private extension BookProgress {
     }
 }
 
-// MARK: - Response types
-
-/// Response from `POST /book/me/reading-sessions`.
-struct ReadingSessionResponse: Decodable, Sendable {
-    let sessionId: String?
-}
+// Response types
+//
+// `POST /book/me/reading-sessions` answers `{ readingDay, trackedMinutesToday }`
+// — see ``ReadingSessionAcceptedResponse`` in Networking. The former local
+// `ReadingSessionResponse { sessionId }` decoded a key the route never emits.

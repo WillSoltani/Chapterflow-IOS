@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Models
+import Networking
 import Persistence
 import CoreKit
 
@@ -154,11 +155,31 @@ public final class ReaderModel {
     /// Initialised from `BookProgress.currentChapterNumber`.
     @ObservationIgnored private var serverCursorChapterNumber: Int = 0
 
-    /// The active reading-session ID assigned by the server on `startReadingSession`.
+    /// The active reading-session ID. Client-minted: the deployed
+    /// `POST /book/me/reading-sessions` issues none.
     @ObservationIgnored private var sessionId: String?
 
     /// Timestamp of the last scroll activity. Heartbeats are skipped when stale.
     @ObservationIgnored private var lastActivityDate: Date = Date()
+
+    /// Measured reading time not yet accepted by the server. This is the number
+    /// the product reports back as "minutes read", so it only ever holds time
+    /// that was actually observed, and only releases time the server confirmed.
+    @ObservationIgnored private var accrual = ReadingSessionAccrual()
+
+    /// Test seam for the accrual clock. Production uses the real clock.
+    @ObservationIgnored var readingClock: @Sendable () -> Date = { Date() }
+
+    /// Measured reading time still awaiting server acceptance, in milliseconds.
+    /// Exposed for tests and diagnostics; never presented as recorded time.
+    var unconfirmedReadingMs: Int { accrual.unconfirmedMs }
+
+    /// The instant up to which reading may be credited: `now` while the reader
+    /// is active, otherwise the last observed activity — an idle tail is not
+    /// reading, and the same rule governs heartbeats and teardown.
+    private func creditableInstant(_ now: Date) -> Date {
+        now.timeIntervalSince(lastActivityDate) < Self.inactivityThreshold ? now : lastActivityDate
+    }
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
@@ -252,9 +273,20 @@ public final class ReaderModel {
             let bId = bookId
             let repo = repository
             let sid = sessionId
-            Task {
-                guard (try? self.workPermit.validate(ticket)) != nil else { return }
-                await repo.endReadingSession(bookId: bId, chapterId: chapterId, sessionId: sid)
+            // Bank whatever was genuinely read, then park the clock so the time
+            // the reader spends away can never be counted. An idle reader is
+            // credited only up to their last observed activity.
+            let credited = creditableInstant(readingClock())
+            let post = accrual.beginPost(at: credited)
+            accrual.park(at: credited)
+            Task { [weak self] in
+                guard let self, (try? self.workPermit.validate(ticket)) != nil else { return }
+                let accepted = await repo.endReadingSession(
+                    bookId: bId, chapterId: chapterId, sessionId: sid, post: post
+                )
+                if accepted, let post {
+                    self.accrual.confirmPost(post.token)
+                }
             }
             patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)
         }
@@ -270,7 +302,10 @@ public final class ReaderModel {
     public func didScrollToBlock(_ blockIndex: Int, blockCount: Int, chapterId: String) {
         guard blockCount > 0 else { return }
 
-        lastActivityDate = Date()
+        let now = readingClock()
+        lastActivityDate = now
+        // Observed reading: bank the stretch since the previous observation.
+        accrual.observeActivity(at: now)
 
         let newPercent = min(1.0, Double(blockIndex + 1) / Double(blockCount))
         readPercent = newPercent
@@ -327,14 +362,36 @@ public final class ReaderModel {
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
-                guard !Task.isCancelled else { return }
-                // Skip the heartbeat if the reader has been idle for too long.
-                let lastActivity = await self?.lastActivityDate ?? Date.distantPast
-                guard Date().timeIntervalSince(lastActivity) < Self.inactivityThreshold else { continue }
-                let sid = await self?.sessionId
-                await repo.postReadingHeartbeat(bookId: bId, chapterId: chapterId, sessionId: sid)
+                guard !Task.isCancelled, let self else { return }
+                await self.sendReadingIncrement(bookId: bId, chapterId: chapterId, repo: repo)
             }
         }
+    }
+
+    /// One heartbeat pass: measure, post, and only then release the time.
+    ///
+    /// Sleeping across a background gap makes the tick arrive late, so the
+    /// accrual — not the tick count — decides how much time is real, and a gap
+    /// longer than ``ReadingSessionContract/maxCountedGapSeconds`` contributes
+    /// nothing. Time that the server does not accept stays banked for the next
+    /// pass under the same post identity, so it is neither lost nor counted twice.
+    func sendReadingIncrement(
+        bookId: String,
+        chapterId: String,
+        repo: any ReaderRepository
+    ) async {
+        let now = readingClock()
+        let isActive = now.timeIntervalSince(lastActivityDate) < Self.inactivityThreshold
+        let credited = creditableInstant(now)
+        // An idle reader stops the clock at their last observed activity, so the
+        // idle tail is never counted — but whatever was genuinely read before it
+        // is still flushed rather than held until teardown.
+        if !isActive { accrual.park(at: credited) }
+        guard let post = accrual.beginPost(at: credited) else { return }
+        let accepted = await repo.postReadingHeartbeat(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
+        )
+        if accepted { accrual.confirmPost(post.token) }
     }
 
     /// Stops the heartbeat loop.
@@ -404,7 +461,12 @@ public final class ReaderModel {
             try workPermit.commit(ticket) {
                 phase = .loaded(controlsModel)
                 analytics.track(.chapterOpened(bookId: bookId, chapter: chapterNumber))
-                lastActivityDate = Date()
+                let now = readingClock()
+                lastActivityDate = now
+                // Start measuring from the moment content is on screen. Any time
+                // banked before this point (a previous sitting whose post never
+                // landed) is preserved, not reset.
+                accrual.resume(at: now)
             }
 
             // Start session and heartbeats.

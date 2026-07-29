@@ -1,10 +1,10 @@
 {
   "schemaVersion": "chapterflow-native-contract-drift-ledger-v1",
-  "description": "Documented native contract drifts for the WP-CONTRACT-02 in-scope operations (findings CF-010, CF2-017, CF2-023). Each entry is a KNOWN drift verified against backend source at the pinned revision. The comparison lane (scripts/contracts/compare_native_contract_surface.py) fails on any mechanical (method/path) drift NOT listed here. Listing a drift does NOT assert compatibility; it records the drift, its owner, and the concrete fix so no false 'compatible' claim is made. Producer fixes touching sealed contract-inventory evidence (contract-bundle.json / ios-source-inventory-manifest.json) require a coordinated evidence regeneration via the backend-owned generator and are routed, not applied in WP-CONTRACT-02.",
+  "description": "Documented native contract drifts for the WP-CONTRACT-02/03 in-scope operations (findings CF-010, CF2-017, CF2-023). Each entry is a KNOWN drift verified against backend source at the pinned revision. The comparison lane (scripts/contracts/compare_native_contract_surface.py) fails on any mechanical (method/path) drift NOT listed here, and reports a listed mechanical drift that no longer reproduces as resolved. Listing a drift does NOT assert compatibility; it records the drift, its owner, and the concrete fix so no false 'compatible' claim is made. Entries are never deleted when fixed: they are marked status=closed with the closing evidence, so the ledger stays the audit trail. WP-CONTRACT-03 closed the reading-session, audio-session, notebook.delete, notebook.patch (highlight), notebook.post response-envelope and notebook.get query-key drifts in the live producers. The sealed contract-inventory evidence (contract-bundle.json / ios-source-inventory-manifest.json) is produced only by the backend-owned chapterflow-native-contract-generator-v1 and was NOT regenerated here (it needs the backend checkout plus `npm ci` and `npm run contract:native:generate`, i.e. network access this lane does not have). Until that regeneration lands, THIS LEDGER is the source of truth for which native producers match the deployed contract.",
   "backendRepository": "WillSoltani/ChapterFlow",
   "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
   "baselineReference": "ChapterFlow-S-Tier-Plan/revisions/v05/BASELINE_REPIN.md#backend",
-  "writeRootPolicy": "WP-CONTRACT-02 write roots are contracts/native-ios, Packages/Networking, scripts/contracts. Producer corrections outside those roots (QuizFeature, AIFeature, Models) are routed. Networking-hosted producer corrections are ALSO routed when they would change live wire semantics, because scripts/contracts/verify_ios_incremental_contract_drift.py fail-closes on any live-vs-pinned producer drift and the pinned contract-bundle.json is regenerated only by the backend-owned chapterflow-native-contract-generator-v1 (absent from this repo).",
+  "writeRootPolicy": "WP-CONTRACT-03 write roots are Packages/Networking, Packages/SyncEngine, Packages/ReaderFeature (wire consumers only), and this ledger. Producer/consumer corrections outside those roots (QuizFeature, AIFeature, EngagementFeature, Models, Persistence) remain routed. contracts/native-ios/v1/native-contract-drift-report.json is regenerated in-repo by the committed comparison lane; contract-bundle.json and ios-source-inventory-manifest.json are generator-sealed and were NOT touched.",
   "documentedDrifts": [
     {
       "operationId": "notebook.delete",
@@ -23,7 +23,9 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + Packages/Networking",
       "fixSpec": "Change deleteNotebookEntry to Endpoint(method: .delete, path: \"/book/me/notebook\", query: [URLQueryItem(name: \"id\", value: entryId)]). Function signature is preserved so consumers are unaffected. BLOCKED in WP-CONTRACT-02: editing the live producer trips verify_ios_incremental_contract_drift.py (fail-closed) and requires regenerating the pinned contract-bundle.json via the backend-owned generator.",
-      "status": "open_routed"
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "Endpoints.deleteNotebookEntry now emits DELETE /book/me/notebook?id=<bare highlight id>, matching app/app/api/book/me/notebook/route.ts:239-253 (url.searchParams.get(\"id\") ?? get(\"highlightId\")). The namespaced \"highlight:<uuid>\" id that GET/POST project (notebook-highlights-core.ts:226) is normalised to the bare id the highlight repo keys on. Pinned by NetworkingTests DeployedWireContractTests.notebookDeleteTargetsDeployedRoute / notebookDeleteNormalisesEntryId and NativeContractSurfaceTests.notebookMutationProducersMatchBackend."
     },
     {
       "operationId": "notebook.patch",
@@ -38,7 +40,9 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + backend note-update decision",
       "fixSpec": "Route to PATCH /book/me/notebook with highlightId in the body; see the notebook.patch request_body finding for the body contract, which requires a backend decision (the route only updates highlight color/snippet/anchor, not note content/tags).",
-      "status": "open_routed"
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "Endpoints.patchNotebookEntry now emits PATCH /book/me/notebook with highlightId in the body, matching app/app/api/book/me/notebook/route.ts:220-236. Pinned by DeployedWireContractTests.notebookPatchTargetsDeployedRoute."
     },
     {
       "operationId": "quiz-check.post",
@@ -68,7 +72,9 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
       "fixSpec": "Send the numeric chapter as ?chapter=<int>; reconcile the iOS notebook chapter identity (string chapterId) with the backend integer chapterNumber across the notebook model.",
-      "status": "open_routed"
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "Endpoints.getNotebook(bookId:chapter:) now sends the integer ?chapter= the route reads (app/app/api/book/me/notebook/route.ts:44-49) instead of the string ?chapterId= it ignored. The remaining native-side work (mapping the reader's opaque chapterId to the integer at the EngagementFeature call site) is tracked by the notebook.post chapterNumber entry."
     },
     {
       "operationId": "notebook.post",
@@ -80,10 +86,14 @@
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:162-192",
       "iosProducer": "Endpoints.postNotebookEntry / NotebookEntryRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
       "impact": "POST /me/notebook is highlight-only. iOS sends chapterId (string, backend wants integer chapterNumber), a top-level snippet as 'quote', anchor with extra keys, and type in {note,bookmark}; the backend rejects non-highlight types (400 unsupported_type) and non-integer chapterNumber (400 invalid_input). Notes/bookmarks have no create route here.",
-      "resolutionOwner": "coordinated",
-      "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-NOTEBOOK-CHAPTERNUMBER / Packages/Persistence + Packages/ReaderFeature + Packages/EngagementFeature",
       "fixSpec": "For highlights: send chapterNumber:Int, top-level snippet, color, and the backend HighlightAnchor. Notes/bookmarks require a separate backend route or must be dropped from the native create path. Consumers live outside WP-CONTRACT-02 write roots.",
-      "status": "open_routed"
+      "status": "partially_closed",
+      "closedBy": "WP-CONTRACT-03 (field names + anchor shape + type gating)",
+      "closedEvidence": "NotebookEntryRequest now encodes ONLY the deployed create keys (bookId, chapterNumber, type, snippet, color, anchor) and the anchor uses the backend key names variant/tone/blockType/blockIndex/startChar/endChar with the extra keys dropped (notebook-highlights-core.ts:110-127,178-195). Endpoints.postNotebookEntry validates the body and refuses one the route cannot serve instead of sending a certain 400. Pinned by DeployedWireContractTests.notebookCreateUsesDeployedFieldNames.",
+      "remaining": "chapterNumber (integer) is still not carried by the native annotation journal: HighlightWritePayload/NotebookWritePayload (Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift:44,82) store only the opaque string chapterId (\"ch-ah-1\"), which is NOT derivable into the integer the route requires (notebook-highlights-core.ts:156-161). Highlight creates therefore still cannot be applied server-side; SyncDispatch refuses them before transport (NotebookContractError.missingChapterNumber) and the journal row stays queued and replayable rather than being dropped or quarantined.",
+      "remainingFixSpec": "OUTSIDE WP-CONTRACT-03 write roots. (1) Add `chapterNumber: Int?` to HighlightWritePayload and NotebookWritePayload in Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift. (2) Thread the integer chapter through AnnotationRepository.addHighlight/addNote/toggleBookmark (Packages/ReaderFeature/Sources/ReaderFeature/Repository/AnnotationRepository.swift) from AnnotationModel, which ReaderModel already constructs with the chapterNumber it owns (ReaderModel.swift:388-393). (3) Pass payload.chapterNumber into NotebookEntryRequest in SyncDispatch.dispatchHighlightWrite. (4) Do the same for the EngagementFeature notebook producers. No backend change is required for highlights."
     },
     {
       "operationId": "notebook.post",
@@ -98,7 +108,9 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
       "fixSpec": "Decode { entry: NotebookEntry } and read entry.id (formatted 'highlight:<uuid>'). Note the id prefix when later calling delete.",
-      "status": "open_routed"
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "NotebookCreateResponse now decodes { entry: NotebookEntry } (app/app/api/book/me/notebook/route.ts:216) and exposes entry.id plus the bare highlightId used by DELETE/PATCH. Pinned by DeployedWireContractTests.notebookCreateResponseDecodes and NativeContractSurfaceTests.postResponseDecodesDeployedEnvelope."
     },
     {
       "operationId": "notebook.patch",
@@ -113,7 +125,11 @@
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
       "fixSpec": "Requires a product/backend decision: either add a note content/tags update route, or remove the native note-update path. Not unilaterally fixable on iOS.",
-      "status": "open_routed"
+      "status": "partially_closed",
+      "closedBy": "WP-CONTRACT-03 (highlight patch)",
+      "closedEvidence": "Highlight updates now send { highlightId, color, snippet, anchor } to PATCH /book/me/notebook, which the route applies (notebook-highlights-core.ts:208-221). SyncDispatch.dispatchHighlightWrite previously sent an EMPTY { content: nil, tags: nil } body that the route rejected with 400 invalid_input, so a highlight recolour never reached the server.",
+      "remaining": "Note content/tags updates still have NO deployed route. Endpoints.patchNotebookEntry now throws NotebookContractError.unsupportedUpdateFields for such a body instead of sending a request that 404'd (before) or 400s (now), and SyncDispatch holds the journal row rather than reporting it applied. EngagementFeature NotebookRepository.editEntry surfaces the thrown error to the caller.",
+      "remainingFixSpec": "Requires a backend product decision: either add a note content/tags update route under /book/me/notebook, or remove the native note-edit affordance (AGENTS §3: no visible control that is unwired). Not unilaterally fixable on iOS."
     },
     {
       "operationId": "ask-book.post",
@@ -144,6 +160,92 @@
       "routedTo": "WP-AUDIO / Packages/Models (OUTSIDE WP-CONTRACT-02 write roots)",
       "fixSpec": "Decode the raw AudioNarrationPlan directly (or via decodeFirst against both the raw and enveloped shapes) rather than requiring a { plan } wrapper.",
       "status": "open_routed"
+    },
+    {
+      "operationId": "reading-sessions.post",
+      "finding": "WP-CONTRACT-03",
+      "dimension": "request_body",
+      "severity": "critical",
+      "iosSurface": "body { event, bookId, chapterId, sessionId } — no deltaMs",
+      "backendSurface": "body { bookId, deltaMs: Int 1…3_600_000 (REQUIRED), occurredAt?: ISO-8601 }",
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60",
+      "iosProducer": "Endpoints.postReadingSessionEvent@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosConsumers": [
+        "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
+        "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift"
+      ],
+      "impact": "requireInteger throws 400 invalid_input when deltaMs is absent, so EVERY native reading-session start/heartbeat/end was rejected. LiveReaderRepository swallowed the error via logger.debug, so iOS reading time was recorded as ZERO in production while the reader showed no failure.",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-CONTRACT-03 / Packages/Networking + Packages/ReaderFeature + Packages/SyncEngine",
+      "fixSpec": "Send the measured deltaMs (and occurredAt, which selects the server reading-day bucket).",
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "postReadingSessionEvent now requires deltaMs and validates it against the deployed 1…3_600_000 range before building the request (ReadingSessionContract.validate). ReaderModel owns a ReadingSessionAccrual that measures real elapsed active reading, clamps it, keeps it banked until the server accepts it, and re-sends a failed interval under the same token so it can never be counted twice. Pinned by DeployedWireContractTests.readingSessionSendsDeltaMs / readingSessionRejectsOutOfRangeDelta and ReadingSessionAccrualTests."
+    },
+    {
+      "operationId": "reading-sessions.post",
+      "finding": "WP-CONTRACT-03",
+      "dimension": "response_envelope",
+      "severity": "major",
+      "iosSurface": "decodes { sessionId } and treats it as the session identity",
+      "backendSurface": "returns { readingDay: { totalActiveMs }, trackedMinutesToday } — no sessionId",
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:135-138",
+      "iosProducer": "ReadingSessionResponse@Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
+      "impact": "The route never issues a session id, so startReadingSession could only ever return nil and every heartbeat carried sessionId: nil.",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-CONTRACT-03 / Packages/ReaderFeature",
+      "fixSpec": "Decode the real success body and mint the session identity client-side.",
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "ReadingSessionAcceptedResponse decodes { readingDay, trackedMinutesToday } (all fields optional — the route omits totals when Save Reading History is off, route.ts:70-80). LiveReaderRepository.startReadingSession mints a local UUID and sends no request, because a session start has no elapsed time and the route rejects a zero increment. Pinned by DeployedWireContractTests.readingSessionResponseDecodes."
+    },
+    {
+      "operationId": "audio-sessions.post",
+      "finding": "WP-CONTRACT-03",
+      "dimension": "request_body",
+      "severity": "critical",
+      "iosSurface": "body { event, bookId, chapterNumber, sessionId, listeningSeconds, source } — no deltaMs",
+      "backendSurface": "same route as reading-sessions: deltaMs REQUIRED",
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52",
+      "iosProducer": "Endpoints.postAudioSessionEvent@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosConsumers": [
+        "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift"
+      ],
+      "impact": "Identical omission to reading-sessions: every listening heartbeat was rejected with 400 and listening time was never recorded.",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-CONTRACT-03 / Packages/Networking",
+      "fixSpec": "Derive deltaMs from the INCREMENTAL listeningSeconds the audio heartbeat already computes.",
+      "status": "closed",
+      "closedBy": "WP-CONTRACT-03",
+      "closedEvidence": "postAudioSessionEvent now derives deltaMs from listeningSeconds (AudioPlayerModel.startHeartbeat resets its window on each 30 s tick, so the value is already incremental), clamps it to the deployed ceiling, and throws ReadingSessionContractError rather than sending a lifecycle-only event with no increment. The AIFeature call site is source-compatible and already uses try?, so a zero-increment event is dropped instead of 400ing. Pinned by DeployedWireContractTests.audioSessionSendsDeltaMs / audioSessionRejectsZeroIncrement. NOTE: the AIFeature consumer itself was not modified (outside WP-CONTRACT-03 write roots); it inherits the corrected wire."
+    },
+    {
+      "operationId": "notebook.post",
+      "finding": "WP-CONTRACT-03",
+      "dimension": "request_body",
+      "severity": "major",
+      "iosSurface": "creates type=\"note\" and type=\"bookmark\" entries",
+      "backendSurface": "POST /book/me/notebook creates HIGHLIGHTS only (400 unsupported_type otherwise)",
+      "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-185",
+      "iosProducer": "Endpoints.postNotebookEntry@Packages/Networking/Sources/Networking/Endpoint.swift",
+      "iosConsumers": [
+        "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift (dispatchNotebookWrite)"
+      ],
+      "impact": "Reader notes and bookmarks have no server-side create route at all. They were posted anyway and rejected with 400 on every attempt.",
+      "resolutionOwner": "product_or_backend_decision",
+      "routedTo": "backend note/bookmark create contract decision",
+      "fixSpec": "Requires a backend decision: add a note/bookmark create route, or scope the native create path to highlights only and make notes/bookmarks explicitly local. iOS now refuses the request before transport (NotebookContractError.unsupportedEntryType) and holds the journal row instead of hammering a route that always 400s; nothing is deleted or reported as applied.",
+      "status": "open_routed"
     }
-  ]
+  ],
+  "regenerationDebt": {
+    "artifacts": [
+      "contracts/native-ios/v1/contract-bundle.json",
+      "contracts/native-ios/v1/ios-source-inventory-manifest.json"
+    ],
+    "reason": "WP-CONTRACT-03 changed live Networking producers: reading-sessions and audio-sessions moved to Packages/Networking/Sources/Networking/Endpoint+ReadingSessions.swift (extracted from Endpoint.swift to hold the 600-line file_length budget; the notebook/ask/audio-plan producers the comparison lane parses stay in Endpoint.swift), and notebook create/patch/delete/get changed shape in Endpoint.swift + NotebookEntryRequest.swift. The pinned inventory still records the pre-fix producer surface, so scripts/contracts/verify_ios_incremental_contract_drift.py and scripts/refresh-fixtures.sh --check will report live-vs-pinned producer drift until the sealed evidence is regenerated.",
+    "regenerateWith": "From the iOS checkout with CHAPTERFLOW_BACKEND_REPO pointed at WillSoltani/ChapterFlow @ ef6f6a7eea4fcba14c676e135b5567c77b911a64: (1) npm ci --include=optional in the backend checkout, (2) npm run contract:native:generate in the backend checkout, (3) bash scripts/refresh-fixtures.sh in the iOS checkout, (4) bash scripts/refresh-fixtures.sh --check to prove determinism.",
+    "notPerformedHere": "Requires network (npm ci) and the backend-owned generator; hand-editing the sealed artifacts is forbidden.",
+    "interimSourceOfTruth": "contracts/native-ios/v1/contract-drift-ledger.json (this file) + contracts/native-ios/v1/native-contract-drift-report.json"
+  }
 }

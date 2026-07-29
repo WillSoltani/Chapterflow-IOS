@@ -27,7 +27,7 @@ struct AnnotationJournalDispatchTests {
         ) != nil)
 
         let createClient = AnnotationRecordingClient(
-            responseJSON: "{\"entryId\":\"entry-highlight\"}"
+            responseJSON: "{\"entry\":{\"id\":\"highlight:entry-highlight\"}}"
         )
         let createEngine = SyncEngine(
             apiClient: createClient,
@@ -81,7 +81,10 @@ struct AnnotationJournalDispatchTests {
         ) == nil)
         #expect(await createClient.endpoints.first?.method == .post)
         #expect(await deleteClient.endpoints.first?.method == .delete)
-        #expect(await deleteClient.endpoints.first?.path == "/book/me/notebook/entry-highlight")
+        // Flipped by WP-CONTRACT-03 — see notebook/route.ts:239-249.
+        #expect(await deleteClient.endpoints.first?.path == "/book/me/notebook")
+        #expect(await deleteClient.endpoints.first?.query
+            == [URLQueryItem(name: "id", value: "entry-highlight")])
     }
 
     @Test("successful notebook create reconciles local ID before mutation removal")
@@ -91,7 +94,7 @@ struct AnnotationJournalDispatchTests {
         insertNotebookCreate(in: context)
         try context.save()
         let client = AnnotationRecordingClient(
-            responseJSON: "{\"entryId\":\"entry-created\"}"
+            responseJSON: "{\"entry\":{\"id\":\"highlight:entry-created\"}}"
         )
         let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
 
@@ -150,7 +153,7 @@ struct AnnotationJournalDispatchTests {
         insertNotebookCreate(syncState: .pendingDelete, in: context)
         try context.save()
         let client = AnnotationRecordingClient(
-            responseJSON: "{\"entryId\":\"entry-created\"}"
+            responseJSON: "{\"entry\":{\"id\":\"highlight:entry-created\"}}"
         )
         let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
 
@@ -280,7 +283,12 @@ struct AnnotationJournalDispatchTests {
         let verificationContext = ModelContext(annotationJournalContainer)
         #expect(endpoints.count == 1)
         #expect(endpoints.first?.method == .delete)
-        #expect(endpoints.first?.path == "/book/me/notebook/entry-delete")
+        // Flipped by WP-CONTRACT-03: this pinned "/book/me/notebook/entry-delete",
+        // a path the deployed app does not serve. DELETE lives on the collection
+        // route and reads the id from the query
+        // (app/app/api/book/me/notebook/route.ts:239-249).
+        #expect(endpoints.first?.path == "/book/me/notebook")
+        #expect(endpoints.first?.query == [URLQueryItem(name: "id", value: "entry-delete")])
         #expect(fetchAnnotation("annotation-delete", from: verificationContext) == nil)
         #expect(fetchMutation(
             "annotation-delete:annotation-delete",
@@ -317,7 +325,7 @@ private actor AnnotationRecordingClient: APIClientProtocol {
 
     init(
         stubbedError: AppError? = nil,
-        responseJSON: String = "{\"entryId\":\"entry-test\"}"
+        responseJSON: String = "{\"entry\":{\"id\":\"highlight:entry-test\"}}"
     ) {
         self.stubbedError = stubbedError
         self.responseJSON = responseJSON

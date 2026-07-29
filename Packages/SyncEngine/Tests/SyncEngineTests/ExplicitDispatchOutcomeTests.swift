@@ -383,7 +383,7 @@ private actor OutcomeRecordingClient: APIClientProtocol {
 
     init(
         stubbedError: AppError? = nil,
-        responseJSON: String = "{\"entryId\":\"entry-test\"}"
+        responseJSON: String = "{\"entry\":{\"id\":\"highlight:entry-test\"}}"
     ) {
         self.stubbedError = stubbedError
         self.responseJSON = responseJSON
@@ -425,7 +425,7 @@ private actor CancellationIgnoringClient: APIClientProtocol {
         }
         return try JSONDecoder().decode(
             T.self,
-            from: Data("{\"entryId\":\"entry-test\"}".utf8)
+            from: Data("{\"entry\":{\"id\":\"highlight:entry-test\"}}".utf8)
         )
     }
 
@@ -597,7 +597,8 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
             kind: kind,
             payload: ReadingSessionPayload(
                 event: "end", bookId: "book-a", chapterId: "chapter-a",
-                sessionId: "reading-session-a"
+                sessionId: "reading-session-a", deltaMs: 30_000,
+                occurredAt: Date(timeIntervalSince1970: 1_700_000_000)
             )
         )
     case .readingSettings:

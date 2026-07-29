@@ -159,7 +159,9 @@ struct SyncPayloadTests {
             event: "heartbeat",
             bookId: "b-1",
             chapterId: "ch-3",
-            sessionId: "sess-123"
+            sessionId: "sess-123",
+            deltaMs: 30_000,
+            occurredAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let mutation = try PendingMutation.make(
             userId: "u", kind: .readingSession, payload: original
@@ -167,6 +169,9 @@ struct SyncPayloadTests {
         let decoded = try mutation.decodePayload(as: ReadingSessionPayload.self)
         #expect(decoded.event == "heartbeat")
         #expect(decoded.sessionId == "sess-123")
+        // The deployed route records the increment, so it must survive the round trip.
+        #expect(decoded.deltaMs == 30_000)
+        #expect(decoded.occurredAt == Date(timeIntervalSince1970: 1_700_000_000))
     }
 }
 
