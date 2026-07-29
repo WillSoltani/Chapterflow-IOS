@@ -29,7 +29,7 @@
         "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
         "evidence": "read-only deployed backend reference checkout",
         "result": "drift CONFIRMED still present",
-        "notes": "Re-read app/app/api/book/me/notebook/ in the deployed backend reference: the directory contains route.ts and nothing else — there is no [entryId] segment on disk, so DELETE /book/me/notebook/{entryId} resolves to no handler. Still open. The native delete is NOT silently lost: SyncEngine retains the journal row on 404 (SyncEngineTests: 'unknown notebook delete 404 remains a retained failure') and NotebookRepository now retains it too instead of dropping it."
+        "notes": "Re-read app/app/api/book/me/notebook/ in the deployed backend reference: the directory contains route.ts and nothing else — there is no [entryId] segment on disk, so DELETE /book/me/notebook/{entryId} resolves to no handler. Still open. The native notebook consumer now FAILS CLOSED: NotebookRepository.deleteEntry does not send the request at all when NotebookRouteAvailability.deployed reports the entry-scoped routes absent (the production default). The delete intent is retained in the account-scoped outbox and parked terminally (notebook.failure.route_unavailable) so it never burns retryCeiling guaranteed-404 attempts, the entry stays visible (an unconfirmed delete is unknown, not done), and the refusal is surfaced to the UI, which renders the designed 'Not Saved to Your Account' treatment. SyncEngine separately retains the journal row on 404 (SyncEngineTests: 'unknown notebook delete 404 remains a retained failure'). Evidence: EngagementFeatureTests suite 'Notebook fail-closed on the deployed contract'."
       }
     },
     {
@@ -51,7 +51,7 @@
         "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
         "evidence": "read-only deployed backend reference checkout",
         "result": "drift CONFIRMED still present",
-        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The reader's typed text is no longer discarded when the replay is refused — NotebookRepository retains it, counts it, and reports the failure (EngagementFeatureTests: 'Notebook durability')."
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The native notebook consumer now FAILS CLOSED: NotebookRepository.editEntry does not send the PATCH at all on the deployed contract. The reader's typed text is written to the account-scoped outbox first, overlaid back onto the list so the reader sees their own words, marked unsaved in NotebookModel.unsyncedEntryIds, and the refusal is surfaced so NotebookHubView/NotebookEntryDetailSheet render the designed unsaved treatment. The row is parked terminally rather than retried into five guaranteed 404s. Evidence: EngagementFeatureTests suites 'Notebook durability', 'Notebook fail-closed on the deployed contract', 'NotebookModel — honest write state', 'Notebook — designed state render guards'."
       }
     },
     {
@@ -154,7 +154,7 @@
         "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
         "evidence": "read-only deployed backend reference checkout",
         "result": "drift CONFIRMED still present",
-        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The reader's typed text is no longer discarded when the replay is refused — NotebookRepository retains it, counts it, and reports the failure (EngagementFeatureTests: 'Notebook durability')."
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The native notebook consumer now FAILS CLOSED: NotebookRepository.editEntry does not send the PATCH at all on the deployed contract. The reader's typed text is written to the account-scoped outbox first, overlaid back onto the list so the reader sees their own words, marked unsaved in NotebookModel.unsyncedEntryIds, and the refusal is surfaced so NotebookHubView/NotebookEntryDetailSheet render the designed unsaved treatment. The row is parked terminally rather than retried into five guaranteed 404s. Evidence: EngagementFeatureTests suites 'Notebook durability', 'Notebook fail-closed on the deployed contract', 'NotebookModel — honest write state', 'Notebook — designed state render guards'."
       }
     },
     {

@@ -358,7 +358,7 @@
       "wpNote02Verification": {
         "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
         "evidence": "read-only deployed backend reference checkout",
-        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The reader's typed text is no longer discarded when the replay is refused — NotebookRepository retains it, counts it, and reports the failure (EngagementFeatureTests: 'Notebook durability').",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The native notebook consumer now FAILS CLOSED: NotebookRepository.editEntry does not send the PATCH at all on the deployed contract. The typed text is written to the account-scoped outbox, overlaid back onto the list, marked unsaved, and the refusal is surfaced so the designed unsaved treatment renders. Evidence: EngagementFeatureTests suites 'Notebook durability', 'Notebook fail-closed on the deployed contract', 'NotebookModel — honest write state'.",
         "result": "drift CONFIRMED still present",
         "verifiedBy": "WP-NOTE-02"
       }
