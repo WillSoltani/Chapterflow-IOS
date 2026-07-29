@@ -100,10 +100,7 @@ public struct LibraryView: View {
                             workPermit: workPermit,
                             onOpenReader: onOpenReader,
                             onShowPaywall: onShowPaywall,
-                            onSignInRequired: onSignInRequired,
-                            onSavedStateChanged: { bookId, saved in
-                                model.applyConfirmedSavedState(bookId: bookId, saved: saved)
-                            }
+                            onSignInRequired: onSignInRequired
                         )
                     case .globalSearch:
                         GlobalSearchView(
@@ -132,9 +129,6 @@ public struct LibraryView: View {
                             onToggleSaved: { bookId in
                                 guard !isGuest else { onRequireAuth?(); return }
                                 Task { await model.toggleSaved(bookId: bookId) }
-                            },
-                            onSavedStateChanged: { bookId, saved in
-                                model.applyConfirmedSavedState(bookId: bookId, saved: saved)
                             },
                             onOpenReader: onOpenReader,
                             onShowPaywall: onShowPaywall,

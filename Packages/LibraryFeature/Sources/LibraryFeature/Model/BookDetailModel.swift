@@ -32,6 +32,11 @@ public final class BookDetailModel {
     /// screen. The cached detail stays rendered and this drives a quiet,
     /// non-destructive notice (AGENTS §15).
     public internal(set) var metadataError: UserFacingError?
+    /// Non-nil when a reading-state *refresh* failed while a server-confirmed
+    /// reading state is still on screen. The confirmed progress (chapter unlock,
+    /// completion, scores, resume target) stays put; this only records that it
+    /// was not re-confirmed just now (AGENTS §15).
+    public internal(set) var privateStateRefreshError: UserFacingError?
     /// `true` while `startBook` is in flight.
     public private(set) var isStarting = false
     /// Non-nil when a start action failed.
@@ -79,13 +84,6 @@ public final class BookDetailModel {
     public var onOpenReader: ((String, Int, VariantFamily) -> Void)?
     /// Called when the user taps Start but has no access — show the paywall.
     public var onShowPaywall: (() -> Void)?
-
-    /// Called with every **server-confirmed** saved value for this book, so the
-    /// list surface that pushed this screen (Library / Home / Discover / a
-    /// category) converges on the same account-scoped truth instead of keeping a
-    /// stale row behind the detail. Optimistic values are never published —
-    /// only what the server confirmed. Arguments: (bookId, saved).
-    public var onSavedStateChanged: ((String, Bool) -> Void)?
 
     /// Async closure that fetches a depth recommendation for `bookId`.
     ///
@@ -327,9 +325,23 @@ public final class BookDetailModel {
 
         // Only the not-yet-loaded screen goes back to the skeleton. A refresh
         // over cached content keeps that content on screen (AGENTS §15).
+        //
+        // `fetch()` is not a once-per-lifetime call: the view's `.task` re-runs
+        // whenever the screen re-appears (returning from the reader is the common
+        // case) and the error retry calls it too. Every lane below therefore keeps
+        // whatever the server already confirmed and re-verifies underneath it —
+        // only a lane holding nothing authoritative goes back to the skeleton.
         if manifest == nil { loadState = .loading }
-        privateState = .loading
-        entitlementState = isGuest ? .notRequired : .loading
+        // Server-confirmed reading state (started or not-started) survives the
+        // refresh: blanking it here would drop chapter unlock/completion/score
+        // state and disable the primary action on a transient blip.
+        if !hasAuthoritativeProgress { privateState = .loading }
+        if isGuest {
+            entitlementState = .notRequired
+        } else if entitlement == nil {
+            // Nothing honored to keep (never loaded, or already degraded).
+            entitlementState = .loading
+        }
         // A confirmed saved value survives the refresh that is about to run: only
         // a lane with nothing confirmed goes back to the skeleton (AGENTS §15).
         if isGuest {
@@ -395,28 +407,36 @@ public final class BookDetailModel {
 
     /// Retries only the private book-state request. Public metadata and a valid
     /// entitlement remain untouched.
+    ///
+    /// Also retries a *stale* lane — one still showing server-confirmed progress
+    /// whose last refresh failed — so the staleness notice is recoverable instead
+    /// of being a dead label.
     public func retryPrivateState() async {
         guard !isGuest else { return }
         switch privateState {
         case .unavailable, .compatibilityUnknown:
             break
         case .loading, .started, .notStarted:
-            return
+            guard privateStateRefreshError != nil else { return }
         }
 
         let previousState = privateState
+        let previousRefreshError = privateStateRefreshError
         privateStateGeneration &+= 1
         let generation = privateStateGeneration
-        privateState = .loading
+        // Confirmed progress stays on screen while it is being re-verified.
+        if !hasAuthoritativeProgress { privateState = .loading }
 
         let outcome = await fetchPrivateStateOutcome()
         guard generation == privateStateGeneration else { return }
         if Task.isCancelled {
             privateState = previousState
+            privateStateRefreshError = previousRefreshError
             return
         }
         if case .cancelled = outcome {
             privateState = previousState
+            privateStateRefreshError = previousRefreshError
             return
         }
         applyPrivateState(outcome)
@@ -504,6 +524,7 @@ public final class BookDetailModel {
                         state: stateResponse.state,
                         applicationStates: stateResponse.applicationStates ?? [:]
                     )
+                    privateStateRefreshError = nil
                     isStarting = false
                     analytics.track(.bookStarted(bookId: bookId))
                     // Navigate to the first unlocked chapter (typically ch. 1).

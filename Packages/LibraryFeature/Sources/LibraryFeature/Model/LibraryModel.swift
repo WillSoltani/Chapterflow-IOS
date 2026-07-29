@@ -92,20 +92,10 @@ public final class LibraryModel {
         let wasSaved = savedBookIds.contains(bookId)
         if wasSaved { savedBookIds.remove(bookId) } else { savedBookIds.insert(bookId) }
         do {
-            let updated = try await repository.toggleSaved(
-                bookId: bookId,
-                saved: !wasSaved,
-                mutationKey: UUID().uuidString
-            )
+            let updated = try await repository.toggleSaved(bookId: bookId, saved: !wasSaved)
             savedBookIds = Set(updated)
         } catch {
             if wasSaved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
         }
-    }
-
-    /// Applies a saved value another screen (Book Detail) had confirmed by the
-    /// server, so the row behind that screen cannot keep contradicting it.
-    public func applyConfirmedSavedState(bookId: String, saved: Bool) {
-        if saved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
     }
 }

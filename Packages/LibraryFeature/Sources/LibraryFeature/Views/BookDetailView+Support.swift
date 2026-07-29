@@ -349,6 +349,37 @@ extension BookDetailView {
     @ViewBuilder
     var privateDataNotice: some View {
         if !model.isGuest {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                privateStateRefreshNotice
+                privateLaneNotice
+            }
+        }
+    }
+
+    /// A reading-state refresh failed over progress the server had already
+    /// confirmed. The progress stays on screen and interactive; this only admits
+    /// that it was not re-confirmed just now, and offers a lane-scoped retry
+    /// (AGENTS §15).
+    @ViewBuilder
+    private var privateStateRefreshNotice: some View {
+        if let error = model.privateStateRefreshError {
+            CFInlineStateView(
+                state: CFInlineState(
+                    kind: error.category == .connection ? .offline : .error,
+                    title: "Showing your last confirmed progress",
+                    message: "We couldn't re-check your reading progress just now. \(error.message)"
+                ),
+                retryAction: CFInlineRetryAction("Try Again") {
+                    Task { await model.retryPrivateState() }
+                }
+            )
+            .accessibilityIdentifier("book-detail-private-state-stale-notice")
+        }
+    }
+
+    @ViewBuilder
+    private var privateLaneNotice: some View {
+        Group {
             switch model.privateState {
             case .unavailable(let error):
                 inlineErrorNotice(error) {

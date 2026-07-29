@@ -24,9 +24,6 @@ public struct CategoryDetailView: View {
     let isGuest: Bool
     let workPermit: SessionWorkPermit
     let onToggleSaved: (String) -> Void
-    /// Receives every server-confirmed saved value from a pushed Book Detail so
-    /// the owning list model converges on the same account-scoped truth.
-    let onSavedStateChanged: (String, Bool) -> Void
     let onOpenReader: ((String, Int, VariantFamily) -> Void)?
     let onShowPaywall: (() -> Void)?
     let onSignInRequired: ((String, VariantFamily) -> Void)?
@@ -48,7 +45,6 @@ public struct CategoryDetailView: View {
         isGuest: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         onToggleSaved: @escaping (String) -> Void,
-        onSavedStateChanged: @escaping (String, Bool) -> Void = { _, _ in },
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil
@@ -66,7 +62,6 @@ public struct CategoryDetailView: View {
         self.isGuest = isGuest
         self.workPermit = workPermit
         self.onToggleSaved = onToggleSaved
-        self.onSavedStateChanged = onSavedStateChanged
         self.onOpenReader = onOpenReader
         self.onShowPaywall = onShowPaywall
         self.onSignInRequired = onSignInRequired
@@ -115,8 +110,7 @@ public struct CategoryDetailView: View {
                         workPermit: workPermit,
                         onOpenReader: onOpenReader,
                         onShowPaywall: onShowPaywall,
-                        onSignInRequired: onSignInRequired,
-                        onSavedStateChanged: onSavedStateChanged
+                        onSignInRequired: onSignInRequired
                     )
                 case .globalSearch:
                     EmptyView()

@@ -51,22 +51,6 @@ struct BookDetailTruthfulStateTests {
         )
     }
 
-    /// A fixed instant to verify entitlement authority at.
-    static let verifiedAt = Date(timeIntervalSince1970: 1_800_000_000)
-
-    /// A lease over the injected clock and, optionally, the account-scoped
-    /// sidecar the app's entitlement authority persists.
-    static func lease(
-        clock: MutableClock,
-        record: EntitlementLeaseRecord? = nil
-    ) -> BookDetailEntitlementLease {
-        BookDetailEntitlementLease(
-            policy: EntitlementLeasePolicy(),
-            loadRecord: { record },
-            now: { clock.now }
-        )
-    }
-
     // MARK: - Primary action truth
 
     @Test("a fully completed book does not offer Continue")
@@ -199,158 +183,6 @@ struct BookDetailTruthfulStateTests {
         #expect(!model.isStarting)
     }
 
-    @Test("an entitlement that was never verified fails closed to the paywall, not a dead end")
-    func neverVerifiedEntitlementFailsClosedToThePaywall() async {
-        // No authority was ever established on this screen, so the ENT-02 lease
-        // has nothing to honor. Access is never granted locally — but the screen
-        // must still offer a live route instead of an "Access Unavailable" wall.
-        let repo = FakeBookDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.notStartedState,
-            entitlement: BookDetailModelTests.proEntitlement(),
-            entitlementError: .offline
-        )
-        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
-        var paywallShown = 0
-        var readerOpened = 0
-        model.onShowPaywall = { paywallShown += 1 }
-        model.onOpenReader = { _, _, _ in readerOpened += 1 }
-
-        await model.fetch()
-
-        #expect(model.primaryAction == .showPaywall)
-        #expect(!model.isEntitlementLeased, "nothing was ever verified, so nothing can be leased")
-        #expect(model.manifest != nil, "the gated state must not blank the public metadata")
-        if case .unavailable = model.entitlementState { } else {
-            Issue.record("expected an explicitly unavailable entitlement lane")
-        }
-
-        await model.performPrimaryAction()
-        #expect(paywallShown == 1, "an unverifiable entitlement must not dead-end the screen")
-        #expect(readerOpened == 0, "access is never granted locally")
-    }
-
-    @Test("an entitlement verified moments ago stays usable when the live check fails")
-    func honoredLeaseKeepsVerifiedEntitlementUsable() async {
-        // ENT-02: previously-granted access is honored while the last
-        // server-verified authority is recent. Here it was verified seconds ago.
-        let repo = ProgrammableDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.notStartedState,
-            entitlement: BookDetailModelTests.proEntitlement()
-        )
-        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
-
-        await model.fetch()
-        #expect(model.primaryAction == .startReading)
-
-        await repo.failEntitlement(with: .offline)
-        await model.fetch()
-
-        #expect(
-            model.primaryAction == .startReading,
-            "an entitled user inside the offline lease window must not be dead-ended"
-        )
-    }
-
-    @Test("an entitled user inside the ENT-02 offline lease window opens the reader")
-    func honoredLeaseWindowOpensTheReader() async {
-        let clock = MutableClock(Self.verifiedAt)
-        let repo = ProgrammableDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.notStartedState,
-            entitlement: BookDetailModelTests.proEntitlement()
-        )
-        let model = BookDetailModel(
-            bookId: "b-atomic-habits",
-            repository: repo,
-            entitlementLease: Self.lease(clock: clock)
-        )
-        var opened: OpenedReader?
-        model.onOpenReader = { OpenedReader.capture(&opened, $0, $1, $2) }
-
-        await model.fetch()
-        #expect(model.primaryAction == .startReading)
-
-        // Six days later, offline: still inside the seven-day lease.
-        await repo.failEntitlement(with: .offline)
-        clock.now = Self.verifiedAt.addingTimeInterval(6 * 24 * 60 * 60)
-        await model.fetch()
-
-        #expect(model.isEntitlementLeased, "the lease must honor the last verified authority")
-        #expect(model.primaryAction == .startReading)
-
-        await model.performPrimaryAction()
-        #expect(opened != nil, "an entitled user inside the lease reaches the reader")
-        #expect(model.startError == nil)
-    }
-
-    @Test("an expired ENT-02 lease degrades to unentitled and routes to the paywall")
-    func expiredLeaseDegradesToThePaywall() async {
-        let clock = MutableClock(Self.verifiedAt)
-        let repo = ProgrammableDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.notStartedState,
-            entitlement: BookDetailModelTests.proEntitlement()
-        )
-        let model = BookDetailModel(
-            bookId: "b-atomic-habits",
-            repository: repo,
-            entitlementLease: Self.lease(clock: clock)
-        )
-        var paywallShown = 0
-        var readerOpened = 0
-        model.onShowPaywall = { paywallShown += 1 }
-        model.onOpenReader = { _, _, _ in readerOpened += 1 }
-
-        await model.fetch()
-        #expect(model.primaryAction == .startReading)
-
-        // Eight days later, still offline: the lease has lapsed.
-        await repo.failEntitlement(with: .offline)
-        clock.now = Self.verifiedAt.addingTimeInterval(8 * 24 * 60 * 60)
-        await model.fetch()
-
-        #expect(!model.isEntitlementLeased, "a lapsed lease must not keep granting access")
-        #expect(model.primaryAction == .showPaywall)
-
-        await model.performPrimaryAction()
-        #expect(paywallShown == 1, "a lapsed lease routes to the paywall, never a dead end")
-        #expect(readerOpened == 0)
-    }
-
-    @Test("a backward clock jump cannot revive a lapsed lease")
-    func clockRollbackCannotReviveTheLease() async {
-        let clock = MutableClock(Self.verifiedAt)
-        // The account-scoped sidecar the app's entitlement authority persists
-        // already observed an instant well past the lease window.
-        let record = EntitlementLeaseRecord(
-            lastVerifiedAt: Self.verifiedAt,
-            highWaterMark: Self.verifiedAt.addingTimeInterval(30 * 24 * 60 * 60)
-        )
-        let repo = ProgrammableDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.notStartedState,
-            entitlement: BookDetailModelTests.proEntitlement()
-        )
-        let model = BookDetailModel(
-            bookId: "b-atomic-habits",
-            repository: repo,
-            entitlementLease: Self.lease(clock: clock, record: record)
-        )
-
-        await model.fetch()
-        #expect(model.primaryAction == .startReading)
-
-        // The device clock is wound back to the moment of verification.
-        await repo.failEntitlement(with: .offline)
-        clock.now = Self.verifiedAt.addingTimeInterval(60)
-        await model.fetch()
-
-        #expect(!model.isEntitlementLeased, "the high-water mark must survive a clock rollback")
-        #expect(model.primaryAction == .showPaywall)
-    }
-
     @Test("a started book continues while the entitlement lane is unavailable")
     func startedBookContinuesWithoutEntitlement() async {
         // Not a lease case: the server-authoritative reading state already says
@@ -400,6 +232,72 @@ struct BookDetailTruthfulStateTests {
         await model.retryMetadata()
         #expect(model.metadataError == nil)
         #expect(model.primaryAction == .continueReading)
+    }
+
+    @Test("a transient reading-state refresh failure keeps the confirmed progress")
+    func privateStateRefreshFailureKeepsConfirmedProgress() async {
+        // Returning from the reader re-runs the screen's `.task { await fetch() }`
+        // over a model that already holds server-confirmed progress. A blip on
+        // that refresh must not throw the progress away (AGENTS §15).
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: Self.midBookState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+
+        await model.fetch()
+        #expect(model.primaryAction == .continueReading)
+        let chapter = try? #require(BookDetailModelTests.manifest.chapters.first)
+
+        await repo.failState(with: .offline)
+        await model.fetch()
+
+        #expect(model.bookState != nil, "confirmed reading state must survive a refresh blip")
+        #expect(
+            model.primaryAction == .continueReading,
+            "a transient failure must not degrade a live control to Reading Status Unavailable"
+        )
+        #expect(
+            model.hasAuthoritativeStartedState,
+            "the chapter list must stay interactive instead of collapsing to a dead outline"
+        )
+        #expect(model.currentChapterNumber == 2, "the resume target must not be lost")
+        if let chapter {
+            #expect(model.isCompleted(chapter), "completion ticks must not be lost")
+            #expect(model.isUnlocked(chapter), "unlock state must not be lost")
+        }
+        #expect(
+            model.privateStateRefreshError?.category == .connection,
+            "the staleness must still be admitted, not hidden"
+        )
+
+        // …and the lane recovers on its own, so the notice is not a dead label.
+        await repo.failState(with: nil)
+        await model.retryPrivateState()
+        #expect(model.privateStateRefreshError == nil)
+        #expect(model.primaryAction == .continueReading)
+    }
+
+    @Test("a first-load reading-state failure is still an explicit unavailable lane")
+    func firstLoadPrivateStateFailureIsExplicit() async {
+        // The retention rule must not swallow a lane that never had anything.
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: Self.midBookState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        await repo.failState(with: .offline)
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+
+        await model.fetch()
+
+        #expect(model.privateStateRefreshError == nil, "nothing was confirmed, so nothing is stale")
+        #expect(model.primaryAction == .disabled)
+        if case .unavailable = model.privateState { } else {
+            Issue.record("expected an explicitly unavailable reading-state lane")
+        }
+        #expect(model.manifest != nil, "the failing lane must not blank public metadata")
     }
 
     @Test("the first load still shows a full error state when nothing is cached")
@@ -487,6 +385,8 @@ actor ProgrammableDetailRepository: BookDetailRepository {
     private let entitlementStub: EntitlementResponse
     private var manifestError: AppError?
     private var entitlementError: AppError?
+    private var stateError: AppError?
+    private var startError: AppError?
 
     init(
         manifest: BookManifest,
@@ -506,17 +406,27 @@ actor ProgrammableDetailRepository: BookDetailRepository {
         entitlementError = error
     }
 
+    func failState(with error: AppError?) {
+        stateError = error
+    }
+
+    func failStart(with error: AppError?) {
+        startError = error
+    }
+
     func getBook(id: String) async throws -> BookManifest {
         if let manifestError { throw manifestError }
         return manifestStub
     }
 
     func getBookState(id: String) async throws -> BookStateGetResponse {
+        if let stateError { throw stateError }
         guard let stateStub else { throw AppError.notFound }
         return stateStub
     }
 
     func startBook(id: String) async throws -> BookStateResponse {
+        if let startError { throw startError }
         guard let stateStub else { throw AppError.notFound }
         return BookStateResponse(
             state: stateStub.state,

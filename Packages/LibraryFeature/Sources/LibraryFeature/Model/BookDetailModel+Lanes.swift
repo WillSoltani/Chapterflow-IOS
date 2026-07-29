@@ -100,6 +100,7 @@ extension BookDetailModel {
     func applyPrivateState(_ outcome: PrivateStateOutcome) {
         switch outcome {
         case .value(let response):
+            privateStateRefreshError = nil
             switch response.stateStatus {
             case .started?:
                 privateState = .started(
@@ -112,7 +113,15 @@ extension BookDetailModel {
                 privateState = .compatibilityUnknown
             }
         case .failure(let error):
-            privateState = .unavailable(error)
+            if hasAuthoritativeProgress {
+                // A transient refresh failure never erases reading state the
+                // server already confirmed: the chapter list stays interactive,
+                // the resume target survives, and the staleness is recorded as a
+                // non-destructive notice instead (AGENTS §15).
+                privateStateRefreshError = error
+            } else {
+                privateState = .unavailable(error)
+            }
         case .cancelled:
             break
         }
@@ -140,8 +149,21 @@ extension BookDetailModel {
     /// still valid (evaluated live against the injected clock), and fails closed
     /// to `.unavailable` once it lapses — which the primary action turns into a
     /// paywall route, never a dead end.
+    ///
+    /// The authority considered is the *later* of what this screen verified itself
+    /// and what the app's account-scoped entitlement authority persisted. Without
+    /// the persisted half, the first open of Book Detail in an offline session
+    /// would show "Unlock Book" to a user the app already considers entitled — a
+    /// gate the server never asserted (AGENTS §15).
     func leaseFallback(for error: UserFacingError) -> BookDetailEntitlementState {
-        guard let verified = verifiedEntitlement else { return .unavailable(error) }
+        let candidates: [(entitlement: Entitlement, verifiedAt: Date)] = [
+            verifiedEntitlement,
+            entitlementLease.loadVerifiedAuthority()
+                .map { ($0.entitlement, $0.verifiedAt) }
+        ].compactMap { $0 }
+        guard let verified = candidates.max(by: { $0.verifiedAt < $1.verifiedAt }) else {
+            return .unavailable(error)
+        }
         // The floor never drops below the highest instant either this screen or
         // the app's persisted authority has already observed, so a backward clock
         // jump cannot make a stale verification look recent.

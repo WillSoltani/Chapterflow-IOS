@@ -59,8 +59,7 @@ public struct BookDetailView: View {
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
-        onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
-        onSavedStateChanged: ((String, Bool) -> Void)? = nil
+        onSignInRequired: ((String, VariantFamily) -> Void)? = nil
     ) {
         let m = BookDetailModel(
             bookId: bookId,
@@ -78,7 +77,6 @@ public struct BookDetailView: View {
         m.onOpenReader = onOpenReader
         m.onShowPaywall = onShowPaywall
         m.onSignInRequired = onSignInRequired
-        m.onSavedStateChanged = onSavedStateChanged
         _model = State(initialValue: m)
         self.aiRepository = aiRepository
         self.preferences = preferences

@@ -75,13 +75,11 @@ extension BookDetailModel {
         }
     }
 
-    /// Commits a server-confirmed value and tells the list surface behind this
-    /// screen about it, so both cannot disagree about the same account state.
+    /// Commits a value the server confirmed. Optimistic values never reach here.
     func confirmSaved(_ saved: Bool) {
         savedState = .known(saved)
         savedRefreshError = nil
         optimisticSaved = nil
-        onSavedStateChanged?(bookId, saved)
     }
 
     // MARK: - Toggle
@@ -168,7 +166,6 @@ extension BookDetailModel {
             // answer that contradicts the request wins (and cannot provoke an
             // endless write loop), while a tap made mid-flight still applies.
             if optimisticSaved == desired { optimisticSaved = nil }
-            onSavedStateChanged?(bookId, truth)
         }
         guard applied != nil else {
             rollbackSaved(generation: generation)
