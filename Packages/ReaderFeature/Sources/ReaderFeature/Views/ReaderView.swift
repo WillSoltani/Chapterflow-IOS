@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreKit
 import Models
 import DesignSystem
 import Persistence
@@ -32,8 +33,8 @@ public struct ReaderView: View {
             case .loaded(let controlsModel):
                 loadedView(controlsModel: controlsModel)
 
-            case .failed(let message):
-                errorView(message: message)
+            case .failed(let error):
+                errorView(error: error)
             }
         }
         .task { readerModel.load() }
@@ -57,26 +58,19 @@ public struct ReaderView: View {
 
     // MARK: - Error
 
-    private func errorView(message: String) -> some View {
-        VStack(spacing: .cfSpacing20) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 44))
-                .foregroundStyle(Color.cfAccent)
-            Text("Couldn't load chapter")
-                .font(.cfTitle2)
-                .foregroundStyle(Color.cfLabel)
-            Text(message)
-                .font(.cfBody)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
-            Button("Try again") {
-                readerModel.load()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.cfAccent)
-            .accessibilityLabel("Retry loading the chapter")
-        }
-        .padding(.cfSpacing24)
+    /// The designed failure treatment (DESIGN_LANGUAGE_SPEC §State treatments).
+    ///
+    /// Copy comes from the reviewed ``UserFacingError`` categories — offline reads
+    /// say they are offline and offer the way back, and no transport description,
+    /// backend message, or URL ever reaches the screen.
+    private func errorView(error: UserFacingError) -> some View {
+        CFErrorState(
+            title: error.title,
+            message: error.message,
+            systemImage: error.category == .connection ? "wifi.slash" : "exclamationmark.triangle",
+            retryLabel: error.recovery == .retry ? "Try Again" : nil,
+            retry: error.recovery == .retry ? { readerModel.load() } : nil
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.cfBackground)
     }

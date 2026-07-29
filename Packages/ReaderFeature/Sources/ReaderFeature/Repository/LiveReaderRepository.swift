@@ -24,6 +24,10 @@ private final class ReaderPositionStore {
     }
 }
 
+/// Raised when a durable write has nowhere to go — no offline store is attached.
+/// Callers must treat the write as uncommitted rather than assume success.
+struct ReaderPersistenceUnavailable: Error {}
+
 // MARK: - Live implementation
 
 /// Production `ReaderRepository` — cache-first, offline-capable.
@@ -33,7 +37,8 @@ private final class ReaderPositionStore {
 ///   online. Throws ``AppError/offline`` when no cache and the device is offline.
 /// - `getBookState`: reads from ``CachedBookState`` first; background-fetches when
 ///   online.
-/// - Cursor patches are queued as ``MutationKind/progressCursor`` when offline.
+/// - Cursor patches are queued as ``MutationKind/progressCursor`` when offline or
+///   when a retryable transport/service failure means the write did not land.
 /// - Session events (heartbeat, start, end) are fire-and-forget; silently dropped
 ///   when offline.
 ///
@@ -188,6 +193,13 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
 
     // MARK: - Cursor patch
 
+    /// Advances the server cursor, or durably queues the advance.
+    ///
+    /// Throws only when the advance is neither applied nor persisted for later
+    /// convergence. A dropped connection or an unhealthy service is queued as a
+    /// ``MutationKind/progressCursor`` mutation on the book's causal stream, so
+    /// the reader's place converges on reconnect instead of being lost — a
+    /// transient failure never silently discards a reading position (AGENTS §15).
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         let ticket = try workPermit.begin()
         guard reachability.isConnectedSync else {
@@ -198,11 +210,24 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
             return
         }
         let endpoint = try Endpoints.patchBookCursor(bookId: bookId, chapterId: chapterId)
-        let _: BookStateResponse = try await client.send(endpoint)
+        do {
+            let _: BookStateResponse = try await client.send(endpoint)
+        } catch let error as AppError where error.isRetryable {
+            do {
+                try workPermit.commit(ticket) {
+                    try enqueueCursorMutation(bookId: bookId, chapterId: chapterId)
+                }
+            } catch {
+                // Nowhere durable to put it: report the failure so the caller
+                // keeps treating the advance as uncommitted and retries.
+                logger.error("Cursor advance could not be queued for later sync.")
+                throw AppError.offline
+            }
+        }
     }
 
     private func enqueueCursorMutation(bookId: String, chapterId: String) throws {
-        guard let container else { return }
+        guard let container else { throw ReaderPersistenceUnavailable() }
         let ctx = ModelContext(container)
         let uid = accountID
         struct CursorPayload: Codable {

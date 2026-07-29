@@ -9,10 +9,15 @@ import CoreKit
 /// The asynchronous loading lifecycle for a chapter.
 ///
 /// Not `Sendable` — only accessed from `@MainActor` contexts.
+///
+/// `failed` carries a ``UserFacingError`` rather than a raw message: the reader
+/// renders approved copy for a reviewed category (offline, signed out, content
+/// gone …) and never puts a transport description, backend message, or URL on
+/// screen (WP-NET-02 taxonomy, DESIGN_LANGUAGE_SPEC §State treatments).
 public enum ReaderPhase {
     case loading
     case loaded(ReaderControlsModel)
-    case failed(String)
+    case failed(UserFacingError)
 }
 
 // MARK: - ReaderModel
@@ -25,9 +30,9 @@ public enum ReaderPhase {
 ///   launches — survives font-size and theme changes by construction.
 /// - PATCHes the server cursor forward-only (never claims unlock/completion;
 ///   gating stays server-truth).
-/// - Manages the full reading-session lifecycle (start on load, heartbeat every
-///   ~30 s of active reading, end on background/close). Heartbeats are paused
-///   when no scroll activity has occurred for more than `inactivityThreshold`.
+/// - Delegates the reading-session lifecycle (start on load, heartbeat while the
+///   reader is active, exactly one end on close) to ``ReadingSessionController``,
+///   which is the sole owner of that state.
 /// - Exposes `readPercent`, `isAtChapterEnd`, and `showQuizCTA` for the UI,
 ///   driven by the scroll-position feedback loop through `ReaderControlsModel`.
 /// - Tracks two-axis chapter completion: `isKnowledgeComplete` (quiz passed,
@@ -138,30 +143,42 @@ public final class ReaderModel {
     public let variantFamily: VariantFamily
 
     // MARK: - Internal
+    //
+    // Members reached from `ReaderModel+Progress.swift` are package-internal
+    // rather than `private`; nothing below is part of the public surface.
 
-    @ObservationIgnored private let repository: any ReaderRepository
+    @ObservationIgnored let repository: any ReaderRepository
     @ObservationIgnored private let annotationRepository: (any AnnotationRepository)?
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let store: KeyValueStore
-    @ObservationIgnored private let workPermit: SessionWorkPermit
+    @ObservationIgnored let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
 
     /// The chapter number of the last successful cursor PATCH sent to the server.
     /// Used to enforce forward-only semantics.
-    @ObservationIgnored private var lastPatchedChapterNumber: Int = 0
+    @ObservationIgnored var lastPatchedChapterNumber: Int = 0
 
     /// The server's reported cursor chapter number at load time.
     /// Initialised from `BookProgress.currentChapterNumber`.
     @ObservationIgnored private var serverCursorChapterNumber: Int = 0
 
-    /// The active reading-session ID assigned by the server on `startReadingSession`.
-    @ObservationIgnored private var sessionId: String?
+    /// Sole owner of the reading-session lifecycle for this screen.
+    @ObservationIgnored private let session: ReadingSessionController
 
-    /// Timestamp of the last scroll activity. Heartbeats are skipped when stale.
-    @ObservationIgnored private var lastActivityDate: Date = Date()
+    /// The in-flight cursor PATCH, if any. Repeated chapter-end scrolls coalesce
+    /// onto it instead of fanning out into duplicate requests.
+    @ObservationIgnored var cursorPatchTask: Task<Void, Never>?
+
+    /// Set when a cursor PATCH was requested while one was already in flight, so
+    /// the request is honoured once rather than dropped on the floor.
+    @ObservationIgnored var cursorPatchRequested = false
+
+    /// The most recent scroll position not yet written through to the repository.
+    /// Flushed synchronously whenever the reader closes or reloads, so a position
+    /// is never lost inside the debounce window.
+    @ObservationIgnored var pendingScrollBlockIndex: Int?
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var bookStateTask: Task<Void, Never>?
     @ObservationIgnored private var recommendationTask: Task<Void, Never>?
     @ObservationIgnored private var navTask: Task<Void, Never>?
@@ -176,7 +193,7 @@ public final class ReaderModel {
 
     /// Seconds of scroll inactivity after which heartbeats are suppressed.
     /// Avoids counting idle time (e.g. user walked away with reader open).
-    static let inactivityThreshold: TimeInterval = 60
+    static let inactivityThreshold: TimeInterval = ReadingSessionController.inactivityThreshold
 
     // MARK: - Perf tuning
 
@@ -191,7 +208,10 @@ public final class ReaderModel {
     ///
     /// Production value is 30 s. Tests shorten it so session-lifecycle behaviour
     /// (account invalidation, teardown) is observable without a 30-second wait.
-    public var heartbeatInterval: Duration = .seconds(30)
+    public var heartbeatInterval: Duration {
+        get { session.heartbeatInterval }
+        set { session.heartbeatInterval = newValue }
+    }
 
     // MARK: - Init
 
@@ -215,6 +235,11 @@ public final class ReaderModel {
         self.workPermit = workPermit
         self.annotationRepository = annotationRepository
         self.analytics = analytics
+        self.session = ReadingSessionController(
+            bookId: bookId,
+            repository: repository,
+            workPermit: workPermit
+        )
     }
 
     // MARK: - Lifecycle
@@ -223,10 +248,17 @@ public final class ReaderModel {
     /// Always resets to `.loading` — safe for retry on error.
     public func load() {
         guard let ticket = try? workPermit.begin() else { return }
+        // Anything the reader has already read is committed before the screen is
+        // rebuilt — a reload must never be a way to lose the reader's place.
+        flushPendingScrollPosition(ticket: ticket)
         loadTask?.cancel()
         bookStateTask?.cancel()
         recommendationTask?.cancel()
         navTask?.cancel()
+        scrollSaveTask?.cancel()
+        // Close any session this screen already opened, so a rapid re-entry cannot
+        // leave two sessions accruing time for the same reader.
+        session.end(ticket: ticket)
         try? workPermit.commit(ticket) {
             phase = .loading
             readPercent = 0
@@ -245,24 +277,29 @@ public final class ReaderModel {
 
     /// Stops heartbeats and fires a best-effort session end + cursor PATCH.
     /// Call from `.onDisappear` on the hosting view.
+    ///
+    /// Safe to call more than once — SwiftUI can deliver `onDisappear` repeatedly
+    /// for one presentation, and the session is ended exactly once regardless.
     public func onDisappear() {
-        stopHeartbeats()
+        session.stopHeartbeats()
         scrollSaveTask?.cancel()
         loadTask?.cancel()
         bookStateTask?.cancel()
         recommendationTask?.cancel()
         navTask?.cancel()
+
+        guard let ticket = try? workPermit.begin() else { return }
+        // Write the reader's place through synchronously. The debounce that keeps
+        // fast scrolling off UserDefaults must not swallow the last position when
+        // the screen goes away inside the debounce window.
+        flushPendingScrollPosition(ticket: ticket)
+        session.end(ticket: ticket)
+
         if case .loaded(let controlsModel) = phase {
-            guard let ticket = try? workPermit.begin() else { return }
-            let chapterId = controlsModel.resolvedChapter.chapterId
-            let bId = bookId
-            let repo = repository
-            let sid = sessionId
-            Task {
-                guard (try? self.workPermit.validate(ticket)) != nil else { return }
-                await repo.endReadingSession(bookId: bId, chapterId: chapterId, sessionId: sid)
-            }
-            patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)
+            patchCursorIfNeeded(
+                chapterId: controlsModel.resolvedChapter.chapterId,
+                ticket: ticket
+            )
         }
     }
 
@@ -276,7 +313,7 @@ public final class ReaderModel {
     public func didScrollToBlock(_ blockIndex: Int, blockCount: Int, chapterId: String) {
         guard blockCount > 0 else { return }
 
-        lastActivityDate = Date()
+        session.markActivity()
 
         let newPercent = min(1.0, Double(blockIndex + 1) / Double(blockCount))
         readPercent = newPercent
@@ -286,17 +323,18 @@ public final class ReaderModel {
         // Debounce: cancel any in-flight save and reschedule. This avoids UserDefaults
         // writes on every scroll event at 120 Hz — the position is only persisted once
         // the scroll settles. (scrollSaveDelay is .zero in unit tests.)
+        //
+        // The position is held in `pendingScrollBlockIndex` for the whole debounce
+        // window so `onDisappear` / `load` can flush it synchronously; the debounce
+        // is a write-coalescing optimisation, never a reason to drop a position.
+        pendingScrollBlockIndex = blockIndex
         scrollSaveTask?.cancel()
-        let bId = bookId
-        let chNum = chapterNumber
-        let repo = repository
         let delay = scrollSaveDelay
         guard let ticket = try? workPermit.begin() else { return }
-        scrollSaveTask = Task {
+        scrollSaveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            guard (try? self.workPermit.validate(ticket)) != nil else { return }
-            repo.saveScrollPosition(bookId: bId, chapterNumber: chNum, blockIndex: blockIndex)
+            guard !Task.isCancelled, let self else { return }
+            self.flushPendingScrollPosition(ticket: ticket)
         }
 
         if isAtChapterEnd {
@@ -319,35 +357,6 @@ public final class ReaderModel {
     /// Dismisses the loop-completion overlay without navigating away.
     public func dismissLoopComplete() {
         isLoopComplete = false
-    }
-
-    // MARK: - Heartbeats
-
-    /// Starts the 30-second heartbeat loop.
-    public func startHeartbeats() {
-        stopHeartbeats()
-        guard case .loaded(let controlsModel) = phase else { return }
-        let chapterId = controlsModel.resolvedChapter.chapterId
-        let bId = bookId
-        let repo = repository
-        let interval = heartbeatInterval
-        heartbeatTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
-                guard !Task.isCancelled else { return }
-                // Skip the heartbeat if the reader has been idle for too long.
-                let lastActivity = await self?.lastActivityDate ?? Date.distantPast
-                guard Date().timeIntervalSince(lastActivity) < Self.inactivityThreshold else { continue }
-                let sid = await self?.sessionId
-                await repo.postReadingHeartbeat(bookId: bId, chapterId: chapterId, sessionId: sid)
-            }
-        }
-    }
-
-    /// Stops the heartbeat loop.
-    public func stopHeartbeats() {
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
     }
 
     // MARK: - Private
@@ -382,11 +391,13 @@ public final class ReaderModel {
                 workPermit: workPermit
             )
 
-            // Restore saved reading position.
+            // Restore saved reading position. Clamped to a real block: an empty
+            // chapter must not resolve to the -1 anchor `count - 1` would produce.
             if let saved = try workPermit.commit(ticket, {
                 repository.loadScrollPosition(bookId: bookId, chapterNumber: chapterNumber)
             }),
-               saved > 0 {
+               saved > 0,
+               !controlsModel.blocks.isEmpty {
                 controlsModel.pendingScrollAnchor = min(saved, controlsModel.blocks.count - 1)
             }
 
@@ -411,18 +422,12 @@ public final class ReaderModel {
             try workPermit.commit(ticket) {
                 phase = .loaded(controlsModel)
                 analytics.track(.chapterOpened(bookId: bookId, chapter: chapterNumber))
-                lastActivityDate = Date()
             }
 
-            // Start session and heartbeats.
+            // Open the reading session. The controller owns start/heartbeat/end and
+            // guarantees one session per screen and one `end` per `start`.
             let chapterId = chapter.chapterId
-            let bId = bookId
-            let repo = repository
-            let startedSessionID = await repo.startReadingSession(bookId: bId, chapterId: chapterId)
-            try workPermit.commit(ticket) {
-                sessionId = startedSessionID
-            }
-            startHeartbeats()
+            session.start(chapterId: chapterId, ticket: ticket)
 
             // Fetch book state for the application axis (best-effort, does not block).
             fetchBookState(chapterId: chapterId, ticket: ticket)
@@ -436,8 +441,11 @@ public final class ReaderModel {
         } catch is CancellationError {
             // Cancelled — phase remains loading; the next load() call will retry.
         } catch {
+            // Reduce to a reviewed category before it can reach the screen: the
+            // reader shows approved copy, never a transport or backend string.
+            guard let userFacing = UserFacingError.mapping(error) else { return }
             try? workPermit.commit(ticket) {
-                phase = .failed(error.localizedDescription)
+                phase = .failed(userFacing)
             }
         }
     }
@@ -512,17 +520,4 @@ public final class ReaderModel {
         }
     }
 
-    /// PATCHes the server cursor when the current chapter number exceeds
-    /// the last patched value. Forward-only; never sends a lower number.
-    private func patchCursorIfNeeded(chapterId: String, ticket: UInt64? = nil) {
-        guard chapterNumber > lastPatchedChapterNumber else { return }
-        guard let ticket = ticket ?? (try? workPermit.begin()) else { return }
-        lastPatchedChapterNumber = chapterNumber
-        let bId = bookId
-        let repo = repository
-        Task {
-            guard (try? self.workPermit.validate(ticket)) != nil else { return }
-            try? await repo.patchBookCursor(bookId: bId, chapterId: chapterId)
-        }
-    }
 }
