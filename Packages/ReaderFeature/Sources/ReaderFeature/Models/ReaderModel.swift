@@ -72,6 +72,31 @@ public final class ReaderModel {
     /// Loaded async from `GET /book/me/books/{bookId}/state`. `.none` until resolved.
     public private(set) var applicationState: ChapterApplicationState = .none
 
+    // MARK: - Offline treatment (the cached-and-readable half)
+
+    /// Whether the device currently has no usable network path.
+    ///
+    /// The reader is cache-first: a chapter already on the device opens, reads,
+    /// and scrolls perfectly with the network gone, and the failure treatment
+    /// (`ReaderPhase.failed`) never runs on that path. Without this the reader
+    /// simply said nothing while serving cached content — the one state the
+    /// design language requires a screen to admit to (DESIGN_LANGUAGE_SPEC
+    /// §State treatments, AGENTS §13: cached data is not represented as freshly
+    /// synchronized).
+    public internal(set) var isOffline = false
+
+    /// Durable writes queued for this account and not yet accepted by the server.
+    ///
+    /// The reader queues its own cursor advance and its annotations through the
+    /// SYNC-03 outbox when the write cannot land, which is the honest behaviour —
+    /// but a queued write that nothing shows is indistinguishable from a lost
+    /// one. This is what the offline treatment counts (AGENTS §13: the UI
+    /// distinguishes queued from synchronized).
+    ///
+    /// `0` means "no queued write is known", which is why it is rendered as an
+    /// absence of the count rather than as a claim that everything synced.
+    public internal(set) var queuedWriteCount = 0
+
     // MARK: - Loop completion
 
     /// True once `notifyLoopComplete()` has been called (chapter read + quiz passed).
@@ -155,6 +180,12 @@ public final class ReaderModel {
     @ObservationIgnored let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
 
+    /// Point-in-time connectivity check. Production binds this to the shared
+    /// ``ReachabilityService``; tests bind it to a literal so both branches are
+    /// selectable without a real network path. Mirrors `LiveLibraryRepository` /
+    /// `LiveReaderRepository`.
+    @ObservationIgnored let isConnected: @Sendable () -> Bool
+
     /// The chapter number of the last successful cursor PATCH sent to the server.
     /// Used to enforce forward-only semantics.
     @ObservationIgnored var lastPatchedChapterNumber: Int = 0
@@ -185,6 +216,8 @@ public final class ReaderModel {
     @ObservationIgnored var navTask: Task<Void, Never>?
     /// Debounce token for `saveScrollPosition` — cancelled and replaced on every scroll event.
     @ObservationIgnored var scrollSaveTask: Task<Void, Never>?
+    /// Polls the connectivity probe and the outbox while a chapter is on screen.
+    @ObservationIgnored var connectivityTask: Task<Void, Never>?
 
     /// readPercent threshold above which chapter-end state triggers.
     public static let chapterEndThreshold: Double = 0.95
@@ -224,9 +257,56 @@ public final class ReaderModel {
         set { session.now = newValue }
     }
 
+    /// How often the reader re-reads connectivity and the outbox while a chapter
+    /// is on screen. Production is 5 s — a reader who is not scrolling still finds
+    /// out the connection dropped. Tests shorten it.
+    public var connectivityPollInterval: Duration = .seconds(5)
+
     // MARK: - Init
 
-    public init(
+    /// Production entry point.
+    ///
+    /// - Parameters:
+    ///   - reachability: the shared reachability service the offline treatment
+    ///     reads. Required rather than defaulted so a composition root cannot
+    ///     silently build a reader that never admits to being offline.
+    ///   - connectivityCheck: overrides the probe. Tests inject a deterministic
+    ///     path status; production leaves it `nil`.
+    public convenience init(
+        bookId: String,
+        chapterNumber: Int,
+        variantFamily: VariantFamily,
+        repository: any ReaderRepository,
+        preferences: AppPreferences,
+        reachability: ReachabilityService,
+        store: KeyValueStore = KeyValueStore(),
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        annotationRepository: (any AnnotationRepository)? = nil,
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        connectivityCheck: (@Sendable () -> Bool)? = nil
+    ) {
+        self.init(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            variantFamily: variantFamily,
+            repository: repository,
+            preferences: preferences,
+            store: store,
+            workPermit: workPermit,
+            annotationRepository: annotationRepository,
+            analytics: analytics,
+            isConnected: connectivityCheck ?? { reachability.isConnectedSync }
+        )
+    }
+
+    /// Designated initializer. Package-internal so tests and previews can drive
+    /// both connectivity branches directly; production goes through the
+    /// ``ReachabilityService`` overload above.
+    ///
+    /// The probe defaults to "connected" so a fake-backed preview or unit test
+    /// that says nothing about the network gets the online treatment rather than
+    /// a spurious offline banner.
+    init(
         bookId: String,
         chapterNumber: Int,
         variantFamily: VariantFamily,
@@ -235,8 +315,10 @@ public final class ReaderModel {
         store: KeyValueStore = KeyValueStore(),
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         annotationRepository: (any AnnotationRepository)? = nil,
-        analytics: any AnalyticsClient = NoopAnalyticsClient()
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        isConnected: @escaping @Sendable () -> Bool = { true }
     ) {
+        self.isConnected = isConnected
         self.bookId = bookId
         self.chapterNumber = chapterNumber
         self.variantFamily = variantFamily

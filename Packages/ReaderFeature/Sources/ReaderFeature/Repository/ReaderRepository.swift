@@ -48,6 +48,23 @@ public protocol ReaderRepository: Sendable {
     ///   nothing was recorded. Never more than `deltaMs`.
     func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int
 
+    /// How many durable writes are queued for this account and not yet accepted
+    /// by the server.
+    ///
+    /// The reader's own writes — the cursor advance, highlights, notes and
+    /// bookmarks — are queued in the SYNC-03 outbox when they cannot land, which
+    /// is what keeps them from being lost. This is how the screen says so; a
+    /// queued write nothing shows reads exactly like a discarded one (AGENTS §13).
+    ///
+    /// Counts `pending`, `inflight` and `failed` rows. Quarantined rows are
+    /// excluded: they are held for recovery, not waiting on a connection, and
+    /// counting them in the offline pill would promise a sync that will not come.
+    ///
+    /// Non-throwing on purpose — this is a display signal, and a count that could
+    /// not be read answers `0`, which the UI renders as *no claim* rather than as
+    /// "everything synced".
+    func pendingWriteCount() async -> Int
+
     /// Fetches the book-level state including per-chapter applicationStates.
     /// Used to drive the two-axis completion display (knowledge + application).
     func getBookState(bookId: String) async throws -> BookStateResponse

@@ -274,6 +274,26 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         try ctx.save()
     }
 
+    // MARK: - Queued writes
+
+    /// Counts this account's outbox rows that are still waiting on the network.
+    ///
+    /// Quarantined rows are excluded — they are held for operator recovery and
+    /// will not drain on reconnect, so counting them in the offline pill would
+    /// promise a sync that is not coming. A store that cannot be read answers
+    /// `0`: the screen then makes no claim about queued work rather than a false
+    /// one (`ReaderRepository.pendingWriteCount`).
+    public func pendingWriteCount() async -> Int {
+        guard let container else { return 0 }
+        let uid = accountID
+        let quarantined = MutationStatus.quarantined.rawValue
+        let descriptor = FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.userId == uid && $0.statusRaw != quarantined }
+        )
+        let ctx = ModelContext(container)
+        return (try? ctx.fetchCount(descriptor)) ?? 0
+    }
+
     // MARK: - Reading time
 
     /// Reports `deltaMs` of active reading time and answers how much of it the

@@ -34,6 +34,15 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
     public var patchCursorError: AppError?
 
+    /// Durable writes this fake reports as queued in the outbox.
+    /// Answered by ``pendingWriteCount()``.
+    public var queuedWrites = 0
+
+    /// When `true`, `patchBookCursor` behaves like `LiveReaderRepository` offline:
+    /// the advance is durably queued instead of applied, so it does not throw and
+    /// ``queuedWrites`` grows.
+    public var patchCursorQueuesInsteadOfApplying = false
+
     /// Recorded calls to `reportReadingTime`, in order.
     public private(set) var readingTimeReports: [ReadingTimeReport] = []
 
@@ -81,8 +90,14 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         patchCursorCalls.append((bookId: bookId, chapterId: chapterId))
+        if patchCursorQueuesInsteadOfApplying {
+            queuedWrites += 1
+            return
+        }
         if let patchCursorError { throw patchCursorError }
     }
+
+    public func pendingWriteCount() async -> Int { queuedWrites }
 
     public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
         readingTimeReports.append(
