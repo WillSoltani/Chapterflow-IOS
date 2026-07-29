@@ -126,9 +126,8 @@ extension SyncEngine {
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
             let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            try Task.checkCancellation()
             if let localAnnotationID = payload.localAnnotationId {
-                try await store.reconcileAnnotationCreate(
+                try await recordConfirmedCreate(
                     localAnnotationId: localAnnotationID,
                     serverEntryId: response.entryId,
                     userId: snapshot.userId
@@ -178,9 +177,8 @@ extension SyncEngine {
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
             let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            try Task.checkCancellation()
             if let localAnnotationID = payload.localAnnotationId {
-                try await store.reconcileAnnotationCreate(
+                try await recordConfirmedCreate(
                     localAnnotationId: localAnnotationID,
                     serverEntryId: response.entryId,
                     userId: snapshot.userId
@@ -320,6 +318,40 @@ extension SyncEngine {
         let endpoint = try Endpoints.updateSettings(body)
         let _: SettingsResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
+    }
+
+    // MARK: - Confirmed-create bookkeeping
+
+    /// Writes the server's create response into the local journal, and does so
+    /// even while the surrounding drain is being cancelled.
+    ///
+    /// The moment `POST /book/me/notebook` answers, the entry EXISTS on the
+    /// server. The local `serverEntryId` link is the only record of that fact:
+    /// without it the retained journal row looks like an un-sent create and the
+    /// next drain pass POSTs the same annotation again. The deployed backend
+    /// mints a new id per POST and does not dedupe on the idempotency key at the
+    /// pinned reference revision, so that second POST is a duplicate entry in the
+    /// user's notebook — a real double-apply, not a harmless retry.
+    ///
+    /// Cancellation (sign-out, scope teardown, backgrounding) must therefore not
+    /// be observed between the confirmation and the bookkeeping. The write runs in
+    /// an unstructured task, which does not inherit the caller's cancellation, so
+    /// the durable record is completed before the drain unwinds. This is
+    /// bookkeeping of a fact the server already committed — it never grants,
+    /// invents, or discards state on its own.
+    private func recordConfirmedCreate(
+        localAnnotationId: String,
+        serverEntryId: String,
+        userId: String
+    ) async throws {
+        let store = self.store
+        try await Task {
+            try await store.reconcileAnnotationCreate(
+                localAnnotationId: localAnnotationId,
+                serverEntryId: serverEntryId,
+                userId: userId
+            )
+        }.value
     }
 
     // MARK: - Stored-payload decoding
