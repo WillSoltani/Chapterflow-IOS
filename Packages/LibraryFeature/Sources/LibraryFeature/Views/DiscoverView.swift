@@ -391,7 +391,12 @@ public struct DiscoverView: View {
 
     // MARK: - Category detail factory
 
-    private func categoryDetailView(for category: String) -> some View {
+    /// The category screen this stack pushes.
+    ///
+    /// Internal and concretely typed so a test can prove what the pushed screen
+    /// is actually handed — above all the failed-save notice, which this screen's
+    /// own copy cannot show once it is behind that one.
+    func categoryDetailView(for category: String) -> CategoryDetailView {
         let booksInCategory: [BookCatalogItem]
         if category == "_new" {
             booksInCategory = model.newBooks
@@ -411,7 +416,11 @@ public struct DiscoverView: View {
             downloadManager: downloadManager,
             accountID: accountID,
             workPermit: workPermit,
+            saveFailure: model.saveFailure,
             onToggleSaved: shelfSaveHandler,
+            // Unconditional: the notice must never promise a retry it cannot run,
+            // even in the states where the bookmark itself is withdrawn.
+            onRetrySave: { toggleSaved($0) },
             onOpenReader: onOpenReader,
             onShowPaywall: onShowPaywall
         )

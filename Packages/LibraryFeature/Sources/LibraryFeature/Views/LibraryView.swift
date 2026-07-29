@@ -139,6 +139,36 @@ public struct LibraryView: View {
         }
     }
 
+    /// The category screen this tab pushes.
+    ///
+    /// Internal and concretely typed so a test can prove what the pushed screen
+    /// is actually handed — above all the failed-save notice, which this screen's
+    /// own copy cannot show once it is behind that one.
+    func categoryDetailView(for category: String) -> CategoryDetailView {
+        CategoryDetailView(
+            category: category,
+            books: model.allBooks.filter { $0.categories.contains(category) },
+            savedBookIds: model.savedBookIds,
+            savedBooks: model.savedBooksStore,
+            bookDetailRepository: bookDetailRepository,
+            aiRepository: aiRepository,
+            preferences: preferences,
+            store: store,
+            downloadManager: downloadManager,
+            accountID: accountID,
+            isGuest: isGuest,
+            workPermit: workPermit,
+            saveFailure: model.saveFailure,
+            onToggleSaved: shelfSaveHandler,
+            // Unconditional: the notice must never promise a retry it cannot run,
+            // even in the states where the bookmark itself is withdrawn.
+            onRetrySave: { performSave($0) },
+            onOpenReader: onOpenReader,
+            onShowPaywall: onShowPaywall,
+            onSignInRequired: onSignInRequired
+        )
+    }
+
     /// The failed-save notice, or nothing when no save has failed. Retrying
     /// re-drives the write for that book: the rollback restored the pre-tap
     /// value, so one more toggle asks for exactly what was asked the first time.
@@ -197,24 +227,7 @@ public struct LibraryView: View {
                             }
                         )
                     case .categoryDetail(let category):
-                        CategoryDetailView(
-                            category: category,
-                            books: model.allBooks.filter { $0.categories.contains(category) },
-                            savedBookIds: model.savedBookIds,
-                            savedBooks: model.savedBooksStore,
-                            bookDetailRepository: bookDetailRepository,
-                            aiRepository: aiRepository,
-                            preferences: preferences,
-                            store: store,
-                            downloadManager: downloadManager,
-                            accountID: accountID,
-                            isGuest: isGuest,
-                            workPermit: workPermit,
-                            onToggleSaved: shelfSaveHandler,
-                            onOpenReader: onOpenReader,
-                            onShowPaywall: onShowPaywall,
-                            onSignInRequired: onSignInRequired
-                        )
+                        categoryDetailView(for: category)
                     }
                 }
         }

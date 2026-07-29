@@ -173,25 +173,7 @@ public struct HomeView: View {
                             }
                         )
                     case .categoryDetail(let category):
-                        CategoryDetailView(
-                            category: category,
-                            books: model.books.filter { $0.categories.contains(category) },
-                            savedBookIds: model.savedBookIds,
-                            savedBooks: model.savedBooksStore,
-                            progressItems: model.progressItems,
-                            bookDetailRepository: bookDetailRepository,
-                            aiRepository: aiRepository,
-                            preferences: preferences,
-                            store: store,
-                            downloadManager: downloadManager,
-                            accountID: accountID,
-                            isGuest: isGuest,
-                            workPermit: workPermit,
-                            onToggleSaved: shelfSaveHandler,
-                            onOpenReader: onOpenReader,
-                            onShowPaywall: onShowPaywall,
-                            onSignInRequired: onSignInRequired
-                        )
+                        categoryDetailView(for: category)
                     }
                 }
         }
@@ -297,6 +279,39 @@ public struct HomeView: View {
             }
             .padding(.bottom, Space.xxl)
         }
+    }
+
+    // MARK: - Category detail factory
+
+    /// The category screen this tab pushes.
+    ///
+    /// Internal and concretely typed so a test can prove what the pushed screen
+    /// is actually handed — above all the failed-save notice, which this screen's
+    /// own copy cannot show once it is behind that one.
+    func categoryDetailView(for category: String) -> CategoryDetailView {
+        CategoryDetailView(
+            category: category,
+            books: model.books.filter { $0.categories.contains(category) },
+            savedBookIds: model.savedBookIds,
+            savedBooks: model.savedBooksStore,
+            progressItems: model.progressItems,
+            bookDetailRepository: bookDetailRepository,
+            aiRepository: aiRepository,
+            preferences: preferences,
+            store: store,
+            downloadManager: downloadManager,
+            accountID: accountID,
+            isGuest: isGuest,
+            workPermit: workPermit,
+            saveFailure: model.saveFailure,
+            onToggleSaved: shelfSaveHandler,
+            // Unconditional: the notice must never promise a retry it cannot run,
+            // even in the states where the bookmark itself is withdrawn.
+            onRetrySave: { performSave($0) },
+            onOpenReader: onOpenReader,
+            onShowPaywall: onShowPaywall,
+            onSignInRequired: onSignInRequired
+        )
     }
 
     // MARK: - Failed save (same treatment Book Detail uses)
