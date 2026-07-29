@@ -1,0 +1,125 @@
+// Render guards for every designed notebook state (WP-NOTE-02, brief item 5).
+//
+// A state nothing can render is not a designed state, it is a comment. Each case
+// below builds the real `NotebookHubView` (or the real detail sheet) in one of
+// the states the honest-write path can actually produce — loading, empty,
+// populated, unsaved-writes, offline, error — and asserts a bitmap comes out
+// across light/dark, XS/AX5 Dynamic Type, SE/Pro Max/iPad, and RTL.
+//
+// Same main-actor etiquette as EngagementRenderGuardTests: render on a
+// `.background`-priority main-actor task and yield between cells so co-scheduled
+// async model tests are not starved. See docs/VISUAL-QA.md.
+
+import SwiftUI
+import Testing
+import Models
+@testable import EngagementFeature
+
+@MainActor
+private func assertNotebookRenders(
+    _ view: some View,
+    _ label: Comment,
+    size: CGSize
+) async {
+    let rendered = await Task(priority: .background) { @MainActor in
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        renderer.scale = 2
+#if canImport(AppKit)
+        return renderer.nsImage != nil
+#else
+        return renderer.uiImage != nil
+#endif
+    }.value
+    #expect(rendered, label)
+}
+
+private enum NotebookRenderDevice {
+    static let se = CGSize(width: 320, height: 568)
+    static let phone = CGSize(width: 393, height: 852)
+    static let proMax = CGSize(width: 440, height: 956)
+    static let ipad = CGSize(width: 834, height: 1112)
+}
+
+@MainActor
+private func assertNotebookMatrix<V: View>(_ name: String, _ make: () -> V) async {
+    let cells: [(String, AnyView)] = [
+        ("light", AnyView(make().environment(\.colorScheme, .light))),
+        ("dark", AnyView(make().environment(\.colorScheme, .dark))),
+        ("XS type", AnyView(make().environment(\.dynamicTypeSize, .xSmall))),
+        ("AX5 type", AnyView(make().environment(\.dynamicTypeSize, .accessibility5))),
+        ("iPhone SE", AnyView(make())),
+        ("Pro Max", AnyView(make())),
+        ("iPad", AnyView(make())),
+        ("RTL", AnyView(make().environment(\.layoutDirection, .rightToLeft)))
+    ]
+    let sizes: [String: CGSize] = [
+        "iPhone SE": NotebookRenderDevice.se,
+        "Pro Max": NotebookRenderDevice.proMax,
+        "iPad": NotebookRenderDevice.ipad
+    ]
+    for (variant, view) in cells {
+        try? await Task.sleep(for: .milliseconds(2))
+        await assertNotebookRenders(
+            view,
+            "\(name) — \(variant)",
+            size: sizes[variant] ?? NotebookRenderDevice.phone
+        )
+    }
+}
+
+@MainActor
+@Suite("Notebook — designed state render guards", .serialized)
+struct NotebookRenderGuardTests {
+
+    private func hub(_ model: NotebookModel) -> some View {
+        NotebookHubView(
+            notebookModel: model,
+            savedModel: .preview,
+            onNavigateToChapter: { _ in },
+            onBookTap: { _ in }
+        )
+    }
+
+    @Test("populated notebook renders")
+    func populated() async {
+        await assertNotebookMatrix("Notebook (loaded)") { hub(.preview) }
+    }
+
+    @Test("loading notebook renders")
+    func loading() async {
+        await assertNotebookMatrix("Notebook (loading)") { hub(.previewLoading) }
+    }
+
+    @Test("empty notebook renders")
+    func empty() async {
+        await assertNotebookMatrix("Notebook (empty)") { hub(.previewEmpty) }
+    }
+
+    @Test("offline notebook renders — unknown is not drawn as empty")
+    func offline() async {
+        await assertNotebookMatrix("Notebook (offline)") { hub(.previewOffline) }
+    }
+
+    @Test("failed notebook load renders")
+    func failed() async {
+        await assertNotebookMatrix("Notebook (error)") { hub(.previewFailed) }
+    }
+
+    @Test("unsaved-writes notebook renders the marker and the banner")
+    func unsynced() async {
+        await assertNotebookMatrix("Notebook (unsaved writes)") { hub(.previewUnsynced) }
+    }
+
+    @Test("the detail sheet renders its unsaved treatment")
+    func detailSheetUnsaved() async {
+        await assertNotebookMatrix("Notebook detail (unsaved)") {
+            NotebookEntryDetailSheet(
+                entry: NotebookEntry.previewEntries[0],
+                isUnsynced: true,
+                onSave: { _, _ in },
+                onDelete: {},
+                onNavigateToChapter: { _ in }
+            )
+        }
+    }
+}

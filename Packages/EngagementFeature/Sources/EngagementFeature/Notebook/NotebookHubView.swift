@@ -81,6 +81,7 @@ public struct NotebookHubView: View {
         .sheet(item: $selectedEntry) { entry in
             NotebookEntryDetailSheet(
                 entry: entry,
+                isUnsynced: notebookModel.isUnsynced(entry.entryId),
                 onSave: { content, tags in
                     Task { await notebookModel.saveEdit(
                         entryId: entry.entryId, content: content, tags: tags
@@ -112,18 +113,38 @@ public struct NotebookHubView: View {
     // MARK: - Notebook content
 
     private var notebookContent: some View {
-        Group {
+        VStack(spacing: 0) {
+            // Write-truth first: what the app has failed to save is said before
+            // anything it did save, and it is said on every notebook state.
+            if let notice = notebookModel.mutationNotice {
+                NotebookMutationNoticeBanner(
+                    notice: notice,
+                    onRetry: { Task { await notebookModel.retryBlockedMutations() } },
+                    onDismiss: { notebookModel.dismissMutationNotice() }
+                )
+                .padding(.top, .cfSpacing8)
+            }
+            if notebookModel.blockedMutationCount > 0 {
+                NotebookBlockedWritesBanner(
+                    blockedCount: notebookModel.blockedMutationCount,
+                    retryableCount: notebookModel.retryableBlockedCount,
+                    onRetry: { Task { await notebookModel.retryBlockedMutations() } }
+                )
+            }
+
             switch notebookModel.loadState {
             case .loading:
-                notebookSkeleton
+                NotebookLoadingState()
             case .loaded:
                 if notebookModel.allEntries.isEmpty {
-                    notebookEmptyState
+                    NotebookEmptyState()
                 } else {
                     notebookList
                 }
             case .error(let error):
-                notebookError(error)
+                NotebookLoadFailureState(error: error) {
+                    Task { await notebookModel.refresh() }
+                }
             }
         }
     }
@@ -155,11 +176,14 @@ public struct NotebookHubView: View {
                 }
 
                 if notebookModel.filteredEntries.isEmpty {
-                    noResultsView
+                    NotebookNoResultsState { notebookModel.clearFilters() }
                 } else {
                     LazyVStack(spacing: 0, pinnedViews: []) {
                         ForEach(notebookModel.filteredEntries) { entry in
-                            NotebookEntryRowView(entry: entry)
+                            NotebookEntryRowView(
+                                entry: entry,
+                                isUnsynced: notebookModel.isUnsynced(entry.entryId)
+                            )
                                 .padding(.horizontal, .cfSpacing16)
                                 .padding(.vertical, .cfSpacing4)
                                 .contentShape(Rectangle())
@@ -230,72 +254,6 @@ public struct NotebookHubView: View {
         }
     }
 
-    // MARK: - Empty / no-results states
-
-    private var notebookEmptyState: some View {
-        VStack(spacing: .cfSpacing16) {
-            Image(systemName: "note.text")
-                .font(.system(size: 48))
-                .foregroundStyle(Color.cfTertiaryLabel)
-            Text("No Notes Yet")
-                .font(.title3)
-                .fontWeight(.semibold)
-                .foregroundStyle(Color.cfLabel)
-            Text("Highlights, notes, and bookmarks you make while reading will appear here.")
-                .font(.callout)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, .cfSpacing32)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.cfSpacing48)
-    }
-
-    private var noResultsView: some View {
-        VStack(spacing: .cfSpacing12) {
-            Image(systemName: "magnifyingglass")
-                .font(.largeTitle)
-                .foregroundStyle(Color.cfTertiaryLabel)
-            Text("No Results")
-                .font(.headline)
-                .foregroundStyle(Color.cfSecondaryLabel)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.cfSpacing48)
-    }
-
-    private var notebookSkeleton: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(0..<6, id: \.self) { _ in
-                    NotebookRowSkeleton()
-                    Divider().padding(.leading, 56)
-                }
-            }
-            .background(Color.cfBackground)
-            .clipShape(RoundedRectangle(cornerRadius: .cfRadius12))
-            .padding(.cfSpacing16)
-        }
-    }
-
-    private func notebookError(_ error: AppError) -> some View {
-        VStack(spacing: .cfSpacing12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.largeTitle)
-                .foregroundStyle(Color.cfSecondaryLabel)
-            Text("Couldn't Load Notebook")
-                .font(.headline)
-            Text(error.localizedDescription)
-                .font(.callout)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, .cfSpacing24)
-            Button("Retry") { Task { await notebookModel.refresh() } }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.cfAccent)
-        }
-        .padding(.cfSpacing32)
-    }
 }
 
 // MARK: - TypeFilterChip
@@ -321,35 +279,6 @@ private struct TypeFilterChip: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-// MARK: - Row skeleton
-
-private struct NotebookRowSkeleton: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: .cfSpacing12) {
-            RoundedRectangle(cornerRadius: .cfRadius4)
-                .fill(Color.cfSecondaryBackground)
-                .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: .cfSpacing8) {
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(Color.cfSecondaryBackground)
-                    .frame(height: 14)
-                    .frame(maxWidth: 200)
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(Color.cfSecondaryBackground)
-                    .frame(height: 12)
-                    .frame(maxWidth: .infinity)
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(Color.cfSecondaryBackground)
-                    .frame(height: 12)
-                    .frame(maxWidth: 160)
-            }
-        }
-        .padding(.horizontal, .cfSpacing16)
-        .padding(.vertical, .cfSpacing12)
-        .redacted(reason: .placeholder)
     }
 }
 
@@ -382,4 +311,49 @@ private struct NotebookRowSkeleton: View {
         onBookTap: { _ in }
     )
     .dynamicTypeSize(.accessibility3)
+}
+
+#Preview("Notebook Hub — Unsaved Writes") {
+    NotebookHubView(
+        notebookModel: .previewUnsynced,
+        savedModel: .preview,
+        onNavigateToChapter: { _ in },
+        onBookTap: { _ in }
+    )
+}
+
+#Preview("Notebook Hub — Empty") {
+    NotebookHubView(
+        notebookModel: .previewEmpty,
+        savedModel: .preview,
+        onNavigateToChapter: { _ in },
+        onBookTap: { _ in }
+    )
+}
+
+#Preview("Notebook Hub — Loading") {
+    NotebookHubView(
+        notebookModel: .previewLoading,
+        savedModel: .preview,
+        onNavigateToChapter: { _ in },
+        onBookTap: { _ in }
+    )
+}
+
+#Preview("Notebook Hub — Offline") {
+    NotebookHubView(
+        notebookModel: .previewOffline,
+        savedModel: .preview,
+        onNavigateToChapter: { _ in },
+        onBookTap: { _ in }
+    )
+}
+
+#Preview("Notebook Hub — Error") {
+    NotebookHubView(
+        notebookModel: .previewFailed,
+        savedModel: .preview,
+        onNavigateToChapter: { _ in },
+        onBookTap: { _ in }
+    )
 }

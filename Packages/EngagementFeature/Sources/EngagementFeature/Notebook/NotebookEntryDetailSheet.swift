@@ -11,6 +11,9 @@ import Models
 struct NotebookEntryDetailSheet: View {
 
     let entry: NotebookEntry
+    /// The server has not accepted this entry's latest edit. The editor opens on
+    /// the reader's own text and says plainly that it is not saved.
+    let isUnsynced: Bool
     let onSave: (String, [String]) -> Void
     let onDelete: () -> Void
     let onNavigateToChapter: ((bookId: String, chapterNumber: Int)) -> Void
@@ -23,11 +26,13 @@ struct NotebookEntryDetailSheet: View {
 
     init(
         entry: NotebookEntry,
+        isUnsynced: Bool = false,
         onSave: @escaping (String, [String]) -> Void,
         onDelete: @escaping () -> Void,
         onNavigateToChapter: @escaping ((bookId: String, chapterNumber: Int)) -> Void
     ) {
         self.entry = entry
+        self.isUnsynced = isUnsynced
         self.onSave = onSave
         self.onDelete = onDelete
         self.onNavigateToChapter = onNavigateToChapter
@@ -39,6 +44,10 @@ struct NotebookEntryDetailSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: .cfSpacing20) {
+                    if isUnsynced {
+                        unsavedNotice
+                    }
+
                     // Context header
                     contextSection
 
@@ -110,6 +119,19 @@ struct NotebookEntryDetailSheet: View {
     }
 
     // MARK: - Sub-views
+
+    /// The unsaved-edit treatment. The text below it is the reader's own, taken
+    /// from the durable outbox — not the server's older copy — and this says so
+    /// rather than letting the editor imply the change landed.
+    private var unsavedNotice: some View {
+        CFInlineStateView(
+            state: CFInlineState(
+                kind: .error,
+                title: "Not Saved to Your Account",
+                message: "This is the text you wrote. It's kept on this device, and ChapterFlow hasn't been able to save it to your account."
+            )
+        )
+    }
 
     private var contextSection: some View {
         VStack(alignment: .leading, spacing: .cfSpacing4) {
@@ -310,6 +332,16 @@ private struct FlowLayout: Layout {
 #Preview("Detail Sheet — Note") {
     NotebookEntryDetailSheet(
         entry: NotebookEntry.previewEntries[0],
+        onSave: { _, _ in },
+        onDelete: {},
+        onNavigateToChapter: { _ in }
+    )
+}
+
+#Preview("Detail Sheet — Unsaved Edit") {
+    NotebookEntryDetailSheet(
+        entry: NotebookEntry.previewEntries[0].replacingContent("what I actually wrote"),
+        isUnsynced: true,
         onSave: { _, _ in },
         onDelete: {},
         onNavigateToChapter: { _ in }

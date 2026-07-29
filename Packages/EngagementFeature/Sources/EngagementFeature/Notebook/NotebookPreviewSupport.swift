@@ -94,6 +94,51 @@ extension NotebookModel {
         // Default initialState is .loading — no seeding needed
         return NotebookModel(repository: NotebookRepository.preview)
     }
+
+    /// A notebook holding writes the server has never accepted: two entries are
+    /// marked unsaved and the stuck-writes banner is up. This is what the honest
+    /// path actually looks like on today's deployed contract.
+    static var previewUnsynced: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.preview)
+        model.seedForPreview(
+            entries: NotebookEntry.previewEntries,
+            state: .loaded,
+            unsyncedEntryIds: ["entry-1", "entry-3"],
+            blockedMutationCount: 2,
+            retryableBlockedCount: 0,
+            notice: .writeNotSupported
+        )
+        return model
+    }
+
+    static var previewEmpty: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.preview)
+        model.seedForPreview(entries: [], state: .loaded)
+        return model
+    }
+
+    static var previewOffline: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.preview)
+        model.seedForPreview(entries: [], state: .error(.offline))
+        return model
+    }
+
+    static var previewFailed: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.preview)
+        model.seedForPreview(
+            entries: [],
+            state: .error(.server(code: "boom", message: "", requestId: nil))
+        )
+        return model
+    }
+
+    /// A model whose repository speaks to a backend that *does* expose the
+    /// entry-scoped mutation routes. Used to exercise the confirmed-write path.
+    static var previewAcceptingWrites: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.previewAcceptingWrites)
+        model.seedForPreview(entries: NotebookEntry.previewEntries, state: .loaded)
+        return model
+    }
 }
 
 // MARK: - SavedBooksModel preview
@@ -171,6 +216,20 @@ extension NotebookRepository {
             modelContainer: nil
         )
     }
+
+    /// The same fixtures against a backend that exposes the entry-scoped
+    /// mutation routes, so the confirmed-write path can be exercised.
+    static var previewAcceptingWrites: NotebookRepository {
+        let entries = NotebookEntry.previewEntries
+        let savedIds = ["atomic-habits", "deep-work"]
+        let client = NotebookPreviewAPIClient(entries: entries, savedIds: savedIds)
+        return NotebookRepository(
+            apiClient: client,
+            accountId: "preview-account",
+            modelContainer: nil,
+            routes: .entryRoutesAvailable
+        )
+    }
 }
 
 // MARK: - Encoding wrappers (file-level to avoid nested-in-generic errors)
@@ -181,6 +240,20 @@ private struct PreviewEntriesWrapper: Encodable {
 
 private struct PreviewSavedWrapper: Encodable {
     let savedBookIds: [String]
+}
+
+private struct PreviewDeleteWrapper: Encodable {
+    let deleted: Bool
+}
+
+private struct PreviewPatchWrapper: Encodable {
+    struct Entry: Encodable {
+        let entryId: String
+        let content: String?
+        let tags: [String]?
+        let updatedAt: String
+    }
+    let entry: Entry
 }
 
 // MARK: - NotebookPreviewAPIClient
@@ -198,11 +271,24 @@ private final class NotebookPreviewAPIClient: APIClientProtocol, @unchecked Send
 
     func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
         let data: Data
-        switch endpoint.path {
-        case "/book/me/notebook":
+        switch (endpoint.method, endpoint.path) {
+        case (.get, "/book/me/notebook"):
             data = try JSONCoding.encoder.encode(PreviewEntriesWrapper(entries: entries))
-        case "/book/me/saved":
+        case (.get, "/book/me/saved"), (.post, "/book/me/saved"):
             data = try JSONCoding.encoder.encode(PreviewSavedWrapper(savedBookIds: savedIds))
+        case (.delete, _):
+            data = try JSONCoding.encoder.encode(PreviewDeleteWrapper(deleted: true))
+        case (.patch, _):
+            data = try JSONCoding.encoder.encode(
+                PreviewPatchWrapper(
+                    entry: .init(
+                        entryId: "preview-entry",
+                        content: nil,
+                        tags: nil,
+                        updatedAt: "2026-07-01T10:00:00Z"
+                    )
+                )
+            )
         default:
             throw AppError.notFound
         }

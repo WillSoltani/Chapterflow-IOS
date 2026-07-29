@@ -13,12 +13,25 @@ struct NotebookRepositoryTests {
     // MARK: - Helpers
 
     /// Makes a repository backed by a stub client that returns the given fixtures.
+    ///
+    /// `routes` defaults to ``NotebookRouteAvailability/entryRoutesAvailable`` for
+    /// the cases below that exercise the *cache and optimistic-update* mechanics —
+    /// those describe the world in which the entry-scoped routes exist, and must
+    /// keep holding when the backend ships them. The deployed default (no such
+    /// routes) is covered by `NotebookDurabilityTests`, which asserts that nothing
+    /// is sent at all.
     private func makeRepository(
         entries: [NotebookEntry] = NotebookEntry.previewEntries,
-        savedIds: [String] = ["atomic-habits"]
+        savedIds: [String] = ["atomic-habits"],
+        routes: NotebookRouteAvailability = .entryRoutesAvailable
     ) -> NotebookRepository {
         let client = StubNotebookClient(entries: entries, savedIds: savedIds)
-        return NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
+        return NotebookRepository(
+            apiClient: client,
+            accountId: "account-a",
+            modelContainer: nil,
+            routes: routes
+        )
     }
 
     // MARK: - Fetch entries
@@ -109,7 +122,12 @@ struct NotebookRepositoryTests {
         // PartialOfflineStub succeeds for GET /book/me/notebook but throws .offline for PATCH.
         // This seeds the cache then forces the offline code path for the edit.
         let client = PartialOfflineStubClient(entries: NotebookEntry.previewEntries)
-        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
+        let repo = NotebookRepository(
+            apiClient: client,
+            accountId: "account-a",
+            modelContainer: nil,
+            routes: .entryRoutesAvailable
+        )
         _ = try await repo.fetchEntries()  // populate memory cache
 
         let entry = NotebookEntry.previewEntries[0]

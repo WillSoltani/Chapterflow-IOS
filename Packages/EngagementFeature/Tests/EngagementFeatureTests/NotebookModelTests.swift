@@ -138,14 +138,84 @@ struct NotebookModelTests {
         #expect(dates == dates.sorted(by: >))
     }
 
-    @Test("deleteEntry removes entry optimistically")
-    func deleteEntryOptimistic() async {
-        let model = makeModel()
+    @Test("deleteEntry removes the entry when the server accepts the delete")
+    func deleteEntryRemovesOnAcceptedDelete() async {
+        // A backend that exposes the entry-scoped delete route and accepts it.
+        let model = NotebookModel.previewAcceptingWrites
         let initial = model.allEntries.count
         let target = model.allEntries[0].entryId
         await model.deleteEntry(entryId: target)
         #expect(model.allEntries.count == initial - 1)
         #expect(!model.allEntries.map(\.entryId).contains(target))
+    }
+}
+
+// MARK: - Honest write state
+
+/// WP-NOTE-02 — the view model must not turn a refused write into a silent one.
+///
+/// The repository refuses edits and deletes that the deployed backend has no
+/// route for. Everything below asserts that the refusal reaches the screen: the
+/// reader's text stays, the row stays, the entry is marked unsaved, and a
+/// designed notice is raised. `NotebookModel.preview` uses the production default
+/// (``NotebookRouteAvailability/deployed``).
+@Suite("NotebookModel — honest write state")
+@MainActor
+struct NotebookModelHonestStateTests {
+
+    @Test("a refused edit is never shown as saved")
+    func refusedEditIsNotShownAsSaved() async {
+        let model = NotebookModel.preview
+        let target = model.allEntries.first { $0.type == .note }!
+        let original = target.content
+
+        await model.saveEdit(entryId: target.entryId, content: "what I actually wrote", tags: [])
+
+        // The reader's own words are on screen…
+        let shown = model.allEntries.first { $0.entryId == target.entryId }
+        #expect(shown?.content == "what I actually wrote")
+        #expect(shown?.content != original)
+        // …and the app says plainly that they are not saved.
+        #expect(model.mutationNotice == .writeNotSupported)
+    }
+
+    @Test("a refused delete leaves the row on screen")
+    func refusedDeleteKeepsRow() async {
+        let model = NotebookModel.preview
+        let initial = model.allEntries.count
+        let target = model.allEntries[0].entryId
+
+        await model.deleteEntry(entryId: target)
+
+        #expect(model.allEntries.count == initial)
+        #expect(model.allEntries.map(\.entryId).contains(target))
+        #expect(model.mutationNotice == .writeNotSupported)
+    }
+
+    @Test("a write-not-supported notice offers no retry it cannot honour")
+    func unsupportedNoticeIsNotRetryable() {
+        #expect(NotebookMutationNotice.writeNotSupported.isRetryable == false)
+        #expect(NotebookMutationNotice.queuedOffline.isRetryable == false)
+        #expect(NotebookMutationNotice.writeFailed.isRetryable)
+    }
+
+    @Test("an accepted edit clears the notice and shows the confirmed entry")
+    func acceptedEditClearsNotice() async {
+        let model = NotebookModel.previewAcceptingWrites
+        let target = model.allEntries[0].entryId
+        await model.saveEdit(entryId: target, content: "confirmed", tags: [])
+        #expect(model.mutationNotice == nil)
+        #expect(model.unsyncedEntryIds.isEmpty)
+    }
+
+    @Test("dismissing the notice does not un-mark the unsaved entries")
+    func dismissKeepsUnsyncedMarkers() async {
+        let model = NotebookModel.previewUnsynced
+        #expect(model.isUnsynced("entry-1"))
+        model.dismissMutationNotice()
+        #expect(model.mutationNotice == nil)
+        #expect(model.isUnsynced("entry-1"))
+        #expect(model.blockedMutationCount == 2)
     }
 }
 
