@@ -23,7 +23,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + Packages/Networking",
       "fixSpec": "Change deleteNotebookEntry to Endpoint(method: .delete, path: \"/book/me/notebook\", query: [URLQueryItem(name: \"id\", value: entryId)]). Function signature is preserved so consumers are unaffected. BLOCKED in WP-CONTRACT-02: editing the live producer trips verify_ios_incremental_contract_drift.py (fail-closed) and requires regenerating the pinned contract-bundle.json via the backend-owned generator.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read app/app/api/book/me/notebook/ in the deployed backend reference: the directory contains route.ts and nothing else — there is no [entryId] segment on disk, so DELETE /book/me/notebook/{entryId} resolves to no handler. Still open. The native delete is NOT silently lost: SyncEngine retains the journal row on 404 (SyncEngineTests: 'unknown notebook delete 404 remains a retained failure') and NotebookRepository now retains it too instead of dropping it."
+      }
     },
     {
       "operationId": "notebook.patch",
@@ -38,7 +45,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + backend note-update decision",
       "fixSpec": "Route to PATCH /book/me/notebook with highlightId in the body; see the notebook.patch request_body finding for the body contract, which requires a backend decision (the route only updates highlight color/snippet/anchor, not note content/tags).",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The reader's typed text is no longer discarded when the replay is refused — NotebookRepository retains it, counts it, and reports the failure (EngagementFeatureTests: 'Notebook durability')."
+      }
     },
     {
       "operationId": "quiz-check.post",
@@ -68,7 +82,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
       "fixSpec": "Send the numeric chapter as ?chapter=<int>; reconcile the iOS notebook chapter identity (string chapterId) with the backend integer chapterNumber across the notebook model.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read parseChapterFilter in app/app/api/book/me/notebook/route.ts. Confirmed: the chapter filter reads the integer `chapter` param and ignores the iOS `chapterId` string. Still open."
+      }
     },
     {
       "operationId": "notebook.post",
@@ -83,7 +104,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
       "fixSpec": "For highlights: send chapterNumber:Int, top-level snippet, color, and the backend HighlightAnchor. Notes/bookmarks require a separate backend route or must be dropped from the native create path. Consumers live outside WP-CONTRACT-02 write roots.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route."
+      }
     },
     {
       "operationId": "notebook.post",
@@ -98,7 +126,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
       "fixSpec": "Decode { entry: NotebookEntry } and read entry.id (formatted 'highlight:<uuid>'). Note the id prefix when later calling delete.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route."
+      }
     },
     {
       "operationId": "notebook.patch",
@@ -113,7 +148,14 @@
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
       "fixSpec": "Requires a product/backend decision: either add a note content/tags update route, or remove the native note-update path. Not unilaterally fixable on iOS.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The reader's typed text is no longer discarded when the replay is refused — NotebookRepository retains it, counts it, and reports the failure (EngagementFeatureTests: 'Notebook durability')."
+      }
     },
     {
       "operationId": "ask-book.post",
@@ -145,5 +187,18 @@
       "fixSpec": "Decode the raw AudioNarrationPlan directly (or via decodeFirst against both the raw and enveloped shapes) rather than requiring a { plan } wrapper.",
       "status": "open_routed"
     }
-  ]
+  ],
+  "wpNote02": {
+    "summary": "WP-NOTE-02 independently re-verified the four notebook drifts against the deployed backend reference and confirmed every one is still present. No producer path or wire shape was changed: correcting them requires regenerating the sealed contract-bundle.json with the backend-owned generator (absent from this repo), and the existing NetworkingTests/SyncEngineTests assertions deliberately pin the drifted producers. WP-NOTE-02 instead made the CONSUMERS honest — no failed write is discarded, no unconfirmed write is presented as saved, and no confirmed create is sent twice.",
+    "consumerHardening": [
+      "SyncEngine: a create the server confirmed is reconciled even while the drain is cancelled, so a torn-down scope can no longer cause a duplicate POST (the backend mints a new id per POST and does not dedupe on the idempotency key at this revision).",
+      "EngagementFeature NotebookRepository: only a server-confirmed apply removes an outbox row; refusals retain the reader's text, stop retrying at a ceiling, and stay counted.",
+      "EngagementFeature NotebookRepository: every durable cache key is account-scoped, so an A->B switch cannot surface A's notes or replay A's queued writes."
+    ],
+    "stillRouted": [
+      "notebook.delete / notebook.patch path correction (Packages/Networking + sealed contract-inventory regeneration).",
+      "notebook.post request body + response envelope correction (same, plus the note/bookmark create decision).",
+      "Backend: no note/bookmark create route and no note content/tags update route exists; native note editing cannot converge until one is added."
+    ]
+  }
 }

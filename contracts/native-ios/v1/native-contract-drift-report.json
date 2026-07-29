@@ -288,7 +288,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
       "severity": "minor",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read parseChapterFilter in app/app/api/book/me/notebook/route.ts. Confirmed: the chapter filter reads the integer `chapter` param and ignores the iOS `chapterId` string. Still open.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:162-192",
@@ -303,7 +310,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
       "severity": "major",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:192-218; notebook-highlights-core.ts:222-244",
@@ -318,7 +332,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
       "severity": "major",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:196-223",
@@ -333,7 +354,14 @@
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
       "severity": "major",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. Still open. The reader's typed text is no longer discarded when the replay is refused — NotebookRepository retains it, counts it, and reports the failure (EngagementFeatureTests: 'Notebook durability').",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:237-241,384-388",
