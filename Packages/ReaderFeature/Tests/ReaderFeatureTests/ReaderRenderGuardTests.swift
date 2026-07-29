@@ -42,7 +42,11 @@ private func assertRenders(
 ) {
     let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
     renderer.scale = 2
-    #expect(renderer.cgImage != nil, label)
+#if canImport(AppKit)
+    #expect(renderer.nsImage != nil, label)
+#else
+    #expect(renderer.uiImage != nil, label)
+#endif
 }
 
 @MainActor
