@@ -67,6 +67,23 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// caller's "keep the time banked" path.
     public var acceptsIncrements = true
 
+    /// Every attempted `enqueueUnpostedReadingSession` — the durable hand-off
+    /// of reading time the server did not take. Recorded whether or not the
+    /// simulated outbox accepts it.
+    public private(set) var outboxEnqueues: [OutboxEnqueue] = []
+
+    /// Whether the simulated outbox accepts the hand-off. `false` exercises the
+    /// caller's "keep it banked, do not report it recorded" path.
+    public var acceptsOutboxEnqueue = true
+
+    public struct OutboxEnqueue: Sendable {
+        public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
+        public let deltaMs: Int
+        public let occurredAt: Date
+    }
+
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
     private var positions: [String: Int] = [:]
 
@@ -127,6 +144,22 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
             bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post?.deltaMs
         ))
         return post != nil && acceptsIncrements
+    }
+
+    public func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        outboxEnqueues.append(OutboxEnqueue(
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            deltaMs: post.deltaMs,
+            occurredAt: post.occurredAt
+        ))
+        return acceptsOutboxEnqueue
     }
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {

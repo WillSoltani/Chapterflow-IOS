@@ -140,7 +140,7 @@ public final class ReaderModel {
 
     // MARK: - Internal
 
-    @ObservationIgnored private let repository: any ReaderRepository
+    @ObservationIgnored let repository: any ReaderRepository
     @ObservationIgnored private let annotationRepository: (any AnnotationRepository)?
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let store: KeyValueStore
@@ -157,15 +157,15 @@ public final class ReaderModel {
 
     /// The active reading-session ID. Client-minted: the deployed
     /// `POST /book/me/reading-sessions` issues none.
-    @ObservationIgnored private var sessionId: String?
+    @ObservationIgnored var sessionId: String?
 
     /// Timestamp of the last scroll activity. Heartbeats are skipped when stale.
-    @ObservationIgnored private var lastActivityDate: Date = Date()
+    @ObservationIgnored var lastActivityDate: Date = Date()
 
     /// Measured reading time not yet accepted by the server. This is the number
     /// the product reports back as "minutes read", so it only ever holds time
     /// that was actually observed, and only releases time the server confirmed.
-    @ObservationIgnored private var accrual = ReadingSessionAccrual()
+    @ObservationIgnored var accrual = ReadingSessionAccrual()
 
     /// Test seam for the accrual clock. Production uses the real clock.
     @ObservationIgnored var readingClock: @Sendable () -> Date = { Date() }
@@ -174,15 +174,8 @@ public final class ReaderModel {
     /// Exposed for tests and diagnostics; never presented as recorded time.
     var unconfirmedReadingMs: Int { accrual.unconfirmedMs }
 
-    /// The instant up to which reading may be credited: `now` while the reader
-    /// is active, otherwise the last observed activity — an idle tail is not
-    /// reading, and the same rule governs heartbeats and teardown.
-    private func creditableInstant(_ now: Date) -> Date {
-        now.timeIntervalSince(lastActivityDate) < Self.inactivityThreshold ? now : lastActivityDate
-    }
-
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var bookStateTask: Task<Void, Never>?
     @ObservationIgnored private var recommendationTask: Task<Void, Never>?
     @ObservationIgnored private var navTask: Task<Void, Never>?
@@ -290,14 +283,21 @@ public final class ReaderModel {
                 let accepted = await repo.endReadingSession(
                     bookId: bId, chapterId: chapterId, sessionId: sid, post: post
                 )
-                guard let post else { return }
-                if accepted {
-                    self.accrual.confirmPost(post.token)
-                } else {
-                    // Unrecorded: keep the time and free the latch so it can be
-                    // retried verbatim rather than lost or duplicated.
-                    self.accrual.releasePost(post.token)
+                if let post {
+                    if accepted {
+                        self.accrual.confirmPost(post.token)
+                    } else {
+                        // Unrecorded: keep the time and free the latch so it can
+                        // be retried verbatim rather than lost or duplicated.
+                        self.accrual.releasePost(post.token)
+                    }
                 }
+                // This model is going away. Anything the server did not take is
+                // real reading time, so it is handed to the durable outbox
+                // rather than dying with the view.
+                await self.bankUnconfirmedReadingTimeDurably(
+                    bookId: bId, chapterId: chapterId, sessionId: sid, at: credited
+                )
             }
             patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)
         }
@@ -359,62 +359,6 @@ public final class ReaderModel {
     /// Dismisses the loop-completion overlay without navigating away.
     public func dismissLoopComplete() {
         isLoopComplete = false
-    }
-
-    // MARK: - Heartbeats
-
-    /// Starts the 30-second heartbeat loop.
-    public func startHeartbeats() {
-        stopHeartbeats()
-        guard case .loaded(let controlsModel) = phase else { return }
-        let chapterId = controlsModel.resolvedChapter.chapterId
-        let bId = bookId
-        let repo = repository
-        heartbeatTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                guard !Task.isCancelled, let self else { return }
-                await self.sendReadingIncrement(bookId: bId, chapterId: chapterId, repo: repo)
-            }
-        }
-    }
-
-    /// One heartbeat pass: measure, post, and only then release the time.
-    ///
-    /// Sleeping across a background gap makes the tick arrive late, so the
-    /// accrual — not the tick count — decides how much time is real, and a gap
-    /// longer than ``ReadingSessionContract/maxCountedGapSeconds`` contributes
-    /// nothing. Time that the server does not accept stays banked for the next
-    /// pass under the same post identity, so it is neither lost nor counted
-    /// twice — and while this pass is in flight the accrual hands that interval
-    /// to no one else, because the deployed route is an unconditional ADD.
-    func sendReadingIncrement(
-        bookId: String,
-        chapterId: String,
-        repo: any ReaderRepository
-    ) async {
-        let now = readingClock()
-        let isActive = now.timeIntervalSince(lastActivityDate) < Self.inactivityThreshold
-        let credited = creditableInstant(now)
-        // An idle reader stops the clock at their last observed activity, so the
-        // idle tail is never counted — but whatever was genuinely read before it
-        // is still flushed rather than held until teardown.
-        if !isActive { accrual.park(at: credited) }
-        guard let post = accrual.beginPost(at: credited) else { return }
-        let accepted = await repo.postReadingHeartbeat(
-            bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
-        )
-        if accepted {
-            accrual.confirmPost(post.token)
-        } else {
-            accrual.releasePost(post.token)
-        }
-    }
-
-    /// Stops the heartbeat loop.
-    public func stopHeartbeats() {
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
     }
 
     // MARK: - Private

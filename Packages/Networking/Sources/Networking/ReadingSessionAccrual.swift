@@ -183,6 +183,11 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
     /// Total measured time not yet accepted, including any in-flight post.
     public var unconfirmedMs: Int { bankedMs + (inFlight?.deltaMs ?? 0) }
 
+    /// Whether the clock is running. `false` after ``park(at:)`` and before the
+    /// first observation — the caller must not re-anchor a parked accrual, or a
+    /// paused reader/listener would silently start accruing again.
+    public var isMeasuring: Bool { anchor != nil }
+
     /// Records that the reader is active at `now`, banking the interval since the
     /// previous observation when that interval is short enough to be real.
     public mutating func observeActivity(at now: Date) {

@@ -52,6 +52,29 @@ public protocol ReaderRepository: Sendable {
         post: ReadingSessionAccrual.PendingPost?
     ) async -> Bool
 
+    /// Durably queues a measured increment the server did NOT accept.
+    ///
+    /// Reading time measured offline used to live only in the reader model's
+    /// accrual, which is per-push `@State`: popping the view or killing the app
+    /// discarded it and the user recorded zero minutes for a session they
+    /// really read. The increment is handed to the SYNC-03 outbox instead, so it
+    /// converges on reconnect still carrying its own `occurredAt` — the key the
+    /// route uses to pick the reading DAY (`…/reading-sessions/route.ts:56-60`).
+    ///
+    /// Enqueuing the same interval twice is a no-op: the row's identity is
+    /// derived from the book, chapter, session, and accrual token, and the
+    /// outbox key is unique. That matters because the deployed route is not
+    /// idempotent (`book-metrics-repo.ts:111`).
+    ///
+    /// - Returns: `true` only when the increment is durably owned by the
+    ///   outbox. The caller must keep it banked otherwise — never both.
+    func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
+
     /// Fetches the book-level state including per-chapter applicationStates.
     /// Used to drive the two-axis completion display (knowledge + application).
     func getBookState(bookId: String) async throws -> BookStateResponse

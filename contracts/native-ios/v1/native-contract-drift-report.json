@@ -404,7 +404,7 @@
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60",
       "backendSurface": "body { bookId, deltaMs: Int 1…3_600_000 (REQUIRED), occurredAt?: ISO-8601 }",
       "closedBy": "WP-CONTRACT-03",
-      "closedEvidence": "postReadingSessionEvent now requires deltaMs and validates it against the deployed 1…3_600_000 range before building the request (ReadingSessionContract.validate). ReaderModel owns a ReadingSessionAccrual that measures real elapsed active reading, clamps it, and keeps it banked until the server accepts it; a failed post is re-sent verbatim under the same token. Duplicate TRANSMISSION is prevented by the accrual's single-flight latch, not by the idempotency key — see the reading-sessions.post idempotency entry, which stays OPEN against the backend. Pinned by DeployedWireContractTests.readingSessionSendsDeltaMs / readingSessionRejectsOutOfRangeDelta, ReadingSessionAccrualTests, and ReadingTimeAccountingTests.teardownDoesNotResendAnInFlightPost.",
+      "closedEvidence": "postReadingSessionEvent now requires deltaMs and validates it against the deployed 1…3_600_000 range before building the request (ReadingSessionContract.validate). ReaderModel owns a ReadingSessionAccrual that measures real elapsed active reading, clamps it, and keeps it banked until the server accepts it; a failed post is re-sent verbatim under the same token. Duplicate TRANSMISSION is prevented by the accrual's single-flight latch, not by the idempotency key — see the reading-sessions.post idempotency entry, which stays OPEN against the backend. Pinned by DeployedWireContractTests.readingSessionSendsDeltaMs / readingSessionRejectsOutOfRangeDelta, ReadingSessionAccrualTests, and ReadingTimeAccountingTests.teardownDoesNotResendAnInFlightPost. Round 2: measured time no longer dies with the view. ReaderModel.onDisappear hands every increment the server did not accept to the SYNC-03 outbox (LiveReaderRepository.enqueueUnpostedReadingSession → PendingMutation kind .readingSession), so SyncDispatch.dispatchReadingSession — previously dead code with no producer — drains it on reconnect still carrying its original occurredAt. Ownership moves atomically: the bank is only cleared after the outbox reports the row durable, and a refused enqueue keeps the time banked. Pinned by DurableReadingTimeTests (row written on teardown with the right deltaMs/occurredAt; one drained POST; a replayed drain transmits nothing; a refused enqueue leaves the time unconfirmed).",
       "dimension": "request_body",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Send the measured deltaMs (and occurredAt, which selects the server reading-day bucket).",
@@ -441,8 +441,8 @@
     {
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52",
       "backendSurface": "same route as reading-sessions: deltaMs REQUIRED",
-      "closedBy": "WP-CONTRACT-03 (wire shape only)",
-      "closedEvidence": "postAudioSessionEvent now derives deltaMs from listeningSeconds (AudioPlayerModel.startHeartbeat resets its window on each 30 s tick, so the value is already incremental), clamps it to the deployed ceiling, and throws ReadingSessionContractError rather than sending a lifecycle-only event with no increment. The AIFeature call site is source-compatible and already uses try?, so a zero-increment event is dropped instead of 400ing. Pinned by DeployedWireContractTests.audioSessionSendsDeltaMs / audioSessionRejectsZeroIncrement. NOTE: the AIFeature consumer itself was not modified (outside WP-CONTRACT-03 write roots); it inherits the corrected wire. The WIRE is now correct; the VALUE it carries is not — see `remaining` and the paired increment_source entry. `source: \"audio\"` is inert: no deployed route reads it, and listening time is credited purely by deltaMs.",
+      "closedBy": "WP-CONTRACT-03 (wire shape) + WP-CONTRACT-03 round 2 (increment source)",
+      "closedEvidence": "postAudioSessionEvent derives deltaMs from the incremental listeningSeconds, clamps it to the deployed ceiling, and throws ReadingSessionContractError rather than sending a lifecycle-only event with no increment (DeployedWireContractTests.audioSessionSendsDeltaMs / audioSessionRejectsZeroIncrement). The value it now carries is truthful wall-clock listening — see the paired increment_source entry, closed in round 2. `source: \"audio\"` is inert: no deployed route reads it, and listening time is credited purely by deltaMs.",
       "dimension": "request_body",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Derive deltaMs from the INCREMENTAL listeningSeconds the audio heartbeat already computes.",
@@ -453,11 +453,10 @@
       "iosProducer": "Endpoints.postAudioSessionEvent@Packages/Networking/Sources/Networking/Endpoint.swift",
       "iosSurface": "body { event, bookId, chapterNumber, sessionId, listeningSeconds, source } — no deltaMs",
       "operationId": "audio-sessions.post",
-      "remaining": "The request shape is fixed, but this path was previously DEAD (every request 400'd), so fixing it activates whatever the producer computes — and the producer does not measure wall-clock listening. See the audio-sessions.post increment_source entry.",
       "resolutionOwner": "ios",
       "routedTo": "WP-CONTRACT-03 / Packages/Networking",
       "severity": "critical",
-      "status": "partially_closed"
+      "status": "closed"
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-185",
@@ -480,7 +479,7 @@
     {
       "backendSourceRef": "app/app/api/book/_lib/book-metrics-repo.ts:111 (UpdateExpression \"ADD totalActiveMs :delta\"); grep over app/ finds no Idempotency-Key reader outside a comment in app/app/api/book/billing/webhook/route.ts:466",
       "backendSurface": "no route reads an Idempotency-Key header; the write is an unconditional additive ADD",
-      "clientMitigation": "ReadingSessionAccrual.beginPost is single-flight: while an interval is being transmitted it returns nil instead of handing the same PendingPost to a second sender, and the interval is re-offered only after releasePost reports the attempt failed. This closes the observed in-app double-post (heartbeat in flight + onDisappear/reload on the same MainActor). It does NOT cover duplicate delivery below the client. Pinned by ReadingTimeAccountingTests.teardownDoesNotResendAnInFlightPost and ReadingSessionAccrualTests.inFlightIntervalIsSingleFlight.",
+      "clientMitigation": "ReadingSessionAccrual.beginPost is single-flight: while an interval is being transmitted it returns nil instead of handing the same PendingPost to a second sender, and the interval is re-offered only after releasePost reports the attempt failed. This closes the observed in-app double-post (heartbeat in flight + onDisappear/reload on the same MainActor). It does NOT cover duplicate delivery below the client. Pinned by ReadingTimeAccountingTests.teardownDoesNotResendAnInFlightPost and ReadingSessionAccrualTests.inFlightIntervalIsSingleFlight. Round 2 adds the durable half: the outbox row minted on teardown carries a deterministic mutationId (reading-session:<bookId>:<chapterId>:<sessionId>:<accrual token>) on a uniquely keyed PendingMutation, so re-offering the same interval cannot queue a second additive increment, and an applied row is deleted so a replayed drain transmits nothing (DurableReadingTimeTests.enqueueIsIdempotentPerInterval / drainPostsOnceAndDoesNotDoubleCredit).",
       "dimension": "idempotency",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Make the increment idempotent server-side: read the Idempotency-Key header (or an explicit client increment id) and record applied keys per user+reading-day, skipping the ADD for a key already applied. Until then the reported reading total is only as accurate as the client's single-flight.",
@@ -500,20 +499,22 @@
     {
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60; app/app/api/book/_lib/book-metrics-repo.ts:111",
       "backendSurface": "deltaMs is added to the reading day as ACTIVE TIME (ADD totalActiveMs :delta) and surfaced to the user as minutes read/listened",
+      "closedBy": "WP-CONTRACT-03 round 2",
+      "closedEvidence": "AudioPlayerModel no longer derives an increment from the playback cursor. It owns a ReadingSessionAccrual driven by an injected NET-02 wall clock (AudioPlayerModel.listeningClock): playback rate never enters the arithmetic, seek/skipForward/skipBackward/setRate and .rateChanged re-anchor by banking the real elapsed time first, and .playingChanged parks the clock so a pause, an interruption, or an unplugged headphone credits nothing. A gap longer than ReadingSessionContract.maxCountedGapSeconds (a suspended app) folds to zero, and every post is clamped into the deployed 1…3_600_000 range and released only on server acceptance under the accrual's single-flight latch. A lifecycle-only 'start' is no longer dispatched at all. Pinned by ListeningTimeAccountingTests: 30 s of wall clock at 2.0x with the media cursor at 60 s credits 30000 ms; a 60 s forward skip adds nothing; pause/resume credits only real elapsed play; the posted value equals the measured increment and is single-flight.",
       "dimension": "increment_source",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Measure elapsed WALL CLOCK between heartbeat ticks (or accrue via ReadingSessionAccrual, which already caps a gap at maxCountedGapSeconds so a backgrounded or interrupted player contributes nothing) and re-anchor on seek, rate change, pause, and route change. Do not derive an active-time increment from the playback cursor.",
       "impact": "deltaMs is derived from MEDIA time, not elapsed wall clock, so listening minutes inflate: at 2.0x a 30 s wall-clock heartbeat posts 60000 ms, and skipping forward 10 minutes then pausing posts ~600000 ms of listening that never happened. The same inflation lands in the reading-day total the reader UI reports. Playback slower than 1.0x under-counts by the same mechanism.",
       "iosConsumers": [
-        "Packages/Networking/Sources/Networking/Endpoint+ReadingSessions.swift (postAudioSessionEvent)"
+        "Packages/Networking/Sources/Networking/Endpoint.swift (postAudioSessionEvent)"
       ],
-      "iosProducer": "AudioPlayerModel.startHeartbeat / the pause and chapter-end posts@Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel.swift (currentGlobalTime is the playback cursor updated from .timeUpdated; listeningStartTime is never re-anchored on a seek)",
+      "iosProducer": "AudioPlayerModel listening accrual@Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel+ListeningTime.swift",
       "iosSurface": "listeningSeconds = currentGlobalTime - listeningStartTime (MEDIA position), converted 1:1 into deltaMs",
       "operationId": "audio-sessions.post",
       "resolutionOwner": "ios",
-      "routedTo": "WP-AUDIO / Packages/AIFeature (OUTSIDE WP-CONTRACT-03 write roots)",
+      "routedTo": "WP-CONTRACT-03 round 2 / Packages/AIFeature (write root opened by root adjudication)",
       "severity": "major",
-      "status": "open_routed"
+      "status": "closed"
     }
   ],
   "undocumentedDriftCount": 0,

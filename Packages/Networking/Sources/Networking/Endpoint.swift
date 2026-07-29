@@ -12,6 +12,10 @@ public enum HTTPMethod: String, Sendable {
 /// A value-type description of a single API request, resolved against
 /// `AppConfig.apiBaseURL` by the ``APIClient``. `Sendable`: any request body is
 /// encoded to `Data` at construction, so it can cross actor boundaries freely.
+///
+/// Request bodies live in `EndpointWireBodies.swift`; this type, ``HTTPMethod``
+/// and its initializers must stay HERE — the contract verifier resolves all
+/// three from this exact path and recognises no factory without them.
 public struct Endpoint: Sendable, Equatable {
     /// The HTTP method.
     public let method: HTTPMethod
@@ -33,11 +37,8 @@ public struct Endpoint: Sendable, Equatable {
 
     /// Creates an endpoint with an already-encoded (or absent) body.
     public init(
-        method: HTTPMethod,
-        path: String,
-        query: [URLQueryItem] = [],
-        httpBody: Data? = nil,
-        requiresAuth: Bool = true
+        method: HTTPMethod, path: String, query: [URLQueryItem] = [],
+        httpBody: Data? = nil, requiresAuth: Bool = true
     ) {
         self.method = method
         self.path = path
@@ -46,19 +47,13 @@ public struct Endpoint: Sendable, Equatable {
         self.requiresAuth = requiresAuth
     }
 
-    /// Creates an endpoint, encoding the given `Encodable` body with the shared
-    /// ``JSONCoding/encoder``.
+    /// Creates an endpoint, encoding `body` with the shared ``JSONCoding/encoder``.
     public init<Body: Encodable>(
-        method: HTTPMethod,
-        path: String,
-        query: [URLQueryItem] = [],
-        body: Body,
-        requiresAuth: Bool = true
+        method: HTTPMethod, path: String, query: [URLQueryItem] = [],
+        body: Body, requiresAuth: Bool = true
     ) throws {
         self.init(
-            method: method,
-            path: path,
-            query: query,
+            method: method, path: path, query: query,
             httpBody: try JSONCoding.encoder.encode(body),
             requiresAuth: requiresAuth
         )
@@ -132,9 +127,8 @@ public enum Endpoints {
 
     /// `POST /book/me/saved` → `{ savedBookIds: [...] }` — toggle a book's saved state.
     public static func toggleSaved(bookId: String, saved: Bool) throws -> Endpoint {
-        struct Body: Encodable { let bookId: String; let saved: Bool }
-        return try Endpoint(method: .post, path: "/book/me/saved",
-                            body: Body(bookId: bookId, saved: saved))
+        try Endpoint(method: .post, path: "/book/me/saved",
+                     body: SavedToggleBody(bookId: bookId, saved: saved))
     }
 
     /// `GET /book/me/books/{bookId}/state` → `{ state, applicationStates }`.
@@ -144,26 +138,18 @@ public enum Endpoints {
 
     /// `POST /book/me/books/{bookId}/start` — start/own a book (consumes a free slot or requires Pro).
     public static func startBook(bookId: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/books/\(bookId)/start", body: Body())
+        try Endpoint(method: .post, path: "/book/me/books/\(bookId)/start", body: EmptyRequestBody())
     }
 
     // MARK: - Reader
 
     /// `PATCH /book/me/books/{bookId}/state` — advance the cursor (forward-only; gating is server-truth).
     /// Only sends `lastReadChapterId` and `currentChapterId` — never touches locked/completed sets.
-    public static func patchBookCursor(
-        bookId: String,
-        chapterId: String
-    ) throws -> Endpoint {
-        struct Body: Encodable {
-            let lastReadChapterId: String
-            let currentChapterId: String
-        }
-        return try Endpoint(
+    public static func patchBookCursor(bookId: String, chapterId: String) throws -> Endpoint {
+        try Endpoint(
             method: .patch,
             path: "/book/me/books/\(bookId)/state",
-            body: Body(lastReadChapterId: chapterId, currentChapterId: chapterId)
+            body: CursorPatchBody(lastReadChapterId: chapterId, currentChapterId: chapterId)
         )
     }
 
@@ -171,11 +157,10 @@ public enum Endpoints {
     ///
     /// Server stores `preferredVariant` in `BookProgress`. Best-effort; caller may discard the result.
     public static func patchBookPreferredVariant(bookId: String, preferredVariant: String) throws -> Endpoint {
-        struct Body: Encodable { let preferredVariant: String }
-        return try Endpoint(
+        try Endpoint(
             method: .patch,
             path: "/book/me/books/\(bookId)/state",
-            body: Body(preferredVariant: preferredVariant)
+            body: PreferredVariantBody(preferredVariant: preferredVariant)
         )
     }
 
@@ -206,14 +191,10 @@ public enum Endpoints {
     /// - Parameter action: `nil`/omitted to buy the item (costs flow points); `"equip"` to
     ///   activate an already-owned cosmetic without spending points.
     public static func redeemFlowPoints(itemId: String, action: String? = nil) throws -> Endpoint {
-        struct Body: Encodable {
-            let itemId: String
-            let action: String?
-        }
-        return try Endpoint(
+        try Endpoint(
             method: .post,
             path: "/book/me/flow-points/redeem",
-            body: Body(itemId: itemId, action: action)
+            body: RedeemFlowPointsBody(itemId: itemId, action: action)
         )
     }
 
@@ -241,12 +222,11 @@ public enum Endpoints {
     ///   - cardId: The card being graded.
     ///   - rating: FSRS rating 1=Again, 2=Hard, 3=Good, 4=Easy.
     public static func gradeReviewCard(cardId: String, rating: Int) throws -> Endpoint {
-        struct Body: Encodable { let rating: Int }
         let encoded = cardId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cardId
         return try Endpoint(
             method: .post,
             path: "/book/me/reviews/\(encoded)",
-            body: Body(rating: rating)
+            body: ReviewGradeBody(rating: rating)
         )
     }
 
@@ -282,8 +262,7 @@ public enum Endpoints {
     /// Throws `.server(code: "gift_already_claimed", ...)` if redeemed.
     /// Throws `.server(code: "gift_expired", ...)` if the code is expired.
     public static func claimGift(code: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/gifts/\(code)/claim", body: Body())
+        try Endpoint(method: .post, path: "/book/me/gifts/\(code)/claim", body: EmptyRequestBody())
     }
 
     /// `POST /book/me/gifts` — create a new shareable gift code.
@@ -291,8 +270,7 @@ public enum Endpoints {
     /// - Parameter giftType: The product to gift (e.g. `"pro_week"`).
     /// Returns the newly created `Gift` containing the unique share code.
     public static func createGift(giftType: String) throws -> Endpoint {
-        struct Body: Encodable { let giftType: String }
-        return try Endpoint(method: .post, path: "/book/me/gifts", body: Body(giftType: giftType))
+        try Endpoint(method: .post, path: "/book/me/gifts", body: CreateGiftBody(giftType: giftType))
     }
 
     /// `PATCH /book/me/settings` — persists editable profile fields (display name, avatar emoji, etc.).
@@ -368,8 +346,7 @@ public enum Endpoints {
     ///   ``NotebookUpdateRequest/hasServerApplicableFields`` is false
     ///   (`notebook-highlights-core.ts:208-221`).
     public static func patchNotebookEntry(
-        entryId: String,
-        body: NotebookUpdateRequest
+        entryId: String, body: NotebookUpdateRequest
     ) throws -> Endpoint {
         guard body.hasServerApplicableFields else {
             throw NotebookContractError.unsupportedUpdateFields
@@ -386,6 +363,61 @@ public enum Endpoints {
         )
     }
 
+    // MARK: - Reading & listening sessions
+
+    /// `POST /book/me/reading-sessions` — records `deltaMs` of newly-elapsed
+    /// active reading.
+    ///
+    /// An increment SINK, not a session lifecycle: an integer `deltaMs` in
+    /// 1…3_600_000 is required and the answer carries no session identity
+    /// (`…/reading-sessions/route.ts:52,135`).
+    ///
+    /// - Parameter increment: its `occurredAt` picks the server-side reading-DAY
+    ///   bucket, so a post replayed from the outbox lands on the day it was read.
+    /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` instead of
+    ///   sending a request the deployed validator would reject with 400.
+    public static func postReadingSessionEvent(
+        event: String, bookId: String, chapterId: String,
+        sessionId: String?, increment: ReadingSessionIncrement
+    ) throws -> Endpoint {
+        try Endpoint(
+            method: .post,
+            path: "/book/me/reading-sessions",
+            body: try ReadingSessionEventBody(
+                event: event, bookId: bookId, chapterId: chapterId,
+                sessionId: sessionId, increment: increment
+            )
+        )
+    }
+
+    /// `POST /book/me/reading-sessions` — an audio listening increment.
+    ///
+    /// Listening is credited by exactly the mechanism reading uses: `deltaMs`.
+    /// `event`, `sessionId`, `listeningSeconds`, and `source` are correlation
+    /// context only — the route reads `bookId`, `deltaMs`, and `occurredAt`
+    /// (`route.ts:44-60`) and no deployed handler reads a `source` key.
+    ///
+    /// `listeningSeconds` must be WALL-CLOCK *active* listening since the last
+    /// posted event, never media position: at 2.0x, 30 s of listening is 30 s
+    /// and a skip adds nothing. `AudioPlayerModel` measures it with a
+    /// ``ReadingSessionAccrual``. A lifecycle-only event is refused, not padded.
+    ///
+    /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
+    ///   increment is absent, non-finite, or rounds below one millisecond.
+    public static func postAudioSessionEvent(
+        event: String, bookId: String, chapterNumber: Int,
+        sessionId: String?, listeningSeconds: Double?
+    ) throws -> Endpoint {
+        try Endpoint(
+            method: .post,
+            path: "/book/me/reading-sessions",
+            body: try AudioSessionEventBody(
+                event: event, bookId: bookId, chapterNumber: chapterNumber,
+                sessionId: sessionId, listeningSeconds: listeningSeconds
+            )
+        )
+    }
+
     // MARK: - Seasonal Events
 
     /// `GET /book/events/active` → `{ event: SeasonalEvent | null }`.
@@ -395,8 +427,7 @@ public enum Endpoints {
 
     /// `POST /book/me/events/{eventId}/join` — join the active event.
     public static func joinEvent(eventId: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/events/\(eventId)/join", body: Body())
+        try Endpoint(method: .post, path: "/book/me/events/\(eventId)/join", body: EmptyRequestBody())
     }
 
     /// `GET /book/me/events/{eventId}/progress` → `{ progress: EventProgress }`.
@@ -407,8 +438,7 @@ public enum Endpoints {
     /// `POST /book/me/events/{eventId}/progress` → `{ progress: EventProgress }`.
     /// Sent after a chapter completes to let the server record the updated count.
     public static func postEventProgress(eventId: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/events/\(eventId)/progress", body: Body())
+        try Endpoint(method: .post, path: "/book/me/events/\(eventId)/progress", body: EmptyRequestBody())
     }
 
     // MARK: - Journeys
@@ -425,8 +455,7 @@ public enum Endpoints {
 
     /// `POST /book/me/journeys/{id}/start` → `{ journey: UserJourney }` — enroll in a journey.
     public static func startJourney(id: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/journeys/\(id)/start", body: Body())
+        try Endpoint(method: .post, path: "/book/me/journeys/\(id)/start", body: EmptyRequestBody())
     }
 
     /// `GET /book/books/{bookId}/concept-graph` → `{ concepts, edges, chapterIntroduces, chapterRequires }`.
@@ -446,22 +475,16 @@ public enum Endpoints {
     ///   - tone: Optional reading-tone preference string (`gentle`/`direct`/`competitive`).
     ///   - conversationHistory: Prior Q&A turns for thread context; nil → fresh question.
     public static func askBook(
-        bookId: String,
-        question: String,
-        selectionContext: String? = nil,
-        tone: String? = nil,
-        conversationHistory: [AskConversationTurn]? = nil
+        bookId: String, question: String, selectionContext: String? = nil,
+        tone: String? = nil, conversationHistory: [AskConversationTurn]? = nil
     ) throws -> Endpoint {
-        struct Body: Encodable {
-            let question: String
-            let context: String?
-            let tone: String?
-            let history: [AskConversationTurn]?
-        }
-        return try Endpoint(
+        try Endpoint(
             method: .post,
             path: "/book/books/\(bookId)/ask",
-            body: Body(question: question, context: selectionContext, tone: tone, history: conversationHistory)
+            body: AskBookBody(
+                question: question, context: selectionContext,
+                tone: tone, history: conversationHistory
+            )
         )
     }
 
@@ -508,28 +531,15 @@ public enum Endpoints {
     ///   - thenStatement: The intended action ("… then I will …").
     ///   - followUpDays: Days until the follow-up reminder fires (3 or 7).
     public static func createCommitment(
-        bookId: String,
-        chapterId: String,
-        ifStatement: String,
-        thenStatement: String,
-        followUpDays: Int
+        bookId: String, chapterId: String, ifStatement: String,
+        thenStatement: String, followUpDays: Int
     ) throws -> Endpoint {
-        struct Body: Encodable {
-            let bookId: String
-            let chapterId: String
-            let ifStatement: String
-            let thenStatement: String
-            let followUpDays: Int
-        }
-        return try Endpoint(
+        try Endpoint(
             method: .post,
             path: "/book/me/commitments",
-            body: Body(
-                bookId: bookId,
-                chapterId: chapterId,
-                ifStatement: ifStatement,
-                thenStatement: thenStatement,
-                followUpDays: followUpDays
+            body: CreateCommitmentBody(
+                bookId: bookId, chapterId: chapterId, ifStatement: ifStatement,
+                thenStatement: thenStatement, followUpDays: followUpDays
             )
         )
     }
@@ -546,18 +556,12 @@ public enum Endpoints {
     ///   - reflection: Free-text reflection text.
     ///   - outcomeRawValue: Raw string for the outcome (`"helped"`, `"partly"`, or `"didnt"`).
     public static func updateCommitment(
-        id: String,
-        reflection: String,
-        outcomeRawValue: String
+        id: String, reflection: String, outcomeRawValue: String
     ) throws -> Endpoint {
-        struct Body: Encodable {
-            let reflection: String
-            let outcome: String
-        }
-        return try Endpoint(
+        try Endpoint(
             method: .patch,
             path: "/book/me/commitments/\(id)",
-            body: Body(reflection: reflection, outcome: outcomeRawValue)
+            body: UpdateCommitmentBody(reflection: reflection, outcome: outcomeRawValue)
         )
     }
 
@@ -570,14 +574,12 @@ public enum Endpoints {
 
     /// `POST /book/me/pairs/invite` → `{ code, inviteLink, expiresAt }`.
     public static func createPairInvite() throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/pairs/invite", body: Body())
+        try Endpoint(method: .post, path: "/book/me/pairs/invite", body: EmptyRequestBody())
     }
 
     /// `POST /book/me/pairs/accept/{code}` → `{ pair }`.
     public static func acceptPairInvite(code: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/pairs/accept/\(code)", body: Body())
+        try Endpoint(method: .post, path: "/book/me/pairs/accept/\(code)", body: EmptyRequestBody())
     }
 
     /// `GET /book/me/pairs/{partnerId}` → `{ pair }`.
@@ -592,7 +594,6 @@ public enum Endpoints {
 
     /// `POST /book/me/pairs/{partnerId}/nudge` — send a nudge notification.
     public static func nudgePartner(partnerId: String) throws -> Endpoint {
-        struct Body: Encodable {}
-        return try Endpoint(method: .post, path: "/book/me/pairs/\(partnerId)/nudge", body: Body())
+        try Endpoint(method: .post, path: "/book/me/pairs/\(partnerId)/nudge", body: EmptyRequestBody())
     }
 }

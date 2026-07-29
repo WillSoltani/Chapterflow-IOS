@@ -1,0 +1,210 @@
+import Foundation
+import Models
+import Networking
+import Persistence
+import Testing
+@testable import AIFeature
+
+// WP-CONTRACT-03 round 2, finding 1 — the audio producer must be TRUTHFUL.
+//
+// Fixing the audio wire activated a path that had been inert (every request
+// 400'd for a missing `deltaMs`). Its increments land in
+// `POST /book/me/reading-sessions`, whose handler does an unconditional
+// `ADD totalActiveMs :delta` (`app/app/api/book/_lib/book-metrics-repo.ts:111`)
+// onto the same total the product reports as minutes read.
+//
+// The old producer computed `currentGlobalTime - listeningStartTime` — MEDIA
+// position. These tests pin the two confirmed inflations it caused, in the
+// units the wire actually carries.
+
+@MainActor
+struct ListeningTimeAccountingTests {
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var instant = Date(timeIntervalSince1970: 1_700_000_000)
+
+        var now: Date {
+            lock.lock()
+            defer { lock.unlock() }
+            return instant
+        }
+
+        func advance(_ seconds: TimeInterval) {
+            lock.lock()
+            instant = instant.addingTimeInterval(seconds)
+            lock.unlock()
+        }
+    }
+
+    private func makeModel(clock: Clock) -> AudioPlayerModel {
+        let suite = "ListeningTimeAccountingTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        return AudioPlayerModel(
+            player: AudioPlayer(repository: FakeAudioRepository()),
+            preferences: AppPreferences(defaults: defaults, keyPrefix: "account-a."),
+            listeningClock: { clock.now }
+        )
+    }
+
+    /// Starts a measured session the way `play()` does, without transport.
+    private func beginSession(_ model: AudioPlayerModel) {
+        model.beginListening()
+        model.handle(.playingChanged(true))
+    }
+
+    // MARK: - Playback rate
+
+    @Test("30 s of wall clock at 2.0x credits 30 s, not the 60 s of media it consumed")
+    func playbackRateDoesNotInflateListeningTime() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+        model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
+        model.handle(.rateChanged(2.0))
+
+        clock.advance(30)
+        // Media advanced 60 s at 2.0x. The old producer posted that number.
+        model.handle(.timeUpdated(globalTime: 60, segmentIndex: 0))
+        model.handle(.playingChanged(false))
+
+        #expect(model.listeningAccrual.unconfirmedMs == 30_000)
+        #expect(model.rate == 2.0)
+
+        await model.stopForSessionBoundary()
+    }
+
+    // MARK: - Seeks and skips
+
+    @Test("a 60 s forward skip adds no listening time")
+    func forwardSkipAddsNothing() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+        model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
+
+        clock.advance(10)
+        await model.skipForward()
+        // The playhead jumped a minute ahead; no wall clock passed with it.
+        model.handle(.timeUpdated(globalTime: 70, segmentIndex: 0))
+        model.handle(.playingChanged(false))
+
+        // Old producer: 70_000 ms, of which 60_000 were never listened to.
+        #expect(model.listeningAccrual.unconfirmedMs == 10_000)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("an explicit seek re-anchors instead of banking the jump")
+    func seekReAnchors() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+        model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
+
+        clock.advance(5)
+        await model.seek(to: 600)
+        model.handle(.timeUpdated(globalTime: 600, segmentIndex: 0))
+        clock.advance(5)
+        model.handle(.playingChanged(false))
+
+        #expect(model.listeningAccrual.unconfirmedMs == 10_000)
+
+        await model.stopForSessionBoundary()
+    }
+
+    // MARK: - Paused time
+
+    @Test("pause/resume credits only the wall clock spent actually playing")
+    func pausedTimeIsNotCredited() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+
+        clock.advance(20)
+        model.handle(.playingChanged(false))   // 20 s listened
+        clock.advance(300)                     // five minutes paused
+        model.handle(.playingChanged(true))
+        clock.advance(15)                      // 15 s more
+        model.handle(.playingChanged(false))
+
+        #expect(model.listeningAccrual.unconfirmedMs == 35_000)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("no time accrues while parked, however long the gap")
+    func parkedTimeNeverResumesOnItsOwn() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+
+        clock.advance(10)
+        model.handle(.playingChanged(false))
+        clock.advance(3_600)
+        // A seek or rate change arriving while paused must not restart the clock.
+        model.handle(.rateChanged(1.5))
+        await model.skipBackward()
+        clock.advance(3_600)
+
+        #expect(model.listeningAccrual.unconfirmedMs == 10_000)
+
+        await model.stopForSessionBoundary()
+    }
+
+    // MARK: - What reaches the wire
+
+    @Test("the posted increment is the measured wall clock, once")
+    func postOffersTheMeasuredIncrementExactlyOnce() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+        model.handle(.rateChanged(2.0))
+
+        clock.advance(45)
+        model.handle(.timeUpdated(globalTime: 90, segmentIndex: 0))
+        model.postAccruedListening("heartbeat")
+
+        let post = model.listeningAccrual.inFlight
+        #expect(post?.deltaMs == 45_000)
+        // This is exactly the value handed to the wire.
+        #expect(Double(post?.deltaMs ?? 0) / 1000 == 45.0)
+        // Single-flight: a second offer while the first is transmitting yields
+        // nothing, because the deployed route adds every delivery it receives.
+        #expect(model.listeningAccrual.beginPost(at: clock.now) == nil)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a measured increment survives the deployed validator")
+    func measuredIncrementIsRepresentableOnTheWire() throws {
+        let endpoint = try Endpoints.postAudioSessionEvent(
+            event: "heartbeat",
+            bookId: "b-1",
+            chapterNumber: 3,
+            sessionId: "s-1",
+            listeningSeconds: 45_000.0 / 1000
+        )
+        let body = try #require(endpoint.httpBody)
+        let json = try #require(
+            try JSONSerialization.jsonObject(with: body) as? [String: Any]
+        )
+        #expect(json["deltaMs"] as? Int == 45_000)
+    }
+
+    // MARK: - Account boundary
+
+    @Test("a finalized session boundary discards unposted listening time")
+    func sessionBoundaryDropsUnpostedTime() async {
+        let clock = Clock()
+        let model = makeModel(clock: clock)
+        beginSession(model)
+        clock.advance(30)
+
+        await model.stopForSessionBoundary()
+
+        // The account is gone; its unposted minutes must not be credited to
+        // whoever signs in next.
+        #expect(model.listeningAccrual.unconfirmedMs == 0)
+    }
+}

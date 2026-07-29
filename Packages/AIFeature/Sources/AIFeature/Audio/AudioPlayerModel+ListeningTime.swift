@@ -1,0 +1,107 @@
+import Foundation
+import Networking
+
+// WP-CONTRACT-03 — truthful listening-time accounting.
+//
+// `POST /book/me/reading-sessions` performs an unconditional
+// `ADD totalActiveMs :delta` (`app/app/api/book/_lib/book-metrics-repo.ts:111`)
+// onto the SAME daily total the product reports as minutes read, and reads no
+// `Idempotency-Key` header. So every millisecond posted from here has to be a
+// millisecond the listener actually spent, and it has to be posted at most once.
+//
+// The previous producer computed `currentGlobalTime - listeningStartTime`, i.e.
+// MEDIA position. That inflated two ways:
+//   • playback rate — 30 s of wall clock at 2.0x advanced media by 60 s and
+//     posted 60000 ms;
+//   • seeks — `listeningStartTime` was never re-anchored, so skipping forward
+//     ten minutes credited ~600000 ms of listening that never happened.
+// Both are gone: this file measures WALL CLOCK through the injected NET-02
+// seam and re-anchors on every event that moves the playhead.
+
+extension AudioPlayerModel {
+
+    // MARK: - Measurement
+
+    /// Starts a fresh measured session at the current instant.
+    func beginListening() {
+        listeningAccrual = ReadingSessionAccrual(startedAt: listeningClock())
+    }
+
+    /// Banks the stretch since the previous observation and re-anchors.
+    ///
+    /// Called on seek, skip, and rate change: the elapsed wall clock up to that
+    /// moment is real listening and is kept, while the playhead jump that
+    /// follows contributes nothing because position is never consulted.
+    /// A no-op while parked, so an idle player can never resume crediting here.
+    func observeListening() {
+        guard listeningAccrual.isMeasuring else { return }
+        listeningAccrual.observeActivity(at: listeningClock())
+    }
+
+    /// Banks what was really listened to and STOPS the clock. Everything that
+    /// happens after this — a pause, an interruption, an unplugged headphone, a
+    /// session boundary — contributes zero.
+    func parkListening() {
+        listeningAccrual.park(at: listeningClock())
+    }
+
+    /// Restarts measurement without crediting the parked gap.
+    func resumeListening() {
+        listeningAccrual.resume(at: listeningClock())
+    }
+
+    // MARK: - Heartbeat
+
+    /// Starts the 30-second posting loop.
+    ///
+    /// The tick only decides *when* to offer time; the accrual decides how
+    /// much, and a gap longer than
+    /// ``ReadingSessionContract/maxCountedGapSeconds`` (a suspended app) folds
+    /// to nothing rather than being credited.
+    func startHeartbeat() {
+        stopHeartbeat()
+        sessionHeartbeatTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self, self.acceptsSessionWork else { break }
+                self.postAccruedListening("heartbeat")
+            }
+        }
+    }
+
+    func stopHeartbeat() {
+        sessionHeartbeatTask?.cancel()
+        sessionHeartbeatTask = nil
+    }
+
+    // MARK: - Transport
+
+    /// Offers the measured increment to the server, once.
+    ///
+    /// ``ReadingSessionAccrual/beginPost(at:)`` is single-flight: while an
+    /// interval is on the wire a second caller is answered `nil` rather than a
+    /// second copy, because the route adds every delivery it receives. Time is
+    /// released only on acceptance; a failure re-offers the SAME interval
+    /// (same token, same `deltaMs`) on the next tick instead of losing it.
+    func postAccruedListening(_ event: String) {
+        guard acceptsSessionWork else { return }
+        guard let post = listeningAccrual.beginPost(at: listeningClock()) else { return }
+        let taskID = UUID()
+        sessionEventTasks[taskID] = Task { @MainActor [weak self, player, sessionId] in
+            let accepted = await player.postListeningSession(
+                event: event,
+                sessionId: sessionId,
+                // Wall-clock milliseconds, already clamped to the deployed
+                // 1…3_600_000 range by the accrual.
+                listeningSeconds: Double(post.deltaMs) / 1000
+            )
+            guard let self else { return }
+            if accepted {
+                self.listeningAccrual.confirmPost(post.token)
+            } else {
+                self.listeningAccrual.releasePost(post.token)
+            }
+            self.sessionEventTasks.removeValue(forKey: taskID)
+        }
+    }
+}

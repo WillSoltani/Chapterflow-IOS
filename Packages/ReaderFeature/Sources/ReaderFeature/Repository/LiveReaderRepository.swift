@@ -301,6 +301,64 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         }
     }
 
+    /// The SYNC-03 outbox row for one unaccepted increment.
+    ///
+    /// Field-for-field the JSON shape of `SyncEngine.ReadingSessionPayload`,
+    /// reconstructed here because the reader must not depend on the sync
+    /// package (the cursor path does the same). Both sides use a plain
+    /// `JSONEncoder`/`JSONDecoder`, so `occurredAt` round-trips exactly.
+    private struct ReadingSessionOutboxPayload: Codable {
+        let event: String
+        let bookId: String
+        let chapterId: String
+        let sessionId: String?
+        let deltaMs: Int
+        let occurredAt: Date?
+    }
+
+    public func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        guard let container else { return false }
+        // Deterministic identity: re-offering the same interval (a retried
+        // teardown, a relaunch that replays the same accrual token) must not
+        // add a second additive increment.
+        let mutationId = "reading-session:\(bookId):\(chapterId):"
+            + "\(sessionId ?? "local"):\(post.token)"
+        do {
+            let ctx = ModelContext(container)
+            var existing = FetchDescriptor<PendingMutation>(
+                predicate: #Predicate { $0.mutationId == mutationId }
+            )
+            existing.fetchLimit = 1
+            if try ctx.fetch(existing).isEmpty == false { return true }
+            let mutation = try PendingMutation.make(
+                mutationId: mutationId,
+                userId: accountID,
+                kind: .readingSession,
+                payload: ReadingSessionOutboxPayload(
+                    event: "end",
+                    bookId: bookId,
+                    chapterId: chapterId,
+                    sessionId: sessionId,
+                    deltaMs: post.deltaMs,
+                    occurredAt: post.occurredAt
+                )
+            )
+            ctx.insert(mutation)
+            try ctx.save()
+            return true
+        } catch {
+            // Not durable, so the caller must keep the time banked rather than
+            // report it recorded.
+            logger.debug("Reading increment enqueue failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     // MARK: - Book state
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {
