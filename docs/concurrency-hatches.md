@@ -87,8 +87,7 @@ is (replacing them would remove behavior or is isolation-incompatible):
   an actor; the actor is already race-free.
 - `AuthKit/SessionManager.swift` — `restorationTask` is `@ObservationIgnored`,
   fully main-actor isolated, cancelled by an `isolated deinit`. Not a hatch.
-- `EngagementFeature/Notebook/NotebookModel.swift`,
-  `EngagementFeature/Notebook/SavedBooksModel.swift` — `private var loadTask`
+- `EngagementFeature/Notebook/NotebookModel.swift` — `private var loadTask`
   (coalescing single-flight that returns the in-flight task). Main-actor
   isolated; not a hatch.
 
