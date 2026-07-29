@@ -99,7 +99,10 @@ extension AudioPlayerModel {
             if accepted {
                 self.listeningAccrual.confirmPost(post.token)
             } else {
-                self.listeningAccrual.releasePost(post.token)
+                // The listening accrual is never handed off — no durable owner
+                // exists for listening time — so the release always keeps the
+                // interval here for the next tick and answers `nil`.
+                _ = self.listeningAccrual.releasePost(post.token)
             }
             self.sessionEventTasks.removeValue(forKey: taskID)
         }

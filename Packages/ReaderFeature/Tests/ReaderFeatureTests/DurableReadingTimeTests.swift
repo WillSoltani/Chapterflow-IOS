@@ -349,6 +349,86 @@ struct DurableReadingTimeTests {
         #expect(abs(occurredAt.timeIntervalSince(start.addingTimeInterval(45))) < 0.001)
     }
 
+    @Test("a hanging heartbeat and the bank behind it both survive teardown, once")
+    func hangingPostAndBankBehindItBothSurviveTeardown() async throws {
+        // The slow-link case. A heartbeat claims interval #1 and the request
+        // hangs; the reader keeps reading, so the bank grows BEHIND a post that
+        // is on the wire. Then they tap back.
+        //
+        // Teardown may not re-send the hanging interval — the deployed route is
+        // an unconditional ADD (`book-metrics-repo.ts:111`) — but the bank is on
+        // no wire, so it must leave with the hand-off; and when the hanging post
+        // finally fails there is no accrual left to retry it, so it has to be
+        // recorded durably rather than handed back to a deallocating model.
+        // Both silently lost the user's minutes before this fix.
+        let container = try makeContainer()
+        let clock = Clock()
+        let start = clock.now
+        let hang = OneShotGate()
+
+        let (model, content) = await readOffline(
+            container: container, clock: clock, seconds: 30, scrollSaveDelay: .zero
+        )
+        content.heartbeatBarrier = { [hang] in await hang.wait() }
+        let heartbeat = Task { @MainActor in
+            await model.sendReadingIncrement(
+                bookId: "atomic-habits", chapterId: "ch-ah-1", repo: model.repository
+            )
+        }
+        await waitUntil(timeout: .seconds(5)) { content.heartbeatCalls.count == 1 }
+        #expect(content.heartbeatCalls[0].deltaMs == 30_000)
+
+        // 20 s more are genuinely read while that post is stuck.
+        clock.advance(20)
+        model.didScrollToBlock(2, blockCount: 10, chapterId: "ch-ah-1")
+
+        model.onDisappear()
+        await model.readingTimeHandOffTask?.value
+        // The bank left with the hand-off even though a post was in flight.
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 1 }
+
+        // Now the hanging post fails.
+        hang.open()
+        await heartbeat.value
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 2 }
+
+        let payloads = try readingRows(container).map {
+            try $0.decodePayload(as: ReadingSessionPayload.self)
+        }
+        // Exactly the 50 s that were read — no more, no less, and once.
+        let banked = payloads.compactMap(\.deltaMs)
+        #expect(banked.count == 2)
+        #expect(banked.reduce(0, +) == 50_000)
+        #expect(Set(banked) == Set([30_000, 20_000]))
+        for payload in payloads {
+            #expect(payload.bookId == "atomic-habits")
+            #expect(payload.chapterId == "ch-ah-1")
+        }
+        // Each interval keeps the instant it ENDED, so a drain after midnight
+        // still lands on the day it was read (`…/reading-sessions/route.ts:56-60`).
+        let occurredAt = payloads.compactMap(\.occurredAt).sorted()
+        #expect(occurredAt.count == 2)
+        let firstEnded = try #require(occurredAt.first)
+        let lastEnded = try #require(occurredAt.last)
+        #expect(abs(firstEnded.timeIntervalSince(start.addingTimeInterval(30))) < 0.001)
+        #expect(abs(lastEnded.timeIntervalSince(start.addingTimeInterval(50))) < 0.001)
+        // Nothing is still sitting in a bank nobody can reach.
+        #expect(model.unconfirmedReadingMs == 0)
+
+        // And the outbox transmits that total exactly once.
+        let client = RecordingClient()
+        let engine = SyncEngine(apiClient: client, container: container)
+        await engine.drainAndWait(userId: "account-a")
+        let bodies = await client.bodies
+        let deltas = try bodies.map { body -> Int in
+            let wire = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            return wire?["deltaMs"] as? Int ?? 0
+        }
+        #expect(deltas.count == 2)
+        #expect(deltas.reduce(0, +) == 50_000)
+        #expect(try readingRows(container).isEmpty)
+    }
+
     // MARK: - The app leaving the foreground
 
     // `.onDisappear` is NOT called when iOS backgrounds, suspends, or kills the

@@ -175,7 +175,7 @@ struct ReadingSessionAccrualTests {
 
         // The post failed: the sender reports it, freeing the single-flight
         // latch. More reading happens, then we retry.
-        accrual.releasePost(first.token)
+        _ = accrual.releasePost(first.token)
         accrual.observeActivity(at: at(60))
         let retryOffered = accrual.beginPost(at: at(60))
         let retry = try #require(retryOffered)
@@ -224,7 +224,8 @@ struct ReadingSessionAccrualTests {
         accrual.observeActivity(at: at(30))
         let firstOffered = accrual.beginPost(at: at(30))
         let first = try #require(firstOffered)
-        accrual.releasePost(first.token)
+        // No hand-off has run, so the accrual keeps the interval itself.
+        #expect(accrual.releasePost(first.token) == nil)
         #expect(!accrual.isTransmitting)
         #expect(accrual.unconfirmedMs == 30_000)   // kept, not lost
 
@@ -233,7 +234,7 @@ struct ReadingSessionAccrualTests {
         #expect(retry == first)
         #expect(accrual.beginPost(at: at(30)) == nil)   // still single-flight
         // A release from a sender that no longer owns the post changes nothing.
-        accrual.releasePost(first.token &+ 99)
+        _ = accrual.releasePost(first.token &+ 99)
         #expect(accrual.isTransmitting)
     }
 
@@ -279,7 +280,7 @@ struct ReadingSessionAccrualTests {
             accrual.observeActivity(at: at(cursor))
             guard let post = accrual.beginPost(at: at(cursor)) else { continue }
             if index == 1 || index == 2 {
-                accrual.releasePost(post.token)        // transient failure: retry it later
+                _ = accrual.releasePost(post.token)    // transient failure: retry it later
                 continue
             }
             accepted += post.deltaMs
@@ -353,6 +354,74 @@ struct ReadingSessionAccrualTests {
         // Still owned by its sender, which confirms or releases it.
         #expect(accrual.unconfirmedMs == 30_000)
         accrual.confirmPost(inFlight.token)
+        #expect(accrual.unconfirmedMs == 0)
+    }
+
+    @Test("a hand-off claims the bank even while another interval is transmitting")
+    func handOffClaimsTheBankBehindAnInFlightPost() throws {
+        // A hanging post is the ONLY thing a hand-off may leave behind. The
+        // bank measured behind it is on no wire, so withholding it does not
+        // prevent a double-add — it just strands real reading in an accrual
+        // whose owner is being deallocated.
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let inFlight = try #require(offered)
+        #expect(inFlight.deltaMs == 30_000)
+
+        // The link hangs; the reader keeps reading for another 20 s.
+        accrual.observeActivity(at: at(50))
+        #expect(accrual.bankedMs == 20_000)
+
+        let claimed = accrual.claimAllForHandOff(at: at(50))
+
+        #expect(claimed.map(\.deltaMs) == [20_000])
+        // A disjoint mint, not a steal: the transmitting interval keeps both
+        // its identity and its sender.
+        #expect(claimed.first?.token != inFlight.token)
+        #expect(accrual.isTransmitting)
+        #expect(accrual.bankedMs == 0)
+        #expect(accrual.unconfirmedMs == 30_000)
+        // And the bank is not offered a second time.
+        #expect(accrual.claimAllForHandOff(at: at(50)).isEmpty)
+    }
+
+    @Test("an interval released after a hand-off is given up, not re-banked")
+    func releaseAfterHandOffTransfersOwnership() throws {
+        // `releasePost` is not an answer once the bank is going away: it is a
+        // hand-back to storage about to be freed. After a hand-off the accrual
+        // gives the interval to its sender, which must record it durably.
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let inFlight = try #require(offered)
+        accrual.observeActivity(at: at(50))
+        #expect(accrual.claimAllForHandOff(at: at(50)).map(\.deltaMs) == [20_000])
+
+        let orphaned = accrual.releasePost(inFlight.token)
+
+        #expect(orphaned == inFlight)
+        #expect(orphaned?.deltaMs == 30_000)
+        // Gone from here for good — one owner, so it cannot be sent twice.
+        #expect(accrual.unconfirmedMs == 0)
+        #expect(!accrual.isTransmitting)
+        #expect(accrual.beginPost(at: at(50)) == nil)
+        #expect(accrual.claimAllForHandOff(at: at(50)).isEmpty)
+    }
+
+    @Test("an accepted post after a hand-off is confirmed, never given up twice")
+    func confirmAfterHandOffKeepsOwnership() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let inFlight = try #require(offered)
+        _ = accrual.claimAllForHandOff(at: at(30))
+
+        accrual.confirmPost(inFlight.token)
+        #expect(accrual.unconfirmedMs == 0)
+        // The server took it, so a late release must not resurrect it as a
+        // second copy for someone else to record.
+        #expect(accrual.releasePost(inFlight.token) == nil)
         #expect(accrual.unconfirmedMs == 0)
     }
 

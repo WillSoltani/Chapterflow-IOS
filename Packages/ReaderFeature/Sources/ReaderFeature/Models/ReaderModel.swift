@@ -281,11 +281,13 @@ public final class ReaderModel {
             // popped — so nothing on the path that answers for a claimed
             // interval may depend on it still being alive.
             //
-            // The hand-off claims nothing a heartbeat is still transmitting:
-            // the deployed route adds every delivery it receives
+            // The hand-off does not claim the one interval a heartbeat is still
+            // transmitting: the deployed route adds every delivery it receives
             // (book-metrics-repo.ts:111, no Idempotency-Key), so teardown must
-            // NOT re-send what is already on the wire. That interval stays owned
-            // by the heartbeat, which confirms or releases it.
+            // NOT re-send what is already on the wire. It DOES claim everything
+            // measured behind it — that time is on no wire — and the heartbeat
+            // now answers for its own interval durably when the post fails,
+            // instead of returning it to a bank that dies with this model.
             let handOff = claimReadingTimeHandOff(chapterId: chapterId)
             runReadingTimeHandOff(handOff, ticket: ticket) { await $0.endSessionAndPersist() }
             patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)

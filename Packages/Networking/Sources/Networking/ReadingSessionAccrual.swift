@@ -132,7 +132,13 @@ public struct ReadingSessionAcceptedResponse: Decodable, Sendable, Equatable {
 ///    after ``releasePost(_:)`` reports that transmission failed.
 ///    ``confirmPost(_:)`` is idempotent: confirming the same token twice clears
 ///    nothing extra.
-/// 4. **Bounded.** A single post never exceeds the deployed 1 h ceiling; any
+/// 4. **Never answered for by a bank that is going away.** After
+///    ``claimAllForHandOff(at:)`` has emptied this accrual on behalf of an
+///    owner that is being torn down, ``releasePost(_:)`` stops re-banking the
+///    interval it was still transmitting and hands it BACK to that sender,
+///    which must record it durably. Re-banking it would return real measured
+///    time to storage that is about to be freed.
+/// 5. **Bounded.** A single post never exceeds the deployed 1 h ceiling; any
 ///    remainder stays banked for the next post rather than being clipped away.
 ///
 /// The type is a plain value; the owner (a `@MainActor` reader model) provides
@@ -174,6 +180,17 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
     /// (suspended/idle) and the next observation starts a fresh interval.
     private var anchor: Date?
     private var nextToken: UInt64 = 1
+
+    /// The token of the interval another sender was still transmitting when
+    /// ``claimAllForHandOff(at:)`` ran, if any.
+    ///
+    /// A hand-off happens because the owner of this accrual is about to stop
+    /// existing, and it takes every other interval with it. The bank that
+    /// ``releasePost(_:)`` would normally hand a failed interval back to is
+    /// therefore no longer reachable by anyone: nothing re-offers it, and the
+    /// measured time silently disappears. While this is armed, a release gives
+    /// the interval up to its sender instead.
+    private var handedOffToken: UInt64?
 
     /// Creates an accrual. Pass `startedAt` to begin measuring immediately.
     public init(startedAt: Date? = nil) {
@@ -243,14 +260,31 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         guard inFlight?.token == token else { return }
         inFlight = nil
         isTransmitting = false
+        handedOffToken = nil
     }
 
     /// Reports that a transmission finished WITHOUT acceptance, releasing the
     /// single-flight latch so the same interval can be retried verbatim. The
     /// time stays unconfirmed: it is neither lost nor counted.
-    public mutating func releasePost(_ token: UInt64) {
-        guard inFlight?.token == token else { return }
+    ///
+    /// Unless a hand-off has already run. ``claimAllForHandOff(at:)`` empties
+    /// this accrual for an owner that is being torn down, so re-banking here
+    /// would hand a real measured interval back to storage nothing will read
+    /// again — the loss this type exists to prevent. In that case the accrual
+    /// gives the interval UP: it is removed from here, returned to the caller,
+    /// and offered to no one else. The caller becomes its single owner and must
+    /// answer for it exactly once, by recording it durably or by handing it
+    /// back with ``returnUnrecorded(_:)``.
+    ///
+    /// - Returns: the interval when ownership moved to the caller, `nil` when
+    ///   this accrual kept it for a later retry (or the token is not in flight).
+    public mutating func releasePost(_ token: UInt64) -> PendingPost? {
+        guard let post = inFlight, post.token == token else { return nil }
         isTransmitting = false
+        guard handedOffToken == token else { return nil }
+        inFlight = nil
+        handedOffToken = nil
+        return post
     }
 
     /// Abandons an increment the server permanently rejected, without re-banking
@@ -260,6 +294,7 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         guard inFlight?.token == token else { return }
         inFlight = nil
         isTransmitting = false
+        handedOffToken = nil
     }
 
     // MARK: - Terminal hand-off
@@ -275,21 +310,41 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
     /// route depends on, since it adds every delivery it receives
     /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`).
     ///
-    /// An interval another sender is still transmitting is **not** claimed —
-    /// ``beginPost(at:)`` answers `nil` for it — because stealing it would put
-    /// the same delta on the wire twice. That interval stays owned by its
-    /// sender, which confirms or releases it.
+    /// An interval another sender is still **transmitting** is not claimed:
+    /// stealing it would put the same delta on the wire twice, and the deployed
+    /// route adds every delivery it receives. That one interval stays with its
+    /// sender — which now answers for it durably, because ``releasePost(_:)``
+    /// gives it up rather than re-banking it (invariant 4).
+    ///
+    /// Everything else leaves, including ``bankedMs`` measured *behind* a post
+    /// that is stuck on a slow link. The bank is disjoint from the wire — no
+    /// sender holds it — so claiming it cannot double-transmit anything, while
+    /// withholding it would strand a whole sitting's reading in an accrual that
+    /// is about to be deallocated.
     ///
     /// Every returned post must be answered exactly once: recorded (accepted or
     /// durably queued) or handed back with ``returnUnrecorded(_:)``.
     public mutating func claimAllForHandOff(at now: Date) -> [PendingPost] {
+        // Fold the stretch since the last observation exactly as a post would,
+        // so the hand-off credits everything measurable up to this instant.
+        if anchor != nil { observeActivity(at: now) }
+
         var claimed: [PendingPost] = []
-        while let post = beginPost(at: now) {
-            claimed.append(post)
-            // Ownership moves out of this value with the post itself, so the
-            // interval must not stay latched here as if a sender still held it.
-            discardPost(post.token)
+        // An unconfirmed interval no sender is holding: ownership moves out of
+        // this value with the post itself.
+        if !isTransmitting, let idle = inFlight {
+            inFlight = nil
+            claimed.append(idle)
         }
+        while bankedMs >= ReadingSessionContract.minDeltaMs {
+            let deltaMs = min(bankedMs, ReadingSessionContract.maxDeltaMs)
+            bankedMs -= deltaMs
+            claimed.append(PendingPost(token: nextToken, deltaMs: deltaMs, occurredAt: now))
+            nextToken &+= 1
+        }
+        // Whatever is still on the wire can no longer be answered by re-banking:
+        // this accrual is done handing out time, and its owner is going away.
+        if isTransmitting { handedOffToken = inFlight?.token }
         return claimed
     }
 

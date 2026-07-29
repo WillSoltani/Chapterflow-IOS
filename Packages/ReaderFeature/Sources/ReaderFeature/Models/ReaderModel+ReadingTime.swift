@@ -64,9 +64,43 @@ extension ReaderModel {
         )
         if accepted {
             accrual.confirmPost(post.token)
-        } else {
-            accrual.releasePost(post.token)
+        } else if let orphaned = accrual.releasePost(post.token) {
+            await recordOrphanedIncrement(
+                orphaned, bookId: bookId, chapterId: chapterId, repo: repo
+            )
         }
+    }
+
+    /// Makes durable an interval that came back off the wire AFTER a hand-off
+    /// had already emptied the accrual.
+    ///
+    /// A hand-off deliberately leaves the transmitting interval alone: the
+    /// deployed route is an unconditional ADD (`book-metrics-repo.ts:111`), so
+    /// re-sending what is already in flight would inflate the user's minutes.
+    /// But "leave it alone" only holds while a sender still owns it. The moment
+    /// this post fails, the accrual it would have gone back to has already
+    /// given its time away — the reader was popped, or the app left the
+    /// foreground on its way to being reclaimed — so releasing it there is a
+    /// hand-back to storage nothing will read again. The failed interval is
+    /// recorded durably instead, under the same deterministic `mutationId`,
+    /// which is why it can never become a second increment even if a later
+    /// drain and a live post race.
+    ///
+    /// This runs inside the heartbeat's own call frame, which holds the model
+    /// for the duration, and reads no state the teardown running beside it
+    /// changes.
+    private func recordOrphanedIncrement(
+        _ post: PendingReadingPost,
+        bookId: String,
+        chapterId: String,
+        repo: any ReaderRepository
+    ) async {
+        let durable = await repo.enqueueUnpostedReadingSession(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
+        )
+        // Refused by the outbox as well: still measured, still unrecorded —
+        // kept rather than reported as recorded.
+        if !durable { accrual.returnUnrecorded(post) }
     }
 
     // MARK: - Leaving the foreground
@@ -125,10 +159,14 @@ extension ReaderModel {
     /// Claiming is synchronous and complete: after this returns the accrual
     /// offers those intervals to no one, so the hand-off is their single sender
     /// (the deployed route adds every delivery it receives,
-    /// `book-metrics-repo.ts:111`). An interval a heartbeat is still
-    /// transmitting is deliberately left alone — ``ReadingSessionAccrual``
-    /// answers `nil` for it, and stealing it would put the same delta on the
-    /// wire twice.
+    /// `book-metrics-repo.ts:111`). The one interval a heartbeat is still
+    /// transmitting is deliberately left with it — stealing that would put the
+    /// same delta on the wire twice — but everything measured *behind* it comes
+    /// along: the bank is on no wire, so claiming it cannot double-transmit,
+    /// and leaving it would strand the whole stretch read while a post hung.
+    /// When that post finally fails, the accrual gives it up to the heartbeat
+    /// rather than re-banking it, and ``sendReadingIncrement(bookId:chapterId:repo:)``
+    /// records it durably.
     ///
     /// Parking first means the time that follows — the reader away, the app
     /// outside the foreground — can never be credited, and an idle reader is
