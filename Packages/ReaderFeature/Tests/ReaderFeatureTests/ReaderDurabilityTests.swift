@@ -56,7 +56,7 @@ struct ReaderDurabilityTests {
         await waitForLoaded(model)
 
         // Production debounce is 500 ms. The reader scrolls and the screen closes
-        // immediately after — backgrounding, a back tap, or a force quit.
+        // immediately after — a back tap, a Done tap, or a chapter change.
         model.didScrollToBlock(12, blockCount: 40, chapterId: "ch-ah-1")
         model.onDisappear()
 
@@ -71,10 +71,14 @@ struct ReaderDurabilityTests {
         model?.load()
         await waitForLoaded(try #require(model))
 
+        // Production debounce (500 ms) — deliberately not shortened, so nothing
+        // below can be explained by the timer having fired.
         model?.didScrollToBlock(2, blockCount: 40, chapterId: "ch-ah-1")
-        model?.onDisappear()
-        try await Task.sleep(for: .milliseconds(50))
-        // The process goes away mid-session — no further cooperation possible.
+
+        // The reader swipes up and force-quits from the app switcher. The scene
+        // reaches `.background`; `onDisappear` is never delivered, and the model
+        // dies with the process while the debounce task is still asleep.
+        model?.onEnterBackground()
         model = nil
 
         #expect(fake.loadScrollPosition(bookId: "test-book", chapterNumber: 1) == 2)
@@ -88,6 +92,26 @@ struct ReaderDurabilityTests {
             return
         }
         #expect(controls.pendingScrollAnchor == 2)
+    }
+
+    @Test("the chapter advance is sent when the app is backgrounded, not held until close")
+    func cursorAdvanceIsSentOnBackground() async throws {
+        let fake = FakeReaderRepository()
+        var model: ReaderModel? = makeModel(chapterNumber: 2, repo: fake)
+        model?.load()
+        await waitForLoaded(try #require(model))
+
+        // A quarter of the way in — well short of the chapter-end threshold that
+        // pushes the cursor on its own. The reader then backgrounds the app and
+        // never comes back: the process is killed from the app switcher.
+        model?.didScrollToBlock(10, blockCount: 40, chapterId: "ch-ah-2")
+        #expect(fake.patchCursorCalls.isEmpty)
+        model?.onEnterBackground()
+        try await Task.sleep(for: .milliseconds(300))
+        model = nil
+
+        #expect(fake.patchCursorCalls.count == 1)
+        #expect(fake.patchCursorCalls.first?.bookId == "test-book")
     }
 
     @Test("re-loading the reader does not discard an unflushed position")
@@ -151,6 +175,60 @@ struct ReaderDurabilityTests {
         // window that re-reports what the previous one already sent would produce.
         #expect(fake.readingTimeReports.map(\.deltaMs) == [4_000, 3_000])
         #expect(fake.totalReportedMs == 7_000)
+    }
+
+    @Test("backgrounding banks the reading time, and the time spent away is never billed")
+    func backgroundingBanksTimeAndDoesNotBillTimeAway() async throws {
+        let fake = FakeReaderRepository()
+        let clock = TestClock()
+        let model = makeModel(repo: fake)
+        model.readingClock = clock.read
+        // No periodic tick: every report below is caused by a lifecycle event.
+        model.readingTimeReportInterval = .seconds(600)
+        model.load()
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+
+        // Five seconds of reading, then the app goes to the background.
+        clock.advance(5)
+        model.onEnterBackground()
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count == 1 }
+        #expect(fake.totalReportedMs == 5_000)
+
+        // Ten minutes on the home screen. None of it is reading.
+        clock.advance(600)
+        model.onEnterForeground()
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+        clock.advance(4)
+        model.onDisappear()
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+
+        // Nine seconds were read. Nine are billed — not 609, and not 14, which is
+        // what re-reporting the banked window on the way back would produce.
+        #expect(fake.readingTimeReports.map(\.deltaMs) == [5_000, 4_000])
+        #expect(fake.totalReportedMs == 9_000)
+    }
+
+    @Test("a reader that never loaded does not accrue reading time on foreground")
+    func foregroundDoesNotAccrueWithoutALoadedChapter() async throws {
+        let fake = FakeReaderRepository(chapterResponse: .failure(AppError.offline))
+        let clock = TestClock()
+        let model = makeModel(repo: fake)
+        model.readingClock = clock.read
+        model.readingTimeReportInterval = .milliseconds(10)
+        model.load()
+        await waitUntil(timeout: .seconds(5)) {
+            if case .failed = model.phase { return true }
+            return false
+        }
+
+        model.onEnterForeground()
+        clock.advance(30)
+        try await Task.sleep(for: .milliseconds(150))
+
+        // An error screen is not a chapter: no minutes may be claimed for it.
+        #expect(model.session.isAccruing == false)
+        #expect(fake.readingTimeReports.isEmpty)
     }
 
     @Test("reading time stops being reported when the account session is invalidated (A → sign out → B)")

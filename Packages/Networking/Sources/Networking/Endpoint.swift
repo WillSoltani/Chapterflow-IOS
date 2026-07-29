@@ -179,24 +179,24 @@ public enum Endpoints {
         )
     }
 
-    /// `POST /book/me/reading-sessions` — reading-session event (start / heartbeat / end).
-    /// Full session lifecycle is implemented in P2.7; this delivers heartbeats every ~30 s.
+    /// `POST /book/me/reading-sessions` — report newly accrued active reading time. Verified against the
+    /// deployed handler (backend `ef6f6a7ee`), which reads exactly `bookId` (`maxLength: 120`), required
+    /// `deltaMs` (`1 ... 3_600_000`; a body without it is `400 invalid_input`) and optional ISO-8601 `occurredAt`.
+    /// No session identity, no idempotency key — a delta is sent at most once. Prior drift and the accrual rules that depend on it: WP-READER-02 in `docs/API-CONTRACT-MISMATCH-AND-RECONCILIATION-PLAN.md`.
     public static func postReadingSessionEvent(
-        event: String,
         bookId: String,
-        chapterId: String,
-        sessionId: String?
+        deltaMs: Int,
+        occurredAt: Date
     ) throws -> Endpoint {
         struct Body: Encodable {
-            let event: String
             let bookId: String
-            let chapterId: String
-            let sessionId: String?
+            let deltaMs: Int
+            let occurredAt: Date
         }
         return try Endpoint(
             method: .post,
             path: "/book/me/reading-sessions",
-            body: Body(event: event, bookId: bookId, chapterId: chapterId, sessionId: sessionId)
+            body: Body(bookId: bookId, deltaMs: deltaMs, occurredAt: occurredAt)
         )
     }
 

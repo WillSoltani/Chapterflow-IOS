@@ -19,6 +19,7 @@ public struct ReaderView: View {
     @State private var didFireEndHaptic = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(readerModel: ReaderModel) {
         _readerModel = State(initialValue: readerModel)
@@ -39,6 +40,19 @@ public struct ReaderView: View {
         }
         .task { readerModel.load() }
         .onDisappear { readerModel.onDisappear() }
+        // `onDisappear` is not delivered when the scene is backgrounded, and a
+        // backgrounded app can be force-quit with no further callback — so the
+        // reader's place and its accrued time are committed here too.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                readerModel.onEnterBackground()
+            case .active:
+                readerModel.onEnterForeground()
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - Loading

@@ -297,7 +297,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         let delta = min(deltaMs, ReadingTimeLimits.maxDeltaMs)
         guard isConnected() else { return 0 }
         do {
-            let endpoint = try Endpoints.postReadingTime(
+            let endpoint = try Endpoints.postReadingSessionEvent(
                 bookId: bookId,
                 deltaMs: delta,
                 occurredAt: occurredAt

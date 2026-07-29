@@ -144,8 +144,9 @@ public final class ReaderModel {
 
     // MARK: - Internal
     //
-    // Members reached from `ReaderModel+Progress.swift` are package-internal
-    // rather than `private`; nothing below is part of the public surface.
+    // Members reached from `ReaderModel+Progress.swift` and
+    // `ReaderModel+Lifecycle.swift` are package-internal rather than `private`;
+    // nothing below is part of the public surface.
 
     @ObservationIgnored let repository: any ReaderRepository
     @ObservationIgnored private let annotationRepository: (any AnnotationRepository)?
@@ -178,12 +179,12 @@ public final class ReaderModel {
     /// is never lost inside the debounce window.
     @ObservationIgnored var pendingScrollBlockIndex: Int?
 
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var bookStateTask: Task<Void, Never>?
-    @ObservationIgnored private var recommendationTask: Task<Void, Never>?
-    @ObservationIgnored private var navTask: Task<Void, Never>?
+    @ObservationIgnored var loadTask: Task<Void, Never>?
+    @ObservationIgnored var bookStateTask: Task<Void, Never>?
+    @ObservationIgnored var recommendationTask: Task<Void, Never>?
+    @ObservationIgnored var navTask: Task<Void, Never>?
     /// Debounce token for `saveScrollPosition` — cancelled and replaced on every scroll event.
-    @ObservationIgnored private var scrollSaveTask: Task<Void, Never>?
+    @ObservationIgnored var scrollSaveTask: Task<Void, Never>?
 
     /// readPercent threshold above which chapter-end state triggers.
     public static let chapterEndThreshold: Double = 0.95
@@ -282,37 +283,6 @@ public final class ReaderModel {
         loadTask = Task { [weak self] in
             guard let self else { return }
             await self.performLoad(ticket: ticket)
-        }
-    }
-
-    /// Stops accruing reading time and fires the teardown writes: the reader's
-    /// position, its accrued reading time, and the cursor advance.
-    /// Call from `.onDisappear` on the hosting view.
-    ///
-    /// Safe to call more than once — SwiftUI can deliver `onDisappear` repeatedly
-    /// for one presentation, and the reading time is reported exactly once
-    /// regardless. All three writes are made to survive this model being released
-    /// in the same teardown pass that delivered `onDisappear`.
-    public func onDisappear() {
-        session.stopReporting()
-        scrollSaveTask?.cancel()
-        loadTask?.cancel()
-        bookStateTask?.cancel()
-        recommendationTask?.cancel()
-        navTask?.cancel()
-
-        guard let ticket = try? workPermit.begin() else { return }
-        // Write the reader's place through synchronously. The debounce that keeps
-        // fast scrolling off UserDefaults must not swallow the last position when
-        // the screen goes away inside the debounce window.
-        flushPendingScrollPosition(ticket: ticket)
-        session.end(ticket: ticket)
-
-        if case .loaded(let controlsModel) = phase {
-            patchCursorIfNeeded(
-                chapterId: controlsModel.resolvedChapter.chapterId,
-                ticket: ticket
-            )
         }
     }
 

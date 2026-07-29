@@ -155,18 +155,39 @@ struct SyncPayloadTests {
 
     @Test("ReadingSessionPayload round-trips")
     func readingSessionRoundTrip() throws {
+        let readAt = Date(timeIntervalSince1970: 1_760_000_000)
         let original = ReadingSessionPayload(
-            event: "heartbeat",
             bookId: "b-1",
-            chapterId: "ch-3",
-            sessionId: "sess-123"
+            deltaMs: 42_000,
+            occurredAt: readAt
         )
         let mutation = try PendingMutation.make(
             userId: "u", kind: .readingSession, payload: original
         )
         let decoded = try mutation.decodePayload(as: ReadingSessionPayload.self)
-        #expect(decoded.event == "heartbeat")
-        #expect(decoded.sessionId == "sess-123")
+        #expect(decoded.bookId == "b-1")
+        #expect(decoded.deltaMs == 42_000)
+        #expect(decoded.occurredAt == readAt)
+    }
+
+    @Test("a pre-reconciliation reading-session row does not decode as a reading-time report")
+    func legacyReadingSessionPayloadDoesNotDecode() throws {
+        // Rows written by a build that sent `{event, chapterId, sessionId}` carry
+        // no `deltaMs`, which the deployed route requires. Such a row must fail to
+        // decode — and be quarantined — rather than replay a body the server
+        // answers with `400 invalid_input` (WP-READER-02).
+        let legacy = """
+        {"event":"heartbeat","bookId":"b-1","chapterId":"ch-3","sessionId":"sess-123"}
+        """
+        let mutation = PendingMutation(
+            mutationId: "m-legacy",
+            userId: "u",
+            kindRaw: MutationKind.readingSession.rawValue,
+            payloadJSON: legacy
+        )
+        #expect(throws: (any Error).self) {
+            try mutation.decodePayload(as: ReadingSessionPayload.self)
+        }
     }
 }
 

@@ -8,8 +8,9 @@ import CoreKit
 ///
 /// **What the server actually offers.** `POST /book/me/reading-sessions` has no
 /// session identity: it takes a `deltaMs` of active reading and adds it to the
-/// account's daily total (see ``Endpoints/postReadingTime(bookId:deltaMs:occurredAt:)``
-/// for the verified contract). There is nothing to start and nothing to end, and
+/// account's daily total (see
+/// ``Endpoints/postReadingSessionEvent(bookId:deltaMs:occurredAt:)`` for the
+/// verified contract). There is nothing to start and nothing to end, and
 /// no session id is ever returned. This controller therefore accounts time
 /// locally and reports deltas; the invariants below are about that accounting,
 /// and each one is exercised by a test rather than asserted in prose:
@@ -35,12 +36,14 @@ import CoreKit
 ///   is being released.
 ///
 /// Known gap, recorded rather than papered over: time still pending when the
-/// screen is released — because the last report was rejected — is dropped. It is
-/// not queued through the SYNC-03 outbox because
-/// `SyncDispatch.dispatchReadingSession` still replays the pre-reconciliation
-/// `{event, bookId, chapterId, sessionId}` body, which this route rejects with
-/// `400 invalid_input`; queueing there would trade a lost delta for a poisoned
-/// mutation. Reading position, which is the durability requirement, is persisted
+/// screen is released — because the last report was rejected — is dropped rather
+/// than queued through the SYNC-03 outbox. The route accepts no idempotency key
+/// (verified in the deployed handler: it reads `bookId`, `deltaMs` and
+/// `occurredAt` and nothing else), so a replay whose response was lost after the
+/// server committed it would bill the same minutes twice. Silently inflating a
+/// reader's minutes is a worse lie than losing the tail of one window, so the
+/// delta is held in memory only. Closing this needs a server-side dedupe key.
+/// Reading *position*, which is the durability requirement, is persisted
 /// separately and is unaffected.
 @MainActor
 final class ReadingSessionController {
