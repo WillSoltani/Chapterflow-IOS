@@ -104,6 +104,74 @@ struct ConfirmedCreateDurabilityTests {
         #expect(fetchConfirmedCreateAnnotation(from: verification)?.serverEntryId == nil)
         #expect(fetchConfirmedCreateMutation(from: verification)?.status == .pending)
     }
+
+    // MARK: - Producers that keep no local annotation row
+    //
+    // `AskTheBookModel.saveToNotebook` ("Save to Notebook" on an AI answer) queues
+    // a `.notebookWrite` create with NO `localAnnotationId` — it caches a
+    // `CachedNotebookEntry`, not a `LocalAnnotation`. The annotation-reconciliation
+    // dedupe therefore cannot see it, so this path needs the same protection from
+    // its own evidence.
+
+    @Test("an AI answer saved to the notebook is not POSTed again after teardown")
+    @MainActor
+    func aiNotebookCreateIsNotDuplicatedWhenDrainIsCancelled() async throws {
+        let context = try resetConfirmedCreateJournal()
+        insertAINotebookCreateFixture(in: context)
+        try context.save()
+
+        // Pass 1: the POST succeeds, then the scope is torn down before the drain
+        // can remove the journal row.
+        let firstClient = LateReturningCreateClient(responseJSON: #"{"entryId":"entry-ai-first"}"#)
+        let firstEngine = SyncEngine(apiClient: firstClient, container: confirmedCreateContainer)
+        await firstEngine.triggerDrain(userId: "account-a")
+        await firstClient.waitUntilFirstCallStarts()
+        let stopTask = Task { await firstEngine.stop() }
+        await firstClient.waitUntilCancellationIsObserved()
+        await firstClient.releaseFirstCall()
+        await stopTask.value
+
+        #expect(await firstClient.callCount == 1)
+        let afterTeardown = ModelContext(confirmedCreateContainer)
+        #expect(fetchAINotebookCreateMutation(from: afterTeardown) != nil)
+
+        // Pass 2 (reconnect / next launch): the entry already exists in the
+        // account, so a second POST would leave the reader with two copies of the
+        // same saved answer.
+        let secondClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-ai-second"}"#)
+        let secondEngine = SyncEngine(apiClient: secondClient, container: confirmedCreateContainer)
+        await secondEngine.drainAndWait(userId: "account-a")
+
+        #expect(await secondClient.callCount == 0)
+        let settled = ModelContext(confirmedCreateContainer)
+        #expect(fetchAINotebookCreateMutation(from: settled) == nil)
+    }
+
+    @Test("an AI create the server never answered is still sent on the next pass")
+    @MainActor
+    func unansweredAINotebookCreateIsRetriedExactlyOnce() async throws {
+        let context = try resetConfirmedCreateJournal()
+        insertAINotebookCreateFixture(in: context)
+        try context.save()
+
+        let failingClient = RecordingCreateClient(stubbedError: .offline)
+        let engine = SyncEngine(apiClient: failingClient, container: confirmedCreateContainer)
+        await engine.drainAndWait(userId: "account-a")
+
+        // Offline is retryable, so the pass spends its attempts; the point here is
+        // that it was sent at all and that nothing was recorded as confirmed.
+        #expect(await failingClient.callCount > 0)
+        let afterFailure = ModelContext(confirmedCreateContainer)
+        #expect(fetchAINotebookCreateMutation(from: afterFailure)?.status == .failed)
+
+        let retryClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-ai-retry"}"#)
+        let retryEngine = SyncEngine(apiClient: retryClient, container: confirmedCreateContainer)
+        await retryEngine.drainAndWait(userId: "account-a")
+
+        #expect(await retryClient.callCount == 1)
+        let settled = ModelContext(confirmedCreateContainer)
+        #expect(fetchAINotebookCreateMutation(from: settled) == nil)
+    }
 }
 
 // MARK: - Clients
@@ -206,6 +274,9 @@ private func resetConfirmedCreateJournal() throws -> ModelContext {
     let context = confirmedCreateContainer.mainContext
     try context.delete(model: PendingMutation.self)
     try context.delete(model: LocalAnnotation.self)
+    // Create receipts live in CachedKeyValue; a leftover one would mask the very
+    // duplicate these tests exist to catch.
+    try context.delete(model: CachedKeyValue.self)
     try context.save()
     return context
 }
@@ -226,6 +297,43 @@ private func fetchConfirmedCreateMutation(from context: ModelContext) -> Pending
         predicate: #Predicate { $0.mutationId == mutationID }
     )
     return try? context.fetch(descriptor).first
+}
+
+private let aiNotebookCreateMutationID = "mutation-ai-save-to-notebook"
+
+@MainActor
+private func fetchAINotebookCreateMutation(from context: ModelContext) -> PendingMutation? {
+    let mutationID = aiNotebookCreateMutationID
+    let descriptor = FetchDescriptor<PendingMutation>(
+        predicate: #Predicate { $0.mutationId == mutationID }
+    )
+    return try? context.fetch(descriptor).first
+}
+
+/// The exact row `AskTheBookModel.saveToNotebook` queues: a notebook create with
+/// no `localAnnotationId`, because the AI path caches a `CachedNotebookEntry`
+/// rather than a `LocalAnnotation`.
+@MainActor
+private func insertAINotebookCreateFixture(in context: ModelContext) {
+    let payload = NotebookWritePayload(
+        entryId: nil,
+        localAnnotationId: nil,
+        bookId: "book-a",
+        chapterId: "",
+        type: "note",
+        content: "Q: what is the thesis?\n\nA: the thesis is …",
+        quote: nil,
+        color: nil,
+        anchor: nil
+    )
+    // swiftlint:disable:next force_try
+    let mutation = try! PendingMutation.make(
+        mutationId: aiNotebookCreateMutationID,
+        userId: "account-a",
+        kind: .notebookWrite,
+        payload: payload
+    )
+    context.insert(mutation)
 }
 
 @MainActor

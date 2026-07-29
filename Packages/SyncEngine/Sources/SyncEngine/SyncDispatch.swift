@@ -143,16 +143,11 @@ extension SyncEngine {
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
-            if let localAnnotationID = payload.localAnnotationId {
-                guard !localAnnotationID.isEmpty else {
-                    return .quarantined(.missingRequiredField)
-                }
-                let state = try await store.annotationCreateReconciliationState(
-                    localAnnotationId: localAnnotationID
-                )
-                if state == .reconciled {
-                    return .applied
-                }
+            if let settled = try await settledCreateOutcome(
+                snapshot: snapshot,
+                localAnnotationId: payload.localAnnotationId
+            ) {
+                return settled
             }
             // Create new entry.
             let anchor = payload.anchor.map {
@@ -177,13 +172,11 @@ extension SyncEngine {
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
             let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            if let localAnnotationID = payload.localAnnotationId {
-                try await recordConfirmedCreate(
-                    localAnnotationId: localAnnotationID,
-                    serverEntryId: response.entryId,
-                    userId: snapshot.userId
-                )
-            }
+            try await recordConfirmedCreate(
+                snapshot: snapshot,
+                serverEntryId: response.entryId,
+                localAnnotationId: payload.localAnnotationId
+            )
         }
         return .applied
     }
@@ -200,16 +193,11 @@ extension SyncEngine {
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
-            if let localAnnotationID = payload.localAnnotationId {
-                guard !localAnnotationID.isEmpty else {
-                    return .quarantined(.missingRequiredField)
-                }
-                let state = try await store.annotationCreateReconciliationState(
-                    localAnnotationId: localAnnotationID
-                )
-                if state == .reconciled {
-                    return .applied
-                }
+            if let settled = try await settledCreateOutcome(
+                snapshot: snapshot,
+                localAnnotationId: payload.localAnnotationId
+            ) {
+                return settled
             }
             let anchor = NotebookEntryRequest.Anchor(
                 variantKey: payload.variantKey,
@@ -231,13 +219,11 @@ extension SyncEngine {
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
             let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            if let localAnnotationID = payload.localAnnotationId {
-                try await recordConfirmedCreate(
-                    localAnnotationId: localAnnotationID,
-                    serverEntryId: response.entryId,
-                    userId: snapshot.userId
-                )
-            }
+            try await recordConfirmedCreate(
+                snapshot: snapshot,
+                serverEntryId: response.entryId,
+                localAnnotationId: payload.localAnnotationId
+            )
         }
         return .applied
     }
@@ -385,16 +371,46 @@ extension SyncEngine {
 
     // MARK: - Confirmed-create bookkeeping
 
+    /// Whether this create is already settled, and how — `nil` means "send it".
+    ///
+    /// Applied to **every** notebook create path, not just the reader's. The
+    /// receipt written by ``recordConfirmedCreate(snapshot:serverEntryId:localAnnotationId:)``
+    /// is keyed on the journal row, so it protects producers that keep no local
+    /// annotation to reconcile against — above all `AskTheBookModel`'s
+    /// "Save to Notebook", whose create carries no `localAnnotationId` at all.
+    /// The annotation check that follows stays as the second, independent signal
+    /// for reader rows (including rows created before receipts existed).
+    private func settledCreateOutcome(
+        snapshot: SyncMutationSnapshot,
+        localAnnotationId: String?
+    ) async throws -> MutationDispatchOutcome? {
+        if let localAnnotationId, localAnnotationId.isEmpty {
+            return .quarantined(.missingRequiredField)
+        }
+        if try await store.hasConfirmedNotebookCreate(
+            mutationId: snapshot.mutationId,
+            userId: snapshot.userId
+        ) {
+            return .applied
+        }
+        guard let localAnnotationId else { return nil }
+        let state = try await store.annotationCreateReconciliationState(
+            localAnnotationId: localAnnotationId
+        )
+        return state == .reconciled ? .applied : nil
+    }
+
     /// Writes the server's create response into the local journal, and does so
     /// even while the surrounding drain is being cancelled.
     ///
     /// The moment `POST /book/me/notebook` answers, the entry EXISTS on the
-    /// server. The local `serverEntryId` link is the only record of that fact:
-    /// without it the retained journal row looks like an un-sent create and the
-    /// next drain pass POSTs the same annotation again. The deployed backend
-    /// mints a new id per POST and does not dedupe on the idempotency key at the
-    /// pinned reference revision, so that second POST is a duplicate entry in the
-    /// user's notebook — a real double-apply, not a harmless retry.
+    /// server. The local record of that fact is the only thing standing between
+    /// the reader and a duplicate: without it the retained journal row looks like
+    /// an un-sent create and the next drain pass POSTs the same entry again. The
+    /// deployed backend mints a new id per POST and does not dedupe on the
+    /// idempotency key at the pinned reference revision, so that second POST is a
+    /// duplicate entry in the user's notebook — a real double-apply, not a
+    /// harmless retry.
     ///
     /// Cancellation (sign-out, scope teardown, backgrounding) must therefore not
     /// be observed between the confirmation and the bookkeeping. The write runs in
@@ -403,16 +419,19 @@ extension SyncEngine {
     /// bookkeeping of a fact the server already committed — it never grants,
     /// invents, or discards state on its own.
     private func recordConfirmedCreate(
-        localAnnotationId: String,
+        snapshot: SyncMutationSnapshot,
         serverEntryId: String,
-        userId: String
+        localAnnotationId: String?
     ) async throws {
         let store = self.store
+        let mutationId = snapshot.mutationId
+        let userId = snapshot.userId
         try await Task {
-            try await store.reconcileAnnotationCreate(
-                localAnnotationId: localAnnotationId,
+            try await store.recordConfirmedNotebookCreate(
+                mutationId: mutationId,
+                userId: userId,
                 serverEntryId: serverEntryId,
-                userId: userId
+                localAnnotationId: localAnnotationId
             )
         }.value
     }
