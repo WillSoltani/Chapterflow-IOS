@@ -23,6 +23,9 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
     private var catalogError: AppError?
     private var progressError: AppError?
     private var savedError: AppError?
+    /// Fails the saved-state WRITE only, so a lane that reads fine can still
+    /// have a save rejected — the shape a shelf save failure actually has.
+    private var toggleError: AppError?
 
     // Per-lane call counters — the evidence for per-lane retry isolation.
     public private(set) var catalogCalls = 0
@@ -46,6 +49,7 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
         catalogError: AppError? = nil,
         progressError: AppError? = nil,
         savedError: AppError? = nil,
+        toggleError: AppError? = nil,
         searchIndex: SearchIndexResponse? = nil
     ) {
         self.catalogStub = catalog
@@ -54,6 +58,7 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
         self.catalogError = catalogError
         self.progressError = progressError
         self.savedError = savedError
+        self.toggleError = toggleError
         self.searchIndexStub = searchIndex
     }
 
@@ -63,6 +68,7 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
     public func setCatalogError(_ error: AppError?) { catalogError = error }
     public func setProgressError(_ error: AppError?) { progressError = error }
     public func setSavedError(_ error: AppError?) { savedError = error }
+    public func setToggleError(_ error: AppError?) { toggleError = error }
 
     /// Arms the catalog gate so the NEXT `getCatalog()` suspends until
     /// ``releaseCatalog()`` is called. The return value is captured before the
@@ -128,6 +134,7 @@ public actor FaultInjectingLibraryRepository: LibraryRepository {
 
     public func toggleSaved(bookId: String, saved: Bool) async throws -> [String] {
         toggleCalls += 1
+        if let toggleError { throw toggleError }
         if let savedError { throw savedError }
         if saved {
             if !savedStub.contains(bookId) { savedStub.append(bookId) }

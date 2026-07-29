@@ -38,6 +38,12 @@ public struct HomeView: View {
     /// Called when the user taps the bell icon to open the notification inbox.
     private let onShowNotificationInbox: (() -> Void)?
 
+    /// - Parameter savedBooks: the saved-books owner this tab and every Book
+    ///   Detail it pushes read and write. Omit it and the tab owns a private
+    ///   store — the guarantee is then convergence within THIS navigation stack,
+    ///   and other tabs converge when their own `.task` re-reads the lane. Pass
+    ///   one shared instance from the app composition to hoist a single owner
+    ///   across tabs.
     public init(
         repository: any LibraryRepository,
         bookDetailRepository: any BookDetailRepository,
@@ -49,13 +55,19 @@ public struct HomeView: View {
         isGuest: Bool = false,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         workPermit: SessionWorkPermit = SessionWorkPermit(),
+        savedBooks: SavedBooksStore? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onRequireAuth: (() -> Void)? = nil,
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
         onShowNotificationInbox: (() -> Void)? = nil
     ) {
-        _model = State(initialValue: HomeModel(repository: repository, isGuest: isGuest))
+        _model = State(initialValue: HomeModel(
+            repository: repository,
+            isGuest: isGuest,
+            savedBooks: savedBooks
+                ?? SavedBooksStore(repository: repository, workPermit: workPermit)
+        ))
         self.repository = repository
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -71,6 +83,53 @@ public struct HomeView: View {
         self.onRequireAuth = onRequireAuth
         self.onSignInRequired = onSignInRequired
         self.onShowNotificationInbox = onShowNotificationInbox
+    }
+
+    #if DEBUG
+    /// Test-only accessor for the view's owned model, so a view-level test can
+    /// prove what this view actually hands to its cards.
+    var testModel: HomeModel { model }
+    #endif
+
+    // MARK: - Save control wiring
+
+    /// Whether a bookmark on this screen can do anything at all.
+    ///
+    /// For a guest it is the auth gate that acts, so the control is live exactly
+    /// when that gate is wired. For a signed-in reader the saved set must have
+    /// been confirmed at least once: until then there is no value to flip, the
+    /// write would be refused as `.notLoaded`, and the bookmark would be a
+    /// control that produces no flip, no request and no error (AGENTS §3). The
+    /// honest surface in that state is the saved lane's own error row + retry.
+    var canSaveFromShelf: Bool {
+        isGuest ? onRequireAuth != nil : model.canToggleSaved
+    }
+
+    /// The bookmark action for one row, or `nil` when no honest control exists —
+    /// `BookCardView` / `ShelfCoverCard` then render no bookmark at all.
+    func saveAction(for bookId: String) -> (() -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { performSave(bookId) }
+    }
+
+    /// The bookmark handler handed to child screens, `nil` when the affordance
+    /// must not be rendered at all.
+    private var shelfSaveHandler: ((String) -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { performSave($0) }
+    }
+
+    /// Runs the write and answers it honestly: the bookmark flips optimistically
+    /// (the model owns that), the confirm haptic waits for the server, and a
+    /// write that fails leaves ``HomeModel/saveFailure`` for ``saveFailureNotice``
+    /// to render — never a silent snap-back (AGENTS §14 "success follows real
+    /// success").
+    private func performSave(_ bookId: String) {
+        guard !isGuest else { onRequireAuth?(); return }
+        Task {
+            let outcome = await model.toggleSaved(bookId: bookId)
+            if outcome.playsSaveConfirmationHaptic { saveHapticTick &+= 1 }
+        }
     }
 
     public var body: some View {
@@ -89,6 +148,7 @@ public struct HomeView: View {
                         BookDetailView(
                             bookId: bookId,
                             repository: bookDetailRepository,
+                            savedBooks: model.savedBooksStore,
                             aiRepository: aiRepository,
                             preferences: preferences,
                             store: store,
@@ -114,28 +174,7 @@ public struct HomeView: View {
                             }
                         )
                     case .categoryDetail(let category):
-                        CategoryDetailView(
-                            category: category,
-                            books: model.books.filter { $0.categories.contains(category) },
-                            savedBookIds: model.savedBookIds,
-                            progressItems: model.progressItems,
-                            bookDetailRepository: bookDetailRepository,
-                            aiRepository: aiRepository,
-                            preferences: preferences,
-                            store: store,
-                            downloadManager: downloadManager,
-                            accountID: accountID,
-                            isGuest: isGuest,
-                            workPermit: workPermit,
-                            onToggleSaved: { bookId in
-                                guard !isGuest else { onRequireAuth?(); return }
-                                saveHapticTick &+= 1
-                                Task { await model.toggleSaved(bookId: bookId) }
-                            },
-                            onOpenReader: onOpenReader,
-                            onShowPaywall: onShowPaywall,
-                            onSignInRequired: onSignInRequired
-                        )
+                        categoryDetailView(for: category)
                     }
                 }
         }
@@ -206,6 +245,10 @@ public struct HomeView: View {
                     OfflineBannerView(isOffline: true)
                         .padding(.horizontal, Space.md)
                 }
+                // A save that did not settle answers the reader's own tap, so it
+                // leads: the bookmark has already rolled back to server truth by
+                // the time this appears, and this is what says why.
+                saveFailureNotice
                 // Private-lane fault isolation (WP-DISCOVER-01): a failed private
                 // lane shows its OWN inline error + retry here without blanking the
                 // public catalog below. The row is gated on the lane having NO
@@ -236,6 +279,57 @@ public struct HomeView: View {
                 }
             }
             .padding(.bottom, Space.xxl)
+        }
+    }
+
+    // MARK: - Category detail factory
+
+    /// The category screen this tab pushes.
+    ///
+    /// Internal and concretely typed so a test can prove what the pushed screen
+    /// is actually handed — above all the failed-save notice, which this screen's
+    /// own copy cannot show once it is behind that one.
+    func categoryDetailView(for category: String) -> CategoryDetailView {
+        CategoryDetailView(
+            category: category,
+            books: model.books.filter { $0.categories.contains(category) },
+            savedBookIds: model.savedBookIds,
+            savedBooks: model.savedBooksStore,
+            progressItems: model.progressItems,
+            bookDetailRepository: bookDetailRepository,
+            aiRepository: aiRepository,
+            preferences: preferences,
+            store: store,
+            downloadManager: downloadManager,
+            accountID: accountID,
+            isGuest: isGuest,
+            workPermit: workPermit,
+            saveFailure: model.saveFailure,
+            onToggleSaved: shelfSaveHandler,
+            // Unconditional: the notice must never promise a retry it cannot run,
+            // even in the states where the bookmark itself is withdrawn.
+            onRetrySave: { performSave($0) },
+            onOpenReader: onOpenReader,
+            onShowPaywall: onShowPaywall,
+            onSignInRequired: onSignInRequired
+        )
+    }
+
+    // MARK: - Failed save (same treatment Book Detail uses)
+
+    /// The failed-save notice, or nothing when no save has failed. Retrying
+    /// re-drives the write for that book: the rollback restored the pre-tap
+    /// value, so one more toggle asks for exactly what was asked the first time.
+    @ViewBuilder
+    var saveFailureNotice: some View {
+        if let failure = model.saveFailure {
+            ShelfSaveFailureNotice(
+                failure: failure,
+                identifierPrefix: "home-save-failure"
+            ) {
+                performSave(failure.bookId)
+            }
+            .padding(.horizontal, Space.md)
         }
     }
 
@@ -304,11 +398,7 @@ public struct HomeView: View {
                     book: book,
                     progress: progressItem(for: book.bookId),
                     isSaved: true,
-                    onSave: {
-                        guard !isGuest else { onRequireAuth?(); return }
-                        saveHapticTick &+= 1
-                        Task { await model.toggleSaved(bookId: book.bookId) }
-                    },
+                    onSave: saveAction(for: book.bookId),
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
                 .padding(.horizontal, Space.md)
@@ -345,11 +435,7 @@ public struct HomeView: View {
                 BookCardView(
                     book: book,
                     isSaved: model.savedBookIds.contains(book.bookId),
-                    onSave: {
-                        guard !isGuest else { onRequireAuth?(); return }
-                        saveHapticTick &+= 1
-                        Task { await model.toggleSaved(bookId: book.bookId) }
-                    },
+                    onSave: saveAction(for: book.bookId),
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
                 .padding(.horizontal, Space.md)
@@ -403,12 +489,13 @@ public struct HomeView: View {
     @ViewBuilder
     private func savedContextMenu(for book: BookCatalogItem) -> some View {
         let isSaved = model.savedBookIds.contains(book.bookId)
-        Button {
-            saveHapticTick &+= 1
-            Task { await model.toggleSaved(bookId: book.bookId) }
-        } label: {
-            Label(isSaved ? "Remove from Saved" : "Save",
-                  systemImage: isSaved ? "bookmark.slash" : "bookmark")
+        // Same gate as the row bookmark: a menu item that cannot act is not
+        // offered at all.
+        if let save = saveAction(for: book.bookId) {
+            Button(action: save) {
+                Label(isSaved ? "Remove from Saved" : "Save",
+                      systemImage: isSaved ? "bookmark.slash" : "bookmark")
+            }
         }
         Button {
             router.push(LibraryRoute.bookDetail(bookId: book.bookId))

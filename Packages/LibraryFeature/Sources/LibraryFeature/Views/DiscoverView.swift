@@ -33,6 +33,10 @@ public struct DiscoverView: View {
     private let onShowJourneys: (() -> Void)?
     private let onShowEvents: (() -> Void)?
 
+    /// - Parameter savedBooks: the saved-books owner this stack and every Book
+    ///   Detail it pushes read and write. Omit it and this screen owns a private
+    ///   store — convergence is then guaranteed within THIS navigation stack;
+    ///   pass one shared instance to hoist a single owner across tabs.
     /// - Parameter isGuest: when `true`, the private saved lane is skipped
     ///   entirely (absent, not errored) so a signed-out Discover renders the
     ///   public catalog fully and never surfaces `savedLaneErrorRow` to a guest
@@ -50,6 +54,7 @@ public struct DiscoverView: View {
         isGuest: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         userInterests: [String] = [],
+        savedBooks: SavedBooksStore? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onShowJourneys: (() -> Void)? = nil,
@@ -58,7 +63,9 @@ public struct DiscoverView: View {
         _model = State(initialValue: DiscoverModel(
             repository: repository,
             userInterests: userInterests,
-            isGuest: isGuest
+            isGuest: isGuest,
+            savedBooks: savedBooks
+                ?? SavedBooksStore(repository: repository, workPermit: workPermit)
         ))
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -112,6 +119,7 @@ public struct DiscoverView: View {
                         BookDetailView(
                             bookId: bookId,
                             repository: bookDetailRepository,
+                            savedBooks: model.savedBooksStore,
                             aiRepository: aiRepository,
                             preferences: preferences,
                             store: store,
@@ -157,6 +165,11 @@ public struct DiscoverView: View {
                     offlineBanner
                 }
 
+                // A save that did not settle answers the reader's own tap, so it
+                // leads: the bookmark has already rolled back to server truth by
+                // the time this appears, and this is what says why.
+                saveFailureNotice
+
                 // Private saved-lane fault isolation (WP-DISCOVER-01): a failed
                 // saved lane shows its own inline retry without blanking the
                 // public shelves below. Gated on the lane having no retained saved
@@ -183,7 +196,7 @@ public struct DiscoverView: View {
                         books: model.newBooks,
                         savedBookIds: model.savedBookIds,
                         onSeeAll: { router.push(LibraryRoute.categoryDetail(category: "_new")) },
-                        onToggleSaved: toggleSaved(_:),
+                        onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
                 }
@@ -194,7 +207,7 @@ public struct DiscoverView: View {
                         title: "Popular",
                         books: model.popularBooks,
                         savedBookIds: model.savedBookIds,
-                        onToggleSaved: toggleSaved(_:),
+                        onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
                 }
@@ -214,7 +227,7 @@ public struct DiscoverView: View {
                         onSeeAll: {
                             router.push(LibraryRoute.categoryDetail(category: group.category))
                         },
-                        onToggleSaved: toggleSaved(_:),
+                        onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
                 }
@@ -378,7 +391,12 @@ public struct DiscoverView: View {
 
     // MARK: - Category detail factory
 
-    private func categoryDetailView(for category: String) -> some View {
+    /// The category screen this stack pushes.
+    ///
+    /// Internal and concretely typed so a test can prove what the pushed screen
+    /// is actually handed — above all the failed-save notice, which this screen's
+    /// own copy cannot show once it is behind that one.
+    func categoryDetailView(for category: String) -> CategoryDetailView {
         let booksInCategory: [BookCatalogItem]
         if category == "_new" {
             booksInCategory = model.newBooks
@@ -390,6 +408,7 @@ public struct DiscoverView: View {
             category: title,
             books: booksInCategory,
             savedBookIds: model.savedBookIds,
+            savedBooks: model.savedBooksStore,
             bookDetailRepository: bookDetailRepository,
             aiRepository: aiRepository,
             preferences: preferences,
@@ -397,7 +416,11 @@ public struct DiscoverView: View {
             downloadManager: downloadManager,
             accountID: accountID,
             workPermit: workPermit,
-            onToggleSaved: toggleSaved(_:),
+            saveFailure: model.saveFailure,
+            onToggleSaved: shelfSaveHandler,
+            // Unconditional: the notice must never promise a retry it cannot run,
+            // even in the states where the bookmark itself is withdrawn.
+            onRetrySave: { toggleSaved($0) },
             onOpenReader: onOpenReader,
             onShowPaywall: onShowPaywall
         )
@@ -442,9 +465,52 @@ public struct DiscoverView: View {
 
     // MARK: - Helpers
 
+    /// Whether a shelf bookmark can do anything at all: the saved set must have
+    /// been confirmed at least once, or the tap has no value to flip and would
+    /// produce no flip, no request and no error (AGENTS §3). Discover has no
+    /// auth gate to offer a guest, so an unconfirmed lane simply hides the
+    /// affordance and leaves `savedLaneErrorRow` as the honest surface.
+    var canSaveFromShelf: Bool { model.canToggleSaved }
+
+    /// The bookmark action for one card, or `nil` when no honest control exists.
+    func saveAction(for bookId: String) -> (() -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { toggleSaved(bookId) }
+    }
+
+    /// The per-shelf bookmark handler handed to child views, `nil` when the
+    /// affordance must not be rendered at all.
+    private var shelfSaveHandler: ((String) -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { toggleSaved($0) }
+    }
+
+    /// Runs the write and answers it honestly: the bookmark flips optimistically
+    /// (the model owns that), the confirm haptic waits for the server, and a
+    /// write that fails leaves ``DiscoverModel/saveFailure`` for
+    /// ``saveFailureNotice`` to render — never a silent snap-back (AGENTS §14
+    /// "success follows real success").
     private func toggleSaved(_ bookId: String) {
-        saveHapticTick &+= 1
-        Task { await model.toggleSaved(bookId: bookId) }
+        Task {
+            let outcome = await model.toggleSaved(bookId: bookId)
+            if outcome.playsSaveConfirmationHaptic { saveHapticTick &+= 1 }
+        }
+    }
+
+    /// The failed-save notice, or nothing when no save has failed. Retrying
+    /// re-drives the write for that book: the rollback restored the pre-tap
+    /// value, so one more toggle asks for exactly what was asked the first time.
+    @ViewBuilder
+    var saveFailureNotice: some View {
+        if let failure = model.saveFailure {
+            ShelfSaveFailureNotice(
+                failure: failure,
+                identifierPrefix: "discover-save-failure"
+            ) {
+                toggleSaved(failure.bookId)
+            }
+            .padding(.horizontal, Space.md)
+        }
     }
 
     private func pushBook(_ bookId: String) {

@@ -33,7 +33,11 @@ public struct BookDetailView: View {
     /// Shared-element namespace for the cover→detail transition seam.
     @Namespace private var coverNamespace
 
+    /// Fires the bookmark haptic (`Haptics.bookmarkPlaced`) on an accepted save.
+    @State var saveTick = 0
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
 
     private let aiRepository: (any AIRepository)?
     private let preferences: AppPreferences
@@ -44,6 +48,7 @@ public struct BookDetailView: View {
     public init(
         bookId: String,
         repository: any BookDetailRepository,
+        savedBooks: SavedBooksStore? = nil,
         aiRepository: (any AIRepository)? = nil,
         preferences: AppPreferences = AppPreferences(),
         store: KeyValueStore = KeyValueStore(),
@@ -60,10 +65,17 @@ public struct BookDetailView: View {
         let m = BookDetailModel(
             bookId: bookId,
             repository: repository,
+            // The saved lane is owned by the shelves' store, never by a second
+            // Book Detail copy of the same server fact.
+            savedBooks: isGuest ? nil : savedBooks,
             downloadManager: downloadManager,
             accountID: accountID,
             analytics: analytics,
-            workPermit: workPermit
+            workPermit: workPermit,
+            // The ENT-02 lease sidecar lives in the same account-scoped store the
+            // app's entitlement authority writes, so this screen reads the same
+            // authority rather than inventing a second one.
+            entitlementLease: .accountScoped(store: store)
         )
         m.isGuest = isGuest
         m.onOpenReader = onOpenReader
@@ -87,14 +99,30 @@ public struct BookDetailView: View {
         self.automaticallyFetch = automaticallyFetch
     }
 
+    // MARK: - Save
+
+    /// Runs the save write and plays the confirm haptic only once the server has
+    /// taken it. The bookmark still flips on the tap — optimism is not the
+    /// problem; a haptic that celebrates a write about to fail is (AGENTS §14
+    /// "success follows real success"). The failure itself is surfaced by
+    /// ``BookDetailModel/saveError``, in the same notice the shelves now use.
+    func performSave() {
+        Task {
+            let outcome = await model.toggleSaved()
+            if outcome.playsSaveConfirmationHaptic { saveTick &+= 1 }
+        }
+    }
+
     public var body: some View {
         contentView
             .navigationTitle(model.manifest?.title ?? "")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .toolbar { saveToolbarButton }
             .toolbar { askToolbarButton }
             .cfHaptic(.primaryConfirm, trigger: startTick)
+            .cfHaptic(.bookmarkPlaced, trigger: saveTick)
             .sheet(isPresented: $showAskSheet) {
                 if let askModel {
                     AskTheBookSheet(model: askModel)
@@ -140,6 +168,9 @@ public struct BookDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 heroSection
+                metadataNotice
+                    .padding(.horizontal, .cfSpacing16)
+                    .padding(.top, .cfSpacing16)
                 statsSection
                     .padding(.horizontal, .cfSpacing16)
                     .padding(.top, .cfSpacing16)
@@ -149,9 +180,12 @@ public struct BookDetailView: View {
                 primaryActionSection
                     .padding(.top, .cfSpacing20)
                 if let error = model.startError {
-                    inlineErrorNotice(error) {
-                        Task { await model.performPrimaryAction() }
-                    }
+                    startErrorNotice(error)
+                        .padding(.horizontal, .cfSpacing16)
+                        .padding(.top, .cfSpacing12)
+                }
+                if let error = model.saveError {
+                    inlineErrorNotice(error) { performSave() }
                     .padding(.horizontal, .cfSpacing16)
                     .padding(.top, .cfSpacing12)
                 }
@@ -328,15 +362,33 @@ public struct BookDetailView: View {
         .disabled(model.primaryAction == .disabled || model.isStarting)
         .padding(.horizontal, Space.md)
         .accessibilityLabel(primaryActionLabel)
+        .accessibilityHint(primaryActionHint ?? "")
+        .accessibilityIdentifier("book-detail-primary-action")
     }
 
     private var primaryActionLabel: String {
         switch model.primaryAction {
         case .startReading:    return "Start Reading"
         case .continueReading: return "Continue Reading"
+        case .reread:          return "Read Again"
         case .showPaywall:     return "Unlock Book"
         case .signInRequired:  return "Sign in to Read"
         case .disabled:        return disabledPrimaryActionLabel
+        }
+    }
+
+    /// Spoken alongside the label so VoiceOver users hear where the action goes
+    /// before they trigger it.
+    private var primaryActionHint: String? {
+        switch model.primaryAction {
+        case .continueReading:
+            return "Resumes at chapter \(model.primaryActionChapterNumber)"
+        case .reread:
+            return "You finished this book. Opens chapter \(model.primaryActionChapterNumber) again"
+        case .showPaywall:
+            return "Opens the subscription options for this book"
+        case .signInRequired, .startReading, .disabled:
+            return nil
         }
     }
 
@@ -350,9 +402,9 @@ public struct BookDetailView: View {
             switch model.entitlementState {
             case .loading:
                 return "Checking Access…"
-            case .unavailable:
-                return "Access Unavailable"
-            case .available, .notRequired:
+            // `.unavailable` no longer disables the action — it routes to the
+            // paywall — so only the still-loading lane can reach this label.
+            case .available, .leased, .unavailable, .notRequired:
                 return "Reading Unavailable"
             }
         case .started:
@@ -386,76 +438,6 @@ public struct BookDetailView: View {
         )
     }
 
-    // MARK: - Private data notice
-    @ViewBuilder
-    private var privateDataNotice: some View {
-        if !model.isGuest {
-            switch model.privateState {
-            case .unavailable(let error):
-                inlineErrorNotice(error) {
-                    Task { await model.retryPrivateState() }
-                }
-            case .compatibilityUnknown:
-                inlineErrorNotice(.compatibility) {
-                    Task { await model.retryPrivateState() }
-                }
-            case .notStarted:
-                if case .unavailable(let error) = model.entitlementState {
-                    inlineErrorNotice(error) {
-                        Task { await model.retryEntitlement() }
-                    }
-                }
-            case .loading, .started:
-                EmptyView()
-            }
-        }
-    }
-
-    private func inlineErrorNotice(
-        _ error: UserFacingError,
-        onRetry: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.cfStateWarning)
-                    .accessibilityHidden(true)
-                Text(error.title)
-                    .cfTextStyle(.headline)
-                    .foregroundStyle(Color.cfContentPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("book-detail-private-state-heading")
-            }
-
-            Text(error.message)
-                .cfTextStyle(.callout)
-                .foregroundStyle(Color.cfContentSecondary)
-
-            VStack(alignment: .leading, spacing: Space.xxs / 2) {
-                Text("Support code: \(error.supportCode.rawValue)")
-                if let requestId = error.requestId {
-                    Text("Request reference: \(requestId)")
-                }
-            }
-            .font(.cf(.footnote).monospaced())
-            .foregroundStyle(Color.cfContentSecondary)
-            .textSelection(.enabled)
-            .accessibilityIdentifier("book-detail-private-state-support")
-
-            if error.recovery == .retry {
-                Button("Try Again", action: onRetry)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(Color.cfAccent)
-                    .accessibilityHint("Retries only the unavailable account-backed information")
-                    .accessibilityIdentifier("book-detail-private-state-retry")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.md)
-        .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
-    }
-
     // MARK: - Depth & Tone entry point
     private var depthToneRow: some View {
         VStack(spacing: 0) {
@@ -486,52 +468,6 @@ public struct BookDetailView: View {
             .accessibilityLabel("Open reading preferences")
             Divider().padding(.leading, .cfSpacing16)
         }
-    }
-
-    // MARK: - Loading (skeleton mirrors the hero + chapter layout — spec §State)
-
-    private var loadingView: some View {
-        VStack(alignment: .center, spacing: Space.sm) {
-            CFSkeleton(RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous))
-                .frame(width: 132, height: 132 * CFCoverMetrics.editorialAspect)
-                .padding(.top, Space.xl)
-            CFSkeleton().frame(width: 220, height: 26)
-            CFSkeleton().frame(width: 140, height: 16)
-
-            VStack(spacing: Space.sm) {
-                ForEach(0..<5, id: \.self) { _ in
-                    HStack(spacing: Space.sm) {
-                        CFSkeleton(Circle()).frame(width: 28, height: 28)
-                        CFSkeleton().frame(height: 16).frame(maxWidth: .infinity)
-                    }
-                }
-            }
-            .padding(.horizontal, Space.md)
-            .padding(.top, Space.xl)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityLabel("Loading book")
-    }
-
-    // MARK: - Error (human copy + retry, codes behind disclosure — spec §State)
-
-    private func errorView(_ error: UserFacingError) -> some View {
-        CFErrorState(
-            title: error.title,
-            message: error.message,
-            detail: errorDetail(error),
-            retry: { Task { await model.fetch() } }
-        )
-    }
-
-    private func errorDetail(_ error: UserFacingError) -> String {
-        var lines = ["Support code: \(error.supportCode.rawValue)"]
-        if let requestId = error.requestId {
-            lines.append("Request reference: \(requestId)")
-        }
-        return lines.joined(separator: "\n")
     }
 
     // MARK: - Ask the book toolbar

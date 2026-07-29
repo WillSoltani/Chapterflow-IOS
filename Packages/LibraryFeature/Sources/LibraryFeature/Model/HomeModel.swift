@@ -38,7 +38,32 @@ public final class HomeModel {
 
     public private(set) var books: [BookCatalogItem] = []
     public private(set) var progressItems: [ProgressOverviewItem] = []
-    public private(set) var savedBookIds: Set<String> = []
+
+    /// The saved-set owner shared with every screen handed the same instance —
+    /// at minimum each ``BookDetailView`` pushed from this one — so a save made
+    /// there is reflected here without a refresh, and vice versa. See
+    /// ``SavedBooksStore`` for the exact scope of that guarantee.
+    public let savedBooksStore: SavedBooksStore
+
+    /// The saved books to display, read from the shared owner.
+    public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
+
+    /// Whether a save control may be rendered at all.
+    ///
+    /// The saved set is writable only once the server has confirmed it: before
+    /// that there is no value to flip, so a bookmark would be a control that
+    /// does nothing (AGENTS §3) drawn over a state nobody knows. The honest
+    /// surface then is the saved lane's own inline error + retry
+    /// (``shouldShowSavedError``). Mirrors `BookDetailModel.canToggleSaved`.
+    public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
+
+    /// The last save write that did not settle, or `nil` when none has.
+    ///
+    /// A failed save rolls the bookmark back to server truth; without this the
+    /// rollback is all the reader gets — a bookmark that flips, plays a confirm
+    /// haptic and springs back is indistinguishable from a bug (AGENTS §3, §15).
+    /// The shelf renders it in the same designed treatment Book Detail uses.
+    public private(set) var saveFailure: ShelfSaveFailure?
 
     /// True when the most recent refresh failed offline but cached content from a
     /// prior successful load is still on screen (DESIGN_LANGUAGE_SPEC §State
@@ -67,9 +92,17 @@ public final class HomeModel {
     ///   - isGuest: when `true`, the private lanes (progress / saved) are absent
     ///     rather than loaded — a signed-out Home renders the public catalog
     ///     fully and never surfaces a private-lane error (D2-GUEST-SCOPE).
-    public init(repository: any LibraryRepository, isGuest: Bool = false) {
+    ///   - savedBooks: the saved-books owner to share. Pass the SAME instance to
+    ///     every screen that should converge on one saved set (at minimum the
+    ///     ``BookDetailView`` this screen pushes); omit it to own a private one.
+    public init(
+        repository: any LibraryRepository,
+        isGuest: Bool = false,
+        savedBooks: SavedBooksStore? = nil
+    ) {
         self.repository = repository
         self.isGuest = isGuest
+        self.savedBooksStore = savedBooks ?? SavedBooksStore(repository: repository)
     }
 
     // MARK: - Today-first structure (CF-050)
@@ -164,13 +197,16 @@ public final class HomeModel {
         catalogGeneration &+= 1
         let catalogGen = catalogGeneration
         catalogState = .loading
+        // A refresh re-reads the very fact the failed write was about, so the
+        // old notice would be answering a question this fetch is re-asking.
+        saveFailure = nil
 
         guard !isGuest else {
             // Guest: only the public catalog loads. Private lanes are absent.
             progressState = .idle
             savedState = .idle
             progressItems = []
-            savedBookIds = []
+            savedBooksStore.reset()
             await loadCatalog(generation: catalogGen)
             return
         }
@@ -270,7 +306,7 @@ public final class HomeModel {
         do {
             let saved = try await repository.getSaved()
             guard generation == savedGeneration else { return }
-            savedBookIds = Set(saved)
+            savedBooksStore.adopt(saved)
             savedState = .loaded
         } catch is CancellationError {
             return
@@ -287,17 +323,27 @@ public final class HomeModel {
         }
     }
 
-    /// Optimistically toggles the saved state for a book.
-    public func toggleSaved(bookId: String) async {
-        let wasSaved = savedBookIds.contains(bookId)
-        // Optimistic update
-        if wasSaved { savedBookIds.remove(bookId) } else { savedBookIds.insert(bookId) }
-        do {
-            let updated = try await repository.toggleSaved(bookId: bookId, saved: !wasSaved)
-            savedBookIds = Set(updated)
-        } catch {
-            // Revert on failure
-            if wasSaved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
+    /// Optimistically toggles the saved state for a book through the shared owner,
+    /// so every screen reading that owner flips with it and settles together.
+    ///
+    /// The outcome is returned rather than swallowed: `.notLoaded` means the tap
+    /// had nothing to flip, which callers must prevent by gating the control on
+    /// ``canToggleSaved`` instead of rendering a bookmark that does nothing.
+    ///
+    /// A write that does NOT settle is recorded in ``saveFailure`` before the
+    /// outcome is returned. The flip stays optimistic and the rollback still
+    /// restores server truth; what changes is that the reader is told why the
+    /// bookmark moved back, exactly as Book Detail already tells them.
+    @discardableResult
+    public func toggleSaved(bookId: String) async -> SavedBooksStore.WriteOutcome {
+        saveFailure = nil
+        let outcome = await savedBooksStore.toggle(bookId)
+        if let error = outcome.userFacingFailure {
+            saveFailure = ShelfSaveFailure(bookId: bookId, error: error)
         }
+        return outcome
     }
+
+    /// Clears the save-failure notice.
+    public func dismissSaveFailure() { saveFailure = nil }
 }

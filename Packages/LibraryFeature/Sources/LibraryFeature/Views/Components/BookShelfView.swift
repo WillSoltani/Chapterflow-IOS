@@ -12,7 +12,10 @@ public struct BookShelfView: View {
     let books: [BookCatalogItem]
     let savedBookIds: Set<String>
     let onSeeAll: (() -> Void)?
-    let onToggleSaved: (String) -> Void
+    /// `nil` when the presenting screen has no honest save control to offer —
+    /// e.g. the saved lane never confirmed a set, so a tap would have nothing to
+    /// flip. The cards then render no bookmark instead of an inert one (AGENTS §3).
+    let onToggleSaved: ((String) -> Void)?
     let onBookTapped: (String) -> Void
 
     public init(
@@ -20,7 +23,7 @@ public struct BookShelfView: View {
         books: [BookCatalogItem],
         savedBookIds: Set<String> = [],
         onSeeAll: (() -> Void)? = nil,
-        onToggleSaved: @escaping (String) -> Void,
+        onToggleSaved: ((String) -> Void)? = nil,
         onBookTapped: @escaping (String) -> Void
     ) {
         self.title = title
@@ -68,7 +71,7 @@ public struct BookShelfView: View {
                     ShelfCoverCard(
                         book: book,
                         isSaved: savedBookIds.contains(book.bookId),
-                        onSave: { onToggleSaved(book.bookId) },
+                        onSave: onToggleSaved.map { toggle in { toggle(book.bookId) } },
                         onTap: { onBookTapped(book.bookId) }
                     )
                 }

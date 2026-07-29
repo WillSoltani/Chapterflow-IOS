@@ -22,3 +22,11 @@ public protocol BookDetailRepository: Sendable {
     /// Maps to `GET /book/me/entitlements`.
     func getEntitlements() async throws -> EntitlementResponse
 }
+
+// NOTE: the account's "saved for later" set is deliberately NOT part of this
+// contract. Book Detail reads and writes it through ``SavedBooksStore``, backed
+// by ``LibraryRepository`` — the very object the shelf that pushed it uses — so
+// a save made here is the same fact that shelf already reads and the two cannot
+// drift. That store is per-navigation-stack today (see ``SavedBooksStore`` for
+// the exact scope); adding a second saved lane to THIS protocol would break the
+// guarantee even within one stack.

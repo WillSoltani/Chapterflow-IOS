@@ -99,6 +99,45 @@ struct LibraryRenderGuardTests {
         }
     }
 
+    @Test("BookDetailView renders a finished, saved book (Read Again + bookmark)")
+    func bookDetailCompletedAndSavedMatrix() async {
+        let model = BookDetailModel(
+            bookId: "b-atomic-habits",
+            repository: PreviewData.bookDetailCompletedAndSaved,
+            savedBooks: PreviewData.savedBooksStore(saving: ["b-atomic-habits"])
+        )
+        await model.fetch()
+        #expect(model.primaryAction == .reread)
+        #expect(model.canToggleSaved)
+        #expect(model.isSaved == true)
+
+        assertMatrix("Book Detail (finished + saved)") {
+            NavigationStack {
+                BookDetailView(model: model)
+            }
+        }
+    }
+
+    @Test("BookDetailView renders the terminal state for a book that no longer exists")
+    func bookDetailMissingMatrix() async {
+        let model = BookDetailModel(
+            bookId: "b-deleted",
+            repository: PreviewData.bookDetailMissing
+        )
+        await model.fetch()
+        guard case .error(let error) = model.loadState else {
+            Issue.record("expected the missing-book error state")
+            return
+        }
+        #expect(error.recovery == .none)
+
+        assertMatrix("Book Detail (book unavailable)") {
+            NavigationStack {
+                BookDetailView(model: model)
+            }
+        }
+    }
+
     @Test("BookDetailView renders compatibility-unknown state across the matrix")
     func bookDetailCompatibilityMatrix() async {
         let model = BookDetailModel(

@@ -12,6 +12,12 @@ import CoreKit
 /// 2. If online and the cache is stale, kick off a silent background refresh.
 /// 3. If no cached data exists and the device is offline, throw
 ///    ``AppError/offline`` so the caller can show ``CacheMissView``.
+///
+/// **Offline is unknown, never empty.** A read this repository cannot satisfy
+/// from cache signals ``AppError/offline`` — it never invents a successful
+/// empty answer. An empty array returned from here therefore always means "the
+/// server says this account has none", which is what callers commit as truth
+/// (AGENTS §15: a transient failure never erases cached content).
 public actor LiveLibraryRepository: LibraryRepository {
 
     private let client: any APIClientProtocol
@@ -26,15 +32,19 @@ public actor LiveLibraryRepository: LibraryRepository {
     private static let catalogTTL: TimeInterval = 300
     private static let searchIndexTTL: TimeInterval = 1800
 
+    /// - Parameter connectivityCheck: overrides the reachability probe. Tests
+    ///   inject a deterministic path status; production leaves it `nil` and the
+    ///   shared ``ReachabilityService`` answers. Mirrors `LiveQuizRepository`.
     public init(
         client: any APIClientProtocol,
         container: ModelContainer? = nil,
-        reachability: ReachabilityService
+        reachability: ReachabilityService,
+        connectivityCheck: (@Sendable () -> Bool)? = nil
     ) {
         self.init(
             client: client,
             container: container,
-            isConnected: { reachability.isConnectedSync }
+            isConnected: connectivityCheck ?? { reachability.isConnectedSync }
         )
     }
 
@@ -124,10 +134,13 @@ public actor LiveLibraryRepository: LibraryRepository {
 
     // MARK: - Progress overview
 
+    /// Offline signals ``AppError/offline`` rather than answering "no progress":
+    /// an empty success here would replace every screen's Continue Reading rail
+    /// with nothing, erasing content a transient failure must never touch
+    /// (AGENTS §15). Callers keep what they last confirmed and show the offline
+    /// treatment instead.
     public func getProgressOverview() async throws -> ProgressOverviewResponse {
-        guard isConnected() else {
-            return ProgressOverviewResponse(progress: [])
-        }
+        guard isConnected() else { throw AppError.offline }
         let response: ProgressOverviewResponse = try await client.send(
             Endpoints.getProgressOverview())
         return enrichWithChapterTotals(response)
@@ -159,8 +172,13 @@ public actor LiveLibraryRepository: LibraryRepository {
 
     // MARK: - Saved books
 
+    /// Offline signals ``AppError/offline`` — the same answer ``toggleSaved``
+    /// gives — rather than fabricating an empty saved set. An empty success
+    /// would be adopted as server-confirmed truth, so every bookmark would
+    /// vanish from Home / Library / Discover / Book Detail and a later un-save
+    /// would be written against a set the app only believes is empty.
     public func getSaved() async throws -> [String] {
-        guard isConnected() else { return [] }
+        guard isConnected() else { throw AppError.offline }
         let response: SavedBooksResponse = try await client.send(Endpoints.getSavedBooks())
         return response.savedBookIds
     }
@@ -169,6 +187,20 @@ public actor LiveLibraryRepository: LibraryRepository {
         guard isConnected() else { throw AppError.offline }
         let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
         let response: SavedBooksResponse = try await client.send(endpoint)
+        return response.savedBookIds
+    }
+
+    public func toggleSaved(
+        bookId: String,
+        saved: Bool,
+        mutationKey: String
+    ) async throws -> [String] {
+        guard isConnected() else { throw AppError.offline }
+        let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
+        let response: SavedBooksResponse = try await client.send(
+            endpoint,
+            idempotencyKey: mutationKey
+        )
         return response.savedBookIds
     }
 

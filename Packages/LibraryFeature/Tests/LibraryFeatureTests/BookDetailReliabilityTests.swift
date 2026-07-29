@@ -67,7 +67,12 @@ struct BookDetailReliabilityTests {
         )
         let notStarted = BookDetailModel(bookId: "b-atomic-habits", repository: notStartedRepo)
         await notStarted.fetch()
+        // Nothing was ever verified and the ENT-02 lease has nothing to honor, so
+        // the account's entitlement is UNKNOWN. Unknown is not "unentitled": the
+        // action fails closed to disabled with the lane's retry notice, and never
+        // claims an entitled user must buy the book.
         #expect(notStarted.primaryAction == .disabled)
+        #expect(!notStarted.isEntitlementLeased)
         if case .unavailable = notStarted.entitlementState { } else {
             Issue.record("Expected unavailable entitlement")
         }
