@@ -252,6 +252,25 @@ enum PreviewData {
         )
     }
 
+    /// Book fully completed, saved for later — "Read Again" plus a filled bookmark.
+    static var bookDetailCompletedAndSaved: FakeBookDetailRepository {
+        FakeBookDetailRepository(
+            manifest: atomicHabitsManifest,
+            state: atomicHabitsCompletedState,
+            entitlement: proEntitlement,
+            saved: true
+        )
+    }
+
+    /// A deep link to a book that no longer exists.
+    static var bookDetailMissing: FakeBookDetailRepository {
+        FakeBookDetailRepository(
+            manifest: atomicHabitsManifest,
+            entitlement: proEntitlement,
+            error: .notFound
+        )
+    }
+
     static var bookDetailCompatibilityUnknown: FakeBookDetailRepository {
         FakeBookDetailRepository(
             manifest: atomicHabitsManifest,

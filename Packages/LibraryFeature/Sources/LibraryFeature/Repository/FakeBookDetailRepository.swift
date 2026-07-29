@@ -16,6 +16,14 @@ public actor FakeBookDetailRepository: BookDetailRepository {
     private let entitlementError: AppError?
     private let startError: AppError?
 
+    /// `nil` models a repository with no private saved-books authority.
+    private var savedStub: Bool?
+    private let savedReadError: AppError?
+    private let savedWriteError: AppError?
+    /// Every mutation key this double received, in order — lets tests assert
+    /// both the number of writes and that each carried an identity.
+    public private(set) var savedMutationKeys: [String] = []
+
     public init(
         manifest: BookManifest,
         state: BookStateGetResponse? = nil,
@@ -24,8 +32,14 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         startError: AppError? = nil,
         entitlement: EntitlementResponse,
         entitlementError: AppError? = nil,
+        saved: Bool? = nil,
+        savedReadError: AppError? = nil,
+        savedWriteError: AppError? = nil,
         error: AppError? = nil
     ) {
+        self.savedStub = saved
+        self.savedReadError = savedReadError
+        self.savedWriteError = savedWriteError
         self.manifestStub = manifest
         self.stateStub = state
         self.stateError = stateError
@@ -70,5 +84,20 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         if let e = forcedError { throw e }
         if let e = entitlementError { throw e }
         return entitlementStub
+    }
+
+    public func getSavedState(id: String) async throws -> Bool? {
+        if let e = forcedError { throw e }
+        if let e = savedReadError { throw e }
+        return savedStub
+    }
+
+    public func setSavedState(id: String, saved: Bool, mutationKey: String) async throws -> Bool? {
+        savedMutationKeys.append(mutationKey)
+        if let e = forcedError { throw e }
+        if let e = savedWriteError { throw e }
+        guard savedStub != nil else { return nil }
+        savedStub = saved
+        return saved
     }
 }

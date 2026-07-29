@@ -33,7 +33,11 @@ public struct BookDetailView: View {
     /// Shared-element namespace for the cover→detail transition seam.
     @Namespace private var coverNamespace
 
+    /// Fires the bookmark haptic (`Haptics.bookmarkPlaced`) on an accepted save.
+    @State var saveTick = 0
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
 
     private let aiRepository: (any AIRepository)?
     private let preferences: AppPreferences
@@ -93,8 +97,10 @@ public struct BookDetailView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .toolbar { saveToolbarButton }
             .toolbar { askToolbarButton }
             .cfHaptic(.primaryConfirm, trigger: startTick)
+            .cfHaptic(.bookmarkPlaced, trigger: saveTick)
             .sheet(isPresented: $showAskSheet) {
                 if let askModel {
                     AskTheBookSheet(model: askModel)
@@ -140,6 +146,9 @@ public struct BookDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 heroSection
+                metadataNotice
+                    .padding(.horizontal, .cfSpacing16)
+                    .padding(.top, .cfSpacing16)
                 statsSection
                     .padding(.horizontal, .cfSpacing16)
                     .padding(.top, .cfSpacing16)
@@ -151,6 +160,13 @@ public struct BookDetailView: View {
                 if let error = model.startError {
                     inlineErrorNotice(error) {
                         Task { await model.performPrimaryAction() }
+                    }
+                    .padding(.horizontal, .cfSpacing16)
+                    .padding(.top, .cfSpacing12)
+                }
+                if let error = model.saveError {
+                    inlineErrorNotice(error) {
+                        Task { await model.toggleSaved() }
                     }
                     .padding(.horizontal, .cfSpacing16)
                     .padding(.top, .cfSpacing12)
@@ -328,15 +344,33 @@ public struct BookDetailView: View {
         .disabled(model.primaryAction == .disabled || model.isStarting)
         .padding(.horizontal, Space.md)
         .accessibilityLabel(primaryActionLabel)
+        .accessibilityHint(primaryActionHint ?? "")
+        .accessibilityIdentifier("book-detail-primary-action")
     }
 
     private var primaryActionLabel: String {
         switch model.primaryAction {
         case .startReading:    return "Start Reading"
         case .continueReading: return "Continue Reading"
+        case .reread:          return "Read Again"
         case .showPaywall:     return "Unlock Book"
         case .signInRequired:  return "Sign in to Read"
         case .disabled:        return disabledPrimaryActionLabel
+        }
+    }
+
+    /// Spoken alongside the label so VoiceOver users hear where the action goes
+    /// before they trigger it.
+    private var primaryActionHint: String? {
+        switch model.primaryAction {
+        case .continueReading:
+            return "Resumes at chapter \(model.primaryActionChapterNumber)"
+        case .reread:
+            return "You finished this book. Opens chapter \(model.primaryActionChapterNumber) again"
+        case .showPaywall:
+            return "Opens the subscription options for this book"
+        case .signInRequired, .startReading, .disabled:
+            return nil
         }
     }
 
@@ -384,6 +418,27 @@ public struct BookDetailView: View {
             onCancel: { model.cancelDownload() },
             onDelete: { model.deleteDownload() }
         )
+    }
+
+    // MARK: - Metadata refresh notice
+    //
+    // A failed refresh keeps the cached detail on screen; the notice explains
+    // that what is shown may be out of date instead of replacing it.
+    @ViewBuilder
+    private var metadataNotice: some View {
+        if let error = model.metadataError {
+            CFInlineStateView(
+                state: CFInlineState(
+                    kind: error.category == .connection ? .offline : .error,
+                    title: error.title,
+                    message: "Showing the last version we loaded. \(error.message)"
+                ),
+                retryAction: CFInlineRetryAction("Try Again") {
+                    Task { await model.retryMetadata() }
+                }
+            )
+            .accessibilityIdentifier("book-detail-metadata-notice")
+        }
     }
 
     // MARK: - Private data notice
@@ -486,52 +541,6 @@ public struct BookDetailView: View {
             .accessibilityLabel("Open reading preferences")
             Divider().padding(.leading, .cfSpacing16)
         }
-    }
-
-    // MARK: - Loading (skeleton mirrors the hero + chapter layout — spec §State)
-
-    private var loadingView: some View {
-        VStack(alignment: .center, spacing: Space.sm) {
-            CFSkeleton(RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous))
-                .frame(width: 132, height: 132 * CFCoverMetrics.editorialAspect)
-                .padding(.top, Space.xl)
-            CFSkeleton().frame(width: 220, height: 26)
-            CFSkeleton().frame(width: 140, height: 16)
-
-            VStack(spacing: Space.sm) {
-                ForEach(0..<5, id: \.self) { _ in
-                    HStack(spacing: Space.sm) {
-                        CFSkeleton(Circle()).frame(width: 28, height: 28)
-                        CFSkeleton().frame(height: 16).frame(maxWidth: .infinity)
-                    }
-                }
-            }
-            .padding(.horizontal, Space.md)
-            .padding(.top, Space.xl)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityLabel("Loading book")
-    }
-
-    // MARK: - Error (human copy + retry, codes behind disclosure — spec §State)
-
-    private func errorView(_ error: UserFacingError) -> some View {
-        CFErrorState(
-            title: error.title,
-            message: error.message,
-            detail: errorDetail(error),
-            retry: { Task { await model.fetch() } }
-        )
-    }
-
-    private func errorDetail(_ error: UserFacingError) -> String {
-        var lines = ["Support code: \(error.supportCode.rawValue)"]
-        if let requestId = error.requestId {
-            lines.append("Request reference: \(requestId)")
-        }
-        return lines.joined(separator: "\n")
     }
 
     // MARK: - Ask the book toolbar

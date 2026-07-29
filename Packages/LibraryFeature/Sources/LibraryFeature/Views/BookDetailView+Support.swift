@@ -1,5 +1,6 @@
 import SwiftUI
 import Models
+import CoreKit
 import DesignSystem
 #if canImport(UIKit)
 import UIKit
@@ -88,6 +89,93 @@ extension BookDetailView {
     }
 }
 
+// MARK: - Save toolbar (extracted for file length)
+
+extension BookDetailView {
+
+    @ToolbarContentBuilder
+    var saveToolbarButton: some ToolbarContent {
+        if model.canToggleSaved {
+            ToolbarItem(placement: .primaryAction) {
+                let isSaved = model.isSaved ?? false
+                Button {
+                    saveTick &+= 1
+                    Task { await model.toggleSaved() }
+                } label: {
+                    Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(isSaved ? Color.cfAccent : Color.cfContentSecondary)
+                        .frame(minWidth: .cfIconLarge, minHeight: .cfIconLarge)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(isSaved ? "Remove from Saved" : "Save for later")
+                .accessibilityValue(isSaved ? "Saved" : "Not saved")
+                .accessibilityIdentifier("book-detail-save-toggle")
+            }
+        }
+    }
+}
+
+// MARK: - Loading and terminal error states (extracted for file length)
+
+extension BookDetailView {
+    // MARK: - Loading (skeleton mirrors the hero + chapter layout — spec §State)
+
+    var loadingView: some View {
+        VStack(alignment: .center, spacing: Space.sm) {
+            CFSkeleton(RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous))
+                .frame(width: 132, height: 132 * CFCoverMetrics.editorialAspect)
+                .padding(.top, Space.xl)
+            CFSkeleton().frame(width: 220, height: 26)
+            CFSkeleton().frame(width: 140, height: 16)
+
+            VStack(spacing: Space.sm) {
+                ForEach(0..<5, id: \.self) { _ in
+                    HStack(spacing: Space.sm) {
+                        CFSkeleton(Circle()).frame(width: 28, height: 28)
+                        CFSkeleton().frame(height: 16).frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .padding(.horizontal, Space.md)
+            .padding(.top, Space.xl)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityLabel("Loading book")
+    }
+
+    // MARK: - Error (human copy + retry, codes behind disclosure — spec §State)
+
+    /// A recoverable failure offers a retry. A terminal one — the book itself is
+    /// gone — offers the way back out instead of a retry that can never succeed.
+    func errorView(_ error: UserFacingError) -> some View {
+        CFErrorState(
+            title: error.title,
+            message: error.message,
+            systemImage: error.recovery == .none ? "book.closed" : "exclamationmark.triangle",
+            retryLabel: error.recovery == .none ? "Back to Library" : "Try Again",
+            detail: errorDetail(error),
+            retry: {
+                if error.recovery == .none {
+                    dismiss()
+                } else {
+                    Task { await model.fetch() }
+                }
+            }
+        )
+        .accessibilityIdentifier("book-detail-error-state")
+    }
+
+    private func errorDetail(_ error: UserFacingError) -> String {
+        var lines = ["Support code: \(error.supportCode.rawValue)"]
+        if let requestId = error.requestId {
+            lines.append("Request reference: \(requestId)")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 @MainActor
 func triggerSelectionHaptic() {
     #if canImport(UIKit)
@@ -165,6 +253,24 @@ extension CGFloat {
         BookDetailView(
             bookId: "b-atomic-habits",
             repository: PreviewData.bookDetailCompleted
+        )
+    }
+}
+
+#Preview("Finished — read again, saved") {
+    NavigationStack {
+        BookDetailView(
+            bookId: "b-atomic-habits",
+            repository: PreviewData.bookDetailCompletedAndSaved
+        )
+    }
+}
+
+#Preview("Book no longer available") {
+    NavigationStack {
+        BookDetailView(
+            bookId: "b-deleted",
+            repository: PreviewData.bookDetailMissing
         )
     }
 }

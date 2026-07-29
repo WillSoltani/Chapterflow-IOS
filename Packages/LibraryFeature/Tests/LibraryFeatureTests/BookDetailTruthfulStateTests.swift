@@ -95,6 +95,142 @@ struct BookDetailTruthfulStateTests {
         #expect(model.primaryAction == .disabled)
     }
 
+    @Test("re-reading a finished book opens the first chapter, not the last one read")
+    func rereadOpensTheFirstChapter() async {
+        let repo = FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: Self.completedState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+        var opened: OpenedReader?
+        model.onOpenReader = { OpenedReader.capture(&opened, $0, $1, $2) }
+
+        await model.fetch()
+        #expect(model.primaryAction == .reread)
+        #expect(model.currentChapterNumber == 5, "the raw resume target is still the last chapter")
+        #expect(model.primaryActionChapterNumber == 1)
+
+        await model.performPrimaryAction()
+
+        #expect(opened?.bookId == "b-atomic-habits")
+        #expect(opened?.chapterNumber == 1)
+    }
+
+    // MARK: - Entitlement gating
+
+    @Test("a gated book routes to the paywall instead of the reader")
+    func gatedBookRoutesToPaywall() async {
+        let repo = FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.freeLockedEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+        var paywallShown = 0
+        var readerOpened = 0
+        model.onShowPaywall = { paywallShown += 1 }
+        model.onOpenReader = { _, _, _ in readerOpened += 1 }
+
+        await model.fetch()
+        #expect(model.primaryAction == .showPaywall)
+
+        await model.performPrimaryAction()
+
+        #expect(paywallShown == 1)
+        #expect(readerOpened == 0, "a gated book must never reach the reader")
+        #expect(model.startError == nil)
+    }
+
+    @Test("a gate with no route surfaces a failure instead of swallowing the tap")
+    func gateWithoutRouteIsNotSilent() async {
+        let repo = FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.freeLockedEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+
+        await model.fetch()
+        #expect(model.primaryAction == .showPaywall)
+
+        await model.performPrimaryAction()
+
+        #expect(model.startError != nil, "an unroutable gate must not be a silent no-op")
+        #expect(model.startError?.recovery == UserFacingError.Recovery.none)
+    }
+
+    @Test("an entitled user starts the book and opens the reader")
+    func entitledUserOpensTheReader() async {
+        let repo = FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.freeWithSlotEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+        var opened: OpenedReader?
+        model.onOpenReader = { OpenedReader.capture(&opened, $0, $1, $2) }
+
+        await model.fetch()
+        #expect(model.primaryAction == .startReading)
+
+        await model.performPrimaryAction()
+
+        #expect(opened?.chapterNumber == 1)
+        #expect(model.startError == nil)
+        #expect(!model.isStarting)
+    }
+
+    @Test("an unverifiable entitlement neither grants nor denies access locally")
+    func unverifiableEntitlementFailsClosed() async {
+        // Stands in for an expired ENT-02 offline lease: the account's
+        // entitlement authority cannot be established for this fetch.
+        let repo = FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.proEntitlement(),
+            entitlementError: .offline
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+        var paywallShown = 0
+        var readerOpened = 0
+        model.onShowPaywall = { paywallShown += 1 }
+        model.onOpenReader = { _, _, _ in readerOpened += 1 }
+
+        await model.fetch()
+
+        #expect(model.primaryAction == .disabled)
+        #expect(model.manifest != nil, "the gated state must not blank the public metadata")
+        if case .unavailable = model.entitlementState { } else {
+            Issue.record("expected an explicitly unavailable entitlement lane")
+        }
+
+        await model.performPrimaryAction()
+        #expect(paywallShown == 0)
+        #expect(readerOpened == 0)
+    }
+
+    @Test("a started book continues while the entitlement lane is unavailable")
+    func startedBookContinuesWithoutEntitlement() async {
+        // The honored-lease case: reading state is authoritative and access was
+        // already granted, so an entitlement outage must not lock the reader.
+        let repo = FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: Self.midBookState,
+            entitlement: BookDetailModelTests.proEntitlement(),
+            entitlementError: .offline
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+        var opened: OpenedReader?
+        model.onOpenReader = { OpenedReader.capture(&opened, $0, $1, $2) }
+
+        await model.fetch()
+        #expect(model.primaryAction == .continueReading)
+
+        await model.performPrimaryAction()
+        #expect(opened?.chapterNumber == 2)
+    }
+
     // MARK: - Cached content retention (AGENTS §15)
 
     @Test("a transient metadata refresh failure keeps the cached book detail")
@@ -116,6 +252,33 @@ struct BookDetailTruthfulStateTests {
         if case .error = model.loadState {
             Issue.record("a transient refresh failure replaced the cached book detail with a full-screen error")
         }
+        #expect(model.metadataError?.category == .connection, "the staleness must still be admitted")
+
+        // The metadata lane retries on its own without disturbing the others.
+        await repo.failManifest(with: nil)
+        await model.retryMetadata()
+        #expect(model.metadataError == nil)
+        #expect(model.primaryAction == .continueReading)
+    }
+
+    @Test("the first load still shows a full error state when nothing is cached")
+    func firstLoadFailureShowsErrorState() async {
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: Self.midBookState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        await repo.failManifest(with: .offline)
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+
+        await model.fetch()
+
+        guard case .error(let error) = model.loadState else {
+            Issue.record("expected a full error state with nothing to show")
+            return
+        }
+        #expect(error.category == .connection)
+        #expect(error.recovery == .retry)
     }
 
     // MARK: - Missing / deleted book
@@ -139,6 +302,28 @@ struct BookDetailTruthfulStateTests {
         #expect(
             error.recovery == .none,
             "a book that no longer exists must offer a way out, not an endless retry"
+        )
+    }
+}
+
+// MARK: - Test support
+
+/// What the reader route was asked to open.
+struct OpenedReader: Equatable {
+    let bookId: String
+    let chapterNumber: Int
+    let variantFamily: VariantFamily
+
+    static func capture(
+        _ slot: inout OpenedReader?,
+        _ bookId: String,
+        _ chapterNumber: Int,
+        _ variantFamily: VariantFamily
+    ) {
+        slot = OpenedReader(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            variantFamily: variantFamily
         )
     }
 }
