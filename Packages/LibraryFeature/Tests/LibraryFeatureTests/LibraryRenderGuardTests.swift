@@ -103,11 +103,13 @@ struct LibraryRenderGuardTests {
     func bookDetailCompletedAndSavedMatrix() async {
         let model = BookDetailModel(
             bookId: "b-atomic-habits",
-            repository: PreviewData.bookDetailCompletedAndSaved
+            repository: PreviewData.bookDetailCompletedAndSaved,
+            savedBooks: PreviewData.savedBooksStore(saving: ["b-atomic-habits"])
         )
         await model.fetch()
         #expect(model.primaryAction == .reread)
         #expect(model.canToggleSaved)
+        #expect(model.isSaved == true)
 
         assertMatrix("Book Detail (finished + saved)") {
             NavigationStack {

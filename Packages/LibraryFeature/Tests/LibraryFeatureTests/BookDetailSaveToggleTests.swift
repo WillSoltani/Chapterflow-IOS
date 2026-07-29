@@ -4,14 +4,32 @@ import Models
 import Testing
 @testable import LibraryFeature
 
-/// The Book Detail save control: optimistic, rollback-safe, single-flight, and
-/// always settling on the server's answer (WP-LIB-DETAIL-01).
+/// The Book Detail save control: optimistic, rollback-safe, single-flight, always
+/// settling on the server's answer — and reading/writing the SAME saved-books
+/// owner the shelves use, never a second copy of that fact (WP-LIB-DETAIL-01).
 @MainActor
 @Suite("Book Detail — save toggle (WP-LIB-DETAIL-01)")
 struct BookDetailSaveToggleTests {
 
-    private func model(_ repo: any BookDetailRepository) -> BookDetailModel {
-        BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+    static let bookId = "b-atomic-habits"
+
+    private static func detailRepository() -> FakeBookDetailRepository {
+        FakeBookDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.inProgressState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+    }
+
+    private func model(
+        _ repo: GatedSaveRepository,
+        workPermit: SessionWorkPermit = SessionWorkPermit()
+    ) -> BookDetailModel {
+        BookDetailModel(
+            bookId: Self.bookId,
+            repository: Self.detailRepository(),
+            savedBooks: SavedBooksStore(repository: repo, workPermit: workPermit)
+        )
     }
 
     // MARK: - Optimism and confirmation
@@ -71,6 +89,26 @@ struct BookDetailSaveToggleTests {
         #expect(model.isSaved == true)
     }
 
+    @Test("a session-permit denial is reported, never a silent snap-back")
+    func sessionDenialIsSurfaced() async {
+        // The account session is revoked (sign-out / account switch) before the
+        // write can begin. The bookmark rolls back — but a bookmark that springs
+        // back with no explanation is indistinguishable from a bug.
+        let permit = SessionWorkPermit()
+        let repo = GatedSaveRepository(saved: false)
+        let model = model(repo, workPermit: permit)
+        await model.fetch()
+        #expect(model.isSaved == false)
+
+        permit.invalidate()
+        await model.toggleSaved()
+
+        #expect(model.isSaved == false, "a refused write must not leave a phantom bookmark")
+        #expect(model.saveError != nil, "the denial must be surfaced, not swallowed")
+        #expect(model.saveError?.category == .authentication)
+        #expect(await repo.writeLog.isEmpty, "a denied write must never reach the server")
+    }
+
     // MARK: - Concurrency
 
     @Test("a double tap never runs two writes at once and settles on the server truth")
@@ -124,8 +162,8 @@ struct BookDetailSaveToggleTests {
         #expect(Set(keys).count == 2)
     }
 
-    @Test("a refresh that lands mid-write discards the superseded write result")
-    func supersededWriteDoesNotCommit() async {
+    @Test("a refresh landing mid-write discards the stale result and re-drives the tap")
+    func supersededWriteIsRedrivenNotDropped() async {
         let repo = GatedSaveRepository(saved: false)
         let model = model(repo)
         await model.fetch()
@@ -134,26 +172,33 @@ struct BookDetailSaveToggleTests {
         async let write: Void = model.toggleSaved()
         await repo.waitForWriteInFlight()
 
-        // A fresh load (e.g. after an account change) re-reads the lane while
-        // the write is still in flight.
+        // A fresh load (e.g. returning to the screen) re-reads the lane while the
+        // write is still in flight, and reads the pre-write value.
         await model.fetch()
         await repo.openGate()
         await write
 
-        #expect(model.savedState == .known(false), "a superseded write must not commit")
-        #expect(model.isSaved == false)
+        // Two writes prove the first answer was DISCARDED: had the superseded
+        // result committed, the confirmed value would already match the tap and
+        // no second write would have been issued.
+        #expect(
+            await repo.writeLog == [true, true],
+            "the superseded write result must not commit, and the tap must not be dropped"
+        )
+        #expect(model.savedState == .known(true), "the user's tap still settles on the server")
+        #expect(model.isSaved == true)
+        #expect(model.saveError == nil)
     }
 
     // MARK: - Lane independence
 
-    @Test("a repository without saved-books authority shows no save control")
+    @Test("a composition with no saved-books owner shows no save control")
     func unsupportedLaneHidesTheControl() async {
-        let repo = FakeBookDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.inProgressState,
-            entitlement: BookDetailModelTests.proEntitlement()
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: Self.detailRepository(),
+            savedBooks: nil
         )
-        let model = model(repo)
         await model.fetch()
 
         #expect(model.savedState == .unsupported)
@@ -161,7 +206,7 @@ struct BookDetailSaveToggleTests {
         #expect(model.isSaved == nil)
 
         await model.toggleSaved()
-        #expect(await repo.savedMutationKeys.isEmpty, "an unsupported lane must not write")
+        #expect(!model.isSavingSaved, "an unsupported lane must not write")
     }
 
     @Test("a guest never reaches the private saved lane")
@@ -178,13 +223,8 @@ struct BookDetailSaveToggleTests {
 
     @Test("a failing saved lane never blanks metadata, progress or entitlement")
     func savedLaneFailureIsIsolated() async {
-        let repo = FakeBookDetailRepository(
-            manifest: BookDetailModelTests.manifest,
-            state: BookDetailModelTests.inProgressState,
-            entitlement: BookDetailModelTests.proEntitlement(),
-            saved: true,
-            savedReadError: .offline
-        )
+        let repo = GatedSaveRepository(saved: true)
+        await repo.failReads(with: .offline)
         let model = model(repo)
         await model.fetch()
 
@@ -215,41 +255,18 @@ struct BookDetailSaveToggleTests {
             model.canToggleSaved,
             "the save control must not vanish because a refresh failed"
         )
+        #expect(model.savedRefreshError?.category == .connection)
     }
 
 }
 
 // MARK: - Test double
 
-/// Non-isolated fixtures so the actor double can build responses off the main actor.
-enum SaveFixtures {
-    static var manifest: BookManifest { Fixtures.bookManifest }
-
-    static var inProgressState: BookStateGetResponse {
-        BookStateGetResponse(
-            stateStatus: .started,
-            state: Fixtures.bookState.state,
-            applicationStates: Fixtures.bookState.applicationStates
-        )
-    }
-
-    static var proEntitlement: EntitlementResponse {
-        EntitlementResponse(
-            entitlement: Entitlement(
-                plan: .pro, proStatus: "active", proSource: "apple",
-                freeBookSlots: 1, unlockedBookIds: [],
-                unlockedBooksCount: 0, remainingFreeStarts: 0,
-                currentPeriodEnd: nil, cancelAtPeriodEnd: nil,
-                licenseKey: nil, licenseExpiresAt: nil
-            ),
-            paywall: nil
-        )
-    }
-}
-
-/// A saved-lane repository whose write can be held open, so optimistic display,
-/// rollback and single-flight behaviour are observable deterministically.
-actor GatedSaveRepository: BookDetailRepository {
+/// A saved-books ``LibraryRepository`` whose write can be held open, so
+/// optimistic display, rollback and single-flight behaviour are observable
+/// deterministically. This is the SAME lane the shelves read — Book Detail has
+/// no saved-books transport of its own.
+actor GatedSaveRepository: LibraryRepository {
     private var saved: Bool
     private var writeError: AppError?
     private var readError: AppError?
@@ -265,7 +282,16 @@ actor GatedSaveRepository: BookDetailRepository {
     private(set) var maxConcurrentWrites = 0
     private(set) var readCount = 0
 
-    init(saved: Bool, writeError: AppError? = nil, refusesWrites: Bool = false) {
+    /// The one book this double tracks.
+    private let savedBookId: String
+
+    init(
+        saved: Bool,
+        bookId: String = "b-atomic-habits",
+        writeError: AppError? = nil,
+        refusesWrites: Bool = false
+    ) {
+        self.savedBookId = bookId
         self.saved = saved
         self.writeError = writeError
         self.refusesWrites = refusesWrites
@@ -292,29 +318,29 @@ actor GatedSaveRepository: BookDetailRepository {
         await withCheckedContinuation { startWaiters.append($0) }
     }
 
-    func getBook(id: String) async throws -> BookManifest {
-        SaveFixtures.manifest
+    // MARK: - LibraryRepository
+
+    func getCatalog() async throws -> [BookCatalogItem] { [] }
+
+    func getProgressOverview() async throws -> ProgressOverviewResponse {
+        ProgressOverviewResponse(progress: [])
     }
 
-    func getBookState(id: String) async throws -> BookStateGetResponse {
-        SaveFixtures.inProgressState
+    func getSearchIndex() async throws -> SearchIndexResponse {
+        SearchIndexResponse(books: [])
     }
 
-    func startBook(id: String) async throws -> BookStateResponse {
-        throw AppError.notFound
-    }
-
-    func getEntitlements() async throws -> EntitlementResponse {
-        SaveFixtures.proEntitlement
-    }
-
-    func getSavedState(id: String) async throws -> Bool? {
+    func getSaved() async throws -> [String] {
         readCount += 1
         if let readError { throw readError }
-        return saved
+        return saved ? [savedBookId] : []
     }
 
-    func setSavedState(id: String, saved: Bool, mutationKey: String) async throws -> Bool? {
+    func toggleSaved(bookId: String, saved: Bool) async throws -> [String] {
+        try await toggleSaved(bookId: bookId, saved: saved, mutationKey: "")
+    }
+
+    func toggleSaved(bookId: String, saved: Bool, mutationKey: String) async throws -> [String] {
         writeLog.append(saved)
         mutationKeys.append(mutationKey)
         inFlight += 1
@@ -328,8 +354,7 @@ actor GatedSaveRepository: BookDetailRepository {
             await withCheckedContinuation { gateWaiters.append($0) }
         }
         if let writeError { throw writeError }
-        guard !refusesWrites else { return self.saved }
-        self.saved = saved
-        return saved
+        if !refusesWrites { self.saved = saved }
+        return self.saved ? [bookId] : []
     }
 }

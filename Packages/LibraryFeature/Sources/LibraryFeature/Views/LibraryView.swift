@@ -53,7 +53,10 @@ public struct LibraryView: View {
         onRequireAuth: (() -> Void)? = nil,
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil
     ) {
-        _model = State(initialValue: LibraryModel(repository: repository))
+        _model = State(initialValue: LibraryModel(
+            repository: repository,
+            savedBooks: SavedBooksStore(repository: repository, workPermit: workPermit)
+        ))
         // App composition injects AppModel.libraryRouter. The fallback exists
         // only for isolated previews and render tests.
         self.router = router ?? Router()
@@ -90,6 +93,7 @@ public struct LibraryView: View {
                         BookDetailView(
                             bookId: bookId,
                             repository: bookDetailRepository,
+                            savedBooks: model.savedBooksStore,
                             aiRepository: aiRepository,
                             preferences: preferences,
                             store: store,
@@ -118,6 +122,7 @@ public struct LibraryView: View {
                             category: category,
                             books: model.allBooks.filter { $0.categories.contains(category) },
                             savedBookIds: model.savedBookIds,
+                            savedBooks: model.savedBooksStore,
                             bookDetailRepository: bookDetailRepository,
                             aiRepository: aiRepository,
                             preferences: preferences,

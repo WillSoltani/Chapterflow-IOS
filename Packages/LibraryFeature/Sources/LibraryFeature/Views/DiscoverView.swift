@@ -58,7 +58,8 @@ public struct DiscoverView: View {
         _model = State(initialValue: DiscoverModel(
             repository: repository,
             userInterests: userInterests,
-            isGuest: isGuest
+            isGuest: isGuest,
+            savedBooks: SavedBooksStore(repository: repository, workPermit: workPermit)
         ))
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -112,6 +113,7 @@ public struct DiscoverView: View {
                         BookDetailView(
                             bookId: bookId,
                             repository: bookDetailRepository,
+                            savedBooks: model.savedBooksStore,
                             aiRepository: aiRepository,
                             preferences: preferences,
                             store: store,
@@ -390,6 +392,7 @@ public struct DiscoverView: View {
             category: title,
             books: booksInCategory,
             savedBookIds: model.savedBookIds,
+            savedBooks: model.savedBooksStore,
             bookDetailRepository: bookDetailRepository,
             aiRepository: aiRepository,
             preferences: preferences,

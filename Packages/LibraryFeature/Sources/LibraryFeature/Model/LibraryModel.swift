@@ -22,7 +22,14 @@ public final class LibraryModel {
 
     public private(set) var loadState: LoadState = .idle
     public private(set) var allBooks: [BookCatalogItem] = []
-    public private(set) var savedBookIds: Set<String> = []
+
+    /// The single shared owner of the account's saved set — the same object Home,
+    /// Discover and Book Detail read and write through, so a save made on any of
+    /// them is reflected here without a refresh.
+    public let savedBooksStore: SavedBooksStore
+
+    /// The saved books to display, read from the shared owner.
+    public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
 
     public var searchQuery: String = ""
     public var selectedCategory: String? = nil
@@ -32,8 +39,9 @@ public final class LibraryModel {
 
     // MARK: - Init
 
-    public init(repository: any LibraryRepository) {
+    public init(repository: any LibraryRepository, savedBooks: SavedBooksStore? = nil) {
         self.repository = repository
+        self.savedBooksStore = savedBooks ?? SavedBooksStore(repository: repository)
     }
 
     // MARK: - Derived data
@@ -78,7 +86,7 @@ public final class LibraryModel {
             async let savedTask = repository.getSaved()
             let (catalog, saved) = try await (catalogTask, savedTask)
             allBooks = catalog
-            savedBookIds = Set(saved)
+            savedBooksStore.adopt(saved)
             loadState = .loaded
         } catch let appErr as AppError {
             loadState = .error(appErr.errorDescription ?? appErr.code)
@@ -87,15 +95,8 @@ public final class LibraryModel {
         }
     }
 
-    /// Optimistically toggles the saved state for a book.
+    /// Optimistically toggles the saved state for a book through the shared owner.
     public func toggleSaved(bookId: String) async {
-        let wasSaved = savedBookIds.contains(bookId)
-        if wasSaved { savedBookIds.remove(bookId) } else { savedBookIds.insert(bookId) }
-        do {
-            let updated = try await repository.toggleSaved(bookId: bookId, saved: !wasSaved)
-            savedBookIds = Set(updated)
-        } catch {
-            if wasSaved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
-        }
+        await savedBooksStore.toggle(bookId)
     }
 }

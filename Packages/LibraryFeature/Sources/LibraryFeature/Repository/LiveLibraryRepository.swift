@@ -145,6 +145,20 @@ public actor LiveLibraryRepository: LibraryRepository {
         return response.savedBookIds
     }
 
+    public func toggleSaved(
+        bookId: String,
+        saved: Bool,
+        mutationKey: String
+    ) async throws -> [String] {
+        guard reachability.isConnectedSync else { throw AppError.offline }
+        let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
+        let response: SavedBooksResponse = try await client.send(
+            endpoint,
+            idempotencyKey: mutationKey
+        )
+        return response.savedBookIds
+    }
+
     // MARK: - Search index
 
     public func getSearchIndex() async throws -> SearchIndexResponse {

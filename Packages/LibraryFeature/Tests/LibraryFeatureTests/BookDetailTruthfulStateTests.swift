@@ -34,6 +34,25 @@ struct BookDetailTruthfulStateTests {
         )
     }
 
+    /// A finished book the reader has begun again: every chapter is still marked
+    /// complete (completion is monotonic on the server), but the resume target has
+    /// moved back into the book — chapter 3.
+    static var rereadInProgressState: BookStateGetResponse {
+        BookStateGetResponse(
+            stateStatus: .started,
+            state: BookUserBookState(
+                currentChapterId: chapterIds[2],
+                completedChapterIds: chapterIds,
+                unlockedChapterIds: chapterIds,
+                chapterScores: [:],
+                chapterCompletedAt: [:],
+                lastReadChapterId: chapterIds[2],
+                lastOpenedAt: nil
+            ),
+            applicationStates: [:]
+        )
+    }
+
     /// Started, mid-book: chapter 2 is the resume target.
     static var midBookState: BookStateGetResponse {
         BookStateGetResponse(
@@ -119,6 +138,46 @@ struct BookDetailTruthfulStateTests {
         #expect(opened?.chapterNumber == 1)
     }
 
+    @Test("once a re-read is under way the action resumes at the live position again")
+    func rereadIsAOneShotNotAPermanentMode() async {
+        // Completion never un-sets on the server, so it cannot be the signal for
+        // "offer a re-read" — that would pin this screen to chapter 1 forever and
+        // make the reader's real position unreachable from here.
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: Self.completedState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+        var opened: OpenedReader?
+        model.onOpenReader = { OpenedReader.capture(&opened, $0, $1, $2) }
+
+        await model.fetch()
+        #expect(model.primaryAction == .reread)
+        #expect(model.primaryActionChapterNumber == 1)
+
+        await model.performPrimaryAction()
+        #expect(opened?.chapterNumber == 1, "the re-read starts at the beginning")
+
+        // The reader begins again and advances: the server's resume target moves
+        // off the end of the book.
+        await repo.setState(Self.rereadInProgressState)
+        await model.fetch()
+
+        #expect(model.isBookComplete, "every chapter is still complete on the server")
+        #expect(
+            model.primaryAction == .continueReading,
+            "a re-read under way must resume, not restart"
+        )
+        #expect(model.primaryActionChapterNumber == 3)
+
+        await model.performPrimaryAction()
+        #expect(
+            opened?.chapterNumber == 3,
+            "the live re-read position must stay reachable from this screen"
+        )
+    }
+
     // MARK: - Entitlement gating
 
     @Test("a gated book routes to the paywall instead of the reader")
@@ -160,6 +219,10 @@ struct BookDetailTruthfulStateTests {
 
         #expect(model.startError != nil, "an unroutable gate must not be a silent no-op")
         #expect(model.startError?.recovery == UserFacingError.Recovery.none)
+        #expect(
+            model.isPrimaryActionRouteUnavailable,
+            "an unroutable gate is not retryable: the notice renders the way out"
+        )
     }
 
     @Test("an entitled user starts the book and opens the reader")
@@ -381,7 +444,7 @@ struct OpenedReader: Equatable {
 /// fetches, so refresh-failure retention can be exercised deterministically.
 actor ProgrammableDetailRepository: BookDetailRepository {
     private let manifestStub: BookManifest
-    private let stateStub: BookStateGetResponse?
+    private var stateStub: BookStateGetResponse?
     private let entitlementStub: EntitlementResponse
     private var manifestError: AppError?
     private var entitlementError: AppError?
@@ -412,6 +475,11 @@ actor ProgrammableDetailRepository: BookDetailRepository {
 
     func failStart(with error: AppError?) {
         startError = error
+    }
+
+    /// Replaces the server-authoritative reading state between fetches.
+    func setState(_ state: BookStateGetResponse?) {
+        stateStub = state
     }
 
     func getBook(id: String) async throws -> BookManifest {

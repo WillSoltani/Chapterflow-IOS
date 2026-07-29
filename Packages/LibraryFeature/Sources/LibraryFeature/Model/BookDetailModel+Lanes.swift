@@ -143,6 +143,86 @@ extension BookDetailModel {
         }
     }
 
+    // MARK: - Per-lane retries
+
+    /// Retries only the public metadata lane. Cached content, private state and
+    /// entitlement are left untouched.
+    public func retryMetadata() async {
+        guard metadataError != nil else { return }
+        metadataGeneration &+= 1
+        let generation = metadataGeneration
+
+        let outcome = await fetchManifestOutcome()
+        guard generation == metadataGeneration, !Task.isCancelled else { return }
+        applyManifest(outcome)
+    }
+
+    /// Retries only the private book-state request. Public metadata and a valid
+    /// entitlement remain untouched.
+    ///
+    /// Also retries a *stale* lane — one still showing server-confirmed progress
+    /// whose last refresh failed — so the staleness notice is recoverable instead
+    /// of being a dead label.
+    public func retryPrivateState() async {
+        guard !isGuest else { return }
+        switch privateState {
+        case .unavailable, .compatibilityUnknown:
+            break
+        case .loading, .started, .notStarted:
+            guard privateStateRefreshError != nil else { return }
+        }
+
+        let previousState = privateState
+        let previousRefreshError = privateStateRefreshError
+        privateStateGeneration &+= 1
+        let generation = privateStateGeneration
+        // Confirmed progress stays on screen while it is being re-verified.
+        if !hasAuthoritativeProgress { privateState = .loading }
+
+        let outcome = await fetchPrivateStateOutcome()
+        guard generation == privateStateGeneration else { return }
+        if Task.isCancelled {
+            privateState = previousState
+            privateStateRefreshError = previousRefreshError
+            return
+        }
+        if case .cancelled = outcome {
+            privateState = previousState
+            privateStateRefreshError = previousRefreshError
+            return
+        }
+        applyPrivateState(outcome)
+    }
+
+    /// Retries only a failed entitlement request. Public metadata and book state
+    /// remain untouched.
+    public func retryEntitlement() async {
+        guard !isGuest else { return }
+        switch entitlementState {
+        case .unavailable, .leased:
+            break
+        case .loading, .available, .notRequired:
+            return
+        }
+
+        let previousState = entitlementState
+        entitlementGeneration &+= 1
+        let generation = entitlementGeneration
+        entitlementState = .loading
+
+        let outcome = await fetchEntitlementOutcome()
+        guard generation == entitlementGeneration else { return }
+        if Task.isCancelled {
+            entitlementState = previousState
+            return
+        }
+        if case .cancelled = outcome {
+            entitlementState = previousState
+            return
+        }
+        applyEntitlement(outcome)
+    }
+
     /// What the entitlement lane shows when a live check cannot be reached.
     ///
     /// Honors a previously server-verified entitlement while the ENT-02 lease is

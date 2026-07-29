@@ -21,28 +21,10 @@ public protocol BookDetailRepository: Sendable {
     /// Current entitlement — used for gating.
     /// Maps to `GET /book/me/entitlements`.
     func getEntitlements() async throws -> EntitlementResponse
-
-    /// Account-scoped "saved for later" flag for this book.
-    /// Maps to `GET /book/me/saved`.
-    ///
-    /// Returns `nil` when the repository has no private saved-books authority
-    /// (guest / public-catalog facades), in which case Book Detail shows no
-    /// save control at all.
-    func getSavedState(id: String) async throws -> Bool?
-
-    /// Writes the saved flag and returns the server-authoritative result.
-    /// Maps to `POST /book/me/saved`.
-    ///
-    /// - Parameter mutationKey: stable client mutation identity for this write
-    ///   (WP-IDEMPOTENCY-01) so a transport retry cannot double-apply it.
-    /// - Returns: `nil` when the lane is unsupported for this repository.
-    func setSavedState(id: String, saved: Bool, mutationKey: String) async throws -> Bool?
 }
 
-public extension BookDetailRepository {
-    /// Default: no private saved-books authority. Public/guest facades inherit
-    /// this and the save control stays hidden rather than failing on tap.
-    func getSavedState(id: String) async throws -> Bool? { nil }
-
-    func setSavedState(id: String, saved: Bool, mutationKey: String) async throws -> Bool? { nil }
-}
+// NOTE: the account's "saved for later" set is deliberately NOT part of this
+// contract. `GET`/`POST /book/me/saved` has exactly one owner in the app —
+// ``SavedBooksStore``, backed by ``LibraryRepository`` — so a save made on Book
+// Detail is the same fact the Home / Library / Discover shelves already read,
+// and no screen can drift from another.

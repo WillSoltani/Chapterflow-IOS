@@ -252,14 +252,25 @@ enum PreviewData {
         )
     }
 
-    /// Book fully completed, saved for later — "Read Again" plus a filled bookmark.
+    /// Book fully completed — pair with ``savedBooksStore(saving:)`` for the
+    /// "Read Again" plus filled-bookmark preview.
     static var bookDetailCompletedAndSaved: FakeBookDetailRepository {
         FakeBookDetailRepository(
             manifest: atomicHabitsManifest,
             state: atomicHabitsCompletedState,
-            entitlement: proEntitlement,
-            saved: true
+            entitlement: proEntitlement
         )
+    }
+
+    /// A shared saved-books owner seeded with `saving`, already confirmed — the
+    /// same object the real shelves hand to Book Detail.
+    @MainActor
+    static func savedBooksStore(saving saved: [String] = []) -> SavedBooksStore {
+        let store = SavedBooksStore(
+            repository: FakeLibraryRepository(catalog: books, savedBookIds: saved)
+        )
+        store.adopt(saved)
+        return store
     }
 
     /// A deep link to a book that no longer exists.

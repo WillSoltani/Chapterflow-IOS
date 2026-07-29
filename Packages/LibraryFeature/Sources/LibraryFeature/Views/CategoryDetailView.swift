@@ -14,6 +14,9 @@ public struct CategoryDetailView: View {
     let category: String
     let books: [BookCatalogItem]
     let savedBookIds: Set<String>
+    /// The shared saved-books owner, forwarded to Book Detail so a save made
+    /// there converges on this list without a refresh.
+    let savedBooks: SavedBooksStore?
     let progressItems: [ProgressOverviewItem]
     let bookDetailRepository: any BookDetailRepository
     let aiRepository: (any AIRepository)?
@@ -35,6 +38,7 @@ public struct CategoryDetailView: View {
         category: String,
         books: [BookCatalogItem],
         savedBookIds: Set<String> = [],
+        savedBooks: SavedBooksStore? = nil,
         progressItems: [ProgressOverviewItem] = [],
         bookDetailRepository: any BookDetailRepository,
         aiRepository: (any AIRepository)? = nil,
@@ -52,6 +56,7 @@ public struct CategoryDetailView: View {
         self.category = category
         self.books = books
         self.savedBookIds = savedBookIds
+        self.savedBooks = savedBooks
         self.progressItems = progressItems
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -101,6 +106,7 @@ public struct CategoryDetailView: View {
                     BookDetailView(
                         bookId: bookId,
                         repository: bookDetailRepository,
+                        savedBooks: savedBooks,
                         aiRepository: aiRepository,
                         preferences: preferences,
                         store: store,

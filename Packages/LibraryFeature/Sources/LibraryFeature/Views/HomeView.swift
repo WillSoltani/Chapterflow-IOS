@@ -55,7 +55,13 @@ public struct HomeView: View {
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
         onShowNotificationInbox: (() -> Void)? = nil
     ) {
-        _model = State(initialValue: HomeModel(repository: repository, isGuest: isGuest))
+        _model = State(initialValue: HomeModel(
+            repository: repository,
+            isGuest: isGuest,
+            // ONE saved-books owner for this composition: the shelves and every
+            // Book Detail pushed from them read and write the same object.
+            savedBooks: SavedBooksStore(repository: repository, workPermit: workPermit)
+        ))
         self.repository = repository
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -89,6 +95,7 @@ public struct HomeView: View {
                         BookDetailView(
                             bookId: bookId,
                             repository: bookDetailRepository,
+                            savedBooks: model.savedBooksStore,
                             aiRepository: aiRepository,
                             preferences: preferences,
                             store: store,
@@ -117,6 +124,7 @@ public struct HomeView: View {
                             category: category,
                             books: model.books.filter { $0.categories.contains(category) },
                             savedBookIds: model.savedBookIds,
+                            savedBooks: model.savedBooksStore,
                             progressItems: model.progressItems,
                             bookDetailRepository: bookDetailRepository,
                             aiRepository: aiRepository,

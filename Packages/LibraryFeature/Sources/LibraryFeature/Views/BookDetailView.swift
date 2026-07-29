@@ -48,6 +48,7 @@ public struct BookDetailView: View {
     public init(
         bookId: String,
         repository: any BookDetailRepository,
+        savedBooks: SavedBooksStore? = nil,
         aiRepository: (any AIRepository)? = nil,
         preferences: AppPreferences = AppPreferences(),
         store: KeyValueStore = KeyValueStore(),
@@ -64,6 +65,9 @@ public struct BookDetailView: View {
         let m = BookDetailModel(
             bookId: bookId,
             repository: repository,
+            // The saved lane is owned by the shelves' store, never by a second
+            // Book Detail copy of the same server fact.
+            savedBooks: isGuest ? nil : savedBooks,
             downloadManager: downloadManager,
             accountID: accountID,
             analytics: analytics,
@@ -162,11 +166,9 @@ public struct BookDetailView: View {
                 primaryActionSection
                     .padding(.top, .cfSpacing20)
                 if let error = model.startError {
-                    inlineErrorNotice(error) {
-                        Task { await model.performPrimaryAction() }
-                    }
-                    .padding(.horizontal, .cfSpacing16)
-                    .padding(.top, .cfSpacing12)
+                    startErrorNotice(error)
+                        .padding(.horizontal, .cfSpacing16)
+                        .padding(.top, .cfSpacing12)
                 }
                 if let error = model.saveError {
                     inlineErrorNotice(error) {

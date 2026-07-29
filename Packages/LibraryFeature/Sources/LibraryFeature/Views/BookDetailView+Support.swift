@@ -418,8 +418,32 @@ extension BookDetailView {
         }
     }
 
+    /// The primary action failed or had nowhere to go.
+    ///
+    /// A gate this composition cannot route is NOT retryable, so the notice says
+    /// exactly that and offers the one route that does exist — back to the
+    /// library — instead of copy promising a "try again" with no control under it.
+    @ViewBuilder
+    func startErrorNotice(_ error: UserFacingError) -> some View {
+        if model.isPrimaryActionRouteUnavailable {
+            inlineErrorNotice(
+                error,
+                message: "ChapterFlow can't open that from this screen.",
+                actionTitle: "Back to Library",
+                onRetry: { dismiss() }
+            )
+            .accessibilityIdentifier("book-detail-route-unavailable-notice")
+        } else {
+            inlineErrorNotice(error) {
+                Task { await model.performPrimaryAction() }
+            }
+        }
+    }
+
     func inlineErrorNotice(
         _ error: UserFacingError,
+        message: String? = nil,
+        actionTitle: String? = nil,
         onRetry: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: Space.sm) {
@@ -434,7 +458,7 @@ extension BookDetailView {
                     .accessibilityIdentifier("book-detail-private-state-heading")
             }
 
-            Text(error.message)
+            Text(message ?? error.message)
                 .cfTextStyle(.callout)
                 .foregroundStyle(Color.cfContentSecondary)
 
@@ -449,13 +473,23 @@ extension BookDetailView {
             .textSelection(.enabled)
             .accessibilityIdentifier("book-detail-private-state-support")
 
-            if error.recovery == .retry {
-                Button("Try Again", action: onRetry)
+            // The control and the copy must agree: a notice that offers no action
+            // never uses copy that promises one.
+            if let title = actionTitle ?? (error.recovery == .retry ? "Try Again" : nil) {
+                Button(title, action: onRetry)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(Color.cfAccent)
-                    .accessibilityHint("Retries only the unavailable account-backed information")
-                    .accessibilityIdentifier("book-detail-private-state-retry")
+                    .accessibilityHint(
+                        actionTitle == nil
+                            ? "Retries only the unavailable account-backed information"
+                            : ""
+                    )
+                    .accessibilityIdentifier(
+                        actionTitle == nil
+                            ? "book-detail-private-state-retry"
+                            : "book-detail-notice-action"
+                    )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

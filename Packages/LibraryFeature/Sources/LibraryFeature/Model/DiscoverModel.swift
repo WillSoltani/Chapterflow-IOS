@@ -30,7 +30,13 @@ public final class DiscoverModel {
     // MARK: - State
 
     public private(set) var books: [BookCatalogItem] = []
-    public private(set) var savedBookIds: Set<String> = []
+
+    /// The single shared owner of the account's saved set — the same object Home,
+    /// Library and Book Detail read and write through.
+    public let savedBooksStore: SavedBooksStore
+
+    /// The saved books to display, read from the shared owner.
+    public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
 
     /// True when the latest refresh failed offline but a prior successful catalog
     /// load is still on screen — drives the quiet offline footnote banner instead
@@ -77,11 +83,13 @@ public final class DiscoverModel {
     public init(
         repository: any LibraryRepository,
         userInterests: [String] = [],
-        isGuest: Bool = false
+        isGuest: Bool = false,
+        savedBooks: SavedBooksStore? = nil
     ) {
         self.repository = repository
         self.userInterests = userInterests
         self.isGuest = isGuest
+        self.savedBooksStore = savedBooks ?? SavedBooksStore(repository: repository)
     }
 
     // MARK: - Curated shelves
@@ -149,7 +157,7 @@ public final class DiscoverModel {
 
         guard !isGuest else {
             savedState = .idle
-            savedBookIds = []
+            savedBooksStore.reset()
             await loadCatalog(generation: catalogGen)
             return
         }
@@ -211,7 +219,7 @@ public final class DiscoverModel {
         do {
             let saved = try await repository.getSaved()
             guard generation == savedGeneration else { return }
-            savedBookIds = Set(saved)
+            savedBooksStore.adopt(saved)
             savedState = .loaded
         } catch is CancellationError {
             return
@@ -228,15 +236,8 @@ public final class DiscoverModel {
         }
     }
 
-    /// Optimistically toggles the saved state for a book.
+    /// Optimistically toggles the saved state for a book through the shared owner.
     public func toggleSaved(bookId: String) async {
-        let wasSaved = savedBookIds.contains(bookId)
-        if wasSaved { savedBookIds.remove(bookId) } else { savedBookIds.insert(bookId) }
-        do {
-            let updated = try await repository.toggleSaved(bookId: bookId, saved: !wasSaved)
-            savedBookIds = Set(updated)
-        } catch {
-            if wasSaved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
-        }
+        await savedBooksStore.toggle(bookId)
     }
 }

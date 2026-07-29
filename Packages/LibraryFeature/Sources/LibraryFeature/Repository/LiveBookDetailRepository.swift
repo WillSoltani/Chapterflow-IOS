@@ -26,18 +26,4 @@ public actor LiveBookDetailRepository: BookDetailRepository {
     public func getEntitlements() async throws -> EntitlementResponse {
         try await client.send(Endpoints.getEntitlements())
     }
-
-    public func getSavedState(id: String) async throws -> Bool? {
-        let response: SavedBooksResponse = try await client.send(Endpoints.getSavedBooks())
-        return response.savedBookIds.contains(id)
-    }
-
-    public func setSavedState(id: String, saved: Bool, mutationKey: String) async throws -> Bool? {
-        let endpoint = try Endpoints.toggleSaved(bookId: id, saved: saved)
-        let response: SavedBooksResponse = try await client.send(
-            endpoint,
-            idempotencyKey: mutationKey
-        )
-        return response.savedBookIds.contains(id)
-    }
 }

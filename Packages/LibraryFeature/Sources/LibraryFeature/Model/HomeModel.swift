@@ -38,7 +38,14 @@ public final class HomeModel {
 
     public private(set) var books: [BookCatalogItem] = []
     public private(set) var progressItems: [ProgressOverviewItem] = []
-    public private(set) var savedBookIds: Set<String> = []
+
+    /// The single shared owner of the account's saved set. Book Detail writes
+    /// through this very object, so a save made there is reflected here without
+    /// a refresh (and vice versa) — one server fact, one owner.
+    public let savedBooksStore: SavedBooksStore
+
+    /// The saved books to display, read from the shared owner.
+    public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
 
     /// True when the most recent refresh failed offline but cached content from a
     /// prior successful load is still on screen (DESIGN_LANGUAGE_SPEC §State
@@ -67,9 +74,17 @@ public final class HomeModel {
     ///   - isGuest: when `true`, the private lanes (progress / saved) are absent
     ///     rather than loaded — a signed-out Home renders the public catalog
     ///     fully and never surfaces a private-lane error (D2-GUEST-SCOPE).
-    public init(repository: any LibraryRepository, isGuest: Bool = false) {
+    ///   - savedBooks: the shared saved-books owner. Pass the SAME instance to
+    ///     every screen in a composition (including ``BookDetailView``) so a save
+    ///     made on one converges on all of them.
+    public init(
+        repository: any LibraryRepository,
+        isGuest: Bool = false,
+        savedBooks: SavedBooksStore? = nil
+    ) {
         self.repository = repository
         self.isGuest = isGuest
+        self.savedBooksStore = savedBooks ?? SavedBooksStore(repository: repository)
     }
 
     // MARK: - Today-first structure (CF-050)
@@ -170,7 +185,7 @@ public final class HomeModel {
             progressState = .idle
             savedState = .idle
             progressItems = []
-            savedBookIds = []
+            savedBooksStore.reset()
             await loadCatalog(generation: catalogGen)
             return
         }
@@ -270,7 +285,7 @@ public final class HomeModel {
         do {
             let saved = try await repository.getSaved()
             guard generation == savedGeneration else { return }
-            savedBookIds = Set(saved)
+            savedBooksStore.adopt(saved)
             savedState = .loaded
         } catch is CancellationError {
             return
@@ -287,17 +302,9 @@ public final class HomeModel {
         }
     }
 
-    /// Optimistically toggles the saved state for a book.
+    /// Optimistically toggles the saved state for a book through the shared owner,
+    /// so every screen reading that owner flips with it and settles together.
     public func toggleSaved(bookId: String) async {
-        let wasSaved = savedBookIds.contains(bookId)
-        // Optimistic update
-        if wasSaved { savedBookIds.remove(bookId) } else { savedBookIds.insert(bookId) }
-        do {
-            let updated = try await repository.toggleSaved(bookId: bookId, saved: !wasSaved)
-            savedBookIds = Set(updated)
-        } catch {
-            // Revert on failure
-            if wasSaved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
-        }
+        await savedBooksStore.toggle(bookId)
     }
 }
