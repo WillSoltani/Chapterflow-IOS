@@ -140,6 +140,26 @@ actor GatedSearchRepository: LibraryRepository {
         for continuation in waiting { continuation.resume() }
     }
 
+    /// Resumes the most recently parked call only.
+    ///
+    /// Releasing newest-first is what makes a stale-overwrite test meaningful:
+    /// the older call then completes LAST, so a missing supersede guard shows
+    /// up as the older answer winning rather than being harmlessly overwritten.
+    func releaseNewest() {
+        guard let continuation = parked.popLast() else { return }
+        continuation.resume()
+    }
+
+    /// Resumes the oldest parked call only.
+    func releaseOldest() {
+        guard !parked.isEmpty else { return }
+        let continuation = parked.removeFirst()
+        continuation.resume()
+    }
+
+    /// Number of `getSearchIndex()` calls that have returned past the gate.
+    private(set) var completedSearchIndexCalls = 0
+
     // MARK: - LibraryRepository
 
     func getSearchIndex() async throws -> SearchIndexResponse {
@@ -158,6 +178,7 @@ actor GatedSearchRepository: LibraryRepository {
                 notifyParkWaiters()
             }
         }
+        completedSearchIndexCalls += 1
         if let error { throw error }
         return payload
     }

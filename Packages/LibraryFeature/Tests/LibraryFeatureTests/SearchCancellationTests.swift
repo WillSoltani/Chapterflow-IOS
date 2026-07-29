@@ -8,9 +8,10 @@ import Persistence
 /// Cancellation, supersede and designed-state contract for global search
 /// (WP-SEARCH-01 / CF2-029).
 ///
-/// Every test here is deterministic: ordering comes from continuations
-/// (``GatedSearchRepository``) and from logical time (``ManualClock``), never
-/// from a wall-clock sleep, so the suite is safe under `swift test --parallel`.
+/// Ordering here comes from continuations (``GatedSearchRepository``) and time
+/// from logical ticks (``ManualClock``) — never from a wall-clock sleep — so
+/// the suite is deterministic under `swift test --parallel`. The only waits are
+/// condition-based drains of already-released work.
 @Suite("Search — cancellation & designed states")
 @MainActor
 struct SearchCancellationTests {
@@ -19,12 +20,25 @@ struct SearchCancellationTests {
         KeyValueStore(defaults: UserDefaults(suiteName: UUID().uuidString) ?? .standard)
     }
 
-    // MARK: - Supersede
+    private static func model(
+        repository: any LibraryRepository,
+        debounce: Duration = .zero,
+        clock: any Clock<Duration> = ManualClock()
+    ) -> SearchModel {
+        SearchModel(
+            repository: repository,
+            kvStore: store(),
+            debounceInterval: debounce,
+            clock: clock
+        )
+    }
+
+    // MARK: - Supersede / cancellation
 
     @Test("a superseded index load cannot overwrite the newer one")
     func supersededIndexLoadCannotCommit() async {
         let repo = GatedSearchRepository(index: SearchFixtures.atomicOnlyIndex)
-        let model = SearchModel(repository: repo, kvStore: Self.store(), debounceInterval: .zero)
+        let model = Self.model(repository: repo)
 
         // Load #1 parks holding the OLD index.
         await repo.armHold()
@@ -46,12 +60,99 @@ struct SearchCancellationTests {
         )
     }
 
-    // MARK: - Transient failure
+    @Test("a parked query cannot publish after a newer query has landed")
+    func parkedQueryCannotPublishAfterNewerQuery() async {
+        let repo = GatedSearchRepository(index: SearchFixtures.index)
+        let model = Self.model(repository: repo)
+        await repo.armHold(2)
+
+        // Query A ("atomic") starts, must load the index, and parks there.
+        model.rawQuery = "atomic"
+        model.onQueryChanged()
+        await repo.waitForParks(1)
+
+        // Query B ("deep") supersedes it and parks behind it.
+        model.rawQuery = "deep"
+        model.onQueryChanged()
+        await repo.waitForParks(2)
+
+        // B completes first and owns the surface.
+        await repo.releaseNewest()
+        await waitUntil { model.committedQuery == "deep" }
+        #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
+
+        // A now completes LAST. A missing supersede guard would let the older
+        // query's results overwrite the newer ones here.
+        await repo.releaseOldest()
+        await waitUntil { await repo.completedSearchIndexCalls == 2 }
+        await Task.yield()
+
+        #expect(model.committedQuery == "deep")
+        #expect(
+            model.bookResults.map(\.book.bookId) == ["b-deep-work"],
+            "results must be query B's and only B's"
+        )
+        #expect(!model.isSearchInFlight)
+    }
+
+    @Test("rapid keystrokes coalesce on the injected clock into one search")
+    func rapidKeystrokesCoalesceOnInjectedClock() async {
+        let repo = GatedSearchRepository()
+        let clock = ManualClock()
+        let model = Self.model(repository: repo, debounce: .milliseconds(300), clock: clock)
+
+        model.rawQuery = "a"
+        model.onQueryChanged()
+        model.rawQuery = "at"
+        model.onQueryChanged()
+        model.rawQuery = "atomic"
+        model.onQueryChanged()
+
+        // Nothing may publish before the debounce window elapses, and the
+        // window is logical: no real time has passed.
+        #expect(model.committedQuery == "")
+        await clock.waitForSleepers(1)
+        #expect(await repo.searchIndexCalls == 0)
+
+        clock.advance(by: .milliseconds(300))
+        await waitUntil { model.committedQuery == "atomic" }
+
+        #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits"])
+        #expect(
+            await repo.searchIndexCalls == 1,
+            "superseded keystrokes must not each fetch the index"
+        )
+        clock.releaseAll()
+    }
+
+    @Test("leaving search stops parked work from publishing into the next scope")
+    func teardownPreventsCrossScopePublish() async {
+        let repo = GatedSearchRepository(index: SearchFixtures.atomicOnlyIndex)
+        let model = Self.model(repository: repo)
+
+        await repo.armHold()
+        model.rawQuery = "atomic"
+        model.onQueryChanged()
+        await repo.waitForParks()
+
+        // Account A signs out / the surface is dismissed while work is in
+        // flight. The answer is already on its way back.
+        model.cancelInFlightWork()
+        await repo.releaseAll()
+        await waitUntil { await repo.completedSearchIndexCalls == 1 }
+        await Task.yield()
+
+        #expect(model.bookResults.isEmpty, "work from the previous scope must not publish")
+        #expect(model.committedQuery == "")
+        #expect(!model.isSearchInFlight)
+    }
+
+    // MARK: - Transient failure / offline / auth
 
     @Test("a transient refresh failure keeps usable results on screen")
     func transientFailureKeepsResults() async {
         let repo = GatedSearchRepository()
-        let model = SearchModel(repository: repo, kvStore: Self.store(), debounceInterval: .zero)
+        let model = Self.model(repository: repo)
         await model.fetch()
         model.applyQueryNow("deep")
         #expect(model.bookResults.count == 1)
@@ -68,5 +169,115 @@ struct SearchCancellationTests {
                 "offline refresh replaced usable cached results with an error wall: \(message)"
             )
         }
+        #expect(model.isShowingCachedResultsOffline, "cached results must be labelled offline")
+        #expect(model.searchIssue?.category == .connection)
+    }
+
+    @Test("an expired session keeps results and reports an actionable issue")
+    func authExpiryKeepsResultsAndReportsIssue() async {
+        let repo = GatedSearchRepository()
+        let model = Self.model(repository: repo)
+        await model.fetch()
+        model.applyQueryNow("deep")
+
+        await repo.setError(.unauthenticated)
+        await model.fetch()
+
+        #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
+        #expect(model.searchIssue?.category == .authentication)
+        #expect(!model.isShowingCachedResultsOffline, "an auth failure is not an offline banner")
+        #expect(model.loadState == .loaded)
+    }
+
+    @Test("failure copy is closed UserFacingError text, never raw backend detail")
+    func failureCopyIsPrivacySafe() async {
+        let repo = GatedSearchRepository(
+            searchIndexError: .server(
+                code: "INTERNAL", message: "user 42 quota exceeded", requestId: "req-abc"
+            ),
+            catalogError: .server(
+                code: "INTERNAL", message: "user 42 quota exceeded", requestId: "req-abc"
+            )
+        )
+        let model = Self.model(repository: repo)
+        await model.fetch()
+
+        guard case .error(let message) = model.loadState else {
+            Issue.record("Expected an error state, got \(model.loadState)")
+            return
+        }
+        #expect(!message.contains("user 42"))
+        #expect(!message.contains("INTERNAL"))
+        #expect(message == model.searchIssue?.message)
+    }
+
+    @Test("an unreachable first load shows an error state; retry re-runs the same query")
+    func errorStateRetryReRunsSameQuery() async {
+        let repo = GatedSearchRepository(searchIndexError: .offline, catalogError: .offline)
+        let model = Self.model(repository: repo)
+
+        model.rawQuery = "deep"
+        model.onQueryChanged()
+        await waitUntil {
+            if case .error = model.loadState { return true }
+            return false
+        }
+        #expect(model.searchIssue?.category == .connection)
+        #expect(!model.isIndexReady)
+
+        await repo.setError(nil)
+        await model.retry()
+
+        #expect(model.loadState == .loaded)
+        #expect(model.committedQuery == "deep", "retry must re-run the SAME query")
+        #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
+        #expect(model.searchIssue == nil)
+    }
+
+    // MARK: - Empty / guest scope
+
+    @Test("a settled query with no matches echoes that query in the empty state")
+    func noResultsEchoesTheQuery() async {
+        let repo = GatedSearchRepository()
+        let model = Self.model(repository: repo)
+        await model.fetch()
+
+        model.applyQueryNow("zzz-no-such-book")
+
+        #expect(!model.hasResults)
+        #expect(model.isShowingNoResults)
+        #expect(model.committedQuery == "zzz-no-such-book")
+    }
+
+    @Test("signed-out search reads public catalog surfaces only")
+    func guestSearchNeverCallsPrivateLanes() async {
+        let repo = GatedSearchRepository()
+        let model = Self.model(repository: repo)
+
+        await model.fetch()
+        model.applyQueryNow("deep")
+        model.applyQueryNow("")
+        model.rawQuery = "atomic"
+        model.onQueryChanged()
+        await waitUntil { model.committedQuery == "atomic" }
+        await model.retry()
+
+        #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits"])
+        #expect(await repo.savedCalls == 0, "search must not read the private saved lane")
+        #expect(await repo.progressCalls == 0, "search must not read private progress")
+        #expect(await repo.toggleCalls == 0)
+    }
+
+    @Test("the catalog fallback keeps search usable when the index is unavailable")
+    func catalogFallbackKeepsSearchUsable() async {
+        let repo = GatedSearchRepository(searchIndexError: .notFound)
+        let model = Self.model(repository: repo)
+
+        await model.fetch()
+        model.applyQueryNow("Catalog")
+
+        #expect(model.loadState == .loaded)
+        #expect(model.bookResults.map(\.book.bookId) == ["b-catalog-only"])
+        #expect(await repo.catalogCalls == 1)
     }
 }
