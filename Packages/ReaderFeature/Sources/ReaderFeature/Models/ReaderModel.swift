@@ -177,6 +177,15 @@ public final class ReaderModel {
     /// Exposed for tests and diagnostics; never presented as recorded time.
     var unconfirmedReadingMs: Int { accrual.unconfirmedMs }
 
+    /// The in-flight durable hand-off of measured reading time.
+    ///
+    /// Deliberately holds NO reference back to this model: it must finish
+    /// enqueuing intervals it has already claimed even when the reader is
+    /// popped and this model deallocates the same turn. Kept only so callers
+    /// and tests can await the hand-off; it is never cancelled, because
+    /// cancelling it would drop claimed reading time.
+    @ObservationIgnored var readingTimeHandOffTask: Task<Void, Never>?
+
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var bookStateTask: Task<Void, Never>?
@@ -266,42 +275,19 @@ public final class ReaderModel {
         if case .loaded(let controlsModel) = phase {
             guard let ticket = try? workPermit.begin() else { return }
             let chapterId = controlsModel.resolvedChapter.chapterId
-            let bId = bookId
-            let repo = repository
-            let sid = sessionId
-            // Bank whatever was genuinely read, then park the clock so the time
-            // the reader spends away can never be counted. An idle reader is
-            // credited only up to their last observed activity.
+            // Bank whatever was genuinely read, park the clock, and take every
+            // remaining interval OUT of the accrual and into a value that
+            // answers for it. This model is going away — the reader is being
+            // popped — so nothing on the path that answers for a claimed
+            // interval may depend on it still being alive.
             //
-            // `beginPost` answers nil when a heartbeat is still transmitting an
-            // interval: the deployed route adds every delivery it receives
+            // The hand-off claims nothing a heartbeat is still transmitting:
+            // the deployed route adds every delivery it receives
             // (book-metrics-repo.ts:111, no Idempotency-Key), so teardown must
             // NOT re-send what is already on the wire. That interval stays owned
             // by the heartbeat, which confirms or releases it.
-            let credited = creditableInstant(readingClock())
-            let post = accrual.beginPost(at: credited)
-            accrual.park(at: credited)
-            Task { [weak self] in
-                guard let self, (try? self.workPermit.validate(ticket)) != nil else { return }
-                let accepted = await repo.endReadingSession(
-                    bookId: bId, chapterId: chapterId, sessionId: sid, post: post
-                )
-                if let post {
-                    if accepted {
-                        self.accrual.confirmPost(post.token)
-                    } else {
-                        // Unrecorded: keep the time and free the latch so it can
-                        // be retried verbatim rather than lost or duplicated.
-                        self.accrual.releasePost(post.token)
-                    }
-                }
-                // This model is going away. Anything the server did not take is
-                // real reading time, so it is handed to the durable outbox
-                // rather than dying with the view.
-                await self.bankUnconfirmedReadingTimeDurably(
-                    bookId: bId, chapterId: chapterId, sessionId: sid, at: credited
-                )
-            }
+            let handOff = claimReadingTimeHandOff(chapterId: chapterId)
+            runReadingTimeHandOff(handOff, ticket: ticket) { await $0.endSessionAndPersist() }
             patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)
         }
     }

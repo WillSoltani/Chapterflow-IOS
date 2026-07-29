@@ -44,6 +44,37 @@ struct DurableReadingTimeTests {
         }
     }
 
+    /// One-shot gate. `wait()` suspends until `open()` is called — no polling
+    /// and no wall-clock sleep, so a test orders the hand-off against a
+    /// deallocation exactly rather than approximately.
+    private final class OneShotGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func open() {
+            lock.lock()
+            isOpen = true
+            let pending = waiters
+            waiters.removeAll()
+            lock.unlock()
+            for waiter in pending { waiter.resume() }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if isOpen {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    waiters.append(continuation)
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
     /// Records every request body the drain transmits.
     private actor RecordingClient: APIClientProtocol {
         private(set) var bodies: [Data] = []
@@ -60,6 +91,10 @@ struct DurableReadingTimeTests {
     private struct OutboxBackedRepository: ReaderRepository {
         let content: FakeReaderRepository
         let live: LiveReaderRepository
+        /// Awaited inside `endReadingSession` before it answers, so a test can
+        /// hold the durable hand-off suspended and release the reader model out
+        /// from under it.
+        var beforeEndSession: (@Sendable () async -> Void)?
 
         func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
             try await content.getChapter(bookId: bookId, n: n, mode: mode)
@@ -90,7 +125,8 @@ struct DurableReadingTimeTests {
             sessionId: String?,
             post: ReadingSessionAccrual.PendingPost?
         ) async -> Bool {
-            await content.endReadingSession(
+            if let beforeEndSession { await beforeEndSession() }
+            return await content.endReadingSession(
                 bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
             )
         }
@@ -159,7 +195,9 @@ struct DurableReadingTimeTests {
     private func readOffline(
         container: ModelContainer,
         clock: Clock,
-        seconds: TimeInterval
+        seconds: TimeInterval,
+        scrollSaveDelay: Duration = .milliseconds(500),
+        beforeEndSession: (@Sendable () async -> Void)? = nil
     ) async -> (model: ReaderModel, content: FakeReaderRepository) {
         let suite = "DurableReadingTimeTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -173,7 +211,8 @@ struct DurableReadingTimeTests {
                 container: container,
                 reachability: ReachabilityService(),
                 accountID: "account-a"
-            )
+            ),
+            beforeEndSession: beforeEndSession
         )
         let model = ReaderModel(
             bookId: "atomic-habits",
@@ -183,6 +222,7 @@ struct DurableReadingTimeTests {
             preferences: AppPreferences(defaults: defaults)
         )
         model.readingClock = { clock.now }
+        model.scrollSaveDelay = scrollSaveDelay
         model.load()
         await waitUntil(timeout: .seconds(5)) { !content.startSessionCalls.isEmpty }
 
@@ -249,6 +289,64 @@ struct DurableReadingTimeTests {
         #expect(try readingRows(container).isEmpty)
         await engine.drainAndWait(userId: "account-a")
         #expect(await client.bodies.count == 1)
+    }
+
+    // MARK: - Surviving the model
+
+    @Test("the hand-off banks the claimed interval even after the model is released")
+    func handOffSurvivesModelDeallocation() async throws {
+        // Teardown CLAIMS the interval out of the accrual synchronously — the
+        // bank no longer holds it and will never offer it again. Whatever
+        // answers for that claim therefore must not be conditional on the model
+        // still existing, and `.onDisappear` fires exactly when it does not:
+        // the reader is being popped. A `guard let self` there dropped the
+        // claim and the measured time vanished.
+        let container = try makeContainer()
+        let clock = Clock()
+        let start = clock.now
+        let release = OneShotGate()
+
+        var loaded: (model: ReaderModel, content: FakeReaderRepository)? = await readOffline(
+            container: container,
+            clock: clock,
+            seconds: 45,
+            // Zero debounce so the scroll-position save — which captures the
+            // model strongly — is finished before the reader is popped.
+            scrollSaveDelay: .zero,
+            beforeEndSession: { [release] in await release.wait() }
+        )
+        let content = try #require(loaded?.content)
+        weak var deallocated = loaded?.model
+
+        // Every load- and scroll-time task holds the model strongly while it
+        // runs. Let them all finish, so this test holds the ONLY reference.
+        await waitUntil(timeout: .seconds(5)) { loaded?.model.navModel != nil }
+        await waitUntil(timeout: .seconds(5)) {
+            content.loadScrollPosition(bookId: "atomic-habits", chapterNumber: 1) == 1
+        }
+
+        loaded?.model.onDisappear()
+        let handOff = try #require(loaded?.model.readingTimeHandOffTask)
+
+        // Drop that only reference. This test and the hand-off are both on the
+        // main actor and the main actor has not been yielded since
+        // `onDisappear()`, so the hand-off task has NOT executed a single line
+        // yet — the reader is gone before it starts.
+        loaded = nil
+        #expect(deallocated == nil, "the model must be releasable the moment the reader is popped")
+
+        // Now let it run to completion. No wall-clock sleep decides the ordering.
+        release.open()
+        await handOff.value
+
+        let rows = try readingRows(container)
+        #expect(rows.count == 1)
+        let payload = try #require(try rows.first?.decodePayload(as: ReadingSessionPayload.self))
+        #expect(payload.deltaMs == 45_000)
+        #expect(payload.bookId == "atomic-habits")
+        #expect(payload.chapterId == "ch-ah-1")
+        let occurredAt = try #require(payload.occurredAt)
+        #expect(abs(occurredAt.timeIntervalSince(start.addingTimeInterval(45))) < 0.001)
     }
 
     // MARK: - The app leaving the foreground
@@ -370,6 +468,9 @@ struct DurableReadingTimeTests {
         model.didScrollToBlock(1, blockCount: 10, chapterId: "ch-ah-1")
         model.onDisappear()
         await waitUntil(timeout: .seconds(5)) { !content.outboxEnqueues.isEmpty }
+        // The hand-off owns the interval until it reports back; awaiting it is
+        // what makes "returned to the bank" observable without a sleep.
+        await model.readingTimeHandOffTask?.value
 
         // Refused by both the server and the outbox: still measured, still
         // unconfirmed, never reported as recorded.

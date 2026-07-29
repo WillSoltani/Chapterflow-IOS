@@ -262,6 +262,48 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         isTransmitting = false
     }
 
+    // MARK: - Terminal hand-off
+
+    /// Claims EVERY interval this accrual can still hand out, transferring
+    /// ownership of each to the caller **by value**.
+    ///
+    /// Use when the owner of this accrual is about to stop existing — a reader
+    /// being popped, a scene leaving the foreground — and the time has to be
+    /// answered for by something that outlives it. After this returns the
+    /// accrual holds none of the claimed time and will never offer it again, so
+    /// the caller is now the single sender: exactly the property the deployed
+    /// route depends on, since it adds every delivery it receives
+    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`).
+    ///
+    /// An interval another sender is still transmitting is **not** claimed —
+    /// ``beginPost(at:)`` answers `nil` for it — because stealing it would put
+    /// the same delta on the wire twice. That interval stays owned by its
+    /// sender, which confirms or releases it.
+    ///
+    /// Every returned post must be answered exactly once: recorded (accepted or
+    /// durably queued) or handed back with ``returnUnrecorded(_:)``.
+    public mutating func claimAllForHandOff(at now: Date) -> [PendingPost] {
+        var claimed: [PendingPost] = []
+        while let post = beginPost(at: now) {
+            claimed.append(post)
+            // Ownership moves out of this value with the post itself, so the
+            // interval must not stay latched here as if a sender still held it.
+            discardPost(post.token)
+        }
+        return claimed
+    }
+
+    /// Returns a post claimed by ``claimAllForHandOff(at:)`` that NOTHING would
+    /// take — neither the server nor durable storage — to the bank.
+    ///
+    /// The time is real and still unrecorded, so it is kept rather than
+    /// reported as recorded. Call at most once per claimed post: the accrual
+    /// cannot tell a second return of the same interval from a new one, and the
+    /// route would add it twice.
+    public mutating func returnUnrecorded(_ post: PendingPost) {
+        bankedMs = min(bankedMs + post.deltaMs, ReadingSessionContract.maxBankedMs)
+    }
+
     // MARK: - Private
 
     private mutating func fold(upTo now: Date) {

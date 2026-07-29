@@ -306,6 +306,86 @@ struct ReadingSessionAccrualTests {
         #expect(accrual.beginPost(at: at(30)) == nil)
     }
 
+    // MARK: - Terminal hand-off
+
+    @Test("a hand-off takes every measurable interval out of the accrual at once")
+    func handOffClaimsEverything() {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(45))
+        accrual.park(at: at(45))
+
+        let claimed = accrual.claimAllForHandOff(at: at(45))
+
+        #expect(claimed.map(\.deltaMs) == [45_000])
+        // Taken out for good: the accrual is no longer a sender for it, so the
+        // hand-off cannot race whatever the model does next.
+        #expect(accrual.unconfirmedMs == 0)
+        #expect(accrual.beginPost(at: at(45)) == nil)
+        #expect(accrual.claimAllForHandOff(at: at(45)).isEmpty)
+    }
+
+    @Test("a hand-off past the deployed ceiling claims every chunk, not just the first")
+    func handOffClaimsBeyondTheCeiling() {
+        // 90 minutes banked in one sitting: one post cannot carry it, and the
+        // remainder must leave with the hand-off rather than die in the bank.
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        for minute in 1...90 { accrual.observeActivity(at: at(Double(minute) * 60)) }
+        accrual.park(at: at(5_400))
+
+        let claimed = accrual.claimAllForHandOff(at: at(5_400))
+
+        #expect(claimed.map(\.deltaMs) == [3_600_000, 1_800_000])
+        #expect(claimed.reduce(0) { $0 + $1.deltaMs } == 5_400_000)
+        #expect(accrual.unconfirmedMs == 0)
+    }
+
+    @Test("a hand-off never steals an interval another sender is transmitting")
+    func handOffLeavesTheInFlightPostAlone() throws {
+        // The deployed route adds every delivery it receives
+        // (book-metrics-repo.ts:111), so two senders holding one interval is
+        // invented reading time.
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let offered = accrual.beginPost(at: at(30))
+        let inFlight = try #require(offered)
+
+        #expect(accrual.claimAllForHandOff(at: at(30)).isEmpty)
+        // Still owned by its sender, which confirms or releases it.
+        #expect(accrual.unconfirmedMs == 30_000)
+        accrual.confirmPost(inFlight.token)
+        #expect(accrual.unconfirmedMs == 0)
+    }
+
+    @Test("time nothing would take is returned to the bank, not reported as recorded")
+    func returningUnrecordedTimeKeepsIt() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(20))
+        accrual.park(at: at(20))
+        let claimed = accrual.claimAllForHandOff(at: at(20))
+        let post = try #require(claimed.first)
+        #expect(accrual.unconfirmedMs == 0)
+
+        // Refused by both the server and the outbox.
+        accrual.returnUnrecorded(post)
+        #expect(accrual.unconfirmedMs == 20_000)
+
+        // And it is offered again as one interval, once — not two.
+        let reoffered = accrual.beginPost(at: at(20))
+        let retried = try #require(reoffered)
+        #expect(retried.deltaMs == 20_000)
+        #expect(accrual.beginPost(at: at(20)) == nil)
+    }
+
+    @Test("returned time stays inside the banked ceiling")
+    func returnedTimeIsBounded() {
+        var accrual = ReadingSessionAccrual()
+        let huge = ReadingSessionAccrual.PendingPost(
+            token: 1, deltaMs: ReadingSessionContract.maxDeltaMs, occurredAt: t0
+        )
+        for _ in 0..<40 { accrual.returnUnrecorded(huge) }
+        #expect(accrual.bankedMs == ReadingSessionContract.maxBankedMs)
+    }
+
     // MARK: - Contract bounds
 
     @Test("contract bounds mirror the deployed validator")

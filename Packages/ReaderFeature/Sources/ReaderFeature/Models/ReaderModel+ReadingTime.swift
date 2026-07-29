@@ -89,19 +89,13 @@ extension ReaderModel {
     public func onEnterBackground() {
         guard case .loaded(let controlsModel) = phase else { return }
         guard let ticket = try? workPermit.begin() else { return }
-        let chapterId = controlsModel.resolvedChapter.chapterId
-        let bId = bookId
-        let sid = sessionId
         // An idle reader is credited only up to their last observed activity,
         // exactly as at teardown.
-        let credited = creditableInstant(readingClock())
-        accrual.park(at: credited)
-        Task { [weak self] in
-            guard let self, (try? self.workPermit.validate(ticket)) != nil else { return }
-            await self.bankUnconfirmedReadingTimeDurably(
-                bookId: bId, chapterId: chapterId, sessionId: sid, at: credited
-            )
-        }
+        let handOff = claimReadingTimeHandOff(
+            chapterId: controlsModel.resolvedChapter.chapterId
+        )
+        guard !handOff.isEmpty else { return }
+        runReadingTimeHandOff(handOff, ticket: ticket) { await $0.persistClaimed() }
     }
 
     /// Restarts measurement when the reader comes back to the foreground.
@@ -122,37 +116,68 @@ extension ReaderModel {
         heartbeatTask = nil
     }
 
-    /// Moves every unconfirmed increment into the SYNC-03 outbox.
+    // MARK: - Durable hand-off
+
+    /// Parks the clock and moves every interval the accrual can still hand out
+    /// into a ``ReadingTimeHandOff`` — a value that carries the intervals, the
+    /// ids, and the repository, and needs nothing else.
     ///
-    /// Called once on teardown. Each interval is claimed under the accrual's
-    /// single-flight latch and only discarded from the bank AFTER the outbox
-    /// reports it durable, so an increment is owned by exactly one of the two —
-    /// never both (which the non-idempotent route would double-count,
-    /// `book-metrics-repo.ts:111`) and never neither.
+    /// Claiming is synchronous and complete: after this returns the accrual
+    /// offers those intervals to no one, so the hand-off is their single sender
+    /// (the deployed route adds every delivery it receives,
+    /// `book-metrics-repo.ts:111`). An interval a heartbeat is still
+    /// transmitting is deliberately left alone — ``ReadingSessionAccrual``
+    /// answers `nil` for it, and stealing it would put the same delta on the
+    /// wire twice.
     ///
-    /// An interval still being transmitted by a heartbeat is deliberately left
-    /// alone: `beginPost` answers `nil` for it, and stealing it would put the
-    /// same delta on the wire twice.
-    func bankUnconfirmedReadingTimeDurably(
-        bookId: String,
-        chapterId: String,
-        sessionId: String?,
-        at instant: Date
-    ) async {
-        while let pending = accrual.beginPost(at: instant) {
-            let durable = await repository.enqueueUnpostedReadingSession(
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: sessionId,
-                post: pending
-            )
-            guard durable else {
-                // Could not persist it: keep it banked rather than pretend it
-                // was recorded.
-                accrual.releasePost(pending.token)
-                return
+    /// Parking first means the time that follows — the reader away, the app
+    /// outside the foreground — can never be credited, and an idle reader is
+    /// credited only up to their last observed activity.
+    func claimReadingTimeHandOff(chapterId: String) -> ReadingTimeHandOff {
+        let credited = creditableInstant(readingClock())
+        accrual.park(at: credited)
+        return ReadingTimeHandOff(
+            repository: repository,
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            claimed: accrual.claimAllForHandOff(at: credited)
+        )
+    }
+
+    /// Runs `work` on a task that OWNS the hand-off outright.
+    ///
+    /// Nothing on the path that answers for a claimed interval touches this
+    /// model: teardown fires because the reader is being popped, so the model
+    /// can be deallocated in the same turn, and a `guard let self` there would
+    /// drop intervals already taken out of the bank — measured time, silently
+    /// gone. The task captures the hand-off and the permit by value instead, so
+    /// it completes whether or not the model survives it.
+    ///
+    /// The model is consulted once, at the end, and only for what legitimately
+    /// needs it: returning time NOTHING would take to the in-memory bank. A
+    /// popped reader has no bank, and nothing durable is lost by skipping it.
+    func runReadingTimeHandOff(
+        _ handOff: ReadingTimeHandOff,
+        ticket: UInt64,
+        _ work: @escaping @Sendable (ReadingTimeHandOff) async -> [PendingReadingPost]
+    ) {
+        typealias ReturnUnrecorded = @MainActor @Sendable ([PendingReadingPost]) -> Void
+        let returnUnrecorded: ReturnUnrecorded = { [weak self] posts in
+            guard let self else { return }
+            for post in posts { self.accrual.returnUnrecorded(post) }
+        }
+        readingTimeHandOffTask = Task { [handOff, workPermit] in
+            // Out of account scope: the work is refused, so the time is neither
+            // transmitted nor persisted — but it is not thrown away either.
+            guard (try? workPermit.validate(ticket)) != nil else {
+                return returnUnrecorded(handOff.claimed)
             }
-            accrual.discardPost(pending.token)
+            returnUnrecorded(await work(handOff))
         }
     }
 }
+
+/// Shorthand for the accrual's claimed-interval type, which appears in every
+/// signature on the hand-off path.
+typealias PendingReadingPost = ReadingSessionAccrual.PendingPost
