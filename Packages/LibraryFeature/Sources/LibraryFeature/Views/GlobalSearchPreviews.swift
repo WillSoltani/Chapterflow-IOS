@@ -89,8 +89,7 @@ enum SearchPreviewData {
         GlobalSearchView(
             repository: SearchPreviewData.loadedRepo,
             kvStore: SearchPreviewData.previewStore(),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
+            onOpenBook: { _ in }
         )
     }
 }
@@ -100,8 +99,7 @@ enum SearchPreviewData {
         GlobalSearchView(
             repository: SearchPreviewData.loadedRepo,
             kvStore: SearchPreviewData.previewStore(),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
+            onOpenBook: { _ in }
         )
     }
     .preferredColorScheme(.dark)
@@ -112,8 +110,7 @@ enum SearchPreviewData {
         GlobalSearchView(
             repository: SearchPreviewData.loadedRepo,
             kvStore: SearchPreviewData.previewStore(),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
+            onOpenBook: { _ in }
         )
     }
     .dynamicTypeSize(.accessibility3)
@@ -130,8 +127,7 @@ enum SearchPreviewData {
         GlobalSearchView(
             repository: SearchPreviewData.errorRepo,
             kvStore: SearchPreviewData.previewStore(),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
+            onOpenBook: { _ in }
         )
     }
 }

@@ -14,9 +14,11 @@ import Persistence
 /// Three invariants shape the design (WP-SEARCH-01 / CF2-029):
 ///
 /// - **Single flight.** Every asynchronous search runs in the shared
-///   ``TaskSlot``, so a new keystroke cancels the previous search instead of
-///   racing it. Generation tokens back the slot up: a completion that arrives
-///   after a newer request was issued is dropped, never published.
+///   ``TaskSlot`` — including ``retry()``, so a retry the user walks away from
+///   is cancelled with everything else rather than surviving in an unstructured
+///   task. A new keystroke cancels the previous search instead of racing it.
+///   Generation tokens back the slot up: a completion that arrives after a
+///   newer request was issued is dropped, never published.
 /// - **Testable time.** The keystroke debounce sleeps on an injected `Clock`,
 ///   so tests advance logical time instead of the wall clock.
 /// - **Nothing usable is erased.** A transient refresh failure keeps the last
@@ -121,6 +123,25 @@ public final class SearchModel {
         isSearching && !isSearchInFlight && !hasResults && isIndexReady
     }
 
+    /// True while the *in-query* skeleton is the only thing under the search
+    /// field — a query is running and has nothing to show yet.
+    public var isShowingSearchSkeleton: Bool {
+        isSearching && isSearchInFlight && !hasResults
+    }
+
+    /// What VoiceOver says while a loading treatment is on screen.
+    ///
+    /// A skeleton is a purely visual signal: its rows are decorative and
+    /// `accessibilityHidden`, so without a label on the group a VoiceOver user
+    /// hears *nothing at all* between typing and the results landing and cannot
+    /// tell a working search from a dead one. The DS-00 skeleton pattern
+    /// (`DashboardSkeletonView`) is an ignored-children group carrying one
+    /// label plus ``AccessibilityTraits/updatesFrequently``.
+    public var searchSkeletonAccessibilityLabel: String {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "Loading search…" : "Searching for “\(trimmed)”…"
+    }
+
     // MARK: - Dependencies
 
     private let repository: any LibraryRepository
@@ -135,6 +156,12 @@ public final class SearchModel {
     @ObservationIgnored private var searchGeneration: UInt64 = 0
     /// The same guard for index loads, which have their own entry point.
     @ObservationIgnored private var indexGeneration: UInt64 = 0
+    /// Number of index loads currently awaiting a repository answer. Backs
+    /// ``loadIfNeeded()``'s duplicate guard.
+    @ObservationIgnored private var inFlightIndexLoads = 0
+
+    /// `true` while at least one index load is awaiting the repository.
+    private var isIndexLoadInFlight: Bool { inFlightIndexLoads > 0 }
 
     private static let recentKey = "search.recentQueries.v1"
     private static let maxRecent = 10
@@ -160,6 +187,23 @@ public final class SearchModel {
 
     // MARK: - Data loading
 
+    /// Idempotent first-load entry point for the view's `.task`.
+    ///
+    /// An appearance is not a request for *fresher* data, only for *some* data,
+    /// and SwiftUI re-runs `.task` whenever the view's identity changes. So a
+    /// second appearance while the first load is still awaiting the repository
+    /// must coalesce onto it rather than issue an identical second index fetch
+    /// whose answer is the first one's (AGENTS §14, "loading controls prevent
+    /// duplicates").
+    ///
+    /// ``fetch()`` deliberately does *not* carry this guard: a refresh the user
+    /// asked for (retry) has to supersede whatever is in flight, because the
+    /// whole point is to get an answer newer than the one already on its way.
+    public func loadIfNeeded() async {
+        guard !isIndexReady, !isIndexLoadInFlight else { return }
+        await fetch()
+    }
+
     /// Loads the public search index, falling back to the public catalog when
     /// the index is unavailable. Concurrent calls supersede rather than drop:
     /// the newest load always wins, whatever order the answers arrive in.
@@ -173,20 +217,31 @@ public final class SearchModel {
     /// Reloads the index and re-runs the SAME query, so retrying after a
     /// failure never costs the user their context.
     ///
+    /// Synchronous by design, and it runs in the shared ``TaskSlot``. A view
+    /// that wrapped this in its own `Task { await … }` would put the retry
+    /// outside everything ``cancelInFlightWork()`` can reach, so leaving the
+    /// screen mid-retry would leave the load running and able to publish into
+    /// the next scope — the exact hazard the slot exists to remove.
+    ///
     /// Single-flight: while a retry is running further taps coalesce onto it
     /// rather than each spawning another index load. `isRetrying` is published
     /// throughout, so the control shows progress and disables itself — a retry
     /// that changes nothing observable is indistinguishable from a dead control
     /// (AGENTS §3, §14).
-    public func retry() async {
+    public func retry() {
         guard !isRetrying else { return }
+        supersedeInFlightWork()
         isRetrying = true
-        defer { isRetrying = false }
-
-        searchSlot.cancel()
-        searchGeneration &+= 1
-        isSearchInFlight = false
-        await fetch()
+        let generation = searchGeneration
+        searchSlot.start { [weak self] in
+            guard let self else { return }
+            await self.fetch()
+            // A retry that was superseded (a keystroke, a teardown) has already
+            // had `isRetrying` cleared by whoever superseded it; clearing it
+            // again here would stomp on a NEWER retry's flag.
+            guard generation == self.searchGeneration else { return }
+            self.isRetrying = false
+        }
     }
 
     /// Cancels in-flight search work and invalidates every pending completion.
@@ -195,13 +250,26 @@ public final class SearchModel {
     /// work started under the previous scope can no longer publish into the
     /// next one, even when its answer is already on the way back.
     public func cancelInFlightWork() {
+        supersedeInFlightWork()
+        indexGeneration &+= 1
+    }
+
+    /// Cancels the slot and invalidates every search completion still pending.
+    ///
+    /// Clearing `isRetrying` here is what keeps the retry control honest: the
+    /// task may stay suspended inside the repository well past its cancellation
+    /// (a socket that never answers), and a control stuck on "Retrying…" for a
+    /// retry nobody is waiting for any more is a lie about the current state.
+    private func supersedeInFlightWork() {
         searchSlot.cancel()
         searchGeneration &+= 1
-        indexGeneration &+= 1
         isSearchInFlight = false
+        isRetrying = false
     }
 
     private func loadIndex(generation: UInt64) async {
+        inFlightIndexLoads += 1
+        defer { inFlightIndexLoads -= 1 }
         do {
             let payload = try await repository.loadSearchIndex()
             guard generation == indexGeneration else { return }
@@ -291,14 +359,13 @@ public final class SearchModel {
     }
 
     private func scheduleSearch(_ query: String, debounced: Bool) {
-        // Any earlier search is superseded the moment a new one is requested,
-        // including one still waiting out its debounce.
-        searchSlot.cancel()
-        searchGeneration &+= 1
+        // Any earlier search is superseded the moment a new one is requested —
+        // one still waiting out its debounce, and a retry, which shares the
+        // same slot.
+        supersedeInFlightWork()
 
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
-            isSearchInFlight = false
             publishResults(for: query)
             return
         }
@@ -307,14 +374,12 @@ public final class SearchModel {
         // that `applyQueryNow` just set): nothing to run, and running it anyway
         // would flash a loading treatment over settled results.
         if debounced && isIndexReady && trimmed == committedQuery {
-            isSearchInFlight = false
             return
         }
 
         // Fast path: with the index resident, filtering is pure and
         // synchronous — no task to race, nothing to wait for.
         if !debounced && isIndexReady {
-            isSearchInFlight = false
             publishResults(for: query)
             return
         }

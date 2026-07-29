@@ -241,14 +241,12 @@ struct SearchCancellationTests {
         // The first tap parks inside the repository, so the next two taps land
         // while it is genuinely still in flight.
         await repo.armHold()
-        let first = Task { await model.retry() }
+        model.retry()
         await repo.waitForParks()
         #expect(model.isRetrying, "an in-flight retry must be observable to the control")
 
-        let second = Task { await model.retry() }
-        let third = Task { await model.retry() }
-        await second.value
-        await third.value
+        model.retry()
+        model.retry()
 
         #expect(
             await repo.searchIndexCalls == 2,
@@ -256,7 +254,7 @@ struct SearchCancellationTests {
         )
 
         await repo.releaseAll()
-        await first.value
+        await Self.drain { !model.isRetrying }
         #expect(!model.isRetrying)
         #expect(model.loadState == .loaded)
     }
@@ -267,10 +265,153 @@ struct SearchCancellationTests {
         let model = Self.model(repository: repo)
         await model.fetch()
 
-        await model.retry()
+        model.retry()
+        await Self.drain { !model.isRetrying }
 
         #expect(!model.isRetrying)
         #expect(model.searchIssue?.category == .connection)
+    }
+
+    /// WP-SEARCH-01 finding 2: the offline state used to render a banner with
+    /// no action at all, so the one moment a user most wants to re-run their
+    /// query — connectivity just came back — had no control to do it with.
+    @Test("retry from the offline state re-runs the same query and clears the banner")
+    func retryFromOfflineRerunsSameQueryAndClearsBanner() async {
+        let repo = GatedSearchRepository(index: SearchFixtures.index, isOffline: true)
+        let model = Self.model(repository: repo)
+
+        await model.fetch()
+        model.applyQueryNow("deep")
+        #expect(model.isShowingCachedResultsOffline, "the offline state must be reachable")
+        #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
+
+        // The plane lands; the user taps the retry that now lives in the banner row.
+        await repo.setOffline(false)
+        model.retry()
+        await Self.drain { !model.isRetrying }
+
+        #expect(model.committedQuery == "deep", "retry must re-run the SAME query")
+        #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
+        #expect(
+            !model.isShowingCachedResultsOffline,
+            "a successful refresh must clear the offline banner, not leave it up over fresh data"
+        )
+        #expect(model.searchIssue == nil)
+        #expect(model.loadState == .loaded)
+    }
+
+    /// WP-SEARCH-01 minor (b): the retry used to run in an unstructured task
+    /// the model could not reach, so nothing could stop it.
+    @Test("leaving the surface cancels a retry instead of letting it publish later")
+    func teardownCancelsRetry() async {
+        let repo = GatedSearchRepository(searchIndexError: .offline, catalogError: .offline)
+        let model = Self.model(repository: repo)
+        await model.fetch()
+        guard case .error = model.loadState else {
+            Issue.record("Expected the error state, got \(model.loadState)")
+            return
+        }
+
+        await repo.setError(nil) // the network is back
+        await repo.armHold()
+        model.retry()
+        await repo.waitForParks()
+        #expect(model.isRetrying)
+
+        // The user leaves search while the retry is still in flight.
+        model.cancelInFlightWork()
+        #expect(!model.isRetrying, "a cancelled retry must not leave the control spinning")
+
+        await repo.releaseAll()
+        await Self.drain { await repo.completedSearchIndexCalls == 2 }
+        await Task.yield()
+
+        #expect(
+            !model.isIndexReady,
+            "a retry cancelled with the surface must not publish into the next scope"
+        )
+        if case .loaded = model.loadState {
+            Issue.record("a cancelled retry published its index anyway")
+        }
+    }
+
+    @Test("typing while a retry is running supersedes it instead of racing it")
+    func keystrokeSupersedesRetry() async {
+        let repo = GatedSearchRepository()
+        let model = Self.model(repository: repo)
+        await model.fetch()
+
+        await repo.armHold()
+        model.retry()
+        await repo.waitForParks()
+        #expect(model.isRetrying)
+
+        // The user gives up on the retry and searches instead. Retry shares the
+        // search slot, so the keystroke owns the surface from here.
+        model.applyQueryNow("atomic")
+
+        #expect(!model.isRetrying, "a superseded retry must release its control")
+        #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits"])
+
+        await repo.releaseAll()
+        await Self.drain { await repo.completedSearchIndexCalls == 2 }
+        await Task.yield()
+        #expect(model.committedQuery == "atomic")
+    }
+
+    // MARK: - Duplicate load guard
+
+    /// WP-SEARCH-01 minor (c): `.task` is re-run whenever the view's identity
+    /// changes, and without a guard each appearance issued its own index fetch.
+    @Test("a repeated appearance coalesces onto the index load already in flight")
+    func repeatedAppearanceCoalescesOntoTheInFlightLoad() async {
+        let repo = GatedSearchRepository()
+        let model = Self.model(repository: repo)
+
+        await repo.armHold()
+        let firstAppearance = Task { await model.loadIfNeeded() }
+        await repo.waitForParks()
+
+        // The view re-appears while the first load is still awaiting the answer.
+        await model.loadIfNeeded()
+        #expect(
+            await repo.searchIndexCalls == 1,
+            "a second appearance must not duplicate the index load already in flight"
+        )
+
+        await repo.releaseAll()
+        await firstAppearance.value
+        #expect(model.isIndexReady)
+
+        // And with the index resident there is nothing left to load at all.
+        await model.loadIfNeeded()
+        #expect(await repo.searchIndexCalls == 1, "an appearance must not refetch a resident index")
+    }
+
+    // MARK: - Loading announcement
+
+    /// WP-SEARCH-01 minor (a): the skeleton rows are decorative and hidden, so
+    /// without a label on the group VoiceOver hears nothing between the
+    /// keystroke and the results.
+    @Test("the in-query loading skeleton is announced to VoiceOver")
+    func inQuerySkeletonIsAnnounced() async {
+        let repo = GatedSearchRepository()
+        let clock = ManualClock()
+        let model = Self.model(repository: repo, debounce: .milliseconds(300), clock: clock)
+        await model.fetch()
+        #expect(model.searchSkeletonAccessibilityLabel == "Loading search…")
+
+        model.rawQuery = "deep"
+        model.onQueryChanged()
+        await clock.waitForSleepers(1)
+
+        #expect(model.isShowingSearchSkeleton, "the skeleton is what is on screen here")
+        #expect(model.searchSkeletonAccessibilityLabel == "Searching for “deep”…")
+
+        clock.advance(by: .milliseconds(300))
+        await Self.drain { model.committedQuery == "deep" }
+        #expect(!model.isShowingSearchSkeleton, "the announcement stops once results land")
+        clock.releaseAll()
     }
 
     @Test("an expired session keeps results and reports an actionable issue")
@@ -326,7 +467,8 @@ struct SearchCancellationTests {
         #expect(!model.isIndexReady)
 
         await repo.setError(nil)
-        await model.retry()
+        model.retry()
+        await Self.drain { !model.isRetrying }
 
         #expect(model.loadState == .loaded)
         #expect(model.committedQuery == "deep", "retry must re-run the SAME query")
@@ -360,7 +502,8 @@ struct SearchCancellationTests {
         model.rawQuery = "atomic"
         model.onQueryChanged()
         await Self.drain { model.committedQuery == "atomic" }
-        await model.retry()
+        model.retry()
+        await Self.drain { !model.isRetrying }
 
         #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits"])
         #expect(await repo.savedCalls == 0, "search must not read the private saved lane")

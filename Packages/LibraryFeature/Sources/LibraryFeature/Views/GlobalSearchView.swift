@@ -16,7 +16,7 @@ import Persistence
 /// | first use / prompt | recent searches + suggested topics, or a `CFEmptyState` prompt |
 /// | loading | `CFSkeleton` rows mirroring the result-row layout |
 /// | populated | grouped Books / Chapters sections |
-/// | cached + offline | results retained under a quiet `OfflineBannerView` |
+/// | cached + offline | results retained under a quiet `OfflineBannerView` **with retry** |
 /// | cached + transient issue | results retained under an inline issue row with retry |
 /// | empty | `CFEmptyState` echoing the query that found nothing |
 /// | error | `CFErrorState`; retry re-runs the SAME query |
@@ -26,6 +26,10 @@ public struct GlobalSearchView: View {
     @State private var model: SearchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let onOpenBook: (String) -> Void
+    /// Destination for a chapter hit. Pass this **only** when the caller can
+    /// genuinely land on that chapter — the row's hint promises it. A caller
+    /// whose route carries no chapter must pass `nil` and let the tap open the
+    /// book, which is what actually happens.
     private let onOpenChapter: ((String, Int) -> Void)?
 
     public init(
@@ -78,7 +82,9 @@ public struct GlobalSearchView: View {
             .onSubmit(of: .search) {
                 model.commitSearch(model.rawQuery)
             }
-            .task { await model.fetch() }
+            // Idempotent: SwiftUI re-runs `.task` on identity changes, and a
+            // second appearance must not duplicate the index load in flight.
+            .task { await model.loadIfNeeded() }
             // Leaving search stops its work: nothing started here can publish
             // into the next screen or the next account scope.
             .onDisappear { model.cancelInFlightWork() }
@@ -117,48 +123,86 @@ public struct GlobalSearchView: View {
     /// Offline banner or inline issue row above whatever is still usable —
     /// degraded results are labelled, never silently presented as current and
     /// never replaced by a wall (AGENTS §15).
+    ///
+    /// **Both branches carry the same retry control.** An offline banner with no
+    /// action strands the user in exactly the state where retrying is the only
+    /// thing they want: the moment the plane lands or the tunnel ends, nothing
+    /// on screen re-runs the query. Retry lives in the status row itself so it
+    /// is reachable from every degraded state, matching the Home / Discover
+    /// lane pattern (DESIGN_LANGUAGE_SPEC §State treatments).
     @ViewBuilder
     private var statusHeader: some View {
         if model.isShowingCachedResultsOffline {
-            OfflineBannerView(isOffline: true)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+            // A literal `Text` (not a `String` parameter) so the copy stays
+            // extractable into the string catalog.
+            statusRow(message: Text("Showing cached results.")) {
+                OfflineBannerView(isOffline: true)
+            }
         } else if let issue = model.searchIssue {
-            issueRow(issue)
+            // Already-localized runtime copy from `UserFacingError`. The spoken
+            // form keeps the title, which the visible row shows as context.
+            statusRow(
+                message: Text(issue.message),
+                spokenMessage: "\(issue.title). \(issue.message)"
+            ) {
+                Image(systemName: "exclamationmark.triangle")
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfStateDanger)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
-    /// Inline issue over retained results. The retry control reports its own
-    /// progress and disables itself while running, so a tap is never silent and
-    /// repeated taps cannot stack index loads (AGENTS §3, §14).
-    private func issueRow(_ issue: UserFacingError) -> some View {
-        HStack(alignment: .center, spacing: Space.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .cfTextStyle(.subhead)
-                .foregroundStyle(Color.cfStateDanger)
-                .accessibilityHidden(true)
-            Text(issue.message)
-                .cfTextStyle(.subhead)
-                .foregroundStyle(Color.cfContentSecondary)
-            Spacer(minLength: Space.sm)
-            retryButton
+    /// Status row shared by the offline and transient-issue treatments: a
+    /// leading marker, the plain-language reason, and the retry control.
+    ///
+    /// The children are deliberately left as separate accessibility elements
+    /// rather than combined — a combined row turns the button into a custom
+    /// action, and the whole point of this row is that the retry is directly
+    /// reachable.
+    /// - Parameter spokenMessage: overrides what VoiceOver reads for the
+    ///   message when the spoken form should carry more than the visible one
+    ///   (an issue's title as well as its message).
+    private func statusRow<Marker: View>(
+        message: Text,
+        spokenMessage: String? = nil,
+        @ViewBuilder marker: () -> Marker
+    ) -> some View {
+        let label = message
+            .cfTextStyle(.subhead)
+            .foregroundStyle(Color.cfContentSecondary)
+            .accessibilityLabel(spokenMessage.map { Text($0) } ?? message)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: Space.sm) {
+                marker()
+                label
+                Spacer(minLength: Space.sm)
+                retryButton
+            }
+            // Accessibility type sizes: the row stacks instead of squeezing the
+            // retry control down to an unreadable sliver.
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(alignment: .center, spacing: Space.sm) {
+                    marker()
+                    label
+                }
+                retryButton
+            }
         }
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(issue.title). \(issue.message)")
-        .accessibilityValue(model.isRetrying ? "Retrying" : "")
-        .accessibilityHint(
-            model.isRetrying
-                ? "Retrying the search. Please wait."
-                : "Double tap Try Again to search again."
-        )
     }
 
+    /// The retry control reports its own progress and disables itself while
+    /// running, so a tap is never silent and repeated taps cannot stack index
+    /// loads (AGENTS §3, §14).
+    ///
+    /// `model.retry()` is called directly rather than from a `Task { … }`: the
+    /// model owns the task in its ``TaskSlot``, so leaving this screen cancels
+    /// the retry along with everything else.
     private var retryButton: some View {
         Button {
-            Task { await model.retry() }
+            model.retry()
         } label: {
             if model.isRetrying {
                 HStack(spacing: Space.xxs) {
@@ -174,6 +218,12 @@ public struct GlobalSearchView: View {
         .tint(Color.cfAccent)
         .controlSize(.small)
         .disabled(model.isRetrying)
+        .accessibilityLabel(model.isRetrying ? "Retrying" : "Try Again")
+        .accessibilityHint(
+            model.isRetrying
+                ? "Retrying your search. Please wait."
+                : "Runs your search again."
+        )
     }
 
     // MARK: - Idle state (no query)
@@ -280,8 +330,8 @@ public struct GlobalSearchView: View {
 
     @ViewBuilder
     private var searchResultSections: some View {
-        if model.isSearchInFlight && !model.hasResults {
-            skeletonRows
+        if model.isShowingSearchSkeleton {
+            inQuerySkeleton
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
         } else if model.isShowingNoResults {
@@ -348,7 +398,21 @@ public struct GlobalSearchView: View {
         .accessibilityLabel(
             "\(result.chapter.title), chapter \(result.chapter.number) of \(result.book.title)"
         )
-        .accessibilityHint("Double tap to open chapter")
+        .accessibilityHint(Self.chapterResultHint(opensChapter: onOpenChapter != nil))
+    }
+
+    /// Hint for a chapter row, truthful about where the tap actually lands.
+    ///
+    /// `onOpenChapter` is the only destination that carries the chapter number;
+    /// without it the tap opens the book, and the hint has to say so. Promising
+    /// "open chapter" and landing on the book's first page is the kind of small
+    /// lie that costs the user trust in every other label on the screen
+    /// (AGENTS §3).
+    ///
+    /// Returns a `LocalizedStringKey` rather than a `String` so the copy is
+    /// still extracted into the string catalog from in here.
+    static func chapterResultHint(opensChapter: Bool) -> LocalizedStringKey {
+        opensChapter ? "Double tap to open the chapter" : "Double tap to open the book"
     }
 
     private func resultRowLabel(
@@ -410,8 +474,20 @@ public struct GlobalSearchView: View {
         .padding(.horizontal, Space.md)
         .padding(.top, Space.md)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading search index…")
+        .announcedAsLoading(model.searchSkeletonAccessibilityLabel)
+    }
+
+    /// The same skeleton inside the results list, while a query is running.
+    ///
+    /// It carries its own announcement: the rows are decorative and hidden, so
+    /// an unlabelled group leaves a VoiceOver user with silence between the
+    /// keystroke and the results — unable to tell a running search from a dead
+    /// screen.
+    private var inQuerySkeleton: some View {
+        VStack(alignment: .leading, spacing: Space.md) {
+            skeletonRows
+        }
+        .announcedAsLoading(model.searchSkeletonAccessibilityLabel)
     }
 
     private var skeletonRows: some View {
@@ -448,7 +524,7 @@ public struct GlobalSearchView: View {
                 ?? "ChapterFlow couldn't load search right now. Try again in a moment.",
             systemImage: "magnifyingglass",
             retryLabel: model.isRetrying ? "Retrying…" : "Try Again",
-            retry: { Task { await model.retry() } }
+            retry: { model.retry() }
         )
         .disabled(model.isRetrying)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -485,5 +561,19 @@ public struct GlobalSearchView: View {
             Spacer()
             trailing()
         }
+    }
+}
+
+// MARK: - DS-00 skeleton announcement
+
+private extension View {
+    /// The DS-00 skeleton accessibility treatment: collapse the decorative rows
+    /// into one element, give it a single spoken label, and mark it
+    /// `updatesFrequently` so assistive tech treats it as live progress rather
+    /// than static content (the shape `DashboardSkeletonView` established).
+    func announcedAsLoading(_ label: String) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.updatesFrequently)
     }
 }

@@ -51,12 +51,16 @@ struct SearchStateRenderGuardTests {
         KeyValueStore(defaults: UserDefaults(suiteName: UUID().uuidString) ?? .standard)
     }
 
-    private static func model(_ repository: any LibraryRepository) -> SearchModel {
+    private static func model(
+        _ repository: any LibraryRepository,
+        debounce: Duration = .zero,
+        clock: any Clock<Duration> = ManualClock()
+    ) -> SearchModel {
         SearchModel(
             repository: repository,
             kvStore: store(),
-            debounceInterval: .zero,
-            clock: ManualClock()
+            debounceInterval: debounce,
+            clock: clock
         )
     }
 
@@ -123,6 +127,33 @@ struct SearchStateRenderGuardTests {
         #expect(model.searchIssue != nil)
         #expect(model.hasResults)
         assertSearchMatrix("Search (retained results + issue)") { Self.screen(model) }
+    }
+
+    @Test("the in-query skeleton renders while a query is still settling")
+    func inQuerySkeletonRenders() async {
+        let clock = ManualClock()
+        let model = Self.model(GatedSearchRepository(), debounce: .milliseconds(300), clock: clock)
+        await model.fetch()
+        model.rawQuery = "deep"
+        model.onQueryChanged()
+        await clock.waitForSleepers(1)
+        #expect(model.isShowingSearchSkeleton)
+        assertSearchMatrix("Search (in-query skeleton)") { Self.screen(model) }
+        clock.releaseAll()
+    }
+
+    /// A chapter row must promise only the destination its caller can reach:
+    /// the live routes carry no chapter, so the tap opens the book.
+    @Test("a chapter row's hint matches where the tap actually lands")
+    func chapterHintMatchesTheDestination() {
+        #expect(
+            GlobalSearchView.chapterResultHint(opensChapter: false)
+                == "Double tap to open the book"
+        )
+        #expect(
+            GlobalSearchView.chapterResultHint(opensChapter: true)
+                == "Double tap to open the chapter"
+        )
     }
 
     @Test("error state renders with a retry action")

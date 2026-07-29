@@ -105,10 +105,11 @@ public struct HomeView: View {
                         GlobalSearchView(
                             repository: repository,
                             kvStore: store,
+                            // No `onOpenChapter`: `LibraryRoute` carries no
+                            // chapter, so a chapter hit opens the book and the
+                            // row says exactly that rather than promising a
+                            // destination this route cannot reach.
                             onOpenBook: { bookId in
-                                router.push(LibraryRoute.bookDetail(bookId: bookId))
-                            },
-                            onOpenChapter: { bookId, _ in
                                 router.push(LibraryRoute.bookDetail(bookId: bookId))
                             }
                         )

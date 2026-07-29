@@ -72,10 +72,10 @@ public protocol LibraryRepository: Sendable {
     ///   that only re-implements ``getSearchIndex()`` (a guest/public facade, a
     ///   logging or throttling wrapper) silently takes the default and erases
     ///   the provenance of the repository it wraps, so its callers lose the
-    ///   offline label. That degradation is specified and covered by
-    ///   `LibraryProvenanceDefaultTests`, not accidental — but it is a
-    ///   degradation, and a wrapper that can front a caching repository should
-    ///   override both provenance methods with a plain `try await base.…`.
+    ///   offline label. `LibraryProvenanceDefaultTests` pins what that costs;
+    ///   every wrapper in the app that can front a caching repository —
+    ///   `GuestPublicLibraryRepository` included — overrides both provenance
+    ///   methods with a plain `try await base.…`.
     func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse>
 
     /// Returns the catalog together with its provenance. Same contract as

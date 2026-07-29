@@ -1314,6 +1314,12 @@
     "Double tap to open chapter" : {
 
     },
+    "Double tap to open the book" : {
+
+    },
+    "Double tap to open the chapter" : {
+
+    },
     "Double tap to search" : {
 
     },
@@ -2635,6 +2641,15 @@
     "Retry loading the chapter" : {
 
     },
+    "Retrying" : {
+
+    },
+    "Retrying your search. Please wait." : {
+
+    },
+    "Retrying…" : {
+
+    },
     "Review" : {
 
     },
@@ -2671,6 +2686,9 @@
 
     },
     "Runs on your device · Private" : {
+
+    },
+    "Runs your search again." : {
 
     },
     "Save" : {
@@ -2821,6 +2839,9 @@
 
     },
     "Showing cached notifications — you're offline." : {
+
+    },
+    "Showing cached results." : {
 
     },
     "Sign Out" : {

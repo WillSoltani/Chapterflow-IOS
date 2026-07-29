@@ -24,6 +24,24 @@ struct GuestPublicLibraryRepository: LibraryRepository {
     func getSearchIndex() async throws -> SearchIndexResponse {
         try await base.getSearchIndex()
     }
+
+    // MARK: - Provenance
+
+    // A facade that forwards only the plain reads inherits the protocol's
+    // `.unknown` default and silently erases the provenance of the caching
+    // repository underneath it. The data is still an unrevalidated offline
+    // cache — the wrapper just stops saying so, and a signed-out user on a
+    // plane is shown months-old results as if they were current (AGENTS §13).
+    // Public data is public whether or not there is an account, so these
+    // forward verbatim.
+
+    func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse> {
+        try await base.loadSearchIndex()
+    }
+
+    func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        try await base.loadCatalog()
+    }
 }
 
 /// Public book metadata remains available to guests; every private operation
