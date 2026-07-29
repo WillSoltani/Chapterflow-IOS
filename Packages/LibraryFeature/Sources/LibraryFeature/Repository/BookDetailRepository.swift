@@ -24,7 +24,9 @@ public protocol BookDetailRepository: Sendable {
 }
 
 // NOTE: the account's "saved for later" set is deliberately NOT part of this
-// contract. `GET`/`POST /book/me/saved` has exactly one owner in the app —
-// ``SavedBooksStore``, backed by ``LibraryRepository`` — so a save made on Book
-// Detail is the same fact the Home / Library / Discover shelves already read,
-// and no screen can drift from another.
+// contract. Book Detail reads and writes it through ``SavedBooksStore``, backed
+// by ``LibraryRepository`` — the very object the shelf that pushed it uses — so
+// a save made here is the same fact that shelf already reads and the two cannot
+// drift. That store is per-navigation-stack today (see ``SavedBooksStore`` for
+// the exact scope); adding a second saved lane to THIS protocol would break the
+// guarantee even within one stack.

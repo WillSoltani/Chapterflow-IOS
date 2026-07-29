@@ -13,13 +13,15 @@ public struct ShelfCoverCard: View {
 
     let book: BookCatalogItem
     let isSaved: Bool
-    let onSave: () -> Void
+    /// `nil` hides the save affordance entirely — used when the presenting
+    /// screen has no confirmed saved set, so a tap would do nothing (AGENTS §3).
+    let onSave: (() -> Void)?
     let onTap: () -> Void
 
     public init(
         book: BookCatalogItem,
         isSaved: Bool = false,
-        onSave: @escaping () -> Void,
+        onSave: (() -> Void)? = nil,
         onTap: @escaping () -> Void
     ) {
         self.book = book
@@ -61,13 +63,13 @@ public struct ShelfCoverCard: View {
             Button { onTap() } label: {
                 Label("Open Book", systemImage: "book.open")
             }
-            Button {
-                onSave()
-            } label: {
-                Label(
-                    isSaved ? "Remove from Saved" : "Save",
-                    systemImage: isSaved ? "bookmark.slash" : "bookmark"
-                )
+            if let onSave {
+                Button(action: onSave) {
+                    Label(
+                        isSaved ? "Remove from Saved" : "Save",
+                        systemImage: isSaved ? "bookmark.slash" : "bookmark"
+                    )
+                }
             }
             ShareLink(item: bookURL) {
                 Label("Share", systemImage: "square.and.arrow.up")

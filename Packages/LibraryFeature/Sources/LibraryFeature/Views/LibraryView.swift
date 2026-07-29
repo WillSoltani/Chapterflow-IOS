@@ -36,6 +36,11 @@ public struct LibraryView: View {
     private let onRequireAuth: (() -> Void)?
     private let onSignInRequired: ((String, VariantFamily) -> Void)?
 
+    /// - Parameter savedBooks: the saved-books owner this tab and every Book
+    ///   Detail it pushes read and write. Omit it and the tab owns a private
+    ///   store — convergence is then guaranteed within THIS navigation stack,
+    ///   with other tabs converging when their own `.task` re-reads the lane.
+    ///   Pass one shared instance to hoist a single owner across tabs.
     public init(
         repository: any LibraryRepository,
         bookDetailRepository: any BookDetailRepository,
@@ -48,6 +53,7 @@ public struct LibraryView: View {
         isGuest: Bool = false,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         workPermit: SessionWorkPermit = SessionWorkPermit(),
+        savedBooks: SavedBooksStore? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onRequireAuth: (() -> Void)? = nil,
@@ -55,7 +61,8 @@ public struct LibraryView: View {
     ) {
         _model = State(initialValue: LibraryModel(
             repository: repository,
-            savedBooks: SavedBooksStore(repository: repository, workPermit: workPermit)
+            savedBooks: savedBooks
+                ?? SavedBooksStore(repository: repository, workPermit: workPermit)
         ))
         // App composition injects AppModel.libraryRouter. The fallback exists
         // only for isolated previews and render tests.
@@ -74,6 +81,41 @@ public struct LibraryView: View {
         self.onShowPaywall = onShowPaywall
         self.onRequireAuth = onRequireAuth
         self.onSignInRequired = onSignInRequired
+    }
+
+    #if DEBUG
+    /// Test-only accessor for the view's owned model, so a view-level test can
+    /// prove what this view actually hands to its rows.
+    var testModel: LibraryModel { model }
+    #endif
+
+    // MARK: - Save control wiring
+
+    /// Whether a bookmark on this screen can do anything at all: a guest's tap
+    /// opens the auth gate (live only when that gate is wired), and a signed-in
+    /// reader's tap needs a server-confirmed saved set to flip. Without either
+    /// there is nothing to render but an inert control (AGENTS §3).
+    var canSaveFromShelf: Bool {
+        isGuest ? onRequireAuth != nil : model.canToggleSaved
+    }
+
+    /// The bookmark action for one row, or `nil` when no honest control exists.
+    func saveAction(for bookId: String) -> (() -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { performSave(bookId) }
+    }
+
+    /// The bookmark handler handed to child screens, `nil` when the affordance
+    /// must not be rendered at all.
+    private var shelfSaveHandler: ((String) -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { performSave($0) }
+    }
+
+    private func performSave(_ bookId: String) {
+        guard !isGuest else { onRequireAuth?(); return }
+        triggerHaptic()
+        Task { await model.toggleSaved(bookId: bookId) }
     }
 
     public var body: some View {
@@ -131,10 +173,7 @@ public struct LibraryView: View {
                             accountID: accountID,
                             isGuest: isGuest,
                             workPermit: workPermit,
-                            onToggleSaved: { bookId in
-                                guard !isGuest else { onRequireAuth?(); return }
-                                Task { await model.toggleSaved(bookId: bookId) }
-                            },
+                            onToggleSaved: shelfSaveHandler,
                             onOpenReader: onOpenReader,
                             onShowPaywall: onShowPaywall,
                             onSignInRequired: onSignInRequired
@@ -189,11 +228,7 @@ public struct LibraryView: View {
                         BookCardView(
                             book: book,
                             isSaved: model.savedBookIds.contains(book.bookId),
-                            onSave: {
-                                guard !isGuest else { onRequireAuth?(); return }
-                                triggerHaptic()
-                                Task { await model.toggleSaved(bookId: book.bookId) }
-                            },
+                            onSave: saveAction(for: book.bookId),
                             onTap: {
                                 router.push(LibraryRoute.bookDetail(bookId: book.bookId))
                             }
@@ -327,12 +362,13 @@ public struct LibraryView: View {
     private func bookContextMenu(for book: BookCatalogItem) -> some View {
         let isSaved = model.savedBookIds.contains(book.bookId)
 
-        Button {
-            triggerHaptic()
-            Task { await model.toggleSaved(bookId: book.bookId) }
-        } label: {
-            Label(isSaved ? "Remove from Saved" : "Save",
-                  systemImage: isSaved ? "bookmark.slash" : "bookmark")
+        // Same gate as the row bookmark: a menu item that cannot act is not
+        // offered at all.
+        if let save = saveAction(for: book.bookId) {
+            Button(action: save) {
+                Label(isSaved ? "Remove from Saved" : "Save",
+                      systemImage: isSaved ? "bookmark.slash" : "bookmark")
+            }
         }
 
         Button {

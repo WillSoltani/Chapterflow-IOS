@@ -39,13 +39,23 @@ public final class HomeModel {
     public private(set) var books: [BookCatalogItem] = []
     public private(set) var progressItems: [ProgressOverviewItem] = []
 
-    /// The single shared owner of the account's saved set. Book Detail writes
-    /// through this very object, so a save made there is reflected here without
-    /// a refresh (and vice versa) — one server fact, one owner.
+    /// The saved-set owner shared with every screen handed the same instance —
+    /// at minimum each ``BookDetailView`` pushed from this one — so a save made
+    /// there is reflected here without a refresh, and vice versa. See
+    /// ``SavedBooksStore`` for the exact scope of that guarantee.
     public let savedBooksStore: SavedBooksStore
 
     /// The saved books to display, read from the shared owner.
     public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
+
+    /// Whether a save control may be rendered at all.
+    ///
+    /// The saved set is writable only once the server has confirmed it: before
+    /// that there is no value to flip, so a bookmark would be a control that
+    /// does nothing (AGENTS §3) drawn over a state nobody knows. The honest
+    /// surface then is the saved lane's own inline error + retry
+    /// (``shouldShowSavedError``). Mirrors `BookDetailModel.canToggleSaved`.
+    public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
 
     /// True when the most recent refresh failed offline but cached content from a
     /// prior successful load is still on screen (DESIGN_LANGUAGE_SPEC §State
@@ -74,9 +84,9 @@ public final class HomeModel {
     ///   - isGuest: when `true`, the private lanes (progress / saved) are absent
     ///     rather than loaded — a signed-out Home renders the public catalog
     ///     fully and never surfaces a private-lane error (D2-GUEST-SCOPE).
-    ///   - savedBooks: the shared saved-books owner. Pass the SAME instance to
-    ///     every screen in a composition (including ``BookDetailView``) so a save
-    ///     made on one converges on all of them.
+    ///   - savedBooks: the saved-books owner to share. Pass the SAME instance to
+    ///     every screen that should converge on one saved set (at minimum the
+    ///     ``BookDetailView`` this screen pushes); omit it to own a private one.
     public init(
         repository: any LibraryRepository,
         isGuest: Bool = false,
@@ -304,7 +314,12 @@ public final class HomeModel {
 
     /// Optimistically toggles the saved state for a book through the shared owner,
     /// so every screen reading that owner flips with it and settles together.
-    public func toggleSaved(bookId: String) async {
+    ///
+    /// The outcome is returned rather than swallowed: `.notLoaded` means the tap
+    /// had nothing to flip, which callers must prevent by gating the control on
+    /// ``canToggleSaved`` instead of rendering a bookmark that does nothing.
+    @discardableResult
+    public func toggleSaved(bookId: String) async -> SavedBooksStore.WriteOutcome {
         await savedBooksStore.toggle(bookId)
     }
 }

@@ -33,6 +33,10 @@ public struct DiscoverView: View {
     private let onShowJourneys: (() -> Void)?
     private let onShowEvents: (() -> Void)?
 
+    /// - Parameter savedBooks: the saved-books owner this stack and every Book
+    ///   Detail it pushes read and write. Omit it and this screen owns a private
+    ///   store — convergence is then guaranteed within THIS navigation stack;
+    ///   pass one shared instance to hoist a single owner across tabs.
     /// - Parameter isGuest: when `true`, the private saved lane is skipped
     ///   entirely (absent, not errored) so a signed-out Discover renders the
     ///   public catalog fully and never surfaces `savedLaneErrorRow` to a guest
@@ -50,6 +54,7 @@ public struct DiscoverView: View {
         isGuest: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         userInterests: [String] = [],
+        savedBooks: SavedBooksStore? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onShowJourneys: (() -> Void)? = nil,
@@ -59,7 +64,8 @@ public struct DiscoverView: View {
             repository: repository,
             userInterests: userInterests,
             isGuest: isGuest,
-            savedBooks: SavedBooksStore(repository: repository, workPermit: workPermit)
+            savedBooks: savedBooks
+                ?? SavedBooksStore(repository: repository, workPermit: workPermit)
         ))
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
@@ -185,7 +191,7 @@ public struct DiscoverView: View {
                         books: model.newBooks,
                         savedBookIds: model.savedBookIds,
                         onSeeAll: { router.push(LibraryRoute.categoryDetail(category: "_new")) },
-                        onToggleSaved: toggleSaved(_:),
+                        onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
                 }
@@ -196,7 +202,7 @@ public struct DiscoverView: View {
                         title: "Popular",
                         books: model.popularBooks,
                         savedBookIds: model.savedBookIds,
-                        onToggleSaved: toggleSaved(_:),
+                        onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
                 }
@@ -216,7 +222,7 @@ public struct DiscoverView: View {
                         onSeeAll: {
                             router.push(LibraryRoute.categoryDetail(category: group.category))
                         },
-                        onToggleSaved: toggleSaved(_:),
+                        onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
                 }
@@ -400,7 +406,7 @@ public struct DiscoverView: View {
             downloadManager: downloadManager,
             accountID: accountID,
             workPermit: workPermit,
-            onToggleSaved: toggleSaved(_:),
+            onToggleSaved: shelfSaveHandler,
             onOpenReader: onOpenReader,
             onShowPaywall: onShowPaywall
         )
@@ -444,6 +450,26 @@ public struct DiscoverView: View {
     }
 
     // MARK: - Helpers
+
+    /// Whether a shelf bookmark can do anything at all: the saved set must have
+    /// been confirmed at least once, or the tap has no value to flip and would
+    /// produce no flip, no request and no error (AGENTS §3). Discover has no
+    /// auth gate to offer a guest, so an unconfirmed lane simply hides the
+    /// affordance and leaves `savedLaneErrorRow` as the honest surface.
+    var canSaveFromShelf: Bool { model.canToggleSaved }
+
+    /// The bookmark action for one card, or `nil` when no honest control exists.
+    func saveAction(for bookId: String) -> (() -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { toggleSaved(bookId) }
+    }
+
+    /// The per-shelf bookmark handler handed to child views, `nil` when the
+    /// affordance must not be rendered at all.
+    private var shelfSaveHandler: ((String) -> Void)? {
+        guard canSaveFromShelf else { return nil }
+        return { toggleSaved($0) }
+    }
 
     private func toggleSaved(_ bookId: String) {
         saveHapticTick &+= 1

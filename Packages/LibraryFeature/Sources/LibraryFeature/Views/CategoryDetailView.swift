@@ -26,7 +26,10 @@ public struct CategoryDetailView: View {
     let accountID: String?
     let isGuest: Bool
     let workPermit: SessionWorkPermit
-    let onToggleSaved: (String) -> Void
+    /// `nil` when the presenting screen has no honest save control to offer
+    /// (no confirmed saved set, or a guest with no auth gate): the rows then
+    /// render no bookmark rather than one that does nothing (AGENTS §3).
+    let onToggleSaved: ((String) -> Void)?
     let onOpenReader: ((String, Int, VariantFamily) -> Void)?
     let onShowPaywall: (() -> Void)?
     let onSignInRequired: ((String, VariantFamily) -> Void)?
@@ -48,7 +51,7 @@ public struct CategoryDetailView: View {
         accountID: String? = nil,
         isGuest: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
-        onToggleSaved: @escaping (String) -> Void,
+        onToggleSaved: ((String) -> Void)? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil
@@ -136,7 +139,7 @@ public struct CategoryDetailView: View {
                     book: book,
                     progress: progressItem(for: book.bookId),
                     isSaved: savedBookIds.contains(book.bookId),
-                    onSave: { onToggleSaved(book.bookId) },
+                    onSave: saveAction(for: book.bookId),
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
                 .listRowInsets(EdgeInsets(
@@ -161,14 +164,21 @@ public struct CategoryDetailView: View {
         progressItems.first { $0.bookId == bookId }
     }
 
+    /// The bookmark action for one row, or `nil` when the presenting screen
+    /// offered none — the affordance is then absent rather than inert.
+    private func saveAction(for bookId: String) -> (() -> Void)? {
+        guard let onToggleSaved else { return nil }
+        return { onToggleSaved(bookId) }
+    }
+
     @ViewBuilder
     private func contextMenu(for book: BookCatalogItem) -> some View {
         let saved = savedBookIds.contains(book.bookId)
-        Button {
-            onToggleSaved(book.bookId)
-        } label: {
-            Label(saved ? "Remove from Saved" : "Save",
-                  systemImage: saved ? "bookmark.slash" : "bookmark")
+        if let save = saveAction(for: book.bookId) {
+            Button(action: save) {
+                Label(saved ? "Remove from Saved" : "Save",
+                      systemImage: saved ? "bookmark.slash" : "bookmark")
+            }
         }
         Button {
             router.push(LibraryRoute.bookDetail(bookId: book.bookId))

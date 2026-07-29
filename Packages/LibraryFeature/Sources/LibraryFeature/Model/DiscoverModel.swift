@@ -31,12 +31,19 @@ public final class DiscoverModel {
 
     public private(set) var books: [BookCatalogItem] = []
 
-    /// The single shared owner of the account's saved set — the same object Home,
-    /// Library and Book Detail read and write through.
+    /// The saved-set owner shared with every screen handed the same instance —
+    /// at minimum each ``BookDetailView`` pushed from this one. See
+    /// ``SavedBooksStore`` for the exact scope of that guarantee.
     public let savedBooksStore: SavedBooksStore
 
     /// The saved books to display, read from the shared owner.
     public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
+
+    /// Whether a save control may be rendered at all — `true` only once the
+    /// server has confirmed the saved set. Until then there is no value to flip,
+    /// so a shelf bookmark would be an unwired control (AGENTS §3); the honest
+    /// surface is ``shouldShowSavedError`` with its retry.
+    public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
 
     /// True when the latest refresh failed offline but a prior successful catalog
     /// load is still on screen — drives the quiet offline footnote banner instead
@@ -237,7 +244,11 @@ public final class DiscoverModel {
     }
 
     /// Optimistically toggles the saved state for a book through the shared owner.
-    public func toggleSaved(bookId: String) async {
+    ///
+    /// Returns how the write settled; `.notLoaded` means the tap had nothing to
+    /// flip, which callers prevent by gating the control on ``canToggleSaved``.
+    @discardableResult
+    public func toggleSaved(bookId: String) async -> SavedBooksStore.WriteOutcome {
         await savedBooksStore.toggle(bookId)
     }
 }

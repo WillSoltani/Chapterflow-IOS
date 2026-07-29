@@ -3,12 +3,20 @@ import Foundation
 import Models
 import Observation
 
-/// The single in-app owner of the account's "saved for later" set.
+/// The owner of the account's "saved for later" set for one composition.
 ///
-/// Home, Library, Discover and Book Detail all read this object and write
-/// through it, so one server fact has exactly one owner: a save made on Book
-/// Detail is reflected on every list screen immediately — without a refresh —
-/// and only this type ever talks to `GET`/`POST /book/me/saved`.
+/// Every screen handed the same instance — a shelf and each ``BookDetailView``
+/// pushed from it — reads this object and writes through it, so within that
+/// composition one server fact has exactly one owner: a save made on Book Detail
+/// is reflected on the shelf immediately, without a refresh.
+///
+/// Scope, precisely (do not over-read it): ``HomeView``, ``LibraryView`` and
+/// ``DiscoverView`` each construct their OWN store by default, so the guarantee
+/// delivered today is one owner per navigation stack, and separate tabs converge
+/// when their `.task` re-reads the lane. Pass a single instance to those views'
+/// `savedBooks:` parameter to hoist one app-wide owner. Note also that
+/// `EngagementFeature`'s `NotebookRepository` talks to `/book/me/saved` for the
+/// (currently unmounted) notebook hub; it is not part of this owner.
 ///
 /// Screens keep their own lane state (loading / error / retry copy) because each
 /// presents the failure differently; only the *value* lives here.
@@ -128,6 +136,11 @@ public final class SavedBooksStore {
     // MARK: - Writing
 
     /// Flips the saved state for one book and reconciles with the server.
+    ///
+    /// Returns `.notLoaded` when nothing was ever confirmed — there is no value
+    /// to flip. Screens must not render a save control in that state (see
+    /// ``hasConfirmedSet``); a tap that lands there is reported, never silently
+    /// swallowed.
     @discardableResult
     public func toggle(_ bookId: String) async -> WriteOutcome {
         guard let current = isSaved(bookId) else { return .notLoaded }

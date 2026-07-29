@@ -23,13 +23,19 @@ public final class LibraryModel {
     public private(set) var loadState: LoadState = .idle
     public private(set) var allBooks: [BookCatalogItem] = []
 
-    /// The single shared owner of the account's saved set — the same object Home,
-    /// Discover and Book Detail read and write through, so a save made on any of
-    /// them is reflected here without a refresh.
+    /// The saved-set owner shared with every screen handed the same instance —
+    /// at minimum each ``BookDetailView`` pushed from this one, so a save made
+    /// there is reflected here without a refresh. See ``SavedBooksStore`` for
+    /// the exact scope of that guarantee.
     public let savedBooksStore: SavedBooksStore
 
     /// The saved books to display, read from the shared owner.
     public var savedBookIds: Set<String> { savedBooksStore.savedBookIds }
+
+    /// Whether a save control may be rendered at all — `true` only once the
+    /// server has confirmed the saved set. Until then a bookmark would be a
+    /// control with nothing to flip (AGENTS §3).
+    public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
 
     public var searchQuery: String = ""
     public var selectedCategory: String? = nil
@@ -96,7 +102,11 @@ public final class LibraryModel {
     }
 
     /// Optimistically toggles the saved state for a book through the shared owner.
-    public func toggleSaved(bookId: String) async {
+    ///
+    /// Returns how the write settled; `.notLoaded` means the tap had nothing to
+    /// flip, which callers prevent by gating the control on ``canToggleSaved``.
+    @discardableResult
+    public func toggleSaved(bookId: String) async -> SavedBooksStore.WriteOutcome {
         await savedBooksStore.toggle(bookId)
     }
 }
