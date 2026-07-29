@@ -388,7 +388,7 @@ public struct GlobalSearchView: View {
         .padding(.top, Space.md)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading search")
+        .accessibilityLabel("Loading search index…")
     }
 
     private var skeletonRows: some View {

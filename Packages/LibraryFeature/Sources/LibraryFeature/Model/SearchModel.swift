@@ -259,6 +259,14 @@ public final class SearchModel {
             return
         }
 
+        // Already showing exactly these results (the view re-reports the query
+        // that `applyQueryNow` just set): nothing to run, and running it anyway
+        // would flash a loading treatment over settled results.
+        if debounced && isIndexReady && trimmed == committedQuery {
+            isSearchInFlight = false
+            return
+        }
+
         // Fast path: with the index resident, filtering is pure and
         // synchronous — no task to race, nothing to wait for.
         if !debounced && isIndexReady {

@@ -20,6 +20,14 @@ struct SearchCancellationTests {
         KeyValueStore(defaults: UserDefaults(suiteName: UUID().uuidString) ?? .standard)
     }
 
+    /// Drains already-released work: waits for a *condition*, never for a
+    /// duration. The budget is deliberately generous because the whole package
+    /// suite shares one main actor under `--parallel` — a starved executor must
+    /// not read as a product failure, and a satisfied condition returns at once.
+    private static func drain(_ condition: @escaping () async -> Bool) async {
+        await waitUntil(timeout: .seconds(20), condition)
+    }
+
     private static func model(
         repository: any LibraryRepository,
         debounce: Duration = .zero,
@@ -78,13 +86,13 @@ struct SearchCancellationTests {
 
         // B completes first and owns the surface.
         await repo.releaseNewest()
-        await waitUntil { model.committedQuery == "deep" }
+        await Self.drain { model.committedQuery == "deep" }
         #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
 
         // A now completes LAST. A missing supersede guard would let the older
         // query's results overwrite the newer ones here.
         await repo.releaseOldest()
-        await waitUntil { await repo.completedSearchIndexCalls == 2 }
+        await Self.drain { await repo.completedSearchIndexCalls == 2 }
         await Task.yield()
 
         #expect(model.committedQuery == "deep")
@@ -111,11 +119,14 @@ struct SearchCancellationTests {
         // Nothing may publish before the debounce window elapses, and the
         // window is logical: no real time has passed.
         #expect(model.committedQuery == "")
-        await clock.waitForSleepers(1)
+        // All three keystroke tasks must be parked on the clock before logical
+        // time moves, otherwise a late one would park past the new `now` and
+        // wait for a tick that never comes.
+        await clock.waitForSleepers(3)
         #expect(await repo.searchIndexCalls == 0)
 
         clock.advance(by: .milliseconds(300))
-        await waitUntil { model.committedQuery == "atomic" }
+        await Self.drain { model.committedQuery == "atomic" }
 
         #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits"])
         #expect(
@@ -139,7 +150,7 @@ struct SearchCancellationTests {
         // flight. The answer is already on its way back.
         model.cancelInFlightWork()
         await repo.releaseAll()
-        await waitUntil { await repo.completedSearchIndexCalls == 1 }
+        await Self.drain { await repo.completedSearchIndexCalls == 1 }
         await Task.yield()
 
         #expect(model.bookResults.isEmpty, "work from the previous scope must not publish")
@@ -218,7 +229,7 @@ struct SearchCancellationTests {
 
         model.rawQuery = "deep"
         model.onQueryChanged()
-        await waitUntil {
+        await Self.drain {
             if case .error = model.loadState { return true }
             return false
         }
@@ -259,7 +270,7 @@ struct SearchCancellationTests {
         model.applyQueryNow("")
         model.rawQuery = "atomic"
         model.onQueryChanged()
-        await waitUntil { model.committedQuery == "atomic" }
+        await Self.drain { model.committedQuery == "atomic" }
         await model.retry()
 
         #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits"])
