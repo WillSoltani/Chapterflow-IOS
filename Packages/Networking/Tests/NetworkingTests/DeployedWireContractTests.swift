@@ -146,18 +146,29 @@ struct DeployedWireContractTests {
 
     @Test("notebook PATCH never encodes fields the deployed route cannot apply")
     func notebookPatchDropsUnsupportedFields() throws {
-        // The deployed PATCH updates color / snippet / anchor only and rejects a
-        // body with none of them. Note content/tags have no server-side update
-        // route, so they are not part of the wire body and a caller owning a
-        // durable write must check `hasServerApplicableFields` before sending.
-        let noteEdit = NotebookUpdateRequest(content: "edited note", tags: ["a"])
-        #expect(!noteEdit.hasServerApplicableFields)
-
-        let endpoint = try Endpoints.patchNotebookEntry(entryId: "entry-1", body: noteEdit)
+        // The deployed PATCH updates color / snippet / anchor only. Note
+        // content/tags have no server-side update route, so they never reach the
+        // wire — but the applicable fields still do.
+        let endpoint = try Endpoints.patchNotebookEntry(
+            entryId: "entry-1",
+            body: NotebookUpdateRequest(content: "edited note", tags: ["a"], color: "blue")
+        )
         let body = try bodyObject(endpoint)
         #expect(body["content"] == nil)
         #expect(body["tags"] == nil)
-        #expect(Set(body.keys) == ["highlightId"])
+        #expect(Set(body.keys) == ["highlightId", "color"])
+    }
+
+    @Test("notebook PATCH refuses a body the deployed route would reject with 400")
+    func notebookPatchRefusesInapplicableBody() {
+        // notebook-highlights-core.ts:208-221 rejects a patch carrying none of
+        // color/snippet/anchor. Encoding a `{ highlightId }`-only body would
+        // spend a round trip on a certain 400, so the producer refuses it.
+        let noteEdit = NotebookUpdateRequest(content: "edited note", tags: ["a"])
+        #expect(!noteEdit.hasServerApplicableFields)
+        #expect(throws: NotebookContractError.unsupportedUpdateFields) {
+            _ = try Endpoints.patchNotebookEntry(entryId: "entry-1", body: noteEdit)
+        }
     }
 
     // MARK: - Notebook create
@@ -202,13 +213,11 @@ struct DeployedWireContractTests {
 
     @Test("notebook POST never sends the native chapterId the route has no field for")
     func notebookCreateOmitsNativeOnlyFields() throws {
-        // `chapterId` and note `content` are producer context. The deployed
-        // create route has no such fields, and no native producer supplies the
-        // integer `chapterNumber` it requires yet — an OPEN, routed gap recorded
-        // in contracts/native-ios/v1/contract-drift-ledger.json (notebook.post).
+        // `chapterId` and note `content` are producer context; the deployed
+        // create route has no such fields and would ignore them.
         let endpoint = try Endpoints.postNotebookEntry(
             NotebookEntryRequest(
-                bookId: "book-1", chapterId: "ch-1", chapterNumber: nil,
+                bookId: "book-1", chapterId: "ch-1", chapterNumber: 7,
                 type: "highlight", content: "n/a", snippet: "x", color: "yellow",
                 anchor: NotebookEntryRequest.Anchor(
                     variantKey: "core", toneKey: "plain", blockIndex: 0,
@@ -220,7 +229,40 @@ struct DeployedWireContractTests {
         #expect(body["chapterId"] == nil)
         #expect(body["content"] == nil)
         #expect(body["quote"] == nil)
-        #expect(body["chapterNumber"] == nil)
+        #expect(body["chapterNumber"] as? Int == 7)
+    }
+
+    @Test("notebook POST refuses a create without the integer chapterNumber the route requires")
+    func notebookCreateRefusesMissingChapterNumber() {
+        // requireChapterNumber rejects an absent value with 400 invalid_input
+        // (notebook-highlights-core.ts:156-161,186-194). No native producer
+        // supplies it yet — an OPEN, routed gap recorded in
+        // contracts/native-ios/v1/contract-drift-ledger.json (notebook.post) —
+        // so the request must never leave the device.
+        #expect(throws: NotebookContractError.missingChapterNumber) {
+            _ = try Endpoints.postNotebookEntry(
+                NotebookEntryRequest(
+                    bookId: "book-1", chapterId: "ch-1", chapterNumber: nil,
+                    type: "highlight", snippet: "x", color: "yellow"
+                )
+            )
+        }
+    }
+
+    @Test("notebook POST refuses a note or bookmark the create route cannot serve")
+    func notebookCreateRefusesUnsupportedType() {
+        // POST /book/me/notebook creates highlights only; any other `type` is
+        // rejected with 400 unsupported_type (notebook-highlights-core.ts:178-185).
+        for type in ["note", "bookmark"] {
+            #expect(throws: NotebookContractError.unsupportedEntryType(type)) {
+                _ = try Endpoints.postNotebookEntry(
+                    NotebookEntryRequest(
+                        bookId: "book-1", chapterId: "ch-1", chapterNumber: 2,
+                        type: type, content: "text", snippet: "x"
+                    )
+                )
+            }
+        }
     }
 
     @Test("notebook POST response decodes the deployed { entry } envelope and bare id")

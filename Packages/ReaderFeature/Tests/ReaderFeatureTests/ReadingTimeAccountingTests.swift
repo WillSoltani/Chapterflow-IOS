@@ -21,6 +21,32 @@ struct ReadingTimeAccountingTests {
         func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
     }
 
+    /// Holds a repository call suspended so a test can interleave another
+    /// caller against a request that is genuinely in flight.
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var opened = false
+
+        var isOpen: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return opened
+        }
+
+        func open() {
+            lock.lock()
+            opened = true
+            lock.unlock()
+        }
+
+        func wait() async {
+            let deadline = ContinuousClock().now + .seconds(10)
+            while !isOpen, ContinuousClock().now < deadline {
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+    }
+
     private func makeLoadedModel(
         repo: FakeReaderRepository,
         clock: Clock
@@ -180,6 +206,49 @@ struct ReadingTimeAccountingTests {
         // the 60 s that were read — not the 90 s of posted attempts.
         await model.sendReadingIncrement(bookId: "test-book", chapterId: chapter, repo: repo)
         #expect(repo.heartbeatCalls[3].deltaMs == 30_000)
+        #expect(model.unconfirmedReadingMs == 0)
+    }
+
+    @Test("backing out mid-flight never transmits the same interval twice")
+    func teardownDoesNotResendAnInFlightPost() async {
+        // The deployed route has NO dedupe: book-metrics-repo.ts:111 does an
+        // unconditional `ADD totalActiveMs :delta` and no route reads an
+        // Idempotency-Key header. Two senders transmitting one interval
+        // therefore inflate the minutes the product reports. Here the heartbeat
+        // POST is slow and the user taps back out while it is still in flight.
+        let clock = Clock()
+        let repo = FakeReaderRepository()
+        let model = await makeLoadedModel(repo: repo, clock: clock)
+        let chapter = chapterId(of: model)
+
+        clock.advance(30)
+        model.didScrollToBlock(1, blockCount: 10, chapterId: chapter)
+
+        let gate = Gate()
+        repo.heartbeatBarrier = { [gate] in await gate.wait() }
+        let heartbeat = Task { @MainActor in
+            await model.sendReadingIncrement(
+                bookId: "test-book", chapterId: chapter, repo: repo
+            )
+        }
+        await waitUntil(timeout: .seconds(5)) { repo.heartbeatCalls.count == 1 }
+
+        // Back out while the 30 s post is on the wire.
+        model.onDisappear()
+        await waitUntil(timeout: .seconds(5)) { !repo.endSessionCalls.isEmpty }
+        // Teardown must send NOTHING: the heartbeat owns that interval.
+        #expect(repo.endSessionCalls.count == 1)
+        #expect(repo.endSessionCalls.first?.deltaMs == nil)
+
+        gate.open()
+        await heartbeat.value
+
+        // Exactly one transmission of exactly the 30 s that were read.
+        #expect(repo.heartbeatCalls.count == 1)
+        #expect(repo.heartbeatCalls[0].deltaMs == 30_000)
+        let transmitted = repo.heartbeatCalls.reduce(0) { $0 + $1.deltaMs }
+            + repo.endSessionCalls.compactMap(\.deltaMs).reduce(0, +)
+        #expect(transmitted == 30_000)
         #expect(model.unconfirmedReadingMs == 0)
     }
 

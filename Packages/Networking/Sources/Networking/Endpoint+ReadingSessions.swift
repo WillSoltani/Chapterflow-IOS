@@ -60,14 +60,26 @@ public extension Endpoints {
 
     /// `POST /book/me/reading-sessions` — audio listening session event.
     ///
-    /// Mirrors `postReadingSessionEvent` but carries a `source: "audio"` field
-    /// so the backend can count listening time toward reading sessions/streak.
+    /// Listening time is credited by exactly the same mechanism reading uses:
+    /// the `deltaMs` increment. `event`, `sessionId`, `listeningSeconds`, and
+    /// `source` are client correlation context only — the deployed route reads
+    /// none of them (`app/app/api/book/me/reading-sessions/route.ts:44-60` reads
+    /// `bookId`, `deltaMs`, and `occurredAt`, and no handler in the deployed app
+    /// reads a `source` key). They are kept for request-log correlation and
+    /// carry no server-side effect.
     ///
-    /// `listeningSeconds` is the **incremental** listening time since the last
-    /// posted event (`AudioPlayerModel.startHeartbeat` resets its window on each
-    /// tick), so it converts directly into the `deltaMs` the deployed route
-    /// requires. Lifecycle-only events carry no increment and are refused rather
-    /// than sent as a guaranteed 400 or padded with invented time.
+    /// `listeningSeconds` must be the **incremental** listening time since the
+    /// last posted event; it converts directly into `deltaMs`. Lifecycle-only
+    /// events carry no increment and are refused rather than sent as a
+    /// guaranteed 400 or padded with invented time.
+    ///
+    /// - Important: this factory can only be as truthful as its producer. The
+    ///   current caller (`AudioPlayerModel.startHeartbeat`, Packages/AIFeature)
+    ///   derives the value from MEDIA position rather than wall clock, so it
+    ///   inflates with playback rate and with seeks. That is an OPEN drift
+    ///   routed in `contracts/native-ios/v1/contract-drift-ledger.json`
+    ///   (`audio-sessions.post`, dimension `increment_source`); AIFeature is
+    ///   outside the WP-CONTRACT-03 write roots.
     ///
     /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
     ///   increment is absent, non-finite, or rounds below one millisecond.

@@ -65,11 +65,18 @@ private struct DriftReport: Decodable {
     let resolvedLedgerDriftCount: Int
     let semanticFindingCount: Int
     let mechanicalDrifts: [Drift]
+    let semanticRoutedFindings: [SemanticFinding]
 
     struct Drift: Decodable {
         let operationId: String
         let dimension: String
         let documented: Bool
+    }
+
+    struct SemanticFinding: Decodable {
+        let operationId: String
+        let dimension: String
+        let status: String
     }
 
     static func load() throws -> Self {
@@ -153,7 +160,16 @@ struct NativeContractSurfaceTests {
         #expect(report.mechanicalDriftCount == 1)
         #expect(report.resolvedLedgerDriftCount == 2)
         #expect(report.mechanicalDrifts.map(\.operationId) == ["quiz-check.post"])
-        #expect(report.semanticFindingCount == 10)
+        // 12, not 10: WP-CONTRACT-03 also RECORDED two drifts it uncovered
+        // rather than papering over them — reading-sessions.post [idempotency]
+        // (the deployed route is an unconditional ADD that reads no
+        // Idempotency-Key: book-metrics-repo.ts:111) and audio-sessions.post
+        // [increment_source] (the AIFeature producer derives the increment from
+        // media position, not wall clock). Both are open_routed.
+        #expect(report.semanticFindingCount == 12)
+        let semanticKeys = Set(report.semanticRoutedFindings.map { "\($0.operationId)[\($0.dimension)]" })
+        #expect(semanticKeys.contains("reading-sessions.post[idempotency]"))
+        #expect(semanticKeys.contains("audio-sessions.post[increment_source]"))
         #expect(report.mechanicalDrifts.allSatisfy { $0.documented })
     }
 

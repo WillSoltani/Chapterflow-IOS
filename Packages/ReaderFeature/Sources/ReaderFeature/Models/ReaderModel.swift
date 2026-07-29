@@ -276,6 +276,12 @@ public final class ReaderModel {
             // Bank whatever was genuinely read, then park the clock so the time
             // the reader spends away can never be counted. An idle reader is
             // credited only up to their last observed activity.
+            //
+            // `beginPost` answers nil when a heartbeat is still transmitting an
+            // interval: the deployed route adds every delivery it receives
+            // (book-metrics-repo.ts:111, no Idempotency-Key), so teardown must
+            // NOT re-send what is already on the wire. That interval stays owned
+            // by the heartbeat, which confirms or releases it.
             let credited = creditableInstant(readingClock())
             let post = accrual.beginPost(at: credited)
             accrual.park(at: credited)
@@ -284,8 +290,13 @@ public final class ReaderModel {
                 let accepted = await repo.endReadingSession(
                     bookId: bId, chapterId: chapterId, sessionId: sid, post: post
                 )
-                if accepted, let post {
+                guard let post else { return }
+                if accepted {
                     self.accrual.confirmPost(post.token)
+                } else {
+                    // Unrecorded: keep the time and free the latch so it can be
+                    // retried verbatim rather than lost or duplicated.
+                    self.accrual.releasePost(post.token)
                 }
             }
             patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)
@@ -374,7 +385,9 @@ public final class ReaderModel {
     /// accrual — not the tick count — decides how much time is real, and a gap
     /// longer than ``ReadingSessionContract/maxCountedGapSeconds`` contributes
     /// nothing. Time that the server does not accept stays banked for the next
-    /// pass under the same post identity, so it is neither lost nor counted twice.
+    /// pass under the same post identity, so it is neither lost nor counted
+    /// twice — and while this pass is in flight the accrual hands that interval
+    /// to no one else, because the deployed route is an unconditional ADD.
     func sendReadingIncrement(
         bookId: String,
         chapterId: String,
@@ -391,7 +404,11 @@ public final class ReaderModel {
         let accepted = await repo.postReadingHeartbeat(
             bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
         )
-        if accepted { accrual.confirmPost(post.token) }
+        if accepted {
+            accrual.confirmPost(post.token)
+        } else {
+            accrual.releasePost(post.token)
+        }
     }
 
     /// Stops the heartbeat loop.

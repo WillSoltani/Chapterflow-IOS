@@ -35,6 +35,11 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Recorded calls to `postReadingHeartbeat`.
     public private(set) var heartbeatCalls: [HeartbeatCall] = []
 
+    /// Awaited inside `postReadingHeartbeat` after the call is recorded and
+    /// before it answers, so a test can hold a post genuinely IN FLIGHT and
+    /// interleave another sender (teardown, a re-load) against it.
+    public var heartbeatBarrier: (@Sendable () async -> Void)?
+
     /// Recorded calls to `endReadingSession`.
     public private(set) var endSessionCalls: [SessionEventCall] = []
 
@@ -108,6 +113,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         heartbeatCalls.append(HeartbeatCall(
             bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post.deltaMs
         ))
+        if let heartbeatBarrier { await heartbeatBarrier() }
         return acceptsIncrements
     }
 

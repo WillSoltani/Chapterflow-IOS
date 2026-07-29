@@ -22,15 +22,23 @@ import Foundation
 
 /// A notebook mutation the deployed routes cannot serve.
 ///
-/// Raised by callers that own a DURABLE write, so a journal row is never
-/// reported as applied on the strength of a request the server must reject. It
-/// is deliberately not raised by the endpoint factories themselves: presentation
-/// callers keep their existing transport-error handling.
+/// Raised by the endpoint factories themselves (``Endpoints/postNotebookEntry(_:)``
+/// and ``Endpoints/patchNotebookEntry(entryId:body:)``) so that NO caller —
+/// durable or presentational — can put a request on the wire that the deployed
+/// validator is guaranteed to reject. Callers owning a durable write turn it
+/// into a held row; presentation callers surface it as a failure. Nothing is
+/// ever reported as applied on the strength of a certain 400.
 public enum NotebookContractError: Error, Equatable, Sendable {
     /// The deployed create route only accepts highlights; notes and bookmarks
     /// have no server-side create route
     /// (`notebook-highlights-core.ts:178-185`).
     case unsupportedEntryType(String)
+    /// The create carries no integer `chapterNumber`. `requireChapterNumber`
+    /// rejects an absent or non-numeric value with 400 `invalid_input`
+    /// (`notebook-highlights-core.ts:156-161,186-194`), and the native
+    /// annotation journal stores only an opaque string `chapterId`, so there is
+    /// nothing truthful to substitute.
+    case missingChapterNumber
     /// The patch carries no field the deployed route can apply — it updates only
     /// `color`, `snippet`, and `anchor` (`notebook-highlights-core.ts:208-221`).
     case unsupportedUpdateFields
@@ -117,6 +125,9 @@ public struct NotebookEntryRequest: Encodable, Sendable {
     public let chapterNumber: Int?
     /// "highlight" | "note" | "bookmark". Only "highlight" is servable.
     public let type: String
+    /// The single entry type the deployed create route accepts
+    /// (`notebook-highlights-core.ts:178-185`).
+    public static let servableType = "highlight"
     /// User-written text (notes only). Producer context only — never encoded.
     public let content: String?
     /// The selected passage. Required by the deployed route as a top-level key.

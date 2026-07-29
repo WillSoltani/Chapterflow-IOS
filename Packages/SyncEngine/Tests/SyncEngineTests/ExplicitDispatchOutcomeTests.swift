@@ -369,6 +369,14 @@ struct ExplicitDispatchOutcomeTests {
         if kind == .quizSubmit {
             #expect(outcome == .quarantined(.unsupportedPayloadVersion))
             #expect(await client.callCount == 0)
+        } else if kind == .notebookWrite {
+            // A note/bookmark create has NO deployed route:
+            // POST /book/me/notebook answers 400 unsupported_type for any type
+            // other than "highlight" (notebook-highlights-core.ts:178-185). The
+            // row is held and counted rather than spending a round trip on a
+            // certain rejection. Routed in the drift ledger (notebook.post).
+            #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
+            #expect(await client.callCount == 0)
         } else {
             #expect(outcome == .applied)
             #expect(await client.callCount == 1)
@@ -559,10 +567,13 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
             )
         )
     case .highlightWrite:
+        // Carries the integer chapterNumber the deployed create route requires
+        // (notebook-highlights-core.ts:186-194) — see
+        // ``ServableHighlightCreatePayload``.
         return try makeSnapshot(
             kind: kind,
-            payload: HighlightWritePayload(
-                bookId: "book-a", chapterId: "chapter-a",
+            payload: ServableHighlightCreatePayload(
+                bookId: "book-a", chapterId: "chapter-a", chapterNumber: 3,
                 variantKey: "medium", toneKey: "direct",
                 blockIndex: 0, blockType: "paragraph",
                 startChar: 0, endChar: 4, snippet: "text", color: "yellow"

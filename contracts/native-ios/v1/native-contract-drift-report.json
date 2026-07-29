@@ -296,7 +296,7 @@
     }
   ],
   "schemaVersion": "chapterflow-native-contract-drift-report-v1",
-  "semanticFindingCount": 10,
+  "semanticFindingCount": 12,
   "semanticRoutedFindings": [
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:44-49,66-70",
@@ -319,7 +319,7 @@
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:162-192",
       "backendSurface": "body { bookId, chapterNumber:Int, color, snippet, anchor } (+ optional bookTitle, chapterTitle, type); type must be 'highlight' if present",
       "closedBy": "WP-CONTRACT-03 (field names + anchor shape + type gating)",
-      "closedEvidence": "NotebookEntryRequest now encodes ONLY the deployed create keys (bookId, chapterNumber, type, snippet, color, anchor) and the anchor uses the backend key names variant/tone/blockType/blockIndex/startChar/endChar with the extra keys dropped (notebook-highlights-core.ts:110-127,178-195). Endpoints.postNotebookEntry validates the body and refuses one the route cannot serve instead of sending a certain 400. Pinned by DeployedWireContractTests.notebookCreateUsesDeployedFieldNames.",
+      "closedEvidence": "NotebookEntryRequest now encodes ONLY the deployed create keys (bookId, chapterNumber, type, snippet, color, anchor) and the anchor uses the backend key names variant/tone/blockType/blockIndex/startChar/endChar with the extra keys dropped (notebook-highlights-core.ts:110-127,178-195). Endpoints.postNotebookEntry now VALIDATES the body before building the request and throws NotebookContractError rather than sending a certain 400 (Packages/Networking/Sources/Networking/Endpoint.swift, postNotebookEntry). Pinned by DeployedWireContractTests.notebookCreateUsesDeployedFieldNames.",
       "dimension": "request_body",
       "finding": "CF2-017",
       "fixSpec": "For highlights: send chapterNumber:Int, top-level snippet, color, and the backend HighlightAnchor. Notes/bookmarks require a separate backend route or must be dropped from the native create path. Consumers live outside WP-CONTRACT-02 write roots.",
@@ -327,8 +327,8 @@
       "iosProducer": "Endpoints.postNotebookEntry / NotebookEntryRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
       "iosSurface": "body { bookId, chapterId:String, type, content, quote, color, anchor:{variantKey,toneKey,blockIndex,blockType,startChar,endChar,snippet} }",
       "operationId": "notebook.post",
-      "remaining": "chapterNumber (integer) is still not carried by the native annotation journal: HighlightWritePayload/NotebookWritePayload (Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift:44,82) store only the opaque string chapterId (\"ch-ah-1\"), which is NOT derivable into the integer the route requires (notebook-highlights-core.ts:156-161). Highlight creates therefore still cannot be applied server-side; SyncDispatch refuses them before transport (NotebookContractError.missingChapterNumber) and the journal row stays queued and replayable rather than being dropped or quarantined.",
-      "remainingFixSpec": "OUTSIDE WP-CONTRACT-03 write roots. (1) Add `chapterNumber: Int?` to HighlightWritePayload and NotebookWritePayload in Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift. (2) Thread the integer chapter through AnnotationRepository.addHighlight/addNote/toggleBookmark (Packages/ReaderFeature/Sources/ReaderFeature/Repository/AnnotationRepository.swift) from AnnotationModel, which ReaderModel already constructs with the chapterNumber it owns (ReaderModel.swift:388-393). (3) Pass payload.chapterNumber into NotebookEntryRequest in SyncDispatch.dispatchHighlightWrite. (4) Do the same for the EngagementFeature notebook producers. No backend change is required for highlights.",
+      "remaining": "chapterNumber (integer) is still not carried by the native annotation journal: HighlightWritePayload/NotebookWritePayload (Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift:44,82) store only the opaque string chapterId (\"ch-ah-1\"), which is NOT derivable into the integer the route requires (notebook-highlights-core.ts:156-161). Highlight creates therefore still cannot be applied server-side. VERIFIED CURRENT BEHAVIOUR: Endpoints.postNotebookEntry throws NotebookContractError.missingChapterNumber for such a body and SyncDispatch.dispatchHighlightWrite converts that into .quarantined(.unrepresentableOnDeployedContract) — NO request is built and none is sent (client.callCount == 0), and the row is held, counted and left recoverable, never deleted and never reported applied. Pinned by SyncEngineTests AnnotationJournalDispatchTests.unservableCreatesAreHeldWithoutTransport and NetworkingTests DeployedWireContractTests.notebookCreateRefusesMissingChapterNumber.",
+      "remainingFixSpec": "OUTSIDE WP-CONTRACT-03 write roots. (1) Add `chapterNumber: Int?` to HighlightWritePayload and NotebookWritePayload in Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift. (2) Thread the integer chapter through AnnotationRepository.addHighlight/addNote/toggleBookmark (Packages/ReaderFeature/Sources/ReaderFeature/Repository/AnnotationRepository.swift) from AnnotationModel, which ReaderModel already constructs with the chapterNumber it owns. (3) ALREADY DONE in WP-CONTRACT-03: SyncDispatch reads `chapterNumber` straight off the stored payload blob (StoredChapterNumber in Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift), so a row written by the fixed producer dispatches with no further SyncEngine change. (4) Do the same for the EngagementFeature notebook producers. No backend change is required for highlights.",
       "resolutionOwner": "ios",
       "routedTo": "WP-NOTEBOOK-CHAPTERNUMBER / Packages/Persistence + Packages/ReaderFeature + Packages/EngagementFeature",
       "severity": "major",
@@ -363,7 +363,7 @@
       "iosProducer": "Endpoints.patchNotebookEntry / NotebookUpdateRequest@Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
       "iosSurface": "body { content, tags }",
       "operationId": "notebook.patch",
-      "remaining": "Note content/tags updates still have NO deployed route. Endpoints.patchNotebookEntry now throws NotebookContractError.unsupportedUpdateFields for such a body instead of sending a request that 404'd (before) or 400s (now), and SyncDispatch holds the journal row rather than reporting it applied. EngagementFeature NotebookRepository.editEntry surfaces the thrown error to the caller.",
+      "remaining": "Note content/tags updates still have NO deployed route. VERIFIED CURRENT BEHAVIOUR: Endpoints.patchNotebookEntry throws NotebookContractError.unsupportedUpdateFields when NotebookUpdateRequest.hasServerApplicableFields is false, so the `{highlightId}`-only body the route rejects with 400 invalid_input is never encoded; SyncDispatch returns .quarantined(.unrepresentableOnDeployedContract) for a note text edit, holding and counting the journal row instead of retrying it to the terminal ceiling. EngagementFeature NotebookRepository.editEntry surfaces the thrown error to its caller (its offline drain still drops non-offline failures without re-queueing — pre-existing, outside these write roots). Pinned by DeployedWireContractTests.notebookPatchRefusesInapplicableBody and DeployedContractDispatchTests.noteEditIsNotSentOrApplied.",
       "remainingFixSpec": "Requires a backend product decision: either add a note content/tags update route under /book/me/notebook, or remove the native note-edit affordance (AGENTS §3: no visible control that is unwired). Not unilaterally fixable on iOS.",
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
@@ -404,7 +404,7 @@
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60",
       "backendSurface": "body { bookId, deltaMs: Int 1…3_600_000 (REQUIRED), occurredAt?: ISO-8601 }",
       "closedBy": "WP-CONTRACT-03",
-      "closedEvidence": "postReadingSessionEvent now requires deltaMs and validates it against the deployed 1…3_600_000 range before building the request (ReadingSessionContract.validate). ReaderModel owns a ReadingSessionAccrual that measures real elapsed active reading, clamps it, keeps it banked until the server accepts it, and re-sends a failed interval under the same token so it can never be counted twice. Pinned by DeployedWireContractTests.readingSessionSendsDeltaMs / readingSessionRejectsOutOfRangeDelta and ReadingSessionAccrualTests.",
+      "closedEvidence": "postReadingSessionEvent now requires deltaMs and validates it against the deployed 1…3_600_000 range before building the request (ReadingSessionContract.validate). ReaderModel owns a ReadingSessionAccrual that measures real elapsed active reading, clamps it, and keeps it banked until the server accepts it; a failed post is re-sent verbatim under the same token. Duplicate TRANSMISSION is prevented by the accrual's single-flight latch, not by the idempotency key — see the reading-sessions.post idempotency entry, which stays OPEN against the backend. Pinned by DeployedWireContractTests.readingSessionSendsDeltaMs / readingSessionRejectsOutOfRangeDelta, ReadingSessionAccrualTests, and ReadingTimeAccountingTests.teardownDoesNotResendAnInFlightPost.",
       "dimension": "request_body",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Send the measured deltaMs (and occurredAt, which selects the server reading-day bucket).",
@@ -441,8 +441,8 @@
     {
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52",
       "backendSurface": "same route as reading-sessions: deltaMs REQUIRED",
-      "closedBy": "WP-CONTRACT-03",
-      "closedEvidence": "postAudioSessionEvent now derives deltaMs from listeningSeconds (AudioPlayerModel.startHeartbeat resets its window on each 30 s tick, so the value is already incremental), clamps it to the deployed ceiling, and throws ReadingSessionContractError rather than sending a lifecycle-only event with no increment. The AIFeature call site is source-compatible and already uses try?, so a zero-increment event is dropped instead of 400ing. Pinned by DeployedWireContractTests.audioSessionSendsDeltaMs / audioSessionRejectsZeroIncrement. NOTE: the AIFeature consumer itself was not modified (outside WP-CONTRACT-03 write roots); it inherits the corrected wire.",
+      "closedBy": "WP-CONTRACT-03 (wire shape only)",
+      "closedEvidence": "postAudioSessionEvent now derives deltaMs from listeningSeconds (AudioPlayerModel.startHeartbeat resets its window on each 30 s tick, so the value is already incremental), clamps it to the deployed ceiling, and throws ReadingSessionContractError rather than sending a lifecycle-only event with no increment. The AIFeature call site is source-compatible and already uses try?, so a zero-increment event is dropped instead of 400ing. Pinned by DeployedWireContractTests.audioSessionSendsDeltaMs / audioSessionRejectsZeroIncrement. NOTE: the AIFeature consumer itself was not modified (outside WP-CONTRACT-03 write roots); it inherits the corrected wire. The WIRE is now correct; the VALUE it carries is not — see `remaining` and the paired increment_source entry. `source: \"audio\"` is inert: no deployed route reads it, and listening time is credited purely by deltaMs.",
       "dimension": "request_body",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Derive deltaMs from the INCREMENTAL listeningSeconds the audio heartbeat already computes.",
@@ -453,17 +453,18 @@
       "iosProducer": "Endpoints.postAudioSessionEvent@Packages/Networking/Sources/Networking/Endpoint.swift",
       "iosSurface": "body { event, bookId, chapterNumber, sessionId, listeningSeconds, source } — no deltaMs",
       "operationId": "audio-sessions.post",
+      "remaining": "The request shape is fixed, but this path was previously DEAD (every request 400'd), so fixing it activates whatever the producer computes — and the producer does not measure wall-clock listening. See the audio-sessions.post increment_source entry.",
       "resolutionOwner": "ios",
       "routedTo": "WP-CONTRACT-03 / Packages/Networking",
       "severity": "critical",
-      "status": "closed"
+      "status": "partially_closed"
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-185",
       "backendSurface": "POST /book/me/notebook creates HIGHLIGHTS only (400 unsupported_type otherwise)",
       "dimension": "request_body",
       "finding": "WP-CONTRACT-03",
-      "fixSpec": "Requires a backend decision: add a note/bookmark create route, or scope the native create path to highlights only and make notes/bookmarks explicitly local. iOS now refuses the request before transport (NotebookContractError.unsupportedEntryType) and holds the journal row instead of hammering a route that always 400s; nothing is deleted or reported as applied.",
+      "fixSpec": "Requires a backend decision: add a note/bookmark create route, or scope the native create path to highlights only and make notes/bookmarks explicitly local. VERIFIED CURRENT BEHAVIOUR: Endpoints.postNotebookEntry throws NotebookContractError.unsupportedEntryType for any type other than \"highlight\" and SyncDispatch.dispatchNotebookWrite converts that into .quarantined(.unrepresentableOnDeployedContract) — no request is built, no round trip is spent on a route that always 400s, and the journal row is held and counted rather than deleted or reported applied. Pinned by AnnotationJournalDispatchTests.unservableCreatesAreHeldWithoutTransport and ExplicitDispatchOutcomeTests.everySupportedKindDispatches(kind: .notebookWrite).",
       "impact": "Reader notes and bookmarks have no server-side create route at all. They were posted anyway and rejected with 400 on every attempt.",
       "iosConsumers": [
         "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift (dispatchNotebookWrite)"
@@ -473,6 +474,44 @@
       "operationId": "notebook.post",
       "resolutionOwner": "product_or_backend_decision",
       "routedTo": "backend note/bookmark create contract decision",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/_lib/book-metrics-repo.ts:111 (UpdateExpression \"ADD totalActiveMs :delta\"); grep over app/ finds no Idempotency-Key reader outside a comment in app/app/api/book/billing/webhook/route.ts:466",
+      "backendSurface": "no route reads an Idempotency-Key header; the write is an unconditional additive ADD",
+      "clientMitigation": "ReadingSessionAccrual.beginPost is single-flight: while an interval is being transmitted it returns nil instead of handing the same PendingPost to a second sender, and the interval is re-offered only after releasePost reports the attempt failed. This closes the observed in-app double-post (heartbeat in flight + onDisappear/reload on the same MainActor). It does NOT cover duplicate delivery below the client. Pinned by ReadingTimeAccountingTests.teardownDoesNotResendAnInFlightPost and ReadingSessionAccrualTests.inFlightIntervalIsSingleFlight.",
+      "dimension": "idempotency",
+      "finding": "WP-CONTRACT-03",
+      "fixSpec": "Make the increment idempotent server-side: read the Idempotency-Key header (or an explicit client increment id) and record applied keys per user+reading-day, skipping the ADD for a key already applied. Until then the reported reading total is only as accurate as the client's single-flight.",
+      "impact": "ANY duplicate delivery of one increment — a transport-layer retry, a replayed outbox row, two devices draining the same journal — is counted twice in the reading day the product reports back to the user (totalActiveMs, trackedMinutesToday). The client-side key is inert on this route; it is request-log correlation only. The client can prevent duplicate TRANSMISSION but cannot make a non-idempotent ADD safe.",
+      "iosConsumers": [
+        "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel.swift",
+        "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift (dispatchReadingSession)"
+      ],
+      "iosProducer": "LiveReaderRepository.postReadingIncrement@Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
+      "iosSurface": "sends Idempotency-Key: reading-session:<sessionId>:<accrual token> on every increment",
+      "operationId": "reading-sessions.post",
+      "resolutionOwner": "backend",
+      "routedTo": "backend reading-sessions idempotency decision (WillSoltani/ChapterFlow, app/app/api/book/me/reading-sessions/route.ts + book-metrics-repo.ts)",
+      "severity": "major",
+      "status": "open_routed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60; app/app/api/book/_lib/book-metrics-repo.ts:111",
+      "backendSurface": "deltaMs is added to the reading day as ACTIVE TIME (ADD totalActiveMs :delta) and surfaced to the user as minutes read/listened",
+      "dimension": "increment_source",
+      "finding": "WP-CONTRACT-03",
+      "fixSpec": "Measure elapsed WALL CLOCK between heartbeat ticks (or accrue via ReadingSessionAccrual, which already caps a gap at maxCountedGapSeconds so a backgrounded or interrupted player contributes nothing) and re-anchor on seek, rate change, pause, and route change. Do not derive an active-time increment from the playback cursor.",
+      "impact": "deltaMs is derived from MEDIA time, not elapsed wall clock, so listening minutes inflate: at 2.0x a 30 s wall-clock heartbeat posts 60000 ms, and skipping forward 10 minutes then pausing posts ~600000 ms of listening that never happened. The same inflation lands in the reading-day total the reader UI reports. Playback slower than 1.0x under-counts by the same mechanism.",
+      "iosConsumers": [
+        "Packages/Networking/Sources/Networking/Endpoint+ReadingSessions.swift (postAudioSessionEvent)"
+      ],
+      "iosProducer": "AudioPlayerModel.startHeartbeat / the pause and chapter-end posts@Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel.swift (currentGlobalTime is the playback cursor updated from .timeUpdated; listeningStartTime is never re-anchored on a seek)",
+      "iosSurface": "listeningSeconds = currentGlobalTime - listeningStartTime (MEDIA position), converted 1:1 into deltaMs",
+      "operationId": "audio-sessions.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-AUDIO / Packages/AIFeature (OUTSIDE WP-CONTRACT-03 write roots)",
       "severity": "major",
       "status": "open_routed"
     }

@@ -121,11 +121,17 @@ public struct ReadingSessionAcceptedResponse: Decodable, Sendable, Equatable {
 ///    in-flight post; the bank is only relieved of it when the server has
 ///    accepted it (``confirmPost(_:)``). Time survives offline periods and
 ///    failed posts.
-/// 3. **Never double-counted.** While a post is in flight, ``beginPost(at:)``
-///    returns *that same* post — identical token and identical `deltaMs` — so a
-///    retry re-sends one interval under one idempotency identity instead of
-///    minting a second increment. ``confirmPost(_:)`` is idempotent: confirming
-///    the same token twice clears nothing extra.
+/// 3. **Single-flight, so never double-counted.** The deployed route is NOT
+///    idempotent: it performs an unconditional `ADD totalActiveMs :delta`
+///    (`app/app/api/book/_lib/book-metrics-repo.ts:111`) and reads no
+///    `Idempotency-Key` header, so a client-side identity cannot make a second
+///    transmission of the same interval safe — only *not transmitting it twice*
+///    can. ``beginPost(at:)`` therefore hands out an interval to **one** sender
+///    at a time: while a post is being transmitted it returns `nil`, and the
+///    same interval becomes available again (same token, same `deltaMs`) only
+///    after ``releasePost(_:)`` reports that transmission failed.
+///    ``confirmPost(_:)`` is idempotent: confirming the same token twice clears
+///    nothing extra.
 /// 4. **Bounded.** A single post never exceeds the deployed 1 h ceiling; any
 ///    remainder stays banked for the next post rather than being clipped away.
 ///
@@ -159,6 +165,10 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
     public private(set) var bankedMs: Int = 0
     /// The post awaiting server confirmation, if any.
     public private(set) var inFlight: PendingPost?
+    /// Whether ``inFlight`` is currently held by a sender. The single-flight
+    /// latch: a second caller cannot be handed an interval that is already on
+    /// the wire, because the deployed route would add it a second time.
+    public private(set) var isTransmitting: Bool = false
 
     /// Timestamp of the last observation. `nil` means the clock is parked
     /// (suspended/idle) and the next observation starts a fresh interval.
@@ -193,20 +203,31 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         anchor = now
     }
 
-    /// Offers the next increment to send.
+    /// Claims the next increment to send.
     ///
-    /// Returns the existing in-flight post unchanged when one is outstanding, so
-    /// a retry carries the same interval and the same token. Returns `nil` when
-    /// there is nothing truthful to report.
+    /// Returns `nil` — never a second copy — when another sender is already
+    /// transmitting an interval, because the deployed route adds every delivery
+    /// it receives. Returns the SAME unconfirmed post (same token, same
+    /// `deltaMs`) once ``releasePost(_:)`` has reported the previous attempt
+    /// failed, so a retry re-sends one interval rather than minting another.
+    /// Returns `nil` when there is nothing truthful to report.
+    ///
+    /// Every non-`nil` result MUST be answered with exactly one of
+    /// ``confirmPost(_:)``, ``releasePost(_:)``, or ``discardPost(_:)``.
     public mutating func beginPost(at now: Date) -> PendingPost? {
         if anchor != nil { observeActivity(at: now) }
-        if let inFlight { return inFlight }
+        guard !isTransmitting else { return nil }
+        if let inFlight {
+            isTransmitting = true
+            return inFlight
+        }
         guard bankedMs >= ReadingSessionContract.minDeltaMs else { return nil }
         let deltaMs = min(bankedMs, ReadingSessionContract.maxDeltaMs)
         bankedMs -= deltaMs
         let post = PendingPost(token: nextToken, deltaMs: deltaMs, occurredAt: now)
         nextToken &+= 1
         inFlight = post
+        isTransmitting = true
         return post
     }
 
@@ -216,14 +237,24 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
     public mutating func confirmPost(_ token: UInt64) {
         guard inFlight?.token == token else { return }
         inFlight = nil
+        isTransmitting = false
+    }
+
+    /// Reports that a transmission finished WITHOUT acceptance, releasing the
+    /// single-flight latch so the same interval can be retried verbatim. The
+    /// time stays unconfirmed: it is neither lost nor counted.
+    public mutating func releasePost(_ token: UInt64) {
+        guard inFlight?.token == token else { return }
+        isTransmitting = false
     }
 
     /// Abandons an increment the server permanently rejected, without re-banking
-    /// it. Use only for terminal rejections; a transient failure must leave the
-    /// post in flight so the next ``beginPost(at:)`` retries it verbatim.
+    /// it. Use only for terminal rejections; a transient failure must call
+    /// ``releasePost(_:)`` instead so the interval is retried verbatim.
     public mutating func discardPost(_ token: UInt64) {
         guard inFlight?.token == token else { return }
         inFlight = nil
+        isTransmitting = false
     }
 
     // MARK: - Private

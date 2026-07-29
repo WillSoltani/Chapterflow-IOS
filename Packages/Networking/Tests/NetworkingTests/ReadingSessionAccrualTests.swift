@@ -173,7 +173,9 @@ struct ReadingSessionAccrualTests {
         let firstOffered = accrual.beginPost(at: at(30))
         let first = try #require(firstOffered)
 
-        // The post failed. More reading happens, then we retry.
+        // The post failed: the sender reports it, freeing the single-flight
+        // latch. More reading happens, then we retry.
+        accrual.releasePost(first.token)
         accrual.observeActivity(at: at(60))
         let retryOffered = accrual.beginPost(at: at(60))
         let retry = try #require(retryOffered)
@@ -183,6 +185,56 @@ struct ReadingSessionAccrualTests {
         // The newly measured 30 s waits its turn — it is not merged into the
         // in-flight interval, which would silently resize an identified post.
         #expect(accrual.bankedMs == 30_000)
+    }
+
+    @Test("an interval already being transmitted is never handed to a second sender")
+    func inFlightIntervalIsSingleFlight() throws {
+        // The deployed route is an unconditional ADD with no Idempotency-Key
+        // (book-metrics-repo.ts:111): a second transmission of the same interval
+        // inflates the user's reported minutes. Two concurrent senders — a slow
+        // heartbeat and teardown — must not both get the same post.
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let heartbeatOffered = accrual.beginPost(at: at(30))
+        let heartbeat = try #require(heartbeatOffered)
+        #expect(accrual.isTransmitting)
+
+        // Teardown runs while that request is still on the wire.
+        #expect(accrual.beginPost(at: at(35)) == nil)
+        // …and it is still nil even after more reading is observed: the newly
+        // measured time waits, it does not become a second copy of the post.
+        accrual.observeActivity(at: at(60))
+        #expect(accrual.beginPost(at: at(60)) == nil)
+        #expect(accrual.bankedMs == 30_000)
+
+        // The heartbeat finally succeeds. Exactly one interval was transmitted.
+        accrual.confirmPost(heartbeat.token)
+        #expect(!accrual.isTransmitting)
+        let nextOffered = accrual.beginPost(at: at(60))
+        let next = try #require(nextOffered)
+        #expect(next.token != heartbeat.token)
+        #expect(next.deltaMs == 30_000)
+        accrual.confirmPost(next.token)
+        #expect(accrual.unconfirmedMs == 0)
+    }
+
+    @Test("a released post is offered again verbatim, exactly once at a time")
+    func releasedPostIsRetriableOnce() throws {
+        var accrual = ReadingSessionAccrual(startedAt: t0)
+        accrual.observeActivity(at: at(30))
+        let firstOffered = accrual.beginPost(at: at(30))
+        let first = try #require(firstOffered)
+        accrual.releasePost(first.token)
+        #expect(!accrual.isTransmitting)
+        #expect(accrual.unconfirmedMs == 30_000)   // kept, not lost
+
+        let retryOffered = accrual.beginPost(at: at(30))
+        let retry = try #require(retryOffered)
+        #expect(retry == first)
+        #expect(accrual.beginPost(at: at(30)) == nil)   // still single-flight
+        // A release from a sender that no longer owns the post changes nothing.
+        accrual.releasePost(first.token &+ 99)
+        #expect(accrual.isTransmitting)
     }
 
     @Test("confirming twice does not release time twice")
@@ -226,7 +278,10 @@ struct ReadingSessionAccrualTests {
             cursor += 30
             accrual.observeActivity(at: at(cursor))
             guard let post = accrual.beginPost(at: at(cursor)) else { continue }
-            if index == 1 || index == 2 { continue }   // transient failure: leave in flight
+            if index == 1 || index == 2 {
+                accrual.releasePost(post.token)        // transient failure: retry it later
+                continue
+            }
             accepted += post.deltaMs
             accrual.confirmPost(post.token)
         }

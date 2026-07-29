@@ -279,8 +279,17 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
                 sessionId: sessionId,
                 increment: post.increment
             )
-            // The retry identity is the accrual token: a retried post carries the
-            // same interval under the same key and can never be counted twice.
+            // The key carries the accrual token so a retry is CORRELATABLE in
+            // request logs. It is not a dedupe guarantee: the deployed route
+            // reads no Idempotency-Key header and performs an unconditional
+            // `ADD totalActiveMs :delta`
+            // (app/app/api/book/_lib/book-metrics-repo.ts:111), so any delivery
+            // that reaches the handler is counted. Not sending the same interval
+            // twice is therefore the client's job, and belongs to the accrual's
+            // single-flight latch (ReadingSessionAccrual.beginPost), not to this
+            // key. The missing server-side dedupe is an OPEN backend drift in
+            // contracts/native-ios/v1/contract-drift-ledger.json
+            // (reading-sessions.post, dimension idempotency).
             let _: ReadingSessionAcceptedResponse = try await client.send(
                 endpoint,
                 idempotencyKey: "reading-session:\(sessionId ?? "local"):\(post.token)"

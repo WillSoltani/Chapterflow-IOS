@@ -161,10 +161,75 @@ struct DeployedContractDispatchTests {
         let client = ContractRecordingClient()
         let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
 
-        await #expect(throws: NotebookContractError.unsupportedUpdateFields) {
-            _ = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
-        }
+        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+
+        // Permanent, not transient: held and counted rather than retried to the
+        // terminal ceiling against a route that can never accept it.
+        #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
         #expect(await client.callCount == 0)
+    }
+
+    @Test("a highlight create with no chapterNumber is refused before transport")
+    @MainActor
+    func highlightCreateWithoutChapterNumberIsHeld() async throws {
+        // notebook-highlights-core.ts requireChapterNumber 400s on an absent
+        // value, and HighlightWritePayload carries only the opaque string
+        // chapterId. The request must never reach the wire.
+        let mutation = try PendingMutation.make(
+            mutationId: "highlight-create:a",
+            userId: "account-a",
+            kind: .highlightWrite,
+            payload: HighlightWritePayload(
+                entryId: nil,
+                localAnnotationId: nil,
+                bookId: "book-a",
+                chapterId: "ch-a",
+                variantKey: "core",
+                toneKey: "plain",
+                blockIndex: 1,
+                blockType: "paragraph",
+                startChar: 0,
+                endChar: 9,
+                snippet: "a passage",
+                color: "yellow"
+            )
+        )
+        let client = ContractRecordingClient()
+        let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
+
+        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+
+        #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
+        #expect(await client.callCount == 0)   // no round trip on a certain 400
+    }
+
+    @Test("a note or bookmark create is refused before transport")
+    @MainActor
+    func noteCreateIsNotSent() async throws {
+        // POST /book/me/notebook creates highlights only (400 unsupported_type
+        // otherwise), so these rows are held for the create route they need.
+        for type in ["note", "bookmark"] {
+            let mutation = try PendingMutation.make(
+                mutationId: "notebook-create:\(type)",
+                userId: "account-a",
+                kind: .notebookWrite,
+                payload: NotebookWritePayload(
+                    entryId: nil,
+                    localAnnotationId: nil,
+                    bookId: "book-a",
+                    chapterId: "ch-a",
+                    type: type,
+                    content: "text"
+                )
+            )
+            let client = ContractRecordingClient()
+            let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
+
+            let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+
+            #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
+            #expect(await client.callCount == 0)
+        }
     }
 
     @Test("a highlight delete targets the deployed collection route with the bare id")
