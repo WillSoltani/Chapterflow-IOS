@@ -16,7 +16,10 @@ public actor LiveLibraryRepository: LibraryRepository {
 
     private let client: any APIClientProtocol
     private let container: ModelContainer?
-    private let reachability: ReachabilityService
+    /// Point-in-time connectivity check. Production binds this to the shared
+    /// ``ReachabilityService``; tests bind it to a literal so the offline
+    /// branches are reachable without a real network path.
+    private let isConnected: @Sendable () -> Bool
 
     private static let catalogCacheKey = "library.catalog.v1"
     private static let searchIndexCacheKey = "library.searchIndex.v1"
@@ -28,23 +31,47 @@ public actor LiveLibraryRepository: LibraryRepository {
         container: ModelContainer? = nil,
         reachability: ReachabilityService
     ) {
+        self.init(
+            client: client,
+            container: container,
+            isConnected: { reachability.isConnectedSync }
+        )
+    }
+
+    /// Designated initializer. Internal so tests can drive the offline branches
+    /// directly; production goes through the ``ReachabilityService`` overload.
+    init(
+        client: any APIClientProtocol,
+        container: ModelContainer?,
+        isConnected: @escaping @Sendable () -> Bool
+    ) {
         self.client = client
         self.container = container
-        self.reachability = reachability
+        self.isConnected = isConnected
     }
 
     // MARK: - Catalog
 
     public func getCatalog() async throws -> [BookCatalogItem] {
+        try await loadCatalog().value
+    }
+
+    /// Cache-first catalog read that reports its own provenance, so a caller
+    /// rendering the result can label an unrevalidated cache instead of
+    /// presenting it as current (AGENTS §13).
+    public func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
         if let cached = try loadCachedCatalog(allowStale: true) {
             // Serve stale cache immediately; refresh in background when online + stale.
-            if reachability.isConnectedSync && isCatalogStale() {
+            guard isConnected() else {
+                return LibraryPayload(value: cached, origin: .offlineCache)
+            }
+            if isCatalogStale() {
                 Task { try? await fetchAndCacheCatalog() }
             }
-            return cached
+            return LibraryPayload(value: cached, origin: .cache)
         }
-        guard reachability.isConnectedSync else { throw AppError.offline }
-        return try await fetchAndCacheCatalog()
+        guard isConnected() else { throw AppError.offline }
+        return LibraryPayload(value: try await fetchAndCacheCatalog(), origin: .network)
     }
 
     private func isCatalogStale() -> Bool {
@@ -98,7 +125,7 @@ public actor LiveLibraryRepository: LibraryRepository {
     // MARK: - Progress overview
 
     public func getProgressOverview() async throws -> ProgressOverviewResponse {
-        guard reachability.isConnectedSync else {
+        guard isConnected() else {
             return ProgressOverviewResponse(progress: [])
         }
         let response: ProgressOverviewResponse = try await client.send(
@@ -133,13 +160,13 @@ public actor LiveLibraryRepository: LibraryRepository {
     // MARK: - Saved books
 
     public func getSaved() async throws -> [String] {
-        guard reachability.isConnectedSync else { return [] }
+        guard isConnected() else { return [] }
         let response: SavedBooksResponse = try await client.send(Endpoints.getSavedBooks())
         return response.savedBookIds
     }
 
     public func toggleSaved(bookId: String, saved: Bool) async throws -> [String] {
-        guard reachability.isConnectedSync else { throw AppError.offline }
+        guard isConnected() else { throw AppError.offline }
         let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
         let response: SavedBooksResponse = try await client.send(endpoint)
         return response.savedBookIds
@@ -148,14 +175,25 @@ public actor LiveLibraryRepository: LibraryRepository {
     // MARK: - Search index
 
     public func getSearchIndex() async throws -> SearchIndexResponse {
+        try await loadSearchIndex().value
+    }
+
+    /// Cache-first search-index read that reports its own provenance.
+    ///
+    /// This is the seam that makes the search surface's offline state reachable
+    /// in production: the offline read *succeeds* off the disk cache, so the
+    /// caller can only distinguish "current" from "cached, no network" if the
+    /// repository says which one it served.
+    public func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse> {
         if let cached = try loadCachedSearchIndex(allowStale: true) {
-            if reachability.isConnectedSync {
-                Task { try? await fetchAndCacheSearchIndex() }
+            guard isConnected() else {
+                return LibraryPayload(value: cached, origin: .offlineCache)
             }
-            return cached
+            Task { try? await fetchAndCacheSearchIndex() }
+            return LibraryPayload(value: cached, origin: .cache)
         }
-        guard reachability.isConnectedSync else { throw AppError.offline }
-        return try await fetchAndCacheSearchIndex()
+        guard isConnected() else { throw AppError.offline }
+        return LibraryPayload(value: try await fetchAndCacheSearchIndex(), origin: .network)
     }
 
     private func loadCachedSearchIndex(allowStale: Bool) throws -> SearchIndexResponse? {

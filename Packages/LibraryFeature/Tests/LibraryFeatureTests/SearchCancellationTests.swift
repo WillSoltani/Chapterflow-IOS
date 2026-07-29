@@ -184,6 +184,95 @@ struct SearchCancellationTests {
         #expect(model.searchIssue?.category == .connection)
     }
 
+    @Test("an offline device served from cache says so instead of looking fresh")
+    func offlineCacheIsLabelledNotPresentedAsFresh() async {
+        // Production shape (LiveLibraryRepository): offline + a warm disk cache
+        // returns the cached payload SUCCESSFULLY. Nothing throws, so offline
+        // can never be inferred from an error here.
+        let repo = GatedSearchRepository(isOffline: true)
+        let model = Self.model(repository: repo)
+
+        await model.fetch()
+        model.applyQueryNow("deep")
+
+        #expect(model.bookResults.map(\.book.bookId) == ["b-deep-work"])
+        #expect(
+            model.isShowingCachedResultsOffline,
+            "cached results served while offline must be labelled, not presented as current"
+        )
+        #expect(model.loadState == .loaded)
+    }
+
+    @Test("reconnecting clears the offline label on the next successful load")
+    func reconnectingClearsTheOfflineLabel() async {
+        let repo = GatedSearchRepository(isOffline: true)
+        let model = Self.model(repository: repo)
+        await model.fetch()
+        #expect(model.isShowingCachedResultsOffline)
+
+        await repo.setOffline(false)
+        await model.fetch()
+
+        #expect(!model.isShowingCachedResultsOffline)
+        #expect(model.searchIssue == nil)
+    }
+
+    @Test("the catalog fallback also labels an offline cache")
+    func catalogFallbackLabelsOfflineCache() async {
+        let repo = GatedSearchRepository(searchIndexError: .notFound, isOffline: true)
+        let model = Self.model(repository: repo)
+
+        await model.fetch()
+        model.applyQueryNow("Catalog")
+
+        #expect(model.bookResults.map(\.book.bookId) == ["b-catalog-only"])
+        #expect(model.isShowingCachedResultsOffline)
+    }
+
+    // MARK: - Retry
+
+    @Test("repeated retry taps coalesce onto one index load")
+    func repeatedRetryTapsCoalesce() async {
+        let repo = GatedSearchRepository()
+        let model = Self.model(repository: repo)
+        await model.fetch() // load #1
+        #expect(await repo.searchIndexCalls == 1)
+
+        // The first tap parks inside the repository, so the next two taps land
+        // while it is genuinely still in flight.
+        await repo.armHold()
+        let first = Task { await model.retry() }
+        await repo.waitForParks()
+        #expect(model.isRetrying, "an in-flight retry must be observable to the control")
+
+        let second = Task { await model.retry() }
+        let third = Task { await model.retry() }
+        await second.value
+        await third.value
+
+        #expect(
+            await repo.searchIndexCalls == 2,
+            "duplicate retry taps must coalesce, not each issue another index load"
+        )
+
+        await repo.releaseAll()
+        await first.value
+        #expect(!model.isRetrying)
+        #expect(model.loadState == .loaded)
+    }
+
+    @Test("a retry that fails again still ends its in-flight state")
+    func failedRetryClearsInFlightState() async {
+        let repo = GatedSearchRepository(searchIndexError: .offline, catalogError: .offline)
+        let model = Self.model(repository: repo)
+        await model.fetch()
+
+        await model.retry()
+
+        #expect(!model.isRetrying)
+        #expect(model.searchIssue?.category == .connection)
+    }
+
     @Test("an expired session keeps results and reports an actionable issue")
     func authExpiryKeepsResultsAndReportsIssue() async {
         let repo = GatedSearchRepository()

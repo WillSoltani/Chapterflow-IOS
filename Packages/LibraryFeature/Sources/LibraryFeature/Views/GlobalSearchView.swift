@@ -129,6 +129,9 @@ public struct GlobalSearchView: View {
         }
     }
 
+    /// Inline issue over retained results. The retry control reports its own
+    /// progress and disables itself while running, so a tap is never silent and
+    /// repeated taps cannot stack index loads (AGENTS §3, §14).
     private func issueRow(_ issue: UserFacingError) -> some View {
         HStack(alignment: .center, spacing: Space.sm) {
             Image(systemName: "exclamationmark.triangle")
@@ -139,16 +142,38 @@ public struct GlobalSearchView: View {
                 .cfTextStyle(.subhead)
                 .foregroundStyle(Color.cfContentSecondary)
             Spacer(minLength: Space.sm)
-            Button("Try Again") { Task { await model.retry() } }
-                .buttonStyle(.bordered)
-                .tint(Color.cfAccent)
-                .controlSize(.small)
+            retryButton
         }
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(issue.title). \(issue.message)")
-        .accessibilityHint("Double tap Try Again to search again.")
+        .accessibilityValue(model.isRetrying ? "Retrying" : "")
+        .accessibilityHint(
+            model.isRetrying
+                ? "Retrying the search. Please wait."
+                : "Double tap Try Again to search again."
+        )
+    }
+
+    private var retryButton: some View {
+        Button {
+            Task { await model.retry() }
+        } label: {
+            if model.isRetrying {
+                HStack(spacing: Space.xxs) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Retrying…")
+                }
+            } else {
+                Text("Try Again")
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(Color.cfAccent)
+        .controlSize(.small)
+        .disabled(model.isRetrying)
     }
 
     // MARK: - Idle state (no query)
@@ -353,27 +378,25 @@ public struct GlobalSearchView: View {
 
     // MARK: - Mini book cover
 
+    /// A book without emoji artwork still has to read as a book: the glyph
+    /// colour is derived from the tile fill (``CoverTilePalette``) rather than
+    /// pinned to a role, so it survives Light, Dark, and any brand cover colour
+    /// instead of going background-on-background.
     private func miniCover(_ book: SearchIndexBook) -> some View {
-        ZStack {
+        let hex = book.cover?.color
+        return ZStack {
             RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous)
-                .fill(coverBackground(book.cover?.color))
+                .fill(CoverTilePalette.fill(forCoverHex: hex))
             if let emoji = book.cover?.emoji {
                 Text(emoji)
                     .cfTextStyle(.title)
             } else {
                 Image(systemName: "book.closed.fill")
-                    .foregroundStyle(Color.cfSurfacePrimary)
+                    .foregroundStyle(CoverTilePalette.glyphTreatment(forCoverHex: hex).glyphColor)
             }
         }
         .frame(width: .cfIconLarge, height: .cfIconLarge)
         .accessibilityHidden(true)
-    }
-
-    private func coverBackground(_ hex: String?) -> Color {
-        guard let hex, hex.hasPrefix("#"), hex.count == 7 else {
-            return Color.cfSurfaceSecondary
-        }
-        return Color(hex: hex)
     }
 
     // MARK: - Loading / empty / error
@@ -424,9 +447,10 @@ public struct GlobalSearchView: View {
             message: model.searchIssue?.message
                 ?? "ChapterFlow couldn't load search right now. Try again in a moment.",
             systemImage: "magnifyingglass",
-            retryLabel: "Try Again",
+            retryLabel: model.isRetrying ? "Retrying…" : "Try Again",
             retry: { Task { await model.retry() } }
         )
+        .disabled(model.isRetrying)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

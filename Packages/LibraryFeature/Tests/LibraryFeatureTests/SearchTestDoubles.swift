@@ -86,6 +86,10 @@ actor GatedSearchRepository: LibraryRepository {
     private var catalog: [BookCatalogItem]
     private var searchIndexError: AppError?
     private var catalogError: AppError?
+    /// Mirrors production: when the device is offline and a cache exists, the
+    /// live repository RETURNS the cached payload (it does not throw), and
+    /// reports that the answer came from an unrevalidated cache.
+    private var isOffline = false
 
     // Per-lane call counters.
     private(set) var searchIndexCalls = 0
@@ -104,17 +108,23 @@ actor GatedSearchRepository: LibraryRepository {
         index: SearchIndexResponse = SearchFixtures.index,
         catalog: [BookCatalogItem] = SearchFixtures.catalog,
         searchIndexError: AppError? = nil,
-        catalogError: AppError? = nil
+        catalogError: AppError? = nil,
+        isOffline: Bool = false
     ) {
         self.index = index
         self.catalog = catalog
         self.searchIndexError = searchIndexError
         self.catalogError = catalogError
+        self.isOffline = isOffline
     }
 
     // MARK: - Control
 
     func setIndex(_ index: SearchIndexResponse) { self.index = index }
+
+    /// Takes the device offline *with a warm cache* — the production case the
+    /// live repository serves from disk rather than failing.
+    func setOffline(_ offline: Bool) { isOffline = offline }
 
     /// Fails both public lanes with `error` (or clears the override with `nil`).
     func setError(_ error: AppError?) {
@@ -161,6 +171,17 @@ actor GatedSearchRepository: LibraryRepository {
     private(set) var completedSearchIndexCalls = 0
 
     // MARK: - LibraryRepository
+
+    func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse> {
+        LibraryPayload(value: try await getSearchIndex(), origin: origin)
+    }
+
+    func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        LibraryPayload(value: try await getCatalog(), origin: origin)
+    }
+
+    /// Provenance the live repository would report for the current gate state.
+    private var origin: LibraryDataOrigin { isOffline ? .offlineCache : .network }
 
     func getSearchIndex() async throws -> SearchIndexResponse {
         searchIndexCalls += 1

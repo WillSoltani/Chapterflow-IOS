@@ -22,6 +22,11 @@ import Persistence
 /// - **Nothing usable is erased.** A transient refresh failure keeps the last
 ///   good index and its results on screen and reports the issue alongside them
 ///   (AGENTS §15); an error wall appears only when there is nothing to show.
+/// - **Cached is labelled as cached.** Freshness comes from the repository's
+///   reported provenance (``LibraryDataOrigin``), not from whether a call threw
+///   — a cache-first repository answers an offline read *successfully*, so an
+///   error-derived offline state would only ever appear for a user with no
+///   cache, i.e. with nothing to show it over (AGENTS §13).
 @Observable
 @MainActor
 public final class SearchModel {
@@ -64,9 +69,27 @@ public final class SearchModel {
     /// "no results" verdict.
     public private(set) var isSearchInFlight = false
 
-    /// `true` when the last load failed for connectivity reasons while usable
-    /// results remain on screen — the quiet offline banner, never a wall.
+    /// `true` when what is on screen came from a local cache that could not be
+    /// revalidated — the quiet offline banner, never a wall.
+    ///
+    /// Two paths reach it, and both are production paths:
+    /// - the repository *succeeded* off an unrevalidated cache while the device
+    ///   had no network path (``LibraryDataOrigin/offlineCache``);
+    /// - a refresh *failed* for connectivity reasons while usable results were
+    ///   already on screen.
+    ///
+    /// The first is the ordinary offline case and cannot be inferred from a
+    /// thrown error, because a cache-first repository does not throw when it
+    /// has a cache to serve.
     public private(set) var isShowingCachedResultsOffline = false
+
+    /// `true` while a user-initiated retry is running.
+    ///
+    /// The retry control reflects this (progress + disabled) so the tap is
+    /// never a no-op-looking control, and concurrent taps coalesce onto the
+    /// same load instead of each issuing another index fetch (AGENTS §14,
+    /// "Loading controls prevent duplicates").
+    public private(set) var isRetrying = false
 
     /// Privacy-safe, actionable issue for the current surface; `nil` when
     /// healthy. Retains no raw error, backend message, URL, or identifier.
@@ -149,7 +172,17 @@ public final class SearchModel {
 
     /// Reloads the index and re-runs the SAME query, so retrying after a
     /// failure never costs the user their context.
+    ///
+    /// Single-flight: while a retry is running further taps coalesce onto it
+    /// rather than each spawning another index load. `isRetrying` is published
+    /// throughout, so the control shows progress and disables itself — a retry
+    /// that changes nothing observable is indistinguishable from a dead control
+    /// (AGENTS §3, §14).
     public func retry() async {
+        guard !isRetrying else { return }
+        isRetrying = true
+        defer { isRetrying = false }
+
         searchSlot.cancel()
         searchGeneration &+= 1
         isSearchInFlight = false
@@ -170,18 +203,18 @@ public final class SearchModel {
 
     private func loadIndex(generation: UInt64) async {
         do {
-            let index = try await repository.getSearchIndex()
+            let payload = try await repository.loadSearchIndex()
             guard generation == indexGeneration else { return }
-            commitIndex(index.books)
+            commitIndex(payload.value.books, origin: payload.origin)
         } catch is CancellationError {
             return
         } catch {
             // Index unavailable: the public catalog still supports book-level
             // search (without chapter titles) — degraded, not blank.
             do {
-                let catalog = try await repository.getCatalog()
+                let payload = try await repository.loadCatalog()
                 guard generation == indexGeneration else { return }
-                commitIndex(catalog.map(Self.indexBook(from:)))
+                commitIndex(payload.value.map(Self.indexBook(from:)), origin: payload.origin)
             } catch is CancellationError {
                 return
             } catch let fallbackError {
@@ -191,10 +224,15 @@ public final class SearchModel {
         }
     }
 
-    private func commitIndex(_ books: [SearchIndexBook]) {
+    /// Publishes a successfully loaded index, labelled by where it came from.
+    ///
+    /// A load that succeeds off an unrevalidated cache while the device is
+    /// offline keeps the offline banner up: the results are usable but they are
+    /// not current, and AGENTS §13 forbids presenting them as synchronized.
+    private func commitIndex(_ books: [SearchIndexBook], origin: LibraryDataOrigin) {
         indexBooks = books
         isIndexReady = true
-        isShowingCachedResultsOffline = false
+        isShowingCachedResultsOffline = origin == .offlineCache
         searchIssue = nil
         loadState = .loaded
         updateSuggestedCategories()
