@@ -21,8 +21,56 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
     /// held (never deleted) and exposed as a quarantine count so it stops being
     /// retried forever — the terminal-error policy required by AGENTS §13.
     case terminalRetryExhausted = "terminal_retry_exhausted"
+    /// The deployed backend exposes no route that could apply this mutation, so
+    /// nothing was sent. The row is held and counted; it is never a no-op.
+    case routeUnavailable = "route_unavailable"
 
     var safeCode: String { "sync.quarantine.\(rawValue)" }
+}
+
+// MARK: - Deployed-route availability
+
+/// Whether the deployed backend serves the **entry-scoped** notebook routes.
+///
+/// Verified by reading the read-only backend reference at `ef6f6a7ee`:
+/// `app/app/api/book/me/notebook/` contains `route.ts` and nothing else. There is
+/// no `[entryId]` segment on disk, so `PATCH /book/me/notebook/{entryId}` and
+/// `DELETE /book/me/notebook/{entryId}` resolve to **no handler**. The collection
+/// route's own PATCH/DELETE address *highlights* only (`highlightId` in the body /
+/// `?id=` in the query) and accept only `color` / `snippet` / `anchor`.
+///
+/// A request that can only 404 is not a write attempt. The engine therefore does
+/// not send it: the journal row is quarantined (held, counted, bytes untouched)
+/// and the hidden local row is restored, because an unconfirmed delete is
+/// *unknown*, never *done*.
+///
+/// Correcting the producer paths is routed — see
+/// `contracts/native-ios/v1/contract-drift-ledger.json` (`notebook.delete`,
+/// `notebook.patch`). When the backend ships the entry-scoped routes, flip the
+/// composition root to ``available`` in the same change. Rows refused *before*
+/// that flip are quarantined — held and counted, never deleted — so that change
+/// must also requeue them; quarantined rows are deliberately excluded from
+/// automatic drains and will not replay on their own.
+///
+/// `EngagementFeature`'s notebook screen carries its own
+/// `NotebookRouteAvailability` for the same fact — that copy governs the screen's
+/// own writes, this one governs the drain. Both are reached in production and both
+/// must be flipped together.
+public struct NotebookEntryRouteAvailability: Sendable, Equatable {
+
+    /// `true` when `PATCH`/`DELETE /book/me/notebook/{entryId}` exist server-side.
+    public let entryScopedMutations: Bool
+
+    public init(entryScopedMutations: Bool) {
+        self.entryScopedMutations = entryScopedMutations
+    }
+
+    /// What the deployed backend actually serves today.
+    public static let deployed = NotebookEntryRouteAvailability(entryScopedMutations: false)
+
+    /// The world in which the entry-scoped routes exist. The single value to
+    /// promote to ``deployed`` when the backend ships them.
+    public static let available = NotebookEntryRouteAvailability(entryScopedMutations: true)
 }
 
 private struct StoredPayloadDecodeFailure: Error, Sendable {}
@@ -87,21 +135,19 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: NotebookWritePayload.self)
         if let entryId = payload.entryId {
-            // Update existing entry.
+            // Update existing entry — refused unless the backend serves the route.
+            guard notebookEntryRoutes.entryScopedMutations else {
+                return .quarantined(.routeUnavailable)
+            }
             let body = NotebookUpdateRequest(content: payload.content, tags: nil)
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
-            if let localAnnotationID = payload.localAnnotationId {
-                guard !localAnnotationID.isEmpty else {
-                    return .quarantined(.missingRequiredField)
-                }
-                let state = try await store.annotationCreateReconciliationState(
-                    localAnnotationId: localAnnotationID
-                )
-                if state == .reconciled {
-                    return .applied
-                }
+            if let settled = try await settledCreateOutcome(
+                snapshot: snapshot,
+                localAnnotationId: payload.localAnnotationId
+            ) {
+                return settled
             }
             // Create new entry.
             let anchor = payload.anchor.map {
@@ -126,14 +172,11 @@ extension SyncEngine {
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
             let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            try Task.checkCancellation()
-            if let localAnnotationID = payload.localAnnotationId {
-                try await store.reconcileAnnotationCreate(
-                    localAnnotationId: localAnnotationID,
-                    serverEntryId: response.entryId,
-                    userId: snapshot.userId
-                )
-            }
+            try await recordConfirmedCreate(
+                snapshot: snapshot,
+                serverEntryId: response.entryId,
+                localAnnotationId: payload.localAnnotationId
+            )
         }
         return .applied
     }
@@ -143,20 +186,18 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: HighlightWritePayload.self)
         if let entryId = payload.entryId {
+            guard notebookEntryRoutes.entryScopedMutations else {
+                return .quarantined(.routeUnavailable)
+            }
             let body = NotebookUpdateRequest(content: nil, tags: nil)
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         } else {
-            if let localAnnotationID = payload.localAnnotationId {
-                guard !localAnnotationID.isEmpty else {
-                    return .quarantined(.missingRequiredField)
-                }
-                let state = try await store.annotationCreateReconciliationState(
-                    localAnnotationId: localAnnotationID
-                )
-                if state == .reconciled {
-                    return .applied
-                }
+            if let settled = try await settledCreateOutcome(
+                snapshot: snapshot,
+                localAnnotationId: payload.localAnnotationId
+            ) {
+                return settled
             }
             let anchor = NotebookEntryRequest.Anchor(
                 variantKey: payload.variantKey,
@@ -178,14 +219,11 @@ extension SyncEngine {
             )
             let endpoint = try Endpoints.postNotebookEntry(request)
             let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            try Task.checkCancellation()
-            if let localAnnotationID = payload.localAnnotationId {
-                try await store.reconcileAnnotationCreate(
-                    localAnnotationId: localAnnotationID,
-                    serverEntryId: response.entryId,
-                    userId: snapshot.userId
-                )
-            }
+            try await recordConfirmedCreate(
+                snapshot: snapshot,
+                serverEntryId: response.entryId,
+                localAnnotationId: payload.localAnnotationId
+            )
         }
         return .applied
     }
@@ -196,6 +234,15 @@ extension SyncEngine {
         let payload = try decodeStoredPayload(snapshot, as: NotebookDeletePayload.self)
         guard !payload.localAnnotationId.isEmpty, !payload.serverEntryId.isEmpty else {
             return .quarantined(.missingRequiredField)
+        }
+        guard notebookEntryRoutes.entryScopedMutations else {
+            // Nothing is sent. The entry is still in the user's account, so the
+            // hidden local row is restored rather than left looking deleted.
+            try await store.restoreRefusedAnnotationDelete(
+                localAnnotationId: payload.localAnnotationId,
+                serverEntryId: payload.serverEntryId
+            )
+            return .quarantined(.routeUnavailable)
         }
         let endpoint = Endpoints.deleteNotebookEntry(entryId: payload.serverEntryId)
         let _: NotebookDeleteResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
@@ -320,6 +367,73 @@ extension SyncEngine {
         let endpoint = try Endpoints.updateSettings(body)
         let _: SettingsResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         return .applied
+    }
+
+    // MARK: - Confirmed-create bookkeeping
+
+    /// Whether this create is already settled, and how — `nil` means "send it".
+    ///
+    /// Applied to **every** notebook create path, not just the reader's. The
+    /// receipt written by ``recordConfirmedCreate(snapshot:serverEntryId:localAnnotationId:)``
+    /// is keyed on the journal row, so it protects producers that keep no local
+    /// annotation to reconcile against — above all `AskTheBookModel`'s
+    /// "Save to Notebook", whose create carries no `localAnnotationId` at all.
+    /// The annotation check that follows stays as the second, independent signal
+    /// for reader rows (including rows created before receipts existed).
+    private func settledCreateOutcome(
+        snapshot: SyncMutationSnapshot,
+        localAnnotationId: String?
+    ) async throws -> MutationDispatchOutcome? {
+        if let localAnnotationId, localAnnotationId.isEmpty {
+            return .quarantined(.missingRequiredField)
+        }
+        if try await store.hasConfirmedNotebookCreate(
+            mutationId: snapshot.mutationId,
+            userId: snapshot.userId
+        ) {
+            return .applied
+        }
+        guard let localAnnotationId else { return nil }
+        let state = try await store.annotationCreateReconciliationState(
+            localAnnotationId: localAnnotationId
+        )
+        return state == .reconciled ? .applied : nil
+    }
+
+    /// Writes the server's create response into the local journal, and does so
+    /// even while the surrounding drain is being cancelled.
+    ///
+    /// The moment `POST /book/me/notebook` answers, the entry EXISTS on the
+    /// server. The local record of that fact is the only thing standing between
+    /// the reader and a duplicate: without it the retained journal row looks like
+    /// an un-sent create and the next drain pass POSTs the same entry again. The
+    /// deployed backend mints a new id per POST and does not dedupe on the
+    /// idempotency key at the pinned reference revision, so that second POST is a
+    /// duplicate entry in the user's notebook — a real double-apply, not a
+    /// harmless retry.
+    ///
+    /// Cancellation (sign-out, scope teardown, backgrounding) must therefore not
+    /// be observed between the confirmation and the bookkeeping. The write runs in
+    /// an unstructured task, which does not inherit the caller's cancellation, so
+    /// the durable record is completed before the drain unwinds. This is
+    /// bookkeeping of a fact the server already committed — it never grants,
+    /// invents, or discards state on its own.
+    private func recordConfirmedCreate(
+        snapshot: SyncMutationSnapshot,
+        serverEntryId: String,
+        localAnnotationId: String?
+    ) async throws {
+        let store = self.store
+        let mutationId = snapshot.mutationId
+        let userId = snapshot.userId
+        try await Task {
+            try await store.recordConfirmedNotebookCreate(
+                mutationId: mutationId,
+                userId: userId,
+                serverEntryId: serverEntryId,
+                localAnnotationId: localAnnotationId
+            )
+        }.value
     }
 
     // MARK: - Stored-payload decoding

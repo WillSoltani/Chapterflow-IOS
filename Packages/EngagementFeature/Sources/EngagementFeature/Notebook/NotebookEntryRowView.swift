@@ -9,6 +9,9 @@ import Models
 struct NotebookEntryRowView: View {
 
     let entry: NotebookEntry
+    /// The server has not accepted this entry's latest edit or delete. Shown with
+    /// a symbol and words, never colour alone, and read out by VoiceOver.
+    var isUnsynced: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
@@ -50,6 +53,11 @@ struct NotebookEntryRowView: View {
                 tagRow
                     .padding(.leading, 32)
             }
+
+            if isUnsynced {
+                unsavedBadge
+                    .padding(.leading, 32)
+            }
         }
         .padding(.vertical, .cfSpacing4)
         .contentShape(Rectangle())
@@ -75,6 +83,16 @@ struct NotebookEntryRowView: View {
                 Text(entry.type.displayName)
             }
         }
+    }
+
+    private var unsavedBadge: some View {
+        Label("Not saved", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            .cfTextStyle(.caption)
+            .foregroundStyle(Color.cfStateWarning)
+            .padding(.horizontal, .cfSpacing8)
+            .padding(.vertical, .cfSpacing2)
+            .background(Color.cfStateWarning.opacity(0.12), in: Capsule())
+            .accessibilityHidden(true)
     }
 
     private var tagRow: some View {
@@ -126,7 +144,8 @@ struct NotebookEntryRowView: View {
         let book = entry.bookTitle.map { " in \($0)" } ?? ""
         let chapter = entry.chapterNumber.map { ", chapter \($0)" } ?? ""
         let text = primaryText.map { ": \($0)" } ?? ""
-        return "\(entry.type.displayName)\(book)\(chapter)\(text)"
+        let unsaved = isUnsynced ? ". Not saved to your account yet" : ""
+        return "\(entry.type.displayName)\(book)\(chapter)\(text)\(unsaved)"
     }
 }
 

@@ -42,6 +42,7 @@ private enum AnnotationReconciliationFailure: Error, Sendable {
     case missingLocalAnnotation
     case inconsistentLocalAnnotation
     case mutationIdentityCollision
+    case missingServerEntryId
 }
 
 // MARK: - SyncStore
@@ -159,6 +160,7 @@ actor SyncStore {
         try Task.checkCancellation()
         guard let mutation = try fetchMutation(mutationId: mutationId) else { return false }
         try Task.checkCancellation()
+        stageCreateReceiptRemoval(mutationId: mutationId, userId: mutation.userId)
         modelContext.delete(mutation)
         try modelContext.save()
         return true
@@ -186,16 +188,61 @@ actor SyncStore {
     }
 
     /// Stores the create response before the mutation may be reported applied.
+    ///
+    /// Two records are written in ONE save:
+    ///
+    /// 1. a ``createReceiptKey`` receipt against the journal row that carried the
+    ///    create — the producer-agnostic proof that the server already answered;
+    /// 2. for producers that own a local annotation row, that row's
+    ///    `serverEntryId` link.
+    ///
+    /// The receipt is what protects producers with no local annotation row at all
+    /// (`AskTheBookModel.saveToNotebook` caches a `CachedNotebookEntry`, not a
+    /// `LocalAnnotation`). Without it their retained journal row looks like an
+    /// un-sent create and the next drain POSTs the same answer a second time.
+    ///
     /// If a delete was requested while create was inflight, the row remains a
     /// tombstone and the deterministic delete mutation is inserted in this save.
-    func reconcileAnnotationCreate(
+    func recordConfirmedNotebookCreate(
+        mutationId: String,
+        userId: String,
+        serverEntryId: String,
+        localAnnotationId: String?
+    ) throws {
+        try Task.checkCancellation()
+        guard !serverEntryId.isEmpty else {
+            throw AnnotationReconciliationFailure.missingServerEntryId
+        }
+        if let localAnnotationId {
+            try stageAnnotationCreateReconciliation(
+                localAnnotationId: localAnnotationId,
+                serverEntryId: serverEntryId,
+                userId: userId
+            )
+        }
+        try Task.checkCancellation()
+        stageCreateReceipt(mutationId: mutationId, userId: userId, serverEntryId: serverEntryId)
+        try saveOrRollback()
+    }
+
+    /// Whether the server has already answered the create carried by this journal
+    /// row. `true` means the entry EXISTS in the account and must not be POSTed
+    /// again, whatever the producer.
+    func hasConfirmedNotebookCreate(mutationId: String, userId: String) throws -> Bool {
+        try Task.checkCancellation()
+        guard let receipt = try fetchCreateReceipt(mutationId: mutationId, userId: userId) else {
+            return false
+        }
+        return !receipt.value.isEmpty
+    }
+
+    /// Mutates (but does not save) the local annotation row the create belongs to.
+    private func stageAnnotationCreateReconciliation(
         localAnnotationId: String,
         serverEntryId: String,
         userId: String
     ) throws {
-        try Task.checkCancellation()
-        guard !serverEntryId.isEmpty,
-              let annotation = try fetchAnnotation(annotationId: localAnnotationId) else {
+        guard let annotation = try fetchAnnotation(annotationId: localAnnotationId) else {
             throw AnnotationReconciliationFailure.missingLocalAnnotation
         }
         if let existingServerID = annotation.serverEntryId,
@@ -234,7 +281,6 @@ actor SyncStore {
         if let deleteMutation {
             modelContext.insert(deleteMutation)
         }
-        try saveOrRollback()
     }
 
     /// Removes a hidden local tombstone only after DELETE has succeeded.
@@ -257,6 +303,34 @@ actor SyncStore {
         try saveOrRollback()
     }
 
+    /// Makes a hidden local row visible again after the delete was **refused**
+    /// before transport (no deployed route can apply it).
+    ///
+    /// The entry is still in the user's account, so continuing to hide it would
+    /// present a deletion the app never performed as done. Only a row that is
+    /// still a tombstone for exactly this server entry is restored; anything else
+    /// is left untouched so a confirmed delete can never be resurrected.
+    ///
+    /// The refused mutation row itself is retained in quarantine (held, counted,
+    /// never deleted) per AGENTS §13. Known gap: because quarantined rows are
+    /// excluded from later drains, a *second* delete of the same entry re-hides it
+    /// through `LiveAnnotationRepository.stageServerDelete` — which reuses the
+    /// existing mutation id — and no drain will restore it again. That is the
+    /// pre-existing terminal-quarantine behaviour, not a new one, and is routed
+    /// with the requeue path in the WP-NOTE-02 ledger entry.
+    func restoreRefusedAnnotationDelete(
+        localAnnotationId: String,
+        serverEntryId: String
+    ) throws {
+        guard let annotation = try fetchAnnotation(annotationId: localAnnotationId),
+              annotation.syncStatus == .pendingDelete,
+              annotation.serverEntryId == serverEntryId else {
+            return
+        }
+        annotation.syncStatus = .synced
+        try saveOrRollback()
+    }
+
     /// After a successful quiz submit, clears the `pendingGrading` flag so the
     /// QuizFeature repository knows the result is now available from the server.
     ///
@@ -273,6 +347,48 @@ actor SyncStore {
         guard state.statusRaw == QuizCacheStatus.pendingGrading.rawValue else { return }
         state.statusRaw = QuizCacheStatus.ready.rawValue
         try modelContext.save()
+    }
+
+    // MARK: - Create receipts
+
+    /// The durable key under which a confirmed notebook create is recorded.
+    ///
+    /// Scoped by account as well as by journal row so a receipt can never be read
+    /// across an account boundary, and so an account's receipts are identifiable
+    /// as that account's data.
+    private static func createReceiptKey(mutationId: String, userId: String) -> String {
+        "sync.notebook.create-receipt.\(userId).\(mutationId)"
+    }
+
+    private func fetchCreateReceipt(mutationId: String, userId: String) throws -> CachedKeyValue? {
+        let key = Self.createReceiptKey(mutationId: mutationId, userId: userId)
+        var descriptor = FetchDescriptor<CachedKeyValue>(
+            predicate: #Predicate { $0.key == key }
+        )
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
+    }
+
+    /// Writes (but does not save) the receipt for a confirmed create.
+    private func stageCreateReceipt(mutationId: String, userId: String, serverEntryId: String) {
+        let key = Self.createReceiptKey(mutationId: mutationId, userId: userId)
+        if let existing = try? fetchCreateReceipt(mutationId: mutationId, userId: userId) {
+            existing.value = serverEntryId
+            existing.updatedAt = Date()
+            return
+        }
+        modelContext.insert(CachedKeyValue(key: key, value: serverEntryId))
+    }
+
+    /// Drops the receipt for a journal row that is being removed. Called in the
+    /// same save as the row's deletion, so the pair can never disagree: while the
+    /// row exists its receipt exists, and once the row is gone nothing can replay
+    /// it anyway.
+    private func stageCreateReceiptRemoval(mutationId: String, userId: String) {
+        guard let receipt = try? fetchCreateReceipt(mutationId: mutationId, userId: userId) else {
+            return
+        }
+        modelContext.delete(receipt)
     }
 
     // MARK: - Private

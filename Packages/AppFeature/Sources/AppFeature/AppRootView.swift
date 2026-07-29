@@ -465,6 +465,7 @@ public struct AppRootView: View {
                 accountID: model.sessionCoordinator.activeAccountID,
                 analytics: model.sessionCoordinator.analytics,
                 workPermit: model.sessionCoordinator.workPermit,
+                notebook: model.requiredSessionFeatureModels.notebook,
                 onOpenReader: { bookId, chapterNumber, variantFamily in
                     readingFlow = ReadingFlow(
                         bookId: bookId,

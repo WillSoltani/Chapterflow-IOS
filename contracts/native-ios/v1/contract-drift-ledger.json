@@ -23,7 +23,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + Packages/Networking",
       "fixSpec": "Change deleteNotebookEntry to Endpoint(method: .delete, path: \"/book/me/notebook\", query: [URLQueryItem(name: \"id\", value: entryId)]). Function signature is preserved so consumers are unaffected. BLOCKED in WP-CONTRACT-02: editing the live producer trips verify_ios_incremental_contract_drift.py (fail-closed) and requires regenerating the pinned contract-bundle.json via the backend-owned generator.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read app/app/api/book/me/notebook/ in the deployed backend reference: the directory contains route.ts and nothing else — there is no [entryId] segment on disk, so DELETE /book/me/notebook/{entryId} resolves to no handler. The collection route does support the operation as DELETE /book/me/notebook?id=<highlightId>. Drift still open. SCOPE OF THE CONSUMER HARDENING — read this before treating any of it as coverage of the native path. Two independent consumers exist. (1) EngagementFeature NotebookRepository/NotebookView: fails closed via NotebookRouteAvailability.deployed, and as of WP-NOTE-02 it is MOUNTED — Library tab toolbar -> LibraryRoute.notebook -> NotebookView, with NotebookRepository constructed in Packages/AppFeature SessionScope.swift and NotebookModel in SessionFeatureModels.swift, one per account scope. That hardening now protects a screen a user can open. (2) SyncEngine SyncDispatch: this IS the production path — ReaderFeature AnnotationsListView -> AnnotationModel -> LiveAnnotationRepository (which performs no transport) -> a PendingMutation -> SyncEngine. As of WP-NOTE-02 it also fails closed: dispatchNotebookDelete and the entryId branches of dispatchNotebookWrite / dispatchHighlightWrite refuse before transport when NotebookEntryRouteAvailability.deployed reports the entry-scoped routes absent (the production default in SyncEngine.init). Nothing is sent, the journal row is quarantined (held, counted via SyncStatus.quarantinedCount, payload bytes untouched, never deleted), and a refused delete restores the hidden local row to visible because an unconfirmed delete is unknown, never done. Evidence: SyncEngineTests suite 'Notebook entry routes fail closed'. REACHABILITY AT THIS BACKEND REVISION: the entry-scoped routes are in practice unreachable today even before the refusal, because a serverEntryId is never minted. POST /book/me/notebook rejects the native create body (see the notebook.post request_body drift: chapterNumber must be an integer while iOS sends a String chapterId, the snippet is read from `snippet` while iOS sends `quote`, and type note/bookmark is rejected 400 unsupported_type), so LiveAnnotationRepository.stageServerDelete never has a server id to delete. The user-visible defect at this revision is therefore the CREATE, not the delete: no note, highlight, or bookmark converges to the account at all. WP-NOTE-02 did not and could not fix that — the producer lives in Packages/Networking behind the sealed contract-inventory lane. REMAINING GAPS (not fixed by WP-NOTE-02): (a) rows refused before the backend ships the routes are quarantined, and quarantined rows are deliberately excluded from automatic drains — flipping NotebookEntryRouteAvailability.deployed to .available must therefore also requeue them; no requeue path exists yet. (b) The reader gets no per-item explanation for a refused delete: the entry simply becomes visible again and the refusal shows only in the global SyncStatus quarantine count. A per-annotation designed treatment in ReaderFeature is routed, not delivered."
+      }
     },
     {
       "operationId": "notebook.patch",
@@ -38,7 +45,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP (contract-inventory regeneration) + backend note-update decision",
       "fixSpec": "Route to PATCH /book/me/notebook with highlightId in the body; see the notebook.patch request_body finding for the body contract, which requires a backend decision (the route only updates highlight color/snippet/anchor, not note content/tags).",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. The collection PATCH keys off highlightId in the BODY and accepts only color/snippet/anchor — it cannot apply a note's content or tags at all, so note editing has no server route under any path correction. Drift still open. SCOPE OF THE CONSUMER HARDENING — read this before treating any of it as coverage of the native path. Two independent consumers exist. (1) EngagementFeature NotebookRepository/NotebookView: fails closed via NotebookRouteAvailability.deployed, and as of WP-NOTE-02 it is MOUNTED — Library tab toolbar -> LibraryRoute.notebook -> NotebookView, with NotebookRepository constructed in Packages/AppFeature SessionScope.swift and NotebookModel in SessionFeatureModels.swift, one per account scope. That hardening now protects a screen a user can open. (2) SyncEngine SyncDispatch: this IS the production path — ReaderFeature AnnotationsListView -> AnnotationModel -> LiveAnnotationRepository (which performs no transport) -> a PendingMutation -> SyncEngine. As of WP-NOTE-02 it also fails closed: dispatchNotebookDelete and the entryId branches of dispatchNotebookWrite / dispatchHighlightWrite refuse before transport when NotebookEntryRouteAvailability.deployed reports the entry-scoped routes absent (the production default in SyncEngine.init). Nothing is sent, the journal row is quarantined (held, counted via SyncStatus.quarantinedCount, payload bytes untouched, never deleted), and a refused delete restores the hidden local row to visible because an unconfirmed delete is unknown, never done. Evidence: SyncEngineTests suite 'Notebook entry routes fail closed'. REACHABILITY AT THIS BACKEND REVISION: the entry-scoped routes are in practice unreachable today even before the refusal, because a serverEntryId is never minted. POST /book/me/notebook rejects the native create body (see the notebook.post request_body drift: chapterNumber must be an integer while iOS sends a String chapterId, the snippet is read from `snippet` while iOS sends `quote`, and type note/bookmark is rejected 400 unsupported_type), so LiveAnnotationRepository.stageServerDelete never has a server id to delete. The user-visible defect at this revision is therefore the CREATE, not the delete: no note, highlight, or bookmark converges to the account at all. WP-NOTE-02 did not and could not fix that — the producer lives in Packages/Networking behind the sealed contract-inventory lane. REMAINING GAPS (not fixed by WP-NOTE-02): (a) rows refused before the backend ships the routes are quarantined, and quarantined rows are deliberately excluded from automatic drains — flipping NotebookEntryRouteAvailability.deployed to .available must therefore also requeue them; no requeue path exists yet. (b) The reader gets no per-item explanation for a refused delete: the entry simply becomes visible again and the refusal shows only in the global SyncStatus quarantine count. A per-annotation designed treatment in ReaderFeature is routed, not delivered."
+      }
     },
     {
       "operationId": "quiz-check.post",
@@ -68,7 +82,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
       "fixSpec": "Send the numeric chapter as ?chapter=<int>; reconcile the iOS notebook chapter identity (string chapterId) with the backend integer chapterNumber across the notebook model.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read parseChapterFilter in app/app/api/book/me/notebook/route.ts. Confirmed: the chapter filter reads the integer `chapter` param and ignores the iOS `chapterId` string. Still open."
+      }
     },
     {
       "operationId": "notebook.post",
@@ -83,7 +104,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
       "fixSpec": "For highlights: send chapterNumber:Int, top-level snippet, color, and the backend HighlightAnchor. Notes/bookmarks require a separate backend route or must be dropped from the native create path. Consumers live outside WP-CONTRACT-02 write roots.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route."
+      }
     },
     {
       "operationId": "notebook.post",
@@ -98,7 +126,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
       "fixSpec": "Decode { entry: NotebookEntry } and read entry.id (formatted 'highlight:<uuid>'). Note the id prefix when later calling delete.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route."
+      }
     },
     {
       "operationId": "notebook.patch",
@@ -113,7 +148,14 @@
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
       "fixSpec": "Requires a product/backend decision: either add a note content/tags update route, or remove the native note-update path. Not unilaterally fixable on iOS.",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "verifiedBy": "WP-NOTE-02",
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "result": "drift CONFIRMED still present",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. The collection PATCH keys off highlightId in the BODY and accepts only color/snippet/anchor — it cannot apply a note's content or tags at all, so note editing has no server route under any path correction. Drift still open. SCOPE OF THE CONSUMER HARDENING — read this before treating any of it as coverage of the native path. Two independent consumers exist. (1) EngagementFeature NotebookRepository/NotebookView: fails closed via NotebookRouteAvailability.deployed, and as of WP-NOTE-02 it is MOUNTED — Library tab toolbar -> LibraryRoute.notebook -> NotebookView, with NotebookRepository constructed in Packages/AppFeature SessionScope.swift and NotebookModel in SessionFeatureModels.swift, one per account scope. That hardening now protects a screen a user can open. (2) SyncEngine SyncDispatch: this IS the production path — ReaderFeature AnnotationsListView -> AnnotationModel -> LiveAnnotationRepository (which performs no transport) -> a PendingMutation -> SyncEngine. As of WP-NOTE-02 it also fails closed: dispatchNotebookDelete and the entryId branches of dispatchNotebookWrite / dispatchHighlightWrite refuse before transport when NotebookEntryRouteAvailability.deployed reports the entry-scoped routes absent (the production default in SyncEngine.init). Nothing is sent, the journal row is quarantined (held, counted via SyncStatus.quarantinedCount, payload bytes untouched, never deleted), and a refused delete restores the hidden local row to visible because an unconfirmed delete is unknown, never done. Evidence: SyncEngineTests suite 'Notebook entry routes fail closed'. REACHABILITY AT THIS BACKEND REVISION: the entry-scoped routes are in practice unreachable today even before the refusal, because a serverEntryId is never minted. POST /book/me/notebook rejects the native create body (see the notebook.post request_body drift: chapterNumber must be an integer while iOS sends a String chapterId, the snippet is read from `snippet` while iOS sends `quote`, and type note/bookmark is rejected 400 unsupported_type), so LiveAnnotationRepository.stageServerDelete never has a server id to delete. The user-visible defect at this revision is therefore the CREATE, not the delete: no note, highlight, or bookmark converges to the account at all. WP-NOTE-02 did not and could not fix that — the producer lives in Packages/Networking behind the sealed contract-inventory lane. REMAINING GAPS (not fixed by WP-NOTE-02): (a) rows refused before the backend ships the routes are quarantined, and quarantined rows are deliberately excluded from automatic drains — flipping NotebookEntryRouteAvailability.deployed to .available must therefore also requeue them; no requeue path exists yet. (b) The reader gets no per-item explanation for a refused delete: the entry simply becomes visible again and the refusal shows only in the global SyncStatus quarantine count. A per-annotation designed treatment in ReaderFeature is routed, not delivered."
+      }
     },
     {
       "operationId": "ask-book.post",
@@ -145,5 +187,38 @@
       "fixSpec": "Decode the raw AudioNarrationPlan directly (or via decodeFirst against both the raw and enveloped shapes) rather than requiring a { plan } wrapper.",
       "status": "open_routed"
     }
-  ]
+  ],
+  "wpNote02": {
+    "summary": "WP-NOTE-02 independently re-verified the four notebook drifts against the deployed backend reference and confirmed every one is still present. No producer path or wire shape was changed: correcting them requires regenerating the sealed contract-bundle.json with the backend-owned generator (absent from this repo), and the existing NetworkingTests/SyncEngineTests assertions deliberately pin the drifted producers. WP-NOTE-02 instead made the CONSUMERS honest. This entry states exactly which consumer, because only one of the two is reachable in production.",
+    "consumerHardening": [
+      {
+        "consumer": "Packages/SyncEngine (SyncDispatch/SyncStore)",
+        "reachableInProduction": true,
+        "reachedVia": "ReaderFeature AnnotationsListView -> AnnotationModel.deleteAnnotation -> LiveAnnotationRepository (no transport) -> PendingMutation -> SyncEngine drain. Constructed at Packages/AppFeature/Sources/AppFeature/SessionScope.swift.",
+        "change": "dispatchNotebookDelete and the entryId branches of dispatchNotebookWrite / dispatchHighlightWrite refuse before transport on the production default (NotebookEntryRouteAvailability.deployed). Nothing is sent; the row is quarantined (held, counted, bytes untouched); a refused delete restores the hidden local annotation to visible.",
+        "evidence": "SyncEngineTests suite 'Notebook entry routes fail closed'"
+      },
+      {
+        "consumer": "Packages/SyncEngine (confirmed-create bookkeeping)",
+        "reachableInProduction": true,
+        "change": "A create the server confirmed is reconciled even while the drain is cancelled, so a torn-down scope can no longer cause a duplicate POST (the backend mints a new id per POST and does not dedupe on the idempotency key at this revision).",
+        "evidence": "SyncEngineTests suite 'Confirmed notebook create durability'"
+      },
+      {
+        "consumer": "Packages/EngagementFeature (NotebookRepository / NotebookView)",
+        "reachableInProduction": true,
+        "reachedVia": "Library tab toolbar -> LibraryRoute.notebook -> NotebookView. NotebookRepository is constructed at Packages/AppFeature/Sources/AppFeature/SessionScope.swift and NotebookModel at SessionFeatureModels.swift, one per account scope.",
+        "change": "Only a server-confirmed apply removes an outbox row; refusals retain the reader's text, stop retrying at a ceiling, stay counted; every durable cache key is account-scoped so an A->B switch cannot surface A's notes or replay A's queued writes.",
+        "evidence": "LibraryFeatureTests suite 'Notebook route reachability'; EngagementFeatureTests suites 'Notebook durability' and 'Notebook — designed state render guards'"
+      }
+    ],
+    "stillRouted": [
+      "notebook.delete / notebook.patch path correction (Packages/Networking + sealed contract-inventory regeneration). The client now refuses instead of 404-ing, which is honest but is not the operation the user asked for.",
+      "notebook.post request body + response envelope correction (same, plus the note/bookmark create decision). This is the drift that actually breaks the feature today: no create converges, so nothing ever acquires a serverEntryId.",
+      "Backend: no note/bookmark create route and no note content/tags update route exists; native note editing cannot converge until one is added.",
+      "Requeue path for rows quarantined as sync.quarantine.route_unavailable, required before NotebookEntryRouteAvailability.deployed can be promoted to .available.",
+      "Per-annotation designed treatment in ReaderFeature for a refused delete; today the only signal is the global SyncStatus quarantine count.",
+      "Second-delete wedge: because quarantined rows are excluded from drains, a repeat delete of the same entry re-hides it via LiveAnnotationRepository.stageServerDelete (which reuses the existing mutation id) and no drain restores it again. Pre-existing terminal-quarantine behaviour; resolved by the same requeue path."
+    ]
+  }
 }

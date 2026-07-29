@@ -8,34 +8,8 @@ import OSLog
 
 private let log = Logger(subsystem: "com.chapterflow.engagement", category: "notebook")
 
-// MARK: - Pending mutation types
-
-/// Kinds of notebook mutations queued for offline sync.
-enum PendingMutationKind: String, Codable {
-    case editEntry
-    case deleteEntry
-    case savedToggle
-}
-
-/// A notebook mutation queued while offline. Stored as JSON in CachedKeyValue.
-struct PendingNotebookMutation: Codable, Sendable, Identifiable {
-    let id: String
-    let kind: PendingMutationKind
-    let entryId: String?
-    let bookId: String?
-    let updateContent: String?
-    let updateTags: [String]?
-    let savedValue: Bool?
-    let createdAt: Date
-}
-
-// MARK: - Cache keys
-
-private enum NotebookCacheKey {
-    static let entries = "notebook.entries"
-    static let savedBookIds = "notebook.savedBookIds"
-    static let pendingMutations = "notebook.pendingMutations"
-}
+// Pending-mutation types, account-scoped cache keys, failure codes, and the
+// deployed-route availability seam live in NotebookMutationOutbox.swift.
 
 // MARK: - NotebookRepository
 
@@ -49,7 +23,13 @@ public actor NotebookRepository {
     // MARK: Dependencies
 
     private let apiClient: any APIClientProtocol
-    private let modelContainer: ModelContainer?
+    let modelContainer: ModelContainer?
+    /// The account this repository speaks for. Non-optional by construction: there
+    /// is no "no account" notebook, and every durable key is derived from it.
+    let accountId: String
+    /// What the deployed backend can actually apply. Defaults to the verified
+    /// deployed reality; see ``NotebookRouteAvailability``.
+    private let routes: NotebookRouteAvailability
 
     // MARK: In-memory cache
 
@@ -68,9 +48,16 @@ public actor NotebookRepository {
 
     // MARK: Init
 
-    public init(apiClient: some APIClientProtocol, modelContainer: ModelContainer? = nil) {
+    public init(
+        apiClient: some APIClientProtocol,
+        accountId: String,
+        modelContainer: ModelContainer? = nil,
+        routes: NotebookRouteAvailability = .deployed
+    ) {
         self.apiClient = apiClient
+        self.accountId = accountId
         self.modelContainer = modelContainer
+        self.routes = routes
     }
 
     // MARK: - Fetch notebook entries
@@ -93,6 +80,20 @@ public actor NotebookRepository {
             if let entry = memEntries { return entry.value }
             throw AppError.offline
         }
+    }
+
+    /// The account's last durably cached notebook, if there is one.
+    ///
+    /// ``fetchEntries(forceRefresh:)`` falls back to the cache only for
+    /// `AppError.offline`, because a 500 is a real answer from a reachable server
+    /// and must not be papered over as a successful read. But a failed read still
+    /// must not turn a notebook that exists into a blank screen (AGENTS §15), and
+    /// only the caller knows whether the screen is currently blank. So the cache
+    /// is exposed for that decision, and the caller renders it under its
+    /// "couldn't refresh" treatment rather than as fresh content.
+    public func cachedEntries() -> [NotebookEntry]? {
+        if let entry = memEntries { return entry.value }
+        return loadEntriesFromDisk()
     }
 
     // MARK: - Fetch saved book IDs
@@ -121,14 +122,32 @@ public actor NotebookRepository {
 
     /// Edit an entry's content and/or tags.
     ///
-    /// Online: PATCH immediately and refresh the in-memory entry.
-    /// Offline: apply optimistically to the cache and enqueue.
+    /// **Fail-closed first.** The deployed backend exposes no
+    /// `PATCH /book/me/notebook/{entryId}` route, so when
+    /// ``NotebookRouteAvailability/entryScopedMutations`` is `false` the request is
+    /// never sent: the typed text is made durable, the entry is marked unsynced,
+    /// and the refusal is reported so the caller renders the designed treatment.
+    /// Firing a request that can only 404 would spend the reader's battery to
+    /// produce the same failure five times over.
+    ///
+    /// When the route exists: PATCH immediately and refresh the in-memory entry.
+    /// Any failure — offline OR a server refusal — first makes the typed text
+    /// durable in the outbox, then reports the failure. Losing what the reader
+    /// typed is the worst thing this feature can do, so the text is written down
+    /// before the error is raised, and the entry stays in ``unsyncedEntryIds``
+    /// until a server response confirms it. A queued edit is shown, never claimed
+    /// as saved.
     @discardableResult
     public func editEntry(
         entryId: String,
         content: String?,
         tags: [String]?
     ) async throws -> NotebookEntry {
+        guard routes.entryScopedMutations else {
+            enqueueEdit(entryId: entryId, content: content, tags: tags, blockedByContract: true)
+            _ = applyOptimisticEdit(entryId: entryId, content: content, tags: tags)
+            throw NotebookMutationError.unsupportedByDeployedAPI
+        }
         let body = NotebookUpdateRequest(content: content, tags: tags)
         do {
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
@@ -138,24 +157,48 @@ public actor NotebookRepository {
             return updated.first { $0.entryId == entryId } ?? makeOptimisticEntry(
                 entryId: entryId, content: content, tags: tags
             )
-        } catch AppError.offline {
+        } catch {
             enqueueEdit(entryId: entryId, content: content, tags: tags)
             let patched = applyOptimisticEdit(entryId: entryId, content: content, tags: tags)
-            return patched
+            if case AppError.offline = error { return patched }
+            // The write did not land and the app cannot say when it will. Surface
+            // the failure so the caller can render the designed error treatment;
+            // the text above is already durable and will be replayed.
+            throw error
         }
     }
 
     // MARK: - Delete entry
 
+    /// Delete an entry.
+    ///
+    /// **Fail-closed first**, for the same verified reason as ``editEntry(entryId:content:tags:)``:
+    /// no `DELETE /book/me/notebook/{entryId}` route exists on the deployed
+    /// backend, so nothing is sent. The intent is retained, the entry stays
+    /// visible, and the refusal is reported. A row that is still on the server is
+    /// never removed from the reader's screen.
+    ///
+    /// When the route exists: a confirmed delete removes the entry from the cache.
+    /// A failed delete keeps the entry visible — an unconfirmed delete is unknown,
+    /// not done — while the intent is retained in the outbox and the failure is
+    /// surfaced.
     public func deleteEntry(entryId: String) async throws {
+        guard routes.entryScopedMutations else {
+            enqueueDelete(entryId: entryId, blockedByContract: true)
+            throw NotebookMutationError.unsupportedByDeployedAPI
+        }
         do {
             let _: NotebookDeleteResponse = try await apiClient.send(
                 Endpoints.deleteNotebookEntry(entryId: entryId)
             )
             removeEntryFromCache(entryId: entryId)
-        } catch AppError.offline {
+        } catch {
             enqueueDelete(entryId: entryId)
-            removeEntryFromCache(entryId: entryId)
+            if case AppError.offline = error {
+                removeEntryFromCache(entryId: entryId)
+                return
+            }
+            throw error
         }
     }
 
@@ -180,45 +223,74 @@ public actor NotebookRepository {
     // MARK: - Drain pending mutations
 
     /// Replay queued offline mutations against the API. Call when connectivity returns.
+    ///
+    /// **Only a server-confirmed apply removes a row.** Every failure class —
+    /// offline, 404, 5xx, decode — retains the user's queued write with an
+    /// incremented attempt count and a privacy-safe failure code. A row that has
+    /// crossed ``PendingNotebookMutation/retryCeiling`` stops being retried but is
+    /// still held and counted (``blockedMutationCount``), never deleted.
     public func drainPendingMutations() async {
-        var mutations = loadPendingMutations()
+        let mutations = loadPendingMutations()
         guard !mutations.isEmpty else { return }
-        var remaining: [PendingNotebookMutation] = []
+        var retained: [PendingNotebookMutation] = []
+        var appliedCount = 0
         for mutation in mutations {
+            guard !mutation.isBlocked else {
+                // Held, not retried, not lost.
+                retained.append(mutation)
+                continue
+            }
             do {
-                switch mutation.kind {
-                case .editEntry:
-                    guard let entryId = mutation.entryId else { continue }
-                    let body = NotebookUpdateRequest(
-                        content: mutation.updateContent,
-                        tags: mutation.updateTags
-                    )
-                    let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
-                    let _: NotebookUpdateResponse = try await apiClient.send(endpoint)
-                case .deleteEntry:
-                    guard let entryId = mutation.entryId else { continue }
-                    let _: NotebookDeleteResponse = try await apiClient.send(
-                        Endpoints.deleteNotebookEntry(entryId: entryId)
-                    )
-                case .savedToggle:
-                    guard let bookId = mutation.bookId,
-                          let saved = mutation.savedValue else { continue }
-                    let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
-                    let _: SavedBooksResponse = try await apiClient.send(endpoint)
-                }
-            } catch AppError.offline {
-                remaining.append(mutation)
+                try await replay(mutation)
+                appliedCount += 1
+            } catch let error as NotebookMutationError {
+                // No deployed route can ever apply this row (including rows an
+                // earlier build queued before the client started failing closed).
+                // Park it at the ceiling instead of spending five doomed requests.
+                let code = notebookFailureCode(for: error)
+                log.warning("Notebook mutation unsendable: \(code, privacy: .public)")
+                retained.append(mutation.blockedTerminally(code))
             } catch {
-                log.warning("Notebook mutation drain failed: \(error)")
-                // Don't re-queue non-offline errors (e.g. 404 not found)
+                let code = notebookFailureCode(for: error)
+                log.warning("Notebook mutation drain failed: \(code, privacy: .public)")
+                retained.append(mutation.recordingFailure(code))
             }
         }
-        mutations = remaining
-        savePendingMutations(remaining)
-        // Refresh caches after drain
-        if remaining.count < mutations.count {
+        savePendingMutations(retained)
+        // Only refresh when the server actually accepted something.
+        if appliedCount > 0 {
             _ = try? await fetchEntries(forceRefresh: true)
             _ = try? await fetchSavedBookIds(forceRefresh: true)
+        }
+    }
+
+    /// Sends one queued mutation. A row that cannot be addressed (no entry/book
+    /// identity) is undispatchable rather than applied — it throws so the caller
+    /// retains it instead of dropping it.
+    private func replay(_ mutation: PendingNotebookMutation) async throws {
+        let isEntryScoped = mutation.kind == .editEntry || mutation.kind == .deleteEntry
+        if isEntryScoped && !routes.entryScopedMutations {
+            throw NotebookMutationError.unsupportedByDeployedAPI
+        }
+        switch mutation.kind {
+        case .editEntry:
+            guard let entryId = mutation.entryId else { throw AppError.invalidInput("notebook.mutation.unaddressable") }
+            let body = NotebookUpdateRequest(
+                content: mutation.updateContent,
+                tags: mutation.updateTags
+            )
+            let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
+            let _: NotebookUpdateResponse = try await apiClient.send(endpoint)
+        case .deleteEntry:
+            guard let entryId = mutation.entryId else { throw AppError.invalidInput("notebook.mutation.unaddressable") }
+            let _: NotebookDeleteResponse = try await apiClient.send(
+                Endpoints.deleteNotebookEntry(entryId: entryId)
+            )
+        case .savedToggle:
+            guard let bookId = mutation.bookId,
+                  let saved = mutation.savedValue else { throw AppError.invalidInput("notebook.mutation.unaddressable") }
+            let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
+            let _: SavedBooksResponse = try await apiClient.send(endpoint)
         }
     }
 
@@ -233,6 +305,59 @@ public actor NotebookRepository {
 
     public var pendingMutationCount: Int {
         loadPendingMutations().count
+    }
+
+    /// Rows that stopped being retried but are still held. A non-zero count means
+    /// writes are stuck, not gone — the UI must be able to say so.
+    public var blockedMutationCount: Int {
+        loadPendingMutations().filter(\.isBlocked).count
+    }
+
+    /// Blocked rows whose failure was transient, so a user-initiated retry is a
+    /// real affordance rather than a button that cannot work. Rows blocked because
+    /// no deployed route can apply them are excluded.
+    public var retryableBlockedMutationCount: Int {
+        loadPendingMutations().filter { $0.isBlocked && !$0.isBlockedByContract }.count
+    }
+
+    /// Entries carrying an unconfirmed edit or delete. Anything in this set is
+    /// displayed as pending; it must never be presented as saved.
+    public var unsyncedEntryIds: Set<String> {
+        Set(loadPendingMutations().compactMap { $0.kind == .savedToggle ? nil : $0.entryId })
+    }
+
+    /// Every entry's still-queued text, keyed by entry id.
+    ///
+    /// The list and the editor read this so a reader whose write failed is shown
+    /// their own words back — marked unsaved — instead of the server's older copy.
+    /// The queue is durable and account-scoped, so this survives relaunch with the
+    /// text it describes.
+    public var queuedEditContents: [String: String] {
+        var byEntry: [String: String] = [:]
+        for mutation in loadPendingMutations() where mutation.kind == .editEntry {
+            guard let entryId = mutation.entryId, let content = mutation.updateContent else { continue }
+            byEntry[entryId] = content
+        }
+        return byEntry
+    }
+
+    /// The text still queued for a single entry, if any.
+    public func queuedEditContent(forEntryId entryId: String) -> String? {
+        queuedEditContents[entryId]
+    }
+
+    /// Re-arm every blocked row whose failure was transient and drain again.
+    ///
+    /// Rows blocked by the missing deployed route are left parked: re-sending them
+    /// cannot succeed, and pretending otherwise would be the false-hope version of
+    /// a false success.
+    public func retryBlockedMutations() async {
+        let mutations = loadPendingMutations()
+        guard mutations.contains(where: { $0.isBlocked && !$0.isBlockedByContract }) else { return }
+        savePendingMutations(mutations.map { mutation in
+            mutation.isBlocked && !mutation.isBlockedByContract ? mutation.rearmedForRetry() : mutation
+        })
+        await drainPendingMutations()
     }
 
     // MARK: - Private helpers
@@ -310,11 +435,16 @@ public actor NotebookRepository {
 
     // MARK: - Outbox helpers
 
-    private func enqueueEdit(entryId: String, content: String?, tags: [String]?) {
+    private func enqueueEdit(
+        entryId: String,
+        content: String?,
+        tags: [String]?,
+        blockedByContract: Bool = false
+    ) {
         var mutations = loadPendingMutations()
         // Replace earlier edit for same entry
         mutations.removeAll { $0.kind == .editEntry && $0.entryId == entryId }
-        mutations.append(PendingNotebookMutation(
+        let queued = PendingNotebookMutation(
             id: UUID().uuidString,
             kind: .editEntry,
             entryId: entryId,
@@ -323,15 +453,20 @@ public actor NotebookRepository {
             updateTags: tags,
             savedValue: nil,
             createdAt: Date()
-        ))
+        )
+        mutations.append(
+            blockedByContract
+                ? queued.blockedTerminally(NotebookFailureCode.routeUnavailable)
+                : queued
+        )
         savePendingMutations(mutations)
     }
 
-    private func enqueueDelete(entryId: String) {
+    private func enqueueDelete(entryId: String, blockedByContract: Bool = false) {
         var mutations = loadPendingMutations()
         // A delete supersedes any queued edits for this entry
         mutations.removeAll { $0.entryId == entryId }
-        mutations.append(PendingNotebookMutation(
+        let queued = PendingNotebookMutation(
             id: UUID().uuidString,
             kind: .deleteEntry,
             entryId: entryId,
@@ -340,7 +475,12 @@ public actor NotebookRepository {
             updateTags: nil,
             savedValue: nil,
             createdAt: Date()
-        ))
+        )
+        mutations.append(
+            blockedByContract
+                ? queued.blockedTerminally(NotebookFailureCode.routeUnavailable)
+                : queued
+        )
         savePendingMutations(mutations)
     }
 
@@ -364,7 +504,7 @@ public actor NotebookRepository {
     private func loadPendingMutations() -> [PendingNotebookMutation] {
         guard let container = modelContainer else { return [] }
         let context = ModelContext(container)
-        let key = NotebookCacheKey.pendingMutations
+        let key = NotebookCacheKey.pendingMutations(accountId)
         var descriptor = FetchDescriptor<CachedKeyValue>(
             predicate: #Predicate { $0.key == key }
         )
@@ -378,68 +518,7 @@ public actor NotebookRepository {
         guard let container = modelContainer else { return }
         guard let data = try? JSONCoding.encoder.encode(mutations),
               let json = String(data: data, encoding: .utf8) else { return }
-        writeCachedKeyValue(key: NotebookCacheKey.pendingMutations, value: json, container: container)
+        writeCachedKeyValue(key: NotebookCacheKey.pendingMutations(accountId), value: json, container: container)
     }
 
-    // MARK: - Disk cache
-
-    private func persistEntriesOnDisk(_ entries: [NotebookEntry]) {
-        guard let container = modelContainer else { return }
-        // We cannot encode NotebookResponse directly (no init), so wrap manually
-        struct Wrapper: Encodable { let entries: [NotebookEntry] }
-        guard let data = try? JSONCoding.encoder.encode(Wrapper(entries: entries)),
-              let json = String(data: data, encoding: .utf8) else { return }
-        writeCachedKeyValue(key: NotebookCacheKey.entries, value: json, container: container)
-    }
-
-    private func loadEntriesFromDisk() -> [NotebookEntry]? {
-        guard let container = modelContainer else { return nil }
-        let context = ModelContext(container)
-        let key = NotebookCacheKey.entries
-        var descriptor = FetchDescriptor<CachedKeyValue>(
-            predicate: #Predicate { $0.key == key }
-        )
-        descriptor.fetchLimit = 1
-        guard let entry = (try? context.fetch(descriptor))?.first,
-              let data = entry.value.data(using: .utf8) else { return nil }
-        struct Wrapper: Decodable { let entries: [NotebookEntry] }
-        return (try? JSONCoding.decoder.decode(Wrapper.self, from: data))?.entries
-    }
-
-    private func persistSavedIdsOnDisk(_ ids: [String]) {
-        guard let container = modelContainer else { return }
-        guard let data = try? JSONCoding.encoder.encode(ids),
-              let json = String(data: data, encoding: .utf8) else { return }
-        writeCachedKeyValue(key: NotebookCacheKey.savedBookIds, value: json, container: container)
-    }
-
-    private func loadSavedIdsFromDisk() -> [String]? {
-        guard let container = modelContainer else { return nil }
-        let context = ModelContext(container)
-        let key = NotebookCacheKey.savedBookIds
-        var descriptor = FetchDescriptor<CachedKeyValue>(
-            predicate: #Predicate { $0.key == key }
-        )
-        descriptor.fetchLimit = 1
-        guard let entry = (try? context.fetch(descriptor))?.first,
-              let data = entry.value.data(using: .utf8) else { return nil }
-        return try? JSONCoding.decoder.decode([String].self, from: data)
-    }
-
-    private func writeCachedKeyValue(key: String, value: String, container: ModelContainer) {
-        let context = ModelContext(container)
-        var descriptor = FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
-        descriptor.fetchLimit = 1
-        if let existing = (try? context.fetch(descriptor))?.first {
-            existing.value = value
-            existing.updatedAt = Date()
-        } else {
-            context.insert(CachedKeyValue(key: key, value: value))
-        }
-        do {
-            try context.save()
-        } catch {
-            log.warning("Notebook cache write failed for '\(key)': \(error)")
-        }
-    }
 }

@@ -288,7 +288,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature notebook model",
       "severity": "minor",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read parseChapterFilter in app/app/api/book/me/notebook/route.ts. Confirmed: the chapter filter reads the integer `chapter` param and ignores the iOS `chapterId` string. Still open.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:162-192",
@@ -303,7 +310,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + Packages/EngagementFeature, Packages/ReaderFeature, Packages/SyncEngine consumers + backend note-create decision",
       "severity": "major",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:192-218; notebook-highlights-core.ts:222-244",
@@ -318,7 +332,14 @@
       "resolutionOwner": "coordinated",
       "routedTo": "WP-CONTRACT-02-FOLLOWUP + notebook consumers",
       "severity": "major",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read parseHighlightCreateInput in app/app/api/book/_lib/notebook-highlights-core.ts. Confirmed: chapterNumber must be an integer (iOS sends chapterId as a String), the selected text is read from `snippet` (iOS sends `quote`), the anchor keys are variant/tone (iOS sends variantKey/toneKey), and a `type` other than \"highlight\" is rejected 400 unsupported_type. Still open, and unfixable on iOS alone for notes/bookmarks, which have no create route.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:196-223",
@@ -333,7 +354,14 @@
       "resolutionOwner": "product_or_security_decision",
       "routedTo": "backend note-update contract decision + WP-CONTRACT-02-FOLLOWUP",
       "severity": "major",
-      "status": "open_routed"
+      "status": "open_routed",
+      "wpNote02Verification": {
+        "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+        "evidence": "read-only deployed backend reference checkout",
+        "notes": "Re-read the same directory: no [entryId] route file exists, so PATCH /book/me/notebook/{entryId} resolves to no handler. The collection PATCH keys off highlightId in the BODY and accepts only color/snippet/anchor — it cannot apply a note's content or tags at all, so note editing has no server route under any path correction. Drift still open. SCOPE OF THE CONSUMER HARDENING — read this before treating any of it as coverage of the native path. Two independent consumers exist. (1) EngagementFeature NotebookRepository/NotebookView: fails closed via NotebookRouteAvailability.deployed, and as of WP-NOTE-02 it is MOUNTED — Library tab toolbar -> LibraryRoute.notebook -> NotebookView, with NotebookRepository constructed in Packages/AppFeature SessionScope.swift and NotebookModel in SessionFeatureModels.swift, one per account scope. That hardening now protects a screen a user can open. (2) SyncEngine SyncDispatch: this IS the production path — ReaderFeature AnnotationsListView -> AnnotationModel -> LiveAnnotationRepository (which performs no transport) -> a PendingMutation -> SyncEngine. As of WP-NOTE-02 it also fails closed: dispatchNotebookDelete and the entryId branches of dispatchNotebookWrite / dispatchHighlightWrite refuse before transport when NotebookEntryRouteAvailability.deployed reports the entry-scoped routes absent (the production default in SyncEngine.init). Nothing is sent, the journal row is quarantined (held, counted via SyncStatus.quarantinedCount, payload bytes untouched, never deleted), and a refused delete restores the hidden local row to visible because an unconfirmed delete is unknown, never done. Evidence: SyncEngineTests suite 'Notebook entry routes fail closed'. REACHABILITY AT THIS BACKEND REVISION: the entry-scoped routes are in practice unreachable today even before the refusal, because a serverEntryId is never minted. POST /book/me/notebook rejects the native create body (see the notebook.post request_body drift: chapterNumber must be an integer while iOS sends a String chapterId, the snippet is read from `snippet` while iOS sends `quote`, and type note/bookmark is rejected 400 unsupported_type), so LiveAnnotationRepository.stageServerDelete never has a server id to delete. The user-visible defect at this revision is therefore the CREATE, not the delete: no note, highlight, or bookmark converges to the account at all. WP-NOTE-02 did not and could not fix that — the producer lives in Packages/Networking behind the sealed contract-inventory lane. REMAINING GAPS (not fixed by WP-NOTE-02): (a) rows refused before the backend ships the routes are quarantined, and quarantined rows are deliberately excluded from automatic drains — flipping NotebookEntryRouteAvailability.deployed to .available must therefore also requeue them; no requeue path exists yet. (b) The reader gets no per-item explanation for a refused delete: the entry simply becomes visible again and the refusal shows only in the global SyncStatus quarantine count. A per-annotation designed treatment in ReaderFeature is routed, not delivered.",
+        "result": "drift CONFIRMED still present",
+        "verifiedBy": "WP-NOTE-02"
+      }
     },
     {
       "backendSourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:237-241,384-388",

@@ -148,6 +148,10 @@ public struct CategoryDetailView: View {
                     EmptyView()
                 case .categoryDetail:
                     EmptyView()
+                case .notebook:
+                    // Only the Library tab pushes the notebook; it owns the one
+                    // NotebookModel, so this stack has nothing to render.
+                    EmptyView()
                 }
             }
         }

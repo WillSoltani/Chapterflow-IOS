@@ -175,6 +175,10 @@ public struct HomeView: View {
                         )
                     case .categoryDetail(let category):
                         categoryDetailView(for: category)
+                    case .notebook:
+                        // Only the Library tab pushes the notebook; it owns the one
+                        // NotebookModel, so this stack has nothing to render.
+                        EmptyView()
                     }
                 }
         }

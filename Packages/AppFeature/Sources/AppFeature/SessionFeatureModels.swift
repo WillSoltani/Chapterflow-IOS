@@ -12,6 +12,9 @@ final class SessionFeatureModels {
     let scopeID: UUID
     let reviews: ReviewsModel
     let settings: SettingsModel
+    /// The one notebook owner for this scope. The Library tab pushes the screen
+    /// that reads it (`LibraryRoute.notebook`).
+    let notebook: NotebookModel
 
     init(
         scopeID: UUID,
@@ -25,6 +28,7 @@ final class SessionFeatureModels {
             workPermit: graph.permit,
             analytics: graph.analytics
         )
+        notebook = NotebookModel(repository: graph.notebookRepository)
         settings = SettingsModel(
             repository: graph.settingsRepository,
             preferences: graph.preferences,
@@ -49,10 +53,12 @@ final class SessionFeatureModels {
 
     init(
         scopeID: UUID,
+        notebook: NotebookModel,
         reviews: ReviewsModel,
         settings: SettingsModel
     ) {
         self.scopeID = scopeID
+        self.notebook = notebook
         self.reviews = reviews
         self.settings = settings
     }

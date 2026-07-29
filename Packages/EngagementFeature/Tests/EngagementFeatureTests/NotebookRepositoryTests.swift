@@ -13,12 +13,25 @@ struct NotebookRepositoryTests {
     // MARK: - Helpers
 
     /// Makes a repository backed by a stub client that returns the given fixtures.
+    ///
+    /// `routes` defaults to ``NotebookRouteAvailability/entryRoutesAvailable`` for
+    /// the cases below that exercise the *cache and optimistic-update* mechanics —
+    /// those describe the world in which the entry-scoped routes exist, and must
+    /// keep holding when the backend ships them. The deployed default (no such
+    /// routes) is covered by `NotebookDurabilityTests`, which asserts that nothing
+    /// is sent at all.
     private func makeRepository(
         entries: [NotebookEntry] = NotebookEntry.previewEntries,
-        savedIds: [String] = ["atomic-habits"]
+        savedIds: [String] = ["atomic-habits"],
+        routes: NotebookRouteAvailability = .entryRoutesAvailable
     ) -> NotebookRepository {
         let client = StubNotebookClient(entries: entries, savedIds: savedIds)
-        return NotebookRepository(apiClient: client, modelContainer: nil)
+        return NotebookRepository(
+            apiClient: client,
+            accountId: "account-a",
+            modelContainer: nil,
+            routes: routes
+        )
     }
 
     // MARK: - Fetch entries
@@ -34,7 +47,7 @@ struct NotebookRepositoryTests {
     func fetchEntriesUsesCache() async throws {
         let counter = Counter()
         let client = CountingStubClient(entries: NotebookEntry.previewEntries, counter: counter)
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         _ = try await repo.fetchEntries()
         _ = try await repo.fetchEntries()  // should hit cache
         #expect(await counter.callCount == 1)
@@ -44,7 +57,7 @@ struct NotebookRepositoryTests {
     func fetchEntriesForceRefresh() async throws {
         let counter = Counter()
         let client = CountingStubClient(entries: NotebookEntry.previewEntries, counter: counter)
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         _ = try await repo.fetchEntries()
         _ = try await repo.fetchEntries(forceRefresh: true)
         #expect(await counter.callCount == 2)
@@ -93,7 +106,7 @@ struct NotebookRepositoryTests {
     @Test("fetchEntries throws offline when no cache available")
     func fetchEntriesThrowsOfflineWhenNoCache() async throws {
         let client = OfflineStubClient()
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         do {
             _ = try await repo.fetchEntries()
             Issue.record("Expected offline error")
@@ -109,7 +122,12 @@ struct NotebookRepositoryTests {
         // PartialOfflineStub succeeds for GET /book/me/notebook but throws .offline for PATCH.
         // This seeds the cache then forces the offline code path for the edit.
         let client = PartialOfflineStubClient(entries: NotebookEntry.previewEntries)
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(
+            apiClient: client,
+            accountId: "account-a",
+            modelContainer: nil,
+            routes: .entryRoutesAvailable
+        )
         _ = try await repo.fetchEntries()  // populate memory cache
 
         let entry = NotebookEntry.previewEntries[0]
@@ -130,7 +148,7 @@ struct NotebookOutboxTests {
     @Test("pendingMutationCount is zero on fresh repo (no disk)")
     func pendingMutationCountInitial() async {
         let client = StubNotebookClient(entries: [], savedIds: [])
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         let count = await repo.pendingMutationCount
         #expect(count == 0)
     }
@@ -138,7 +156,7 @@ struct NotebookOutboxTests {
     @Test("drainPendingMutations completes without throwing on empty queue")
     func drainEmptyQueue() async {
         let client = StubNotebookClient(entries: [], savedIds: [])
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         await repo.drainPendingMutations()  // must not throw / crash
     }
 }

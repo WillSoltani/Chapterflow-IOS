@@ -173,6 +173,7 @@ final class SessionPrivateGraph {
     let quizRepository: any QuizRepository
     let annotationRepository: any AnnotationRepository
     let reviewsRepository: ReviewsRepository
+    let notebookRepository: NotebookRepository
     let keyValueStore: KeyValueStore
     let preferences: AppPreferences
     let dailyGoalStore: DailyGoalStore
@@ -286,6 +287,11 @@ final class SessionPrivateGraph {
             apiClient: client,
             modelContainer: container,
             workPermit: permit
+        )
+        notebookRepository = NotebookRepository(
+            apiClient: client,
+            accountId: context.accountID,
+            modelContainer: container
         )
         onboardingRepository = LiveOnboardingRepository(apiClient: client)
         settingsRepository = LiveSettingsRepository(client: client)
