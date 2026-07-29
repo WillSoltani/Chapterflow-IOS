@@ -604,8 +604,9 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
         return try makeSnapshot(
             kind: kind,
             payload: ReadingSessionPayload(
-                event: "end", bookId: "book-a", chapterId: "chapter-a",
-                sessionId: "reading-session-a"
+                bookId: "book-a",
+                deltaMs: 30_000,
+                occurredAt: Date(timeIntervalSince1970: 1_760_000_000)
             )
         )
     case .readingSettings:

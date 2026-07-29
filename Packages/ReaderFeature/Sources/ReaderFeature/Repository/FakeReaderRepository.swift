@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import CoreKit
 import Models
 import Persistence
 
@@ -22,36 +23,60 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Book state to return from `getBookState`. Override to inject specific states.
     public var bookStateResponse: Result<BookStateResponse, Error>
 
-    /// The sessionId returned by `startReadingSession` (nil simulates server failure).
-    public var startSessionId: String? = "fake-session-id"
+    /// Whether `reportReadingTime` reports the delta as recorded. Set to `false`
+    /// to simulate a server that did not accept the write.
+    public var readingTimeIsRecorded = true
+
+    /// When set, `reportReadingTime` awaits this after recording the call and
+    /// before answering — so a test can tear the screen down while a report is
+    /// genuinely in flight rather than hoping to hit a window.
+    public var reportGate: (@Sendable () async -> Void)?
+
+    /// Whether `reportReadingTime` answers `0` when its task has been cancelled.
+    ///
+    /// Models the *conservative* repository: one that cannot tell a cancelled
+    /// request from a rejected one and so reports nothing recorded. The
+    /// controller's guarantee — that teardown never cancels a report in flight —
+    /// has to hold against that repository too, because a controller that leans on
+    /// the repository's cancellation policy is one policy change away from billing
+    /// the same minutes twice.
+    public var readingTimeIsUnrecordedWhenCancelled = false
+
+    /// Whether any `reportReadingTime` call observed its task cancelled.
+    public private(set) var reportSawCancellation = false
 
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
     public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
 
-    /// Recorded calls to `startReadingSession`.
-    public private(set) var startSessionCalls: [(bookId: String, chapterId: String)] = []
+    /// When non-nil, `patchBookCursor` records the call and then throws this error.
+    /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
+    public var patchCursorError: AppError?
 
-    /// Recorded calls to `postReadingHeartbeat`.
-    public private(set) var heartbeatCalls: [HeartbeatCall] = []
+    /// Durable writes this fake reports as queued in the outbox.
+    /// Answered by ``pendingWriteCount()``.
+    public var queuedWrites = 0
 
-    /// Recorded calls to `endReadingSession`.
-    public private(set) var endSessionCalls: [SessionEventCall] = []
+    /// When `true`, `patchBookCursor` behaves like `LiveReaderRepository` offline:
+    /// the advance is durably queued instead of applied, so it does not throw and
+    /// ``queuedWrites`` grows.
+    public var patchCursorQueuesInsteadOfApplying = false
+
+    /// Recorded calls to `reportReadingTime`, in order.
+    public private(set) var readingTimeReports: [ReadingTimeReport] = []
 
     /// Number of times `getBookState` has been called — used in tests to poll
     /// for book-state task completion without a fixed sleep.
     public private(set) var getBookStateCalls: Int = 0
 
-    public struct HeartbeatCall: Sendable {
+    /// One reported window of active reading time.
+    public struct ReadingTimeReport: Sendable {
         public let bookId: String
-        public let chapterId: String
-        public let sessionId: String?
+        public let deltaMs: Int
+        public let occurredAt: Date
     }
 
-    public struct SessionEventCall: Sendable {
-        public let bookId: String
-        public let chapterId: String
-        public let sessionId: String?
-    }
+    /// Total milliseconds this fake has been asked to record.
+    public var totalReportedMs: Int { readingTimeReports.reduce(0) { $0 + $1.deltaMs } }
 
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
     private var positions: [String: Int] = [:]
@@ -83,19 +108,25 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         patchCursorCalls.append((bookId: bookId, chapterId: chapterId))
+        if patchCursorQueuesInsteadOfApplying {
+            queuedWrites += 1
+            return
+        }
+        if let patchCursorError { throw patchCursorError }
     }
 
-    public func startReadingSession(bookId: String, chapterId: String) async -> String? {
-        startSessionCalls.append((bookId: bookId, chapterId: chapterId))
-        return startSessionId
-    }
+    public func pendingWriteCount() async -> Int { queuedWrites }
 
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        heartbeatCalls.append(HeartbeatCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
-    }
-
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        endSessionCalls.append(SessionEventCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
+    public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
+        readingTimeReports.append(
+            ReadingTimeReport(bookId: bookId, deltaMs: deltaMs, occurredAt: occurredAt)
+        )
+        await reportGate?()
+        if Task.isCancelled {
+            reportSawCancellation = true
+            if readingTimeIsUnrecordedWhenCancelled { return 0 }
+        }
+        return readingTimeIsRecorded ? deltaMs : 0
     }
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {

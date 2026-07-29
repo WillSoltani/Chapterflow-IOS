@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreKit
 import Models
 import DesignSystem
 import Persistence
@@ -18,6 +19,7 @@ public struct ReaderView: View {
     @State private var didFireEndHaptic = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(readerModel: ReaderModel) {
         _readerModel = State(initialValue: readerModel)
@@ -32,12 +34,25 @@ public struct ReaderView: View {
             case .loaded(let controlsModel):
                 loadedView(controlsModel: controlsModel)
 
-            case .failed(let message):
-                errorView(message: message)
+            case .failed(let error):
+                errorView(error: error)
             }
         }
         .task { readerModel.load() }
         .onDisappear { readerModel.onDisappear() }
+        // `onDisappear` is not delivered when the scene is backgrounded, and a
+        // backgrounded app can be force-quit with no further callback — so the
+        // reader's place and its accrued time are committed here too.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                readerModel.onEnterBackground()
+            case .active:
+                readerModel.onEnterForeground()
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - Loading
@@ -57,26 +72,19 @@ public struct ReaderView: View {
 
     // MARK: - Error
 
-    private func errorView(message: String) -> some View {
-        VStack(spacing: .cfSpacing20) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 44))
-                .foregroundStyle(Color.cfAccent)
-            Text("Couldn't load chapter")
-                .font(.cfTitle2)
-                .foregroundStyle(Color.cfLabel)
-            Text(message)
-                .font(.cfBody)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
-            Button("Try again") {
-                readerModel.load()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.cfAccent)
-            .accessibilityLabel("Retry loading the chapter")
-        }
-        .padding(.cfSpacing24)
+    /// The designed failure treatment (DESIGN_LANGUAGE_SPEC §State treatments).
+    ///
+    /// Copy comes from the reviewed ``UserFacingError`` categories — offline reads
+    /// say they are offline and offer the way back, and no transport description,
+    /// backend message, or URL ever reaches the screen.
+    private func errorView(error: UserFacingError) -> some View {
+        CFErrorState(
+            title: error.title,
+            message: error.message,
+            systemImage: error.category == .connection ? "wifi.slash" : "exclamationmark.triangle",
+            retryLabel: error.recovery == .retry ? "Try Again" : nil,
+            retry: error.recovery == .retry ? { readerModel.load() } : nil
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.cfBackground)
     }
@@ -105,6 +113,12 @@ public struct ReaderView: View {
         .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.showQuizCTA)
         .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.isLoopComplete)
         .animation(reduceMotion ? .none : .spring(duration: 0.3), value: showPersistentSidebar)
+        // Reading from cache with no connection is a state the reader can stay in
+        // for a whole chapter. It floats over the page rather than pushing the
+        // text down, because content the user is mid-sentence in must not move.
+        .overlay(alignment: .top) { syncStateTreatment }
+        .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.isOffline)
+        .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.queuedWriteCount)
         .overlay {
             if readerModel.isLoopComplete {
                 LoopCompletionOverlay(
@@ -135,6 +149,34 @@ public struct ReaderView: View {
             }
         }
         .readerNavigationHidden(controlsModel.isFocusModeActive)
+    }
+
+    // MARK: - Offline / queued treatment
+
+    /// What the reader says about the network while it is serving content.
+    ///
+    /// The reader is presented as a `fullScreenCover`, so the app-level offline
+    /// banner in `AppRootView` is not on screen behind it — the treatment has to
+    /// be mounted here or the whole cached-and-readable half of the offline story
+    /// goes unsaid (DESIGN_LANGUAGE_SPEC §State treatments).
+    ///
+    /// It is the DS-00 pill, carrying the count of writes queued for sync, so
+    /// "your highlight is held, not lost" is visible rather than implied.
+    ///
+    /// Deliberately shown only while offline, matching the rest of the app: the
+    /// outbox count is account-wide, so a pill that also appeared on a live
+    /// connection would interrupt reading for a write the reader never made and
+    /// which is draining normally. Offline is the state where the count answers a
+    /// question the user actually has.
+    @ViewBuilder
+    private var syncStateTreatment: some View {
+        if readerModel.isOffline {
+            OfflineBannerView(
+                isOffline: true,
+                pendingCount: readerModel.queuedWriteCount
+            )
+            .padding(.top, .cfSpacing8)
+        }
     }
 
     @ViewBuilder

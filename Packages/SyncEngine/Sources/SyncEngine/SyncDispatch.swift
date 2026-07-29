@@ -327,15 +327,17 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: ReadingSessionPayload.self)
         let endpoint = try Endpoints.postReadingSessionEvent(
-            event: payload.event,
             bookId: payload.bookId,
-            chapterId: payload.chapterId,
-            sessionId: payload.sessionId
+            deltaMs: payload.deltaMs,
+            occurredAt: payload.occurredAt
         )
-        struct SessionResponse: Decodable, Sendable {
-            let sessionId: String?
-        }
-        let _: SessionResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
+        // The route answers `{ readingDay, trackedMinutesToday }` and issues no
+        // session id; nothing here consumes the body, so acceptance is the signal.
+        struct ReadingTimeResponse: Decodable, Sendable {}
+        let _: ReadingTimeResponse = try await apiClient.send(
+            endpoint,
+            idempotencyKey: snapshot.mutationId
+        )
         return .applied
     }
 

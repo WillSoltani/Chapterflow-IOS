@@ -1138,3 +1138,83 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
 ---
 
 *End of document. No code changes have been made. Awaiting the §12 decisions before implementing.*
+
+---
+
+## Addendum — `POST /book/me/reading-sessions` drift (WP-READER-02, 2026-07-29)
+
+**Status:** reader half reconciled on iOS; audio and offline-replay halves still drifted and
+require a separate work package. No backend change was made or requested.
+
+### What was wrong
+
+iOS sent `{event, bookId, chapterId, sessionId}` from
+`Endpoints.postReadingSessionEvent` for start / heartbeat / end. The deployed route
+(`app/app/api/book/me/reading-sessions/route.ts`, backend checkout `ef6f6a7ee`) reads only
+`bookId`, `deltaMs` and `occurredAt`, and validates with
+`requireInteger(body.deltaMs, "deltaMs", { min: 1, max: 3_600_000 })`, which raises
+`BookApiError(400, "invalid_input")` when the value is absent. `deltaMs` appeared nowhere in
+the iOS tree, so **every** reading-session event 400'd and no reading time was ever recorded.
+The route also never returns a `sessionId`, so the client's `ReadingSessionResponse.sessionId`
+decoded to `nil` for every request and each heartbeat carried `sessionId: nil`.
+
+Evidence class: static, from deployed-revision backend source plus iOS source. Not a runtime
+probe — no network call was made from this work package.
+
+### What changed on iOS
+
+- `Endpoints.postReadingSessionEvent` (`Networking`) was **repaired in place** to send
+  `{bookId, deltaMs, occurredAt}`. It is the single producer for this route: no second
+  package-local factory was minted, so the native-contract producer set is unchanged.
+  `ReadingSessionResponse` is deleted; nothing decodes a session id the server never issues.
+- `ReaderRepository` no longer models start / heartbeat / end. It exposes
+  `reportReadingTime(bookId:deltaMs:occurredAt:) -> Int`, returning what the server recorded, so
+  an unrecorded delta stays with the caller instead of being assumed written.
+- `ReadingSessionController` accounts active reading time locally against an injectable clock
+  and reports deltas. Each millisecond is claimed before the write and only the confirmed part is
+  deducted, which is what makes a retry, a repeated `onDisappear`, or a background/foreground
+  round trip non-double-counting.
+- `SyncEngine.ReadingSessionPayload` now carries `{bookId, deltaMs, occurredAt}` and
+  `SyncDispatch.dispatchReadingSession` replays exactly that. A row written by an older build has
+  no `deltaMs`, fails to decode, and is quarantined as `malformed_payload` instead of replaying a
+  body the route answers with `400 invalid_input`. Nothing in production enqueues
+  `MutationKind.readingSession` today; the path is repaired rather than left as a poison pill.
+
+### What is still drifted (not in scope here)
+
+| Producer | Body it sends | Consequence |
+|---|---|---|
+| `Endpoints.postAudioSessionEvent` (`Networking`) | `{event, bookId, chapterNumber, sessionId, listeningSeconds, source}` | no `deltaMs` → `400 invalid_input`; listening time is never recorded |
+
+`ReadingSessionController` still does **not** queue an unrecorded reading-time delta through the
+SYNC-03 outbox, for a different reason than before: the route accepts no idempotency key, so a
+replay whose response was lost after the server committed it would bill the same minutes twice.
+Inflating a reader's minutes is a worse lie than losing the tail of one window. Closing this needs
+a server-side dedupe key. Reading *position*, the actual durability requirement, is persisted
+independently and is unaffected.
+
+### Native contract gate — one re-pin still owed (outside this work package)
+
+`scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` compares every
+producer's request semantics with `contracts/native-ios/v1/ios-source-inventory-manifest.json`,
+so **any** correct body for this route — a new factory or a repaired one — is drift by
+construction. Measured on this branch:
+
+- producer set: **identical** to the committed mapping (`missing=[] unexpected=[]`);
+- request semantics: exactly one delta, `reading-session.post:postreadingsessionevent`;
+- pinned counts in `.github/workflows/pr-v2.yml` (`83 / 92 / 29 / 92`) remain correct, because no
+  producer, operation, matrix row or relation was added or removed.
+
+Independently of this work package, base `d8ca29c` **already fails the same lane** with
+`generic request body call-site set changed for updateSettings` — `SyncDispatch.dispatchReadingSettings`
+is a call site the pinned inventory does not know about. One coordinated regeneration of the
+manifest (`scripts/contracts/generate_ios_native_inventory.py`) at the integrated revision closes
+both. That file is owned by the contract/integration lane, not by a feature branch: re-pinning it
+here would pin this branch's revision and be invalidated by every sibling branch.
+
+### Registry note
+
+The backend contract registry marks `reading-session.post` as `matched()` with no
+`client_drift` flag and cites `postReadingSessionEvent@Endpoint.swift:181` as a producer. The
+producer citation is still right; the `matched()` verdict was wrong before this change and should
+be re-derived from the repaired body when the audio producer is reconciled.
