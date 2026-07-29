@@ -146,6 +146,21 @@ struct DurableReadingTimeTests {
         clock: Clock,
         seconds: TimeInterval
     ) async -> FakeReaderRepository {
+        let (model, content) = await readOffline(
+            container: container, clock: clock, seconds: seconds
+        )
+        model.onDisappear()
+        await waitUntil(timeout: .seconds(5)) { !content.endSessionCalls.isEmpty }
+        return content
+    }
+
+    /// Loads a reader whose session posts always fail (offline) and banks
+    /// `seconds` of observed reading, WITHOUT tearing the model down.
+    private func readOffline(
+        container: ModelContainer,
+        clock: Clock,
+        seconds: TimeInterval
+    ) async -> (model: ReaderModel, content: FakeReaderRepository) {
         let suite = "DurableReadingTimeTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         let content = FakeReaderRepository()
@@ -174,10 +189,7 @@ struct DurableReadingTimeTests {
         model.didScrollToBlock(0, blockCount: 10, chapterId: "ch-ah-1")
         clock.advance(seconds)
         model.didScrollToBlock(1, blockCount: 10, chapterId: "ch-ah-1")
-
-        model.onDisappear()
-        await waitUntil(timeout: .seconds(5)) { !content.endSessionCalls.isEmpty }
-        return content
+        return (model, content)
     }
 
     // MARK: - Durability
@@ -237,6 +249,77 @@ struct DurableReadingTimeTests {
         #expect(try readingRows(container).isEmpty)
         await engine.drainAndWait(userId: "account-a")
         #expect(await client.bodies.count == 1)
+    }
+
+    // MARK: - The app leaving the foreground
+
+    // `.onDisappear` is NOT called when iOS backgrounds, suspends, or kills the
+    // app, so teardown alone left the app-kill half of the durability claim
+    // unimplemented. `ReaderView` observes `scenePhase` and calls
+    // `onEnterBackground()`; these tests drive that entry point.
+
+    @Test("backgrounding the app persists the sitting without any teardown")
+    func backgroundingBanksWithoutTeardown() async throws {
+        let container = try makeContainer()
+        let clock = Clock()
+        let start = clock.now
+
+        let (model, _) = await readOffline(container: container, clock: clock, seconds: 45)
+        // The view is still on screen — nothing has been popped.
+        model.onEnterBackground()
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 1 }
+
+        let row = try #require(try readingRows(container).first)
+        let payload = try row.decodePayload(as: ReadingSessionPayload.self)
+        #expect(payload.deltaMs == 45_000)
+        #expect(payload.bookId == "atomic-habits")
+        #expect(payload.chapterId == "ch-ah-1")
+        let occurredAt = try #require(payload.occurredAt)
+        #expect(abs(occurredAt.timeIntervalSince(start.addingTimeInterval(45))) < 0.001)
+        // Handed over, so the model no longer claims to hold it.
+        #expect(model.unconfirmedReadingMs == 0)
+    }
+
+    @Test("a teardown after a background bank does not credit the same time twice")
+    func teardownAfterBackgroundDoesNotDoubleCount() async throws {
+        let container = try makeContainer()
+        let clock = Clock()
+
+        let (model, content) = await readOffline(container: container, clock: clock, seconds: 45)
+        model.onEnterBackground()
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 1 }
+
+        model.onDisappear()
+        await waitUntil(timeout: .seconds(5)) { !content.endSessionCalls.isEmpty }
+
+        // One interval, one row: the route is an unconditional ADD
+        // (`book-metrics-repo.ts:111`), so a second row would be invented time.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try readingRows(container).count == 1)
+        let payloads = try readingRows(container).map {
+            try $0.decodePayload(as: ReadingSessionPayload.self)
+        }
+        #expect(payloads.map(\.deltaMs) == [45_000])
+    }
+
+    @Test("time spent outside the app is not credited, and returning resumes measuring")
+    func backgroundGapIsNotCreditedAndForegroundResumes() async throws {
+        let container = try makeContainer()
+        let clock = Clock()
+
+        let (model, _) = await readOffline(container: container, clock: clock, seconds: 45)
+        model.onEnterBackground()
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 1 }
+
+        // 60 s away — short enough that an unparked accrual would have banked
+        // every millisecond of it as reading.
+        clock.advance(60)
+        model.onEnterForeground()
+        clock.advance(20)
+        model.didScrollToBlock(2, blockCount: 10, chapterId: "ch-ah-1")
+
+        #expect(model.unconfirmedReadingMs == 20_000)
+        #expect(try readingRows(container).count == 1)
     }
 
     @Test("re-offering the same interval does not queue a second increment")

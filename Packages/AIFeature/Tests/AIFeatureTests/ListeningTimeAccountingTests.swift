@@ -37,14 +37,25 @@ struct ListeningTimeAccountingTests {
         }
     }
 
-    private func makeModel(clock: Clock) -> AudioPlayerModel {
+    private func makeModel(clock: Clock, repository: FakeAudioRepository = .init()) -> AudioPlayerModel {
         let suite = "ListeningTimeAccountingTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         return AudioPlayerModel(
-            player: AudioPlayer(repository: FakeAudioRepository()),
+            player: AudioPlayer(repository: repository),
             preferences: AppPreferences(defaults: defaults, keyPrefix: "account-a."),
             listeningClock: { clock.now }
         )
+    }
+
+    /// A model whose player has a loaded chapter, so posts reach the repository
+    /// instead of being dropped for want of a listening context.
+    private func makeLoadedModel(
+        clock: Clock,
+        repository: FakeAudioRepository
+    ) async throws -> AudioPlayerModel {
+        let model = makeModel(clock: clock, repository: repository)
+        try await model.player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+        return model
     }
 
     /// Starts a measured session the way `play()` does, without transport.
@@ -172,6 +183,68 @@ struct ListeningTimeAccountingTests {
         // Single-flight: a second offer while the first is transmitting yields
         // nothing, because the deployed route adds every delivery it receives.
         #expect(model.listeningAccrual.beginPost(at: clock.now) == nil)
+
+        await model.stopForSessionBoundary()
+    }
+
+    // The two tests above read the accrual's OWN bookkeeping. That is not
+    // enough on its own: everything between the accrual and
+    // `postAudioSessionEvent(listeningSeconds:)` — the millisecond→second
+    // conversion in `postAccruedListening`, the `AudioPlayer` hop — is
+    // invisible to them, so a rate multiplication reintroduced at the hand-off
+    // would leave `unconfirmedMs` truthful and still inflate the wire. These
+    // two assert on the argument the repository actually received.
+
+    @Test("the transport receives the measured wall clock, not rate-scaled media")
+    func transportReceivesWallClockNotMediaPosition() async throws {
+        let clock = Clock()
+        let repository = FakeAudioRepository()
+        let model = try await makeLoadedModel(clock: clock, repository: repository)
+        beginSession(model)
+        model.handle(.rateChanged(2.0))
+        model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
+
+        clock.advance(30)
+        // Media advanced 60 s at 2.0x; 30 s of listening happened.
+        model.handle(.timeUpdated(globalTime: 60, segmentIndex: 0))
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        let posted = await repository.postedListeningSeconds
+        #expect(posted == [30.0])
+        let history = await repository.sessionEventHistory
+        #expect(history.map(\.event) == ["heartbeat"])
+        #expect(history.first?.bookId == "b-atomic-habits")
+        // Accepted, so the accrual released it — exactly once.
+        #expect(model.listeningAccrual.unconfirmedMs == 0)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a skip and an already-accepted interval both reach the transport as nothing")
+    func transportGetsNoPhantomOrRepeatedIncrement() async throws {
+        let clock = Clock()
+        let repository = FakeAudioRepository()
+        let model = try await makeLoadedModel(clock: clock, repository: repository)
+        beginSession(model)
+        model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
+
+        clock.advance(10)
+        await model.skipForward()
+        model.handle(.timeUpdated(globalTime: 70, segmentIndex: 0))
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        // 10 s of wall clock; the 60 s the playhead jumped are not listening.
+        #expect(await repository.postedListeningSeconds == [10.0])
+
+        // The route is an unconditional ADD, so a tick with nothing new to
+        // report must transmit nothing rather than re-deliver the accepted
+        // interval.
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+        #expect(await repository.postedListeningSeconds == [10.0])
+        #expect(await repository.sessionEventCount == 1)
 
         await model.stopForSessionBoundary()
     }

@@ -69,6 +69,53 @@ extension ReaderModel {
         }
     }
 
+    // MARK: - Leaving the foreground
+
+    /// Banks and PERSISTS reading time when the app leaves the foreground.
+    ///
+    /// SwiftUI does not call `.onDisappear` when the app is backgrounded,
+    /// suspended, jetsammed, or force-quit, so teardown alone covered only the
+    /// view-pop half of durability: a sitting read offline that iOS then
+    /// reclaimed from the background died in memory and the reader recorded
+    /// zero minutes for a session they really read. This is the same call
+    /// ``ReaderModel/onDisappear()`` makes, on the event that actually
+    /// precedes an app kill.
+    ///
+    /// Parking first means the time spent outside the app can never be
+    /// credited, and re-offering an interval a later teardown already banked is
+    /// a no-op: the outbox row is keyed on a deterministic `mutationId`
+    /// (`reading-session:<bookId>:<chapterId>:<sessionId>:<token>`) over a
+    /// `@Attribute(.unique)` column.
+    public func onEnterBackground() {
+        guard case .loaded(let controlsModel) = phase else { return }
+        guard let ticket = try? workPermit.begin() else { return }
+        let chapterId = controlsModel.resolvedChapter.chapterId
+        let bId = bookId
+        let sid = sessionId
+        // An idle reader is credited only up to their last observed activity,
+        // exactly as at teardown.
+        let credited = creditableInstant(readingClock())
+        accrual.park(at: credited)
+        Task { [weak self] in
+            guard let self, (try? self.workPermit.validate(ticket)) != nil else { return }
+            await self.bankUnconfirmedReadingTimeDurably(
+                bookId: bId, chapterId: chapterId, sessionId: sid, at: credited
+            )
+        }
+    }
+
+    /// Restarts measurement when the reader comes back to the foreground.
+    ///
+    /// The gap itself is never banked — ``ReadingSessionAccrual/resume(at:)``
+    /// re-anchors without folding it — so returning credits only the time that
+    /// passes from this instant on.
+    public func onEnterForeground() {
+        guard case .loaded = phase else { return }
+        let now = readingClock()
+        lastActivityDate = now
+        accrual.resume(at: now)
+    }
+
     /// Stops the heartbeat loop.
     public func stopHeartbeats() {
         heartbeatTask?.cancel()

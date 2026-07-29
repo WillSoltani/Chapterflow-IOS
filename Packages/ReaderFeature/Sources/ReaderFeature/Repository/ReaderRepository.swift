@@ -61,6 +61,11 @@ public protocol ReaderRepository: Sendable {
     /// converges on reconnect still carrying its own `occurredAt` — the key the
     /// route uses to pick the reading DAY (`…/reading-sessions/route.ts:56-60`).
     ///
+    /// Both halves of that claim are wired: ``ReaderModel/onDisappear()``
+    /// covers the view being popped, and ``ReaderModel/onEnterBackground()``
+    /// — driven by the reader's `scenePhase` observer — covers the app being
+    /// backgrounded and then killed, which never calls `.onDisappear`.
+    ///
     /// Enqueuing the same interval twice is a no-op: the row's identity is
     /// derived from the book, chapter, session, and accrual token, and the
     /// outbox key is unique. That matters because the deployed route is not

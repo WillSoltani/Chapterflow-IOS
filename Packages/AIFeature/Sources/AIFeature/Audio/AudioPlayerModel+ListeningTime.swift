@@ -104,4 +104,19 @@ extension AudioPlayerModel {
             self.sessionEventTasks.removeValue(forKey: taskID)
         }
     }
+
+    /// Awaits every session post currently in flight.
+    ///
+    /// Test seam. Production joins these tasks only at a lifecycle boundary
+    /// (``AudioPlayerModel/pauseForSessionBoundary()`` /
+    /// ``AudioPlayerModel/stopForSessionBoundary()``, which cancel them), but a
+    /// test that asserts what reached the WIRE has to observe the hand-off
+    /// itself: the accrual's own bookkeeping stays truthful even if the number
+    /// is inflated on its way to `postListeningSession`.
+    func awaitSessionPosts() async {
+        while let (taskID, task) = sessionEventTasks.first {
+            await task.value
+            sessionEventTasks.removeValue(forKey: taskID)
+        }
+    }
 }

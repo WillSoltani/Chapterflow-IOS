@@ -18,6 +18,7 @@ public struct ReaderView: View {
     @State private var didFireEndHaptic = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(readerModel: ReaderModel) {
         _readerModel = State(initialValue: readerModel)
@@ -38,6 +39,20 @@ public struct ReaderView: View {
         }
         .task { readerModel.load() }
         .onDisappear { readerModel.onDisappear() }
+        // `.onDisappear` does not fire when iOS backgrounds, suspends, or kills
+        // the app, so measured reading time is persisted on the scene phase
+        // change too — otherwise an offline sitting the system reclaims from
+        // the background is lost and the reader records zero minutes.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                readerModel.onEnterBackground()
+            case .active:
+                readerModel.onEnterForeground()
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - Loading

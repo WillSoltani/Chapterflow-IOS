@@ -144,7 +144,10 @@ public final class ReaderModel {
     @ObservationIgnored private let annotationRepository: (any AnnotationRepository)?
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let store: KeyValueStore
-    @ObservationIgnored private let workPermit: SessionWorkPermit
+    // Internal (not private) so the same-module extensions this type is split
+    // across — `ReaderModel+ReadingTime` in particular — can guard their own
+    // async work with the same account-scope ticket.
+    @ObservationIgnored let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
 
     /// The chapter number of the last successful cursor PATCH sent to the server.
