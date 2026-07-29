@@ -39,18 +39,27 @@ struct ReaderPersistenceUnavailable: Error {}
 ///   online.
 /// - Cursor patches are queued as ``MutationKind/progressCursor`` when offline or
 ///   when a retryable transport/service failure means the write did not land.
-/// - Session events (heartbeat, start, end) are fire-and-forget; silently dropped
-///   when offline.
+/// - Reading time is reported as a delta and reports what the server recorded, so
+///   an unrecorded delta stays with the caller instead of vanishing.
 ///
 public struct LiveReaderRepository: ReaderRepository, Sendable {
     private let client: any APIClientProtocol
     private let positionStore: ReaderPositionStore
     private let container: ModelContainer?
-    private let reachability: ReachabilityService
+    /// Point-in-time connectivity check. Production binds this to the shared
+    /// ``ReachabilityService``; tests bind it to a literal so the online *and*
+    /// offline branches are selectable without a real network path — an
+    /// `NWPathMonitor` that has not yet delivered its first update reports
+    /// "offline", which otherwise makes the online branches untestable.
+    /// Mirrors `LiveLibraryRepository` / `LiveQuizRepository`.
+    private let isConnected: @Sendable () -> Bool
     private let accountID: String
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "ReaderRepository")
 
+    /// - Parameter connectivityCheck: overrides the reachability probe. Tests
+    ///   inject a deterministic path status; production leaves it `nil` and the
+    ///   shared ``ReachabilityService`` answers.
     @MainActor
     public init(
         client: any APIClientProtocol,
@@ -58,12 +67,34 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         container: ModelContainer? = nil,
         reachability: ReachabilityService,
         accountID: String,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        connectivityCheck: (@Sendable () -> Bool)? = nil
+    ) {
+        self.init(
+            client: client,
+            store: store,
+            container: container,
+            isConnected: connectivityCheck ?? { reachability.isConnectedSync },
+            accountID: accountID,
+            workPermit: workPermit
+        )
+    }
+
+    /// Designated initializer. Internal so tests can drive both connectivity
+    /// branches directly; production goes through the ``ReachabilityService`` overload.
+    @MainActor
+    init(
+        client: any APIClientProtocol,
+        store: KeyValueStore,
+        container: ModelContainer?,
+        isConnected: @escaping @Sendable () -> Bool,
+        accountID: String,
+        workPermit: SessionWorkPermit
     ) {
         self.client = client
         self.positionStore = ReaderPositionStore(store)
         self.container = container
-        self.reachability = reachability
+        self.isConnected = isConnected
         self.accountID = accountID
         self.workPermit = workPermit
     }
@@ -74,7 +105,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         let ticket = try workPermit.begin()
         // Cache-first: serve any cached chapter immediately.
         if let cached = try loadCachedChapter(bookId: bookId, n: n) {
-            if reachability.isConnectedSync {
+            if isConnected() {
                 Task {
                     try? await fetchAndCacheChapter(
                         bookId: bookId,
@@ -86,7 +117,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
             }
             return cached
         }
-        guard reachability.isConnectedSync else { throw AppError.offline }
+        guard isConnected() else { throw AppError.offline }
         return try await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket)
     }
 
@@ -202,7 +233,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     /// transient failure never silently discards a reading position (AGENTS §15).
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         let ticket = try workPermit.begin()
-        guard reachability.isConnectedSync else {
+        guard isConnected() else {
             // Queue cursor update for sync when back online.
             try workPermit.commit(ticket) {
                 try enqueueCursorMutation(bookId: bookId, chapterId: chapterId)
@@ -243,52 +274,42 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         try ctx.save()
     }
 
-    // MARK: - Session lifecycle
+    // MARK: - Reading time
 
-    public func startReadingSession(bookId: String, chapterId: String) async -> String? {
-        guard reachability.isConnectedSync else { return nil }
+    /// Reports `deltaMs` of active reading time and answers how much of it the
+    /// server recorded.
+    ///
+    /// The return value is the whole point: a report that did not land answers
+    /// `0`, so ``ReadingSessionController`` keeps the delta and folds it into the
+    /// next report instead of quietly losing it — and, because the caller claims
+    /// the delta before this call, a retry cannot bill the same milliseconds twice
+    /// on the client side.
+    ///
+    /// Caveat, stated rather than hidden: the route declares no idempotency for
+    /// this write, so a response lost *after* the server committed it is
+    /// indistinguishable from a rejection and would be re-reported. Closing that
+    /// requires a server-side dedupe key and is not something the client can
+    /// assert on its own.
+    public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
+        guard deltaMs >= ReadingTimeLimits.minDeltaMs else { return 0 }
+        // Never send more than the route accepts; the remainder stays with the
+        // caller and is reported next time rather than being clamped away.
+        let delta = min(deltaMs, ReadingTimeLimits.maxDeltaMs)
+        guard isConnected() else { return 0 }
         do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "start",
+            let endpoint = try Endpoints.postReadingTime(
                 bookId: bookId,
-                chapterId: chapterId,
-                sessionId: nil
+                deltaMs: delta,
+                occurredAt: occurredAt
             )
-            let response: ReadingSessionResponse = try await client.send(endpoint)
-            return response.sessionId
+            // The response (`{ readingDay, trackedMinutesToday }`) drives nothing
+            // in the reader, so it is not modelled — accepting the status is the
+            // whole signal this call needs.
+            _ = try await client.sendData(endpoint)
+            return delta
         } catch {
-            logger.debug("Reading session start failed (suppressed): \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        guard reachability.isConnectedSync else { return }
-        do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "heartbeat",
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: sessionId
-            )
-            let _: ReadingSessionResponse = try await client.send(endpoint)
-        } catch {
-            logger.debug("Reading heartbeat failed (suppressed): \(error.localizedDescription)")
-        }
-    }
-
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        guard reachability.isConnectedSync else { return }
-        do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "end",
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: sessionId
-            )
-            let _: ReadingSessionResponse = try await client.send(endpoint)
-        } catch {
-            logger.debug("Reading session end failed (suppressed): \(error.localizedDescription)")
+            logger.debug("Reading time not recorded; it stays pending: \(error.localizedDescription)")
+            return 0
         }
     }
 
@@ -297,12 +318,12 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     public func getBookState(bookId: String) async throws -> BookStateResponse {
         let ticket = try workPermit.begin()
         if let cached = try loadCachedBookState(bookId: bookId) {
-            if reachability.isConnectedSync {
+            if isConnected() {
                 Task { try? await fetchAndCacheBookState(bookId: bookId, ticket: ticket) }
             }
             return cached
         }
-        guard reachability.isConnectedSync else { throw AppError.offline }
+        guard isConnected() else { throw AppError.offline }
         return try await fetchAndCacheBookState(bookId: bookId, ticket: ticket)
     }
 
@@ -401,11 +422,4 @@ private extension BookProgress {
             progressRev: nil
         )
     }
-}
-
-// MARK: - Response types
-
-/// Response from `POST /book/me/reading-sessions`.
-struct ReadingSessionResponse: Decodable, Sendable {
-    let sessionId: String?
 }

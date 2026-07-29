@@ -1138,3 +1138,56 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
 ---
 
 *End of document. No code changes have been made. Awaiting the §12 decisions before implementing.*
+
+---
+
+## Addendum — `POST /book/me/reading-sessions` drift (WP-READER-02, 2026-07-29)
+
+**Status:** reader half reconciled on iOS; audio and offline-replay halves still drifted and
+require a separate work package. No backend change was made or requested.
+
+### What was wrong
+
+iOS sent `{event, bookId, chapterId, sessionId}` from
+`Endpoints.postReadingSessionEvent` for start / heartbeat / end. The deployed route
+(`app/app/api/book/me/reading-sessions/route.ts`, backend checkout `ef6f6a7ee`) reads only
+`bookId`, `deltaMs` and `occurredAt`, and validates with
+`requireInteger(body.deltaMs, "deltaMs", { min: 1, max: 3_600_000 })`, which raises
+`BookApiError(400, "invalid_input")` when the value is absent. `deltaMs` appeared nowhere in
+the iOS tree, so **every** reading-session event 400'd and no reading time was ever recorded.
+The route also never returns a `sessionId`, so the client's `ReadingSessionResponse.sessionId`
+decoded to `nil` for every request and each heartbeat carried `sessionId: nil`.
+
+Evidence class: static, from deployed-revision backend source plus iOS source. Not a runtime
+probe — no network call was made from this work package.
+
+### What changed on iOS
+
+- `ReaderFeature` now posts `{bookId, deltaMs, occurredAt}` via a package-local
+  `Endpoints.postReadingTime(bookId:deltaMs:occurredAt:)`. `ReadingSessionResponse` is deleted;
+  nothing decodes a session id that the server does not issue.
+- `ReaderRepository` no longer models start / heartbeat / end. It exposes
+  `reportReadingTime(bookId:deltaMs:occurredAt:) -> Int`, returning what the server recorded, so
+  an unrecorded delta stays with the caller instead of being assumed written.
+- `ReadingSessionController` accounts active reading time locally against an injectable clock
+  and reports deltas. Each millisecond is claimed before the write and only the confirmed part is
+  deducted, which is what makes a retry or a repeated `onDisappear` non-double-counting.
+
+### What is still drifted (not in scope here)
+
+| Producer | Body it sends | Consequence |
+|---|---|---|
+| `Endpoints.postAudioSessionEvent` (`Networking`) | `{event, bookId, chapterNumber, sessionId, listeningSeconds, source}` | no `deltaMs` → `400 invalid_input`; listening time is never recorded |
+| `SyncDispatch.dispatchReadingSession` (`SyncEngine`) | `ReadingSessionPayload` = `{event, bookId, chapterId, sessionId}` | any queued `MutationKind.readingSession` replays a body the route rejects |
+
+Because of the second row, `ReadingSessionController` deliberately does **not** queue an
+unrecorded reading-time delta through the SYNC-03 outbox — that would convert a lost delta into
+a poisoned mutation. Reading *position*, the actual durability requirement, is persisted
+independently and is unaffected.
+
+### Registry note
+
+The backend contract registry marks `reading-session.post` as `matched()` with no
+`client_drift` flag and cites `postReadingSessionEvent@Endpoint.swift:181` as a producer. That
+entry is stale in both directions and should be revisited when the audio/sync producers are
+reconciled.

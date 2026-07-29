@@ -23,8 +23,9 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Book state to return from `getBookState`. Override to inject specific states.
     public var bookStateResponse: Result<BookStateResponse, Error>
 
-    /// The sessionId returned by `startReadingSession` (nil simulates server failure).
-    public var startSessionId: String? = "fake-session-id"
+    /// Whether `reportReadingTime` reports the delta as recorded. Set to `false`
+    /// to simulate a server that did not accept the write.
+    public var readingTimeIsRecorded = true
 
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
     public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
@@ -33,30 +34,22 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
     public var patchCursorError: AppError?
 
-    /// Recorded calls to `startReadingSession`.
-    public private(set) var startSessionCalls: [(bookId: String, chapterId: String)] = []
-
-    /// Recorded calls to `postReadingHeartbeat`.
-    public private(set) var heartbeatCalls: [HeartbeatCall] = []
-
-    /// Recorded calls to `endReadingSession`.
-    public private(set) var endSessionCalls: [SessionEventCall] = []
+    /// Recorded calls to `reportReadingTime`, in order.
+    public private(set) var readingTimeReports: [ReadingTimeReport] = []
 
     /// Number of times `getBookState` has been called — used in tests to poll
     /// for book-state task completion without a fixed sleep.
     public private(set) var getBookStateCalls: Int = 0
 
-    public struct HeartbeatCall: Sendable {
+    /// One reported window of active reading time.
+    public struct ReadingTimeReport: Sendable {
         public let bookId: String
-        public let chapterId: String
-        public let sessionId: String?
+        public let deltaMs: Int
+        public let occurredAt: Date
     }
 
-    public struct SessionEventCall: Sendable {
-        public let bookId: String
-        public let chapterId: String
-        public let sessionId: String?
-    }
+    /// Total milliseconds this fake has been asked to record.
+    public var totalReportedMs: Int { readingTimeReports.reduce(0) { $0 + $1.deltaMs } }
 
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
     private var positions: [String: Int] = [:]
@@ -91,17 +84,11 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         if let patchCursorError { throw patchCursorError }
     }
 
-    public func startReadingSession(bookId: String, chapterId: String) async -> String? {
-        startSessionCalls.append((bookId: bookId, chapterId: chapterId))
-        return startSessionId
-    }
-
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        heartbeatCalls.append(HeartbeatCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
-    }
-
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        endSessionCalls.append(SessionEventCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
+    public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
+        readingTimeReports.append(
+            ReadingTimeReport(bookId: bookId, deltaMs: deltaMs, occurredAt: occurredAt)
+        )
+        return readingTimeIsRecorded ? deltaMs : 0
     }
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {

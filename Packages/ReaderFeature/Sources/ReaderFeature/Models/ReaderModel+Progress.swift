@@ -51,13 +51,20 @@ extension ReaderModel {
         startCursorPatch(chapterId: chapterId, ticket: ticket)
     }
 
+    /// Runs one cursor PATCH to completion.
+    ///
+    /// The task captures `self` **strongly** on purpose. The most common way a
+    /// chapter-end advance is sent is `onDisappear`, and SwiftUI releases the
+    /// reader's `@State` model in the same teardown pass that delivers it — a
+    /// weak capture resolves to `nil` on exactly the exit path that matters, and
+    /// the reader's cross-device place never moves. The retain ends when the
+    /// request settles, so it cannot leak.
     private func startCursorPatch(chapterId: String, ticket: UInt64) {
         cursorPatchRequested = false
         let bId = bookId
         let repo = repository
         let target = chapterNumber
-        cursorPatchTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+        cursorPatchTask = Task { @MainActor [self] in
             guard (try? self.workPermit.validate(ticket)) != nil else {
                 self.cursorPatchTask = nil
                 return

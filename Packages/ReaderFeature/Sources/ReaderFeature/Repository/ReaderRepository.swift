@@ -2,10 +2,27 @@ import Foundation
 import Models
 import Persistence
 
+// MARK: - Reading-time limits
+
+/// The bounds the deployed `POST /book/me/reading-sessions` route enforces on
+/// the reading-time delta it accepts.
+///
+/// The route validates with `requireInteger(body.deltaMs, "deltaMs", { min: 1,
+/// max: 3_600_000 })` and answers `400 invalid_input` outside that range — and
+/// for a missing value. Mirrored here so the accrual logic and the transport
+/// agree on what is reportable without either guessing.
+public enum ReadingTimeLimits {
+    /// Smallest delta the route accepts. Anything below this is not reportable
+    /// and stays pending until it has grown.
+    public static let minDeltaMs = 1
+    /// Largest delta the route accepts in one request (one hour).
+    public static let maxDeltaMs = 60 * 60 * 1000
+}
+
 // MARK: - Protocol
 
-/// Data boundary for all reader I/O: content loading, cursor tracking, session heartbeats,
-/// and local reading-position persistence.
+/// Data boundary for all reader I/O: content loading, cursor tracking, reading-time
+/// reporting, and local reading-position persistence.
 ///
 /// Repositories are protocols so tests can inject in-memory fakes without the network.
 public protocol ReaderRepository: Sendable {
@@ -16,16 +33,20 @@ public protocol ReaderRepository: Sendable {
     /// the caller is responsible for never sending a lower chapter number).
     func patchBookCursor(bookId: String, chapterId: String) async throws
 
-    /// Starts a reading session and returns the server-assigned sessionId (nil on failure).
-    /// Fire-and-forget: failures are logged and never surface to the reader UI.
-    func startReadingSession(bookId: String, chapterId: String) async -> String?
-
-    /// Posts a heartbeat for an active reading session (fire-and-forget;
-    /// failures are swallowed so they never interrupt reading).
-    func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async
-
-    /// Ends a reading session. Fire-and-forget best-effort call.
-    func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async
+    /// Reports newly accrued active reading time for `bookId`.
+    ///
+    /// There is no server-side session identity to start or end: the deployed
+    /// route accumulates a per-day total from the deltas it is sent. Reporting is
+    /// therefore an *accounting* call, and the return value is what makes it
+    /// truthful — the caller keeps whatever was not recorded and reports it again
+    /// rather than assuming the write landed.
+    ///
+    /// - Parameters:
+    ///   - deltaMs: Milliseconds of active reading not yet reported.
+    ///   - occurredAt: When the reported window ended; the server buckets by day.
+    /// - Returns: How many of those milliseconds the server recorded. `0` means
+    ///   nothing was recorded. Never more than `deltaMs`.
+    func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int
 
     /// Fetches the book-level state including per-chapter applicationStates.
     /// Used to drive the two-axis completion display (knowledge + application).

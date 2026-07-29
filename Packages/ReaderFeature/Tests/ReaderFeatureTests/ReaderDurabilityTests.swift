@@ -1,6 +1,5 @@
 import Testing
 import Foundation
-import os
 import CoreKit
 import Models
 import Persistence
@@ -107,117 +106,228 @@ struct ReaderDurabilityTests {
 
     // MARK: - 2. Session lifecycle
 
-    @Test("a closed reading session is ended exactly once")
-    func sessionEndedExactlyOnce() async throws {
+    @Test("a repeated onDisappear reports the reader's time exactly once")
+    func readingTimeReportedExactlyOnce() async throws {
         let fake = FakeReaderRepository()
+        let clock = TestClock()
         let model = makeModel(repo: fake)
+        model.readingClock = clock.read
         model.load()
-        await waitUntil(timeout: .seconds(5)) { !fake.startSessionCalls.isEmpty }
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+        clock.advance(5)
 
         // SwiftUI can deliver onDisappear more than once for one presentation.
         model.onDisappear()
         model.onDisappear()
 
-        await waitUntil(timeout: .seconds(5)) { !fake.endSessionCalls.isEmpty }
+        await waitUntil(timeout: .seconds(5)) { !fake.readingTimeReports.isEmpty }
         try await Task.sleep(for: .milliseconds(100))
-        #expect(fake.endSessionCalls.count == 1)
+        #expect(fake.readingTimeReports.count == 1)
+        #expect(fake.totalReportedMs == 5_000)
+        #expect(fake.readingTimeReports.first?.bookId == "test-book")
     }
 
-    @Test("re-loading the reader ends the previous session before starting a new one")
-    func reloadEndsPreviousSession() async throws {
+    @Test("re-loading the reader reports the previous window before the new one accrues")
+    func reloadReportsPreviousWindowOnce() async throws {
         let fake = FakeReaderRepository()
+        let clock = TestClock()
         let model = makeModel(repo: fake)
+        model.readingClock = clock.read
         model.load()
-        await waitUntil(timeout: .seconds(5)) { fake.startSessionCalls.count == 1 }
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+        clock.advance(4)
 
         // Rapid open/close/open: a retry or chapter re-entry re-runs load().
         model.load()
-        await waitUntil(timeout: .seconds(5)) { fake.startSessionCalls.count == 2 }
+        await waitUntil(timeout: .seconds(5)) {
+            fake.readingTimeReports.count == 1 && model.session.isAccruing
+        }
+        clock.advance(3)
+        model.onDisappear()
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count == 2 }
         try await Task.sleep(for: .milliseconds(100))
 
-        #expect(fake.endSessionCalls.count == 1)
+        // Seven seconds were read. Seven are billed — not eleven, which is what a
+        // window that re-reports what the previous one already sent would produce.
+        #expect(fake.readingTimeReports.map(\.deltaMs) == [4_000, 3_000])
+        #expect(fake.totalReportedMs == 7_000)
     }
 
-    @Test("heartbeats stop when the account session is invalidated (A → sign out → B)")
-    func heartbeatsStopOnAccountInvalidation() async throws {
+    @Test("reading time stops being reported when the account session is invalidated (A → sign out → B)")
+    func reportingStopsOnAccountInvalidation() async throws {
         let permit = SessionWorkPermit()
         let fake = FakeReaderRepository()
         let model = makeModel(repo: fake, permit: permit)
-        model.heartbeatInterval = .milliseconds(10)
+        model.readingTimeReportInterval = .milliseconds(10)
         model.load()
-        await waitUntil(timeout: .seconds(5)) { fake.heartbeatCalls.count >= 2 }
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count >= 2 }
 
         // Account A signs out: the session scope is invalidated.
         permit.invalidate()
-        let atSignOut = fake.heartbeatCalls.count
+        let atSignOut = fake.readingTimeReports.count
 
         try await Task.sleep(for: .milliseconds(200))
-        #expect(fake.heartbeatCalls.count == atSignOut)
+        #expect(fake.readingTimeReports.count == atSignOut)
     }
 
-    @Test("no heartbeat outlives the reader that started it")
-    func heartbeatsStopWhenTheReaderIsTornDown() async throws {
+    @Test("no reading-time timer outlives the reader that started it")
+    func reportingStopsWhenTheReaderIsTornDown() async throws {
         let fake = FakeReaderRepository()
         var model: ReaderModel? = makeModel(repo: fake)
-        model?.heartbeatInterval = .milliseconds(10)
+        model?.readingTimeReportInterval = .milliseconds(10)
         model?.load()
-        await waitUntil(timeout: .seconds(5)) { fake.heartbeatCalls.count >= 2 }
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count >= 2 }
 
         // The screen is destroyed without an onDisappear (the AVPlayer
         // time-observer class of bug: a timer that survives its owner).
         model = nil
-        let atTeardown = fake.heartbeatCalls.count
+        let atTeardown = fake.readingTimeReports.count
 
         try await Task.sleep(for: .milliseconds(200))
-        #expect(fake.heartbeatCalls.count == atTeardown)
+        #expect(fake.readingTimeReports.count == atTeardown)
     }
 
-    @Test("a closed session never heartbeats again")
-    func closedSessionStopsHeartbeating() async throws {
+    @Test("a closed reader never reports again")
+    func closedReaderStopsReporting() async throws {
         let fake = FakeReaderRepository()
         let model = makeModel(repo: fake)
-        model.heartbeatInterval = .milliseconds(10)
+        model.readingTimeReportInterval = .milliseconds(10)
         model.load()
-        await waitUntil(timeout: .seconds(5)) { fake.heartbeatCalls.count >= 2 }
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count >= 2 }
 
         model.onDisappear()
         try await Task.sleep(for: .milliseconds(50))
-        let atClose = fake.heartbeatCalls.count
+        let atClose = fake.readingTimeReports.count
 
         try await Task.sleep(for: .milliseconds(200))
-        #expect(fake.heartbeatCalls.count == atClose)
+        #expect(fake.readingTimeReports.count == atClose)
     }
 
-    @Test("an idle reader stops accruing reading time, and resumes on activity")
-    func idleReaderStopsHeartbeating() async throws {
+    @Test("an idle reader stops accruing reading time, and resumes without back-filling")
+    func idleReaderStopsAccruing() async throws {
         let fake = FakeReaderRepository()
         let permit = SessionWorkPermit()
-        let clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
+        let clock = TestClock()
         let controller = ReadingSessionController(
             bookId: "test-book",
             repository: fake,
             workPermit: permit,
-            now: { clock.withLock { $0 } }
+            now: clock.read
         )
-        controller.heartbeatInterval = .milliseconds(10)
-        controller.start(chapterId: "ch-ah-1", ticket: try permit.begin())
-        await waitUntil(timeout: .seconds(5)) { fake.heartbeatCalls.count >= 2 }
+        controller.reportInterval = .milliseconds(10)
+        controller.start(ticket: try permit.begin())
+        await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
 
-        // The reader walks away with the app open: wall time passes, activity
-        // does not. Idle time must not be billed as reading time.
-        clock.withLock { $0.addTimeInterval(ReadingSessionController.inactivityThreshold + 1) }
-        try await Task.sleep(for: .milliseconds(60))
-        let whileIdle = fake.heartbeatCalls.count
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(fake.heartbeatCalls.count == whileIdle)
+        // Ten seconds of reading is ten seconds of reading time.
+        clock.advance(10)
+        await waitUntil(timeout: .seconds(5)) { fake.totalReportedMs >= 10_000 }
+        #expect(fake.totalReportedMs == 10_000)
 
-        // Reading resumes: the same session picks the clock back up.
+        // The reader walks away with the app open: wall time passes, activity does
+        // not. Only the inactivity grace window is billed — never the five minutes
+        // the app sat open on a table.
+        let grace = Int(ReadingSessionController.inactivityThreshold * 1_000)
+        clock.advance(ReadingSessionController.inactivityThreshold + 300)
+        await waitUntil(timeout: .seconds(5)) { fake.totalReportedMs > 10_000 }
+        try await Task.sleep(for: .milliseconds(100))
+        let whileIdle = fake.totalReportedMs
+        #expect(whileIdle == grace)
+
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(fake.totalReportedMs == whileIdle)
+
+        // Reading resumes: the idle gap is skipped, not back-filled.
         controller.markActivity()
-        await waitUntil(timeout: .seconds(5)) { fake.heartbeatCalls.count > whileIdle }
-        #expect(fake.heartbeatCalls.count > whileIdle)
+        clock.advance(2)
+        await waitUntil(timeout: .seconds(5)) { fake.totalReportedMs > whileIdle }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fake.totalReportedMs == whileIdle + 2_000)
+    }
+
+    @Test("closing the reader posts its teardown writes even if the screen is released")
+    func teardownWritesSurviveRelease() async throws {
+        let fake = FakeReaderRepository()
+        let clock = TestClock()
+        var model: ReaderModel? = makeModel(chapterNumber: 2, repo: fake)
+        model?.readingClock = clock.read
+        model?.load()
+        await waitForLoaded(try #require(model))
+        await waitUntil(timeout: .seconds(5)) { model?.session.isAccruing == true }
+        clock.advance(3)
+
+        // Tapping Done sets `readingFlow = nil`: SwiftUI delivers onDisappear and
+        // releases the `@State` model in the same teardown pass.
+        model?.onDisappear()
+        model = nil
+
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(fake.readingTimeReports.count == 1)
+        #expect(fake.totalReportedMs == 3_000)
+        #expect(fake.patchCursorCalls.count == 1)
     }
 
     // MARK: - 3. Reading-time accounting
+
+    @Test("reading time the server did not record is reported again, never twice, never lost")
+    func unrecordedReadingTimeIsHeldAndReReported() async throws {
+        let fake = FakeReaderRepository()
+        fake.readingTimeIsRecorded = false
+        let permit = SessionWorkPermit()
+        let clock = TestClock()
+        let controller = ReadingSessionController(
+            bookId: "test-book",
+            repository: fake,
+            workPermit: permit,
+            now: clock.read
+        )
+        // No periodic ticks: reports are driven explicitly so the accounting is exact.
+        controller.reportInterval = .seconds(600)
+        let ticket = try permit.begin()
+        controller.start(ticket: ticket)
+        await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
+
+        clock.advance(3)
+        controller.end(ticket: ticket)
+        await controller.settle()
+        #expect(fake.readingTimeReports.count == 1)
+        #expect(fake.readingTimeReports.first?.deltaMs == 3_000)
+        // The server did not record it, so the reader is still owed those seconds.
+        #expect(controller.unreportedMs == 3_000)
+
+        fake.readingTimeIsRecorded = true
+        controller.start(ticket: ticket)
+        await controller.settle()
+        #expect(fake.readingTimeReports.count == 2)
+        // Re-reported at its original size: a retry never bills six seconds for three.
+        #expect(fake.readingTimeReports.last?.deltaMs == 3_000)
+        #expect(controller.unreportedMs == 0)
+    }
+
+    @Test("reading time accrued after sign-out is held rather than billed to the next account")
+    func readingTimeIsNotBilledToTheWrongAccount() async throws {
+        let fake = FakeReaderRepository()
+        let permit = SessionWorkPermit()
+        let clock = TestClock()
+        let controller = ReadingSessionController(
+            bookId: "test-book",
+            repository: fake,
+            workPermit: permit,
+            now: clock.read
+        )
+        controller.reportInterval = .seconds(600)
+        let ticket = try permit.begin()
+        controller.start(ticket: ticket)
+        await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
+
+        clock.advance(8)
+        // Account A signs out before the window is reported.
+        permit.invalidate()
+        controller.end(ticket: ticket)
+        await controller.settle()
+
+        #expect(fake.readingTimeReports.isEmpty)
+        #expect(controller.unreportedMs == 8_000)
+    }
 
     // MARK: - 4. Honest offline / failure treatment
 
@@ -290,71 +400,5 @@ struct ReaderDurabilityTests {
 
         await waitUntil(timeout: .seconds(5)) { fake.patchCursorCalls.count == 2 }
         #expect(fake.patchCursorCalls.count == 2)
-    }
-
-    @Test("a retryable cursor failure is queued for convergence, never dropped")
-    func retryableCursorFailureIsQueued() async throws {
-        let container = try makeDurableContainer()
-        let client = MockAPIClient()
-        await client.setDefault(
-            .failure(.server(code: "internal", message: "boom", requestId: nil))
-        )
-        let repository = makeLiveRepository(client: client, container: container)
-
-        // Neither applied nor lost: the advance is persisted for the outbox.
-        // (True on both reachability branches — offline queues it too.)
-        try await repository.patchBookCursor(bookId: "book-a", chapterId: "ch-a-2")
-
-        let mutations = try container.mainContext.fetch(FetchDescriptor<PendingMutation>())
-        #expect(mutations.count == 1)
-        let mutation = try #require(mutations.first)
-        #expect(mutation.kindRaw == MutationKind.progressCursor.rawValue)
-        #expect(mutation.userId == "account-a")
-        let payload = try mutation.decodePayload(as: QueuedCursor.self)
-        #expect(payload.bookId == "book-a")
-        #expect(payload.chapterId == "ch-a-2")
-    }
-
-    @Test("a cursor advance with nowhere durable to go reports failure instead of success")
-    func cursorFailureWithoutStoreIsReported() async throws {
-        let client = MockAPIClient()
-        await client.setDefault(
-            .failure(.server(code: "internal", message: "boom", requestId: nil))
-        )
-        let repository = makeLiveRepository(client: client, container: nil)
-
-        await #expect(throws: (any Error).self) {
-            try await repository.patchBookCursor(bookId: "book-a", chapterId: "ch-a-2")
-        }
-    }
-
-    // MARK: - Live-repository helpers
-
-    /// Mirrors the payload `LiveReaderRepository` queues for a cursor advance.
-    private struct QueuedCursor: Codable {
-        let bookId: String
-        let chapterId: String
-    }
-
-    private func makeDurableContainer() throws -> ModelContainer {
-        let schema = Schema(PersistenceSchemaV8.models)
-        return try ModelContainer(
-            for: schema,
-            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        )
-    }
-
-    private func makeLiveRepository(
-        client: MockAPIClient,
-        container: ModelContainer?
-    ) -> LiveReaderRepository {
-        let suite = "ReaderDurabilityTests.\(UUID().uuidString)"
-        return LiveReaderRepository(
-            client: client,
-            store: KeyValueStore(defaults: UserDefaults(suiteName: suite)!),
-            container: container,
-            reachability: ReachabilityService(),
-            accountID: "account-a"
-        )
     }
 }

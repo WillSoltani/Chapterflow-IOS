@@ -30,8 +30,8 @@ public enum ReaderPhase {
 ///   launches — survives font-size and theme changes by construction.
 /// - PATCHes the server cursor forward-only (never claims unlock/completion;
 ///   gating stays server-truth).
-/// - Delegates the reading-session lifecycle (start on load, heartbeat while the
-///   reader is active, exactly one end on close) to ``ReadingSessionController``,
+/// - Delegates reading-time accounting (accrue while the reader is active, report
+///   periodically, report once more on close) to ``ReadingSessionController``,
 ///   which is the sole owner of that state.
 /// - Exposes `readPercent`, `isAtChapterEnd`, and `showQuizCTA` for the UI,
 ///   driven by the scroll-position feedback loop through `ReaderControlsModel`.
@@ -162,8 +162,8 @@ public final class ReaderModel {
     /// Initialised from `BookProgress.currentChapterNumber`.
     @ObservationIgnored private var serverCursorChapterNumber: Int = 0
 
-    /// Sole owner of the reading-session lifecycle for this screen.
-    @ObservationIgnored private let session: ReadingSessionController
+    /// Sole owner of reading-time accounting for this screen.
+    @ObservationIgnored let session: ReadingSessionController
 
     /// The in-flight cursor PATCH, if any. Repeated chapter-end scrolls coalesce
     /// onto it instead of fanning out into duplicate requests.
@@ -191,7 +191,7 @@ public final class ReaderModel {
     /// readPercent threshold above which the quiz CTA appears.
     public static let quizCTAThreshold: Double = 0.85
 
-    /// Seconds of scroll inactivity after which heartbeats are suppressed.
+    /// Seconds of scroll inactivity after which reading time stops accruing.
     /// Avoids counting idle time (e.g. user walked away with reader open).
     static let inactivityThreshold: TimeInterval = ReadingSessionController.inactivityThreshold
 
@@ -204,13 +204,23 @@ public final class ReaderModel {
     /// Override to `.zero` in unit tests so position saves are observable synchronously.
     public var scrollSaveDelay: Duration = .milliseconds(500)
 
-    /// How long the heartbeat loop waits between reading-session heartbeats.
+    /// How long the reader waits between reading-time reports.
     ///
-    /// Production value is 30 s. Tests shorten it so session-lifecycle behaviour
+    /// Production value is 30 s. Tests shorten it so accounting behaviour
     /// (account invalidation, teardown) is observable without a 30-second wait.
-    public var heartbeatInterval: Duration {
-        get { session.heartbeatInterval }
-        set { session.heartbeatInterval = newValue }
+    public var readingTimeReportInterval: Duration {
+        get { session.reportInterval }
+        set { session.reportInterval = newValue }
+    }
+
+    /// Test seam for the wall clock reading-time accrual reads.
+    ///
+    /// Production leaves this at `Date.init`. Tests replace it before `load()` so
+    /// "idle time is not reading time" and "this many milliseconds were reported"
+    /// are deterministic rather than dependent on how fast the machine ran.
+    var readingClock: @Sendable () -> Date {
+        get { session.now }
+        set { session.now = newValue }
     }
 
     // MARK: - Init
@@ -256,8 +266,8 @@ public final class ReaderModel {
         recommendationTask?.cancel()
         navTask?.cancel()
         scrollSaveTask?.cancel()
-        // Close any session this screen already opened, so a rapid re-entry cannot
-        // leave two sessions accruing time for the same reader.
+        // Report whatever this screen already accrued, so a rapid re-entry cannot
+        // merge two chapters' reading into one report or count either twice.
         session.end(ticket: ticket)
         try? workPermit.commit(ticket) {
             phase = .loading
@@ -275,13 +285,16 @@ public final class ReaderModel {
         }
     }
 
-    /// Stops heartbeats and fires a best-effort session end + cursor PATCH.
+    /// Stops accruing reading time and fires the teardown writes: the reader's
+    /// position, its accrued reading time, and the cursor advance.
     /// Call from `.onDisappear` on the hosting view.
     ///
     /// Safe to call more than once — SwiftUI can deliver `onDisappear` repeatedly
-    /// for one presentation, and the session is ended exactly once regardless.
+    /// for one presentation, and the reading time is reported exactly once
+    /// regardless. All three writes are made to survive this model being released
+    /// in the same teardown pass that delivered `onDisappear`.
     public func onDisappear() {
-        session.stopHeartbeats()
+        session.stopReporting()
         scrollSaveTask?.cancel()
         loadTask?.cancel()
         bookStateTask?.cancel()
@@ -424,10 +437,10 @@ public final class ReaderModel {
                 analytics.track(.chapterOpened(bookId: bookId, chapter: chapterNumber))
             }
 
-            // Open the reading session. The controller owns start/heartbeat/end and
-            // guarantees one session per screen and one `end` per `start`.
+            // Begin accruing reading time. The controller owns the accounting and
+            // guarantees each millisecond is reported at most once.
             let chapterId = chapter.chapterId
-            session.start(chapterId: chapterId, ticket: ticket)
+            session.start(ticket: ticket)
 
             // Fetch book state for the application axis (best-effort, does not block).
             fetchBookState(chapterId: chapterId, ticket: ticket)
