@@ -361,7 +361,15 @@ struct ExplicitDispatchOutcomeTests {
         let container = explicitOutcomeContainer
         _ = try freshExplicitOutcomeContext()
         let client = OutcomeRecordingClient()
-        let engine = SyncEngine(apiClient: client, container: container)
+        // Completeness check across kinds: every kind the outbox accepts reaches
+        // transport when the backend serves its route. `.notebookDelete` targets
+        // an entry-scoped route the deployed backend does NOT serve; that refusal
+        // is pinned separately in NotebookEntryRouteFailClosedTests.
+        let engine = SyncEngine(
+            apiClient: client,
+            container: container,
+            notebookEntryRoutes: .available
+        )
         let snapshot = try makeSnapshot(for: kind)
 
         let outcome = try await engine.dispatchMutation(snapshot)

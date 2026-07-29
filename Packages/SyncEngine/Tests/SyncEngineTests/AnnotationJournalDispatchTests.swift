@@ -67,9 +67,14 @@ struct AnnotationJournalDispatchTests {
         ) != nil)
 
         let deleteClient = AnnotationRecordingClient(responseJSON: "{\"deleted\":true}")
+        // The entry-scoped delete route does not exist on the deployed backend
+        // (see NotebookEntryRouteFailClosedTests, which pins the refusal on the
+        // production default). This case describes the transport/journal
+        // machinery for the world in which the backend serves it.
         let deleteEngine = SyncEngine(
             apiClient: deleteClient,
-            container: annotationJournalContainer
+            container: annotationJournalContainer,
+            notebookEntryRoutes: .available
         )
         await deleteEngine.drainAndWait(userId: "account-a")
 
@@ -188,7 +193,13 @@ struct AnnotationJournalDispatchTests {
             insertAnnotationDelete(in: context)
             try context.save()
             let client = AnnotationRecordingClient(stubbedError: error)
-            let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
+            // Transport-failure semantics for the entry-scoped delete, described
+            // for the world in which the backend serves that route.
+            let engine = SyncEngine(
+                apiClient: client,
+                container: annotationJournalContainer,
+                notebookEntryRoutes: .available
+            )
 
             await engine.drainAndWait(userId: "account-a")
 
@@ -216,7 +227,14 @@ struct AnnotationJournalDispatchTests {
         insertAnnotationDelete(in: context)
         try context.save()
         let client = AnnotationRecordingClient(stubbedError: .notFound)
-        let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
+        // A 404 for an entry the server no longer knows about, in the world where
+        // the route itself exists. The deployed world never sends the request at
+        // all — see NotebookEntryRouteFailClosedTests.
+        let engine = SyncEngine(
+            apiClient: client,
+            container: annotationJournalContainer,
+            notebookEntryRoutes: .available
+        )
 
         await engine.drainAndWait(userId: "account-a")
 
@@ -242,7 +260,13 @@ struct AnnotationJournalDispatchTests {
         insertAnnotationDelete(in: context)
         try context.save()
         let client = AnnotationCancellationClient()
-        let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
+        // Cancellation semantics of the entry-scoped delete, described for the
+        // world in which the backend serves that route.
+        let engine = SyncEngine(
+            apiClient: client,
+            container: annotationJournalContainer,
+            notebookEntryRoutes: .available
+        )
 
         await engine.triggerDrain(userId: "account-a")
         await client.waitUntilFirstCallStarts()
@@ -272,7 +296,13 @@ struct AnnotationJournalDispatchTests {
         insertAnnotationDelete(in: context)
         try context.save()
         let client = AnnotationRecordingClient(responseJSON: "{\"deleted\":true}")
-        let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
+        // Pins the exact wire call for the world in which the backend serves the
+        // entry-scoped route. On the deployed default nothing is sent at all.
+        let engine = SyncEngine(
+            apiClient: client,
+            container: annotationJournalContainer,
+            notebookEntryRoutes: .available
+        )
 
         await engine.drainAndWait(userId: "account-a")
 

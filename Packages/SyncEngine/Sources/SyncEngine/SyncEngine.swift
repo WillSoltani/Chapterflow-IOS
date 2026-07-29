@@ -107,6 +107,11 @@ public actor SyncEngine {
     let apiClient: any APIClientProtocol
     let store: SyncStore
 
+    /// Which notebook mutation routes the deployed backend can actually serve.
+    /// Production uses ``NotebookEntryRouteAvailability/deployed``; a mutation the
+    /// deployed API has no route for is refused before transport, never sent.
+    let notebookEntryRoutes: NotebookEntryRouteAvailability
+
     // MARK: - State
 
     /// In-memory ownership of quiz session IDs within a single drain pass.
@@ -131,10 +136,15 @@ public actor SyncEngine {
 
     // MARK: - Init
 
-    public init(apiClient: any APIClientProtocol, container: ModelContainer) {
+    public init(
+        apiClient: any APIClientProtocol,
+        container: ModelContainer,
+        notebookEntryRoutes: NotebookEntryRouteAvailability = .deployed
+    ) {
         self.apiClient = apiClient
         self.store = SyncStore(modelContainer: container)
         self.status = SyncStatus()
+        self.notebookEntryRoutes = notebookEntryRoutes
     }
 
     // MARK: - Lifecycle

@@ -21,8 +21,56 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
     /// held (never deleted) and exposed as a quarantine count so it stops being
     /// retried forever — the terminal-error policy required by AGENTS §13.
     case terminalRetryExhausted = "terminal_retry_exhausted"
+    /// The deployed backend exposes no route that could apply this mutation, so
+    /// nothing was sent. The row is held and counted; it is never a no-op.
+    case routeUnavailable = "route_unavailable"
 
     var safeCode: String { "sync.quarantine.\(rawValue)" }
+}
+
+// MARK: - Deployed-route availability
+
+/// Whether the deployed backend serves the **entry-scoped** notebook routes.
+///
+/// Verified by reading the read-only backend reference at `ef6f6a7ee`:
+/// `app/app/api/book/me/notebook/` contains `route.ts` and nothing else. There is
+/// no `[entryId]` segment on disk, so `PATCH /book/me/notebook/{entryId}` and
+/// `DELETE /book/me/notebook/{entryId}` resolve to **no handler**. The collection
+/// route's own PATCH/DELETE address *highlights* only (`highlightId` in the body /
+/// `?id=` in the query) and accept only `color` / `snippet` / `anchor`.
+///
+/// A request that can only 404 is not a write attempt. The engine therefore does
+/// not send it: the journal row is quarantined (held, counted, bytes untouched)
+/// and the hidden local row is restored, because an unconfirmed delete is
+/// *unknown*, never *done*.
+///
+/// Correcting the producer paths is routed — see
+/// `contracts/native-ios/v1/contract-drift-ledger.json` (`notebook.delete`,
+/// `notebook.patch`). When the backend ships the entry-scoped routes, flip the
+/// composition root to ``available`` in the same change. Rows refused *before*
+/// that flip are quarantined — held and counted, never deleted — so that change
+/// must also requeue them; quarantined rows are deliberately excluded from
+/// automatic drains and will not replay on their own.
+///
+/// The `EngagementFeature` notebook hub carries its own
+/// `NotebookRouteAvailability` for the same fact. That copy governs a screen with
+/// no production construction site; this one governs the dispatcher the reader
+/// actually reaches. Both must be flipped together.
+public struct NotebookEntryRouteAvailability: Sendable, Equatable {
+
+    /// `true` when `PATCH`/`DELETE /book/me/notebook/{entryId}` exist server-side.
+    public let entryScopedMutations: Bool
+
+    public init(entryScopedMutations: Bool) {
+        self.entryScopedMutations = entryScopedMutations
+    }
+
+    /// What the deployed backend actually serves today.
+    public static let deployed = NotebookEntryRouteAvailability(entryScopedMutations: false)
+
+    /// The world in which the entry-scoped routes exist. The single value to
+    /// promote to ``deployed`` when the backend ships them.
+    public static let available = NotebookEntryRouteAvailability(entryScopedMutations: true)
 }
 
 private struct StoredPayloadDecodeFailure: Error, Sendable {}
@@ -87,7 +135,10 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: NotebookWritePayload.self)
         if let entryId = payload.entryId {
-            // Update existing entry.
+            // Update existing entry — refused unless the backend serves the route.
+            guard notebookEntryRoutes.entryScopedMutations else {
+                return .quarantined(.routeUnavailable)
+            }
             let body = NotebookUpdateRequest(content: payload.content, tags: nil)
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
@@ -142,6 +193,9 @@ extension SyncEngine {
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: HighlightWritePayload.self)
         if let entryId = payload.entryId {
+            guard notebookEntryRoutes.entryScopedMutations else {
+                return .quarantined(.routeUnavailable)
+            }
             let body = NotebookUpdateRequest(content: nil, tags: nil)
             let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
@@ -194,6 +248,15 @@ extension SyncEngine {
         let payload = try decodeStoredPayload(snapshot, as: NotebookDeletePayload.self)
         guard !payload.localAnnotationId.isEmpty, !payload.serverEntryId.isEmpty else {
             return .quarantined(.missingRequiredField)
+        }
+        guard notebookEntryRoutes.entryScopedMutations else {
+            // Nothing is sent. The entry is still in the user's account, so the
+            // hidden local row is restored rather than left looking deleted.
+            try await store.restoreRefusedAnnotationDelete(
+                localAnnotationId: payload.localAnnotationId,
+                serverEntryId: payload.serverEntryId
+            )
+            return .quarantined(.routeUnavailable)
         }
         let endpoint = Endpoints.deleteNotebookEntry(entryId: payload.serverEntryId)
         let _: NotebookDeleteResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
