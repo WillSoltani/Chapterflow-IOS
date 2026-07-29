@@ -111,6 +111,15 @@ public final class SavedBooksStore {
 
     /// Re-reads the account's saved set. The repository error is rethrown
     /// unchanged so each screen keeps mapping it into its own lane state.
+    ///
+    /// A FAILED read is **unknown, never empty**: the error propagates before
+    /// any state is touched, so ``confirmedBookIds``, ``hasConfirmedSet`` and
+    /// every pending desire survive it untouched and the bookmarks already on
+    /// screen stay exactly as they were (AGENTS §15). Only a set the server
+    /// actually answered with reaches ``adopt(_:)`` — including a legitimately
+    /// empty one for an account that has saved nothing. This holds whatever the
+    /// transport does: a repository that cannot reach the server must throw,
+    /// never return a fabricated empty success.
     public func load() async throws {
         let ids = try await repository.getSaved()
         adopt(ids)
@@ -118,6 +127,9 @@ public final class SavedBooksStore {
 
     /// Commits a server-confirmed set. A desire the server has now answered is
     /// settled; one the user has made since is kept so it can still be written.
+    ///
+    /// Call this ONLY with a value the server returned. A failed or unreachable
+    /// read has no value to commit — leave the confirmed set alone.
     public func adopt(_ ids: some Sequence<String>) {
         generation &+= 1
         confirmedBookIds = Set(ids)

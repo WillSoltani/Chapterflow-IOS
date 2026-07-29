@@ -37,6 +37,12 @@ public final class LibraryModel {
     /// control with nothing to flip (AGENTS §3).
     public var canToggleSaved: Bool { savedBooksStore.hasConfirmedSet }
 
+    /// True when the last refresh could not reach the server but content from a
+    /// prior successful load — the cached catalog and every bookmark on it — is
+    /// still on screen. Drives the quiet offline banner instead of an error wall
+    /// (DESIGN_LANGUAGE_SPEC §State treatments; AGENTS §15).
+    public private(set) var isShowingCachedContentOffline = false
+
     public var searchQuery: String = ""
     public var selectedCategory: String? = nil
     public var showSavedOnly: Bool = false
@@ -85,20 +91,74 @@ public final class LibraryModel {
     // MARK: - Actions
 
     /// Fetches catalog and saved state concurrently.
+    ///
+    /// The two lanes are gathered concurrently and committed together in one
+    /// deterministic step, so neither can race the other into the screen state.
+    /// An offline refresh keeps BOTH the cached catalog and the last confirmed
+    /// saved set on screen behind the quiet offline banner: unreachable is
+    /// unknown, not empty, so nothing is adopted and no bookmark disappears
+    /// (AGENTS §15). Any other failure keeps the error wall it has always shown.
     public func fetch() async {
         loadState = .loading
-        do {
-            async let catalogTask = repository.getCatalog()
-            async let savedTask = repository.getSaved()
-            let (catalog, saved) = try await (catalogTask, savedTask)
-            allBooks = catalog
-            savedBooksStore.adopt(saved)
-            loadState = .loaded
-        } catch let appErr as AppError {
-            loadState = .error(appErr.errorDescription ?? appErr.code)
-        } catch {
-            loadState = .error(error.localizedDescription)
+        async let catalogTask = catalogOutcome()
+        async let savedTask = savedOutcome()
+        let (catalog, saved) = await (catalogTask, savedTask)
+        commit(catalog: catalog, saved: saved)
+    }
+
+    private func catalogOutcome() async -> Result<[BookCatalogItem], any Error> {
+        do { return .success(try await repository.getCatalog()) } catch { return .failure(error) }
+    }
+
+    private func savedOutcome() async -> Result<[String], any Error> {
+        do { return .success(try await repository.getSaved()) } catch { return .failure(error) }
+    }
+
+    private func commit(
+        catalog: Result<[BookCatalogItem], any Error>,
+        saved: Result<[String], any Error>
+    ) {
+        var isOffline = false
+        var failure: String?
+
+        switch catalog {
+        case .success(let books):
+            allBooks = books
+        case .failure(let error):
+            if error is CancellationError { return } // benign stop (AGENTS §9)
+            if Self.isOffline(error), !allBooks.isEmpty {
+                isOffline = true
+            } else {
+                failure = Self.message(for: error)
+            }
         }
+
+        switch saved {
+        case .success(let ids):
+            savedBooksStore.adopt(ids)
+        case .failure(let error):
+            if error is CancellationError { return }
+            // Deliberately adopt NOTHING: a read that failed has no value, so
+            // the last confirmed set and every bookmark drawn from it stand.
+            if Self.isOffline(error) {
+                isOffline = true
+            } else if failure == nil {
+                failure = Self.message(for: error)
+            }
+        }
+
+        loadState = failure.map(LoadState.error) ?? .loaded
+        isShowingCachedContentOffline = isOffline && failure == nil
+    }
+
+    private static func isOffline(_ error: any Error) -> Bool {
+        guard let appError = error as? AppError, case .offline = appError else { return false }
+        return true
+    }
+
+    private static func message(for error: any Error) -> String {
+        guard let appError = error as? AppError else { return error.localizedDescription }
+        return appError.errorDescription ?? appError.code
     }
 
     /// Optimistically toggles the saved state for a book through the shared owner.

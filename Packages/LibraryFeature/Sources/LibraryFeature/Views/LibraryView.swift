@@ -204,6 +204,20 @@ public struct LibraryView: View {
 
     private var catalogList: some View {
         List {
+            // Offline refresh: the cached catalog and the bookmarks confirmed
+            // before the drop stay on screen behind this quiet banner rather
+            // than being replaced by an error wall or silently emptied.
+            if model.isShowingCachedContentOffline {
+                Section {
+                    OfflineBannerView(isOffline: true)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
+                                                  bottom: 0, trailing: .cfSpacing16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
             // Category filter chips
             if !model.allCategories.isEmpty {
                 Section {

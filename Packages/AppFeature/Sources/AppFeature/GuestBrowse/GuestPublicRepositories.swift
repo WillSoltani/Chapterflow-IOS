@@ -3,6 +3,12 @@ import LibraryFeature
 import Models
 
 /// Public-only guest facade. It never constructs or reaches an account graph.
+///
+/// The private lanes answer empty rather than throwing, and that is NOT the
+/// fabricate-empty-when-offline shape `LiveLibraryRepository` must avoid: for a
+/// guest there is no account, so "no progress" and "no saved books" are the
+/// permanent, knowable truth of this composition, not an unreachable server.
+/// Nothing cached can be erased by it — a guest never confirmed a private set.
 struct GuestPublicLibraryRepository: LibraryRepository {
     let base: any LibraryRepository
 
