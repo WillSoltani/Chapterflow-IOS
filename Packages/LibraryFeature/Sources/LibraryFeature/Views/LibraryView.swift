@@ -61,6 +61,7 @@ public struct LibraryView: View {
     ) {
         _model = State(initialValue: LibraryModel(
             repository: repository,
+            isGuest: isGuest,
             savedBooks: savedBooks
                 ?? SavedBooksStore(repository: repository, workPermit: workPermit)
         ))
@@ -104,6 +105,17 @@ public struct LibraryView: View {
         guard canSaveFromShelf else { return nil }
         return { performSave(bookId) }
     }
+
+    /// Whether the "Saved" filter chip is offered.
+    ///
+    /// Same honesty rule as the bookmark itself: the chip claims the app knows
+    /// which books the account saved, so it is withdrawn while that set is
+    /// unknown (a saved lane that never confirmed — offline, 401, 500). Showing
+    /// it there would filter the shelf against an empty *unknown* set and answer
+    /// "No Results for 'saved books'", stating the account has nothing saved at
+    /// the one moment the app provably does not know (AGENTS §3, §15). The
+    /// saved-lane error row with its retry is what the reader gets instead.
+    var showsSavedFilterChip: Bool { model.canFilterBySaved }
 
     /// The bookmark handler handed to child screens, `nil` when the affordance
     /// must not be rendered at all.
@@ -218,6 +230,19 @@ public struct LibraryView: View {
                 }
             }
 
+            // The saved lane degrades on its own: when it has nothing to show
+            // and failed, it says so HERE, with a retry that reloads only that
+            // lane — the cached catalog below is untouched (AGENTS §15).
+            if model.shouldShowSavedError {
+                Section {
+                    savedLaneErrorRow
+                        .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
+                                                  bottom: 0, trailing: .cfSpacing16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
             // Category filter chips
             if !model.allCategories.isEmpty {
                 Section {
@@ -266,8 +291,10 @@ public struct LibraryView: View {
             HStack(spacing: .cfSpacing8) {
                 // "All" chip
                 categoryChip(nil)
-                // Saved chip
-                savedChip
+                // Saved chip — only while the saved set is actually known.
+                if showsSavedFilterChip {
+                    savedChip
+                }
                 ForEach(model.allCategories, id: \.self) { cat in
                     categoryChip(cat)
                 }
@@ -346,14 +373,53 @@ public struct LibraryView: View {
         }
     }
 
+    // MARK: - Saved-lane error (fault isolation — AGENTS §15)
+
+    /// A lane-scoped treatment: it names the lane, says plainly that the saved
+    /// books could not be read, and retries ONLY that lane. It never replaces
+    /// the catalog, which is a different lane and still valid.
+    private var savedLaneErrorRow: some View {
+        HStack(alignment: .center, spacing: .cfSpacing8) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.cf(.subhead))
+                .foregroundStyle(Color.cfStateDanger)
+                .accessibilityHidden(true)
+            Text("We couldn't load your saved books.")
+                .cfTextStyle(.subhead)
+                .foregroundStyle(Color.cfContentSecondary)
+            Spacer(minLength: .cfSpacing8)
+            Button("Try Again") { Task { await model.retrySaved() } }
+                .buttonStyle(.bordered)
+                .tint(Color.cfAccent)
+                .controlSize(.small)
+        }
+    }
+
     // MARK: - Empty filter result
 
+    /// The empty state for the current filter combination.
+    ///
+    /// The saved filter is not a search, so it does not borrow search copy: an
+    /// account with a confirmed-but-empty saved set is told what saving does,
+    /// not to check its spelling. (The unknown-set case never reaches here —
+    /// the chip is withdrawn and the filter is inert while the set is unknown.)
+    @ViewBuilder
     private var emptyFilterResult: some View {
-        ContentUnavailableView.search(text: model.searchQuery.isEmpty
-            ? (model.showSavedOnly ? "saved books" : model.selectedCategory ?? "books")
-            : model.searchQuery)
-        .frame(maxWidth: .infinity)
-        .padding(.top, .cfSpacing40)
+        if model.isSavedFilterActive && model.searchQuery.isEmpty {
+            ContentUnavailableView {
+                Label("No Saved Books", systemImage: "bookmark")
+            } description: {
+                Text("Books you save are kept here for later.")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, .cfSpacing40)
+        } else {
+            ContentUnavailableView.search(text: model.searchQuery.isEmpty
+                ? (model.selectedCategory ?? "books")
+                : model.searchQuery)
+            .frame(maxWidth: .infinity)
+            .padding(.top, .cfSpacing40)
+        }
     }
 
     // MARK: - Error

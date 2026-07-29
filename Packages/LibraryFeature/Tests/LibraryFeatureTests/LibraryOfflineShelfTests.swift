@@ -75,13 +75,36 @@ struct LibraryOfflineShelfTests {
         #expect(!model.canToggleSaved)
     }
 
-    @Test("Library: a non-offline saved failure keeps the error wall it always showed")
-    func libraryServerFailureStillErrors() async {
+    /// Contract CHANGED deliberately (round 4): a non-offline saved-lane failure
+    /// used to be folded into the screen state, so a 500 on `GET /book/me/saved`
+    /// replaced the whole tab — cached catalog and confirmed bookmarks included —
+    /// with an error wall. That erased valid content over a lane that is not the
+    /// catalog (AGENTS §15). The saved lane now degrades on its own, exactly as
+    /// it does on Home and Discover; a CATALOG failure still walls the screen
+    /// (`libraryCatalogFailureStillErrors`), because the catalog IS the screen.
+    @Test("Library: a non-offline saved failure degrades the lane, not the tab")
+    func librarySavedServerFailureSparesTheCatalog() async {
         let repository = FaultInjectingLibraryRepository(catalog: Fixtures.books)
         let model = LibraryModel(repository: repository)
         await model.fetch()
 
         await repository.setSavedError(.server(code: "internal", message: "boom", requestId: nil))
+        await model.fetch()
+
+        #expect(!isError(model.loadState))
+        #expect(model.allBooks.count == Fixtures.books.count)
+        #expect(model.savedState.isError, "the failure is recorded on the lane that had it")
+        #expect(!model.isShowingCachedContentOffline)
+    }
+
+    @Test("Library: a catalog failure still shows the whole-screen error wall")
+    func libraryCatalogFailureStillErrors() async {
+        let repository = FaultInjectingLibraryRepository(catalog: Fixtures.books)
+        let model = LibraryModel(repository: repository)
+        await model.fetch()
+
+        await repository.setCatalogError(
+            .server(code: "internal", message: "boom", requestId: nil))
         await model.fetch()
 
         #expect(isError(model.loadState))
