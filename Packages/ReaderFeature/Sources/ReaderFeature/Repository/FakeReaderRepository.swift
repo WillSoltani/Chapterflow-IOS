@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import CoreKit
 import Models
 import Persistence
 
@@ -27,6 +28,10 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
     public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
+
+    /// When non-nil, `patchBookCursor` records the call and then throws this error.
+    /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
+    public var patchCursorError: AppError?
 
     /// Recorded calls to `startReadingSession`.
     public private(set) var startSessionCalls: [(bookId: String, chapterId: String)] = []
@@ -83,6 +88,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         patchCursorCalls.append((bookId: bookId, chapterId: chapterId))
+        if let patchCursorError { throw patchCursorError }
     }
 
     public func startReadingSession(bookId: String, chapterId: String) async -> String? {

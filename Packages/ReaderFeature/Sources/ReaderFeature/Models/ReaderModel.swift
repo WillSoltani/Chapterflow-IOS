@@ -187,6 +187,12 @@ public final class ReaderModel {
     /// Override to `.zero` in unit tests so position saves are observable synchronously.
     public var scrollSaveDelay: Duration = .milliseconds(500)
 
+    /// How long the heartbeat loop waits between reading-session heartbeats.
+    ///
+    /// Production value is 30 s. Tests shorten it so session-lifecycle behaviour
+    /// (account invalidation, teardown) is observable without a 30-second wait.
+    public var heartbeatInterval: Duration = .seconds(30)
+
     // MARK: - Init
 
     public init(
@@ -324,9 +330,10 @@ public final class ReaderModel {
         let chapterId = controlsModel.resolvedChapter.chapterId
         let bId = bookId
         let repo = repository
+        let interval = heartbeatInterval
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: interval)
                 guard !Task.isCancelled else { return }
                 // Skip the heartbeat if the reader has been idle for too long.
                 let lastActivity = await self?.lastActivityDate ?? Date.distantPast
