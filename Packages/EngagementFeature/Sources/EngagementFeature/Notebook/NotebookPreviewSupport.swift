@@ -141,68 +141,6 @@ extension NotebookModel {
     }
 }
 
-// MARK: - SavedBooksModel preview
-
-extension SavedBooksModel {
-    static var preview: SavedBooksModel {
-        let repo = NotebookRepository.preview
-        let catalog = BookCatalogItem.previewCatalog
-        let model = SavedBooksModel(repository: repo) { catalog }
-        model.seedForPreview(
-            savedBookIds: ["atomic-habits", "deep-work"],
-            catalog: catalog,
-            state: .loaded
-        )
-        return model
-    }
-}
-
-// MARK: - BookCatalogItem preview fixtures (local to EngagementFeature)
-
-extension BookCatalogItem {
-    static let previewCatalog: [BookCatalogItem] = [
-        BookCatalogItem(
-            bookId: "atomic-habits",
-            title: "Atomic Habits",
-            author: "James Clear",
-            categories: ["Self-Help"],
-            tags: ["habits", "productivity"],
-            cover: Cover(emoji: "⚡️", color: "1A3B6E"),
-            variantFamily: .emh,
-            status: "published",
-            latestVersion: 1,
-            currentPublishedVersion: 1,
-            updatedAt: "2024-01-01T00:00:00Z"
-        ),
-        BookCatalogItem(
-            bookId: "deep-work",
-            title: "Deep Work",
-            author: "Cal Newport",
-            categories: ["Productivity"],
-            tags: ["focus", "work"],
-            cover: Cover(emoji: "🎯", color: "2D5A27"),
-            variantFamily: .emh,
-            status: "published",
-            latestVersion: 1,
-            currentPublishedVersion: 1,
-            updatedAt: "2024-01-01T00:00:00Z"
-        ),
-        BookCatalogItem(
-            bookId: "thinking-fast-and-slow",
-            title: "Thinking, Fast and Slow",
-            author: "Daniel Kahneman",
-            categories: ["Psychology"],
-            tags: ["decision-making", "psychology"],
-            cover: Cover(emoji: "🧠", color: "5C2D8F"),
-            variantFamily: .pbc,
-            status: "published",
-            latestVersion: 1,
-            currentPublishedVersion: 1,
-            updatedAt: "2024-01-01T00:00:00Z"
-        ),
-    ]
-}
-
 // MARK: - NotebookRepository preview
 
 extension NotebookRepository {

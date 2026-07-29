@@ -2,13 +2,13 @@ import SwiftUI
 import DesignSystem
 import CoreKit
 
-// MARK: - Designed states for the notebook hub
+// MARK: - Designed states for the notebook
 //
 // Every state the notebook can be in has a treatment here, built from
 // DesignSystem primitives (G-3): loading, empty, no-results, error, offline, and
 // the two write-truth surfaces — the stuck-writes banner and the failed-write
 // notice. None of them communicates status with colour alone; each pairs a
-// symbol with words, and each is reachable from `NotebookHubView`.
+// symbol with words, and each is reachable from `NotebookView`.
 
 // MARK: - Loading
 

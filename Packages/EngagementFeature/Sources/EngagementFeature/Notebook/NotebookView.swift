@@ -3,38 +3,34 @@ import DesignSystem
 import Models
 import CoreKit
 
-// MARK: - NotebookHubView
+// MARK: - NotebookView
 
-/// The Notebook + Saved hub.
+/// The reader's notebook: every note, highlight and bookmark the account owns,
+/// searchable and filterable by type and tag. Tapping an entry opens a detail
+/// sheet for editing.
 ///
-/// Tab picker selects between the searchable/filterable Notebook list and the Saved shelf.
-/// Tapping a notebook entry opens a detail sheet; tapping a saved book calls `onBookTap`.
-public struct NotebookHubView: View {
+/// Presentation: this is a **pushed destination**, not a tab root. It carries no
+/// `NavigationStack` of its own so it inherits the Library tab's stack (the
+/// `LibraryRoute.notebook` destination) and gets a real back affordance.
+///
+/// The screen deliberately shows only the notebook. Saved books have exactly one
+/// owner in the app — `LibraryFeature`'s `SavedBooksStore`, rendered as the saved
+/// lane on the Library tab — and adding a second shelf here, backed by
+/// `NotebookRepository`'s own `/book/me/saved` read, would put two owners on one
+/// server fact and let them disagree on screen.
+public struct NotebookView: View {
 
     private let notebookModel: NotebookModel
-    private let savedModel: SavedBooksModel
-    private let onNavigateToChapter: ((bookId: String, chapterNumber: Int)) -> Void
-    private let onBookTap: (String) -> Void
+    private let onNavigateToChapter: (((bookId: String, chapterNumber: Int)) -> Void)?
 
-    @State private var selectedTab: HubTab = .notebook
     @State private var selectedEntry: NotebookEntry?
-    @State private var showSearch = false
 
     public init(
-        notebookModel: NotebookModel,
-        savedModel: SavedBooksModel,
-        onNavigateToChapter: @escaping ((bookId: String, chapterNumber: Int)) -> Void,
-        onBookTap: @escaping (String) -> Void
+        model: NotebookModel,
+        onNavigateToChapter: (((bookId: String, chapterNumber: Int)) -> Void)? = nil
     ) {
-        self.notebookModel = notebookModel
-        self.savedModel = savedModel
+        self.notebookModel = model
         self.onNavigateToChapter = onNavigateToChapter
-        self.onBookTap = onBookTap
-    }
-
-    enum HubTab: String, CaseIterable {
-        case notebook = "Notebook"
-        case saved = "Saved"
     }
 
     private var searchTextBinding: Binding<String> {
@@ -45,18 +41,10 @@ public struct NotebookHubView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                tabPicker
-
-                if selectedTab == .notebook {
-                    notebookContent
-                } else {
-                    SavedShelfView(model: savedModel, onBookTap: onBookTap)
-                }
-            }
+        notebookContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.cfGroupedBackground.ignoresSafeArea())
-            .navigationTitle("My Library")
+            .navigationTitle("Notebook")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.large)
             #endif
@@ -71,43 +59,28 @@ public struct NotebookHubView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    if selectedTab == .notebook && notebookModel.hasActiveFilters {
+                    if notebookModel.hasActiveFilters {
                         Button("Clear") { notebookModel.clearFilters() }
                             .foregroundStyle(Color.cfAccent)
                     }
                 }
             }
-        }
-        .sheet(item: $selectedEntry) { entry in
-            NotebookEntryDetailSheet(
-                entry: entry,
-                isUnsynced: notebookModel.isUnsynced(entry.entryId),
-                onSave: { content, tags in
-                    Task { await notebookModel.saveEdit(
-                        entryId: entry.entryId, content: content, tags: tags
-                    ) }
-                },
-                onDelete: {
-                    Task { await notebookModel.deleteEntry(entryId: entry.entryId) }
-                },
-                onNavigateToChapter: onNavigateToChapter
-            )
-        }
-        .task { notebookModel.load() }
-    }
-
-    // MARK: - Tab picker
-
-    private var tabPicker: some View {
-        Picker("Section", selection: $selectedTab) {
-            ForEach(HubTab.allCases, id: \.self) { tab in
-                Text(tab.rawValue).tag(tab)
+            .sheet(item: $selectedEntry) { entry in
+                NotebookEntryDetailSheet(
+                    entry: entry,
+                    isUnsynced: notebookModel.isUnsynced(entry.entryId),
+                    onSave: { content, tags in
+                        Task { await notebookModel.saveEdit(
+                            entryId: entry.entryId, content: content, tags: tags
+                        ) }
+                    },
+                    onDelete: {
+                        Task { await notebookModel.deleteEntry(entryId: entry.entryId) }
+                    },
+                    onNavigateToChapter: onNavigateToChapter
+                )
             }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, .cfSpacing16)
-        .padding(.vertical, .cfSpacing12)
-        .background(Color.cfGroupedBackground)
+            .task { notebookModel.load() }
     }
 
     // MARK: - Notebook content
@@ -283,77 +256,46 @@ private struct TypeFilterChip: View {
 }
 
 // MARK: - Previews
+//
+// Previews wrap the screen in a `NavigationStack` because the real one is
+// supplied by the Library tab it is pushed onto.
 
-#Preview("Notebook Hub — Light") {
-    NotebookHubView(
-        notebookModel: .preview,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
+private func notebookPreview(_ model: NotebookModel) -> some View {
+    NavigationStack {
+        NotebookView(model: model, onNavigateToChapter: { _ in })
+    }
 }
 
-#Preview("Notebook Hub — Dark") {
-    NotebookHubView(
-        notebookModel: .preview,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
-    .preferredColorScheme(.dark)
+#Preview("Notebook — Light") {
+    notebookPreview(.preview)
 }
 
-#Preview("Notebook Hub — XXL Text") {
-    NotebookHubView(
-        notebookModel: .preview,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
-    .dynamicTypeSize(.accessibility3)
+#Preview("Notebook — Dark") {
+    notebookPreview(.preview)
+        .preferredColorScheme(.dark)
 }
 
-#Preview("Notebook Hub — Unsaved Writes") {
-    NotebookHubView(
-        notebookModel: .previewUnsynced,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
+#Preview("Notebook — XXL Text") {
+    notebookPreview(.preview)
+        .dynamicTypeSize(.accessibility3)
 }
 
-#Preview("Notebook Hub — Empty") {
-    NotebookHubView(
-        notebookModel: .previewEmpty,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
+#Preview("Notebook — Unsaved Writes") {
+    notebookPreview(.previewUnsynced)
 }
 
-#Preview("Notebook Hub — Loading") {
-    NotebookHubView(
-        notebookModel: .previewLoading,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
+#Preview("Notebook — Empty") {
+    notebookPreview(.previewEmpty)
 }
 
-#Preview("Notebook Hub — Offline") {
-    NotebookHubView(
-        notebookModel: .previewOffline,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
+#Preview("Notebook — Loading") {
+    notebookPreview(.previewLoading)
 }
 
-#Preview("Notebook Hub — Error") {
-    NotebookHubView(
-        notebookModel: .previewFailed,
-        savedModel: .preview,
-        onNavigateToChapter: { _ in },
-        onBookTap: { _ in }
-    )
+#Preview("Notebook — Offline") {
+    notebookPreview(.previewOffline)
+}
+
+#Preview("Notebook — Error") {
+    notebookPreview(.previewFailed)
 }

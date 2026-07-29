@@ -81,6 +81,12 @@ func makeTestSessionFeatureModels(
     )
     return SessionFeatureModels(
         scopeID: scope.context.instanceID,
+        notebook: NotebookModel(
+            repository: NotebookRepository(
+                apiClient: MockAPIClient(),
+                accountId: scope.context.accountID
+            )
+        ),
         reviews: ReviewsModel(
             repository: ReviewsRepository(
                 apiClient: MockAPIClient(),

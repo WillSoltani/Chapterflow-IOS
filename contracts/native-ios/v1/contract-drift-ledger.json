@@ -205,12 +205,11 @@
         "evidence": "SyncEngineTests suite 'Confirmed notebook create durability'"
       },
       {
-        "consumer": "Packages/EngagementFeature (NotebookRepository / NotebookHubView)",
-        "reachableInProduction": false,
-        "unwiredEvidence": "`NotebookRepository(` and `NotebookModel(` have no production construction site: only NotebookPreviewSupport.swift, NotebookHubView's own #Preview blocks, and tests. AppFeature imports EngagementFeature but never mounts NotebookHubView. The render guards prove the designed states can rasterize, not that a user can reach them.",
+        "consumer": "Packages/EngagementFeature (NotebookRepository / NotebookView)",
+        "reachableInProduction": true,
+        "reachedVia": "Library tab toolbar -> LibraryRoute.notebook -> NotebookView. NotebookRepository is constructed at Packages/AppFeature/Sources/AppFeature/SessionScope.swift and NotebookModel at SessionFeatureModels.swift, one per account scope.",
         "change": "Only a server-confirmed apply removes an outbox row; refusals retain the reader's text, stop retrying at a ceiling, stay counted; every durable cache key is account-scoped so an A->B switch cannot surface A's notes or replay A's queued writes.",
-        "status": "implemented_but_unmounted",
-        "routedTo": "owner decision — mount the notebook hub or delete it (AGENTS 3)"
+        "evidence": "LibraryFeatureTests suite 'Notebook route reachability'; EngagementFeatureTests suites 'Notebook durability' and 'Notebook — designed state render guards'"
       }
     ],
     "stillRouted": [
@@ -219,7 +218,6 @@
       "Backend: no note/bookmark create route and no note content/tags update route exists; native note editing cannot converge until one is added.",
       "Requeue path for rows quarantined as sync.quarantine.route_unavailable, required before NotebookEntryRouteAvailability.deployed can be promoted to .available.",
       "Per-annotation designed treatment in ReaderFeature for a refused delete; today the only signal is the global SyncStatus quarantine count.",
-      "Mount decision for NotebookHubView and all the WP-NOTE-02 honest-state views behind it.",
       "Second-delete wedge: because quarantined rows are excluded from drains, a repeat delete of the same entry re-hides it via LiveAnnotationRepository.stageServerDelete (which reuses the existing mutation id) and no drain restores it again. Pre-existing terminal-quarantine behaviour; resolved by the same requeue path."
     ]
   }

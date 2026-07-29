@@ -1,7 +1,7 @@
 // Render guards for every designed notebook state (WP-NOTE-02, brief item 5).
 //
 // A state nothing can render is not a designed state, it is a comment. Each case
-// below builds the real `NotebookHubView` (or the real detail sheet) in one of
+// below builds the real `NotebookView` (or the real detail sheet) in one of
 // the states the honest-write path can actually produce — loading, empty,
 // populated, unsaved-writes, offline, error — and asserts a bitmap comes out
 // across light/dark, XS/AX5 Dynamic Type, SE/Pro Max/iPad, and RTL.
@@ -71,43 +71,43 @@ private func assertNotebookMatrix<V: View>(_ name: String, _ make: () -> V) asyn
 @Suite("Notebook — designed state render guards", .serialized)
 struct NotebookRenderGuardTests {
 
-    private func hub(_ model: NotebookModel) -> some View {
-        NotebookHubView(
-            notebookModel: model,
-            savedModel: .preview,
-            onNavigateToChapter: { _ in },
-            onBookTap: { _ in }
-        )
+    /// The screen exactly as the Library tab pushes it: inside that tab's
+    /// navigation stack, which is where its title, search field and Clear button
+    /// live.
+    private func notebook(_ model: NotebookModel) -> some View {
+        NavigationStack {
+            NotebookView(model: model, onNavigateToChapter: { _ in })
+        }
     }
 
     @Test("populated notebook renders")
     func populated() async {
-        await assertNotebookMatrix("Notebook (loaded)") { hub(.preview) }
+        await assertNotebookMatrix("Notebook (loaded)") { notebook(.preview) }
     }
 
     @Test("loading notebook renders")
     func loading() async {
-        await assertNotebookMatrix("Notebook (loading)") { hub(.previewLoading) }
+        await assertNotebookMatrix("Notebook (loading)") { notebook(.previewLoading) }
     }
 
     @Test("empty notebook renders")
     func empty() async {
-        await assertNotebookMatrix("Notebook (empty)") { hub(.previewEmpty) }
+        await assertNotebookMatrix("Notebook (empty)") { notebook(.previewEmpty) }
     }
 
     @Test("offline notebook renders — unknown is not drawn as empty")
     func offline() async {
-        await assertNotebookMatrix("Notebook (offline)") { hub(.previewOffline) }
+        await assertNotebookMatrix("Notebook (offline)") { notebook(.previewOffline) }
     }
 
     @Test("failed notebook load renders")
     func failed() async {
-        await assertNotebookMatrix("Notebook (error)") { hub(.previewFailed) }
+        await assertNotebookMatrix("Notebook (error)") { notebook(.previewFailed) }
     }
 
     @Test("unsaved-writes notebook renders the marker and the banner")
     func unsynced() async {
-        await assertNotebookMatrix("Notebook (unsaved writes)") { hub(.previewUnsynced) }
+        await assertNotebookMatrix("Notebook (unsaved writes)") { notebook(.previewUnsynced) }
     }
 
     @Test("the detail sheet renders its unsaved treatment")

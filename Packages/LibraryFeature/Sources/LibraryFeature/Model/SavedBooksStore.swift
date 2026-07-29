@@ -14,9 +14,9 @@ import Observation
 /// ``DiscoverView`` each construct their OWN store by default, so the guarantee
 /// delivered today is one owner per navigation stack, and separate tabs converge
 /// when their `.task` re-reads the lane. Pass a single instance to those views'
-/// `savedBooks:` parameter to hoist one app-wide owner. Note also that
-/// `EngagementFeature`'s `NotebookRepository` talks to `/book/me/saved` for the
-/// (currently unmounted) notebook hub; it is not part of this owner.
+/// `savedBooks:` parameter to hoist one app-wide owner. `EngagementFeature`'s
+/// notebook screen deliberately renders no saved shelf, so this stays the only
+/// saved-set owner anything draws from.
 ///
 /// Screens keep their own lane state (loading / error / retry copy) because each
 /// presents the failure differently; only the *value* lives here.

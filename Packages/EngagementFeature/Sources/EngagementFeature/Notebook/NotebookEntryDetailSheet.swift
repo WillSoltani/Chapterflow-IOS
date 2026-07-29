@@ -16,7 +16,10 @@ struct NotebookEntryDetailSheet: View {
     let isUnsynced: Bool
     let onSave: (String, [String]) -> Void
     let onDelete: () -> Void
-    let onNavigateToChapter: ((bookId: String, chapterNumber: Int)) -> Void
+    /// Opens the chapter the entry was made in, or `nil` when the host has no
+    /// reader to open — in which case the control is not drawn at all rather
+    /// than drawn inert (AGENTS §3).
+    let onNavigateToChapter: (((bookId: String, chapterNumber: Int)) -> Void)?
 
     @State private var editContent: String
     @State private var tagInput: String
@@ -29,7 +32,7 @@ struct NotebookEntryDetailSheet: View {
         isUnsynced: Bool = false,
         onSave: @escaping (String, [String]) -> Void,
         onDelete: @escaping () -> Void,
-        onNavigateToChapter: @escaping ((bookId: String, chapterNumber: Int)) -> Void
+        onNavigateToChapter: (((bookId: String, chapterNumber: Int)) -> Void)? = nil
     ) {
         self.entry = entry
         self.isUnsynced = isUnsynced
@@ -62,9 +65,10 @@ struct NotebookEntryDetailSheet: View {
                     // Tags
                     tagsSection
 
-                    // Navigate to chapter button
-                    if let chapterNum = entry.chapterNumber {
-                        navigateButton(chapterNum: chapterNum)
+                    // Navigate to chapter button — only when there is both a
+                    // chapter to open and a host that can open it.
+                    if let chapterNum = entry.chapterNumber, let navigate = onNavigateToChapter {
+                        navigateButton(chapterNum: chapterNum, navigate: navigate)
                     }
 
                     Spacer(minLength: .cfSpacing40)
@@ -248,10 +252,13 @@ struct NotebookEntryDetailSheet: View {
         }
     }
 
-    private func navigateButton(chapterNum: Int) -> some View {
+    private func navigateButton(
+        chapterNum: Int,
+        navigate: @escaping ((bookId: String, chapterNumber: Int)) -> Void
+    ) -> some View {
         Button {
             guard !entry.bookId.isEmpty else { return }
-            onNavigateToChapter((bookId: entry.bookId, chapterNumber: chapterNum))
+            navigate((bookId: entry.bookId, chapterNumber: chapterNum))
             dismiss()
         } label: {
             Label("Open Source Chapter", systemImage: "arrow.right.circle")

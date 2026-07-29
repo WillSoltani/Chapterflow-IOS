@@ -52,10 +52,10 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
 /// must also requeue them; quarantined rows are deliberately excluded from
 /// automatic drains and will not replay on their own.
 ///
-/// The `EngagementFeature` notebook hub carries its own
-/// `NotebookRouteAvailability` for the same fact. That copy governs a screen with
-/// no production construction site; this one governs the dispatcher the reader
-/// actually reaches. Both must be flipped together.
+/// `EngagementFeature`'s notebook screen carries its own
+/// `NotebookRouteAvailability` for the same fact — that copy governs the screen's
+/// own writes, this one governs the drain. Both are reached in production and both
+/// must be flipped together.
 public struct NotebookEntryRouteAvailability: Sendable, Equatable {
 
     /// `true` when `PATCH`/`DELETE /book/me/notebook/{entryId}` exist server-side.

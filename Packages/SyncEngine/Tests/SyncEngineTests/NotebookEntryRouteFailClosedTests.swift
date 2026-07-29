@@ -16,9 +16,9 @@ import Testing
 /// resolve to **no handler**.
 ///
 /// `SyncEngine` is the only production dispatcher for reader annotations
-/// (`LiveAnnotationRepository` performs no transport), so this is the surface a
-/// user actually reaches — not the `EngagementFeature` notebook hub, which has no
-/// production construction site at this revision.
+/// (`LiveAnnotationRepository` performs no transport). `EngagementFeature`'s
+/// notebook screen fails the same routes closed on its own writes; this suite
+/// pins the drain.
 ///
 /// A request that can only 404 is not a write attempt. The engine therefore:
 /// * sends nothing,

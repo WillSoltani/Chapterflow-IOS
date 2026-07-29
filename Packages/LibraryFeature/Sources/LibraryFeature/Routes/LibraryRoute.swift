@@ -6,4 +6,7 @@ public enum LibraryRoute: Routed {
     case globalSearch
     /// Browse all books in a single category.
     case categoryDetail(category: String)
+    /// The account's notebook — every note, highlight and bookmark it owns.
+    /// Rendered by `EngagementFeature`'s `NotebookView`.
+    case notebook
 }

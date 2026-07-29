@@ -3,6 +3,7 @@ import Models
 import DesignSystem
 import CoreKit
 import AIFeature
+import EngagementFeature
 import Persistence
 #if canImport(UIKit)
 import UIKit
@@ -18,25 +19,29 @@ import UIKit
 /// - Long-press / context-menu: save, start reading.
 public struct LibraryView: View {
 
-    @State private var model: LibraryModel
+    @State var model: LibraryModel
     /// Fires the bookmark haptic (`Haptics.bookmarkPlaced`) on a CONFIRMED save.
     @State private var saveHapticTick = 0
-    private let router: Router
+    let router: Router
 
-    private let repository: any LibraryRepository
-    private let bookDetailRepository: any BookDetailRepository
-    private let aiRepository: (any AIRepository)?
-    private let preferences: AppPreferences
-    private let store: KeyValueStore
-    private let downloadManager: DownloadManager?
-    private let accountID: String?
-    private let isGuest: Bool
-    private let analytics: any AnalyticsClient
-    private let workPermit: SessionWorkPermit
-    private let onOpenReader: ((String, Int, VariantFamily) -> Void)?
-    private let onShowPaywall: (() -> Void)?
+    let repository: any LibraryRepository
+    let bookDetailRepository: any BookDetailRepository
+    let aiRepository: (any AIRepository)?
+    let preferences: AppPreferences
+    let store: KeyValueStore
+    let downloadManager: DownloadManager?
+    let accountID: String?
+    let isGuest: Bool
+    let analytics: any AnalyticsClient
+    let workPermit: SessionWorkPermit
+    let onOpenReader: ((String, Int, VariantFamily) -> Void)?
+    let onShowPaywall: (() -> Void)?
     private let onRequireAuth: (() -> Void)?
-    private let onSignInRequired: ((String, VariantFamily) -> Void)?
+    let onSignInRequired: ((String, VariantFamily) -> Void)?
+    /// The account's notebook, or `nil` when there is no account to have one
+    /// (guest browsing). `nil` withdraws the entry point rather than offering a
+    /// control that cannot lead anywhere (AGENTS §3).
+    let notebookModel: NotebookModel?
 
     /// - Parameter savedBooks: the saved-books owner this tab and every Book
     ///   Detail it pushes read and write. Omit it and the tab owns a private
@@ -56,6 +61,7 @@ public struct LibraryView: View {
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         savedBooks: SavedBooksStore? = nil,
+        notebook: NotebookModel? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
         onRequireAuth: (() -> Void)? = nil,
@@ -84,6 +90,7 @@ public struct LibraryView: View {
         self.onShowPaywall = onShowPaywall
         self.onRequireAuth = onRequireAuth
         self.onSignInRequired = onSignInRequired
+        self.notebookModel = notebook
     }
 
     #if DEBUG
@@ -197,39 +204,7 @@ public struct LibraryView: View {
                 .refreshable { await model.fetch() }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
-                    switch route {
-                    case .bookDetail(let bookId):
-                        BookDetailView(
-                            bookId: bookId,
-                            repository: bookDetailRepository,
-                            savedBooks: model.savedBooksStore,
-                            aiRepository: aiRepository,
-                            preferences: preferences,
-                            store: store,
-                            downloadManager: downloadManager,
-                            accountID: accountID,
-                            isGuest: isGuest,
-                            analytics: analytics,
-                            workPermit: workPermit,
-                            onOpenReader: onOpenReader,
-                            onShowPaywall: onShowPaywall,
-                            onSignInRequired: onSignInRequired
-                        )
-                    case .globalSearch:
-                        GlobalSearchView(
-                            repository: repository,
-                            kvStore: store,
-                            // No `onOpenChapter`: `LibraryRoute` carries no
-                            // chapter, so a chapter hit opens the book and the
-                            // row says exactly that rather than promising a
-                            // destination this route cannot reach.
-                            onOpenBook: { bookId in
-                                router.push(LibraryRoute.bookDetail(bookId: bookId))
-                            }
-                        )
-                    case .categoryDetail(let category):
-                        categoryDetailView(for: category)
-                    }
+                    destinationView(for: route)
                 }
         }
         .task { await model.fetch() }
@@ -391,38 +366,6 @@ public struct LibraryView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(model.showSavedOnly ? .isSelected : [])
-    }
-
-    // MARK: - Toolbar
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        #if os(iOS)
-        ToolbarItem(placement: .navigationBarLeading) {
-            Button {
-                router.push(LibraryRoute.globalSearch)
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .accessibilityLabel("Global search: books and chapters")
-            }
-        }
-        #else
-        ToolbarItem(placement: .automatic) {
-            Button {
-                router.push(LibraryRoute.globalSearch)
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .accessibilityLabel("Global search: books and chapters")
-            }
-        }
-        #endif
-        ToolbarItem(placement: .automatic) {
-            if model.loadState == .loading {
-                ProgressView()
-                    .scaleEffect(0.8)
-                    .accessibilityLabel("Loading")
-            }
-        }
     }
 
     // MARK: - Saved-lane error (fault isolation — AGENTS §15)

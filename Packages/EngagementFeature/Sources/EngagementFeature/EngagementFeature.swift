@@ -65,11 +65,16 @@
 ///   `POST /book/me/events/{id}/join`, `GET|POST /book/me/events/{id}/progress`
 ///
 /// Public API added in P5.8:
-/// - ``NotebookHubView`` — unified, searchable, tag-filterable notebook + saved-books hub
+/// - ``NotebookView`` — searchable, tag-filterable notebook; pushed from the
+///   Library tab as `LibraryRoute.notebook`
 /// - ``NotebookModel`` — `@Observable` view model; search/filter/edit/delete; offline-first
-/// - ``SavedBooksModel`` — `@Observable` view model; saved-book IDs + catalog, offline-first
-/// - ``SavedShelfView`` — three-column grid of saved books with cover + context-menu unsave
 /// - ``NotebookRepository`` — actor; GET/PATCH/DELETE notebook entries; offline outbox via CachedKeyValue
+///
+/// The saved-books shelf that once shared this screen is gone: the account's
+/// saved set has exactly one owner, `LibraryFeature`'s `SavedBooksStore`, and the
+/// Library tab renders it as the saved lane. ``NotebookRepository``'s own
+/// `/book/me/saved` read and `savedToggle` outbox kind are retained only for
+/// durable-outbox decode compatibility; nothing renders them.
 ///
 /// Public API added in P5.10:
 /// - ``CommitmentsView`` — list of active/done if-then commitments with overdue reflection CTA

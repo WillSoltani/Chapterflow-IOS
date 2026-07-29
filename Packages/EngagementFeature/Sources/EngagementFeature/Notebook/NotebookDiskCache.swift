@@ -8,7 +8,7 @@ import OSLog
 
 private let cacheLog = Logger(subsystem: "com.chapterflow.engagement", category: "notebook.cache")
 
-/// Durable, account-scoped disk cache for the notebook hub.
+/// Durable, account-scoped disk cache for the notebook.
 ///
 /// Every key is derived from ``NotebookCacheKey`` and therefore from the account
 /// id the repository was constructed with, so account A's rows are unreachable
