@@ -122,6 +122,50 @@ struct NotebookLoadFailureState: View {
     }
 }
 
+/// A refresh that failed over a notebook that already has notes in it.
+///
+/// The notes stay on screen and this says, inline above them, that they may not
+/// be current. The full-screen ``NotebookLoadFailureState`` is reserved for a
+/// load with nothing behind it: a transient failure must not erase valid cached
+/// content (AGENTS §15).
+struct NotebookRefreshFailureBanner: View {
+    let error: AppError
+    let onRetry: () -> Void
+
+    var body: some View {
+        CFInlineStateView(
+            state: CFInlineState(
+                kind: isOffline ? .offline : .error,
+                title: title,
+                message: message
+            ),
+            retryAction: CFInlineRetryAction("Try Again", action: onRetry)
+        )
+        .padding(.horizontal, .cfSpacing16)
+        .padding(.bottom, .cfSpacing8)
+    }
+
+    private var isOffline: Bool {
+        if case .offline = error { return true }
+        return false
+    }
+
+    private var title: String {
+        isOffline ? "Showing Your Saved Notebook" : "Couldn't Refresh Your Notebook"
+    }
+
+    private var message: String {
+        isOffline
+            ? "You're offline. These are the notes already on this device, so they may be missing changes made elsewhere."
+            : "\(userFacing.message) The notes below are the ones already on this device."
+    }
+
+    /// Approved, privacy-safe copy. The raw error never reaches the screen.
+    private var userFacing: UserFacingError {
+        UserFacingError.mapping(error) ?? UserFacingError(category: .serviceUnavailable)
+    }
+}
+
 // MARK: - Write-truth banners
 
 /// Shown while retained writes are no longer being retried. It says "stuck", not

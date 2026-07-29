@@ -105,19 +105,26 @@ public struct NotebookView: View {
                 )
             }
 
-            switch notebookModel.loadState {
-            case .loading:
-                NotebookLoadingState()
-            case .loaded:
-                if notebookModel.allEntries.isEmpty {
-                    NotebookEmptyState()
-                } else {
-                    notebookList
+            // A refresh that failed over notes that are already here degrades to
+            // a banner: the notes below it are kept, exactly as the Library tab
+            // keeps its cached catalog when the saved lane fails (AGENTS §15).
+            if let error = notebookModel.refreshFailure {
+                NotebookRefreshFailureBanner(error: error) {
+                    Task { await notebookModel.refresh() }
                 }
-            case .error(let error):
+            }
+
+            if !notebookModel.allEntries.isEmpty {
+                notebookList
+            } else if let error = notebookModel.blockingLoadError {
+                // Nothing cached to keep, so the failure is the whole screen.
                 NotebookLoadFailureState(error: error) {
                     Task { await notebookModel.refresh() }
                 }
+            } else if notebookModel.isInitialLoading {
+                NotebookLoadingState()
+            } else {
+                NotebookEmptyState()
             }
         }
     }
@@ -298,4 +305,12 @@ private func notebookPreview(_ model: NotebookModel) -> some View {
 
 #Preview("Notebook — Error") {
     notebookPreview(.previewFailed)
+}
+
+#Preview("Notebook — Refresh Failed Over Notes") {
+    notebookPreview(.previewRefreshFailed)
+}
+
+#Preview("Notebook — Offline Over Notes") {
+    notebookPreview(.previewRefreshOffline)
 }

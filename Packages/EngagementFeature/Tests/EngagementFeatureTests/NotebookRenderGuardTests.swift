@@ -105,6 +105,23 @@ struct NotebookRenderGuardTests {
         await assertNotebookMatrix("Notebook (error)") { notebook(.previewFailed) }
     }
 
+    /// The state the matrix used to skip entirely: notes on screen AND a failed
+    /// refresh. It must render the list, not the full-screen failure — a
+    /// transient failure does not erase valid cached content (AGENTS §15).
+    @Test("a failed refresh over notes renders the notes plus a banner")
+    func refreshFailedOverEntries() async {
+        await assertNotebookMatrix("Notebook (refresh failed, notes kept)") {
+            notebook(.previewRefreshFailed)
+        }
+    }
+
+    @Test("going offline over notes renders the notes plus the offline banner")
+    func refreshOfflineOverEntries() async {
+        await assertNotebookMatrix("Notebook (offline, notes kept)") {
+            notebook(.previewRefreshOffline)
+        }
+    }
+
     @Test("unsaved-writes notebook renders the marker and the banner")
     func unsynced() async {
         await assertNotebookMatrix("Notebook (unsaved writes)") { notebook(.previewUnsynced) }

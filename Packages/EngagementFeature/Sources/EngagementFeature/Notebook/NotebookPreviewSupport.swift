@@ -132,6 +132,26 @@ extension NotebookModel {
         return model
     }
 
+    /// A populated notebook whose refresh just failed. The notes are still here;
+    /// the failure is a banner above them, not a replacement for them
+    /// (AGENTS §15). This is the state the package previously had no way to draw.
+    static var previewRefreshFailed: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.preview)
+        model.seedForPreview(
+            entries: NotebookEntry.previewEntries,
+            state: .error(.server(code: "boom", message: "", requestId: nil))
+        )
+        return model
+    }
+
+    /// The same notebook, refreshed with no connection: cached notes plus the
+    /// offline treatment.
+    static var previewRefreshOffline: NotebookModel {
+        let model = NotebookModel(repository: NotebookRepository.preview)
+        model.seedForPreview(entries: NotebookEntry.previewEntries, state: .error(.offline))
+        return model
+    }
+
     /// A model whose repository speaks to a backend that *does* expose the
     /// entry-scoped mutation routes. Used to exercise the confirmed-write path.
     static var previewAcceptingWrites: NotebookModel {

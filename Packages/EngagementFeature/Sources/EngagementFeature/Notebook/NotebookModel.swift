@@ -79,6 +79,36 @@ public final class NotebookModel {
     public var selectedTags: Set<String> = []
     public var selectedTypeFilter: NotebookEntryType? = nil
 
+    // MARK: What the screen is allowed to replace
+    //
+    // Notes already on screen are valid cached content, and a transient failure
+    // does not erase valid cached content (AGENTS §15; the LIB-DETAIL honest-state
+    // doctrine — unknown is not empty). So a populated notebook is never replaced
+    // by skeletons while a refresh is in flight, and never replaced by a
+    // full-screen failure when that refresh comes back 500: the failure is told
+    // inline, above the notes it could not update. The three accessors below are
+    // the whole rule, and `NotebookView` renders exactly them.
+
+    /// `true` only for a first load with nothing cached behind it. This is the
+    /// one state that may render skeletons.
+    public var isInitialLoading: Bool {
+        loadState.isLoading && allEntries.isEmpty
+    }
+
+    /// A load failure with nothing to fall back on, so the failure *is* the
+    /// screen.
+    public var blockingLoadError: AppError? {
+        guard case .error(let error) = loadState, allEntries.isEmpty else { return nil }
+        return error
+    }
+
+    /// A refresh that failed over entries that are still on screen. Rendered as
+    /// an inline banner above the retained list; the list stays.
+    public var refreshFailure: AppError? {
+        guard case .error(let error) = loadState, !allEntries.isEmpty else { return nil }
+        return error
+    }
+
     // MARK: Derived
 
     /// Unique tags gathered from the current entry list, sorted alphabetically.
@@ -120,6 +150,7 @@ public final class NotebookModel {
 
     private let repository: NotebookRepository
     private var loadTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
 
     // MARK: Init
 
@@ -137,12 +168,25 @@ public final class NotebookModel {
         return task
     }
 
+    /// Re-fetch from the server. Single-flight: a second tap on the inline retry,
+    /// or a pull while one is already running, joins the request in flight rather
+    /// than starting a duplicate (AGENTS §14).
     public func refresh() async {
-        await _load(forceRefresh: true)
+        if let existing = refreshTask {
+            await existing.value
+            return
+        }
+        let task = Task { await _load(forceRefresh: true) }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
     }
 
     private func _load(forceRefresh: Bool = false) async {
-        if loadState.isLoading || forceRefresh {
+        // Skeletons replace whatever is on screen, so they are only shown when
+        // there is nothing on screen to replace. A refresh over a populated
+        // notebook leaves the notes exactly where they are (AGENTS §15).
+        if allEntries.isEmpty, loadState.isLoading || forceRefresh {
             loadState = .loading
         }
         do {
@@ -156,8 +200,10 @@ public final class NotebookModel {
             loadState = .loaded
         } catch let err as AppError {
             loadState = .error(err)
+            await restoreCachedEntriesIfBlank()
         } catch {
             loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            await restoreCachedEntriesIfBlank()
         }
         await refreshPendingState()
         loadTask = nil
@@ -243,12 +289,32 @@ public final class NotebookModel {
     }
 
     private func reloadAfterDrain() async {
-        if case .loaded = loadState {
-            if let entries = try? await repository.fetchEntries() {
-                allEntries = await overlayQueuedEdits(onto: entries)
-            }
+        // Refresh the list whenever there is one to refresh. Entries retained
+        // through a failed refresh are still on screen, so they are still worth
+        // updating; a failed fetch here changes nothing, which is the point.
+        if isShowingEntries, let entries = try? await repository.fetchEntries() {
+            allEntries = await overlayQueuedEdits(onto: entries)
         }
         await refreshPendingState()
+    }
+
+    /// The other half of "a transient failure does not erase the notebook": the
+    /// first load after a relaunch has nothing in memory to retain, so a 500 would
+    /// hand the reader a blank failure screen while the account's notes sit in the
+    /// durable cache. Bring them back — with `loadState` left on `.error`, so they
+    /// are drawn under the "couldn't refresh" banner and never presented as a
+    /// fresh read (AGENTS §13, §15).
+    private func restoreCachedEntriesIfBlank() async {
+        guard allEntries.isEmpty else { return }
+        guard let cached = await repository.cachedEntries(), !cached.isEmpty else { return }
+        allEntries = await overlayQueuedEdits(onto: cached)
+    }
+
+    /// `true` when the list is the current screen — loaded, or retained through
+    /// a failed refresh.
+    private var isShowingEntries: Bool {
+        if case .loaded = loadState { return true }
+        return !allEntries.isEmpty
     }
 
     // MARK: - Honest-state plumbing

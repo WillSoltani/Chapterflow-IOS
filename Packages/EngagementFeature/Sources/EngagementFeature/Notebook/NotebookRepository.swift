@@ -82,6 +82,20 @@ public actor NotebookRepository {
         }
     }
 
+    /// The account's last durably cached notebook, if there is one.
+    ///
+    /// ``fetchEntries(forceRefresh:)`` falls back to the cache only for
+    /// `AppError.offline`, because a 500 is a real answer from a reachable server
+    /// and must not be papered over as a successful read. But a failed read still
+    /// must not turn a notebook that exists into a blank screen (AGENTS §15), and
+    /// only the caller knows whether the screen is currently blank. So the cache
+    /// is exposed for that decision, and the caller renders it under its
+    /// "couldn't refresh" treatment rather than as fresh content.
+    public func cachedEntries() -> [NotebookEntry]? {
+        if let entry = memEntries { return entry.value }
+        return loadEntriesFromDisk()
+    }
+
     // MARK: - Fetch saved book IDs
 
     public func fetchSavedBookIds(forceRefresh: Bool = false) async throws -> [String] {
