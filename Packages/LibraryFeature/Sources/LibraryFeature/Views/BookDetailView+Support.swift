@@ -109,6 +109,12 @@ extension BookDetailView {
                 }
                 .accessibilityLabel(isSaved ? "Remove from Saved" : "Save for later")
                 .accessibilityValue(isSaved ? "Saved" : "Not saved")
+                // The value shown is always the last one the server confirmed; a
+                // failed refresh keeps it rather than hiding the control, and says
+                // that it was not re-confirmed just now.
+                .accessibilityHint(
+                    model.savedRefreshError == nil ? "" : "Showing the last confirmed value"
+                )
                 .accessibilityIdentifier("book-detail-save-toggle")
             }
         }
@@ -313,3 +319,116 @@ extension CGFloat {
     .dynamicTypeSize(.accessibility3)
 }
 #endif
+
+// MARK: - Lane notices (extracted to keep BookDetailView under the length budget)
+
+extension BookDetailView {
+
+    // MARK: - Metadata refresh notice
+    //
+    // A failed refresh keeps the cached detail on screen; the notice explains
+    // that what is shown may be out of date instead of replacing it.
+    @ViewBuilder
+    var metadataNotice: some View {
+        if let error = model.metadataError {
+            CFInlineStateView(
+                state: CFInlineState(
+                    kind: error.category == .connection ? .offline : .error,
+                    title: error.title,
+                    message: "Showing the last version we loaded. \(error.message)"
+                ),
+                retryAction: CFInlineRetryAction("Try Again") {
+                    Task { await model.retryMetadata() }
+                }
+            )
+            .accessibilityIdentifier("book-detail-metadata-notice")
+        }
+    }
+
+    // MARK: - Private data notice
+    @ViewBuilder
+    var privateDataNotice: some View {
+        if !model.isGuest {
+            switch model.privateState {
+            case .unavailable(let error):
+                inlineErrorNotice(error) {
+                    Task { await model.retryPrivateState() }
+                }
+            case .compatibilityUnknown:
+                inlineErrorNotice(.compatibility) {
+                    Task { await model.retryPrivateState() }
+                }
+            case .notStarted:
+                switch model.entitlementState {
+                case .unavailable(let error):
+                    inlineErrorNotice(error) {
+                        Task { await model.retryEntitlement() }
+                    }
+                case .leased(_, let error):
+                    // Access is honored from the last verified authority. Say so —
+                    // cached authority is never presented as freshly confirmed.
+                    CFInlineStateView(
+                        state: CFInlineState(
+                            kind: error.category == .connection ? .offline : .error,
+                            title: "Using your last confirmed access",
+                            message: "We couldn't re-check your subscription just now. \(error.message)"
+                        ),
+                        retryAction: CFInlineRetryAction("Try Again") {
+                            Task { await model.retryEntitlement() }
+                        }
+                    )
+                    .accessibilityIdentifier("book-detail-entitlement-lease-notice")
+                case .loading, .available, .notRequired:
+                    EmptyView()
+                }
+            case .loading, .started:
+                EmptyView()
+            }
+        }
+    }
+
+    func inlineErrorNotice(
+        _ error: UserFacingError,
+        onRetry: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.cfStateWarning)
+                    .accessibilityHidden(true)
+                Text(error.title)
+                    .cfTextStyle(.headline)
+                    .foregroundStyle(Color.cfContentPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("book-detail-private-state-heading")
+            }
+
+            Text(error.message)
+                .cfTextStyle(.callout)
+                .foregroundStyle(Color.cfContentSecondary)
+
+            VStack(alignment: .leading, spacing: Space.xxs / 2) {
+                Text("Support code: \(error.supportCode.rawValue)")
+                if let requestId = error.requestId {
+                    Text("Request reference: \(requestId)")
+                }
+            }
+            .font(.cf(.footnote).monospaced())
+            .foregroundStyle(Color.cfContentSecondary)
+            .textSelection(.enabled)
+            .accessibilityIdentifier("book-detail-private-state-support")
+
+            if error.recovery == .retry {
+                Button("Try Again", action: onRetry)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(Color.cfAccent)
+                    .accessibilityHint("Retries only the unavailable account-backed information")
+                    .accessibilityIdentifier("book-detail-private-state-retry")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.md)
+        .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
+    }
+}

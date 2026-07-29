@@ -119,7 +119,10 @@ public struct DiscoverView: View {
                             accountID: accountID,
                             workPermit: workPermit,
                             onOpenReader: onOpenReader,
-                            onShowPaywall: onShowPaywall
+                            onShowPaywall: onShowPaywall,
+                            onSavedStateChanged: { bookId, saved in
+                                model.applyConfirmedSavedState(bookId: bookId, saved: saved)
+                            }
                         )
                     case .globalSearch:
                         EmptyView()
@@ -398,6 +401,9 @@ public struct DiscoverView: View {
             accountID: accountID,
             workPermit: workPermit,
             onToggleSaved: toggleSaved(_:),
+            onSavedStateChanged: { bookId, saved in
+                model.applyConfirmedSavedState(bookId: bookId, saved: saved)
+            },
             onOpenReader: onOpenReader,
             onShowPaywall: onShowPaywall
         )

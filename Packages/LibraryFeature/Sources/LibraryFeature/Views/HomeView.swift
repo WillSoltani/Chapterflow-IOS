@@ -99,7 +99,10 @@ public struct HomeView: View {
                             workPermit: workPermit,
                             onOpenReader: onOpenReader,
                             onShowPaywall: onShowPaywall,
-                            onSignInRequired: onSignInRequired
+                            onSignInRequired: onSignInRequired,
+                            onSavedStateChanged: { bookId, saved in
+                                model.applyConfirmedSavedState(bookId: bookId, saved: saved)
+                            }
                         )
                     case .globalSearch:
                         GlobalSearchView(
@@ -130,6 +133,9 @@ public struct HomeView: View {
                                 guard !isGuest else { onRequireAuth?(); return }
                                 saveHapticTick &+= 1
                                 Task { await model.toggleSaved(bookId: bookId) }
+                            },
+                            onSavedStateChanged: { bookId, saved in
+                                model.applyConfirmedSavedState(bookId: bookId, saved: saved)
                             },
                             onOpenReader: onOpenReader,
                             onShowPaywall: onShowPaywall,

@@ -57,7 +57,7 @@ struct BookDetailReliabilityTests {
         }
     }
 
-    @Test("not-started waits for entitlement, while started can continue without it")
+    @Test("not-started fails closed to the paywall, while started can continue without entitlement")
     func entitlementFailureIsExplicit() async {
         let notStartedRepo = FakeBookDetailRepository(
             manifest: BookDetailModelTests.manifest,
@@ -67,7 +67,10 @@ struct BookDetailReliabilityTests {
         )
         let notStarted = BookDetailModel(bookId: "b-atomic-habits", repository: notStartedRepo)
         await notStarted.fetch()
-        #expect(notStarted.primaryAction == .disabled)
+        // Nothing was ever verified, so the ENT-02 lease has nothing to honor:
+        // degrade to unentitled and offer the paywall rather than a dead end.
+        #expect(notStarted.primaryAction == .showPaywall)
+        #expect(!notStarted.isEntitlementLeased)
         if case .unavailable = notStarted.entitlementState { } else {
             Issue.record("Expected unavailable entitlement")
         }

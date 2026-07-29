@@ -194,6 +194,72 @@ struct BookDetailSaveToggleTests {
         #expect(model.savedState == .unavailable)
         #expect(!model.canToggleSaved, "an unknown saved state must not be rendered as 'not saved'")
     }
+
+    // MARK: - Cached saved state (AGENTS §15)
+
+    @Test("a transient saved-lane refresh failure keeps the confirmed bookmark")
+    func savedRefreshFailureKeepsConfirmedValue() async {
+        let repo = GatedSaveRepository(saved: true)
+        let model = model(repo)
+        await model.fetch()
+        #expect(model.isSaved == true)
+
+        await repo.failReads(with: .offline)
+        await model.fetch()
+
+        #expect(
+            model.isSaved == true,
+            "a confirmed saved value must survive a transient refresh failure"
+        )
+        #expect(
+            model.canToggleSaved,
+            "the save control must not vanish because a refresh failed"
+        )
+    }
+
+    // MARK: - One account-scoped saved truth
+
+    @Test("a save made on Book Detail is reflected by the list behind it")
+    func detailSaveReconcilesWithTheListBehindIt() async {
+        let backend = SharedSavedBooksBackend()
+        let library = LibraryModel(repository: backend)
+        let detail = BookDetailModel(bookId: "b-atomic-habits", repository: backend)
+        // The seam every list surface wires when it pushes Book Detail.
+        detail.onSavedStateChanged = { bookId, saved in
+            library.applyConfirmedSavedState(bookId: bookId, saved: saved)
+        }
+
+        await library.fetch()
+        await detail.fetch()
+        #expect(library.savedBookIds.isEmpty)
+
+        await detail.toggleSaved()
+        #expect(detail.isSaved == true)
+
+        #expect(
+            library.savedBookIds.contains("b-atomic-habits"),
+            "the list must not keep showing a book as unsaved after Book Detail saved it"
+        )
+    }
+
+    @Test("the same save action carries a mutation identity from either screen")
+    func bothSaveWritePathsCarryAMutationIdentity() async {
+        let backend = SharedSavedBooksBackend()
+        let library = LibraryModel(repository: backend)
+        let detail = BookDetailModel(bookId: "b-atomic-habits", repository: backend)
+        await library.fetch()
+        await detail.fetch()
+
+        await detail.toggleSaved()
+        await library.toggleSaved(bookId: "b-deep-work")
+
+        let keys = await backend.mutationKeys
+        #expect(keys.count == 2)
+        #expect(
+            keys.allSatisfy { $0?.isEmpty == false },
+            "the identical user action must be idempotent from both screens"
+        )
+    }
 }
 
 // MARK: - Test double
@@ -229,6 +295,7 @@ enum SaveFixtures {
 actor GatedSaveRepository: BookDetailRepository {
     private var saved: Bool
     private var writeError: AppError?
+    private var readError: AppError?
     /// Models a server that refuses the requested value and answers with its own.
     private let refusesWrites: Bool
     private var gateOpen = true
@@ -258,6 +325,10 @@ actor GatedSaveRepository: BookDetailRepository {
 
     func clearWriteError() { writeError = nil }
 
+    /// Makes every subsequent saved-state read fail (or clears the override),
+    /// so a refresh over a confirmed value can be exercised.
+    func failReads(with error: AppError?) { readError = error }
+
     /// Suspends until a write has registered itself as in flight.
     func waitForWriteInFlight() async {
         guard inFlight == 0 else { return }
@@ -282,6 +353,7 @@ actor GatedSaveRepository: BookDetailRepository {
 
     func getSavedState(id: String) async throws -> Bool? {
         readCount += 1
+        if let readError { throw readError }
         return saved
     }
 
@@ -302,5 +374,71 @@ actor GatedSaveRepository: BookDetailRepository {
         guard !refusesWrites else { return self.saved }
         self.saved = saved
         return saved
+    }
+}
+
+/// One account-scoped backend behind BOTH the list surface (`LibraryRepository`)
+/// and Book Detail (`BookDetailRepository`), so the two screens can be observed
+/// agreeing — or diverging — about the same saved state.
+actor SharedSavedBooksBackend: LibraryRepository, BookDetailRepository {
+    private var savedBookIds: Set<String>
+    /// One entry per write, in order; `nil` records a write that carried no
+    /// client mutation identity.
+    private(set) var mutationKeys: [String?] = []
+
+    init(savedBookIds: Set<String> = []) {
+        self.savedBookIds = savedBookIds
+    }
+
+    // MARK: - LibraryRepository
+
+    func getCatalog() async throws -> [BookCatalogItem] { Fixtures.books }
+
+    func getProgressOverview() async throws -> ProgressOverviewResponse {
+        Fixtures.progressOverview
+    }
+
+    func getSaved() async throws -> [String] { savedBookIds.sorted() }
+
+    func toggleSaved(bookId: String, saved: Bool) async throws -> [String] {
+        mutationKeys.append(nil)
+        apply(bookId: bookId, saved: saved)
+        return savedBookIds.sorted()
+    }
+
+    func toggleSaved(bookId: String, saved: Bool, mutationKey: String) async throws -> [String] {
+        mutationKeys.append(mutationKey)
+        apply(bookId: bookId, saved: saved)
+        return savedBookIds.sorted()
+    }
+
+    func getSearchIndex() async throws -> SearchIndexResponse {
+        throw AppError.notFound
+    }
+
+    // MARK: - BookDetailRepository
+
+    func getBook(id: String) async throws -> BookManifest { SaveFixtures.manifest }
+
+    func getBookState(id: String) async throws -> BookStateGetResponse {
+        SaveFixtures.inProgressState
+    }
+
+    func startBook(id: String) async throws -> BookStateResponse {
+        throw AppError.notFound
+    }
+
+    func getEntitlements() async throws -> EntitlementResponse { SaveFixtures.proEntitlement }
+
+    func getSavedState(id: String) async throws -> Bool? { savedBookIds.contains(id) }
+
+    func setSavedState(id: String, saved: Bool, mutationKey: String) async throws -> Bool? {
+        mutationKeys.append(mutationKey)
+        apply(bookId: id, saved: saved)
+        return savedBookIds.contains(id)
+    }
+
+    private func apply(bookId: String, saved: Bool) {
+        if saved { savedBookIds.insert(bookId) } else { savedBookIds.remove(bookId) }
     }
 }

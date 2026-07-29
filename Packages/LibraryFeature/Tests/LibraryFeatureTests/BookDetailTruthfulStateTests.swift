@@ -1,5 +1,7 @@
 import CoreKit
+import Foundation
 import Models
+import Persistence
 import Testing
 @testable import LibraryFeature
 
@@ -46,6 +48,22 @@ struct BookDetailTruthfulStateTests {
                 lastOpenedAt: nil
             ),
             applicationStates: [:]
+        )
+    }
+
+    /// A fixed instant to verify entitlement authority at.
+    static let verifiedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// A lease over the injected clock and, optionally, the account-scoped
+    /// sidecar the app's entitlement authority persists.
+    static func lease(
+        clock: MutableClock,
+        record: EntitlementLeaseRecord? = nil
+    ) -> BookDetailEntitlementLease {
+        BookDetailEntitlementLease(
+            policy: EntitlementLeasePolicy(),
+            loadRecord: { record },
+            now: { clock.now }
         )
     }
 
@@ -181,10 +199,11 @@ struct BookDetailTruthfulStateTests {
         #expect(!model.isStarting)
     }
 
-    @Test("an unverifiable entitlement neither grants nor denies access locally")
-    func unverifiableEntitlementFailsClosed() async {
-        // Stands in for an expired ENT-02 offline lease: the account's
-        // entitlement authority cannot be established for this fetch.
+    @Test("an entitlement that was never verified fails closed to the paywall, not a dead end")
+    func neverVerifiedEntitlementFailsClosedToThePaywall() async {
+        // No authority was ever established on this screen, so the ENT-02 lease
+        // has nothing to honor. Access is never granted locally — but the screen
+        // must still offer a live route instead of an "Access Unavailable" wall.
         let repo = FakeBookDetailRepository(
             manifest: BookDetailModelTests.manifest,
             state: BookDetailModelTests.notStartedState,
@@ -199,21 +218,143 @@ struct BookDetailTruthfulStateTests {
 
         await model.fetch()
 
-        #expect(model.primaryAction == .disabled)
+        #expect(model.primaryAction == .showPaywall)
+        #expect(!model.isEntitlementLeased, "nothing was ever verified, so nothing can be leased")
         #expect(model.manifest != nil, "the gated state must not blank the public metadata")
         if case .unavailable = model.entitlementState { } else {
             Issue.record("expected an explicitly unavailable entitlement lane")
         }
 
         await model.performPrimaryAction()
-        #expect(paywallShown == 0)
+        #expect(paywallShown == 1, "an unverifiable entitlement must not dead-end the screen")
+        #expect(readerOpened == 0, "access is never granted locally")
+    }
+
+    @Test("an entitlement verified moments ago stays usable when the live check fails")
+    func honoredLeaseKeepsVerifiedEntitlementUsable() async {
+        // ENT-02: previously-granted access is honored while the last
+        // server-verified authority is recent. Here it was verified seconds ago.
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(bookId: "b-atomic-habits", repository: repo)
+
+        await model.fetch()
+        #expect(model.primaryAction == .startReading)
+
+        await repo.failEntitlement(with: .offline)
+        await model.fetch()
+
+        #expect(
+            model.primaryAction == .startReading,
+            "an entitled user inside the offline lease window must not be dead-ended"
+        )
+    }
+
+    @Test("an entitled user inside the ENT-02 offline lease window opens the reader")
+    func honoredLeaseWindowOpensTheReader() async {
+        let clock = MutableClock(Self.verifiedAt)
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(
+            bookId: "b-atomic-habits",
+            repository: repo,
+            entitlementLease: Self.lease(clock: clock)
+        )
+        var opened: OpenedReader?
+        model.onOpenReader = { OpenedReader.capture(&opened, $0, $1, $2) }
+
+        await model.fetch()
+        #expect(model.primaryAction == .startReading)
+
+        // Six days later, offline: still inside the seven-day lease.
+        await repo.failEntitlement(with: .offline)
+        clock.now = Self.verifiedAt.addingTimeInterval(6 * 24 * 60 * 60)
+        await model.fetch()
+
+        #expect(model.isEntitlementLeased, "the lease must honor the last verified authority")
+        #expect(model.primaryAction == .startReading)
+
+        await model.performPrimaryAction()
+        #expect(opened != nil, "an entitled user inside the lease reaches the reader")
+        #expect(model.startError == nil)
+    }
+
+    @Test("an expired ENT-02 lease degrades to unentitled and routes to the paywall")
+    func expiredLeaseDegradesToThePaywall() async {
+        let clock = MutableClock(Self.verifiedAt)
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(
+            bookId: "b-atomic-habits",
+            repository: repo,
+            entitlementLease: Self.lease(clock: clock)
+        )
+        var paywallShown = 0
+        var readerOpened = 0
+        model.onShowPaywall = { paywallShown += 1 }
+        model.onOpenReader = { _, _, _ in readerOpened += 1 }
+
+        await model.fetch()
+        #expect(model.primaryAction == .startReading)
+
+        // Eight days later, still offline: the lease has lapsed.
+        await repo.failEntitlement(with: .offline)
+        clock.now = Self.verifiedAt.addingTimeInterval(8 * 24 * 60 * 60)
+        await model.fetch()
+
+        #expect(!model.isEntitlementLeased, "a lapsed lease must not keep granting access")
+        #expect(model.primaryAction == .showPaywall)
+
+        await model.performPrimaryAction()
+        #expect(paywallShown == 1, "a lapsed lease routes to the paywall, never a dead end")
         #expect(readerOpened == 0)
+    }
+
+    @Test("a backward clock jump cannot revive a lapsed lease")
+    func clockRollbackCannotReviveTheLease() async {
+        let clock = MutableClock(Self.verifiedAt)
+        // The account-scoped sidecar the app's entitlement authority persists
+        // already observed an instant well past the lease window.
+        let record = EntitlementLeaseRecord(
+            lastVerifiedAt: Self.verifiedAt,
+            highWaterMark: Self.verifiedAt.addingTimeInterval(30 * 24 * 60 * 60)
+        )
+        let repo = ProgrammableDetailRepository(
+            manifest: BookDetailModelTests.manifest,
+            state: BookDetailModelTests.notStartedState,
+            entitlement: BookDetailModelTests.proEntitlement()
+        )
+        let model = BookDetailModel(
+            bookId: "b-atomic-habits",
+            repository: repo,
+            entitlementLease: Self.lease(clock: clock, record: record)
+        )
+
+        await model.fetch()
+        #expect(model.primaryAction == .startReading)
+
+        // The device clock is wound back to the moment of verification.
+        await repo.failEntitlement(with: .offline)
+        clock.now = Self.verifiedAt.addingTimeInterval(60)
+        await model.fetch()
+
+        #expect(!model.isEntitlementLeased, "the high-water mark must survive a clock rollback")
+        #expect(model.primaryAction == .showPaywall)
     }
 
     @Test("a started book continues while the entitlement lane is unavailable")
     func startedBookContinuesWithoutEntitlement() async {
-        // The honored-lease case: reading state is authoritative and access was
-        // already granted, so an entitlement outage must not lock the reader.
+        // Not a lease case: the server-authoritative reading state already says
+        // this book was started, so an entitlement outage must not lock the reader.
         let repo = FakeBookDetailRepository(
             manifest: BookDetailModelTests.manifest,
             state: Self.midBookState,
@@ -308,6 +449,14 @@ struct BookDetailTruthfulStateTests {
 
 // MARK: - Test support
 
+/// An injectable wall clock the tests move by hand, so the ENT-02 lease is
+/// evaluated deterministically with no sleeps.
+@MainActor
+final class MutableClock {
+    var now: Date
+    init(_ now: Date) { self.now = now }
+}
+
 /// What the reader route was asked to open.
 struct OpenedReader: Equatable {
     let bookId: String
@@ -337,6 +486,7 @@ actor ProgrammableDetailRepository: BookDetailRepository {
     private let stateStub: BookStateGetResponse?
     private let entitlementStub: EntitlementResponse
     private var manifestError: AppError?
+    private var entitlementError: AppError?
 
     init(
         manifest: BookManifest,
@@ -352,6 +502,10 @@ actor ProgrammableDetailRepository: BookDetailRepository {
         manifestError = error
     }
 
+    func failEntitlement(with error: AppError?) {
+        entitlementError = error
+    }
+
     func getBook(id: String) async throws -> BookManifest {
         if let manifestError { throw manifestError }
         return manifestStub
@@ -363,10 +517,15 @@ actor ProgrammableDetailRepository: BookDetailRepository {
     }
 
     func startBook(id: String) async throws -> BookStateResponse {
-        throw AppError.notFound
+        guard let stateStub else { throw AppError.notFound }
+        return BookStateResponse(
+            state: stateStub.state,
+            applicationStates: stateStub.applicationStates
+        )
     }
 
     func getEntitlements() async throws -> EntitlementResponse {
-        entitlementStub
+        if let entitlementError { throw entitlementError }
+        return entitlementStub
     }
 }

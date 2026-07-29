@@ -139,9 +139,21 @@ public actor LiveLibraryRepository: LibraryRepository {
     }
 
     public func toggleSaved(bookId: String, saved: Bool) async throws -> [String] {
+        try await toggleSaved(bookId: bookId, saved: saved, mutationKey: UUID().uuidString)
+    }
+
+    public func toggleSaved(
+        bookId: String,
+        saved: Bool,
+        mutationKey: String
+    ) async throws -> [String] {
         guard reachability.isConnectedSync else { throw AppError.offline }
         let endpoint = try Endpoints.toggleSaved(bookId: bookId, saved: saved)
-        let response: SavedBooksResponse = try await client.send(endpoint)
+        // Same route, same idempotency contract as the Book Detail write path.
+        let response: SavedBooksResponse = try await client.send(
+            endpoint,
+            idempotencyKey: mutationKey
+        )
         return response.savedBookIds
     }
 

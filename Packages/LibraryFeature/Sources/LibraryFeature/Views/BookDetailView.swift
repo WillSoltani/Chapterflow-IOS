@@ -59,7 +59,8 @@ public struct BookDetailView: View {
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
-        onSignInRequired: ((String, VariantFamily) -> Void)? = nil
+        onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
+        onSavedStateChanged: ((String, Bool) -> Void)? = nil
     ) {
         let m = BookDetailModel(
             bookId: bookId,
@@ -67,12 +68,17 @@ public struct BookDetailView: View {
             downloadManager: downloadManager,
             accountID: accountID,
             analytics: analytics,
-            workPermit: workPermit
+            workPermit: workPermit,
+            // The ENT-02 lease sidecar lives in the same account-scoped store the
+            // app's entitlement authority writes, so this screen reads the same
+            // authority rather than inventing a second one.
+            entitlementLease: .accountScoped(store: store)
         )
         m.isGuest = isGuest
         m.onOpenReader = onOpenReader
         m.onShowPaywall = onShowPaywall
         m.onSignInRequired = onSignInRequired
+        m.onSavedStateChanged = onSavedStateChanged
         _model = State(initialValue: m)
         self.aiRepository = aiRepository
         self.preferences = preferences
@@ -384,9 +390,9 @@ public struct BookDetailView: View {
             switch model.entitlementState {
             case .loading:
                 return "Checking Access…"
-            case .unavailable:
-                return "Access Unavailable"
-            case .available, .notRequired:
+            // `.unavailable` no longer disables the action — it routes to the
+            // paywall — so only the still-loading lane can reach this label.
+            case .available, .leased, .unavailable, .notRequired:
                 return "Reading Unavailable"
             }
         case .started:
@@ -418,97 +424,6 @@ public struct BookDetailView: View {
             onCancel: { model.cancelDownload() },
             onDelete: { model.deleteDownload() }
         )
-    }
-
-    // MARK: - Metadata refresh notice
-    //
-    // A failed refresh keeps the cached detail on screen; the notice explains
-    // that what is shown may be out of date instead of replacing it.
-    @ViewBuilder
-    private var metadataNotice: some View {
-        if let error = model.metadataError {
-            CFInlineStateView(
-                state: CFInlineState(
-                    kind: error.category == .connection ? .offline : .error,
-                    title: error.title,
-                    message: "Showing the last version we loaded. \(error.message)"
-                ),
-                retryAction: CFInlineRetryAction("Try Again") {
-                    Task { await model.retryMetadata() }
-                }
-            )
-            .accessibilityIdentifier("book-detail-metadata-notice")
-        }
-    }
-
-    // MARK: - Private data notice
-    @ViewBuilder
-    private var privateDataNotice: some View {
-        if !model.isGuest {
-            switch model.privateState {
-            case .unavailable(let error):
-                inlineErrorNotice(error) {
-                    Task { await model.retryPrivateState() }
-                }
-            case .compatibilityUnknown:
-                inlineErrorNotice(.compatibility) {
-                    Task { await model.retryPrivateState() }
-                }
-            case .notStarted:
-                if case .unavailable(let error) = model.entitlementState {
-                    inlineErrorNotice(error) {
-                        Task { await model.retryEntitlement() }
-                    }
-                }
-            case .loading, .started:
-                EmptyView()
-            }
-        }
-    }
-
-    private func inlineErrorNotice(
-        _ error: UserFacingError,
-        onRetry: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.cfStateWarning)
-                    .accessibilityHidden(true)
-                Text(error.title)
-                    .cfTextStyle(.headline)
-                    .foregroundStyle(Color.cfContentPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("book-detail-private-state-heading")
-            }
-
-            Text(error.message)
-                .cfTextStyle(.callout)
-                .foregroundStyle(Color.cfContentSecondary)
-
-            VStack(alignment: .leading, spacing: Space.xxs / 2) {
-                Text("Support code: \(error.supportCode.rawValue)")
-                if let requestId = error.requestId {
-                    Text("Request reference: \(requestId)")
-                }
-            }
-            .font(.cf(.footnote).monospaced())
-            .foregroundStyle(Color.cfContentSecondary)
-            .textSelection(.enabled)
-            .accessibilityIdentifier("book-detail-private-state-support")
-
-            if error.recovery == .retry {
-                Button("Try Again", action: onRetry)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(Color.cfAccent)
-                    .accessibilityHint("Retries only the unavailable account-backed information")
-                    .accessibilityIdentifier("book-detail-private-state-retry")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.md)
-        .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
     }
 
     // MARK: - Depth & Tone entry point

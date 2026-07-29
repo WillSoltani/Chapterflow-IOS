@@ -121,11 +121,46 @@ extension BookDetailModel {
     func applyEntitlement(_ outcome: EntitlementOutcome) {
         switch outcome {
         case .value(let entitlement):
+            // A successful fetch of `GET /book/me/entitlements` IS a server
+            // verification; record when it happened so the ENT-02 lease can be
+            // evaluated against it later. Held in memory only — persisting
+            // entitlement authority belongs to the app's entitlement service.
+            recordVerifiedEntitlement(entitlement)
             entitlementState = .available(entitlement)
         case .failure(let error):
-            entitlementState = .unavailable(error)
+            entitlementState = leaseFallback(for: error)
         case .cancelled:
             break
+        }
+    }
+
+    /// What the entitlement lane shows when a live check cannot be reached.
+    ///
+    /// Honors a previously server-verified entitlement while the ENT-02 lease is
+    /// still valid (evaluated live against the injected clock), and fails closed
+    /// to `.unavailable` once it lapses — which the primary action turns into a
+    /// paywall route, never a dead end.
+    func leaseFallback(for error: UserFacingError) -> BookDetailEntitlementState {
+        guard let verified = verifiedEntitlement else { return .unavailable(error) }
+        // The floor never drops below the highest instant either this screen or
+        // the app's persisted authority has already observed, so a backward clock
+        // jump cannot make a stale verification look recent.
+        let floor = [leaseHighWaterMark, entitlementLease.loadRecord()?.highWaterMark]
+            .compactMap { $0 }
+            .max()
+        let evaluation = entitlementLease.policy.evaluate(
+            lastVerifiedAt: verified.verifiedAt,
+            highWaterMark: floor,
+            now: entitlementLease.now()
+        )
+        leaseHighWaterMark = evaluation.highWaterMark
+        switch evaluation.verdict {
+        case .honored:
+            return .leased(verified.entitlement, error)
+        case .expired:
+            // Degrade to unentitled without destroying anything: the next
+            // successful server contact revalidates.
+            return .unavailable(error)
         }
     }
 }

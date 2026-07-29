@@ -46,10 +46,12 @@ public enum BookDetailSavedState: Equatable, Sendable {
     /// catalog). The screen shows no save control at all.
     case unsupported
     case loading
-    /// The last value confirmed by the server.
+    /// The last value confirmed by the server. A later refresh failure keeps this
+    /// value on screen and records the staleness in `savedRefreshError` instead of
+    /// discarding it (AGENTS §15).
     case known(Bool)
-    /// The lane failed. The control stays hidden rather than guessing, and the
-    /// next full fetch retries it.
+    /// The lane never established a value. The control stays hidden rather than
+    /// guessing "not saved", and the next full fetch retries it.
     case unavailable
 }
 
@@ -58,6 +60,11 @@ public enum BookDetailSavedState: Equatable, Sendable {
 public enum BookDetailEntitlementState: Sendable {
     case loading
     case available(Entitlement)
+    /// The live entitlement check could not be reached, but the entitlement this
+    /// screen last verified with the server is still inside the ENT-02 offline
+    /// lease window, so previously-granted access stays honored. The carried
+    /// error describes why the value is stale — it is never presented as fresh.
+    case leased(Entitlement, UserFacingError)
     case unavailable(UserFacingError)
     case notRequired
 }

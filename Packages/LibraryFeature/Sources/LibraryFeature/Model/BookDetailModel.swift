@@ -46,6 +46,10 @@ public final class BookDetailModel {
     var optimisticSaved: Bool?
     /// Non-nil when a save write failed and the toggle was rolled back.
     public internal(set) var saveError: UserFacingError?
+    /// Non-nil when a saved-state *refresh* failed while a server-confirmed value
+    /// is still on screen. The confirmed value and its control stay put; this only
+    /// records that it was not re-confirmed just now (AGENTS §15).
+    public internal(set) var savedRefreshError: UserFacingError?
     /// `true` while a saved-state write is in flight.
     public internal(set) var isSavingSaved = false
     var savedGeneration = 0
@@ -76,6 +80,13 @@ public final class BookDetailModel {
     /// Called when the user taps Start but has no access — show the paywall.
     public var onShowPaywall: (() -> Void)?
 
+    /// Called with every **server-confirmed** saved value for this book, so the
+    /// list surface that pushed this screen (Library / Home / Discover / a
+    /// category) converges on the same account-scoped truth instead of keeping a
+    /// stale row behind the detail. Optimistic values are never published —
+    /// only what the server confirmed. Arguments: (bookId, saved).
+    public var onSavedStateChanged: ((String, Bool) -> Void)?
+
     /// Async closure that fetches a depth recommendation for `bookId`.
     ///
     /// Wired by the host (`BookDetailView`) using the `AIRepository`. Failures are
@@ -94,6 +105,14 @@ public final class BookDetailModel {
     private let analytics: any AnalyticsClient
     let workPermit: SessionWorkPermit
     private let evaluator = EntitlementEvaluator()
+    /// Read-only view of the app's ENT-02 offline entitlement authority.
+    let entitlementLease: BookDetailEntitlementLease
+    /// The entitlement this screen last verified with the server, and when.
+    /// In-memory only: Book Detail is a reader of entitlement authority, never a
+    /// second store of it.
+    private(set) var verifiedEntitlement: (entitlement: Entitlement, verifiedAt: Date)?
+    /// Greatest instant observed while evaluating the lease on this screen.
+    var leaseHighWaterMark: Date?
     @MainActor private var recommendationTask: Task<Void, Never>?
     var downloadTask: Task<Void, Never>?
     var downloadManager: DownloadManager?
@@ -113,7 +132,8 @@ public final class BookDetailModel {
         downloadManager: DownloadManager? = nil,
         accountID: String? = nil,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        entitlementLease: BookDetailEntitlementLease = .systemClock
     ) {
         self.bookId = bookId
         self.repository = repository
@@ -121,6 +141,15 @@ public final class BookDetailModel {
         self.accountID = accountID
         self.analytics = analytics
         self.workPermit = workPermit
+        self.entitlementLease = entitlementLease
+    }
+
+    /// Records a server verification of the account's entitlement. The instant
+    /// comes from the injected clock so the lease can be evaluated deterministically.
+    func recordVerifiedEntitlement(_ entitlement: Entitlement) {
+        let verifiedAt = entitlementLease.now()
+        verifiedEntitlement = (entitlement, verifiedAt)
+        leaseHighWaterMark = max(leaseHighWaterMark ?? verifiedAt, verifiedAt)
     }
 
     // MARK: - Derived: overview
@@ -135,9 +164,22 @@ public final class BookDetailModel {
         return states
     }
 
+    /// The entitlement currently in force: the freshly verified one, or the one
+    /// the ENT-02 lease still honors. `nil` when no honored authority exists.
     public var entitlement: Entitlement? {
-        guard case .available(let entitlement) = entitlementState else { return nil }
-        return entitlement
+        switch entitlementState {
+        case .available(let entitlement), .leased(let entitlement, _):
+            return entitlement
+        case .loading, .unavailable, .notRequired:
+            return nil
+        }
+    }
+
+    /// `true` when the entitlement on screen is a leased (offline-honored) copy
+    /// rather than one just confirmed by the server.
+    public var isEntitlementLeased: Bool {
+        if case .leased = entitlementState { return true }
+        return false
     }
 
     public var hasAuthoritativeStartedState: Bool {
@@ -182,12 +224,21 @@ public final class BookDetailModel {
         case .started:
             return isBookComplete ? .reread : .continueReading
         case .notStarted:
-            guard case .available(let entitlement) = entitlementState else {
+            switch entitlementState {
+            case .available(let entitlement), .leased(let entitlement, _):
+                // The leased copy is the last server-verified authority, honored
+                // inside the ENT-02 window — it never grants more than the server did.
+                return evaluator.canStart(bookId: bookId, entitlement: entitlement)
+                    ? .startReading
+                    : .showPaywall
+            case .unavailable:
+                // No honored authority (expired lease, or never verified): fail
+                // closed to unentitled. That routes to the paywall — a live route
+                // the user can act on — instead of an "Access Unavailable" dead end.
+                return .showPaywall
+            case .loading, .notRequired:
                 return .disabled
             }
-            return evaluator.canStart(bookId: bookId, entitlement: entitlement)
-                ? .startReading
-                : .showPaywall
         case .loading, .unavailable, .compatibilityUnknown:
             return .disabled
         }
@@ -279,7 +330,15 @@ public final class BookDetailModel {
         if manifest == nil { loadState = .loading }
         privateState = .loading
         entitlementState = isGuest ? .notRequired : .loading
-        savedState = isGuest ? .unsupported : .loading
+        // A confirmed saved value survives the refresh that is about to run: only
+        // a lane with nothing confirmed goes back to the skeleton (AGENTS §15).
+        if isGuest {
+            savedState = .unsupported
+        } else if case .known = savedState {
+            // keep the confirmed value on screen
+        } else {
+            savedState = .loading
+        }
         optimisticSaved = nil
 
         if isGuest {
@@ -366,7 +425,13 @@ public final class BookDetailModel {
     /// Retries only a failed entitlement request. Public metadata and book state
     /// remain untouched.
     public func retryEntitlement() async {
-        guard !isGuest, case .unavailable = entitlementState else { return }
+        guard !isGuest else { return }
+        switch entitlementState {
+        case .unavailable, .leased:
+            break
+        case .loading, .available, .notRequired:
+            return
+        }
 
         let previousState = entitlementState
         entitlementGeneration &+= 1

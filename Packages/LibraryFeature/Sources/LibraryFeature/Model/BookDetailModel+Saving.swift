@@ -15,7 +15,7 @@ extension BookDetailModel {
         case value(Bool)
         /// The repository has no private saved-books authority (guest/public).
         case unsupported
-        case failure
+        case failure(UserFacingError)
         case cancelled
     }
 
@@ -27,9 +27,11 @@ extension BookDetailModel {
         return saved
     }
 
-    /// `true` once the account-scoped saved lane is known. The control stays
-    /// hidden otherwise — a bookmark with no backing authority would be an
-    /// unwired control, and guessing "not saved" would be a false state.
+    /// `true` once the account-scoped saved lane has a server-confirmed value.
+    /// The control stays hidden only when nothing was ever confirmed — a bookmark
+    /// with no backing authority would be an unwired control, and guessing "not
+    /// saved" would be a false state. A confirmed value that merely failed to
+    /// re-confirm keeps its control (AGENTS §15).
     public var canToggleSaved: Bool {
         if case .known = savedState { return true }
         return false
@@ -46,24 +48,40 @@ extension BookDetailModel {
         } catch is CancellationError {
             return .cancelled
         } catch {
-            return .failure
+            return .failure(UserFacingError.mapping(error)
+                ?? UserFacingError(category: .serviceUnavailable))
         }
     }
 
     func applySaved(_ outcome: SavedOutcome) {
         switch outcome {
         case .value(let saved):
-            savedState = .known(saved)
-            optimisticSaved = nil
+            confirmSaved(saved)
         case .unsupported:
             savedState = .unsupported
+            savedRefreshError = nil
             optimisticSaved = nil
-        case .failure:
-            savedState = .unavailable
+        case .failure(let error):
             optimisticSaved = nil
+            if case .known = savedState {
+                // A transient failure never erases a value the server confirmed,
+                // and never removes the control from the toolbar (AGENTS §15).
+                savedRefreshError = error
+            } else {
+                savedState = .unavailable
+            }
         case .cancelled:
             break
         }
+    }
+
+    /// Commits a server-confirmed value and tells the list surface behind this
+    /// screen about it, so both cannot disagree about the same account state.
+    func confirmSaved(_ saved: Bool) {
+        savedState = .known(saved)
+        savedRefreshError = nil
+        optimisticSaved = nil
+        onSavedStateChanged?(bookId, saved)
     }
 
     // MARK: - Toggle
@@ -144,11 +162,13 @@ extension BookDetailModel {
                 return
             }
             savedState = .known(truth)
+            savedRefreshError = nil
             // This write answered for `desired`. Drop the optimistic value
             // unless the user has since asked for something else — so a server
             // answer that contradicts the request wins (and cannot provoke an
             // endless write loop), while a tap made mid-flight still applies.
             if optimisticSaved == desired { optimisticSaved = nil }
+            onSavedStateChanged?(bookId, truth)
         }
         guard applied != nil else {
             rollbackSaved(generation: generation)
