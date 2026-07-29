@@ -165,7 +165,11 @@ extension NotebookRepository {
         let entries = NotebookEntry.previewEntries
         let savedIds = ["atomic-habits", "deep-work"]
         let client = NotebookPreviewAPIClient(entries: entries, savedIds: savedIds)
-        return NotebookRepository(apiClient: client, modelContainer: nil)
+        return NotebookRepository(
+            apiClient: client,
+            accountId: "preview-account",
+            modelContainer: nil
+        )
     }
 }
 

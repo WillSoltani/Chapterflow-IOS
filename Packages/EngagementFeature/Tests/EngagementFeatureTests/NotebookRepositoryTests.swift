@@ -18,7 +18,7 @@ struct NotebookRepositoryTests {
         savedIds: [String] = ["atomic-habits"]
     ) -> NotebookRepository {
         let client = StubNotebookClient(entries: entries, savedIds: savedIds)
-        return NotebookRepository(apiClient: client, modelContainer: nil)
+        return NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
     }
 
     // MARK: - Fetch entries
@@ -34,7 +34,7 @@ struct NotebookRepositoryTests {
     func fetchEntriesUsesCache() async throws {
         let counter = Counter()
         let client = CountingStubClient(entries: NotebookEntry.previewEntries, counter: counter)
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         _ = try await repo.fetchEntries()
         _ = try await repo.fetchEntries()  // should hit cache
         #expect(await counter.callCount == 1)
@@ -44,7 +44,7 @@ struct NotebookRepositoryTests {
     func fetchEntriesForceRefresh() async throws {
         let counter = Counter()
         let client = CountingStubClient(entries: NotebookEntry.previewEntries, counter: counter)
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         _ = try await repo.fetchEntries()
         _ = try await repo.fetchEntries(forceRefresh: true)
         #expect(await counter.callCount == 2)
@@ -93,7 +93,7 @@ struct NotebookRepositoryTests {
     @Test("fetchEntries throws offline when no cache available")
     func fetchEntriesThrowsOfflineWhenNoCache() async throws {
         let client = OfflineStubClient()
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         do {
             _ = try await repo.fetchEntries()
             Issue.record("Expected offline error")
@@ -109,7 +109,7 @@ struct NotebookRepositoryTests {
         // PartialOfflineStub succeeds for GET /book/me/notebook but throws .offline for PATCH.
         // This seeds the cache then forces the offline code path for the edit.
         let client = PartialOfflineStubClient(entries: NotebookEntry.previewEntries)
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         _ = try await repo.fetchEntries()  // populate memory cache
 
         let entry = NotebookEntry.previewEntries[0]
@@ -130,7 +130,7 @@ struct NotebookOutboxTests {
     @Test("pendingMutationCount is zero on fresh repo (no disk)")
     func pendingMutationCountInitial() async {
         let client = StubNotebookClient(entries: [], savedIds: [])
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         let count = await repo.pendingMutationCount
         #expect(count == 0)
     }
@@ -138,7 +138,7 @@ struct NotebookOutboxTests {
     @Test("drainPendingMutations completes without throwing on empty queue")
     func drainEmptyQueue() async {
         let client = StubNotebookClient(entries: [], savedIds: [])
-        let repo = NotebookRepository(apiClient: client, modelContainer: nil)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
         await repo.drainPendingMutations()  // must not throw / crash
     }
 }
