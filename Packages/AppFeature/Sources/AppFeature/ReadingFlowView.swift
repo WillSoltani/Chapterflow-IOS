@@ -56,6 +56,7 @@ struct ReadingFlowView: View {
         preferences: AppPreferences,
         store: KeyValueStore,
         workPermit: SessionWorkPermit,
+        reachability: ReachabilityService,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         onDismiss: @escaping () -> Void,
         onQuizPassed: @escaping () -> Void = {}
@@ -66,6 +67,10 @@ struct ReadingFlowView: View {
             variantFamily: flow.variantFamily,
             repository: readerRepository,
             preferences: preferences,
+            // The reader is a fullScreenCover: the app-level offline banner is
+            // not on screen behind it, so the reader reads the shared
+            // reachability service itself and mounts its own treatment.
+            reachability: reachability,
             store: store,
             workPermit: workPermit,
             annotationRepository: annotationRepository,

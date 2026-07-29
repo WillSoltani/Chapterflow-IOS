@@ -264,44 +264,9 @@ public final class ReaderModel {
 
     // MARK: - Init
 
-    /// Production entry point.
-    ///
-    /// - Parameters:
-    ///   - reachability: the shared reachability service the offline treatment
-    ///     reads. Required rather than defaulted so a composition root cannot
-    ///     silently build a reader that never admits to being offline.
-    ///   - connectivityCheck: overrides the probe. Tests inject a deterministic
-    ///     path status; production leaves it `nil`.
-    public convenience init(
-        bookId: String,
-        chapterNumber: Int,
-        variantFamily: VariantFamily,
-        repository: any ReaderRepository,
-        preferences: AppPreferences,
-        reachability: ReachabilityService,
-        store: KeyValueStore = KeyValueStore(),
-        workPermit: SessionWorkPermit = SessionWorkPermit(),
-        annotationRepository: (any AnnotationRepository)? = nil,
-        analytics: any AnalyticsClient = NoopAnalyticsClient(),
-        connectivityCheck: (@Sendable () -> Bool)? = nil
-    ) {
-        self.init(
-            bookId: bookId,
-            chapterNumber: chapterNumber,
-            variantFamily: variantFamily,
-            repository: repository,
-            preferences: preferences,
-            store: store,
-            workPermit: workPermit,
-            annotationRepository: annotationRepository,
-            analytics: analytics,
-            isConnected: connectivityCheck ?? { reachability.isConnectedSync }
-        )
-    }
-
     /// Designated initializer. Package-internal so tests and previews can drive
     /// both connectivity branches directly; production goes through the
-    /// ``ReachabilityService`` overload above.
+    /// ``ReachabilityService`` overload in `ReaderModel+Connectivity.swift`.
     ///
     /// The probe defaults to "connected" so a fake-backed preview or unit test
     /// that says nothing about the network gets the online treatment rather than
@@ -362,6 +327,10 @@ public final class ReaderModel {
             applicationState = .none
             navModel = nil
         }
+        // The offline treatment starts with the screen, not with a successful
+        // fetch: a cache-first load can finish without ever touching the network,
+        // and that is precisely the case the treatment exists for.
+        startConnectivityWatch()
         loadTask = Task { [weak self] in
             guard let self else { return }
             await self.performLoad(ticket: ticket)

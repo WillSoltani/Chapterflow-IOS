@@ -25,6 +25,7 @@ struct ReaderOfflineTreatmentTests {
     private func makeModel(
         repo: FakeReaderRepository,
         isConnected: @escaping @Sendable () -> Bool,
+        chapterNumber: Int = 1,
         permit: SessionWorkPermit = SessionWorkPermit()
     ) -> ReaderModel {
         let prefs = AppPreferences(
@@ -32,7 +33,7 @@ struct ReaderOfflineTreatmentTests {
         )
         let model = ReaderModel(
             bookId: "test-book",
-            chapterNumber: 1,
+            chapterNumber: chapterNumber,
             variantFamily: .emh,
             repository: repo,
             preferences: prefs,
@@ -119,7 +120,9 @@ struct ReaderOfflineTreatmentTests {
         // safe, and until now nothing said it had not landed yet.
         let fake = FakeReaderRepository()
         fake.patchCursorQueuesInsteadOfApplying = true
-        let model = makeModel(repo: fake, isConnected: { false })
+        // Chapter 2 against a server cursor on chapter 1: the forward-only
+        // advance the reader actually sends when it reaches the chapter end.
+        let model = makeModel(repo: fake, isConnected: { false }, chapterNumber: 2)
 
         model.load()
         await waitForLoaded(model)
@@ -164,6 +167,24 @@ struct ReaderOfflineTreatmentTests {
         model.onDisappear()
 
         #expect(model.connectivityTask == nil, "the connectivity poll outlived the reader")
+    }
+
+    @Test("the connectivity poll does not keep the reader alive between ticks")
+    func pollDoesNotRetainTheReader() async {
+        // A screen can be destroyed without an `onDisappear`. A poll that holds
+        // its owner across the sleep would keep the whole reader — and its
+        // reading-time timer — alive after the screen is gone.
+        let fake = FakeReaderRepository()
+        var model: ReaderModel? = makeModel(repo: fake, isConnected: { false })
+        weak var released = model
+
+        model?.load()
+        await waitUntil(timeout: .seconds(5)) { released?.isOffline == true }
+
+        model = nil
+
+        await waitUntil(timeout: .seconds(5)) { released == nil }
+        #expect(released == nil, "the connectivity poll retained the reader it watched")
     }
 }
 

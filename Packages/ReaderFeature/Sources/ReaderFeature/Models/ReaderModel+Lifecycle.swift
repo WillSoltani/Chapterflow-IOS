@@ -28,6 +28,7 @@ extension ReaderModel {
     /// in the same teardown pass that delivered `onDisappear`.
     public func onDisappear() {
         session.stopReporting()
+        stopConnectivityWatch()
         scrollSaveTask?.cancel()
         loadTask?.cancel()
         bookStateTask?.cancel()
@@ -57,6 +58,9 @@ extension ReaderModel {
     /// current ``ReaderModel/scrollSaveDelay`` window, because nothing precedes it.
     public func onEnterBackground() {
         session.stopReporting()
+        // Nothing may poll while the app is not on screen; the treatment is
+        // re-read on the way back in, before the reader is visible again.
+        stopConnectivityWatch()
         scrollSaveTask?.cancel()
 
         commitPendingWork()
@@ -70,6 +74,9 @@ extension ReaderModel {
     /// Nothing resumes unless a chapter is actually on screen: a loading or
     /// failed reader must not accrue reading time.
     public func onEnterForeground() {
+        // Connectivity is the first thing that can have changed while the app was
+        // away, so the treatment resumes regardless of what the phase is.
+        startConnectivityWatch()
         guard case .loaded = phase else { return }
         guard let ticket = try? workPermit.begin() else { return }
         session.start(ticket: ticket)

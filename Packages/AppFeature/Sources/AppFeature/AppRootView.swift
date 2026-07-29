@@ -329,6 +329,7 @@ public struct AppRootView: View {
                 preferences: model.sessionCoordinator.preferences,
                 store: model.sessionCoordinator.keyValueStore,
                 workPermit: model.sessionCoordinator.workPermit,
+                reachability: model.reachability,
                 analytics: model.sessionCoordinator.analytics,
                 onDismiss: { readingFlow = nil },
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) }

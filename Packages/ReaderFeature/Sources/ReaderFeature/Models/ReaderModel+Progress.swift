@@ -79,6 +79,11 @@ extension ReaderModel {
                 // the write could not even be persisted for later convergence.
             }
             self.cursorPatchTask = nil
+            // The advance either landed or was queued for later convergence. Both
+            // are honest outcomes, and which one happened is what the offline
+            // treatment reports — re-read the outbox now rather than leaving a
+            // queued advance invisible until the next poll.
+            self.refreshQueuedWritesSoon()
             if committed {
                 self.cursorPatchRequested = false
                 try? self.workPermit.commit(ticket) {

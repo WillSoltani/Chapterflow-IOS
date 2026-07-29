@@ -113,6 +113,12 @@ public struct ReaderView: View {
         .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.showQuizCTA)
         .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.isLoopComplete)
         .animation(reduceMotion ? .none : .spring(duration: 0.3), value: showPersistentSidebar)
+        // Reading from cache with no connection is a state the reader can stay in
+        // for a whole chapter. It floats over the page rather than pushing the
+        // text down, because content the user is mid-sentence in must not move.
+        .overlay(alignment: .top) { syncStateTreatment }
+        .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.isOffline)
+        .animation(reduceMotion ? .none : .spring(duration: 0.35), value: readerModel.queuedWriteCount)
         .overlay {
             if readerModel.isLoopComplete {
                 LoopCompletionOverlay(
@@ -143,6 +149,34 @@ public struct ReaderView: View {
             }
         }
         .readerNavigationHidden(controlsModel.isFocusModeActive)
+    }
+
+    // MARK: - Offline / queued treatment
+
+    /// What the reader says about the network while it is serving content.
+    ///
+    /// The reader is presented as a `fullScreenCover`, so the app-level offline
+    /// banner in `AppRootView` is not on screen behind it — the treatment has to
+    /// be mounted here or the whole cached-and-readable half of the offline story
+    /// goes unsaid (DESIGN_LANGUAGE_SPEC §State treatments).
+    ///
+    /// It is the DS-00 pill, carrying the count of writes queued for sync, so
+    /// "your highlight is held, not lost" is visible rather than implied.
+    ///
+    /// Deliberately shown only while offline, matching the rest of the app: the
+    /// outbox count is account-wide, so a pill that also appeared on a live
+    /// connection would interrupt reading for a write the reader never made and
+    /// which is draining normally. Offline is the state where the count answers a
+    /// question the user actually has.
+    @ViewBuilder
+    private var syncStateTreatment: some View {
+        if readerModel.isOffline {
+            OfflineBannerView(
+                isOffline: true,
+                pendingCount: readerModel.queuedWriteCount
+            )
+            .padding(.top, .cfSpacing8)
+        }
     }
 
     @ViewBuilder

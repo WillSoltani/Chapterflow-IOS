@@ -86,4 +86,38 @@ struct ReaderRenderGuardTests {
             ))
         }
     }
+
+    @Test("ReaderView renders the cached-and-offline treatment over live content")
+    func offlineCachedMatrix() {
+        assertMatrix("Reader (offline, reading from cache)") {
+            let model = ReaderModel(
+                bookId: "b-atomic-habits",
+                chapterNumber: 1,
+                variantFamily: .emh,
+                repository: FakeReaderRepository(),
+                preferences: preferences("cf.test.reader.offline"),
+                isConnected: { false }
+            )
+            model.isOffline = true
+            model.queuedWriteCount = 4
+            return ReaderView(readerModel: model)
+        }
+    }
+
+    @Test("ReaderView renders the offline treatment with a single queued write")
+    func offlineSingleQueuedWriteMatrix() {
+        assertMatrix("Reader (offline, 1 queued)") {
+            let model = ReaderModel(
+                bookId: "b-atomic-habits",
+                chapterNumber: 1,
+                variantFamily: .emh,
+                repository: FakeReaderRepository(),
+                preferences: preferences("cf.test.reader.queued"),
+                isConnected: { false }
+            )
+            model.isOffline = true
+            model.queuedWriteCount = 1
+            return ReaderView(readerModel: model)
+        }
+    }
 }
