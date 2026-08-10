@@ -425,7 +425,7 @@
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:135-138",
       "backendSurface": "returns { readingDay: { totalActiveMs }, trackedMinutesToday } — no sessionId",
       "closedBy": "WP-CONTRACT-03",
-      "closedEvidence": "ReadingSessionAcceptedResponse decodes { readingDay, trackedMinutesToday } (all fields optional — the route omits totals when Save Reading History is off, route.ts:70-80). LiveReaderRepository.startReadingSession mints a local UUID and sends no request, because a session start has no elapsed time and the route rejects a zero increment. Pinned by DeployedWireContractTests.readingSessionResponseDecodes.",
+      "closedEvidence": "ReadingSessionAcceptedResponse decodes { readingDay, trackedMinutesToday } (both keys are optional in the Swift type as decode tolerance only — the deployed route ALWAYS returns them: it initialises readingDay = { totalActiveMs: 0 } at route.ts:73, replaces it with the stored day only when Save Reading History is on, route.ts:75-82, and returns readingDay plus trackedMinutesToday on its single success path, route.ts:144-146. History-off therefore emits a ZERO total rather than omitting it, and that zero means 'not recorded', never 'nothing was read'). LiveReaderRepository.startReadingSession mints a local UUID and sends no request, because a session start has no elapsed time and the route rejects a zero increment. Pinned by DeployedWireContractTests.readingSessionResponseDecodes.",
       "dimension": "response_envelope",
       "finding": "WP-CONTRACT-03",
       "fixSpec": "Decode the real success body and mint the session identity client-side.",

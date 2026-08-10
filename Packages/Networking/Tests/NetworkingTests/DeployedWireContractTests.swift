@@ -79,6 +79,23 @@ struct DeployedWireContractTests {
         #expect(decoded.readingDay?.totalActiveMs == 120_000)
     }
 
+    @Test("reading-session response with history off carries a zero total, not an absent one")
+    func readingSessionResponseCarriesZeroWhenHistoryIsOff() throws {
+        // The route initialises `readingDay = { totalActiveMs: 0 }`
+        // (`route.ts:73`), overwrites it only when Save Reading History is on
+        // (`route.ts:75-82`), and always returns it with
+        // `trackedMinutesToday` (`route.ts:144-146`). So the history-off body
+        // is a ZERO, not an omission — decoding it must not throw, and the
+        // zero must stay distinguishable from "the client measured nothing".
+        let data = Data(#"{"readingDay":{"totalActiveMs":0},"trackedMinutesToday":0}"#.utf8)
+        let decoded = try JSONCoding.decoder.decode(ReadingSessionAcceptedResponse.self, from: data)
+        #expect(decoded.readingDay?.totalActiveMs == 0)
+        #expect(decoded.trackedMinutesToday == 0)
+        // Present-and-zero, which is what the route sends; an absent key would
+        // decode to nil and mean something else entirely.
+        #expect(decoded.readingDay != nil)
+    }
+
     // MARK: - Audio sessions
 
     @Test("audio-session POST carries deltaMs derived from the incremental listening seconds")

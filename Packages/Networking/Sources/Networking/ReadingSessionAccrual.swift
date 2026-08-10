@@ -86,9 +86,20 @@ public struct ReadingSessionIncrement: Sendable, Equatable {
 
 /// The deployed success body of `POST /book/me/reading-sessions`.
 ///
-/// Every field is optional: the route omits `readingDay` totals when the user
-/// has "Save Reading History" switched off (route.ts:70-80), and an absent
-/// total must not be read as "zero minutes read".
+/// The route ALWAYS answers with both keys. It initialises
+/// `readingDay = { totalActiveMs: 0 }` (`route.ts:73`), replaces it with the
+/// stored day only when the user has "Save Reading History" switched on
+/// (`route.ts:75-82`), and returns `readingDay` plus
+/// `trackedMinutesToday = floor(totalActiveMs / 60000)` on its single success
+/// path (`route.ts:144-146`). With reading history off it therefore emits a
+/// ZERO — it does not omit the total.
+///
+/// Two consequences, and neither is "the user read nothing":
+/// - a returned `0` means the day was not RECORDED, so it must never overwrite
+///   or contradict what the client measured;
+/// - the fields are optional here as decode tolerance only — a response that
+///   ever loses a key must not fail the whole request, since the increment it
+///   acknowledges has already been applied server-side.
 public struct ReadingSessionAcceptedResponse: Decodable, Sendable, Equatable {
     public struct ReadingDay: Decodable, Sendable, Equatable {
         public let totalActiveMs: Int?
