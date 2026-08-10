@@ -1,0 +1,212 @@
+import CoreKit
+import Foundation
+import Fixtures
+import Models
+import Networking
+import Persistence
+import SwiftData
+import Testing
+@testable import LibraryFeature
+
+@Suite("Downloads keep their failures and reclaim everything they wrote")
+@MainActor
+struct DownloadFailureAndReclaimTests {
+
+    private static let bookId = DownloadHarness.bookId
+    private static let accountA = DownloadHarness.accountA
+
+    // MARK: - A failure that happens before any durable record exists
+
+    @Test("a Wi-Fi-only refusal leaves a durable, readable failure")
+    func wifiRefusalIsDurable() async throws {
+        let harness = try await DownloadHarness.make(
+            namespace: "account-v1-reclaim-wifi",
+            wifiOnly: true,
+            isOnWifi: { false }
+        )
+
+        let reported = await harness.runDownloadExpectingFailure()
+        #expect(reported == DownloadError.wifiRequired.errorDescription)
+
+        // The run failed before the manifest returned, so nothing had opened a
+        // record yet. The reason must still survive the run that produced it.
+        let availability = await harness.manager.downloadAvailability(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        #expect(
+            availability == .failed(
+                message: DownloadError.wifiRequired.errorDescription ?? "",
+                fraction: 0
+            ),
+            "a failure with nowhere durable to land is a failure the user is never told about"
+        )
+    }
+
+    @Test("a manifest failure on a first attempt survives the state refresh")
+    func manifestFailureIsDurable() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-manifest")
+        await harness.api.setStub(.failure(.offline), for: "/book/books/\(Self.bookId)")
+
+        let reported = await harness.runDownloadExpectingFailure()
+        #expect(reported != nil)
+
+        let availability = await harness.manager.downloadAvailability(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        guard case .failed(let message, _) = availability else {
+            Issue.record("Expected a durable failure, got \(availability)")
+            return
+        }
+        #expect(message == reported)
+    }
+
+    @Test("the download control keeps the failure it just showed instead of reverting")
+    func screenKeepsTheFailureItShowed() async throws {
+        let harness = try await DownloadHarness.make(
+            namespace: "account-v1-reclaim-control",
+            wifiOnly: true,
+            isOnWifi: { false }
+        )
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: FakeBookDetailRepository(
+                manifest: harness.manifest,
+                state: BookDetailModelTests.inProgressState,
+                entitlement: BookDetailModelTests.proEntitlement()
+            ),
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        await model.fetch()
+        #expect(model.hasAuthoritativeStartedState)
+
+        model.startDownload()
+        await waitUntil { model.downloadState == .failed(
+            DownloadError.wifiRequired.errorDescription ?? ""
+        ) }
+
+        // The observer has closed and the model has re-read durable state. The
+        // one message that tells the user how to fix this must still be on screen.
+        for _ in 0..<50 { await Task.yield() }
+        #expect(
+            model.downloadState == .failed(DownloadError.wifiRequired.errorDescription ?? ""),
+            "a control that reverts to 'Download for offline use' explains nothing"
+        )
+    }
+
+    // MARK: - Reclaiming everything the download wrote
+
+    @Test("reported storage counts the quiz and manifest payloads the download wrote")
+    func reportedStorageCountsQuizAndManifest() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-bytes")
+        try await harness.runDownloadToCompletion()
+
+        let context = ModelContext(harness.resources.controller.container)
+        let quizBytes = try Self.quizRows(in: context).reduce(Int64(0)) {
+            $0 + Int64($1.dataJSON.utf8.count)
+        }
+        let manifestBytes = try Self.manifestRow(in: context)
+            .map { Int64($0.dataJSON.utf8.count) } ?? 0
+        #expect(quizBytes > 0)
+        #expect(manifestBytes > 0)
+
+        let reported = await harness.manager.totalUsedBytes(userId: Self.accountA)
+        let segmentBytes = try Self.segmentFileBytes(harness: harness)
+        let chapterBytes = try Self.chapterRows(in: context).reduce(Int64(0)) {
+            $0 + Int64($1.dataJSON.utf8.count)
+        }
+        #expect(
+            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes,
+            "storage the screen reports must be every byte the download put on the device"
+        )
+    }
+
+    @Test("removing a download reclaims the quiz and manifest payloads it wrote")
+    func deleteReclaimsQuizAndManifest() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-delete")
+        try await harness.runDownloadToCompletion()
+
+        let context = ModelContext(harness.resources.controller.container)
+        #expect(try Self.quizRows(in: context).isEmpty == false)
+        #expect(try Self.manifestRow(in: context) != nil)
+
+        try await harness.manager.deleteBookDownload(bookId: Self.bookId, userId: Self.accountA)
+
+        let after = ModelContext(harness.resources.controller.container)
+        #expect(
+            try Self.quizRows(in: after).isEmpty,
+            "a quiz payload no control can reach is storage the user can never get back"
+        )
+        #expect(try Self.manifestRow(in: after) == nil)
+        #expect(await harness.manager.totalUsedBytes(userId: Self.accountA) == 0)
+    }
+
+    @Test("deleting all downloads reclaims their quiz and manifest payloads too")
+    func deleteAllReclaimsQuizAndManifest() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-delete-all")
+        try await harness.runDownloadToCompletion()
+
+        try await harness.manager.deleteAllBookDownloads(userId: Self.accountA)
+
+        let after = ModelContext(harness.resources.controller.container)
+        #expect(try Self.quizRows(in: after).isEmpty)
+        #expect(try Self.manifestRow(in: after) == nil)
+    }
+
+    @Test("an unsubmitted quiz draft is user work, and removing a download keeps it")
+    func deleteKeepsUnsubmittedQuizWork() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-draft")
+        try await harness.runDownloadToCompletion()
+
+        // The reader answered this chapter's quiz offline; the answers have not
+        // reached the server yet.
+        let context = ModelContext(harness.resources.controller.container)
+        let row = try #require(try Self.quizRows(in: context).first)
+        row.statusRaw = QuizCacheStatus.draftPendingOnline.rawValue
+        try context.save()
+
+        try await harness.manager.deleteBookDownload(bookId: Self.bookId, userId: Self.accountA)
+
+        let after = ModelContext(harness.resources.controller.container)
+        #expect(
+            try Self.quizRows(in: after).count == 1,
+            "a claimed unit of user work must never be dropped by a storage reclaim"
+        )
+    }
+
+    // MARK: - Store probes
+
+    private static func quizRows(in context: ModelContext) throws -> [CachedQuizState] {
+        let bid = bookId
+        let uid = accountA
+        return try context.fetch(
+            FetchDescriptor<CachedQuizState>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )
+    }
+
+    private static func chapterRows(in context: ModelContext) throws -> [CachedChapter] {
+        let bid = bookId
+        let uid = accountA
+        return try context.fetch(
+            FetchDescriptor<CachedChapter>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )
+    }
+
+    private static func manifestRow(in context: ModelContext) throws -> CachedManifest? {
+        let rowID = CachedManifest.makeRowId(userId: accountA, bookId: bookId)
+        return try context.fetch(
+            FetchDescriptor<CachedManifest>(predicate: #Predicate { $0.rowId == rowID })
+        ).first
+    }
+
+    private static func segmentFileBytes(harness: DownloadHarness) throws -> Int64 {
+        let url = harness.resources.downloadFileStore.url(
+            for: CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+        )
+        return (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+    }
+}

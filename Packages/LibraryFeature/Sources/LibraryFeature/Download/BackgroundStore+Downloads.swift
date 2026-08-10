@@ -146,15 +146,36 @@ extension BackgroundStore {
         try modelContext.save()
     }
 
+    /// Records why a transfer stopped, opening the record when the run failed
+    /// before one existed.
+    ///
+    /// A Wi-Fi-only refusal and a manifest request that never returns both fail
+    /// ahead of ``upsertBookDownload``. Writing only into an existing row would
+    /// drop exactly those reasons, and a reason with nowhere to land is a reason
+    /// the user is never given: the control would settle back to "Download for
+    /// offline use" and repeat the same refusal on the next tap.
+    ///
+    /// The opened row owns no bytes — the title is filled in by the first run
+    /// that gets far enough to read the manifest.
     func markDownloadFailed(bookId: String, userId: String, message: String) throws {
         let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
         let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        if let record = try modelContext.fetch(desc).first {
-            record.status = .failed
-            record.errorMessage = message
-            record.completedAt = nil
-            try modelContext.save()
+        let record: CachedBookDownload
+        if let existing = try modelContext.fetch(desc).first {
+            record = existing
+        } else {
+            record = CachedBookDownload(
+                rowId: rowId,
+                userId: userId,
+                bookId: bookId,
+                title: ""
+            )
+            modelContext.insert(record)
         }
+        record.status = .failed
+        record.errorMessage = message
+        record.completedAt = nil
+        try modelContext.save()
     }
 
     func insertDownloadedSegment(

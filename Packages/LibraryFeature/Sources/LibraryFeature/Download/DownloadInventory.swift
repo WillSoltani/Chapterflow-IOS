@@ -51,6 +51,23 @@ enum DownloadIntegrity {
         "Some of this book is no longer on your device. Download it again to read offline."
 }
 
+/// Which of the payloads a download writes belong to the download itself.
+///
+/// A download writes segments, chapters, quizzes and the manifest. All of those
+/// are the download's own cached copy — EXCEPT a quiz row the reader has since
+/// answered: those saved choices are user work waiting to reach the server, and
+/// reclaiming storage must never take them. Counting and deleting therefore run
+/// off this one definition, so what the screen reports and what removal frees
+/// cannot drift apart.
+enum DownloadPayload {
+    /// The only quiz cache status that carries no unsubmitted user answers.
+    static let reclaimableQuizStatusRaw = QuizCacheStatus.ready.rawValue
+
+    static func isReclaimable(_ quiz: CachedQuizState) -> Bool {
+        quiz.statusRaw == reclaimableQuizStatusRaw
+    }
+}
+
 // MARK: - Reconciliation
 
 extension BackgroundStore {
@@ -161,6 +178,7 @@ extension BackgroundStore {
         record.downloadedChapterCount = chapters.count
         record.downloadedAudioSegmentCount = presentSegments
         record.totalBytes = segmentBytes + chapterBytes
+            + reclaimableSidecarBytes(bookId: bid, userId: uid)
 
         if record.status == .downloaded, !Self.isComplete(record) {
             record.status = .failed
@@ -177,6 +195,34 @@ extension BackgroundStore {
             errorMessage: record.errorMessage,
             fraction: record.fractionCompleted
         )
+    }
+
+    /// The quiz and manifest JSON a download wrote alongside its chapters.
+    ///
+    /// These are bytes on the device like any other, and removal reclaims them,
+    /// so the reported total has to include them or "delete" would free more
+    /// than the screen ever admitted was there.
+    private func reclaimableSidecarBytes(bookId: String, userId: String) -> Int64 {
+        let bid = bookId
+        let uid = userId
+        let quizzes = (try? modelContext.fetch(
+            FetchDescriptor<CachedQuizState>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )) ?? []
+        let quizBytes = quizzes
+            .filter(DownloadPayload.isReclaimable)
+            .reduce(Int64(0)) { $0 + Int64($1.dataJSON.utf8.count) }
+
+        let manifestRowId = CachedManifest.makeRowId(userId: userId, bookId: bookId)
+        let manifest = (try? modelContext.fetch(
+            FetchDescriptor<CachedManifest>(
+                predicate: #Predicate { $0.rowId == manifestRowId }
+            )
+        ))?.first
+        let manifestBytes = manifest.map { Int64($0.dataJSON.utf8.count) } ?? 0
+
+        return quizBytes + manifestBytes
     }
 
     private static func isComplete(_ record: CachedBookDownload) -> Bool {

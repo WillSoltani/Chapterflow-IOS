@@ -62,6 +62,12 @@ public actor DownloadManager: DownloadInfoProviding {
     let preferences: AppPreferences
     private let workPermit: SessionWorkPermit
     let segmentSession: any SegmentDownloading
+    /// Whether the device is on Wi-Fi right now.
+    ///
+    /// Injected rather than read from the OS inside the transfer, so the
+    /// Wi-Fi-only refusal — a failure users really hit, on cellular, before any
+    /// durable record exists — is reachable from a test.
+    let isOnWifi: @Sendable () -> Bool
     private let downloadOperation: DownloadOperation?
     private let beforeDeleteCommit: (@Sendable () async -> Void)?
     private let deleteCommitObserver: (@Sendable () -> Void)?
@@ -98,6 +104,7 @@ public actor DownloadManager: DownloadInfoProviding {
         self.preferences = preferences
         self.workPermit = workPermit
         self.segmentSession = segmentSession
+        self.isOnWifi = { NetworkReachability.isOnWifi() }
         self.downloadOperation = nil
         self.beforeDeleteCommit = nil
         self.deleteCommitObserver = nil
@@ -112,13 +119,15 @@ public actor DownloadManager: DownloadInfoProviding {
         downloadOperation: DownloadOperation?,
         beforeDeleteCommit: (@Sendable () async -> Void)? = nil,
         deleteCommitObserver: (@Sendable () -> Void)? = nil,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        isOnWifi: @escaping @Sendable () -> Bool = { NetworkReachability.isOnWifi() }
     ) {
         self.container = resources.controller.container
         self.fileStore = resources.downloadFileStore
         self.apiClient = apiClient
         self.preferences = preferences
         self.segmentSession = segmentSession
+        self.isOnWifi = isOnWifi
         self.downloadOperation = downloadOperation
         self.beforeDeleteCommit = beforeDeleteCommit
         self.deleteCommitObserver = deleteCommitObserver
@@ -467,6 +476,22 @@ public actor DownloadManager: DownloadInfoProviding {
             try context.delete(
                 model: CachedChapter.self,
                 where: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+            // The quiz and manifest payloads this download wrote are counted in
+            // the same total, and nothing else can ever reach them once the
+            // record is gone. A quiz the reader has answered is exempt: those
+            // choices are user work, not the download's cached copy.
+            let reclaimableQuiz = DownloadPayload.reclaimableQuizStatusRaw
+            try context.delete(
+                model: CachedQuizState.self,
+                where: #Predicate {
+                    $0.bookId == bid && $0.userId == uid && $0.statusRaw == reclaimableQuiz
+                }
+            )
+            let manifestRowID = CachedManifest.makeRowId(userId: userId, bookId: bookId)
+            try context.delete(
+                model: CachedManifest.self,
+                where: #Predicate { $0.rowId == manifestRowID }
             )
             let rowID = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
             let descriptor = FetchDescriptor<CachedBookDownload>(

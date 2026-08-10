@@ -17,8 +17,7 @@ extension DownloadManager {
         // Wifi-only check
         let wifiOnly = await MainActor.run { preferences.downloadOverWifiOnly }
         if wifiOnly {
-            let onWifi = NetworkReachability.isOnWifi()
-            guard onWifi else {
+            guard isOnWifi() else {
                 throw DownloadError.wifiRequired
             }
         }
@@ -211,7 +210,7 @@ extension DownloadManager {
 
 // MARK: - NetworkReachability helper
 
-private enum NetworkReachability {
+enum NetworkReachability {
     static func isOnWifi() -> Bool {
         // A lightweight check using getifaddrs is sufficient here;
         // a full NWPathMonitor integration belongs in a future CoreKit module.

@@ -15,9 +15,26 @@ extension BookDetailModel {
 
     /// Re-reads the verified download state and updates `downloadState`.
     public func refreshDownloadState() async {
+        await refreshDownloadState(observedFailure: nil)
+    }
+
+    /// Re-reads verified state, keeping a failure this screen watched happen
+    /// when the durable record has nothing to say about it.
+    ///
+    /// A run can fail before anything durable exists — a session torn down
+    /// mid-tap has no record at all — and re-reading would then demote the
+    /// reason to "not downloaded", discarding it on the same run loop that
+    /// produced it. An absent record does not contradict an observed failure,
+    /// so the observed one stands; any record that IS there outranks it.
+    func refreshDownloadState(observedFailure: String?) async {
         guard let manager = downloadManager, let accountID else { return }
         let availability = await manager.downloadAvailability(bookId: bookId, userId: accountID)
-        downloadState = DownloadButtonState(availability)
+        let verified = DownloadButtonState(availability)
+        if verified == .notDownloaded, let observedFailure {
+            downloadState = .failed(observedFailure)
+        } else {
+            downloadState = verified
+        }
         await followRunningDownload(manager: manager)
     }
 
@@ -37,12 +54,15 @@ extension BookDetailModel {
         guard !downloadObserver.isRunning,
               let stream = await manager.observeDownload(bookId: bookId) else { return }
         downloadObserver.start { [weak self] in
+            var observedFailure: String?
             for await progress in stream {
                 guard let self, !Task.isCancelled else { break }
-                self.downloadState = DownloadButtonState(progress)
+                let state = DownloadButtonState(progress)
+                if case .failed(let message) = state { observedFailure = message }
+                self.downloadState = state
             }
             guard let self, !Task.isCancelled else { return }
-            await self.refreshDownloadState()
+            await self.refreshDownloadState(observedFailure: observedFailure)
         }
     }
 
@@ -60,15 +80,20 @@ extension BookDetailModel {
         downloadObserver.start { [weak self] in
             guard let self else { return }
             let stream = await manager.downloadBook(bookId: bid, userId: uid)
+            var observedFailure: String?
             for await progress in stream {
                 if Task.isCancelled { break }
-                self.downloadState = DownloadButtonState(progress)
+                let state = DownloadButtonState(progress)
+                if case .failed(let message) = state { observedFailure = message }
+                self.downloadState = state
             }
             // The stream ends when the run ends, when this screen stops
             // observing, or when the session is torn down. Only the durable
-            // record can say which, so re-read it instead of guessing.
+            // record can say which, so re-read it instead of guessing — but a
+            // failure this screen actually watched is not erased by a record
+            // that does not exist.
             guard !Task.isCancelled else { return }
-            await self.refreshDownloadState()
+            await self.refreshDownloadState(observedFailure: observedFailure)
         }
     }
 
