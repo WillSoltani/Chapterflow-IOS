@@ -2,18 +2,18 @@
   "schemaVersion": "chapterflow-ios-native-inventory-v2",
   "iosRepository": "WillSoltani/Chapterflow-IOS",
   "iosBaseRevision": "92a5c351a42771f546b3d0e575b3b37a8cbfb588",
-  "iosSourceRevision": "32b282a64914caadfab90cebce383f276b7954cd",
+  "iosSourceRevision": "e4c942c0a894bda1d1385ab1f8b4377cf9dfa5b4",
   "iosSourceRevisionPhase": "committed_contract_branch",
   "canonicalization": "UTF-8 records; fixed field order; TAB-separated fields; null matrix row is empty; lexicographically sorted lines joined with LF and a terminal LF",
   "operationKeyCount": 83,
-  "operationKeySha256": "b24a9ad2861744ad127ce1aca976c13b621fdb7460fc8cd9b9d5669ec9468174",
+  "operationKeySha256": "238bbfc3bf780ecaefd13f7f911e4e6f16800a523b698d5bfacb07ef50305c3d",
   "producerVariantCount": 92,
   "producerVariantIdSha256": "2baa362580790da8a52d55a07f22a0fbf9be3c63b16eacabf14e250c0eb89cfa",
   "producerIdentitySha256": "d2bca54bf6a332bcd3c80ae8002f39de27216ade334b77c73cff96c695e55a19",
   "matrixRowCount": 29,
   "relationalRecordCount": 92,
-  "relationalRecordSha256": "cd18fb91ad043e03469ea7619bee6983099ea27e8743884d86694e76dc611040",
-  "sourceInputTreeSha256": "e23c204bea594b4cedd487769d51a588161b8f266a6b54ee3e5fe734dc9895bc",
+  "relationalRecordSha256": "0d43a779f9fd0705dd7a89ab29a0e3fe0e308aff55cd9ca17a66c55fead92a34",
+  "sourceInputTreeSha256": "ca69de03e377be23d6b4c5f116acabdc5bafae52d750f069673e7a1cd0844d97",
   "sourceInputs": [
     {
       "path": "Packages/AIFeature/Sources/AIFeature/AIFeature.swift",
@@ -25,19 +25,23 @@
     },
     {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayer+RepositoryWork.swift",
-      "sha256": "98544ee32951c1b50109a685aaa9a54932de70352e0d04858a25a3abd08c7dab"
+      "sha256": "743562d5d13fee2e3c37a429c110289498d9908e470b4ccc9f7c348a6c8467a5"
     },
     {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayer.swift",
       "sha256": "b8a574f9072fb6aa1095f98e34df0246347d406e2492f15f5fbc172dabb1a18f"
     },
     {
+      "path": "Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel+ListeningTime.swift",
+      "sha256": "1d0fa984ea2e428518572ef5ba8b4a138c4068fab8d01dbc972a41d550d50adf"
+    },
+    {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel+Platform.swift",
-      "sha256": "ff50925cc16e522e74ab393d7d289fa2865a4faf3ac1540a1c8ebefaca7e9d28"
+      "sha256": "4d5b27fb18b91886169a697d2afc5028759fbda210646b08c38acbdc523ae834"
     },
     {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel.swift",
-      "sha256": "5b5232005dfa9b107e8a64e228c82f3cbc1cc01eecf69a5b159612ce50507dc9"
+      "sha256": "34cf7080ce6aa1e05af91c06fa65be19a94e64076ba6ac7155b3ab30a43ccc70"
     },
     {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerPhase.swift",
@@ -53,7 +57,7 @@
     },
     {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/FakeAudioRepository.swift",
-      "sha256": "ea404ebffdde132403ffdd2b75ce0a977e3dc1f7d20ebd361ae976b348199c56"
+      "sha256": "8b7bfa2913a67dcef36fceb1fd443735d67c09001f70648586e534b1798c83b5"
     },
     {
       "path": "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift",
@@ -200,6 +204,10 @@
       "sha256": "58e086ed885a83057bdfc46dd56731d7cea45866b19bf198ef0d03437cf6ac64"
     },
     {
+      "path": "Packages/AppFeature/Sources/AppFeature/AccountAnalyticsComposition.swift",
+      "sha256": "7b5431de83f3f029d52537e6d9825a0e0d89b0354f68449b71cdfe3d1e430be1"
+    },
+    {
       "path": "Packages/AppFeature/Sources/AppFeature/AppBootstrapDebugSupport.swift",
       "sha256": "ee73cd1d95c8daf6793ca8d42fe7cd9ddbd341c353d98c1696fca9e41251d352"
     },
@@ -220,6 +228,10 @@
       "sha256": "4a746b80a7ba5d3a6c8b5bd397641f1adc196879a7378512e4f8a969d191a7ef"
     },
     {
+      "path": "Packages/AppFeature/Sources/AppFeature/AppEnvironment.swift",
+      "sha256": "fb1e95b05407d09a99e056ce548414395ebdbf27f664e575d6fb986905bc864d"
+    },
+    {
       "path": "Packages/AppFeature/Sources/AppFeature/AppFeature.swift",
       "sha256": "4d0b873e1e6f0cb631a5efe1109c0be074933c44ed9eec257db009c3e93b63e7"
     },
@@ -237,7 +249,7 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppModel+Handoff.swift",
-      "sha256": "a82cfde20c7020aab6df407a6e14cfa07e52cc0bb8dcbf1e2e47287b1d13a054"
+      "sha256": "84c681927ff95e211b99a5fc37cd1b52693f9767b9df5699956ad983d3865fd0"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppModel+P86.swift",
@@ -249,7 +261,7 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppModel.swift",
-      "sha256": "91093e1860a7892d1fcce7e85895fa941944f3d379e330259ae2de8b2ca74ace"
+      "sha256": "6f74b93e513bb03fc5694f34f1804dbe2634c4e80cdfaca541fe3c45d40bdabe"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppRootView+Banners.swift",
@@ -257,7 +269,7 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppRootView+TabContent.swift",
-      "sha256": "09d4084bf2cd23b6f29c1073ebf152847be61a5e032aa6512a4d757663c1ac18"
+      "sha256": "2886d77a30226a747e547ed36f077db42b7f85db61f402e77a25bb8ac9108e51"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppRootView+WhatsNew.swift",
@@ -265,7 +277,11 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppRootView.swift",
-      "sha256": "50c1c6b2c4518b5fd36d4fe57b83791d50fbe12e90a7da77463a75c0b105a4d8"
+      "sha256": "5e8c71a3c5b63ef6cbd169b8094b51ac85655a60fb5f006ab070b414803f3617"
+    },
+    {
+      "path": "Packages/AppFeature/Sources/AppFeature/AppRouter.swift",
+      "sha256": "99483ad8a0ef7a5da7b8ccf3e1d1a79898f4ca18a4044c51b91b2511a67cb412"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/AppTab.swift",
@@ -277,11 +293,11 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/ConfiguredAppRootView.swift",
-      "sha256": "627b18667d0ce8cde7c7569674b927426f55cd21e4403afd966c43fc854167f2"
+      "sha256": "772e264d885e3d189d41325f67d3342d034c31b54d466eae1befdeb95940ae82"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/DebugMenuView.swift",
-      "sha256": "c2e6a5415d4c6fe230c5d2bb0208587a9da3d833483a0db7868c256a35c32bb3"
+      "sha256": "5035aafc7e967d9d9fd4032662f4bd9258c44307cb50200bde9035ebb534a2ac"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/GuestBrowse/AuthGateIntent.swift",
@@ -293,7 +309,7 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/GuestBrowse/GuestPublicRepositories.swift",
-      "sha256": "198002b0b8b0d56d87b074436bf06f5b0286a57afd4132ba4d956b055a3db7b0"
+      "sha256": "bd736082207192a9516c357e78d55e2bea353fc69b5a4f4bcfffeadbfe5e2ec6"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/GuestBrowse/GuestTabEmptyView.swift",
@@ -341,15 +357,19 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
-      "sha256": "a8eed435bc36466f269fb5dcda38d1388f5da0edaf0470e69ccf30ed1e7d1cca"
+      "sha256": "f3956e4416e0809aa089c9d654a9b8b3d7e4ec6c8e51059b1ba0ea93fe4ab9d3"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/ReviewPromptWiring.swift",
       "sha256": "494f54340f5073248224b37950ad007b48537e721b7738367ab44aee76eee5f6"
     },
     {
+      "path": "Packages/AppFeature/Sources/AppFeature/SessionCoordinator.swift",
+      "sha256": "8830f960baef5192b7488551e1180335a4f19dc5d62d55f64d7acc4e7ba973e9"
+    },
+    {
       "path": "Packages/AppFeature/Sources/AppFeature/SessionFeatureModels.swift",
-      "sha256": "88922a9a89b12898b38c8da90a5a257f0557bf77377b7c75aff6406cb1d94c20"
+      "sha256": "3772da723d73a476fd31e310cca39ad3171458d5982e23817995fb36d39a7be8"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/SessionLifecycleViews.swift",
@@ -357,7 +377,7 @@
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/SessionScope.swift",
-      "sha256": "86e9b597915cef8788af16590c3cfec035973b0f49b9d521530cd99dcbce6d55"
+      "sha256": "9049b8791d37fe0e9cc25677bfa8f9db9c024296a5b696efa7361da4813344f6"
     },
     {
       "path": "Packages/AppFeature/Sources/AppFeature/SessionScopedAPIClient.swift",
@@ -429,7 +449,11 @@
     },
     {
       "path": "Packages/AuthKit/Sources/AuthKit/SessionManager+BGTask.swift",
-      "sha256": "34fb1764e9f9bd246fc9ee96e78f84f666ff53b9fa382ba63b0d172a1d47bbde"
+      "sha256": "d5f82c8b07606148743e16bb0a9c5ce6c4fc680382e76994de4f2c6ccdee41eb"
+    },
+    {
+      "path": "Packages/AuthKit/Sources/AuthKit/SessionManager+Flights.swift",
+      "sha256": "e655ec37e5b8a36463503b3cb2c8c835967be97d0182e9a85c1d991678f48930"
     },
     {
       "path": "Packages/AuthKit/Sources/AuthKit/SessionManager+HermeticDebug.swift",
@@ -437,11 +461,11 @@
     },
     {
       "path": "Packages/AuthKit/Sources/AuthKit/SessionManager+TokenAccess.swift",
-      "sha256": "c4bc9e95096cba732d8ed14f2296927d652762b7702e8643ab30496a9e7ebfd2"
+      "sha256": "7f0eb97e082c154452b6aeb1905f0d524564d1dda6ca2b6d826b229e6103394c"
     },
     {
       "path": "Packages/AuthKit/Sources/AuthKit/SessionManager.swift",
-      "sha256": "05475cbf579f5495b0dfca0b505c4e199a39746769432aaca677a9b4de81a53c"
+      "sha256": "a980bdf0691731a67dd16f9a129fadbbd23b55c263299924a4e854532da54f36"
     },
     {
       "path": "Packages/AuthKit/Sources/AuthKit/SignUpView.swift",
@@ -469,11 +493,15 @@
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsClient.swift",
-      "sha256": "56194ae627bff3c1b5a51af278c7702d9e408957a843054d412661fa5d943014"
+      "sha256": "96bcab84cd62f70b024c0a3a0e5430ead54ef9112ce7a4d31543b20b21802c0c"
+    },
+    {
+      "path": "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsCollectionInventory.swift",
+      "sha256": "200b8887d50e37d68c3003966309a2d60f2239f725e37a3bbfff480c3e30f81b"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsEvent.swift",
-      "sha256": "cd5474fcf2a9d7eeaf66e49a0dcbbb3fa5901248a00f681f38c108f231c8aeb5"
+      "sha256": "fc4bae4ff0986bcd2627e51153c2fe87ada33d3c1a9c7b259d4db59242981b99"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Analytics/DiskQueue.swift",
@@ -485,11 +513,15 @@
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/AppError.swift",
-      "sha256": "6e3722ccb384d6a8c027edb7498cdb23856a18e5fc94179ecb52a27c61169091"
+      "sha256": "5a14672fc48fd04c15878f1dbf1d8245c13e4c49a067afe339b9e0491fe25421"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/BackgroundSync/BackgroundSyncCoordinator.swift",
-      "sha256": "81dae6a66686b856bf2f6fc47d2af3834dceeb84e0e8bb6de68e0dc1a6195497"
+      "sha256": "7ba6cd11301abe2fd2d415abb2b4ccd48118ef18852e33425547188c5bbb60d7"
+    },
+    {
+      "path": "Packages/CoreKit/Sources/CoreKit/Concurrency/TaskSlot.swift",
+      "sha256": "b764a4c3855e386acd80fcedc9bc68ab2f65678a946bb1f6320ff2efea5409ba"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Config/AppConfigEnvironment.swift",
@@ -529,11 +561,11 @@
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Crash/MetricKitCrashSubscriber.swift",
-      "sha256": "709f7256b5ad8fd7122fbaad8660d310f1589e2c88fdd9c54f6ac12a963a7ab4"
+      "sha256": "f5c0d07979020924cebe969801bf93e5b5f39d3608e132ef5cea50bf9a66f0ad"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift",
-      "sha256": "a55940d5c49dd353ef4450aa8721c2ee4fa95aa9a436ded677f2dd56cca9341e"
+      "sha256": "784b6fc58ad7309403494aed4788d283565f6d37bde96ef38562584d1bebf8c6"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Logging/AppLog.swift",
@@ -545,7 +577,7 @@
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Observability/APIObservationHealthRecorder.swift",
-      "sha256": "933b7b9f1520af6c17c6017807b77e789f04917c98773e5a9fd2a4cf94e91f17"
+      "sha256": "d97ed770a8b47dbb2f278ff26281ba4d6c60451cb3b2c58a0161aae4363a92d5"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Observability/APIRequestObservation.swift",
@@ -564,8 +596,12 @@
       "sha256": "f527ce0239dcb27dd12ef4bb30135af860ec5fdb6297855459540a34230123b5"
     },
     {
+      "path": "Packages/CoreKit/Sources/CoreKit/Privacy/PrivacySettingsService.swift",
+      "sha256": "8ede165bdd3779c59ed93845def2d44cbd3d3561347126f115a979cef3ddd0bc"
+    },
+    {
       "path": "Packages/CoreKit/Sources/CoreKit/Reachability/ReachabilityService.swift",
-      "sha256": "2a60286e004f3959c2b9a9df02ba9e484125edc1afcf3ed7825b6c67805f0ffd"
+      "sha256": "7c189ae41be012779bc2d73a0319b60810eba998391fa3888318b6087975c9dd"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Review/ReviewPromptController.swift",
@@ -585,7 +621,7 @@
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Review/ReviewPromptVersionStore.swift",
-      "sha256": "d6d9487ced5a6b1c2ce8c28c018e7a4a9587f26eb52bd3b4ba4f24aa1583b4a7"
+      "sha256": "0f3ce9b95f85a98608883562e34a7b0caccda7ae3c82557dc0928b46ac3a6894"
     },
     {
       "path": "Packages/CoreKit/Sources/CoreKit/Routing/DeepLink.swift",
@@ -625,11 +661,15 @@
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Color+CF.swift",
-      "sha256": "bdb37bc4acdc77d5d7e901d6b36f72cbae4c3e93c3394605e6b83667c7a61b1a"
+      "sha256": "a7642166a2b50b01947e343cc60e1c5191e224d504c7ad9fc46a7d5c0b10f688"
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Color+Hex.swift",
       "sha256": "602a06b24e62bceaac404c0feedf3b633d717e9eaf8a82278f061990087f376b"
+    },
+    {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/ColorRoles+CF.swift",
+      "sha256": "8028d47dde6a9b5b6a5851d6ebcbaeda95f743e18cb0ab77b5b174671d215da9"
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Components/CFCard.swift",
@@ -645,7 +685,11 @@
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Components/CFEmptyState.swift",
-      "sha256": "ad63dc8b1ed7f7ad95e633eea9dc1b035d0e8fc7f7d47d0fee6be6d6984767c0"
+      "sha256": "b7d72fe0abf9dd7ce1874d01e3e1b2521cd3f6ec03eb42c0657fff178f52f1b4"
+    },
+    {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/Components/CFErrorState.swift",
+      "sha256": "547ee4418366d28652448edd601cc63f362eacf46b4b1d760e8f4d02704cbfc9"
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Components/CFInlineStateView.swift",
@@ -657,7 +701,7 @@
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Components/CFSkeleton.swift",
-      "sha256": "4a1d8f83a943a74aa102b0ea6773d3501f1ebd38c0745c8b34673a3db0b05f4d"
+      "sha256": "d5bae89b5c55be3fb5c4876f7d779de7d84bb2bc1b6910844dd5239d1022d854"
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Components/CFToast.swift",
@@ -681,19 +725,39 @@
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Font+CF.swift",
-      "sha256": "7cb9fb7278c0eab61514cafb590231db95c03ec10f5950aa250041b1a777be1f"
+      "sha256": "fdec21b974ee20a5ec6b676f978a0e7a4fd89cc403d08d9a815a2b30a16fcab4"
     },
     {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Gallery/DesignSystemGallery.swift",
       "sha256": "f5cb1db6d682d1fe50609ab2c76752cecfc14757da8cb9b8268d1d2b6491aa37"
     },
     {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/Haptics+CF.swift",
+      "sha256": "1b69bd2928f6cd592c6bc95f89087d972c6253d90b6418f884c2fd74c65c5ba9"
+    },
+    {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/Layout+CF.swift",
+      "sha256": "b17cc745874f8cd6f0b0f863927c63bf43bb63de152bb1f15bb351d7c129c89a"
+    },
+    {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Localization/PseudoLocalization.swift",
       "sha256": "6fde3b8a844c77d35f1d961cf137d839eaf30da69c4e13a16f8cf5ade3ca83d3"
     },
     {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/Motion+CF.swift",
+      "sha256": "91560413fecf9d3348739203d076c424b7a361449b2e4d9eddb5b73af279bbf7"
+    },
+    {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/ReadableWidth.swift",
+      "sha256": "bcb9a36aa83250a6a3edfce148918e2061172a2e809272101a7f4ab7909e0a09"
+    },
+    {
       "path": "Packages/DesignSystem/Sources/DesignSystem/Spacing+CF.swift",
-      "sha256": "73ad2944ddb97dfcbf10a3627b126297bf46575607ad5255c3e092e8ebd2680f"
+      "sha256": "ae4c5742efd214e91c34254b22e8760ade10312f97779a86567476610be1bc06"
+    },
+    {
+      "path": "Packages/DesignSystem/Sources/DesignSystem/Typography+Ramp.swift",
+      "sha256": "e507a9680f679422f9692e4b4a12c8029df3e8d1d9c712f5cc742d219aca5bee"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Badges/AchievementTrack.swift",
@@ -709,7 +773,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Badges/BadgesModel.swift",
-      "sha256": "3a32781a21aff255694488bb190b6538713c5e1440fbaf6c3d00c4b0b8bcf561"
+      "sha256": "8e1632d59b8c03ef6fe2644a36dac85aa965282b8d4d305c1842d0ac65f9bca7"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Badges/BadgesView.swift",
@@ -721,11 +785,11 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Celebration/CelebrationEvent.swift",
-      "sha256": "70b28d758d19ba873e8a199108fde911ac64fd0178b304f998a860ef75f0fe6f"
+      "sha256": "4d126fa045f785d11507320850c8223dafb1462b3a13238df5d39b48a3731109"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Celebration/CelebrationPresenter.swift",
-      "sha256": "d00a3b85276417b6a3ddfec0113617cb8c1300cada447d0efe414102816d055c"
+      "sha256": "5bb41da4ef90a40a6b519c9bb49f75d13312b74e43c85c3f8421ea3741a1d036"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Celebration/CelebrationPreview.swift",
@@ -733,7 +797,11 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Celebration/CelebrationView.swift",
-      "sha256": "7bbed06ec65088f633b6565d4a5cf9b0a6947f08a0761fe47c72477fd763ceb0"
+      "sha256": "4c0213f5d53273f1e02dc6df031ca34d61cff6485c35543b82cb6c84aeecab4b"
+    },
+    {
+      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Celebration/MilestonePolicy.swift",
+      "sha256": "664b1abc197f0137d13b8131de37e61aea8d85235ac3d373fc3798465a907294"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentReflectionView.swift",
@@ -749,7 +817,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentsPreviewSupport.swift",
-      "sha256": "70bc966b7b8bbd9c01dcdc9fe5c807854aabcd6480b06f494c167682c2e7f2e5"
+      "sha256": "95e8c46e47702dddbf2ec387f9ac39cbd88514e8125ccb9a7877975c005e59bd"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentsView.swift",
@@ -761,7 +829,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalModel.swift",
-      "sha256": "5408b6cef8d832d2a0767878073d54745028508246a4e15a4cb6ed3028be0e14"
+      "sha256": "52ab76a453d196d8ad45c330f62220da406563c0dc5c7a51ecd12463d22ee87b"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalState.swift",
@@ -793,7 +861,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/DashboardModel.swift",
-      "sha256": "dcf958696057e39490a56cb0cfbe54663d6112db4d1da72f32cfa2fc6ee5fdd7"
+      "sha256": "0f78fb44a73e5d3092eea40cc56ca0ca021aa0004a6039e71c70befc7f9f591b"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/DashboardSkeletonView.swift",
@@ -805,11 +873,11 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/EngagementFeature.swift",
-      "sha256": "dca5fe5df5933e0d6f9b3d3bffd2a6677540f3d3469febbf9caa57b5f2f6e0b9"
+      "sha256": "2216cdd580178c8c2fdda9e9c76bdb867640c34f990e0451ada8a5869257fa4d"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/FlowPointsModel.swift",
-      "sha256": "dd144131a01c8ba07999f285f9f4d16a8e1ca1999f3f607538bc00da2c4c5ffe"
+      "sha256": "75a7cc9bcd769ac6dd2584532008ef7a5fbc8f488033592586877e5758b6bf2b"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/FlowPointsView.swift",
@@ -829,7 +897,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailModel.swift",
-      "sha256": "46c8f416dd1ffff246b442f0d6af89a57fd4a698884be2b4e89ab8b27cc0c529"
+      "sha256": "02ed4283f9dd4fcfdbe34107c5d437ff1600221428dbae4c1e0b11efc1525849"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailView.swift",
@@ -841,47 +909,51 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysModel.swift",
-      "sha256": "7515189ec71c81b9c8fd86e021d3ed25d8420019066ea29d7ff9fda939b4d834"
+      "sha256": "73160ed248b1417cbe84ef8d06f4279321d2cd5c352566a2630d2245d1053bda"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysRepository.swift",
       "sha256": "95ff49ce9c2242dc3553df23c0eb7a42757809cdea3db3eb1931477208a73333"
     },
     {
+      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookDiskCache.swift",
+      "sha256": "cc6f6cbff56b5e83ae497f4e8d4e11d3a8b2a98107aebaa91d6f3afd024519fa"
+    },
+    {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookEntryDetailSheet.swift",
-      "sha256": "ea713f26cb88c941834e73e3ff5310652ae9834c5cad17f34cc2dd2e0e8bd3e0"
+      "sha256": "c696fe93e11c3313c76f87bc047a5db710524696352f9a0709d4f50b565820cb"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookEntryRowView.swift",
-      "sha256": "0506d4d3c7428479ea11f3ae37091cde554cb9ae415e1a156553c6346b49d62f"
-    },
-    {
-      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookHubView.swift",
-      "sha256": "bfefd7b9b12cc9ccdf2ed388cfb484e53ba2414388eee7571a2fffd471a85765"
+      "sha256": "7858ad8a9cceebb5bc1cd2294cc864c995068950fa62d7ff11b9374a58969a12"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookModel.swift",
-      "sha256": "231108cc06b1168b189aac4b891a01d4c1d31f65e9c6ea145e7a98b242860108"
+      "sha256": "dc1f833dc4772911de6f9623fdd88a180553cae5468029c6ca73c34fd0e96e74"
+    },
+    {
+      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookMutationOutbox.swift",
+      "sha256": "eb93dcb7b338844d651295041013980e4c340bfcd1ca2077e1a738a97f17275b"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookPreviewSupport.swift",
-      "sha256": "155f5925ff190222ded61038ecc056a0ed4cf50e36708383b47d11fb50c13b91"
+      "sha256": "08f385366d32860788a936622ac2bed11e3b7a273bd1b4db083fc9042b5aa6a7"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookRepository.swift",
-      "sha256": "9a015846bc5773b054f26f093644073b1c0e2617a1adca3fcb6bca5047f40642"
+      "sha256": "7ec496537f65f55a8f5afbc8eef74698ea930318516ef9c805fbe02aaa4f07f6"
     },
     {
-      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/SavedBooksModel.swift",
-      "sha256": "757958a046abdd5e7f805deeeec174a4b0bd0d2d333ee934c3f9be890fd70a9f"
+      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookStateViews.swift",
+      "sha256": "dc5ae37404e97732dc44597045aaa3793b1bfec3b908bbef29358cf4bbcea9aa"
     },
     {
-      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/SavedShelfView.swift",
-      "sha256": "09cb3edd561d899c26ec1b0bc03b9e0007aeab6f10bcb3b73edfa9394155bef3"
+      "path": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
+      "sha256": "0eb154df38bdd33a270ff17e11b6a007a848aa9e96618deb7756ba1b38e45ed2"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Preview/PreviewSupport.swift",
-      "sha256": "9039c0c38319493cdc9b19970ab18a181bc0f900838c330344dc04eaad26b366"
+      "sha256": "246481882b9da3d903533267ebae917fced0ab38c68e680ad6d1f12ca0b4a947"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Preview/PreviewSupportSeasonalEvent.swift",
@@ -945,7 +1017,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventModel.swift",
-      "sha256": "0b20ae0185ad9fb41cb98a425bae52d6e3badbb295d27b55fe878c95e1a62651"
+      "sha256": "5aecbe0b461ab77b856fc7bfeb3ecb603577b38e19473d3680c2f0e746f4e9fa"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventRepository.swift",
@@ -965,7 +1037,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakModel.swift",
-      "sha256": "c3c3e1e35a43c92f30107af5d8f9f42005fc02dc74d7abcb27f12b454b707f99"
+      "sha256": "2e5d60fe103b5a830aa59dd29efa839d654b8f54bb655871aff5274afbc96632"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift",
@@ -977,7 +1049,7 @@
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierModel.swift",
-      "sha256": "fb50558271d538fccba6b3afb2630da92db7585ff9177b90123a97f171fdb2b2"
+      "sha256": "a4b093c5757840dd4f3b199cf1f404cfb7bbd750d2e765f9c9c6f8967cbb4b2b"
     },
     {
       "path": "Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierView.swift",
@@ -1028,6 +1100,10 @@
       "sha256": "ceac37959ff268fa14841895829fc348cd974c829632377e18830ce5fcee2c07"
     },
     {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Artwork/BookArtworkLoader.swift",
+      "sha256": "55985620160051e2bd3b4d4761c0628b4755bfdbaa1e46ed617cebf914857ede"
+    },
+    {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Download/BackgroundStore+Downloads.swift",
       "sha256": "361c5b76f0c28c4cbb1c80aab9414abba321d9142638b22ba0a43466bab2c591"
     },
@@ -1056,12 +1132,28 @@
       "sha256": "6a5419e716d8fcaeee97aea2b37f024b93ecdd5c8658cf85a19bd44a657becee"
     },
     {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailEntitlementLease.swift",
+      "sha256": "449ddaecd51f94d2be62b063c4900209febc9fb00449d281767d0264710d8959"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailModel+Downloads.swift",
+      "sha256": "022db014872b7c425465dc626b3f9761cfbfa14d1e5ba7e1021bac18809db74a"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailModel+Lanes.swift",
+      "sha256": "5c793c41b8ccf3fa9e279053cc4e0fe6371b4e52f63cc2c968858f6ade0cd62e"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailModel+Saving.swift",
+      "sha256": "510bbdc5ffce36d85787d123366a579cc336198fed5c3b6eefe8c377961df283"
+    },
+    {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailModel.swift",
-      "sha256": "bacaceba2974ecc7f7b55edf487d753649ba3fc8098482d8aa8184b54b62bd77"
+      "sha256": "0fa768d2e77407c5da6149c3596b2cce691403d505e816126c7680fec158b82b"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailTypes.swift",
-      "sha256": "900e79b4cf60d3e78f72f098bae6e6b35445786fb12cbe90d168556bfa51ff33"
+      "sha256": "47bde05399d3e821bcd38fe9f287df966d8ff696e31dd543e9b5bbb6d6229de4"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookPreferencesModel.swift",
@@ -1069,23 +1161,35 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/DiscoverModel.swift",
-      "sha256": "2d4d8d61216d0d4556cf52d7088a25b78f7282322cf0dc3310b095e5a7435579"
+      "sha256": "faaf99b98ab726c4e960885a656d06bf76b0a0026bfe924c1606185fbb86a1c3"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/HomeModel.swift",
-      "sha256": "68a1d079346c1d18da801a28a0f6be540df2da81194cfde60fa8d685d106269a"
+      "sha256": "8a207a7058d00910736752c5d09db1be663c306b5c590244771613f12dcfddc2"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/LibraryLaneState.swift",
+      "sha256": "ac39985b83fafb7f1785f3f4774bcc75fcdd7e4e27e425e47ca728915d38942e"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/LibraryModel.swift",
-      "sha256": "bef393ac498792580a7dd97604effb4318b384bb1cc86cb6756e531b2a743d55"
+      "sha256": "2688083aaeb6a33f277acdbb8443afd5dce66c4cdb469b67f8fc214792979eb0"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/SavedBooksStore.swift",
+      "sha256": "50a38aa05d22050b303930dbff49c2bda3b5528b0f6873d850e3d515553c061f"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/SearchModel.swift",
-      "sha256": "51a57281378c5704ee613118fbf1f8c76f9b8d36296c0c33b774599f9d4538ed"
+      "sha256": "7ddf6bafc2ce58e0ab563c1a7c2f48080249cf12e54e8eab7c20b1d5e0295bf2"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Model/ShelfSaveFailure.swift",
+      "sha256": "419d27852b627c8e0a173101bcd9bbb506be5a1fa502506e60343725d825fa26"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Repository/BookDetailRepository.swift",
-      "sha256": "79f7450f79b5ae9da32d1d0b31ab249946b5e15f6d06dd9a7e81ab0d9ccb90a1"
+      "sha256": "50f3e1c206976ee6f89c3c1bf94b38f473ae70cb361b32e91e5656a807ce8b32"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Repository/BookPreferencesRepository.swift",
@@ -1101,11 +1205,11 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Repository/FakeLibraryRepository.swift",
-      "sha256": "43f78c772f5dd5759cac0c5fd562aa7493cabf0beeb783b5883eef2d888ef027"
+      "sha256": "2ce3f27b47451b03ee8c06972f035fbc3d3561dff07f4a813e404996c1060ee2"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Repository/LibraryRepository.swift",
-      "sha256": "0bc2a560fe0143d830c131aa617c87c64c9d3a352494a1d51052ad94c06ef7d2"
+      "sha256": "c2ed41cfa44f9598aa51cccb1512be4143f31e54c10a232b144da5a2cb3ced02"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Repository/LiveBookDetailRepository.swift",
@@ -1117,11 +1221,11 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Repository/LiveLibraryRepository.swift",
-      "sha256": "24edb4f8232f3e5b6ab53394400db5f041e917bbca5aae82cb23d9c8ef031d56"
+      "sha256": "68ee0c1777bb03e30a741c2d5b498a993eca696fd690d4df6b28ab07532e6ecc"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Routes/LibraryRoute.swift",
-      "sha256": "465b8c9dbfa0a42f2be6bf421585f769ee726b8daa4ff19ace405c95808c9a31"
+      "sha256": "1379a3c8b624ead5ffde7131787b6db4cff769607eb2d45a2162592220b061d6"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Spotlight/SpotlightIndexer.swift",
@@ -1137,11 +1241,11 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView+Support.swift",
-      "sha256": "c6c9a9c5f49430eff3ffcb1d1d8f0014578681b25f772cd8efd517e595ae8087"
+      "sha256": "4aba03ec0084344cea315e3c2add1eb08318b130488b777917b53dab507bc78c"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift",
-      "sha256": "931816445427fe213134eb3ae1b88dd0c32e53fe31436125fb4ae55b5909d76f"
+      "sha256": "bf77c4435df9e5c407fbc1253d78db49844b52cec19cb225eff108539bcea4fe"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookPreferencesSheet.swift",
@@ -1149,15 +1253,15 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/CategoryDetailView.swift",
-      "sha256": "b4abf3142733d75805c6c9f953deab3d632abdfef09005437a56f48f022b8c05"
+      "sha256": "4a9782d0b1b05926e3194c54072af038bd7516ae5f1ab7db0eda16d8685e8513"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift",
-      "sha256": "bda831f97f9011aad697e9b54227cf4c10b225efebe818067307b62323fee887"
+      "sha256": "83d1025a2b3743ca71e159de64f70e274153dd233f9d93811b341dd701cd8b55"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCoverView.swift",
-      "sha256": "aa6be04782a286fee38e8da567c00e73aa40c738382b8cc6156ab4bb73623c5d"
+      "sha256": "703c7feb1592c6e135fd21c9b4fd7d217fee6d5f7ff81e2163130dea6a7b02ae"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookDownloadButton.swift",
@@ -1165,7 +1269,7 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookShelfView.swift",
-      "sha256": "ab4c8e36deee307c17ac7ef17b82e8667516f877c7c9db591d9bba1899d7f450"
+      "sha256": "aef59c70d7912f9a370d90690b5ec4f03c499826befbe30ebdfe89d44a1bf58b"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ChapterRowView.swift",
@@ -1173,7 +1277,15 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ContinueReadingCard.swift",
-      "sha256": "06ee5ac38988d77b36e462c88956db104e7a18bc4ccb4d41880d92071f76670a"
+      "sha256": "472d2631890acb2a35068aced5b902088950c6a13de8574c3db9d302ddfaa19c"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/CoverTilePalette.swift",
+      "sha256": "96074edacd2b25f81397f1cad537950db78e156c307df5846f7421fa3ae12a31"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/EditorialShelfGrid.swift",
+      "sha256": "2250c53270f1030e475f3b7e8384012379d6fabdc2a55ddc71131b49d1088da1"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ProgressRingView.swift",
@@ -1181,7 +1293,7 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift",
-      "sha256": "ca735dd93b06e8d054210d20f8fd85ab668c259511a43ace801ec237e6cae655"
+      "sha256": "76472170286ad7d1ea107d13e47eb225767e085971e3d81284f946ebf8da4cf3"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/SkeletonView.swift",
@@ -1189,23 +1301,35 @@
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift",
-      "sha256": "d9bd0f457df5f1a69e75362230667b9357f60e913872ef35da01abb085cb3146"
+      "sha256": "c5d55dccf2f6065932ddc06d88bb0cafadb53aea3414460ac03ce2458386ba32"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/GlobalSearchPreviews.swift",
+      "sha256": "1151943061fce24cfd935915449fab08e2447be8a95b636e3cc099ec8d972a93"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/GlobalSearchView.swift",
-      "sha256": "5a9c971f56ceb76b0c6f116671dc7260d83eefdf497cc2c413ba44ddb6edfa80"
+      "sha256": "cc7799734093260f70a20066385c46d4984a10e428314532911ee1ccbd61c7fd"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift",
-      "sha256": "27f1051837e38e740dafb3569dbf38ce2c8b1e233ae970d0fda24388850f3217"
+      "sha256": "274116f5e08cb51f03b59f8561914f6b0e925fd2897b126042622fe01150a08d"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/InlineFailureNotice.swift",
+      "sha256": "90e98a5a11a24a14b30a87436162d0a10ad3b72057cb44118dfcc16b64ed12e3"
+    },
+    {
+      "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView+Routes.swift",
+      "sha256": "dcf16b18b2f22eab84c0fce78bd9299b5cf6100626ffc1f4b172d6559d67f854"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift",
-      "sha256": "7fad7ecc93357cc353118b7987618abbc3e49c55b372fe751266036ca29f0076"
+      "sha256": "93f0c641a6fb4e0c49a35d4668537ea376b4e7df4e634ac3b0bc8718f6c39775"
     },
     {
       "path": "Packages/LibraryFeature/Sources/LibraryFeature/Views/PreviewData.swift",
-      "sha256": "54b21ed8b0fdb99f6097b74c6396c13de0db8a674ad5b633f968afa2ab84da54"
+      "sha256": "ffc2df3a96f6e0975fddab2252d4af73707e220fb552fa95757f1ba68bac5016"
     },
     {
       "path": "Packages/Models/Sources/Models/Audio/AudioNarrationPlan.swift",
@@ -1352,6 +1476,10 @@
       "sha256": "f657665e2d54b6781fcbdca0481a4a981810164b85c1141e573d88910b565d60"
     },
     {
+      "path": "Packages/Models/Sources/Models/Entitlement/EntitlementLease.swift",
+      "sha256": "2c1533b482124983d8070153933a201854c3c11c5bb15ceb0e78e291890029dc"
+    },
+    {
       "path": "Packages/Models/Sources/Models/Entitlement/Paywall.swift",
       "sha256": "f3c53a56b66e1564b046b94d245d18030bbf09258a533699d21de2d8b8973a6b"
     },
@@ -1405,11 +1533,15 @@
     },
     {
       "path": "Packages/Networking/Sources/Networking/APIClient.swift",
-      "sha256": "cb042fa6cd18e8f12c339116a8b189b57478d1a3b34965154f4e95bf13773ace"
+      "sha256": "d94de2718f27bcf5b99ede3bfc86479c980ece7fb78f3a0a508526cd2e8ac8f6"
+    },
+    {
+      "path": "Packages/Networking/Sources/Networking/APIClientIdempotency.swift",
+      "sha256": "669deaf67ba23fc1e803a27c712a3e285a661ce408b22a82bd31fa9bded0d958"
     },
     {
       "path": "Packages/Networking/Sources/Networking/APIClientRetrySupport.swift",
-      "sha256": "21e4321e5df4bb5667674055e89d0c4a7913a05761f1e8a5e4e4ef4bd4455ecf"
+      "sha256": "19cb826eb29f04ac0ce51a720841951d2374fdd3beedf590ec1ccd8a546101a4"
     },
     {
       "path": "Packages/Networking/Sources/Networking/AppConfigGate.swift",
@@ -1453,7 +1585,7 @@
     },
     {
       "path": "Packages/Networking/Sources/Networking/Endpoint+Reliability.swift",
-      "sha256": "54f11fb9c247bbe8bd8c1aa4e05c4e5dba90467ce3a00f5047ff78b70a190b16"
+      "sha256": "35efcc2e2a51092a40a25b73a2bc1e8808e70a7dec889fcba09d0b3a31038ac6"
     },
     {
       "path": "Packages/Networking/Sources/Networking/Endpoint+Safety.swift",
@@ -1465,7 +1597,11 @@
     },
     {
       "path": "Packages/Networking/Sources/Networking/Endpoint.swift",
-      "sha256": "be5ef8154c93503025bde27715aa97c7a5c52c1b28a456c6183ebac68fa952ee"
+      "sha256": "e490dc6e91c6774d23c298de0aabdc19718373da8abc03095f681cd303a60c47"
+    },
+    {
+      "path": "Packages/Networking/Sources/Networking/EndpointWireBodies.swift",
+      "sha256": "e959315766fc9c4f1323177618de33b9e39e2c636dd6eeaf8f3f2bd3c6b85f10"
     },
     {
       "path": "Packages/Networking/Sources/Networking/Endpoints+Scenarios.swift",
@@ -1489,7 +1625,11 @@
     },
     {
       "path": "Packages/Networking/Sources/Networking/NotebookEntryRequest.swift",
-      "sha256": "44e63adf151f00a4fdfd7a3a2944d11b1a23ef0a24708bb47ba966fe420a702c"
+      "sha256": "6f8ed73fe59f49fbaa7ce8cba02b891f1e5aafe31687f4d5e61ee13cf85b0263"
+    },
+    {
+      "path": "Packages/Networking/Sources/Networking/ReadingSessionAccrual.swift",
+      "sha256": "e3d2b6b2dc22b8bc852c3cca467c0550892b2286a40c2cb615b68eb08995315a"
     },
     {
       "path": "Packages/Networking/Sources/Networking/RequestLogger.swift",
@@ -1681,7 +1821,7 @@
     },
     {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/EntitlementService.swift",
-      "sha256": "5cb1c7e62c22b3b0fc448b5097b6775b3d98d3b353f188f98951c1596678afca"
+      "sha256": "ee9ef71efbc709cc204f104b05aebe6a44f106acfdfa74198e6b2bbb8ccdc704"
     },
     {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/EntitlementServicePreview.swift",
@@ -1705,7 +1845,7 @@
     },
     {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallModel.swift",
-      "sha256": "1736fce11737e39a5b026dadfb220152ccd1e9c6fa0a059a65feab1595db4af2"
+      "sha256": "861bddee7333190612c47e5904e88b9ae31fb1e597b3af3286bef1a0b5d514de"
     },
     {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView+Previews.swift",
@@ -1720,16 +1860,24 @@
       "sha256": "e11c21c82f541a66f6676df9ccf7616a610fc28deba52458cef4448f4919f5e9"
     },
     {
+      "path": "Packages/PaywallFeature/Sources/PaywallFeature/StoreKitAccountBinding.swift",
+      "sha256": "f10e47af7f551f35c0505482ca90e0d0cd6671abe0f51d65b0d70d07ff1413ca"
+    },
+    {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/StoreKitConfig.swift",
       "sha256": "e1f39f223512ad06687fc7f187e62e530a0cc2a33aeabb87210464f8f2a161ce"
     },
     {
+      "path": "Packages/PaywallFeature/Sources/PaywallFeature/StoreKitService+Authority.swift",
+      "sha256": "9c9f64744f4f8c33f6402e97220a109c4405e246dd3d5277fb862213d269fe22"
+    },
+    {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/StoreKitService.swift",
-      "sha256": "76355c5be9489935f960b0f4b77c39e900e343eecc7b08bff092e9182874e7d3"
+      "sha256": "895174fb315dca576739c48bbd7510239eb00d720752679309a9aeb11e40239a"
     },
     {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementModel.swift",
-      "sha256": "34111f7e252cc17cd9b61afa415e92a33493eb8ec983579145c446461d2881ed"
+      "sha256": "18e61471276882421ee59ba05cbbb61b8af69b122f2ce74af47ac47401ece340"
     },
     {
       "path": "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementView+Previews.swift",
@@ -1776,6 +1924,10 @@
       "sha256": "43eb1fd45150ab742472baa1cabe373627d4f5a07b8eef63da895ae5c024710a"
     },
     {
+      "path": "Packages/Persistence/Sources/Persistence/EntitlementLeaseRecord.swift",
+      "sha256": "4668bf48e92ddf759c74e03a39365840c6db27b947d41deb18817345a593b5ae"
+    },
+    {
       "path": "Packages/Persistence/Sources/Persistence/ExtensionOutbox.swift",
       "sha256": "98091e51a78e7cb5b911681120092f68af9d1ba01ec94590f4dbd3c73f99b418"
     },
@@ -1789,11 +1941,15 @@
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/Keychain.swift",
-      "sha256": "4e94dfe55621c3d1e15259ed01ee19fe7bcf5d52447aace51b65b6a0378bba19"
+      "sha256": "4802c5a9a758fbce97b4f7e0629b6950f2a20686f893248fbd2be93147aeba62"
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/LocalAnnotation.swift",
-      "sha256": "90ba81edca69c26a68433a9b1a9dedbed963d02f0b59a4e47cb55c39046da693"
+      "sha256": "1745d42837eec4fea0cd5a4e4e2aa06c5d82da777f3dde2495a0abe9d05f2f33"
+    },
+    {
+      "path": "Packages/Persistence/Sources/Persistence/LocalAuthState.swift",
+      "sha256": "4d28972947a7985416f3a32faf9d4a346880982bea64887e8f3e29aa78d5f9bd"
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/Offline/CachedAskThread.swift",
@@ -1845,11 +2001,15 @@
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/Offline/PendingMutation.swift",
-      "sha256": "ccef3e0c553ce0be682682b2fd882b2fba84c90d7841032176cb6cb3a7497957"
+      "sha256": "8beaae9c8f962938642fbeba2f1fb844d3c0322c3df71b1e3bdb2342a62e366b"
+    },
+    {
+      "path": "Packages/Persistence/Sources/Persistence/Offline/SyncPayloads.swift",
+      "sha256": "a1b914f241b4765a56cd35193d514f83ca9f2319eb76203975b302278c3e59a7"
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/Offline/UserDataWipe.swift",
-      "sha256": "d74fb7304ef15a5dcd911878579fd27f1be06a8f8d2857842af6fe70cd3b03c8"
+      "sha256": "5c884cb72d9ea0148962e0852473987a553e9f026260467a3afa442c0cc1d8a4"
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/PendingCommitmentUpload.swift",
@@ -1893,7 +2053,7 @@
     },
     {
       "path": "Packages/Persistence/Sources/Persistence/TokenStore.swift",
-      "sha256": "6aedf9813f1151ce3c1faea341c115ec9a38492bf8c9e1a14a40f5a49fbb848c"
+      "sha256": "bda3b7a35a2854a91cdce1312425d5cb9b6ac311d29b8582052b9711e5bcf2db"
     },
     {
       "path": "Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift",
@@ -2012,8 +2172,24 @@
       "sha256": "09178cf0a2a74464221c82bdf125f9d8fd6cb3d2afd67d280148230245b0daf8"
     },
     {
+      "path": "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel+Connectivity.swift",
+      "sha256": "8ceec7027b0169b5264221821e7beb29c1d362a8ac59626e07c413c91c1b3590"
+    },
+    {
+      "path": "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel+Lifecycle.swift",
+      "sha256": "784d1661b01f3b1dc27ed2c5c01ccb1c22d34c3107b421c3513e4708187eb890"
+    },
+    {
+      "path": "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel+Progress.swift",
+      "sha256": "a9683505f6b97203fe906b630fbf3744a8ec23e9f55ebb1d59f471f04c3df46e"
+    },
+    {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel.swift",
-      "sha256": "5559821fe909d0270082c42f2f0c9e44fc08b836a5301320ff1463ff3857fa7d"
+      "sha256": "ab17bd58ee5019e5c89b36830d643e7f31940de6fb5a2b58f9503d28449a47e3"
+    },
+    {
+      "path": "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReadingTimeHandOff.swift",
+      "sha256": "b64f8b77625635a76a0cb6571e13ffba342cea5ec56de36efd74e48e2d283ae5"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Navigation/ChapterNavModel.swift",
@@ -2041,27 +2217,31 @@
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Repository/AnnotationRepository.swift",
-      "sha256": "ea507cd0b9297707e364bf5f3187e6654e3cd32a0daa6e32237d45cc0ff716e4"
+      "sha256": "3163550d0c2aa744932ee38dc3f037f3e1a3cc7d96b2fa3e57a887247c95c222"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Repository/FakeAnnotationRepository.swift",
-      "sha256": "d5f92e6eb72cb5941aba828cfd82ab3fa64b019ea8067d17f28e8dd3727d2ff8"
+      "sha256": "f77c86dc96fc67a3c69c680d5b2fab263d4c61ccf0244f0645196418eb412205"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Repository/FakeReaderRepository.swift",
-      "sha256": "87ab30cbb5a51cde0b30ab7f14015fec9b06eaa594bf5a6f866d4f976537f025"
+      "sha256": "7dbfb9826ad9947cc7eb7ef547cfa521f92dbd2cd198f4ccd72f3b6e086a5810"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveAnnotationRepository.swift",
-      "sha256": "769955cea130d04cf926288c0887539287a7756530569a76869961023e448a83"
+      "sha256": "2dec11c55da8056d910ab2b6d05a51af012da84484659fb2de1a57565cd3f6d0"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
-      "sha256": "e010f2cf54ce680751f6bb1c08cec0bfa6bc8ee546527115e242cbe2c23f84ea"
+      "sha256": "83385527540ef3cecef8c5ef53042cf93dda50724d1e93049b890ee5e5b711e8"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Repository/ReaderRepository.swift",
-      "sha256": "abfac3cec86860f7200a54a18ffdb2d68ed658f3cbd304d1e87783b341034c37"
+      "sha256": "fe75e0efb50890b3e9e0324c7e0ea7e74feccc5745b84ea3fb12340e469418a9"
+    },
+    {
+      "path": "Packages/ReaderFeature/Sources/ReaderFeature/Session/ReadingSessionController.swift",
+      "sha256": "b15fdcd392f769ab32f32236a50e28c9f169d30ca2ac612a83cde59c65e8232b"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotatedBlock.swift",
@@ -2173,7 +2353,7 @@
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReaderView.swift",
-      "sha256": "7f456234f5af560902dc7f366d9be614fe69859d8771ceef17060a19e1afd710"
+      "sha256": "e7c7da0c9c28d4aa449576561244ef8c637735d2ae71c3c9f6d0f70e721002b8"
     },
     {
       "path": "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReadingProgressBar.swift",
@@ -2188,12 +2368,16 @@
       "sha256": "ace7048ed46064b921b80c05daa850a252464b579b3451c5949c61a428a403af"
     },
     {
+      "path": "Packages/SettingsFeature/Sources/SettingsFeature/ReadingSettingsJournal.swift",
+      "sha256": "7272bca9106db748d04a12a64a2d4714c8d884098999f6ebac0f249c96802372"
+    },
+    {
       "path": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsFeature.swift",
       "sha256": "d53de51067653b2adcc46969c72589b2c1446349748429767069179dd4ddae82"
     },
     {
       "path": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsModel.swift",
-      "sha256": "8f22810af62747e7910b62b5be1f0217f241a63a2ceb226bc9fee11220276132"
+      "sha256": "821dcb9539cec23e1c26365d95babe14f7d6bb201ff60a25195b8b35a1aba43d"
     },
     {
       "path": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsRepository.swift",
@@ -2440,20 +2624,24 @@
       "sha256": "53d82563df080a824d14fd189a3a744c8e69e9a432aabd4f3e0c839920a5da6a"
     },
     {
+      "path": "Packages/SyncEngine/Sources/SyncEngine/MutationStreamKey.swift",
+      "sha256": "b0a21f02f5833ae5fa46faf026ea5214a92e813a6191970ac196229661b26bd8"
+    },
+    {
       "path": "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift",
-      "sha256": "4834f592c971ab75f3c6de9cb622737f99731d21aa4703ccb9ccf9b4e48fcd04"
+      "sha256": "d53267e9ba2857308fbb7315a6d8bff75f4566c59b414b6da77edd3909207504"
     },
     {
       "path": "Packages/SyncEngine/Sources/SyncEngine/SyncEngine.swift",
-      "sha256": "b88cedb7863e5e741515fc1eb790c2c7d06e702892a46008c7e5fad3d3f7753f"
+      "sha256": "f8d2d112f06c3e3b8057948d322bb28800e97a122db175d75ba909e9283e41ac"
     },
     {
       "path": "Packages/SyncEngine/Sources/SyncEngine/SyncPayloads.swift",
-      "sha256": "370e29ad5b35f4f1702e752a24630bc8896a19b52884ef742777ce09227f9c09"
+      "sha256": "50d4cc151e6be1646d628065b3fa5753b03a2d637a80a8924f2251ae64eb1841"
     },
     {
       "path": "Packages/SyncEngine/Sources/SyncEngine/SyncStatus.swift",
-      "sha256": "b2e0b63e567e7cdf3b62f797acd20b17dc2ee7e3a3ab8b78ee63c6c333f18095"
+      "sha256": "44db3ff94252f025fc2f1f8831e62b26ea7bd4f0a239cb3a54c159cef295379d"
     },
     {
       "path": "Packages/SyncEngine/Sources/SyncEngine/SyncStatusIndicatorView.swift",
@@ -2461,11 +2649,11 @@
     },
     {
       "path": "Packages/SyncEngine/Sources/SyncEngine/SyncStore.swift",
-      "sha256": "653ba9e75b1c869f9c13773c726d72670789e42cd5d3765adc3669dccc0d2e52"
+      "sha256": "5877de5ea663b1f3f02d2371a530bca3433857ae9ce1339e70e1e319453b1f28"
     },
     {
       "path": "contracts/native-ios/v1/ios-native-contract-inventory-source.json",
-      "sha256": "72fbad0e2863ea5f2149b1e31591815c81b3c77bd8f6cae4a1580e081e8e5666"
+      "sha256": "6b96ecdb7604890b43e3d36813847bf6d81c06dcb42bc7057517ef58423a53fa"
     },
     {
       "path": "scripts/contracts/generate_ios_native_inventory.py",
@@ -3048,7 +3236,7 @@
     {
       "operationId": "notebook.delete",
       "method": "DELETE",
-      "routeTemplate": "/book/me/notebook/{entryId}",
+      "routeTemplate": "/book/me/notebook",
       "matrixRowId": "notebook",
       "operationVariantId": "notebook.delete:deletenotebookentry",
       "producerKind": "endpoint_factory",
@@ -3056,7 +3244,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "deletenotebookentry",
       "sourceMethodExpression": "method: .delete",
-      "sourcePathExpression": "\"/book/me/notebook/\\(entryId)\""
+      "sourcePathExpression": "\"/book/me/notebook\""
     },
     {
       "operationId": "notebook.get",
@@ -3074,7 +3262,7 @@
     {
       "operationId": "notebook.patch",
       "method": "PATCH",
-      "routeTemplate": "/book/me/notebook/{entryId}",
+      "routeTemplate": "/book/me/notebook",
       "matrixRowId": "notebook",
       "operationVariantId": "notebook.patch:patchnotebookentry",
       "producerKind": "endpoint_factory",
@@ -3082,7 +3270,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "patchnotebookentry",
       "sourceMethodExpression": "method: .patch",
-      "sourcePathExpression": "\"/book/me/notebook/\\(entryId)\""
+      "sourcePathExpression": "\"/book/me/notebook\""
     },
     {
       "operationId": "notebook.post",
