@@ -3,16 +3,12 @@ import SwiftData
 import Models
 import Persistence
 
-// MARK: - Sendable value type for completed download records
-
-/// Lightweight Sendable snapshot used to cross the BackgroundStore actor boundary.
-struct BookDownloadRecord: Sendable {
-    let bookId: String
-    let completedAt: Date?
-    let totalBytes: Int64
-}
-
 // MARK: - BackgroundStore extensions for DownloadManager
+//
+// Counters and byte totals are NOT accumulated here. They are re-derived from
+// stored content by `reconcileDownload` (see DownloadInventory.swift), so a
+// resumed or retried run can never add a second copy of what an earlier run
+// already counted.
 
 extension BackgroundStore {
 
@@ -69,6 +65,11 @@ extension BackgroundStore {
         try modelContext.save()
     }
 
+    /// Opens (or re-opens) the durable record for a transfer.
+    ///
+    /// Re-opening a record clears the previous run's terminal state — including
+    /// a stale completion — because the book is demonstrably not finished while
+    /// a new run is fetching it.
     func upsertBookDownload(
         bookId: String,
         userId: String,
@@ -83,6 +84,7 @@ extension BackgroundStore {
             existing.chapterCount = chapterCount
             existing.status = .downloading
             existing.errorMessage = nil
+            existing.completedAt = nil
         } else {
             let record = CachedBookDownload(
                 rowId: rowId,
@@ -96,15 +98,6 @@ extension BackgroundStore {
         try modelContext.save()
     }
 
-    func incrementDownloadedChapters(bookId: String, userId: String) throws {
-        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        if let record = try modelContext.fetch(desc).first {
-            record.downloadedChapterCount += 1
-            try modelContext.save()
-        }
-    }
-
     func setAudioSegmentCount(bookId: String, userId: String, count: Int) throws {
         let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
         let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
@@ -114,31 +107,11 @@ extension BackgroundStore {
         }
     }
 
-    func setDownloadedAudioSegmentCount(bookId: String, userId: String, count: Int) throws {
+    /// How many audio segments the last plan said this book needs.
+    func plannedSegmentCount(bookId: String, userId: String) throws -> Int {
         let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
         let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        if let record = try modelContext.fetch(desc).first {
-            record.downloadedAudioSegmentCount = count
-            try modelContext.save()
-        }
-    }
-
-    func incrementDownloadedSegments(bookId: String, userId: String) throws {
-        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        if let record = try modelContext.fetch(desc).first {
-            record.downloadedAudioSegmentCount += 1
-            try modelContext.save()
-        }
-    }
-
-    func addBytes(bookId: String, userId: String, bytes: Int64) throws {
-        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        if let record = try modelContext.fetch(desc).first {
-            record.totalBytes += bytes
-            try modelContext.save()
-        }
+        return try modelContext.fetch(desc).first?.audioSegmentCount ?? 0
     }
 
     func markDownloadComplete(bookId: String, userId: String) throws {
@@ -146,6 +119,7 @@ extension BackgroundStore {
         let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
         if let record = try modelContext.fetch(desc).first {
             record.status = .downloaded
+            record.errorMessage = nil
             record.completedAt = Date()
             try modelContext.save()
         }
@@ -157,6 +131,7 @@ extension BackgroundStore {
         if let record = try modelContext.fetch(desc).first {
             record.status = .failed
             record.errorMessage = message
+            record.completedAt = nil
             try modelContext.save()
         }
     }
@@ -171,14 +146,18 @@ extension BackgroundStore {
         let existingDesc = FetchDescriptor<CachedDownloadedSegment>(
             predicate: #Predicate { $0.segmentId == segmentId }
         )
-        guard (try? modelContext.fetch(existingDesc).isEmpty) == true else { return }
-        modelContext.insert(CachedDownloadedSegment(
-            segmentId: segmentId,
-            bookId: bookId,
-            chapterNumber: chapterNumber,
-            userId: userId,
-            fileSize: fileSize
-        ))
+        if let existing = try modelContext.fetch(existingDesc).first {
+            existing.fileSize = fileSize
+            existing.downloadedAt = Date()
+        } else {
+            modelContext.insert(CachedDownloadedSegment(
+                segmentId: segmentId,
+                bookId: bookId,
+                chapterNumber: chapterNumber,
+                userId: userId,
+                fileSize: fileSize
+            ))
+        }
         try modelContext.save()
     }
 
@@ -187,58 +166,5 @@ extension BackgroundStore {
             predicate: #Predicate { $0.bookId == bookId && $0.userId == userId }
         )
         return try modelContext.fetch(desc).map(\.segmentId)
-    }
-
-    func isDownloaded(bookId: String, userId: String) throws -> Bool {
-        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        return try modelContext.fetch(desc).first?.status == .downloaded
-    }
-
-    func fetchDownloadedBooks(userId: String) throws -> [DownloadedBookInfo] {
-        let uid = userId
-        let desc = FetchDescriptor<CachedBookDownload>(
-            predicate: #Predicate { $0.userId == uid && $0.statusRaw == "downloaded" }
-        )
-        return try modelContext.fetch(desc).map {
-            DownloadedBookInfo(
-                bookId: $0.bookId,
-                title: $0.title,
-                totalBytes: $0.totalBytes,
-                downloadedAt: $0.completedAt
-            )
-        }
-    }
-
-    func totalDownloadBytes(userId: String) throws -> Int64 {
-        let uid = userId
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.userId == uid })
-        return try modelContext.fetch(desc).reduce(0) { $0 + $1.totalBytes }
-    }
-
-    func allCompletedDownloads(userId: String) throws -> [BookDownloadRecord] {
-        let uid = userId
-        let desc = FetchDescriptor<CachedBookDownload>(
-            predicate: #Predicate { $0.userId == uid && $0.statusRaw == "downloaded" },
-            sortBy: [SortDescriptor(\.completedAt)]
-        )
-        return try modelContext.fetch(desc).map {
-            BookDownloadRecord(bookId: $0.bookId, completedAt: $0.completedAt, totalBytes: $0.totalBytes)
-        }
-    }
-
-    func deleteBookDownloadRecords(bookId: String, userId: String) throws {
-        let uid = userId
-        let bid = bookId
-        try modelContext.delete(
-            model: CachedDownloadedSegment.self,
-            where: #Predicate { $0.bookId == bid && $0.userId == uid }
-        )
-        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        if let record = try modelContext.fetch(desc).first {
-            modelContext.delete(record)
-        }
-        try modelContext.save()
     }
 }

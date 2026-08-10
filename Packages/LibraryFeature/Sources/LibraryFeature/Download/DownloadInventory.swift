@@ -1,0 +1,191 @@
+import Foundation
+import Models
+import Persistence
+import SwiftData
+
+// MARK: - What the device can actually back
+
+/// The download state of one book, derived from bytes that are actually on the
+/// device rather than from what some earlier run intended to fetch.
+///
+/// `interrupted` is the honest name for "a previous run stopped and nothing is
+/// transferring now": the partial content is still on disk, so the next attempt
+/// resumes from it instead of starting over. It is deliberately distinct from
+/// `failed`, which carries a reason the user can read.
+public enum DownloadAvailability: Sendable, Equatable {
+    case notDownloaded
+    case queued
+    case inProgress(fraction: Double)
+    case interrupted(fraction: Double)
+    case failed(message: String, fraction: Double)
+    case downloaded
+}
+
+/// One download record after it has been checked against the file store.
+///
+/// Every number here is re-derived from stored content, so `totalBytes` is
+/// exactly what deleting this download would reclaim.
+struct VerifiedDownload: Sendable, Equatable {
+    let bookId: String
+    let title: String
+    let status: BookDownloadStatus
+    let totalBytes: Int64
+    let completedAt: Date?
+    let errorMessage: String?
+    let fraction: Double
+
+    var info: DownloadedBookInfo {
+        DownloadedBookInfo(
+            bookId: bookId,
+            title: title,
+            totalBytes: totalBytes,
+            downloadedAt: completedAt
+        )
+    }
+}
+
+/// The one claim this layer may retract on its own authority: a record that
+/// says "downloaded" while the bytes it named are gone.
+enum DownloadIntegrity {
+    static let missingFilesMessage =
+        "Some of this book is no longer on your device. Download it again to read offline."
+}
+
+// MARK: - Reconciliation
+
+extension BackgroundStore {
+
+    /// Re-derives every download record for `userId` from what is on disk and
+    /// returns the corrected inventory.
+    ///
+    /// Reconciliation is a WRITE: a record that claims content the device does
+    /// not hold is provably wrong, and leaving it in place would let a later
+    /// read repeat the false claim. Segment rows whose file has vanished are
+    /// dropped so the next run refetches exactly those segments.
+    func reconcileDownloads(userId: String, fileStore: FileStore) throws -> [VerifiedDownload] {
+        let uid = userId
+        let descriptor = FetchDescriptor<CachedBookDownload>(
+            predicate: #Predicate { $0.userId == uid }
+        )
+        let records = try modelContext.fetch(descriptor)
+        guard !records.isEmpty else { return [] }
+        let verified = records.map { reconcile(record: $0, fileStore: fileStore) }
+        try modelContext.save()
+        return verified
+    }
+
+    /// Reconciles a single book and returns its verified record, or `nil` when
+    /// this account has no download record for it.
+    func reconcileDownload(
+        bookId: String,
+        userId: String,
+        fileStore: FileStore
+    ) throws -> VerifiedDownload? {
+        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
+        let descriptor = FetchDescriptor<CachedBookDownload>(
+            predicate: #Predicate { $0.rowId == rowId }
+        )
+        guard let record = try modelContext.fetch(descriptor).first else { return nil }
+        let verified = reconcile(record: record, fileStore: fileStore)
+        try modelContext.save()
+        return verified
+    }
+
+    /// Every book this account has a download record for, whatever its status.
+    /// Partial and failed records own bytes too, so bulk delete must see them.
+    func allDownloadBookIds(userId: String) throws -> [String] {
+        let uid = userId
+        let descriptor = FetchDescriptor<CachedBookDownload>(
+            predicate: #Predicate { $0.userId == uid }
+        )
+        return try modelContext.fetch(descriptor).map(\.bookId)
+    }
+
+    /// The segment ids this account holds an actual file for.
+    func presentSegmentIds(bookId: String, userId: String, fileStore: FileStore) throws -> Set<String> {
+        let bid = bookId
+        let uid = userId
+        let descriptor = FetchDescriptor<CachedDownloadedSegment>(
+            predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+        )
+        return Set(
+            try modelContext.fetch(descriptor)
+                .map(\.segmentId)
+                .filter { fileStore.exists(CachedDownloadedSegment.fileStoreKey(segmentId: $0)) }
+        )
+    }
+
+    /// How many of this book's chapters are stored for this account.
+    func storedChapterCount(bookId: String, userId: String) throws -> Int {
+        let bid = bookId
+        let uid = userId
+        return try modelContext.fetchCount(
+            FetchDescriptor<CachedChapter>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )
+    }
+
+    // MARK: - Private
+
+    private func reconcile(record: CachedBookDownload, fileStore: FileStore) -> VerifiedDownload {
+        let bid = record.bookId
+        let uid = record.userId
+        let segments = (try? modelContext.fetch(
+            FetchDescriptor<CachedDownloadedSegment>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )) ?? []
+
+        var segmentBytes: Int64 = 0
+        var presentSegments = 0
+        for segment in segments {
+            let key = CachedDownloadedSegment.fileStoreKey(segmentId: segment.segmentId)
+            guard fileStore.exists(key) else {
+                // The file is gone; the row would otherwise make the next run
+                // skip a segment it does not have.
+                modelContext.delete(segment)
+                continue
+            }
+            presentSegments += 1
+            segmentBytes += Self.fileSize(at: fileStore.url(for: key)) ?? segment.fileSize
+        }
+
+        let chapters = (try? modelContext.fetch(
+            FetchDescriptor<CachedChapter>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )) ?? []
+        let chapterBytes = chapters.reduce(Int64(0)) { $0 + Int64($1.dataJSON.utf8.count) }
+
+        record.downloadedChapterCount = chapters.count
+        record.downloadedAudioSegmentCount = presentSegments
+        record.totalBytes = segmentBytes + chapterBytes
+
+        if record.status == .downloaded, !Self.isComplete(record) {
+            record.status = .failed
+            record.errorMessage = DownloadIntegrity.missingFilesMessage
+            record.completedAt = nil
+        }
+
+        return VerifiedDownload(
+            bookId: record.bookId,
+            title: record.title,
+            status: record.status,
+            totalBytes: record.totalBytes,
+            completedAt: record.completedAt,
+            errorMessage: record.errorMessage,
+            fraction: record.fractionCompleted
+        )
+    }
+
+    private static func isComplete(_ record: CachedBookDownload) -> Bool {
+        record.chapterCount > 0
+            && record.downloadedChapterCount >= record.chapterCount
+            && record.downloadedAudioSegmentCount >= record.audioSegmentCount
+    }
+
+    private static func fileSize(at url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+    }
+}

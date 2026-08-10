@@ -14,14 +14,17 @@ import Testing
 private actor WritingSegmentDownloader: SegmentDownloading {
     nonisolated let sessionIdentifier = "test.honest.segment.session"
     private let byteCount: Int
+    private let writesFile: Bool
     private(set) var downloadCount = 0
 
-    init(byteCount: Int = 4096) {
+    init(byteCount: Int = 4096, writesFile: Bool = true) {
         self.byteCount = byteCount
+        self.writesFile = writesFile
     }
 
     func download(from url: URL, to destination: URL) async throws {
         downloadCount += 1
+        guard writesFile else { return }
         try Data(repeating: 0xAB, count: byteCount).write(to: destination, options: .atomic)
     }
 
@@ -75,6 +78,64 @@ struct DownloadHonestStateTests {
         )
         #expect(stillClaimsOffline == false)
         #expect(await harness.manager.downloadedBooks(userId: Self.accountA).isEmpty)
+    }
+
+    // MARK: - 2. Interruption never leaves a stuck row
+
+    @Test("a download interrupted by app kill reads as resumable, never stuck downloading")
+    func interruptedDownloadIsResumableAfterRelaunch() async throws {
+        let harness = try await Harness.make(namespace: "account-v1-honest-interrupted")
+        let bg = BackgroundStore(modelContainer: harness.resources.controller.container)
+        // The app was killed mid-transfer: the row still says `.downloading` and
+        // nothing is running that could ever finish it.
+        try await bg.upsertBookDownload(
+            bookId: Self.bookId, userId: Self.accountA, title: "Honest Book", chapterCount: 1
+        )
+
+        let availability = await harness.manager.downloadAvailability(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        #expect(availability == .interrupted(fraction: 0))
+        #expect(DownloadButtonState(availability) == .paused(fraction: 0))
+        #expect(await harness.manager.isDownloaded(bookId: Self.bookId, userId: Self.accountA) == false)
+    }
+
+    @Test("resuming an interrupted download refetches only what is missing")
+    func resumeDoesNotRestartFromZero() async throws {
+        let harness = try await Harness.make(namespace: "account-v1-honest-resume")
+        try await harness.runDownloadToCompletion()
+        #expect(await harness.segmentDownloader.downloadCount == 1)
+
+        // Kill mid-run: the record reopens as a transfer that never finished.
+        let bg = BackgroundStore(modelContainer: harness.resources.controller.container)
+        try await bg.upsertBookDownload(
+            bookId: Self.bookId, userId: Self.accountA, title: "Honest Book", chapterCount: 1
+        )
+
+        try await harness.runDownloadToCompletion()
+        #expect(await harness.segmentDownloader.downloadCount == 1)
+        #expect(await harness.manager.isDownloaded(bookId: Self.bookId, userId: Self.accountA))
+    }
+
+    @Test("a download whose audio never landed is never marked complete")
+    func incompleteTransferIsNotClaimedComplete() async throws {
+        let harness = try await Harness.make(
+            namespace: "account-v1-honest-incomplete",
+            segmentDownloader: WritingSegmentDownloader(byteCount: 0, writesFile: false)
+        )
+
+        var failure: String?
+        for await event in await harness.manager.downloadBook(
+            bookId: Self.bookId, userId: Self.accountA
+        ) {
+            if case .failed(let message) = event.phase { failure = message }
+            if case .complete = event.phase {
+                Issue.record("Claimed complete with no audio on the device")
+            }
+        }
+
+        #expect(failure != nil)
+        #expect(await harness.manager.isDownloaded(bookId: Self.bookId, userId: Self.accountA) == false)
     }
 
     // MARK: - 3. Storage truth
@@ -169,6 +230,83 @@ struct DownloadHonestStateTests {
         await harness.manager.cancelAll()
     }
 
+    @Test("a repeated tap joins the running download instead of restarting it")
+    func repeatedTapIsSingleFlight() async throws {
+        let operation = BlockingDownloadOperation()
+        var started = operation.started.stream.makeAsyncIterator()
+        let harness = try await Harness.make(
+            namespace: "account-v1-honest-single-flight",
+            operation: { _, _, _ in try await operation.run() }
+        )
+
+        let first = await harness.manager.downloadBook(bookId: Self.bookId, userId: Self.accountA)
+        _ = await started.next()
+        let second = await harness.manager.downloadBook(bookId: Self.bookId, userId: Self.accountA)
+        _ = first
+        _ = second
+
+        #expect(await harness.manager.lifecycleSnapshotForTesting.activeTaskCount == 1)
+        #expect(await harness.manager.startedRunCountForTesting(bookId: Self.bookId) == 1)
+
+        await harness.manager.cancelAll()
+    }
+
+    @Test("account teardown cancels A's transfers and never attributes them to B")
+    func accountTeardownIsolatesDownloads() async throws {
+        let operation = BlockingDownloadOperation()
+        var started = operation.started.stream.makeAsyncIterator()
+        let accountA = try await Harness.make(
+            namespace: "account-v1-honest-switch-a",
+            operation: { _, _, _ in try await operation.run() }
+        )
+        let streamA = await accountA.manager.downloadBook(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        _ = await started.next()
+
+        await accountA.manager.invalidate()
+        var events = streamA.makeAsyncIterator()
+        while await events.next() != nil {}
+
+        let accountB = try await Harness.make(namespace: "account-v1-honest-switch-b")
+        #expect(await accountB.manager.downloadedBooks(userId: "account-b").isEmpty)
+        #expect(await accountB.manager.totalUsedBytes(userId: "account-b") == 0)
+        #expect(await accountA.manager.lifecycleSnapshotForTesting.activeTaskCount == 0)
+    }
+
+    // MARK: - 4. Entitlement
+
+    @Test("an unverifiable entitlement never erases offline content and never claims payment is due")
+    func unverifiableEntitlementKeepsOfflineTruth() async throws {
+        let harness = try await Harness.make(namespace: "account-v1-honest-entitlement")
+        try await harness.runDownloadToCompletion()
+
+        // No entitlement authority could be established, and the private lane
+        // failed too: unknown, not unentitled.
+        let repo = FakeBookDetailRepository(
+            manifest: harness.manifest,
+            stateError: .offline,
+            entitlement: BookDetailModelTests.proEntitlement(),
+            entitlementError: .offline
+        )
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: repo,
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        var paywallShown = 0
+        model.onShowPaywall = { paywallShown += 1 }
+
+        await model.fetch()
+        await model.refreshDownloadState()
+
+        #expect(model.downloadState == .downloaded, "content on the device survives an unknown lane")
+        #expect(model.primaryAction == .disabled)
+        #expect(paywallShown == 0, "an unverifiable entitlement must never claim the user must pay")
+        #expect(model.hasAuthoritativeStartedState == false)
+    }
+
     // MARK: - Harness
 
     @MainActor
@@ -177,12 +315,14 @@ struct DownloadHonestStateTests {
 
         let manager: DownloadManager
         let resources: AccountPersistenceResources
+        let manifest: BookManifest
         let chapterNumber: Int
         let segmentDownloader: WritingSegmentDownloader
 
         static func make(
             namespace: String,
-            operation: DownloadManager.DownloadOperation? = nil
+            operation: DownloadManager.DownloadOperation? = nil,
+            segmentDownloader: WritingSegmentDownloader = WritingSegmentDownloader()
         ) async throws -> Harness {
             let root = FileManager.default.temporaryDirectory
                 .appending(path: "DownloadHonestStateTests-\(UUID().uuidString)")
@@ -241,7 +381,6 @@ struct DownloadHonestStateTests {
                 for: "/book/books/\(bookId)/chapters/\(chapter.number)/audio"
             )
 
-            let segmentDownloader = WritingSegmentDownloader()
             let manager = DownloadManager(
                 resources: resources,
                 apiClient: api,
@@ -252,6 +391,7 @@ struct DownloadHonestStateTests {
             return Harness(
                 manager: manager,
                 resources: resources,
+                manifest: manifest,
                 chapterNumber: chapter.number,
                 segmentDownloader: segmentDownloader
             )
