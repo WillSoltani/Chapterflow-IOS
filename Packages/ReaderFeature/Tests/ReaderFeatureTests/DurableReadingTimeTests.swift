@@ -25,213 +25,6 @@ import Testing
 @MainActor
 struct DurableReadingTimeTests {
 
-    // MARK: - Harness
-
-    private final class Clock: @unchecked Sendable {
-        private let lock = NSLock()
-        private var instant = Date(timeIntervalSince1970: 1_700_000_000)
-
-        var now: Date {
-            lock.lock()
-            defer { lock.unlock() }
-            return instant
-        }
-
-        func advance(_ seconds: TimeInterval) {
-            lock.lock()
-            instant = instant.addingTimeInterval(seconds)
-            lock.unlock()
-        }
-    }
-
-    /// One-shot gate. `wait()` suspends until `open()` is called — no polling
-    /// and no wall-clock sleep, so a test orders the hand-off against a
-    /// deallocation exactly rather than approximately.
-    private final class OneShotGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var isOpen = false
-        private var waiters: [CheckedContinuation<Void, Never>] = []
-
-        func open() {
-            lock.lock()
-            isOpen = true
-            let pending = waiters
-            waiters.removeAll()
-            lock.unlock()
-            for waiter in pending { waiter.resume() }
-        }
-
-        func wait() async {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                lock.lock()
-                if isOpen {
-                    lock.unlock()
-                    continuation.resume()
-                } else {
-                    waiters.append(continuation)
-                    lock.unlock()
-                }
-            }
-        }
-    }
-
-    /// Records every request body the drain transmits.
-    private actor RecordingClient: APIClientProtocol {
-        private(set) var bodies: [Data] = []
-
-        func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
-            if let body = endpoint.httpBody { bodies.append(body) }
-            return try JSONDecoder().decode(T.self, from: Data("{}".utf8))
-        }
-    }
-
-    /// Content and session I/O are faked; the DURABILITY path is production
-    /// code — `enqueueUnpostedReadingSession` is forwarded to the real
-    /// ``LiveReaderRepository`` writing into a real SwiftData container.
-    private struct OutboxBackedRepository: ReaderRepository {
-        let content: FakeReaderRepository
-        let live: LiveReaderRepository
-        /// Awaited inside `endReadingSession` before it answers, so a test can
-        /// hold the durable hand-off suspended and release the reader model out
-        /// from under it.
-        var beforeEndSession: (@Sendable () async -> Void)?
-
-        func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
-            try await content.getChapter(bookId: bookId, n: n, mode: mode)
-        }
-
-        func patchBookCursor(bookId: String, chapterId: String) async throws {
-            try await content.patchBookCursor(bookId: bookId, chapterId: chapterId)
-        }
-
-        func startReadingSession(bookId: String, chapterId: String) async -> String? {
-            await content.startReadingSession(bookId: bookId, chapterId: chapterId)
-        }
-
-        func postReadingHeartbeat(
-            bookId: String,
-            chapterId: String,
-            sessionId: String?,
-            post: ReadingSessionAccrual.PendingPost
-        ) async -> Bool {
-            await content.postReadingHeartbeat(
-                bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
-            )
-        }
-
-        func endReadingSession(
-            bookId: String,
-            chapterId: String,
-            sessionId: String?,
-            post: ReadingSessionAccrual.PendingPost?
-        ) async -> Bool {
-            if let beforeEndSession { await beforeEndSession() }
-            return await content.endReadingSession(
-                bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
-            )
-        }
-
-        func enqueueUnpostedReadingSession(
-            bookId: String,
-            chapterId: String,
-            sessionId: String?,
-            post: ReadingSessionAccrual.PendingPost
-        ) async -> Bool {
-            await live.enqueueUnpostedReadingSession(
-                bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
-            )
-        }
-
-        func getBookState(bookId: String) async throws -> BookStateResponse {
-            try await content.getBookState(bookId: bookId)
-        }
-
-        func saveScrollPosition(bookId: String, chapterNumber: Int, blockIndex: Int) {
-            content.saveScrollPosition(
-                bookId: bookId, chapterNumber: chapterNumber, blockIndex: blockIndex
-            )
-        }
-
-        func loadScrollPosition(bookId: String, chapterNumber: Int) -> Int? {
-            content.loadScrollPosition(bookId: bookId, chapterNumber: chapterNumber)
-        }
-
-        func getBookManifest(bookId: String) async throws -> BookManifest {
-            try await content.getBookManifest(bookId: bookId)
-        }
-    }
-
-    private func makeContainer() throws -> ModelContainer {
-        let schema = Schema(PersistenceSchemaV7.models)
-        return try ModelContainer(
-            for: schema,
-            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        )
-    }
-
-    private func readingRows(_ container: ModelContainer) throws -> [PendingMutation] {
-        let context = ModelContext(container)
-        let rows = try context.fetch(FetchDescriptor<PendingMutation>())
-        return rows.filter { $0.kind == .readingSession }
-    }
-
-    /// Loads a reader whose session posts always fail (offline), banks
-    /// `seconds` of observed reading, and tears the model down.
-    private func readOfflineThenTearDown(
-        container: ModelContainer,
-        clock: Clock,
-        seconds: TimeInterval
-    ) async -> FakeReaderRepository {
-        let (model, content) = await readOffline(
-            container: container, clock: clock, seconds: seconds
-        )
-        model.onDisappear()
-        await waitUntil(timeout: .seconds(5)) { !content.endSessionCalls.isEmpty }
-        return content
-    }
-
-    /// Loads a reader whose session posts always fail (offline) and banks
-    /// `seconds` of observed reading, WITHOUT tearing the model down.
-    private func readOffline(
-        container: ModelContainer,
-        clock: Clock,
-        seconds: TimeInterval,
-        scrollSaveDelay: Duration = .milliseconds(500),
-        beforeEndSession: (@Sendable () async -> Void)? = nil
-    ) async -> (model: ReaderModel, content: FakeReaderRepository) {
-        let suite = "DurableReadingTimeTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        let content = FakeReaderRepository()
-        content.acceptsIncrements = false          // offline / server refused
-        let repository = OutboxBackedRepository(
-            content: content,
-            live: LiveReaderRepository(
-                client: MockAPIClient(),
-                store: KeyValueStore(defaults: defaults),
-                container: container,
-                reachability: ReachabilityService(),
-                accountID: "account-a"
-            ),
-            beforeEndSession: beforeEndSession
-        )
-        let model = ReaderModel(
-            bookId: "atomic-habits",
-            chapterNumber: 1,
-            variantFamily: .emh,
-            repository: repository,
-            preferences: AppPreferences(defaults: defaults)
-        )
-        model.readingClock = { clock.now }
-        model.scrollSaveDelay = scrollSaveDelay
-        model.load()
-        await waitUntil(timeout: .seconds(5)) { !content.startSessionCalls.isEmpty }
-
-        model.didScrollToBlock(0, blockCount: 10, chapterId: "ch-ah-1")
-        clock.advance(seconds)
-        model.didScrollToBlock(1, blockCount: 10, chapterId: "ch-ah-1")
-        return (model, content)
-    }
-
     // MARK: - Durability
 
     @Test("reading time the server refused survives teardown as one outbox row")
@@ -289,6 +82,56 @@ struct DurableReadingTimeTests {
         #expect(try readingRows(container).isEmpty)
         await engine.drainAndWait(userId: "account-a")
         #expect(await client.bodies.count == 1)
+    }
+
+    // MARK: - Row identity
+
+    @Test("two sittings with no server session identity keep separate outbox rows")
+    func sittingsWithoutServerSessionIdentityDoNotCollide() async throws {
+        // The deployed route issues no session identity
+        // (`…/reading-sessions/route.ts:143-146` returns no sessionId), so the
+        // reader can be left with none of the server's. Each sitting then banks
+        // its FIRST interval, which its accrual numbers token 1 — the counter
+        // restarts per reader model — for the same book and chapter.
+        //
+        // With a shared constant standing in for the missing identity both rows
+        // are keyed `reading-session:atomic-habits:ch-ah-1:<constant>:1`. The
+        // second insert finds the first row, answers "durable", and the second
+        // sitting's reading is dropped while being counted as recorded. The
+        // identity is now per reader model, so the two rows are distinct.
+        let container = try makeContainer()
+        let clock = Clock()
+
+        _ = await readOfflineThenTearDown(
+            container: container, clock: clock, seconds: 30, serverSessionId: nil
+        )
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 1 }
+
+        _ = await readOfflineThenTearDown(
+            container: container, clock: clock, seconds: 20, serverSessionId: nil
+        )
+        await waitUntil(timeout: .seconds(5)) { (try? readingRows(container).count) == 2 }
+
+        let rows = try readingRows(container)
+        #expect(rows.count == 2)
+        // Two DIFFERENT durable identities, not one row silently reused.
+        #expect(Set(rows.map(\.mutationId)).count == 2)
+        let deltas = try rows.map { try $0.decodePayload(as: ReadingSessionPayload.self) }
+            .compactMap(\.deltaMs)
+        #expect(Set(deltas) == Set([30_000, 20_000]))
+        #expect(deltas.reduce(0, +) == 50_000)
+
+        // And both sittings reach the wire, once each.
+        let client = RecordingClient()
+        let engine = SyncEngine(apiClient: client, container: container)
+        await engine.drainAndWait(userId: "account-a")
+        let wireDeltas = try await client.bodies.map { body -> Int in
+            let wire = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            return wire?["deltaMs"] as? Int ?? 0
+        }
+        #expect(wireDeltas.count == 2)
+        #expect(wireDeltas.reduce(0, +) == 50_000)
+        #expect(try readingRows(container).isEmpty)
     }
 
     // MARK: - Surviving the model

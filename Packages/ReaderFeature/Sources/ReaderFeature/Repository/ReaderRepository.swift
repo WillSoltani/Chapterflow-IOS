@@ -71,12 +71,21 @@ public protocol ReaderRepository: Sendable {
     /// outbox key is unique. That matters because the deployed route is not
     /// idempotent (`book-metrics-repo.ts:111`).
     ///
+    /// - Parameter sessionId: the identity of the accrual that minted `post`,
+    ///   and NOT optional. The accrual's token counter restarts at 1 per reader
+    ///   model, so an identity shared between two sittings (a constant, a
+    ///   literal fallback) mints one row id for two different intervals: the
+    ///   second collides with the first, is reported durable, and its time is
+    ///   dropped while being counted as recorded. The caller must therefore
+    ///   supply an identity that is unique to the token space — see
+    ///   ``ReaderModel/readingSessionIdentity``.
+    ///
     /// - Returns: `true` only when the increment is durably owned by the
     ///   outbox. The caller must keep it banked otherwise — never both.
     func enqueueUnpostedReadingSession(
         bookId: String,
         chapterId: String,
-        sessionId: String?,
+        sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool
 

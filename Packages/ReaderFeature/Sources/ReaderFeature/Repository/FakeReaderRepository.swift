@@ -149,7 +149,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     public func enqueueUnpostedReadingSession(
         bookId: String,
         chapterId: String,
-        sessionId: String?,
+        sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool {
         outboxEnqueues.append(OutboxEnqueue(

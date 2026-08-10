@@ -159,8 +159,28 @@ public final class ReaderModel {
     @ObservationIgnored private var serverCursorChapterNumber: Int = 0
 
     /// The active reading-session ID. Client-minted: the deployed
-    /// `POST /book/me/reading-sessions` issues none.
+    /// `POST /book/me/reading-sessions` issues none. `nil` until
+    /// `startReadingSession` answers, which is why it is never used as an
+    /// identity on its own — see ``readingSessionIdentity``.
     @ObservationIgnored var sessionId: String?
+
+    /// Identity of THIS model's reading-time accounting, minted once per
+    /// instance and never shared.
+    ///
+    /// ``accrual`` numbers its intervals from a counter that restarts at 1 for
+    /// every reader model, so a durable row keyed on book + chapter + token
+    /// repeats across sittings. Anything constant standing in for a missing
+    /// `sessionId` therefore mints ONE row id for two different intervals: the
+    /// second is treated as already-enqueued, reported durable, and its
+    /// measured time is dropped while being counted as recorded. This value
+    /// makes that impossible even for the window before `startReadingSession`
+    /// answers.
+    @ObservationIgnored private let localSessionId = UUID().uuidString
+
+    /// The identity every reading-session call is made under: the server-issued
+    /// session when there is one, otherwise this model's own. Never absent, so
+    /// the outbox row id is always unique to one accrual's token space.
+    var readingSessionIdentity: String { sessionId ?? localSessionId }
 
     /// Timestamp of the last scroll activity. Heartbeats are skipped when stale.
     @ObservationIgnored var lastActivityDate: Date = Date()

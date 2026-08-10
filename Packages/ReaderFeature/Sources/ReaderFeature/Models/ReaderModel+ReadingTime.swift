@@ -59,14 +59,19 @@ extension ReaderModel {
         // is still flushed rather than held until teardown.
         if !isActive { accrual.park(at: credited) }
         guard let post = accrual.beginPost(at: credited) else { return }
+        let identity = readingSessionIdentity
         let accepted = await repo.postReadingHeartbeat(
-            bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
+            bookId: bookId, chapterId: chapterId, sessionId: identity, post: post
         )
         if accepted {
             accrual.confirmPost(post.token)
         } else if let orphaned = accrual.releasePost(post.token) {
             await recordOrphanedIncrement(
-                orphaned, bookId: bookId, chapterId: chapterId, repo: repo
+                orphaned,
+                bookId: bookId,
+                chapterId: chapterId,
+                sessionId: identity,
+                repo: repo
             )
         }
     }
@@ -93,6 +98,7 @@ extension ReaderModel {
         _ post: PendingReadingPost,
         bookId: String,
         chapterId: String,
+        sessionId: String,
         repo: any ReaderRepository
     ) async {
         let durable = await repo.enqueueUnpostedReadingSession(
@@ -178,7 +184,7 @@ extension ReaderModel {
             repository: repository,
             bookId: bookId,
             chapterId: chapterId,
-            sessionId: sessionId,
+            sessionId: readingSessionIdentity,
             claimed: accrual.claimAllForHandOff(at: credited)
         )
     }

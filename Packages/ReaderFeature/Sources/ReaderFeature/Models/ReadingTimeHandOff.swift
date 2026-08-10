@@ -30,8 +30,10 @@ struct ReadingTimeHandOff: Sendable {
     let repository: any ReaderRepository
     let bookId: String
     let chapterId: String
-    /// Client-minted session identity (the deployed route issues none).
-    let sessionId: String?
+    /// Client-minted session identity (the deployed route issues none), and
+    /// never absent: it is what keeps two sittings' outbox rows apart, because
+    /// the accrual token it is combined with restarts at 1 per reader model.
+    let sessionId: String
     /// Intervals already removed from the accrual. Usually one; more only when
     /// a sitting banked past the deployed 1 h per-post ceiling.
     let claimed: [ReadingSessionAccrual.PendingPost]

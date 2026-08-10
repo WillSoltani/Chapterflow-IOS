@@ -319,15 +319,25 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     public func enqueueUnpostedReadingSession(
         bookId: String,
         chapterId: String,
-        sessionId: String?,
+        sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool {
         guard let container else { return false }
         // Deterministic identity: re-offering the same interval (a retried
         // teardown, a relaunch that replays the same accrual token) must not
         // add a second additive increment.
+        //
+        // `sessionId` is what makes it an identity rather than a collision.
+        // The accrual mints `post.token` from a counter that restarts at 1 per
+        // reader model, so book+chapter+token alone repeats across sittings.
+        // This id therefore may never fall back to a shared constant: two
+        // sittings would produce the SAME id, the second insert would find the
+        // first row, and its measured time would be reported durable and
+        // silently dropped. The type refuses that at compile time — the
+        // parameter is non-optional and the caller passes an identity unique to
+        // the token space (`ReaderModel.readingSessionIdentity`).
         let mutationId = "reading-session:\(bookId):\(chapterId):"
-            + "\(sessionId ?? "local"):\(post.token)"
+            + "\(sessionId):\(post.token)"
         do {
             let ctx = ModelContext(container)
             var existing = FetchDescriptor<PendingMutation>(
