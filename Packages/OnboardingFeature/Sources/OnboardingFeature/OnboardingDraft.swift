@@ -14,11 +14,28 @@ import Persistence
 /// server-authoritative `POST /complete` has not been acknowledged yet. It is a
 /// *queued write*, never a completion grant: the flag exists so the pending
 /// write can be replayed, and it is cleared only by a confirmed server write.
+///
+/// `notificationsAuthorized` records the answer to the reminder question. It
+/// lives here because **no other store keeps it**: the deployed
+/// `POST /book/me/onboarding/complete` route reads motivation, interests, tone,
+/// dailyGoal, chapterOrder, starterShelf, firstQuizScore and timezone, and never
+/// reads `reminderHour`/`reminderMinute` — so a reminder answer that does not
+/// reach ``OnboardingReminderSink`` on this device is lost, not merely delayed.
 public struct OnboardingDraft: Codable, Sendable, Equatable {
 
-    /// Bumped whenever the stored shape changes incompatibly. A draft written by
-    /// a newer or unknown schema is ignored rather than misread.
-    public static let currentSchemaVersion = 1
+    /// Bumped whenever the stored shape changes. A draft written by a *newer*
+    /// schema is ignored rather than misread; a draft written by a supported
+    /// older schema is migrated on read (see ``minimumSupportedSchemaVersion``).
+    ///
+    /// - v1: original shape.
+    /// - v2: adds `notificationsAuthorized`.
+    public static let currentSchemaVersion = 2
+
+    /// The oldest schema this build can still read. v1 differs from v2 only by
+    /// an added optional field, so a v1 record decodes as "no notification
+    /// decision recorded" — which is exactly what it means. Rejecting it instead
+    /// would discard an in-progress run on upgrade.
+    public static let minimumSupportedSchemaVersion = 1
 
     public var schemaVersion: Int
     public var step: OnboardingStep
@@ -30,6 +47,12 @@ public struct OnboardingDraft: Codable, Sendable, Equatable {
     public var reminderMinute: Int
     public var completionPending: Bool
 
+    /// The user's answer to the notification-permission question, or `nil` when
+    /// they have not answered it. `nil` is *unknown*, never "declined": a replay
+    /// that finds `nil` must leave the reminder schedule untouched rather than
+    /// switch off a reminder the user turned on elsewhere.
+    public var notificationsAuthorized: Bool?
+
     public init(
         schemaVersion: Int = OnboardingDraft.currentSchemaVersion,
         step: OnboardingStep,
@@ -39,7 +62,8 @@ public struct OnboardingDraft: Codable, Sendable, Equatable {
         dailyGoalMinutes: Int,
         reminderHour: Int,
         reminderMinute: Int,
-        completionPending: Bool = false
+        completionPending: Bool = false,
+        notificationsAuthorized: Bool? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.step = step
@@ -50,6 +74,7 @@ public struct OnboardingDraft: Codable, Sendable, Equatable {
         self.reminderHour = reminderHour
         self.reminderMinute = reminderMinute
         self.completionPending = completionPending
+        self.notificationsAuthorized = notificationsAuthorized
     }
 }
 
@@ -63,7 +88,9 @@ public struct OnboardingDraft: Codable, Sendable, Equatable {
 ///
 /// A value that cannot be decoded, or that was written by an unsupported schema
 /// version, reads back as `nil` — the flow then starts honestly from the first
-/// step rather than resuming from a half-understood record.
+/// step rather than resuming from a half-understood record. A record from a
+/// *supported older* schema is migrated forward instead of discarded, so an
+/// app upgrade mid-run does not throw the user's answers away.
 public struct OnboardingDraftStore {
     static let storageKey = "onboarding.draft"
 
@@ -78,8 +105,16 @@ public struct OnboardingDraftStore {
         guard let draft = store.value(OnboardingDraft.self, forKey: Self.storageKey) else {
             return nil
         }
-        guard draft.schemaVersion == OnboardingDraft.currentSchemaVersion else { return nil }
-        return draft
+        guard
+            draft.schemaVersion >= OnboardingDraft.minimumSupportedSchemaVersion,
+            draft.schemaVersion <= OnboardingDraft.currentSchemaVersion
+        else { return nil }
+        // Every field added since `minimumSupportedSchemaVersion` is optional and
+        // decodes as `nil`, which is the honest reading of "the older writer did
+        // not record this". Stamp the record forward so the next save is canonical.
+        var migrated = draft
+        migrated.schemaVersion = OnboardingDraft.currentSchemaVersion
+        return migrated
     }
 
     /// Persists `draft`. A failed encode leaves the previous record untouched.

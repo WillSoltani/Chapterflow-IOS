@@ -109,13 +109,14 @@ public struct OnboardingFlowView: View {
 
                 if model.completionState.failure != nil, model.hasQueuedCompletion {
                     Button("Continue — Finish Setup Later") {
-                        model.continueWithQueuedCompletion()
+                        Task { await model.continueWithQueuedCompletion() }
                     }
                     .font(.cf(.footnote))
                     .foregroundStyle(Color.cfAccent)
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityHint(
-                        "Your answers stay on this device and are sent when you're back online."
+                        "Your answers stay on this device and are sent the next time you open "
+                            + "ChapterFlow with a connection."
                     )
                 }
             }

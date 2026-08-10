@@ -174,22 +174,27 @@ struct OnboardingContractAndWiringTests {
         #expect(sink.appliedEnabled == false)
     }
 
-    @Test("a replayed queued completion never switches an existing reminder off")
+    @Test("a replay with no recorded notification decision never touches the reminder")
     func replayDoesNotDisableAnExistingReminder() async {
         let env = OnboardingTestEnvironment(); defer { env.tearDown() }
         let account = env.account("a")
         let sink = RecordingOnboardingReminderSink()
 
-        // Run 1 finishes offline, so a pending record is durably stored.
+        // Run 1 skips from *before* the notifications step, so the user never
+        // answered the reminder question, and finishes offline — a pending
+        // record is durably stored carrying no notification decision.
         let offline = MockOnboardingRepository()
         await offline.setCompleteShouldThrow(AppError.offline)
         let first = makeOnboardingModel(account, repository: offline, reminderSink: sink)
-        first.currentStep = .notifications
-        await first.requestNotificationsAndAdvance()
+        first.currentStep = .dailyGoal
+        await first.skip()
+        #expect(first.notificationsAuthorized == nil)
         #expect(sink.applyCount == 0)
 
-        // Run 2 replays it. No notification decision was made in this run, so
-        // the seam must stay untouched rather than assert "reminders off".
+        // Run 2 replays it. No notification decision exists, so the seam must
+        // stay untouched rather than assert "reminders off" — writing
+        // `enabled: false` here would silently switch off a reminder the user
+        // had already turned on in Settings.
         let second = makeOnboardingModel(
             account,
             repository: MockOnboardingRepository(),
@@ -200,6 +205,225 @@ struct OnboardingContractAndWiringTests {
         #expect(account.preferences.onboardingCompleted == true)
         #expect(sink.applyCount == 0)
         #expect(sink.appliedEnabled == nil)
+    }
+
+    @Test("leaving with a queued completion still delivers the answer just given")
+    func queuedCompletionDeliversTheReminderAnswer() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let sink = RecordingOnboardingReminderSink()
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let model = makeOnboardingModel(
+            account,
+            repository: offline,
+            reminderSink: sink,
+            notificationsGranted: true
+        )
+        model.currentStep = .notifications
+        model.reminderHour = 7
+        model.reminderMinute = 5
+        await model.requestNotificationsAndAdvance()
+        #expect(model.hasQueuedCompletion)
+
+        await model.continueWithQueuedCompletion()
+
+        // The answer is in memory and the sink write is durable-local, so the
+        // grant reaches the scheduler now instead of being owed to a replay.
+        #expect(sink.appliedHour == 7)
+        #expect(sink.appliedMinute == 5)
+        #expect(sink.appliedEnabled == true)
+        #expect(sink.applyCount == 1)
+    }
+
+    @Test("a relaunched replay delivers the notification grant recorded in the draft")
+    func replayDeliversTheRecordedGrant() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let first = makeOnboardingModel(
+            account,
+            repository: offline,
+            notificationsGranted: true
+        )
+        first.currentStep = .notifications
+        first.reminderHour = 7
+        first.reminderMinute = 5
+        await first.requestNotificationsAndAdvance()
+
+        // Relaunch: a fresh model over the same account-scoped stores. The OS
+        // authorization answer is durable in the draft, so the replay can
+        // deliver it — the server never carries reminderHour/reminderMinute.
+        let sink = RecordingOnboardingReminderSink()
+        let second = makeOnboardingModel(
+            account,
+            repository: MockOnboardingRepository(),
+            reminderSink: sink
+        )
+        #expect(second.notificationsAuthorized == true)
+        await second.loadProgress()
+
+        #expect(account.preferences.onboardingCompleted == true)
+        #expect(sink.appliedHour == 7)
+        #expect(sink.appliedMinute == 5)
+        #expect(sink.appliedEnabled == true)
+    }
+
+    @Test("the launch-time pending sync delivers the reminder answer it replays")
+    func pendingSyncDeliversTheReminderAnswer() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let prefs = account.preferences
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let model = makeOnboardingModel(
+            account,
+            repository: offline,
+            preferences: prefs,
+            notificationsGranted: true
+        )
+        model.currentStep = .notifications
+        model.reminderHour = 6
+        model.reminderMinute = 45
+        await model.requestNotificationsAndAdvance()
+
+        let sink = RecordingOnboardingReminderSink()
+        let sync = OnboardingPendingCompletionSync(
+            repository: MockOnboardingRepository(),
+            draftStore: account.draftStore,
+            preferences: prefs,
+            reminderSink: sink
+        )
+        #expect(await sync.flush())
+
+        #expect(sink.appliedHour == 6)
+        #expect(sink.appliedMinute == 45)
+        #expect(sink.appliedEnabled == true)
+    }
+
+    @Test("the launch-time pending sync leaves the reminder alone when nothing was decided")
+    func pendingSyncLeavesAnUndecidedReminderAlone() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let prefs = account.preferences
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let model = makeOnboardingModel(account, repository: offline, preferences: prefs)
+        model.currentStep = .dailyGoal
+        await model.skip()
+
+        let sink = RecordingOnboardingReminderSink()
+        let sync = OnboardingPendingCompletionSync(
+            repository: MockOnboardingRepository(),
+            draftStore: account.draftStore,
+            preferences: prefs,
+            reminderSink: sink
+        )
+        #expect(await sync.flush())
+
+        #expect(sink.applyCount == 0)
+        #expect(sink.appliedEnabled == nil)
+    }
+
+    // MARK: - the queued promise is kept by a mechanism that actually fires
+
+    /// The queued copy tells the user their answers are sent the next time they
+    /// open ChapterFlow with a connection. That is only true if the replay is
+    /// triggered by something other than a cold launch: regaining the network
+    /// while the app stays open must arm it too.
+    @Test("regaining the network arms the replay without a relaunch")
+    func replayIsArmedByReachabilityNotOnlyByLaunch() {
+        let offline = OnboardingReplayTrigger(
+            accountID: "a",
+            isForeground: true,
+            isReachable: false,
+            hasLeftOnboarding: true
+        )
+        let online = OnboardingReplayTrigger(
+            accountID: "a",
+            isForeground: true,
+            isReachable: true,
+            hasLeftOnboarding: true
+        )
+        #expect(offline.shouldAttempt == false)
+        #expect(online.shouldAttempt)
+        // The value must actually change, or `.task(id:)` would never re-run.
+        #expect(offline != online)
+    }
+
+    @Test("the replay stays disarmed in the background and while the flow is on screen")
+    func replayIsDisarmedWhenItCannotOrMustNotRun() {
+        let backgrounded = OnboardingReplayTrigger(
+            accountID: "a",
+            isForeground: false,
+            isReachable: true,
+            hasLeftOnboarding: true
+        )
+        // The live OnboardingModel owns the write while the cover is up; a second
+        // writer could clear the draft underneath it.
+        let stillOnboarding = OnboardingReplayTrigger(
+            accountID: "a",
+            isForeground: true,
+            isReachable: true,
+            hasLeftOnboarding: false
+        )
+        #expect(backgrounded.shouldAttempt == false)
+        #expect(stillOnboarding.shouldAttempt == false)
+    }
+
+    @Test("switching accounts re-arms the replay for the newly active account")
+    func replayIsRearmedOnAccountSwitch() {
+        let accountA = OnboardingReplayTrigger(
+            accountID: "a",
+            isForeground: true,
+            isReachable: true,
+            hasLeftOnboarding: true
+        )
+        let accountB = OnboardingReplayTrigger(
+            accountID: "b",
+            isForeground: true,
+            isReachable: true,
+            hasLeftOnboarding: true
+        )
+        #expect(accountA != accountB)
+    }
+
+    // MARK: - the reading-order answer has a consumer, so it stays askable
+
+    /// The web reader consumes `settings.onboarding.chapterOrder`:
+    /// `applyOnboardingDefaults` in `app/book/hooks/useBookPreferences.ts` maps
+    /// `"scenarios_first"` to `reading.defaultChapterTab = "examples"`, which
+    /// `useReaderSettings` reads as the chapter's opening tab. The answer is
+    /// therefore live for the account, and the iOS flow must let the user give
+    /// it rather than post the model default on every completion.
+    @Test("the reading-order control offers every value the wire accepts")
+    func readingOrderControlCoversTheContract() {
+        let offered = ReadingPrefsStepView.chapterOrderOptions.map(\.order)
+        #expect(Set(offered) == Set(ChapterOrder.allCases))
+    }
+
+    @Test("choosing scenarios-first in the reading-prefs step reaches the wire")
+    func readingOrderChoiceReachesTheWire() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let repo = MockOnboardingRepository()
+
+        let model = makeOnboardingModel(account, repository: repo)
+        model.currentStep = .readingPrefs
+        model.chapterOrder = .scenariosFirst
+        await model.advance()
+        model.currentStep = .notifications
+        await model.skip()
+
+        let progress = await repo.savedProgressBodies
+        #expect(progress.first?.chapterOrder == "scenarios_first")
+        let bodies = await repo.completeBodies
+        #expect(bodies.first?.chapterOrder == "scenarios_first")
     }
 
     @Test("the reminder seam formats the server's canonical HH:mm string")

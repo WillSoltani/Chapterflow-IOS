@@ -38,11 +38,15 @@ public enum OnboardingCompletionState: Sendable, Equatable {
         case .idle, .saving:
             return nil
         case .queued:
+            // The copy names the mechanism that actually exists: the replay runs
+            // when ChapterFlow is in the foreground and the network path comes
+            // back, and on every launch. It does not promise a background send.
             return CFInlineState(
                 kind: .offline,
                 title: "Setup Saved on This Device",
-                message: "Your answers are stored here. ChapterFlow will finish "
-                    + "setting up your account the next time you're online."
+                message: "Your answers are stored here. ChapterFlow finishes "
+                    + "setting up your account the next time you open it with a "
+                    + "connection."
             )
         case .failed(let error):
             return CFInlineState(

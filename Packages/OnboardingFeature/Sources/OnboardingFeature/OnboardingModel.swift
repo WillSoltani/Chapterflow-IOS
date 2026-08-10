@@ -250,10 +250,24 @@ public final class OnboardingModel {
     /// while the account-level profile write stays owed to the server and is
     /// replayed by ``OnboardingPendingCompletionSync``. Nothing server-owned
     /// (entitlement, points, streak) is granted here.
-    public func continueWithQueuedCompletion() {
+    ///
+    /// The reminder answer is delivered on this path even though the server has
+    /// not acknowledged completion. It is not server-owned: the reminder is a
+    /// local `UNCalendarNotificationTrigger`, its sink write is durable-local,
+    /// and the completion route never carries `reminderHour`/`reminderMinute` —
+    /// so an answer not delivered here is lost rather than deferred.
+    public func continueWithQueuedCompletion() async {
         guard hasQueuedCompletion else { return }
-        completionState = .queued
-        preferences.onboardingCompleted = true
+        guard let ticket = try? workPermit.begin() else { return }
+        do {
+            try workPermit.commit(ticket) {
+                completionState = .queued
+                preferences.onboardingCompleted = true
+            }
+        } catch {
+            return
+        }
+        await deliverReminderChoice(ticket: ticket)
     }
 
     // MARK: Private — navigation helpers
@@ -356,12 +370,16 @@ public final class OnboardingModel {
         return true
     }
 
-    /// Hands the reminder answer to its scheduler, once completion is confirmed.
+    /// Hands the reminder answer to its scheduler.
     ///
-    /// Only an answer given in *this* run is delivered. A replayed queued
-    /// completion carries no notification decision (authorization is an OS fact,
-    /// not a stored one), and writing `enabled: false` there would silently
-    /// switch off a reminder the user had already turned on.
+    /// The decision is durable in ``OnboardingDraft/notificationsAuthorized``,
+    /// so a run resumed after a relaunch still delivers the answer the user gave
+    /// — the completion route never carries the reminder time, so the server
+    /// cannot deliver it later on the device's behalf.
+    ///
+    /// An *absent* decision (`nil`) is left alone: that is unknown, not
+    /// "declined", and writing `enabled: false` there would silently switch off
+    /// a reminder the user had already turned on in Settings.
     private func deliverReminderChoice(ticket: UInt64) async {
         guard
             let sink = reminderSink,
@@ -405,7 +423,8 @@ public final class OnboardingModel {
                 dailyGoalMinutes: dailyGoalMinutes,
                 reminderHour: reminderHour,
                 reminderMinute: reminderMinute,
-                completionPending: completionPending
+                completionPending: completionPending,
+                notificationsAuthorized: notificationsAuthorized
             )
         )
     }
@@ -419,6 +438,7 @@ public final class OnboardingModel {
         }
         reminderHour = draft.reminderHour
         reminderMinute = draft.reminderMinute
+        notificationsAuthorized = draft.notificationsAuthorized
         currentStep = draft.step == .completed ? .notifications : draft.step
         hasQueuedCompletion = draft.completionPending
         if draft.completionPending { completionState = .queued }

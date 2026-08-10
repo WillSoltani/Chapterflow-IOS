@@ -107,6 +107,17 @@ struct OnboardingRenderGuardTests {
         _ = OnboardingFlowView.stepTransition(reduceMotion: false)
     }
 
+    /// The reading-prefs step carries two stacked choice sections (Teaching Tone
+    /// and Reading Order); render it across the matrix so the added control
+    /// cannot break layout at accessibility sizes or on the smallest device.
+    @Test("OnboardingFlowView renders the reading-prefs step")
+    func readingPrefsMatrix() {
+        let model = Self.makeModel(step: .readingPrefs, suite: "readingprefs")
+        assertMatrix("Onboarding (reading prefs)") {
+            OnboardingFlowView(model: model)
+        }
+    }
+
     @Test("OnboardingFlowView renders the queued-completion treatment")
     func queuedMatrix() {
         let model = Self.makeModel(step: .notifications, suite: "queued")

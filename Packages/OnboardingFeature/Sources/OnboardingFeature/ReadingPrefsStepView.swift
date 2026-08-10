@@ -4,20 +4,26 @@ import Persistence
 
 // MARK: - Reading preferences step
 
-/// ### Removed control (WP-ONB-02, AGENTS §3 — no unwired control)
+/// ### Reading Order — where this answer is consumed (WP-ONB-02, AGENTS §3)
 ///
-/// This step previously also asked for a "Reading Order"
-/// (summary-first / scenarios-first). That answer had no consumer anywhere:
-/// `ReaderContentBuilder` emits one fixed section order, and the backend stores
-/// `settings.chapterOrder` without ever reading it back (the web reader's
-/// ordering preference is the separate `chapterStartMode` key, which this flow
-/// never wrote). Asking the question implied a behaviour the product did not
-/// have, so the picker is gone rather than decorative.
+/// The chapter-order answer **does** have a live consumer on this account, so it
+/// is asked rather than assumed. `POST /book/me/onboarding/complete` stores it at
+/// `settings.onboarding.chapterOrder` (and hoists a top-level copy), and
+/// `applyOnboardingDefaults` in the web app's `app/book/hooks/useBookPreferences.ts`
+/// maps `"scenarios_first"` onto `reading.defaultChapterTab = "examples"`, which
+/// `useReaderSettings` reads as the tab a chapter opens on. That is the same
+/// function that maps `tone` and `dailyGoal`, the two answers this step and the
+/// next already collect. Verified read-only against the deployed backend source
+/// at `~/cf-wt/backend-ref`; no network was used.
 ///
-/// To restore it, `ReaderContentBuilder` must take the preference and reorder
-/// `appendExamples` against `appendKeyTakeaways` — a `ReaderFeature` change
-/// outside this package's write root. ``ChapterOrder`` and the wire field are
-/// retained so the server contract body is unchanged.
+/// **Honest limitation:** the consumer is the *web* reader. iOS's
+/// `ReaderContentBuilder` still emits one fixed section order, so on this device
+/// the answer changes nothing yet — honouring it here means reordering
+/// `appendExamples` against `appendKeyTakeaways`, a `ReaderFeature` change
+/// outside this package's write root. Removing the control would not make the
+/// question go away: the client posts `chapterOrder` on every completion, so
+/// dropping the picker silently writes the model default (`summary_first`) to
+/// the account and takes the preference away from the user everywhere.
 struct ReadingPrefsStepView: View {
     @Bindable var model: OnboardingModel
 
@@ -26,13 +32,15 @@ struct ReadingPrefsStepView: View {
             stepHeader(
                 icon: "books.vertical",
                 title: "How do you\nlike to learn?",
-                subtitle: "Pick the teaching style ChapterFlow uses when it writes for you."
+                subtitle: "Pick the teaching style ChapterFlow writes in, and where "
+                    + "a chapter opens."
             )
             .padding(.top, .cfSpacing48)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: .cfSpacing32) {
                     toneSection
+                    chapterOrderSection
                 }
                 .padding(.horizontal, .cfSpacing24)
                 .padding(.top, .cfSpacing24)
@@ -69,6 +77,31 @@ struct ReadingPrefsStepView: View {
         }
     }
 
+    private var chapterOrderSection: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing12) {
+            SectionLabel(text: "Reading Order")
+
+            VStack(spacing: .cfSpacing8) {
+                ForEach(Self.chapterOrderOptions, id: \.order) { option in
+                    PreferenceRow(
+                        title: option.title,
+                        subtitle: option.description,
+                        isSelected: model.chapterOrder == option.order
+                    ) {
+                        model.chapterOrder = option.order
+                    }
+                }
+            }
+
+            // Says exactly where the answer takes effect today. iOS's
+            // ReaderContentBuilder does not read it yet, so promising anything
+            // more here would be a claim the app cannot keep.
+            Text("Applies to your ChapterFlow web reader today.")
+                .font(.cfFootnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     // MARK: Data
 
     private struct ToneOption {
@@ -76,6 +109,28 @@ struct ReadingPrefsStepView: View {
         let title: String
         let description: String
     }
+
+    /// The offered chapter-order values. Exposed for the wiring test that asserts
+    /// the control still covers every value the wire accepts, so a future
+    /// ``ChapterOrder`` case cannot become unaskable without failing a test.
+    struct ChapterOrderOption {
+        let order: ChapterOrder
+        let title: String
+        let description: String
+    }
+
+    static let chapterOrderOptions: [ChapterOrderOption] = [
+        ChapterOrderOption(
+            order: .summaryFirst,
+            title: "Summary First",
+            description: "Start with the big idea, then see it in practice."
+        ),
+        ChapterOrderOption(
+            order: .scenariosFirst,
+            title: "Scenarios First",
+            description: "Start with a real situation, then draw out the idea."
+        ),
+    ]
 
     private let toneOptions: [ToneOption] = [
         ToneOption(

@@ -185,7 +185,7 @@ struct OnboardingDurabilityTests {
         #expect(model.hasQueuedCompletion)
         #expect(account.draftStore.load()?.completionPending == true)
 
-        model.continueWithQueuedCompletion()
+        await model.continueWithQueuedCompletion()
         #expect(prefs.onboardingCompleted == true)
         #expect(model.completionState == .queued)
         // The owed write is still owed: nothing was faked as confirmed.
@@ -227,7 +227,7 @@ struct OnboardingDurabilityTests {
         model.selectedInterestIds = ["business"]
         model.dailyGoalMinutes = 30
         await model.advance()
-        model.continueWithQueuedCompletion()
+        await model.continueWithQueuedCompletion()
 
         // Next launch, network restored.
         let onlineRepo = MockOnboardingRepository()
@@ -409,6 +409,58 @@ struct OnboardingDurabilityTests {
         let model = makeOnboardingModel(account, repository: MockOnboardingRepository())
         #expect(model.currentStep == .welcome)
         #expect(model.chapterOrder == .summaryFirst)
+    }
+
+    @Test("a v1 draft written before the schema bump still resumes the run")
+    func previousSchemaVersionMigratesForward() {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        // Exactly the bytes a v1 build wrote: no `notificationsAuthorized` key.
+        let v1 = Data("""
+        {
+          "schemaVersion": 1,
+          "step": "dailyGoal",
+          "interestIds": ["business"],
+          "chapterOrder": "scenarios_first",
+          "readingTone": "gentle",
+          "dailyGoalMinutes": 30,
+          "reminderHour": 6,
+          "reminderMinute": 15,
+          "completionPending": false
+        }
+        """.utf8)
+        env.defaults.set(v1, forKey: "account.a.onboarding.draft")
+
+        let draft = account.draftStore.load()
+        #expect(draft?.step == .dailyGoal)
+        #expect(draft?.chapterOrder == .scenariosFirst)
+        // The older writer recorded no decision — that is unknown, not "declined".
+        #expect(draft?.notificationsAuthorized == nil)
+
+        let model = makeOnboardingModel(account, repository: MockOnboardingRepository())
+        #expect(model.currentStep == .dailyGoal)
+        #expect(model.dailyGoalMinutes == 30)
+        #expect(model.notificationsAuthorized == nil)
+    }
+
+    @Test("the notification decision is durable across a relaunch")
+    func notificationDecisionSurvivesRelaunch() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let first = makeOnboardingModel(
+            account,
+            repository: offline,
+            notificationsGranted: false
+        )
+        first.currentStep = .notifications
+        await first.requestNotificationsAndAdvance()
+        #expect(account.draftStore.load()?.notificationsAuthorized == false)
+
+        let resumed = makeOnboardingModel(account, repository: MockOnboardingRepository())
+        #expect(resumed.notificationsAuthorized == false)
     }
 
     @Test("a local draft is not rewound by an older server snapshot")
