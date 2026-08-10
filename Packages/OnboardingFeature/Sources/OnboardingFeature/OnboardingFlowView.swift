@@ -13,20 +13,31 @@ import CoreKit
 public struct OnboardingFlowView: View {
     @State private var model: OnboardingModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(
         preferences: AppPreferences,
         repository: any OnboardingRepository,
         goalStore: DailyGoalStore,
+        draftStore: OnboardingDraftStore,
         workPermit: SessionWorkPermit,
-        analytics: any AnalyticsClient = NoopAnalyticsClient()
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        reminderSink: (any OnboardingReminderSink)? = nil
     ) {
         _model = State(initialValue: OnboardingModel(
             preferences: preferences,
             repository: repository,
             goalStore: goalStore,
+            draftStore: draftStore,
             workPermit: workPermit,
-            analytics: analytics
+            analytics: analytics,
+            reminderSink: reminderSink
         ))
+    }
+
+    /// Deterministic render-guard seam for an already-seeded model.
+    init(model: OnboardingModel) {
+        _model = State(initialValue: model)
     }
 
     public var body: some View {
@@ -34,12 +45,9 @@ public struct OnboardingFlowView: View {
             Color.cfBackground.ignoresSafeArea()
 
             stepView
-                .transition(.asymmetric(
-                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                    removal: .move(edge: .leading).combined(with: .opacity)
-                ))
+                .transition(stepTransition)
         }
-        .animation(.easeInOut(duration: 0.35), value: model.currentStep)
+        .animation(stepAnimation, value: model.currentStep)
         .overlay(alignment: .top) {
             if model.currentStep != .welcome {
                 progressIndicator
@@ -47,16 +55,75 @@ public struct OnboardingFlowView: View {
                     .transition(.opacity)
             }
         }
+        .safeAreaInset(edge: .bottom) { completionBanner }
         .overlay {
             if model.isLoading {
                 Color.black.opacity(0.15)
                     .ignoresSafeArea()
-                    .overlay(ProgressView())
+                    .overlay(ProgressView().accessibilityLabel("Saving your setup"))
             }
         }
         .interactiveDismissDisabled(true)
         .task { await model.loadProgress() }
         .accessibilityElement(children: .contain)
+    }
+
+    // MARK: Motion
+
+    private var stepTransition: AnyTransition { Self.stepTransition(reduceMotion: reduceMotion) }
+
+    private var stepAnimation: Animation? { Self.stepAnimation(reduceMotion: reduceMotion) }
+
+    /// Reduce Motion replaces the horizontal slide with a plain cross-fade.
+    static func stepTransition(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+    }
+
+    /// Reduce Motion drops the step animation entirely rather than shortening it.
+    static func stepAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.35)
+    }
+
+    // MARK: Completion feedback
+
+    /// The failure / queued treatment for the completion write.
+    ///
+    /// A failed completion never hides the flow and never claims success: it
+    /// offers Retry, and — because a durable pending record now exists — an
+    /// explicit, truthfully-labelled way out so onboarding is not a dead end.
+    @ViewBuilder
+    private var completionBanner: some View {
+        if let state = model.completionState.inlineState {
+            VStack(spacing: .cfSpacing12) {
+                CFInlineStateView(
+                    state: state,
+                    retryAction: CFInlineRetryAction("Try Again") {
+                        Task { await model.retryCompletion() }
+                    }
+                )
+
+                if model.completionState.failure != nil, model.hasQueuedCompletion {
+                    Button("Continue — Finish Setup Later") {
+                        Task { await model.continueWithQueuedCompletion() }
+                    }
+                    .font(.cf(.footnote))
+                    .foregroundStyle(Color.cfAccent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityHint(
+                        "Your answers stay on this device and are sent the next time you open "
+                            + "ChapterFlow with a connection."
+                    )
+                }
+            }
+            .padding(.horizontal, .cfSpacing24)
+            .padding(.bottom, .cfSpacing12)
+            .transition(.opacity)
+        }
     }
 
     // MARK: Step content
@@ -171,12 +238,12 @@ struct OnboardingFlowPreviewContainer: View {
     let step: OnboardingStep
 
     var body: some View {
-        let prefs = AppPreferences(defaults: UserDefaults(suiteName: "preview-onboarding")!)
-        let repo = MockOnboardingRepository()
+        let defaults = UserDefaults(suiteName: "preview-onboarding")!
         let container = OnboardingFlowView(
-            preferences: prefs,
-            repository: repo,
-            goalStore: DailyGoalStore(defaults: UserDefaults(suiteName: "preview-onboarding")!),
+            preferences: AppPreferences(defaults: defaults),
+            repository: MockOnboardingRepository(),
+            goalStore: DailyGoalStore(defaults: defaults),
+            draftStore: OnboardingDraftStore(store: KeyValueStore(defaults: defaults)),
             workPermit: SessionWorkPermit()
         )
         container

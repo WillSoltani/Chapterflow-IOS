@@ -240,11 +240,39 @@ public struct AppRootView: View {
                                 preferences: model.sessionCoordinator.preferences,
                                 repository: model.sessionCoordinator.onboardingRepository,
                                 goalStore: model.sessionCoordinator.dailyGoalStore,
+                                draftStore: OnboardingDraftStore(
+                                    store: model.sessionCoordinator.keyValueStore
+                                ),
                                 workPermit: model.sessionCoordinator.workPermit,
-                                analytics: model.sessionCoordinator.analytics
+                                analytics: model.sessionCoordinator.analytics,
+                                reminderSink: OnboardingReminderBridge(
+                                    settings: model.sessionCoordinator.notificationSettingsModel
+                                )
                             )
                         }
                         #endif
+                        // Replays an onboarding completion the user finished
+                        // offline. Keyed on account + foreground + reachability,
+                        // not launch alone: a user who finishes offline and
+                        // regains network without relaunching must still get the
+                        // owed write sent, because that is what the queued copy
+                        // promises. `.task(id:)` cancels the prior attempt, so
+                        // the replays cannot overlap.
+                        .task(id: onboardingReplayTrigger) {
+                            guard onboardingReplayTrigger.shouldAttempt else { return }
+                            await OnboardingPendingCompletionSync(
+                                repository: model.sessionCoordinator.onboardingRepository,
+                                draftStore: OnboardingDraftStore(
+                                    store: model.sessionCoordinator.keyValueStore
+                                ),
+                                preferences: model.sessionCoordinator.preferences,
+                                // The completion route stores no reminder time,
+                                // so the answer can only ever be scheduled here.
+                                reminderSink: OnboardingReminderBridge(
+                                    settings: model.sessionCoordinator.notificationSettingsModel
+                                )
+                            ).flush()
+                        }
                 } else {
                     SessionTransitionProgressView(kind: .switchingAccounts)
                 }
@@ -261,6 +289,16 @@ public struct AppRootView: View {
                 SessionTransitionProgressView(kind: .preparing)
             }
         }
+    }
+
+    /// Identity for the queued-onboarding-completion replay.
+    private var onboardingReplayTrigger: OnboardingReplayTrigger {
+        OnboardingReplayTrigger(
+            accountID: model.sessionCoordinator.activeAccountID,
+            isForeground: scenePhase == .active,
+            isReachable: model.reachability.isConnected,
+            hasLeftOnboarding: model.sessionCoordinator.preferences.onboardingCompleted
+        )
     }
 
     @ViewBuilder

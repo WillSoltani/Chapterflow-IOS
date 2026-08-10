@@ -5,14 +5,20 @@ import Networking
 
 /// Persists onboarding progress and final choices to the server.
 public protocol OnboardingRepository: Sendable {
-    /// Fetches the user's saved onboarding state.
-    /// Returns `nil` when no progress exists yet (new user).
-    func fetchProgress() async throws -> OnboardingServerProgress?
+    /// Fetches the server's view of this account's onboarding.
+    ///
+    /// Returns ``OnboardingRemoteState/unknown`` when the server holds nothing —
+    /// which is distinct from the server stating that onboarding is incomplete.
+    func fetchRemoteState() async throws -> OnboardingRemoteState
 
     /// Saves the current step and accumulated choices mid-flow.
     func saveProgress(_ body: OnboardingProgressBody) async throws
 
     /// Finalises onboarding with the user's complete set of choices.
+    ///
+    /// The route is idempotent server-side (the completion profile is a
+    /// read-modify-write and the reward grant is keyed), so a replayed queued
+    /// completion cannot double-award.
     func complete(_ body: OnboardingCompleteBody) async throws
 }
 
@@ -26,14 +32,17 @@ public actor LiveOnboardingRepository: OnboardingRepository {
         self.apiClient = apiClient
     }
 
-    public func fetchProgress() async throws -> OnboardingServerProgress? {
+    public func fetchRemoteState() async throws -> OnboardingRemoteState {
         do {
             let resp: OnboardingGetProgressResponse = try await apiClient.send(
                 Endpoints.getOnboardingProgress()
             )
-            return resp.progress
+            return OnboardingRemoteState(
+                isCompleted: resp.onboardingCompleted,
+                progress: resp.progress
+            )
         } catch AppError.notFound {
-            return nil
+            return .unknown
         }
     }
 
@@ -53,18 +62,24 @@ public actor LiveOnboardingRepository: OnboardingRepository {
 /// An in-memory onboarding repository for previews and unit tests.
 public actor MockOnboardingRepository: OnboardingRepository {
     public var stubbedProgress: OnboardingServerProgress?
+    public var stubbedCompleted: Bool?
     public var savedProgressBodies: [OnboardingProgressBody] = []
     public var completeBodies: [OnboardingCompleteBody] = []
     public var fetchShouldThrow: (any Error)?
     public var saveShouldThrow: (any Error)?
+    public var completeShouldThrow: (any Error)?
 
-    public init(stubbedProgress: OnboardingServerProgress? = nil) {
+    public init(
+        stubbedProgress: OnboardingServerProgress? = nil,
+        stubbedCompleted: Bool? = nil
+    ) {
         self.stubbedProgress = stubbedProgress
+        self.stubbedCompleted = stubbedCompleted
     }
 
-    public func fetchProgress() async throws -> OnboardingServerProgress? {
+    public func fetchRemoteState() async throws -> OnboardingRemoteState {
         if let error = fetchShouldThrow { throw error }
-        return stubbedProgress
+        return OnboardingRemoteState(isCompleted: stubbedCompleted, progress: stubbedProgress)
     }
 
     public func saveProgress(_ body: OnboardingProgressBody) async throws {
@@ -73,6 +88,7 @@ public actor MockOnboardingRepository: OnboardingRepository {
     }
 
     public func complete(_ body: OnboardingCompleteBody) async throws {
+        if let error = completeShouldThrow { throw error }
         completeBodies.append(body)
     }
 }
