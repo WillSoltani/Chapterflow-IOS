@@ -384,18 +384,6 @@ extension SyncEngine {
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: ReadingSettingsPayload.self)
-        // Replays the same `{ settings: {...} }` wire shape the online repository
-        // sends to `PATCH /book/me/settings`. Reconstructed inline because the
-        // dispatch layer must not depend on the SettingsFeature repository type.
-        struct ReadingSettingsBody: Encodable, Sendable {
-            struct Settings: Encodable, Sendable {
-                let defaultDepth: String?
-                let readingTone: String?
-                let fontScale: Double?
-                let audioSpeed: Double?
-            }
-            let settings: Settings
-        }
         struct SettingsResponse: Decodable, Sendable {}
         let body = ReadingSettingsBody(
             settings: .init(
@@ -495,6 +483,26 @@ extension SyncEngine {
             throw StoredPayloadDecodeFailure()
         }
     }
+}
+
+// MARK: - Request bodies (private to dispatch)
+
+/// The `{ settings: {...} }` wire shape `PATCH /book/me/settings` reads.
+///
+/// Replays what the online repository sends, reconstructed here because the
+/// dispatch layer must not depend on the SettingsFeature repository type. It is
+/// declared at file scope rather than inside `dispatchReadingSettings` so the
+/// native contract verifier can resolve the body type it pins for this call
+/// site: a function-local struct hides the wire identity the gate exists to
+/// prove.
+private struct ReadingSettingsBody: Encodable, Sendable {
+    struct Settings: Encodable, Sendable {
+        let defaultDepth: String?
+        let readingTone: String?
+        let fontScale: Double?
+        let audioSpeed: Double?
+    }
+    let settings: Settings
 }
 
 // MARK: - Response stubs (private to dispatch)
