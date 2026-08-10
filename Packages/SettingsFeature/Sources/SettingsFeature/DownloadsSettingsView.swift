@@ -118,27 +118,7 @@ public struct DownloadsSettingsView: View {
                     .accessibilityLabel("No downloaded books stored on device")
             } else {
                 ForEach(model.books) { book in
-                    HStack {
-                        VStack(alignment: .leading, spacing: .cfSpacing4) {
-                            Text(book.title)
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfLabel)
-                            Text(book.formattedSize)
-                                .font(.cfCaption)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        }
-                        Spacer()
-                        Button {
-                            Task { await model.deleteBook(book) }
-                        } label: {
-                            Image(systemName: "trash")
-                                .foregroundStyle(Color.red)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Delete \(book.title)")
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(book.title), \(book.formattedSize)")
+                    bookRow(book)
                 }
 
                 if model.books.count > 1 {
@@ -151,12 +131,47 @@ public struct DownloadsSettingsView: View {
                 }
             }
         } header: {
-            Text("Downloaded Books")
+            Text("Books on Device")
         } footer: {
             if !model.books.isEmpty {
                 Text("Total: \(model.formattedUsedBytes)")
             }
         }
+    }
+
+    /// One row of storage the user can act on.
+    ///
+    /// A partial download is listed alongside finished ones: its bytes are
+    /// counted in the total above, so it needs a control that reclaims them —
+    /// and a plain statement that it cannot be read offline yet.
+    private func bookRow(_ book: DownloadedBookInfo) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Text(book.title)
+                    .font(.cfSubheadline)
+                    .foregroundStyle(Color.cfLabel)
+                Text(book.isComplete
+                     ? book.formattedSize
+                     : "\(book.formattedSize) — partial, not available offline")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+            Spacer()
+            Button {
+                Task { await model.deleteBook(book) }
+            } label: {
+                Image(systemName: "trash")
+                    .foregroundStyle(Color.red)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Delete \(book.title)")
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            book.isComplete
+                ? "\(book.title), \(book.formattedSize)"
+                : "\(book.title), \(book.formattedSize), partial download, not available offline"
+        )
     }
 }
 
@@ -216,7 +231,10 @@ final class DownloadsSettingsModel {
         isLoading = true
         defer { isLoading = false }
         let accountID = accountContext.accountID
-        async let booksFetch = info.downloadedBooks(userId: accountID)
+        // Every book holding bytes, not just the finished ones: the total below
+        // counts partial transfers too, and a byte with no row is a byte the
+        // user is told about but can never reclaim.
+        async let booksFetch = info.storedDownloads(userId: accountID)
         async let bytesFetch = info.totalUsedBytes(userId: accountID)
         let (fetchedBooks, fetchedBytes) = await (booksFetch, bytesFetch)
         books = fetchedBooks.sorted { $0.title < $1.title }

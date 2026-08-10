@@ -2,10 +2,17 @@ import SwiftUI
 import DesignSystem
 import Persistence
 
-/// A download state drive by the owning `BookDetailModel`.
+/// A download state driven by the owning `BookDetailModel`.
+///
+/// Every case is a claim about bytes on this device: `downloaded` is only ever
+/// shown for content the manager has verified is still there.
 public enum DownloadButtonState: Sendable, Equatable {
     case notDownloaded
+    /// Accepted, nothing transferring yet.
+    case queued
     case inProgress(fraction: Double)
+    /// Stopped with partial content kept — the next tap resumes from here.
+    case paused(fraction: Double)
     case downloaded
     case failed(String)
 }
@@ -37,6 +44,24 @@ struct BookDownloadButton: View {
             .opacity(canStartDownload ? 1 : 0.55)
             .accessibilityLabel("Download book for offline reading")
 
+        case .queued:
+            HStack(spacing: .cfSpacing8) {
+                DownloadProgressRing(fraction: 0)
+                    .frame(width: 22, height: 22)
+                Text("Waiting to download")
+                    .font(.cfSubheadline)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                Spacer()
+                Button(action: onCancel) {
+                    Image(systemName: "xmark.circle")
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel download")
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Download queued")
+
         case .inProgress(let fraction):
             HStack(spacing: .cfSpacing8) {
                 DownloadProgressRing(fraction: fraction)
@@ -52,6 +77,24 @@ struct BookDownloadButton: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Cancel download")
             }
+
+        case .paused(let fraction):
+            // Partial content is still on the device, so the action is Resume,
+            // not Download: the transfer continues from where it stopped.
+            Button(action: onDownload) {
+                HStack(spacing: .cfSpacing8) {
+                    DownloadProgressRing(fraction: fraction)
+                        .frame(width: 22, height: 22)
+                    Text("Paused at \(Int(fraction * 100))% — tap to resume")
+                        .font(.cfSubheadline)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!canStartDownload)
+            .opacity(canStartDownload ? 1 : 0.55)
+            .accessibilityLabel("Download paused at \(Int(fraction * 100)) percent. Tap to resume.")
 
         case .downloaded:
             HStack(spacing: .cfSpacing8) {
@@ -70,20 +113,31 @@ struct BookDownloadButton: View {
                 .accessibilityLabel("Remove download")
             }
 
-        case .failed:
+        case .failed(let message):
+            // The reason is the whole point of this state: "it failed" is not
+            // actionable, while "connect to Wi-Fi or turn off the Wi-Fi-only
+            // setting" is the one sentence that lets the user fix it.
             Button(action: onDownload) {
-                HStack(spacing: .cfSpacing8) {
+                HStack(alignment: .top, spacing: .cfSpacing8) {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(Color.orange)
-                    Text("Download failed — tap to retry")
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfSecondaryLabel)
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        Text(message)
+                            .font(.cfSubheadline)
+                            .foregroundStyle(Color.cfLabel)
+                            .multilineTextAlignment(.leading)
+                        Text("Tap to retry")
+                            .font(.cf(.caption))
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                    }
+                    Spacer(minLength: 0)
                 }
             }
             .buttonStyle(.plain)
             .disabled(!canStartDownload)
             .opacity(canStartDownload ? 1 : 0.55)
-            .accessibilityLabel("Download failed. Tap to retry.")
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Download failed. \(message) Tap to retry.")
         }
     }
 }
@@ -115,7 +169,15 @@ struct DownloadProgressRing: View {
             onDownload: {}, onCancel: {}, onDelete: {}
         )
         BookDownloadButton(
+            state: .queued,
+            onDownload: {}, onCancel: {}, onDelete: {}
+        )
+        BookDownloadButton(
             state: .inProgress(fraction: 0.45),
+            onDownload: {}, onCancel: {}, onDelete: {}
+        )
+        BookDownloadButton(
+            state: .paused(fraction: 0.32),
             onDownload: {}, onCancel: {}, onDelete: {}
         )
         BookDownloadButton(

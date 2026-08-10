@@ -8,6 +8,8 @@ public struct DownloadProgress: Sendable {
     public let fractionCompleted: Double
 
     public enum Phase: Sendable {
+        /// Accepted and owned by the manager, but nothing has transferred yet.
+        case queued
         case fetchingManifest
         case downloadingChapters(current: Int, total: Int)
         case downloadingAudio(current: Int, total: Int)

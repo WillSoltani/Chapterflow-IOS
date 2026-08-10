@@ -115,7 +115,9 @@ public final class BookDetailModel {
     /// Greatest instant observed while evaluating the lease on this screen.
     var leaseHighWaterMark: Date?
     @MainActor private var recommendationTask: Task<Void, Never>?
-    var downloadTask: Task<Void, Never>?
+    /// Cancellation-safe holder for the progress OBSERVER (never the transfer
+    /// itself — the download outlives this screen).
+    let downloadObserver = TaskSlot()
     var downloadManager: DownloadManager?
     private var fetchGeneration = 0
     // Per-lane generation tokens. `internal` so the per-lane retries in

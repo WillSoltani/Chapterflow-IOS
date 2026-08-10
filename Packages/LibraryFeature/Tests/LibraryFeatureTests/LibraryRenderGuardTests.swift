@@ -152,4 +152,18 @@ struct LibraryRenderGuardTests {
             }
         }
     }
+
+    @Test("the download control renders its failure reason across the matrix")
+    func downloadFailureRendersItsReason() {
+        // The reason is a full sentence from the manager, so it has to survive
+        // accessibility type sizes and the narrowest phone without clipping the
+        // retry affordance out of the layout.
+        assertMatrix("Download control (failed)") {
+            BookDownloadButton(
+                state: .failed(DownloadError.wifiRequired.errorDescription ?? ""),
+                onDownload: {}, onCancel: {}, onDelete: {}
+            )
+            .padding()
+        }
+    }
 }
