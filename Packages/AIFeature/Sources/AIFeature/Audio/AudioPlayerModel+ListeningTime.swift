@@ -41,6 +41,17 @@ extension AudioPlayerModel {
     ///
     /// The one place that DOES discard is `stopForSessionBoundary()`: the
     /// account is gone, so its unposted minutes belong to nobody.
+    ///
+    /// What a carried interval is ATTRIBUTED to: whatever chapter — or book —
+    /// is playing when the server finally accepts it. That is exact for the
+    /// number the user sees, because the route credits the reading DAY at
+    /// user scope (`ADD totalActiveMs :delta`, `book-metrics-repo.ts:111`) and
+    /// reads the increment's own `occurredAt` for the day bucket. It is
+    /// approximate for the opt-in usage analytics the route also writes, which
+    /// tag `deltaMs` with the REQUEST's `bookId` (`route.ts:96-115`): carrying
+    /// across a book change can tag one interval to the newer book. Losing the
+    /// time outright was the worse answer; flushing at the boundary is part of
+    /// the durable hand-off routed to WP-AUDIO-02.
     func beginListening() {
         listeningAccrual.resume(at: listeningClock())
     }
