@@ -235,6 +235,11 @@ public actor DownloadManager: DownloadInfoProviding {
     /// Whatever was already stored stays on the device and stays accounted for,
     /// so the record settles as interrupted-but-resumable rather than failed:
     /// the next attempt continues from here instead of starting over.
+    ///
+    /// A cancel is also recorded as distinct from an app-kill interruption. The
+    /// record leaves `.downloading`, so the background processing lane — which
+    /// exists to repair transfers the app never got to finish — cannot silently
+    /// restart the one the user just stopped.
     public func cancelDownload(bookId: String, userId: String) async {
         guard let run = runs.removeValue(forKey: bookId) else { return }
         run.task?.cancel()
@@ -243,6 +248,21 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState == .active else { return }
         let bg = BackgroundStore(modelContainer: container)
         _ = try? await bg.reconcileDownload(bookId: bookId, userId: userId, fileStore: fileStore)
+        try? await bg.markDownloadStopped(bookId: bookId, userId: userId)
+    }
+
+    /// Attaches to the transfer already in flight for this book, or returns
+    /// `nil` when nothing is running.
+    ///
+    /// Unlike ``downloadBook(bookId:userId:)`` this never starts work, so a
+    /// screen re-entered mid-transfer can follow the run it finds without a
+    /// re-appearance ever becoming a download the user did not ask for.
+    public func observeDownload(bookId: String) -> AsyncStream<DownloadProgress>? {
+        guard lifecycleState == .active,
+              let run = runs[bookId], !run.isTerminal else { return nil }
+        let stream = AsyncStream<DownloadProgress>.makeStream()
+        attach(subscriberID: UUID(), continuation: stream.continuation, bookId: bookId)
+        return stream.stream
     }
 
     private func attach(
@@ -336,19 +356,28 @@ public actor DownloadManager: DownloadInfoProviding {
     ///
     /// A record left `.downloading` by an app kill has no transfer behind it, so
     /// it reports `interrupted` — resumable, never a row stuck at "Downloading…".
+    ///
+    /// A live run is checked BEFORE the durable record, because the record is
+    /// only opened once the manifest request returns: for the whole wifi-check
+    /// and manifest round trip a running transfer has nothing durable behind it,
+    /// and a screen re-reading state in that window must not be told the book is
+    /// not downloading.
     public func downloadAvailability(bookId: String, userId: String) async -> DownloadAvailability {
         guard lifecycleState == .active else { return .notDownloaded }
         let bg = BackgroundStore(modelContainer: container)
         let reconciled = try? await bg.reconcileDownload(
             bookId: bookId, userId: userId, fileStore: fileStore
         )
-        guard let record = reconciled ?? nil else { return .notDownloaded }
 
-        if let live = runs[bookId] {
+        // A run that already published its outcome is not in progress; its
+        // durable record carries the truth and is read below.
+        if let live = runs[bookId], !live.isTerminal {
             guard let last = live.lastProgress else { return .queued }
             if case .queued = last.phase { return .queued }
             return .inProgress(fraction: last.fractionCompleted)
         }
+
+        guard let record = reconciled ?? nil else { return .notDownloaded }
 
         switch record.status {
         case .downloaded:

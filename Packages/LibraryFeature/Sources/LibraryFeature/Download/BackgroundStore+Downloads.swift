@@ -125,6 +125,27 @@ extension BackgroundStore {
         }
     }
 
+    /// Settles a transfer the user explicitly stopped.
+    ///
+    /// An explicit cancel is not the app-kill interruption that
+    /// ``interruptedDownloadBookIds`` looks for. Whatever landed stays on the
+    /// device and stays resumable — `.idle` with progress still reads as
+    /// paused-tap-to-resume — but the OS-scheduled processing lane must never
+    /// spend network and storage restarting a transfer the user stopped.
+    ///
+    /// Only a `.downloading` record is settled, so a run that completed in the
+    /// same breath as the tap keeps the completion it earned.
+    func markDownloadStopped(bookId: String, userId: String) throws {
+        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
+        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
+        guard let record = try modelContext.fetch(desc).first,
+              record.status == .downloading else { return }
+        record.status = .idle
+        record.errorMessage = nil
+        record.completedAt = nil
+        try modelContext.save()
+    }
+
     func markDownloadFailed(bookId: String, userId: String, message: String) throws {
         let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
         let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })

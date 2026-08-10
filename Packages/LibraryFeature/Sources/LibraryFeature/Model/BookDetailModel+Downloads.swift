@@ -18,6 +18,32 @@ extension BookDetailModel {
         guard let manager = downloadManager, let accountID else { return }
         let availability = await manager.downloadAvailability(bookId: bookId, userId: accountID)
         downloadState = DownloadButtonState(availability)
+        await followRunningDownload(manager: manager)
+    }
+
+    /// A screen re-entered while a transfer is running follows that run, so the
+    /// row keeps moving instead of freezing at the fraction it read once.
+    ///
+    /// Joining never starts work: with nothing in flight there is nothing to
+    /// follow, so a re-appearance can never become a download the user did not
+    /// ask for. A model that already owns an observer keeps it.
+    private func followRunningDownload(manager: DownloadManager) async {
+        switch downloadState {
+        case .queued, .inProgress:
+            break
+        case .notDownloaded, .paused, .downloaded, .failed:
+            return
+        }
+        guard !downloadObserver.isRunning,
+              let stream = await manager.observeDownload(bookId: bookId) else { return }
+        downloadObserver.start { [weak self] in
+            for await progress in stream {
+                guard let self, !Task.isCancelled else { break }
+                self.downloadState = DownloadButtonState(progress)
+            }
+            guard let self, !Task.isCancelled else { return }
+            await self.refreshDownloadState()
+        }
     }
 
     /// Begins, resumes, or re-joins a download, updating `downloadState` as

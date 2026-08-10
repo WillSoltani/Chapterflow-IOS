@@ -49,6 +49,58 @@ private struct BlockingDownloadOperation: Sendable {
     }
 }
 
+/// A download operation whose FIRST run blocks until cancelled and whose later
+/// runs return at once, so an unwanted auto-restart surfaces as an extra started
+/// run rather than hanging the test.
+private actor GatedDownloadOperation {
+    nonisolated let started = AsyncStream<Void>.makeStream()
+    private var invocations = 0
+
+    func run() async throws {
+        invocations += 1
+        let isFirst = invocations == 1
+        started.continuation.yield(())
+        guard isFirst else { return }
+        let blocker = AsyncStream<Void>.makeStream()
+        await withTaskCancellationHandler {
+            for await _ in blocker.stream {}
+        } onCancel: {
+            blocker.continuation.finish()
+        }
+        try Task.checkCancellation()
+    }
+}
+
+/// A transfer that stays pre-manifest until released, then reports progress —
+/// the window in which nothing durable exists behind a running download.
+private actor StagedDownloadOperation {
+    nonisolated let started = AsyncStream<Void>.makeStream()
+    nonisolated let release = AsyncStream<Void>.makeStream()
+
+    func run(
+        bookId: String,
+        emit: @Sendable (DownloadProgress) async -> Void
+    ) async throws {
+        started.continuation.yield(())
+        for await _ in release.stream { break }
+        try Task.checkCancellation()
+        await emit(DownloadProgress(
+            bookId: bookId,
+            phase: .downloadingChapters(current: 1, total: 4),
+            fractionCompleted: 0.25
+        ))
+        // Stay in flight so the reported progress is the transfer's real,
+        // current state rather than a value that raced its own teardown.
+        let blocker = AsyncStream<Void>.makeStream()
+        await withTaskCancellationHandler {
+            for await _ in blocker.stream {}
+        } onCancel: {
+            blocker.continuation.finish()
+        }
+        try Task.checkCancellation()
+    }
+}
+
 // MARK: - Tests
 
 @Suite("Downloads are honest about what is on the device")
@@ -249,6 +301,109 @@ struct DownloadHonestStateTests {
         #expect(await harness.manager.startedRunCountForTesting(bookId: Self.bookId) == 1)
 
         await harness.manager.cancelAll()
+    }
+
+    @Test("a transfer that has not reached the manifest yet still reads as queued")
+    func liveRunIsVisibleBeforeTheManifestLands() async throws {
+        let operation = BlockingDownloadOperation()
+        var started = operation.started.stream.makeAsyncIterator()
+        let harness = try await Harness.make(
+            namespace: "account-v1-honest-premanifest",
+            operation: { _, _, _ in try await operation.run() }
+        )
+
+        let stream = await harness.manager.downloadBook(bookId: Self.bookId, userId: Self.accountA)
+        _ = await started.next()
+
+        // Nothing durable exists yet — the manifest round trip has not returned —
+        // but a transfer this account asked for IS running. A screen re-reading
+        // state here must not offer "Download for offline use".
+        let availability = await harness.manager.downloadAvailability(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        #expect(availability == .queued)
+        #expect(DownloadButtonState(availability) == .queued)
+
+        await harness.manager.cancelAll()
+        var events = stream.makeAsyncIterator()
+        while await events.next() != nil {}
+    }
+
+    @Test("a re-entered screen shows the running transfer and keeps following it")
+    func reenteredScreenFollowsTheRunningTransfer() async throws {
+        let operation = StagedDownloadOperation()
+        var started = operation.started.stream.makeAsyncIterator()
+        let harness = try await Harness.make(
+            namespace: "account-v1-honest-reentry",
+            operation: { bookId, _, emit in try await operation.run(bookId: bookId, emit: emit) }
+        )
+        let stream = await harness.manager.downloadBook(bookId: Self.bookId, userId: Self.accountA)
+        _ = await started.next()
+
+        // The screen is re-entered mid-transfer: a brand-new model, no observer,
+        // and nothing durable stored yet.
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: FakeBookDetailRepository(
+                manifest: harness.manifest,
+                entitlement: BookDetailModelTests.proEntitlement()
+            ),
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        await model.refreshDownloadState()
+        #expect(model.downloadState == .queued, "a running transfer is not an offer to download")
+
+        operation.release.continuation.yield(())
+        operation.release.continuation.finish()
+        await waitUntil { model.downloadState == .inProgress(fraction: 0.25) }
+        #expect(model.downloadState == .inProgress(fraction: 0.25))
+
+        await harness.manager.cancelAll()
+        var events = stream.makeAsyncIterator()
+        while await events.next() != nil {}
+    }
+
+    @Test("an explicitly cancelled download is never restarted by the background lane")
+    func cancelledDownloadIsNotAutoResumed() async throws {
+        let gate = GatedDownloadOperation()
+        var started = gate.started.stream.makeAsyncIterator()
+        let harness = try await Harness.make(
+            namespace: "account-v1-honest-cancel",
+            operation: { _, _, _ in try await gate.run() }
+        )
+        let bg = BackgroundStore(modelContainer: harness.resources.controller.container)
+        // Half of a two-chapter book is already on the device.
+        try await bg.upsertBookDownload(
+            bookId: Self.bookId, userId: Self.accountA, title: "Honest Book", chapterCount: 2
+        )
+        try await bg.upsertChapter(
+            Fixtures.chapterEMHChapter, userId: Self.accountA, bookId: Self.bookId
+        )
+
+        let stream = await harness.manager.downloadBook(bookId: Self.bookId, userId: Self.accountA)
+        _ = await started.next()
+        await harness.manager.cancelDownload(bookId: Self.bookId, userId: Self.accountA)
+        var events = stream.makeAsyncIterator()
+        while await events.next() != nil {}
+
+        // The user stopped this transfer. That is not the app-kill interruption
+        // the OS-scheduled processing lane exists to repair.
+        let interrupted = try await bg.interruptedDownloadBookIds(userId: Self.accountA)
+        #expect(interrupted.contains(Self.bookId) == false)
+
+        // What already landed is kept, and the row stays resumable on tap.
+        let availability = await harness.manager.downloadAvailability(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        #expect(availability == .interrupted(fraction: 0.5))
+        #expect(DownloadButtonState(availability) == .paused(fraction: 0.5))
+
+        await harness.manager.resumeInterruptedDownloads(userId: Self.accountA)
+        #expect(
+            await harness.manager.startedRunCountForTesting(bookId: Self.bookId) == 1,
+            "the background lane must not spend network on a transfer the user stopped"
+        )
     }
 
     @Test("account teardown cancels A's transfers and never attributes them to B")
