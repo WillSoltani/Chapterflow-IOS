@@ -8,8 +8,16 @@ import OSLog
 
 private let log = Logger(subsystem: "com.chapterflow.engagement", category: "notebook")
 
-// Pending-mutation types, account-scoped cache keys, failure codes, and the
-// deployed-route availability seam live in NotebookMutationOutbox.swift.
+// Pending-mutation types, account-scoped cache keys, and failure codes live in
+// NotebookMutationOutbox.swift.
+//
+// What the deployed collection route serves (`app/app/api/book/me/notebook/route.ts`
+// @ ef6f6a7ee): GET (all entry types), and POST/PATCH/DELETE against the HIGHLIGHT
+// table only — PATCH keyed by a body `highlightId`, DELETE by `?id=`. There is no
+// route that edits a note's `content` or `tags`, and no route that deletes a
+// derived note/bookmark/commitment entry. Writes in that second group are refused
+// before transport (``NotebookMutationError/unsupportedByDeployedAPI``); writes the
+// route can serve go on the wire.
 
 // MARK: - NotebookRepository
 
@@ -27,9 +35,6 @@ public actor NotebookRepository {
     /// The account this repository speaks for. Non-optional by construction: there
     /// is no "no account" notebook, and every durable key is derived from it.
     let accountId: String
-    /// What the deployed backend can actually apply. Defaults to the verified
-    /// deployed reality; see ``NotebookRouteAvailability``.
-    private let routes: NotebookRouteAvailability
 
     // MARK: In-memory cache
 
@@ -51,13 +56,11 @@ public actor NotebookRepository {
     public init(
         apiClient: some APIClientProtocol,
         accountId: String,
-        modelContainer: ModelContainer? = nil,
-        routes: NotebookRouteAvailability = .deployed
+        modelContainer: ModelContainer? = nil
     ) {
         self.apiClient = apiClient
         self.accountId = accountId
         self.modelContainer = modelContainer
-        self.routes = routes
     }
 
     // MARK: - Fetch notebook entries
@@ -122,68 +125,54 @@ public actor NotebookRepository {
 
     /// Edit an entry's content and/or tags.
     ///
-    /// **Fail-closed first.** The deployed backend exposes no
-    /// `PATCH /book/me/notebook/{entryId}` route, so when
-    /// ``NotebookRouteAvailability/entryScopedMutations`` is `false` the request is
-    /// never sent: the typed text is made durable, the entry is marked unsynced,
-    /// and the refusal is reported so the caller renders the designed treatment.
-    /// Firing a request that can only 404 would spend the reader's battery to
-    /// produce the same failure five times over.
+    /// **Refused before transport, and honestly.** `PATCH /book/me/notebook`
+    /// exists, but it applies `color` / `snippet` / `anchor` to a highlight and
+    /// nothing else (`notebook-highlights-core.ts:208-221`); a body carrying only
+    /// `content`/`tags` is rejected with 400 `invalid_input`, and no other
+    /// deployed route updates a note's text. So the request is never sent: the
+    /// typed text is made durable, the entry is marked unsynced, and the refusal
+    /// is reported so the caller renders the designed treatment. Firing a request
+    /// that can only 400 would spend the reader's battery to produce the same
+    /// failure five times over.
     ///
-    /// When the route exists: PATCH immediately and refresh the in-memory entry.
-    /// Any failure — offline OR a server refusal — first makes the typed text
-    /// durable in the outbox, then reports the failure. Losing what the reader
-    /// typed is the worst thing this feature can do, so the text is written down
-    /// before the error is raised, and the entry stays in ``unsyncedEntryIds``
-    /// until a server response confirms it. A queued edit is shown, never claimed
-    /// as saved.
+    /// This is deliberately narrower than the WP-NOTE-02 refusal it replaces:
+    /// that one refused every entry-scoped write on the premise that the route did
+    /// not exist. It does — see ``deleteEntry(entryId:)``, which now writes for
+    /// real.
+    ///
+    /// The typed text is written down BEFORE the error is raised, and the entry
+    /// stays in ``unsyncedEntryIds``. A queued edit is shown, never claimed as
+    /// saved.
     @discardableResult
     public func editEntry(
         entryId: String,
         content: String?,
         tags: [String]?
     ) async throws -> NotebookEntry {
-        guard routes.entryScopedMutations else {
-            enqueueEdit(entryId: entryId, content: content, tags: tags, blockedByContract: true)
-            _ = applyOptimisticEdit(entryId: entryId, content: content, tags: tags)
-            throw NotebookMutationError.unsupportedByDeployedAPI
-        }
-        let body = NotebookUpdateRequest(content: content, tags: tags)
-        do {
-            let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
-            let _: NotebookUpdateResponse = try await apiClient.send(endpoint)
-            // Refresh full list to get updated entry
-            let updated = try await fetchEntries(forceRefresh: true)
-            return updated.first { $0.entryId == entryId } ?? makeOptimisticEntry(
-                entryId: entryId, content: content, tags: tags
-            )
-        } catch {
-            enqueueEdit(entryId: entryId, content: content, tags: tags)
-            let patched = applyOptimisticEdit(entryId: entryId, content: content, tags: tags)
-            if case AppError.offline = error { return patched }
-            // The write did not land and the app cannot say when it will. Surface
-            // the failure so the caller can render the designed error treatment;
-            // the text above is already durable and will be replayed.
-            throw error
-        }
+        enqueueEdit(entryId: entryId, content: content, tags: tags, blockedByContract: true)
+        _ = applyOptimisticEdit(entryId: entryId, content: content, tags: tags)
+        throw NotebookMutationError.unsupportedByDeployedAPI
     }
 
     // MARK: - Delete entry
 
     /// Delete an entry.
     ///
-    /// **Fail-closed first**, for the same verified reason as ``editEntry(entryId:content:tags:)``:
-    /// no `DELETE /book/me/notebook/{entryId}` route exists on the deployed
-    /// backend, so nothing is sent. The intent is retained, the entry stays
-    /// visible, and the refusal is reported. A row that is still on the server is
-    /// never removed from the reader's screen.
+    /// `DELETE /book/me/notebook?id=` is served by the deployed collection route
+    /// (`notebook/route.ts:239-253`), so a HIGHLIGHT delete goes on the wire and
+    /// actually lands. Every other entry the notebook projects — notes, bookmarks
+    /// and commitments — is derived from a chapter-state or commitment row that
+    /// this route cannot address at all (`notebook-highlight-repo.ts:139-158`
+    /// answers 404 for an id that is not a highlight), so those are refused before
+    /// transport: the intent is retained, the entry stays visible, and the refusal
+    /// is reported. A row that is still on the server is never removed from the
+    /// reader's screen on the strength of a request that was never made.
     ///
-    /// When the route exists: a confirmed delete removes the entry from the cache.
-    /// A failed delete keeps the entry visible — an unconfirmed delete is unknown,
-    /// not done — while the intent is retained in the outbox and the failure is
-    /// surfaced.
+    /// A confirmed delete removes the entry from the cache. A failed delete keeps
+    /// the entry visible — an unconfirmed delete is unknown, not done — while the
+    /// intent is retained in the outbox and the failure is surfaced.
     public func deleteEntry(entryId: String) async throws {
-        guard routes.entryScopedMutations else {
+        guard NotebookEntryID.isHighlight(entryId) else {
             enqueueDelete(entryId: entryId, blockedByContract: true)
             throw NotebookMutationError.unsupportedByDeployedAPI
         }
@@ -268,21 +257,16 @@ public actor NotebookRepository {
     /// identity) is undispatchable rather than applied — it throws so the caller
     /// retains it instead of dropping it.
     private func replay(_ mutation: PendingNotebookMutation) async throws {
-        let isEntryScoped = mutation.kind == .editEntry || mutation.kind == .deleteEntry
-        if isEntryScoped && !routes.entryScopedMutations {
-            throw NotebookMutationError.unsupportedByDeployedAPI
-        }
         switch mutation.kind {
         case .editEntry:
-            guard let entryId = mutation.entryId else { throw AppError.invalidInput("notebook.mutation.unaddressable") }
-            let body = NotebookUpdateRequest(
-                content: mutation.updateContent,
-                tags: mutation.updateTags
-            )
-            let endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
-            let _: NotebookUpdateResponse = try await apiClient.send(endpoint)
+            // A content/tags edit has no deployed representation, whenever it was
+            // queued. Held, never transported. See ``editEntry(entryId:content:tags:)``.
+            throw NotebookMutationError.unsupportedByDeployedAPI
         case .deleteEntry:
             guard let entryId = mutation.entryId else { throw AppError.invalidInput("notebook.mutation.unaddressable") }
+            guard NotebookEntryID.isHighlight(entryId) else {
+                throw NotebookMutationError.unsupportedByDeployedAPI
+            }
             let _: NotebookDeleteResponse = try await apiClient.send(
                 Endpoints.deleteNotebookEntry(entryId: entryId)
             )
@@ -456,7 +440,7 @@ public actor NotebookRepository {
         )
         mutations.append(
             blockedByContract
-                ? queued.blockedTerminally(NotebookFailureCode.routeUnavailable)
+                ? queued.blockedTerminally(NotebookFailureCode.unrepresentable)
                 : queued
         )
         savePendingMutations(mutations)
@@ -478,7 +462,7 @@ public actor NotebookRepository {
         )
         mutations.append(
             blockedByContract
-                ? queued.blockedTerminally(NotebookFailureCode.routeUnavailable)
+                ? queued.blockedTerminally(NotebookFailureCode.unrepresentable)
                 : queued
         )
         savePendingMutations(mutations)

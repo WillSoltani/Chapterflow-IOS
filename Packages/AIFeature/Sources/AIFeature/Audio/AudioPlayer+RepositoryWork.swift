@@ -31,19 +31,32 @@ extension AudioPlayer {
         }
     }
 
+    /// Posts one measured listening increment.
+    ///
+    /// - Returns: `true` only when the server accepted it. The deployed route
+    ///   performs an unconditional `ADD totalActiveMs :delta`
+    ///   (`app/app/api/book/_lib/book-metrics-repo.ts:111`) and reads no
+    ///   `Idempotency-Key`, so a `false` result must leave the increment banked
+    ///   for a verbatim retry rather than being counted as sent — and a `true`
+    ///   result must release it exactly once.
     public func postListeningSession(
         event: String,
         sessionId: String?,
         listeningSeconds: Double?
-    ) async {
-        guard acceptsRemoteWork(), let context = remoteListeningContext else { return }
-        try? await remoteRepository.postAudioSessionEvent(
-            event: event,
-            bookId: context.bookId,
-            chapterNumber: context.chapterNumber,
-            sessionId: sessionId,
-            listeningSeconds: listeningSeconds
-        )
+    ) async -> Bool {
+        guard acceptsRemoteWork(), let context = remoteListeningContext else { return false }
+        do {
+            try await remoteRepository.postAudioSessionEvent(
+                event: event,
+                bookId: context.bookId,
+                chapterNumber: context.chapterNumber,
+                sessionId: sessionId,
+                listeningSeconds: listeningSeconds
+            )
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Heuristic: is this error likely a presigned URL expiry (HTTP 403)?

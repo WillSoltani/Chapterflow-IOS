@@ -41,8 +41,11 @@ public struct ReaderView: View {
         .task { readerModel.load() }
         .onDisappear { readerModel.onDisappear() }
         // `onDisappear` is not delivered when the scene is backgrounded, and a
-        // backgrounded app can be force-quit with no further callback — so the
-        // reader's place and its accrued time are committed here too.
+        // backgrounded app can be force-quit or reclaimed with no further
+        // callback of any kind — so the reader's place AND its measured reading
+        // time are committed here too. Without it an offline sitting the system
+        // reclaims from the background is lost and the reader records zero
+        // minutes for a session they really read.
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:

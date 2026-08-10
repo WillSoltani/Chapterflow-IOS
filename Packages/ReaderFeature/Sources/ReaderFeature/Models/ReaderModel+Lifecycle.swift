@@ -77,9 +77,9 @@ extension ReaderModel {
         // Connectivity is the first thing that can have changed while the app was
         // away, so the treatment resumes regardless of what the phase is.
         startConnectivityWatch()
-        guard case .loaded = phase else { return }
+        guard case .loaded(let controlsModel) = phase else { return }
         guard let ticket = try? workPermit.begin() else { return }
-        session.start(ticket: ticket)
+        session.start(ticket: ticket, chapterId: controlsModel.resolvedChapter.chapterId)
     }
 
     /// Writes through everything the reader has earned but not yet committed.

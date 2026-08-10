@@ -112,12 +112,13 @@ struct ReaderRepositoryDurabilityTests {
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
 
         let occurredAt = Date(timeIntervalSince1970: 1_700_000_000)
-        let recorded = await repository.reportReadingTime(
+        let accepted = await repository.postReadingHeartbeat(
             bookId: "book-a",
-            deltaMs: 42_000,
-            occurredAt: occurredAt
+            chapterId: "ch-a-1",
+            sessionId: "session-a",
+            post: makePost(deltaMs: 42_000, occurredAt: occurredAt)
         )
-        #expect(recorded == 42_000)
+        #expect(accepted)
 
         let endpoint = try #require(await client.recordedEndpoints.first)
         #expect(endpoint.method == .post)
@@ -144,12 +145,15 @@ struct ReaderRepositoryDurabilityTests {
         )
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
 
-        let recorded = await repository.reportReadingTime(
+        let accepted = await repository.postReadingHeartbeat(
             bookId: "book-a",
-            deltaMs: 42_000,
-            occurredAt: Date()
+            chapterId: "ch-a-1",
+            sessionId: "session-a",
+            post: makePost(deltaMs: 42_000)
         )
-        #expect(recorded == 0)
+        // Not accepted → the caller keeps it banked and re-offers the SAME
+        // interval, rather than counting it as recorded.
+        #expect(!accepted)
     }
 
     @Test("a reading-time report cancelled in flight is never sent a second time")
@@ -162,14 +166,15 @@ struct ReaderRepositoryDurabilityTests {
         let client = CancellingAPIClient(.cancellation)
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
 
-        let recorded = await repository.reportReadingTime(
+        let accepted = await repository.postReadingHeartbeat(
             bookId: "book-a",
-            deltaMs: 30_000,
-            occurredAt: Date()
+            chapterId: "ch-a-1",
+            sessionId: "session-a",
+            post: makePost(deltaMs: 30_000)
         )
 
         #expect(
-            recorded == 30_000,
+            accepted,
             "a cancelled report was treated as rejected; the same 30 s would be billed twice"
         )
         #expect(await client.attempts == 1)
@@ -180,13 +185,14 @@ struct ReaderRepositoryDurabilityTests {
         let client = CancellingAPIClient(.urlCancelled)
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
 
-        let recorded = await repository.reportReadingTime(
+        let accepted = await repository.postReadingHeartbeat(
             bookId: "book-a",
-            deltaMs: 30_000,
-            occurredAt: Date()
+            chapterId: "ch-a-1",
+            sessionId: "session-a",
+            post: makePost(deltaMs: 30_000)
         )
 
-        #expect(recorded == 30_000)
+        #expect(accepted)
     }
 
     @Test("a report cancelled before anything was sent stays owed to the reader")
@@ -200,12 +206,13 @@ struct ReaderRepositoryDurabilityTests {
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
 
         let gate = AsyncGate()
-        let report = Task { () -> Int in
+        let report = Task { () -> Bool in
             await gate.wait()
-            return await repository.reportReadingTime(
+            return await repository.postReadingHeartbeat(
                 bookId: "book-a",
-                deltaMs: 30_000,
-                occurredAt: Date()
+                chapterId: "ch-a-1",
+                sessionId: "session-a",
+                post: makePost(deltaMs: 30_000)
             )
         }
         // Park the task before the call, cancel it there, then let it through: the
@@ -214,7 +221,8 @@ struct ReaderRepositoryDurabilityTests {
         report.cancel()
         gate.open()
 
-        #expect(await report.value == 0)
+        // Nothing was sent, so the time is provably still owed: not accepted.
+        #expect(await report.value == false)
         #expect(await client.recordedEndpoints.isEmpty)
     }
 
@@ -223,12 +231,13 @@ struct ReaderRepositoryDurabilityTests {
         let client = MockAPIClient()
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { false })
 
-        let recorded = await repository.reportReadingTime(
+        let accepted = await repository.postReadingHeartbeat(
             bookId: "book-a",
-            deltaMs: 42_000,
-            occurredAt: Date()
+            chapterId: "ch-a-1",
+            sessionId: "session-a",
+            post: makePost(deltaMs: 42_000)
         )
-        #expect(recorded == 0)
+        #expect(!accepted)
         #expect(await client.recordedEndpoints.isEmpty)
     }
 
@@ -238,13 +247,24 @@ struct ReaderRepositoryDurabilityTests {
         await client.setDefault(.success(Data("{}".utf8)))
         let repository = makeLiveRepository(client: client, container: nil, isConnected: { true })
 
-        let recorded = await repository.reportReadingTime(
+        // The endpoint factory refuses the body before transport, so a request
+        // the deployed validator would answer 400 is never built.
+        let accepted = await repository.postReadingHeartbeat(
             bookId: "book-a",
-            deltaMs: 0,
-            occurredAt: Date()
+            chapterId: "ch-a-1",
+            sessionId: "session-a",
+            post: makePost(deltaMs: 0)
         )
-        #expect(recorded == 0)
+        #expect(!accepted)
         #expect(await client.recordedEndpoints.isEmpty)
+    }
+
+    /// One measured increment, minted the way the accrual would.
+    private func makePost(
+        deltaMs: Int,
+        occurredAt: Date = Date()
+    ) -> ReadingSessionAccrual.PendingPost {
+        ReadingSessionAccrual.PendingPost(token: 1, deltaMs: deltaMs, occurredAt: occurredAt)
     }
 
     // MARK: - Live-repository helpers

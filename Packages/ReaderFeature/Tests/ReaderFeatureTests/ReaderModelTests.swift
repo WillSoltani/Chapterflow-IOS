@@ -269,8 +269,10 @@ struct ReaderModelTests {
         await waitUntil { model.session.isAccruing }
 
         model.onDisappear()
-        // Let the final close-out report land, then confirm nothing follows it.
-        try await Task.sleep(for: .milliseconds(50))
+        // Let the final close-out report land — awaited, not slept, so the
+        // snapshot cannot be taken before it arrives — then confirm nothing
+        // follows it.
+        await model.session.settle()
         let atClose = fake.readingTimeReports.count
 
         try await Task.sleep(for: .milliseconds(100))

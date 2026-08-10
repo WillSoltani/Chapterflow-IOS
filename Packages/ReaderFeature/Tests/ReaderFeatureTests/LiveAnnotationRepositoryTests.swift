@@ -215,7 +215,9 @@ struct LiveAnnotationRepositoryTests {
             type: "note",
             content: "private note"
         )
-        let request = NotebookEntryRequest(
+        // The fixture must be the shape legacy rows actually hold on disk —
+        // `PendingAnnotationUpload.requestJSON` predates the current wire body.
+        let request = LegacyAnnotationUploadRequest(
             bookId: "book-a",
             chapterId: "chapter-a",
             type: "note",
@@ -258,7 +260,7 @@ struct LiveAnnotationRepositoryTests {
             content: "private note"
         ))
         let malformed = "not-json::PRIVATE_BYTES"
-        let missingRequest = NotebookEntryRequest(
+        let missingRequest = LegacyAnnotationUploadRequest(
             bookId: "book-a",
             chapterId: "chapter-a",
             type: "bookmark"

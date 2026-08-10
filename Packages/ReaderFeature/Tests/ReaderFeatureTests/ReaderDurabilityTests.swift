@@ -293,7 +293,7 @@ struct ReaderDurabilityTests {
             now: clock.read
         )
         controller.reportInterval = .milliseconds(10)
-        controller.start(ticket: try permit.begin())
+        controller.start(ticket: try permit.begin(), chapterId: "ch-ah-1")
         await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
 
         // Ten seconds of reading is ten seconds of reading time.
@@ -346,10 +346,10 @@ struct ReaderDurabilityTests {
 
     // MARK: - 3. Reading-time accounting
 
-    @Test("reading time the server did not record is reported again, never twice, never lost")
-    func unrecordedReadingTimeIsHeldAndReReported() async throws {
+    @Test("reading time the server did not record is made durable, once, and never re-billed")
+    func unrecordedReadingTimeIsMadeDurable() async throws {
         let fake = FakeReaderRepository()
-        fake.readingTimeIsRecorded = false
+        fake.acceptsIncrements = false
         let permit = SessionWorkPermit()
         let clock = TestClock()
         let controller = ReadingSessionController(
@@ -361,7 +361,7 @@ struct ReaderDurabilityTests {
         // No periodic ticks: reports are driven explicitly so the accounting is exact.
         controller.reportInterval = .seconds(600)
         let ticket = try permit.begin()
-        controller.start(ticket: ticket)
+        controller.start(ticket: ticket, chapterId: "ch-ah-1")
         await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
 
         clock.advance(3)
@@ -369,16 +369,55 @@ struct ReaderDurabilityTests {
         await controller.settle()
         #expect(fake.readingTimeReports.count == 1)
         #expect(fake.readingTimeReports.first?.deltaMs == 3_000)
-        // The server did not record it, so the reader is still owed those seconds.
-        #expect(controller.unreportedMs == 3_000)
 
-        fake.readingTimeIsRecorded = true
-        controller.start(ticket: ticket)
+        // The server did not take it, so the SYNC-03 outbox did — exactly once,
+        // at its original size, still carrying the moment it was read so a drain
+        // tomorrow morning still lands on today's reading day.
+        #expect(fake.outboxEnqueues.map(\.deltaMs) == [3_000])
+        // Owned durably now: keeping it banked as well would let a later post and
+        // the drain both deliver it, and the deployed route adds every delivery.
+        #expect(controller.unconfirmedMs == 0)
+
+        // A second teardown has nothing left to answer for.
+        controller.end(ticket: ticket)
         await controller.settle()
-        #expect(fake.readingTimeReports.count == 2)
-        // Re-reported at its original size: a retry never bills six seconds for three.
-        #expect(fake.readingTimeReports.last?.deltaMs == 3_000)
-        #expect(controller.unreportedMs == 0)
+        #expect(fake.readingTimeReports.count == 1)
+        #expect(fake.outboxEnqueues.count == 1)
+    }
+
+    @Test("reading time neither the server nor the outbox took stays banked, then is re-sent once")
+    func unrecordedReadingTimeStaysBankedWhenNothingTakesIt() async throws {
+        let fake = FakeReaderRepository()
+        fake.acceptsIncrements = false
+        fake.acceptsOutboxEnqueue = false
+        let permit = SessionWorkPermit()
+        let clock = TestClock()
+        let controller = ReadingSessionController(
+            bookId: "test-book",
+            repository: fake,
+            workPermit: permit,
+            now: clock.read
+        )
+        controller.reportInterval = .seconds(600)
+        let ticket = try permit.begin()
+        controller.start(ticket: ticket, chapterId: "ch-ah-1")
+        await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
+
+        clock.advance(3)
+        controller.end(ticket: ticket)
+        await controller.settle()
+        #expect(fake.readingTimeReports.map(\.deltaMs) == [3_000])
+        // Nothing took it, so it is kept rather than reported as recorded.
+        #expect(controller.unconfirmedMs == 3_000)
+
+        fake.acceptsIncrements = true
+        controller.start(ticket: ticket, chapterId: "ch-ah-1")
+        await controller.settle()
+        controller.end(ticket: ticket)
+        await controller.settle()
+        // Re-sent at its original size: a retry never bills six seconds for three.
+        #expect(fake.readingTimeReports.map(\.deltaMs) == [3_000, 3_000])
+        #expect(controller.unconfirmedMs == 0)
     }
 
     @Test("reading time accrued after sign-out is held rather than billed to the next account")
@@ -394,7 +433,7 @@ struct ReaderDurabilityTests {
         )
         controller.reportInterval = .seconds(600)
         let ticket = try permit.begin()
-        controller.start(ticket: ticket)
+        controller.start(ticket: ticket, chapterId: "ch-ah-1")
         await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
 
         clock.advance(8)
@@ -403,8 +442,40 @@ struct ReaderDurabilityTests {
         controller.end(ticket: ticket)
         await controller.settle()
 
+        // Nothing is TRANSMITTED: the post would be attributed to whoever is
+        // signed in now.
         #expect(fake.readingTimeReports.isEmpty)
-        #expect(controller.unreportedMs == 8_000)
+        #expect(fake.endSessionCalls.isEmpty)
+        // But it is RECORDED, in account A's own outbox, so the eight seconds
+        // account A really read are not silently lost with the popped reader.
+        #expect(fake.outboxEnqueues.map(\.deltaMs) == [8_000])
+        #expect(controller.unconfirmedMs == 0)
+    }
+
+    @Test("reading time accrued after sign-out is kept when the outbox refuses it too")
+    func readingTimeSurvivesWhenNothingWillTakeItAfterSignOut() async throws {
+        let fake = FakeReaderRepository()
+        fake.acceptsOutboxEnqueue = false
+        let permit = SessionWorkPermit()
+        let clock = TestClock()
+        let controller = ReadingSessionController(
+            bookId: "test-book",
+            repository: fake,
+            workPermit: permit,
+            now: clock.read
+        )
+        controller.reportInterval = .seconds(600)
+        let ticket = try permit.begin()
+        controller.start(ticket: ticket, chapterId: "ch-ah-1")
+        await waitUntil(timeout: .seconds(5)) { controller.isAccruing }
+
+        clock.advance(8)
+        permit.invalidate()
+        controller.end(ticket: ticket)
+        await controller.settle()
+
+        #expect(fake.readingTimeReports.isEmpty)
+        #expect(controller.unconfirmedMs == 8_000)
     }
 
     // MARK: - 4. Honest offline / failure treatment

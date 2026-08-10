@@ -609,7 +609,7 @@
     {
       "operationId": "notebook.delete",
       "method": "DELETE",
-      "routeTemplate": "/book/me/notebook/{entryId}",
+      "routeTemplate": "/book/me/notebook",
       "matrixRowId": "notebook",
       "operationVariantId": "notebook.delete:deletenotebookentry",
       "producerKind": "endpoint_factory",
@@ -617,7 +617,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "deletenotebookentry",
       "sourceMethodExpression": "method: .delete",
-      "sourcePathExpression": "\"/book/me/notebook/\\(entryId)\""
+      "sourcePathExpression": "\"/book/me/notebook\""
     },
     {
       "operationId": "notebook.get",
@@ -635,7 +635,7 @@
     {
       "operationId": "notebook.patch",
       "method": "PATCH",
-      "routeTemplate": "/book/me/notebook/{entryId}",
+      "routeTemplate": "/book/me/notebook",
       "matrixRowId": "notebook",
       "operationVariantId": "notebook.patch:patchnotebookentry",
       "producerKind": "endpoint_factory",
@@ -643,7 +643,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "patchnotebookentry",
       "sourceMethodExpression": "method: .patch",
-      "sourcePathExpression": "\"/book/me/notebook/\\(entryId)\""
+      "sourcePathExpression": "\"/book/me/notebook\""
     },
     {
       "operationId": "notebook.post",
