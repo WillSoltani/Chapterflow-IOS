@@ -94,7 +94,110 @@ struct DownloadFailureAndReclaimTests {
         )
     }
 
+    @Test("a failure the screen watched is not retracted by a session that can no longer answer")
+    func observedFailureSurvivesSessionTeardown() async throws {
+        let harness = try await DownloadHarness.make(
+            namespace: "account-v1-reclaim-teardown",
+            wifiOnly: true,
+            isOnWifi: { false }
+        )
+        // A real run, a real refusal: this is the message the screen showed.
+        let message = try #require(await harness.runDownloadExpectingFailure())
+
+        // The account is torn down between the failure and the re-read — a sign
+        // out or account switch on the next run loop. The manager now answers
+        // "not downloaded" to every question, so the durable record it wrote is
+        // no longer reachable through it.
+        await harness.manager.invalidate()
+
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: FakeBookDetailRepository(
+                manifest: harness.manifest,
+                state: BookDetailModelTests.inProgressState,
+                entitlement: BookDetailModelTests.proEntitlement()
+            ),
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        await model.refreshDownloadState(observedFailure: message)
+
+        #expect(
+            model.downloadState == .failed(message),
+            "a session that can no longer answer must not retract the reason the user was given"
+        )
+    }
+
     // MARK: - Reclaiming everything the download wrote
+
+    @Test("removing a download leaves the reader's cache for a book that was never downloaded")
+    func deleteKeepsReaderCacheWhenNothingWasDownloaded() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-reader-cache")
+        let bg = BackgroundStore(modelContainer: harness.resources.controller.container)
+        // The reader cached this chapter while reading online. No download of
+        // this book has ever been started, so no download wrote these bytes.
+        try await bg.upsertChapter(
+            Fixtures.chapterEMHChapter, userId: Self.accountA, bookId: Self.bookId
+        )
+
+        try await harness.manager.deleteBookDownload(bookId: Self.bookId, userId: Self.accountA)
+
+        let stillCached = try await bg.isChapterCached(
+            bookId: Self.bookId,
+            chapterNumber: Fixtures.chapterEMHChapter.number,
+            userId: Self.accountA
+        )
+        #expect(
+            stillCached,
+            "removing a download this account never made took the reader's own cached chapter"
+        )
+    }
+
+    @Test("every byte the storage total reports belongs to a row the user can remove")
+    func reportedBytesAreAllListedAndReclaimable() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-partial-row")
+        let bg = BackgroundStore(modelContainer: harness.resources.controller.container)
+        // A transfer that stopped half way: two chapters planned, one stored,
+        // plus an audio file. Bytes on the device, no completion.
+        try await bg.upsertBookDownload(
+            bookId: Self.bookId, userId: Self.accountA, title: "Honest Book", chapterCount: 2
+        )
+        try await bg.upsertChapter(
+            Fixtures.chapterEMHChapter, userId: Self.accountA, bookId: Self.bookId
+        )
+        try await bg.insertDownloadedSegment(
+            segmentId: DownloadHarness.segmentId,
+            bookId: Self.bookId,
+            chapterNumber: Fixtures.chapterEMHChapter.number,
+            userId: Self.accountA,
+            fileSize: 4096
+        )
+        try harness.resources.downloadFileStore.write(
+            Data(repeating: 0xAB, count: 4096),
+            named: CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+        )
+
+        let reported = await harness.manager.totalUsedBytes(userId: Self.accountA)
+        #expect(reported > 0)
+        #expect(
+            await harness.manager.downloadedBooks(userId: Self.accountA).isEmpty,
+            "a partial transfer is not available offline"
+        )
+
+        let rows = await harness.manager.storedDownloads(userId: Self.accountA)
+        #expect(
+            rows.reduce(Int64(0)) { $0 + $1.totalBytes } == reported,
+            "storage the screen reports with no row to delete is storage the user can never get back"
+        )
+        #expect(rows.allSatisfy { $0.isComplete == false })
+
+        for row in rows {
+            try await harness.manager.deleteBookDownload(
+                bookId: row.bookId, userId: Self.accountA
+            )
+        }
+        #expect(await harness.manager.totalUsedBytes(userId: Self.accountA) == 0)
+    }
 
     @Test("reported storage counts the quiz and manifest payloads the download wrote")
     func reportedStorageCountsQuizAndManifest() async throws {

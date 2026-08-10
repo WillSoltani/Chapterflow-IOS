@@ -37,9 +37,14 @@ struct VerifiedDownload: Sendable, Equatable {
     var info: DownloadedBookInfo {
         DownloadedBookInfo(
             bookId: bookId,
-            title: title,
+            // A record opened by a failure that never reached the manifest has
+            // no title yet; a row the user is asked to act on always needs a
+            // name, so it falls back to the identifier rather than rendering
+            // blank.
+            title: title.isEmpty ? bookId : title,
             totalBytes: totalBytes,
-            downloadedAt: completedAt
+            downloadedAt: completedAt,
+            isComplete: status == .downloaded
         )
     }
 }

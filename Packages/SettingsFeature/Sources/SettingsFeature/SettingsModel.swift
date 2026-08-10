@@ -12,6 +12,10 @@ public struct DownloadedFile: Identifiable, Sendable, Equatable {
     public let displayName: String
     public let byteCount: Int64
     public let url: URL
+    /// Whether the whole book is on the device. A partial transfer is listed
+    /// because its bytes are counted in the total the screen reports, and the
+    /// user needs a control that reclaims them.
+    public let isComplete: Bool
 
     public var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
@@ -224,7 +228,10 @@ public final class SettingsModel {
         }
 
         let accountID = accountContext.accountID
-        let books = await provider.downloadedBooks(userId: accountID)
+        // Everything holding bytes, so the list and the total describe the same
+        // storage: a partial transfer the list omitted would be storage the
+        // screen reports and no row here can free.
+        let books = await provider.storedDownloads(userId: accountID)
         let total = await provider.totalUsedBytes(userId: accountID)
         try? workPermit.commit(ticket) {
             downloadedFiles = books.map {
@@ -232,7 +239,8 @@ public final class SettingsModel {
                     id: $0.bookId,
                     displayName: $0.title,
                     byteCount: $0.totalBytes,
-                    url: URL(filePath: $0.bookId)   // URL not used for deletion; provider handles it
+                    url: URL(filePath: $0.bookId),   // URL not used for deletion; provider handles it
+                    isComplete: $0.isComplete
                 )
             }.sorted { $0.displayName < $1.displayName }
             totalDownloadBytes = total

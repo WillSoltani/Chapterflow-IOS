@@ -203,6 +203,17 @@ extension BackgroundStore {
         try modelContext.save()
     }
 
+    /// Whether this account has a download record for `bookId` at all.
+    ///
+    /// The record is what makes chapters, quizzes and the manifest for this book
+    /// a download's footprint rather than the reader's own cache, so reclaiming
+    /// storage asks this first.
+    func hasDownloadRecord(bookId: String, userId: String) throws -> Bool {
+        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
+        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
+        return try modelContext.fetchCount(desc) > 0
+    }
+
     func segmentIds(bookId: String, userId: String) throws -> [String] {
         let desc = FetchDescriptor<CachedDownloadedSegment>(
             predicate: #Predicate { $0.bookId == bookId && $0.userId == userId }

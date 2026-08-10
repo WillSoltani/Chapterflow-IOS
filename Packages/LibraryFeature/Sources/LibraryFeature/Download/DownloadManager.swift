@@ -79,7 +79,9 @@ public actor DownloadManager: DownloadInfoProviding {
 
     private var runs: [String: DownloadRun] = [:]
     private var startedRunCounts: [String: Int] = [:]
-    private var lifecycleState: DownloadManagerLifecycleState = .active
+    /// Readable across this module's `DownloadManager` files; only this file
+    /// may move it, so the account lifetime stays owned in one place.
+    private(set) var lifecycleState: DownloadManagerLifecycleState = .active
 
     var acceptsNewWork: Bool { lifecycleState == .active }
 
@@ -220,20 +222,26 @@ public actor DownloadManager: DownloadInfoProviding {
         let operation = downloadOperation
         let task: Task<Void, Never> = Task { [weak self] in
             guard let self else { return }
-            do {
-                if let operation {
-                    try await operation(bookId, userId) { [weak self] progress in
-                        await self?.publish(progress)
+            // Everything this run does — including the cap enforcement that
+            // follows a completed transfer — is tagged with the book it belongs
+            // to. That tag is what stops any deletion reached from in here from
+            // waiting on this very task. See ``DownloadRunContext``.
+            await DownloadRunContext.$executingRunBookId.withValue(bookId) {
+                do {
+                    if let operation {
+                        try await operation(bookId, userId) { [weak self] progress in
+                            await self?.publish(progress)
+                        }
+                    } else {
+                        try await self.performDownload(bookId: bookId, userId: userId)
                     }
-                } else {
-                    try await self.performDownload(bookId: bookId, userId: userId)
+                } catch is CancellationError {
+                    // Cancellation is a benign stop, never a user-facing failure.
+                } catch {
+                    await self.publishFailure(bookId: bookId, userId: userId, error: error)
                 }
-            } catch is CancellationError {
-                // Cancellation is a benign stop, never a user-facing failure.
-            } catch {
-                await self.publishFailure(bookId: bookId, userId: userId, error: error)
+                await self.runDidFinish(bookId: bookId, runID: runID)
             }
-            await self.runDidFinish(bookId: bookId, runID: runID)
         }
         runs[bookId]?.task = task
         return stream.stream
@@ -404,38 +412,31 @@ public actor DownloadManager: DownloadInfoProviding {
     }
 
     // MARK: - DownloadInfoProviding
-
-    public func downloadedBooks(userId: String) async -> [DownloadedBookInfo] {
-        guard lifecycleState == .active else { return [] }
-        return await verifiedInventory(userId: userId)
-            .filter { $0.status == .downloaded }
-            .map(\.info)
-    }
-
-    public func totalUsedBytes(userId: String) async -> Int64 {
-        guard lifecycleState == .active else { return 0 }
-        return await verifiedInventory(userId: userId).reduce(0) { $0 + $1.totalBytes }
-    }
-
-    public func isDownloaded(bookId: String, userId: String) async -> Bool {
-        await downloadAvailability(bookId: bookId, userId: userId) == .downloaded
-    }
-
-    func verifiedInventory(userId: String) async -> [VerifiedDownload] {
-        let bg = BackgroundStore(modelContainer: container)
-        return (try? await bg.reconcileDownloads(userId: userId, fileStore: fileStore)) ?? []
-    }
+    //
+    // The read-only half — what this account holds and how many bytes it is —
+    // lives in `DownloadManager+Reporting.swift`.
 
     public func deleteBookDownload(bookId: String, userId: String) async throws {
         guard lifecycleState == .active else { throw DownloadError.inactive }
         let ticket = try workPermit.begin()
         if let run = runs.removeValue(forKey: bookId) {
             run.task?.cancel()
-            await run.task?.value
+            // Never wait on the run this call is executing inside: that is a
+            // task awaiting its own completion, which never returns. See
+            // ``DownloadRunContext``. Cancellation has already been delivered,
+            // so the run winds down on its own.
+            if DownloadRunContext.executingRunBookId != bookId {
+                await run.task?.value
+            }
             finish(run)
         }
         let bg = BackgroundStore(modelContainer: container)
         let segmentIds = try await bg.segmentIds(bookId: bookId, userId: userId)
+        // The download record is what makes this book's chapters, quizzes and
+        // manifest a download's footprint. Without one there is no download, and
+        // the cached chapters belong to the reader — reading a book online is
+        // not a download, and removing one must not empty that cache.
+        let ownsCachedPayload = try await bg.hasDownloadRecord(bookId: bookId, userId: userId)
         await beforeDeleteCommit?()
         try workPermit.commit(ticket) {
             guard lifecycleState == .active else { throw DownloadError.inactive }
@@ -445,7 +446,9 @@ public actor DownloadManager: DownloadInfoProviding {
                     named: CachedDownloadedSegment.fileStoreKey(segmentId: segmentID)
                 )
             }
-            try deleteBookDownloadRecords(bookId: bookId, userId: userId)
+            try deleteBookDownloadRecords(
+                bookId: bookId, userId: userId, reclaimingCachedPayload: ownsCachedPayload
+            )
         }
     }
 
@@ -461,7 +464,17 @@ public actor DownloadManager: DownloadInfoProviding {
         }
     }
 
-    private func deleteBookDownloadRecords(bookId: String, userId: String) throws {
+    /// Removes this book's download rows.
+    ///
+    /// `reclaimingCachedPayload` is false when no download record exists: the
+    /// audio segments are still this manager's (nothing else writes them), but
+    /// the chapters, quizzes and manifest are then the reader's online cache
+    /// and are left alone.
+    private func deleteBookDownloadRecords(
+        bookId: String,
+        userId: String,
+        reclaimingCachedPayload: Bool
+    ) throws {
         let context = ModelContext(container)
         do {
             let uid = userId
@@ -470,29 +483,31 @@ public actor DownloadManager: DownloadInfoProviding {
                 model: CachedDownloadedSegment.self,
                 where: #Predicate { $0.bookId == bid && $0.userId == uid }
             )
-            // The chapter payloads are what the byte total counted alongside the
-            // audio files; leaving them behind would make "deleted" reclaim less
-            // than the screen said it would.
-            try context.delete(
-                model: CachedChapter.self,
-                where: #Predicate { $0.bookId == bid && $0.userId == uid }
-            )
-            // The quiz and manifest payloads this download wrote are counted in
-            // the same total, and nothing else can ever reach them once the
-            // record is gone. A quiz the reader has answered is exempt: those
-            // choices are user work, not the download's cached copy.
-            let reclaimableQuiz = DownloadPayload.reclaimableQuizStatusRaw
-            try context.delete(
-                model: CachedQuizState.self,
-                where: #Predicate {
-                    $0.bookId == bid && $0.userId == uid && $0.statusRaw == reclaimableQuiz
-                }
-            )
-            let manifestRowID = CachedManifest.makeRowId(userId: userId, bookId: bookId)
-            try context.delete(
-                model: CachedManifest.self,
-                where: #Predicate { $0.rowId == manifestRowID }
-            )
+            if reclaimingCachedPayload {
+                // The chapter payloads are what the byte total counted alongside
+                // the audio files; leaving them behind would make "deleted"
+                // reclaim less than the screen said it would.
+                try context.delete(
+                    model: CachedChapter.self,
+                    where: #Predicate { $0.bookId == bid && $0.userId == uid }
+                )
+                // The quiz and manifest payloads this download wrote are counted
+                // in the same total, and nothing else can ever reach them once
+                // the record is gone. A quiz the reader has answered is exempt:
+                // those choices are user work, not the download's cached copy.
+                let reclaimableQuiz = DownloadPayload.reclaimableQuizStatusRaw
+                try context.delete(
+                    model: CachedQuizState.self,
+                    where: #Predicate {
+                        $0.bookId == bid && $0.userId == uid && $0.statusRaw == reclaimableQuiz
+                    }
+                )
+                let manifestRowID = CachedManifest.makeRowId(userId: userId, bookId: bookId)
+                try context.delete(
+                    model: CachedManifest.self,
+                    where: #Predicate { $0.rowId == manifestRowID }
+                )
+            }
             let rowID = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
             let descriptor = FetchDescriptor<CachedBookDownload>(
                 predicate: #Predicate { $0.rowId == rowID }
@@ -509,7 +524,19 @@ public actor DownloadManager: DownloadInfoProviding {
 
     // MARK: - Storage accounting + eviction
 
-    /// Enforces the storage cap by evicting the oldest completed downloads (LRU).
+    /// Enforces the storage cap by evicting the oldest settled downloads (LRU).
+    ///
+    /// Only downloads with no run of their own are candidates. Deleting a
+    /// download waits for that book's run to wind down, and this pass runs
+    /// INSIDE the run whose completion triggered it: evicting a book that still
+    /// owns a run would make one transfer wait on another — on itself, for the
+    /// book that just finished — and neither would ever return. The rule is
+    /// therefore structural rather than a special case for the current book.
+    ///
+    /// The book the user just downloaded is consequently not erased in the same
+    /// breath it was reported complete; a later pass, once its run is gone, can
+    /// evict it like any other. A cap smaller than a single book leaves that one
+    /// book over the cap.
     public func enforceStorageCap(userId: String) async {
         guard lifecycleState == .active else { return }
         guard let limitBytes = await MainActor.run(body: { preferences.downloadStorageLimitBytes })
@@ -518,7 +545,7 @@ public actor DownloadManager: DownloadInfoProviding {
         var remaining = inventory.reduce(Int64(0)) { $0 + $1.totalBytes }
         guard remaining > limitBytes else { return }
         let evictable = inventory
-            .filter { $0.status == .downloaded }
+            .filter { $0.status == .downloaded && runs[$0.bookId] == nil }
             .sorted { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
         for download in evictable {
             guard remaining > limitBytes else { break }

@@ -88,7 +88,10 @@ extension DownloadManager {
         try await bg.markDownloadComplete(bookId: bookId, userId: userId)
         publish(DownloadProgress(bookId: bookId, phase: .complete, fractionCompleted: 1))
 
-        // Enforce cap after successful download
+        // Enforce the cap now the transfer is done. This executes inside the
+        // run, whose registration is what keeps the pass from choosing this
+        // very download as a candidate — evicting it would make the run wait on
+        // its own task and never return.
         await enforceStorageCap(userId: userId)
     }
 

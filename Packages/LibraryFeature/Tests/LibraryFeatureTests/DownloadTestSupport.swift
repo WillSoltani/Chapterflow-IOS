@@ -101,6 +101,63 @@ actor StagedDownloadOperation {
     }
 }
 
+/// A transfer whose FIRST run ends at once and whose SECOND run reports
+/// progress in two beats, with a gate between them.
+///
+/// A screen holding the finished observer of the first run can then be caught
+/// rendering the second run's first beat forever.
+actor RelayDownloadOperation {
+    nonisolated let secondReported = AsyncStream<Void>.makeStream()
+    nonisolated let release = AsyncStream<Void>.makeStream()
+    private var invocations = 0
+
+    func run(bookId: String, emit: @Sendable (DownloadProgress) async -> Void) async throws {
+        invocations += 1
+        guard invocations > 1 else { return }
+        await emit(DownloadProgress(
+            bookId: bookId,
+            phase: .downloadingChapters(current: 1, total: 4),
+            fractionCompleted: 0.25
+        ))
+        secondReported.continuation.yield(())
+        for await _ in release.stream { break }
+        try Task.checkCancellation()
+        await emit(DownloadProgress(
+            bookId: bookId,
+            phase: .downloadingChapters(current: 3, total: 4),
+            fractionCompleted: 0.6
+        ))
+        let blocker = AsyncStream<Void>.makeStream()
+        await withTaskCancellationHandler {
+            for await _ in blocker.stream {}
+        } onCancel: {
+            blocker.continuation.finish()
+        }
+        try Task.checkCancellation()
+    }
+}
+
+/// Holds the manager so an injected transfer can call back into the very
+/// manager that is running it.
+actor ManagerBox {
+    private var manager: DownloadManager?
+
+    func set(_ manager: DownloadManager) { self.manager = manager }
+
+    /// Deletes the download of the book whose run is calling this.
+    func deleteOwnDownload(bookId: String, userId: String) async {
+        try? await manager?.deleteBookDownload(bookId: bookId, userId: userId)
+    }
+}
+
+/// Main-actor flag so a bounded wait can observe work finishing in another
+/// task without an unsafe capture.
+@MainActor
+final class CompletionFlag {
+    private(set) var isSet = false
+    func set() { isSet = true }
+}
+
 // MARK: - Harness
 
 /// One account's download stack over an in-memory store, wired to stubbed
