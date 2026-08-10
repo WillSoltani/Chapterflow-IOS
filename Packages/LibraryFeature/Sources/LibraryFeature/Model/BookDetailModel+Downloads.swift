@@ -21,11 +21,14 @@ extension BookDetailModel {
     /// Re-reads verified state, keeping a failure this screen watched happen
     /// when the durable record has nothing to say about it.
     ///
-    /// A run can fail before anything durable exists — a session torn down
-    /// mid-tap has no record at all — and re-reading would then demote the
-    /// reason to "not downloaded", discarding it on the same run loop that
-    /// produced it. An absent record does not contradict an observed failure,
-    /// so the observed one stands; any record that IS there outranks it.
+    /// A run can fail with nothing durable behind it. A tap that lands on a
+    /// torn-down session is refused before any record is opened, and a run whose
+    /// failure write does not land leaves none either; in both cases the manager
+    /// has nothing to say afterwards and re-reading would demote the reason to
+    /// "not downloaded" on the same run loop that produced it — the tap then
+    /// reads as having silently done nothing. An absent record does not
+    /// contradict an observed failure, so the observed one stands; any record
+    /// that IS there outranks it.
     func refreshDownloadState(observedFailure: String?) async {
         guard let manager = downloadManager, let accountID else { return }
         let availability = await manager.downloadAvailability(bookId: bookId, userId: accountID)

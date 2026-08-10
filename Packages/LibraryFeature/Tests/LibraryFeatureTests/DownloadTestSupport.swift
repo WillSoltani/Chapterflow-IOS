@@ -101,6 +101,35 @@ actor StagedDownloadOperation {
     }
 }
 
+/// A transfer that reports progress, waits, then reports a failure and ends.
+///
+/// The failure reaches every screen watching the run, but no durable record is
+/// written behind it — the shape of a run whose `markDownloadFailed` write did
+/// not land. Only the screen that watched it then holds the reason.
+actor ReportedFailureOperation {
+    nonisolated let started = AsyncStream<Void>.makeStream()
+    nonisolated let release = AsyncStream<Void>.makeStream()
+    private let message: String
+
+    init(message: String) { self.message = message }
+
+    func run(bookId: String, emit: @Sendable (DownloadProgress) async -> Void) async throws {
+        await emit(DownloadProgress(
+            bookId: bookId,
+            phase: .downloadingChapters(current: 1, total: 4),
+            fractionCompleted: 0.25
+        ))
+        started.continuation.yield(())
+        for await _ in release.stream { break }
+        try Task.checkCancellation()
+        await emit(DownloadProgress(
+            bookId: bookId,
+            phase: .failed(message),
+            fractionCompleted: 0.25
+        ))
+    }
+}
+
 /// A transfer whose FIRST run ends at once and whose SECOND run reports
 /// progress in two beats, with a gate between them.
 ///

@@ -128,6 +128,84 @@ struct DownloadFailureAndReclaimTests {
         )
     }
 
+    @Test("a tap a torn-down session cannot serve says so, instead of doing nothing")
+    func tapOnATornDownSessionKeepsItsReason() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-inactive-tap")
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: FakeBookDetailRepository(
+                manifest: harness.manifest,
+                state: BookDetailModelTests.inProgressState,
+                entitlement: BookDetailModelTests.proEntitlement()
+            ),
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        await model.fetch()
+        #expect(model.hasAuthoritativeStartedState)
+
+        // The account is torn down — a sign out, an account switch — before the
+        // tap lands. The manager refuses new work and answers "not downloaded"
+        // to every question, so nothing durable will ever exist for this tap.
+        await harness.manager.invalidate()
+
+        model.startDownload()
+        // The observer leaves the slot live only until its trailing re-read has
+        // returned, so this waits for the very re-read that could retract the
+        // message rather than sampling the screen mid-flight.
+        await waitUntil { !model.downloadObserver.isLive }
+
+        #expect(
+            model.downloadState == .failed(DownloadError.inactive.errorDescription ?? ""),
+            "a tap that silently reverts to 'Download for offline use' tells the user nothing"
+        )
+    }
+
+    @Test("a re-entered screen keeps the failure of the transfer it joined")
+    func joinedTransferFailureSurvivesTheReRead() async throws {
+        let message = "The transfer stopped."
+        let operation = ReportedFailureOperation(message: message)
+        var started = operation.started.stream.makeAsyncIterator()
+        let harness = try await DownloadHarness.make(
+            namespace: "account-v1-reclaim-joined-failure",
+            operation: { bookId, _, emit in try await operation.run(bookId: bookId, emit: emit) }
+        )
+        // A transfer started elsewhere — the library row, the resume lane — that
+        // is already reporting progress.
+        let stream = await harness.manager.downloadBook(
+            bookId: Self.bookId, userId: Self.accountA
+        )
+        _ = await started.next()
+
+        // The screen is re-entered mid-transfer and joins the run in flight.
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: FakeBookDetailRepository(
+                manifest: harness.manifest,
+                entitlement: BookDetailModelTests.proEntitlement()
+            ),
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        await model.refreshDownloadState()
+        #expect(model.downloadState == .inProgress(fraction: 0.25))
+        #expect(model.downloadObserver.isLive, "the screen is following the running transfer")
+
+        // The run fails with nothing durable behind it, exactly as a run whose
+        // failure write never landed does.
+        operation.release.continuation.yield(())
+        operation.release.continuation.finish()
+        await waitUntil { !model.downloadObserver.isLive }
+
+        #expect(
+            model.downloadState == .failed(message),
+            "the screen watched this transfer fail; a re-read with nothing to say cannot deny it"
+        )
+
+        var events = stream.makeAsyncIterator()
+        while await events.next() != nil {}
+    }
+
     // MARK: - Reclaiming everything the download wrote
 
     @Test("removing a download leaves the reader's cache for a book that was never downloaded")
