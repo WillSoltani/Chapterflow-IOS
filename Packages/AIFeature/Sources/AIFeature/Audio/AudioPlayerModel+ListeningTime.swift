@@ -52,6 +52,11 @@ extension AudioPlayerModel {
     /// across a book change can tag one interval to the newer book. Losing the
     /// time outright was the worse answer; flushing at the boundary is part of
     /// the durable hand-off routed to WP-AUDIO-02.
+    ///
+    /// Carrying is only truthful because ``AudioPlayerModel/play(bookId:chapterNumber:offlineDirectory:startAt:)``
+    /// calls ``parkListening()`` before it loads. The bank this resumes on top
+    /// of therefore ends at the old chapter's last audible instant; the silent
+    /// plan fetch and queue rebuild in between are outside every interval.
     func beginListening() {
         listeningAccrual.resume(at: listeningClock())
     }
@@ -69,7 +74,7 @@ extension AudioPlayerModel {
 
     /// Banks what was really listened to and STOPS the clock. Everything that
     /// happens after this — a pause, an interruption, an unplugged headphone, a
-    /// session boundary — contributes zero.
+    /// session boundary, the silent load of the next chapter — contributes zero.
     func parkListening() {
         listeningAccrual.park(at: listeningClock())
     }

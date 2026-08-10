@@ -37,7 +37,7 @@ struct ListeningTimeAccountingTests {
         }
     }
 
-    private func makeModel(clock: Clock, repository: FakeAudioRepository = .init()) -> AudioPlayerModel {
+    private func makeModel(clock: Clock, repository: any AudioRepository = FakeAudioRepository()) -> AudioPlayerModel {
         let suite = "ListeningTimeAccountingTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         return AudioPlayerModel(
@@ -301,6 +301,54 @@ struct ListeningTimeAccountingTests {
         await model.stopForSessionBoundary()
     }
 
+    @Test("switching chapters mid-play credits the tail, never the silent load")
+    func chapterSwitchWhilePlayingDoesNotBankTheLoadSilence() async throws {
+        // The scenario the carry exists for: the listener picks the next chapter
+        // WHILE the current one is playing, so the accrual is still measuring
+        // when `play()` runs.
+        //
+        // Nothing else parks it. `AudioPlayer.loadChapter` fetches the plan and
+        // `rebuildQueue` pauses the queue player (`AudioPlayer.swift:210`)
+        // without emitting `.playingChanged(false)`. `play()` then calls
+        // `setRate`, whose `.rateChanged` folds [last observation → now] in one
+        // go — and that span contains the whole plan fetch, during which the
+        // player was SILENT. The deployed route adds every millisecond it is
+        // handed (`book-metrics-repo.ts:111`), so the load latency would be
+        // posted as listening the app never measured.
+        let clock = Clock()
+        let repository = FakeAudioRepository()
+        // Only the first chapter-2 fetch is slow, so neither the concurrent
+        // prefetch of chapter 3 nor an expiry-recovery refetch can move the
+        // clock: the arithmetic below is exact and free of wall-clock sleeps.
+        let slowLoad = SlowLoadingRepository(base: repository, costedChapter: 2) {
+            clock.advance(20)
+        }
+        let model = makeModel(clock: clock, repository: slowLoad)
+        try await model.player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+        beginSession(model)
+
+        // 30 s of real chapter-1 listening, still measuring — no pause, no park.
+        clock.advance(30)
+        #expect(model.listeningAccrual.isMeasuring)
+
+        // 20 s of silence burned inside the load. Well under the 90 s
+        // `maxCountedGapSeconds` ceiling, so nothing else would swallow it.
+        await model.play(bookId: "b-atomic-habits", chapterNumber: 2)
+        #expect(await repository.fetchCallCount >= 1)
+
+        // 10 s of real chapter-2 listening.
+        clock.advance(10)
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        // 40 s were listened to; 20 s of load silence were not. The pre-fix
+        // producer posted 60.
+        #expect(await repository.postedListeningSeconds == [40.0])
+        #expect(model.listeningAccrual.unconfirmedMs == 0)
+
+        await model.stopForSessionBoundary()
+    }
+
     // MARK: - Account boundary
 
     @Test("a finalized session boundary discards unposted listening time")
@@ -315,5 +363,73 @@ struct ListeningTimeAccountingTests {
         // The account is gone; its unposted minutes must not be credited to
         // whoever signs in next.
         #expect(model.listeningAccrual.unconfirmedMs == 0)
+    }
+}
+
+/// A repository whose plan fetch COSTS wall clock on the injected test clock.
+///
+/// A chapter load is silent for as long as the network takes, and that silence
+/// is the seam the producer must not bank. `FakeAudioRepository` returns
+/// instantly, so the seam is invisible to it; this wrapper makes the load take
+/// measurable time on the same clock the accrual reads, without a real sleep.
+/// Everything else is forwarded to the wrapped fake, which stays the single
+/// recorder of what reached the wire.
+private actor SlowLoadingRepository: AudioRepository {
+    private let base: FakeAudioRepository
+    private let costedChapter: Int
+    /// Advances the test clock. Invoked at most once, before the first fetch of
+    /// ``costedChapter`` is served.
+    private let chargeLoadLatency: @Sendable () -> Void
+    private var hasCharged = false
+
+    init(
+        base: FakeAudioRepository,
+        costedChapter: Int,
+        chargeLoadLatency: @escaping @Sendable () -> Void
+    ) {
+        self.base = base
+        self.costedChapter = costedChapter
+        self.chargeLoadLatency = chargeLoadLatency
+    }
+
+    func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
+        // Charged ONCE, and only for the chapter under test. The concurrent
+        // prefetch of the following chapter, and any expiry-recovery refetch the
+        // unreachable fake asset URLs provoke, must not move the clock — the
+        // arithmetic under assertion has to be a function of the test's own
+        // `advance` calls, never of when a background task happened to run.
+        if chapterNumber == costedChapter, !hasCharged {
+            hasCharged = true
+            chargeLoadLatency()
+        }
+        return try await base.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
+    }
+
+    func downloadSegment(
+        remoteURL: URL,
+        segmentId: String,
+        to directory: URL
+    ) async throws -> URL {
+        try await base.downloadSegment(remoteURL: remoteURL, segmentId: segmentId, to: directory)
+    }
+
+    nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {
+        base.localURL(for: segmentId, in: directory)
+    }
+
+    func postAudioSessionEvent(
+        event: String,
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String?,
+        listeningSeconds: Double?
+    ) async throws {
+        try await base.postAudioSessionEvent(
+            event: event,
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            sessionId: sessionId,
+            listeningSeconds: listeningSeconds
+        )
     }
 }

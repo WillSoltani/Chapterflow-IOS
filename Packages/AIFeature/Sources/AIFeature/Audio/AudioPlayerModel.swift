@@ -117,6 +117,19 @@ public final class AudioPlayerModel {
         startAt: Double = 0
     ) async {
         guard acceptsSessionWork else { return }
+        // Stop the clock BEFORE the load. `play()` runs on every chapter change,
+        // and the load is silent: `AudioPlayer.loadChapter` fetches the plan and
+        // `rebuildQueue` pauses the queue player (`AudioPlayer.swift:210`)
+        // without emitting `.playingChanged(false)`, so nothing else parks the
+        // accrual. Left measuring, the very next `.rateChanged` below folds
+        // [last observation of the OLD chapter → now] in one go — the real tail
+        // PLUS the whole plan fetch and queue rebuild, seconds of silence the
+        // app never measured — and the deployed route adds every millisecond it
+        // is handed (`book-metrics-repo.ts:111`). Parking banks the true tail,
+        // makes that fold a no-op (`observeListening` guards on `isMeasuring`),
+        // and leaves `beginListening()` to credit only from the new chapter's
+        // first instant. It does NOT discard: `park` banks, it never clears.
+        parkListening()
         let generation = lifecycleGeneration
         self.offlineDirectory = offlineDirectory
         phase = .loading
@@ -460,41 +473,11 @@ public final class AudioPlayerModel {
     }
 
     // MARK: - MPNowPlayingInfoCenter
-
-    private func updateNowPlaying(
-        plan: AudioNarrationPlan,
-        time: Double,
-        timeline: AudioTimeline
-    ) {
-        var info: [String: Any] = [:]
-        info[MPMediaItemPropertyTitle] = plan.chapterTitle ?? "Chapter \(plan.chapterNumber)"
-        info[MPMediaItemPropertyAlbumTitle] = plan.bookTitle ?? ""
-        info[MPMediaItemPropertyPlaybackDuration] = timeline.totalDuration
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        info[MPNowPlayingInfoPropertyPlaybackRate] = Double(rate)
-
-        #if canImport(UIKit)
-        if let artwork = makeArtworkImage(emoji: plan.coverEmoji, colorHex: plan.coverColor) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
-                boundsSize: CGSize(width: 600, height: 600)
-            ) { _ in artwork }
-        }
-        #endif
-
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func updateNowPlayingTime(_ time: Double) {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func updateNowPlayingPlayingState(_ playing: Bool) {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(rate) : 0.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
+    //
+    // `updateNowPlaying(plan:time:timeline:)`, `updateNowPlayingTime(_:)` and
+    // `updateNowPlayingPlayingState(_:)` live in `AudioPlayerModel+Platform.swift`
+    // with the rest of the OS-integration surface. They are lock-screen
+    // metadata only — they neither measure nor post listening time.
 
     // MARK: - MPRemoteCommandCenter
 
