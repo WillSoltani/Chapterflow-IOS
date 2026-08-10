@@ -160,16 +160,33 @@ struct NativeContractSurfaceTests {
         #expect(report.mechanicalDriftCount == 1)
         #expect(report.resolvedLedgerDriftCount == 2)
         #expect(report.mechanicalDrifts.map(\.operationId) == ["quiz-check.post"])
-        // 12, not 10: WP-CONTRACT-03 also RECORDED two drifts it uncovered
-        // rather than papering over them — reading-sessions.post [idempotency]
-        // (the deployed route is an unconditional ADD that reads no
-        // Idempotency-Key: book-metrics-repo.ts:111) and audio-sessions.post
-        // [increment_source] (the AIFeature producer derives the increment from
-        // media position, not wall clock). Both are open_routed.
-        #expect(report.semanticFindingCount == 12)
+        // 13, not 10: WP-CONTRACT-03 also RECORDED the drifts it uncovered
+        // rather than papering over them. The report carries every non-
+        // mechanical ledger entry, open and closed alike, so this count tracks
+        // what is written down, not what is still broken:
+        //  • reading-sessions.post [idempotency] — OPEN against the backend,
+        //    which performs an unconditional ADD and reads no Idempotency-Key
+        //    (book-metrics-repo.ts:111);
+        //  • audio-sessions.post [increment_source] — CLOSED in round 2: the
+        //    AIFeature producer measures wall clock, not media position;
+        //  • audio-sessions.post [durability] — OPEN, routed to WP-AUDIO-02:
+        //    listening has no outbox kind, so an unaccepted increment does not
+        //    survive the process (round 4 carries it across chapter changes,
+        //    which is the in-memory half only).
+        #expect(report.semanticFindingCount == 13)
         let semanticKeys = Set(report.semanticRoutedFindings.map { "\($0.operationId)[\($0.dimension)]" })
         #expect(semanticKeys.contains("reading-sessions.post[idempotency]"))
         #expect(semanticKeys.contains("audio-sessions.post[increment_source]"))
+        #expect(semanticKeys.contains("audio-sessions.post[durability]"))
+        // Recorded status is asserted, not just presence: a routed entry that
+        // is quietly flipped to closed must fail this test.
+        let statuses = Dictionary(
+            report.semanticRoutedFindings.map { ("\($0.operationId)[\($0.dimension)]", $0.status) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        #expect(statuses["reading-sessions.post[idempotency]"] == "open_routed")
+        #expect(statuses["audio-sessions.post[increment_source]"] == "closed")
+        #expect(statuses["audio-sessions.post[durability]"] == "open_routed")
         #expect(report.mechanicalDrifts.allSatisfy { $0.documented })
     }
 

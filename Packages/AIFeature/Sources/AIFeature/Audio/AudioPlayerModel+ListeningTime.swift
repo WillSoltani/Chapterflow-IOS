@@ -22,9 +22,27 @@ extension AudioPlayerModel {
 
     // MARK: - Measurement
 
-    /// Starts a fresh measured session at the current instant.
+    /// Starts measuring at the current instant, KEEPING whatever the previous
+    /// sitting measured and the server has not accepted yet.
+    ///
+    /// `play()` runs on every chapter change, and it used to replace the
+    /// accrual wholesale. That threw away real listening: a chapter finished
+    /// offline (or with a failing post in flight) banked its minutes here, and
+    /// picking the next chapter — the most ordinary thing a listener does —
+    /// silently deleted them. The bank is not chapter-scoped; it is time the
+    /// user actually spent, and the deployed route credits it to the DAY
+    /// (`…/reading-sessions/route.ts:56-60`), not to a chapter.
+    ///
+    /// Re-anchoring instead of replacing also keeps an interval that is still
+    /// on the wire owned by the sender that holds its token, so its
+    /// `confirmPost`/`releasePost` still lands on the accrual that minted it.
+    /// ``ReadingSessionAccrual/resume(at:)`` never credits the gap between the
+    /// two sittings — only time measured from this instant forward.
+    ///
+    /// The one place that DOES discard is `stopForSessionBoundary()`: the
+    /// account is gone, so its unposted minutes belong to nobody.
     func beginListening() {
-        listeningAccrual = ReadingSessionAccrual(startedAt: listeningClock())
+        listeningAccrual.resume(at: listeningClock())
     }
 
     /// Banks the stretch since the previous observation and re-anchors.

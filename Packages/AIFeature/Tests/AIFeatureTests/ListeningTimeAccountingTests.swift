@@ -265,6 +265,42 @@ struct ListeningTimeAccountingTests {
         #expect(json["deltaMs"] as? Int == 45_000)
     }
 
+    // MARK: - Chapter changes
+
+    @Test("listening the server has not accepted survives picking another chapter")
+    func unconfirmedListeningSurvivesAChapterChange() async throws {
+        // `play()` runs on every chapter change. It used to replace the accrual
+        // wholesale, so measured-but-unaccepted listening — a chapter finished
+        // offline, or simply before the 30 s heartbeat came round — was deleted
+        // by the most ordinary thing a listener does next. The bank is not
+        // chapter-scoped: the deployed route credits it to the reading DAY
+        // (`…/reading-sessions/route.ts:56-60`).
+        let clock = Clock()
+        let repository = FakeAudioRepository()
+        let model = try await makeLoadedModel(clock: clock, repository: repository)
+        beginSession(model)
+
+        clock.advance(30)
+        model.handle(.playingChanged(false))
+        #expect(model.listeningAccrual.unconfirmedMs == 30_000)
+        // Nothing has been offered yet, so nothing can have been accepted.
+        #expect(await repository.sessionEventCount == 0)
+
+        await model.play(bookId: "b-atomic-habits", chapterNumber: 2)
+        // The 30 s are still owed to the user, not discarded with the chapter.
+        #expect(model.listeningAccrual.unconfirmedMs == 30_000)
+
+        // The gap between the two sittings is never credited — only clock that
+        // passes from the new chapter's first instant.
+        clock.advance(10)
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+        #expect(await repository.postedListeningSeconds == [40.0])
+        #expect(model.listeningAccrual.unconfirmedMs == 0)
+
+        await model.stopForSessionBoundary()
+    }
+
     // MARK: - Account boundary
 
     @Test("a finalized session boundary discards unposted listening time")

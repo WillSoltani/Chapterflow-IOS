@@ -296,7 +296,7 @@
     }
   ],
   "schemaVersion": "chapterflow-native-contract-drift-report-v1",
-  "semanticFindingCount": 12,
+  "semanticFindingCount": 13,
   "semanticRoutedFindings": [
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:44-49,66-70",
@@ -515,6 +515,27 @@
       "routedTo": "WP-CONTRACT-03 round 2 / Packages/AIFeature (write root opened by root adjudication)",
       "severity": "major",
       "status": "closed"
+    },
+    {
+      "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60; app/app/api/book/_lib/book-metrics-repo.ts:111",
+      "backendSurface": "the route accepts one additive increment per request and credits it to the reading DAY selected by occurredAt (route.ts:56-60), so an increment posted minutes or hours late is still credited to the day it was listened — but only if something survived to post it",
+      "clientMitigation": "Round 4 closes the in-memory half that was losing time without any new durable path: beginListening() no longer replaces the accrual on every play(), so measured-but-unaccepted listening is carried across a chapter change instead of being deleted by the most ordinary thing a listener does next. ReadingSessionAccrual.resume(at:) never credits the gap between the two sittings, and an interval still on the wire keeps the accrual that minted its token, so its confirmPost/releasePost still lands. Pinned by ListeningTimeAccountingTests.unconfirmedListeningSurvivesAChapterChange. This does NOT make listening durable across a process death — only the outbox path above does.",
+      "dimension": "durability",
+      "finding": "WP-CONTRACT-03 round 4",
+      "fixSpec": "Give listening the durability reading already has, in four parts. (1) Persistence: add MutationKind.listeningSession with a payload mirroring the audio wire body — { event, bookId, chapterNumber, sessionId, deltaMs, occurredAt } — plus its schema migration; audio is keyed by chapterNUMBER, so the existing ReadingSessionPayload (chapterId) cannot carry it unchanged. (2) SyncEngine: a dispatchListeningSession case that rebuilds Endpoints.postAudioSessionEvent(event:bookId:chapterNumber:sessionId:listeningSeconds:) from the row and deletes the row on acceptance, exactly as dispatchReadingSession does, so a replayed drain transmits nothing. (3) AIFeature: on every path where the player stops being observable — stopForSessionBoundary, chapter teardown, and the scene leaving the foreground — park the accrual, take ReadingSessionAccrual.claimAllForHandOff(at:), enqueue each claimed interval durably, and hand anything the outbox refuses back with returnUnrecorded(_:) so it stays banked instead of being reported recorded. The interval a post is still transmitting must NOT be claimed (the route is an unconditional ADD); when that post fails, releasePost(_:) hands it to its sender, which enqueues it. (4) Identity: key the row audio-session:<bookId>:<chapterNumber>:<sessionIdentity>:<accrual token> on the unique PendingMutation column, where sessionIdentity is minted per AudioPlayerModel instance and is never a shared literal — the accrual's token counter restarts at 1 per model, so a constant collides across sittings and the second row is reported durable while its time is dropped (the same trap closed for reading in WP-CONTRACT-03 round 4, minor 1). The account boundary keeps discarding: the unposted minutes of a signed-out account belong to nobody.",
+      "impact": "Listening measured offline, or refused by the server, is lost when the process ends: a commute listened to in airplane mode records zero minutes. Reading time has the SYNC-03 outbox for exactly this (ReaderModel.onDisappear/onEnterBackground -> enqueueUnpostedReadingSession); listening has no equivalent, so the two halves of the same daily total are not equally durable.",
+      "iosConsumers": [
+        "Packages/Networking/Sources/Networking/Endpoint.swift (postAudioSessionEvent)",
+        "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift (has no listening-session case)",
+        "Packages/Persistence/Sources/Persistence/Offline (MutationKind has no listening-session kind)"
+      ],
+      "iosProducer": "AudioPlayerModel listening accrual@Packages/AIFeature/Sources/AIFeature/Audio/AudioPlayerModel+ListeningTime.swift",
+      "iosSurface": "measured listening lives only in AudioPlayerModel.listeningAccrual, an in-memory value; an increment the server did not accept has no durable owner, and there is no outbox kind or wire payload that could carry one",
+      "operationId": "audio-sessions.post",
+      "resolutionOwner": "ios",
+      "routedTo": "WP-AUDIO-02 / Packages/AIFeature + Packages/Persistence + Packages/SyncEngine (a new outbox kind and its wire payload are outside the WP-CONTRACT-03 write roots, which cover wire consumers only)",
+      "severity": "major",
+      "status": "open_routed"
     }
   ],
   "undocumentedDriftCount": 0,
