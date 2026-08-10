@@ -270,6 +270,56 @@ struct DownloadHonestStateTests {
         while await events.next() != nil {}
     }
 
+    @Test("a screen whose earlier observer has ended still follows the next transfer")
+    func aFinishedObserverDoesNotFreezeTheRow() async throws {
+        let relay = RelayDownloadOperation()
+        var reported = relay.secondReported.stream.makeAsyncIterator()
+        let harness = try await DownloadHarness.make(
+            namespace: "account-v1-honest-frozen-observer",
+            operation: { bookId, _, emit in try await relay.run(bookId: bookId, emit: emit) }
+        )
+        let model = BookDetailModel(
+            bookId: Self.bookId,
+            repository: FakeBookDetailRepository(
+                manifest: harness.manifest,
+                state: BookDetailModelTests.inProgressState,
+                entitlement: BookDetailModelTests.proEntitlement()
+            ),
+            downloadManager: harness.manager,
+            accountID: Self.accountA
+        )
+        await model.fetch()
+
+        // A first transfer this screen watched, which has since ended. Its
+        // observer task is finished but still sits in the model's slot.
+        model.startDownload()
+        await waitUntil { model.downloadState == .notDownloaded }
+        // Wait for that observer to be provably done, so what follows can only
+        // be explained by a NEW attachment and not by its trailing re-read.
+        await waitUntil { !model.downloadObserver.isLive }
+        #expect(model.downloadObserver.isRunning, "the finished observer still occupies the slot")
+
+        // A second transfer is running for this book — started elsewhere, e.g.
+        // the library row or the background resume lane.
+        let stream = await harness.manager.downloadBook(bookId: Self.bookId, userId: Self.accountA)
+        _ = await reported.next()
+
+        await model.refreshDownloadState()
+        #expect(model.downloadState == .inProgress(fraction: 0.25))
+
+        relay.release.continuation.yield(())
+        relay.release.continuation.finish()
+        await waitUntil { model.downloadState == .inProgress(fraction: 0.6) }
+        #expect(
+            model.downloadState == .inProgress(fraction: 0.6),
+            "a screen that read a running transfer once must keep following it, not freeze"
+        )
+
+        await harness.manager.cancelAll()
+        var events = stream.makeAsyncIterator()
+        while await events.next() != nil {}
+    }
+
     @Test("an explicitly cancelled download is never restarted by the background lane")
     func cancelledDownloadIsNotAutoResumed() async throws {
         let gate = GatedDownloadOperation()

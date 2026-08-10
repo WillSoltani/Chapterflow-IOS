@@ -43,7 +43,10 @@ extension BookDetailModel {
     ///
     /// Joining never starts work: with nothing in flight there is nothing to
     /// follow, so a re-appearance can never become a download the user did not
-    /// ask for. A model that already owns an observer keeps it.
+    /// ask for. A model that already owns a LIVE observer keeps it — an
+    /// observer that has already ended is not one, and treating the slot it
+    /// still occupies as "already following" is exactly how a row ends up
+    /// frozen at the fraction it read once.
     private func followRunningDownload(manager: DownloadManager) async {
         switch downloadState {
         case .queued, .inProgress:
@@ -51,7 +54,7 @@ extension BookDetailModel {
         case .notDownloaded, .paused, .downloaded, .failed:
             return
         }
-        guard !downloadObserver.isRunning,
+        guard !downloadObserver.isLive,
               let stream = await manager.observeDownload(bookId: bookId) else { return }
         downloadObserver.start { [weak self] in
             var observedFailure: String?
