@@ -113,11 +113,19 @@ public struct OnboardingPendingCompletionSync {
     /// An absent decision is unknown, not "declined": leaving the sink untouched
     /// is what stops a replay from switching off a reminder the user turned on
     /// in Settings.
+    ///
+    /// Setting `onboardingCompleted` above changes
+    /// ``OnboardingReplayTrigger/hasLeftOnboarding``, which cancels the very
+    /// `.task(id:)` this method is running in — and the draft carrying the answer
+    /// is already gone. The hand-off therefore runs through
+    /// ``deliverOnboardingReminder(to:hour:minute:enabled:)``, which does not
+    /// inherit that cancellation.
     private func deliverReminderChoice(from draft: OnboardingDraft) async {
         guard let sink = reminderSink, let authorized = draft.notificationsAuthorized else {
             return
         }
-        await sink.applyOnboardingReminder(
+        await deliverOnboardingReminder(
+            to: sink,
             hour: draft.reminderHour,
             minute: draft.reminderMinute,
             enabled: authorized

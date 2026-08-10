@@ -174,7 +174,15 @@ public final class OnboardingModel {
             } else {
                 apply(progress)
             }
-            persistDraft(step: currentStep, completionPending: false)
+            // `hasQueuedCompletion`, not `false`. Reaching here means the
+            // completion write is still owed: `flushQueuedCompletion` above
+            // returned `false` while the lighter GET succeeded — a routine
+            // partial outage, since the two are different handlers. Writing
+            // `false` here would erase the durable record while the model still
+            // reports `.queued` and the banner still promises a replay, turning
+            // a deferred write into a silently dropped one that no later launch
+            // can find.
+            persistDraft(step: currentStep, completionPending: hasQueuedCompletion)
         }
     }
 
@@ -380,16 +388,22 @@ public final class OnboardingModel {
     /// An *absent* decision (`nil`) is left alone: that is unknown, not
     /// "declined", and writing `enabled: false` there would silently switch off
     /// a reminder the user had already turned on in Settings.
+    ///
+    /// The hand-off goes through ``deliverOnboardingReminder(to:hour:minute:enabled:)``
+    /// so it cannot inherit the cancellation caused by the very commit that
+    /// requested it — the commit also clears the draft, so a dropped delivery
+    /// here would be unrecoverable rather than merely deferred.
     private func deliverReminderChoice(ticket: UInt64) async {
         guard
             let sink = reminderSink,
-            notificationsAuthorized != nil,
+            let enabled = notificationsAuthorized,
             (try? workPermit.validate(ticket)) != nil
         else { return }
-        await sink.applyOnboardingReminder(
+        await deliverOnboardingReminder(
+            to: sink,
             hour: reminderHour,
             minute: reminderMinute,
-            enabled: notificationsAuthorized == true
+            enabled: enabled
         )
     }
 

@@ -37,14 +37,15 @@ struct ReadingPrefsStepView: View {
             )
             .padding(.top, .cfSpacing48)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: .cfSpacing32) {
-                    toneSection
-                    chapterOrderSection
-                }
-                .padding(.horizontal, .cfSpacing24)
-                .padding(.top, .cfSpacing24)
-                .padding(.bottom, .cfSpacing20)
+            // Scrolls only when it has to. At default type on a normal phone the
+            // two sections fit, and a scroll view that never scrolls just adds
+            // rubber-banding; at accessibility sizes or on an SE the fallback
+            // takes over. It also makes the step provable: `ImageRenderer` does
+            // not rasterise `ScrollView` content, so the render guard below was
+            // blind to everything inside it (see `readingOrderControlIsOnScreen`).
+            ViewThatFits(in: .vertical) {
+                choiceSections
+                ScrollView { choiceSections }
             }
 
             Spacer(minLength: 0)
@@ -58,6 +59,18 @@ struct ReadingPrefsStepView: View {
     }
 
     // MARK: Sections
+
+    /// Everything the user answers on this step. Held as one sub-view so the
+    /// scrolling and non-scrolling variants above cannot drift apart.
+    private var choiceSections: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing32) {
+            toneSection
+            chapterOrderSection
+        }
+        .padding(.horizontal, .cfSpacing24)
+        .padding(.top, .cfSpacing24)
+        .padding(.bottom, .cfSpacing20)
+    }
 
     private var toneSection: some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {

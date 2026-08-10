@@ -3,6 +3,25 @@ import DesignSystem
 
 // MARK: - Notifications step
 
+/// ### What this step may promise (WP-ONB-02, AGENTS §3)
+///
+/// The answer collected here is real: it reaches
+/// ``OnboardingReminderSink`` → `NotificationSettingsModel`, which persists
+/// `readingReminderTime` / `readingReminderEnabled`, syncs them to the account,
+/// and shows them on the Notification Settings screen. Tapping the primary
+/// button really does request iOS notification authorization.
+///
+/// What the app cannot currently do is *deliver*.
+/// `LocalNotificationScheduler.scheduleReadingReminder` is reachable only via
+/// `reschedule(input:)`, which has no production caller — the P9.3 wiring note
+/// in `NotificationsFeature.swift` is an unexecuted instruction — so no daily
+/// `UNCalendarNotificationTrigger` is created on any current path.
+///
+/// The copy below therefore describes the preference write it performs and says
+/// plainly that delivery is not switched on yet, the same standard
+/// ``ReadingPrefsStepView`` applies to the reading-order answer. It previously
+/// claimed "we'll remind you before midnight" and "We remind you at the time you
+/// chose", neither of which the app can keep.
 struct NotificationsStepView: View {
     @Bindable var model: OnboardingModel
 
@@ -45,7 +64,7 @@ struct NotificationsStepView: View {
                     .font(.cfLargeTitle)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("A daily nudge helps you build a reading habit\nthat actually sticks.")
+                Text("Pick the time you want to read each day\nand we'll save it as your reminder.")
                     .font(.cfBody)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -57,20 +76,29 @@ struct NotificationsStepView: View {
     private var benefitsList: some View {
         VStack(alignment: .leading, spacing: .cfSpacing16) {
             NotificationBenefit(
-                icon: "flame",
-                title: "Protect your streak",
-                subtitle: "Never miss a day — we'll remind you before midnight."
+                icon: "clock",
+                title: "Your time, saved",
+                subtitle: "The time you pick becomes your reading-reminder setting."
             )
             NotificationBenefit(
-                icon: "calendar.badge.checkmark",
-                title: "Flexible timing",
-                subtitle: "We remind you at the time you chose — no spam."
+                icon: "arrow.triangle.2.circlepath",
+                title: "On every device",
+                subtitle: "It syncs with your account, so it follows you."
             )
             NotificationBenefit(
                 icon: "lock.slash",
                 title: "Always your choice",
                 subtitle: "Change or disable notifications any time in Settings."
             )
+
+            // Says exactly what the app can do with this answer today. The
+            // scheduler that would fire the reminder has no production caller
+            // yet, so claiming a daily notification here would be a promise the
+            // app cannot keep.
+            Text("Daily reminders aren't sending yet — your time is saved and ready for them.")
+                .font(.cfFootnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, .cfSpacing32)
     }
@@ -84,7 +112,9 @@ struct NotificationsStepView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(OnboardingPrimaryButtonStyle())
-            .accessibilityLabel("Enable Reminders — allow ChapterFlow to send daily notifications")
+            .accessibilityLabel(
+                "Enable Reminders — allow notifications and save your daily reading time"
+            )
 
             // Skipping is truthful about its cost: no daily reminder is
             // scheduled, and the flow says where to change that later.

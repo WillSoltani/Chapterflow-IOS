@@ -45,6 +45,33 @@ final class OnboardingTestEnvironment {
     func tearDown() { defaults.removePersistentDomain(forName: suiteName) }
 }
 
+// MARK: - Cancellation-observing reminder sink
+
+/// A reminder sink that records whether it was handed the answer from a
+/// **cancelled** task.
+///
+/// This is the production sink's failure mode, not a synthetic one:
+/// `NotificationSettingsModel.onAppear()` and `loadIfNeeded` both bail on
+/// `Task.isCancelled`, after which `update(_:)` returns early on
+/// `preferences == nil` and the write silently disappears. A delivery observed
+/// here with `sawCancellation == true` is a delivery production would drop.
+@MainActor
+final class CancellationObservingReminderSink: OnboardingReminderSink {
+    private(set) var sawCancellation = false
+    private(set) var applyCount = 0
+    private(set) var appliedHour: Int?
+    private(set) var appliedMinute: Int?
+    private(set) var appliedEnabled: Bool?
+
+    func applyOnboardingReminder(hour: Int, minute: Int, enabled: Bool) async {
+        if Task.isCancelled { sawCancellation = true }
+        appliedHour = hour
+        appliedMinute = minute
+        appliedEnabled = enabled
+        applyCount += 1
+    }
+}
+
 @MainActor
 func makeOnboardingModel(
     _ account: OnboardingTestAccount,

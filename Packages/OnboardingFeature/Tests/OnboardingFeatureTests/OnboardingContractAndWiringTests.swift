@@ -330,6 +330,96 @@ struct OnboardingContractAndWiringTests {
         #expect(sink.appliedEnabled == nil)
     }
 
+    // MARK: - a confirmed completion cannot cancel its own reminder hand-off
+
+    /// Every delivery site runs inside a SwiftUI `.task`, and the commit that
+    /// triggers the delivery is the commit that tears that task down —
+    /// `onboardingCompleted` dismisses the cover and flips
+    /// `OnboardingReplayTrigger.hasLeftOnboarding`. The production sink no-ops
+    /// under cancellation, and the same commit clears the draft, so an inherited
+    /// cancellation loses the answer permanently.
+    @Test("a replay confirmed from a cancelled task still delivers the reminder answer")
+    func replayDeliversTheReminderEvenWhenItsTaskIsCancelled() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let prefs = account.preferences
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let first = makeOnboardingModel(
+            account,
+            repository: offline,
+            preferences: prefs,
+            notificationsGranted: true
+        )
+        first.currentStep = .notifications
+        first.reminderHour = 7
+        first.reminderMinute = 5
+        await first.requestNotificationsAndAdvance()
+        #expect(account.draftStore.load()?.completionPending == true)
+
+        // Relaunch with network. Cancelling before the task is scheduled makes
+        // `Task.isCancelled` true for the whole body — the same state the real
+        // `.task` is in the instant `onboardingCompleted` flips.
+        let sink = CancellationObservingReminderSink()
+        let second = makeOnboardingModel(
+            account,
+            repository: MockOnboardingRepository(),
+            preferences: prefs,
+            reminderSink: sink
+        )
+        let run = Task { @MainActor in await second.loadProgress() }
+        run.cancel()
+        await run.value
+
+        #expect(prefs.onboardingCompleted == true)
+        #expect(account.draftStore.load() == nil)
+        #expect(sink.applyCount == 1)
+        #expect(sink.sawCancellation == false)
+        #expect(sink.appliedHour == 7)
+        #expect(sink.appliedMinute == 5)
+        #expect(sink.appliedEnabled == true)
+    }
+
+    @Test("the launch-time pending sync delivers the reminder from a cancelled task too")
+    func pendingSyncDeliversTheReminderEvenWhenItsTaskIsCancelled() async {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let prefs = account.preferences
+
+        let offline = MockOnboardingRepository()
+        await offline.setCompleteShouldThrow(AppError.offline)
+        let model = makeOnboardingModel(
+            account,
+            repository: offline,
+            preferences: prefs,
+            notificationsGranted: true
+        )
+        model.currentStep = .notifications
+        model.reminderHour = 6
+        model.reminderMinute = 45
+        await model.requestNotificationsAndAdvance()
+
+        let sink = CancellationObservingReminderSink()
+        let sync = OnboardingPendingCompletionSync(
+            repository: MockOnboardingRepository(),
+            draftStore: account.draftStore,
+            preferences: prefs,
+            reminderSink: sink
+        )
+        // `flush()` sets `onboardingCompleted`, which changes the trigger identity
+        // and so cancels the `.task(id:)` it is running in.
+        let run = Task { @MainActor in await sync.flush() }
+        run.cancel()
+        #expect(await run.value)
+
+        #expect(sink.applyCount == 1)
+        #expect(sink.sawCancellation == false)
+        #expect(sink.appliedHour == 6)
+        #expect(sink.appliedMinute == 45)
+        #expect(sink.appliedEnabled == true)
+    }
+
     // MARK: - the queued promise is kept by a mechanism that actually fires
 
     /// The queued copy tells the user their answers are sent the next time they
