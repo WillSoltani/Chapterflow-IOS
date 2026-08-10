@@ -86,14 +86,18 @@ struct NotificationsStepView: View {
             .buttonStyle(OnboardingPrimaryButtonStyle())
             .accessibilityLabel("Enable Reminders — allow ChapterFlow to send daily notifications")
 
+            // Skipping is truthful about its cost: no daily reminder is
+            // scheduled, and the flow says where to change that later.
             Button {
                 Task { await model.skip() }
             } label: {
-                Text("Maybe Later")
-                    .font(.cfFootnote)
+                Text("Not Now — No Daily Reminder")
+                    .font(.cf(.footnote))
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
             }
-            .accessibilityLabel("Maybe Later — skip notifications and finish setup")
+            .accessibilityLabel("Not now. Finish setup without a daily reminder.")
+            .accessibilityHint("You can turn reminders on later in Settings.")
         }
     }
 }

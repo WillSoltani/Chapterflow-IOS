@@ -240,11 +240,29 @@ public struct AppRootView: View {
                                 preferences: model.sessionCoordinator.preferences,
                                 repository: model.sessionCoordinator.onboardingRepository,
                                 goalStore: model.sessionCoordinator.dailyGoalStore,
+                                draftStore: OnboardingDraftStore(
+                                    store: model.sessionCoordinator.keyValueStore
+                                ),
                                 workPermit: model.sessionCoordinator.workPermit,
-                                analytics: model.sessionCoordinator.analytics
+                                analytics: model.sessionCoordinator.analytics,
+                                reminderSink: OnboardingReminderBridge(
+                                    settings: model.sessionCoordinator.notificationSettingsModel
+                                )
                             )
                         }
                         #endif
+                        // Replays an onboarding completion the user finished
+                        // offline. Without it the queued state would be a
+                        // promise the app never keeps.
+                        .task(id: model.sessionCoordinator.activeAccountID) {
+                            await OnboardingPendingCompletionSync(
+                                repository: model.sessionCoordinator.onboardingRepository,
+                                draftStore: OnboardingDraftStore(
+                                    store: model.sessionCoordinator.keyValueStore
+                                ),
+                                preferences: model.sessionCoordinator.preferences
+                            ).flush()
+                        }
                 } else {
                     SessionTransitionProgressView(kind: .switchingAccounts)
                 }

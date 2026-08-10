@@ -88,17 +88,21 @@ struct OnboardingModelTests {
 
     private func makeModel(
         progress: OnboardingServerProgress? = nil,
+        completed: Bool? = nil,
         preferences: AppPreferences? = nil
     ) -> ModelFixture {
         let suite = "com.cf.tests.onboarding.\(UUID().uuidString)"
         let goalSuite = "com.cf.tests.onboarding.goal.\(UUID().uuidString)"
         let prefs = preferences ?? AppPreferences(defaults: UserDefaults(suiteName: suite)!)
         let goalStore = DailyGoalStore(defaults: UserDefaults(suiteName: goalSuite)!)
-        let repo = MockOnboardingRepository(stubbedProgress: progress)
+        let repo = MockOnboardingRepository(stubbedProgress: progress, stubbedCompleted: completed)
         let model = OnboardingModel(
             preferences: prefs,
             repository: repo,
             goalStore: goalStore,
+            draftStore: OnboardingDraftStore(
+                store: KeyValueStore(defaults: UserDefaults(suiteName: suite)!)
+            ),
             workPermit: SessionWorkPermit()
         )
         return ModelFixture(model: model, repo: repo, prefs: prefs, goalStore: goalStore)
@@ -129,6 +133,7 @@ struct OnboardingModelTests {
             preferences: prefs,
             repository: repo,
             goalStore: goalStore,
+            draftStore: OnboardingDraftStore(store: KeyValueStore(defaults: defaults)),
             workPermit: SessionWorkPermit()
         )
         #expect(model.readingTone == .competitive)
@@ -360,5 +365,9 @@ extension MockOnboardingRepository {
 
     func setSaveShouldThrow(_ error: any Error) {
         saveShouldThrow = error
+    }
+
+    func setCompleteShouldThrow(_ error: (any Error)?) {
+        completeShouldThrow = error
     }
 }

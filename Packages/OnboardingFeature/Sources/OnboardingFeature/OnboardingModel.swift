@@ -8,11 +8,21 @@ import CoreKit
 
 /// The view model that drives the first-run onboarding flow.
 ///
-/// Responsibilities:
-/// - Load existing server progress on startup (enables resume after interruption).
-/// - Track the current step and the user's accumulated selections.
-/// - Persist each step's choices to the server, to `AppPreferences`, and to `DailyGoalStore`.
-/// - Advance through steps, completing or skipping the flow.
+/// ### Truth model (CF-046)
+///
+/// - **The server owns completion.** `preferences.onboardingCompleted` is set
+///   only after `POST /complete` is acknowledged, or after the user explicitly
+///   chooses to continue with a *durably queued* completion.
+/// - **The device owns resume.** Every answer is written to
+///   ``OnboardingDraftStore`` before any network call, so a background, kill,
+///   relaunch, or flat network resumes the run instead of restarting it.
+/// - **Unknown is not empty.** A failed or silent server answer never clears the
+///   local draft, never grants completion, and never re-onboards a user the
+///   server has already marked complete.
+///
+/// All durable state is account-scoped by construction: the preferences, goal
+/// store, and draft store handed in at the composition root already carry the
+/// active account's key prefix.
 @Observable
 @MainActor
 public final class OnboardingModel {
@@ -25,6 +35,13 @@ public final class OnboardingModel {
 
     /// `true` while a server request is in flight.
     public private(set) var isLoading: Bool = false
+
+    /// What the flow can currently claim about finishing onboarding.
+    /// Internal setter lets render-guard tests (via `@testable import`) seed a state.
+    public internal(set) var completionState: OnboardingCompletionState = .idle
+
+    /// `true` when a finished run is durably recorded but not yet server-confirmed.
+    public internal(set) var hasQueuedCompletion: Bool = false
 
     // MARK: User selections
 
@@ -47,13 +64,20 @@ public final class OnboardingModel {
     /// Minute component of the daily reminder time, 0–59 (step 4).
     public var reminderMinute: Int = 0
 
+    /// Whether the user granted iOS notification authorization during the flow.
+    /// `nil` until the notifications step has been answered either way.
+    public private(set) var notificationsAuthorized: Bool?
+
     // MARK: Dependencies
 
     @ObservationIgnored private let repository: any OnboardingRepository
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let goalStore: DailyGoalStore
+    @ObservationIgnored private let draftStore: OnboardingDraftStore
     @ObservationIgnored private let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
+    @ObservationIgnored private let reminderSink: (any OnboardingReminderSink)?
+    @ObservationIgnored private let requestNotificationAuthorization: @Sendable () async -> Bool
 
     // MARK: Init
 
@@ -61,14 +85,23 @@ public final class OnboardingModel {
         preferences: AppPreferences,
         repository: any OnboardingRepository,
         goalStore: DailyGoalStore,
+        draftStore: OnboardingDraftStore,
         workPermit: SessionWorkPermit,
-        analytics: any AnalyticsClient = NoopAnalyticsClient()
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        reminderSink: (any OnboardingReminderSink)? = nil,
+        requestNotificationAuthorization: @escaping @Sendable () async -> Bool = {
+            let center = UNUserNotificationCenter.current()
+            return (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+        }
     ) {
         self.preferences = preferences
         self.repository = repository
         self.goalStore = goalStore
+        self.draftStore = draftStore
         self.workPermit = workPermit
         self.analytics = analytics
+        self.reminderSink = reminderSink
+        self.requestNotificationAuthorization = requestNotificationAuthorization
 
         // Seed from persisted stores so the user sees their last-saved values.
         self.readingTone = preferences.readingTone
@@ -76,12 +109,21 @@ public final class OnboardingModel {
         self.reminderHour = preferences.reminderHour
         self.reminderMinute = preferences.reminderMinute
         self.selectedInterestIds = Set(preferences.interestIds)
+
+        // The durable draft is the device's resume record; it holds the answers
+        // (notably `chapterOrder`) that no other local store keeps.
+        if let draft = draftStore.load() {
+            apply(draft)
+        }
     }
 
     // MARK: Lifecycle
 
-    /// Fetches the server's progress record and resumes from the saved step.
-    /// Non-fatal: a network failure silently starts the flow from `.welcome`.
+    /// Restores the run, then reconciles with the server.
+    ///
+    /// The local draft is applied first so the flow is usable with no network at
+    /// all. The server is then consulted purely to (a) prove completion for a
+    /// returning user and (b) seed a device that has no draft of its own.
     public func loadProgress() async {
         guard let ticket = try? workPermit.begin() else { return }
         isLoading = true
@@ -91,33 +133,69 @@ public final class OnboardingModel {
             }
         }
 
-        do {
-            guard let progress = try await repository.fetchProgress() else { return }
-            try workPermit.commit(ticket) {
-                if progress.completed {
-                    preferences.onboardingCompleted = true
-                    return
-                }
+        let hadLocalDraft = draftStore.load() != nil
 
-                if let ids = progress.interests { selectedInterestIds = Set(ids) }
-                if let c = progress.chapterOrder { chapterOrder = ChapterOrder(rawValue: c) ?? .summaryFirst }
-                if let t = progress.tone { readingTone = ReadingTone(rawValue: t) ?? .direct }
-                if let g = progress.dailyGoal, DailyGoalStore.tiers.contains(g) { dailyGoalMinutes = g }
-                if let h = progress.reminderHour { reminderHour = h }
-                if let m = progress.reminderMinute { reminderMinute = m }
-                if let step = OnboardingStep(rawValue: progress.step) { currentStep = step }
-            }
+        if hasQueuedCompletion, await flushQueuedCompletion(ticket: ticket) {
+            return
+        }
+
+        let remote: OnboardingRemoteState
+        do {
+            remote = try await repository.fetchRemoteState()
         } catch is CancellationError {
             return
         } catch {
-            // Non-fatal: start from the beginning.
+            // Unknown authority: keep the durable local resume exactly as it is.
+            return
         }
+
+        guard (try? workPermit.validate(ticket)) != nil else { return }
+
+        if remote.provesCompletion {
+            try? workPermit.commit(ticket) {
+                completionState = .idle
+                hasQueuedCompletion = false
+                draftStore.clear()
+                preferences.onboardingCompleted = true
+            }
+            return
+        }
+
+        guard let progress = remote.progress else { return }
+
+        try? workPermit.commit(ticket) {
+            if hadLocalDraft {
+                // This device's answers are never older than the server copy —
+                // they are written before every server call — so they stand.
+                // Only the *position* is reconciled, and only forwards: another
+                // device may legitimately have gone further, but nothing may
+                // rewind the user to a step they already answered here.
+                adoptStepIfFurther(progress.step)
+            } else {
+                apply(progress)
+            }
+            persistDraft(step: currentStep, completionPending: false)
+        }
+    }
+
+    /// Moves forward to a server-reported step, never backwards.
+    private func adoptStepIfFurther(_ rawStep: String?) {
+        guard
+            let rawStep,
+            let remoteStep = OnboardingStep(rawValue: rawStep),
+            remoteStep != .completed,
+            let remoteIndex = OnboardingStep.allCases.firstIndex(of: remoteStep),
+            let localIndex = OnboardingStep.allCases.firstIndex(of: currentStep),
+            remoteIndex > localIndex
+        else { return }
+        currentStep = remoteStep
     }
 
     // MARK: Navigation
 
-    /// Advances to the next step, saving progress to the server.
+    /// Advances to the next step, saving progress durably and then to the server.
     public func advance() async {
+        guard !completionState.isSaving else { return }
         guard let ticket = try? workPermit.begin() else { return }
         switch currentStep {
         case .welcome:
@@ -133,36 +211,59 @@ public final class OnboardingModel {
         }
     }
 
-    /// Skips the remaining steps and marks onboarding complete.
+    /// Skips the remaining steps and finishes the flow.
+    ///
+    /// Skipping from the notifications step is an explicit "no reminders"
+    /// answer; skipping earlier leaves the answer undecided and the daily
+    /// reminder stays off until the user turns it on in Settings.
     public func skip() async {
+        guard !completionState.isSaving else { return }
         guard let ticket = try? workPermit.begin() else { return }
+        if currentStep == .notifications, notificationsAuthorized == nil {
+            notificationsAuthorized = false
+        }
         await completeOnboarding(ticket: ticket)
     }
 
-    /// Requests iOS notification authorization and then advances.
+    /// Requests iOS notification authorization and then finishes the flow.
     /// Must be called from the Notifications step.
     public func requestNotificationsAndAdvance() async {
+        guard !completionState.isSaving else { return }
         guard let ticket = try? workPermit.begin() else { return }
-        do {
-            let center = UNUserNotificationCenter.current()
-            _ = try await center.requestAuthorization(options: [.alert, .badge, .sound])
-        } catch is CancellationError {
-            return
-        } catch {
-            // Non-fatal: proceed regardless.
-        }
+        let granted = await requestNotificationAuthorization()
         guard (try? workPermit.validate(ticket)) != nil else { return }
+        notificationsAuthorized = granted
         await completeOnboarding(ticket: ticket)
     }
 
-    // MARK: Private helpers
+    /// Retries a completion write that previously failed.
+    public func retryCompletion() async {
+        guard !completionState.isSaving else { return }
+        guard let ticket = try? workPermit.begin() else { return }
+        await completeOnboarding(ticket: ticket)
+    }
+
+    /// Leaves onboarding with the completion write explicitly queued.
+    ///
+    /// Only available once a durable pending-completion record exists. This
+    /// unblocks the product UI — onboarding is never an inescapable dead end —
+    /// while the account-level profile write stays owed to the server and is
+    /// replayed by ``OnboardingPendingCompletionSync``. Nothing server-owned
+    /// (entitlement, points, streak) is granted here.
+    public func continueWithQueuedCompletion() {
+        guard hasQueuedCompletion else { return }
+        completionState = .queued
+        preferences.onboardingCompleted = true
+    }
+
+    // MARK: Private — navigation helpers
 
     private func moveToStep(_ step: OnboardingStep, ticket: UInt64) {
         try? workPermit.commit(ticket) {
             analytics.track(.onboardingStep(index: OnboardingStep.allCases.firstIndex(of: step) ?? 0))
-            withAnimation(.easeInOut(duration: 0.35)) {
-                currentStep = step
-            }
+            persistDraft(step: step, completionPending: false)
+            // Motion policy lives in the view, which can read Reduce Motion.
+            currentStep = step
         }
     }
 
@@ -176,33 +277,29 @@ public final class OnboardingModel {
 
         do {
             try applyChoicesToStores(ticket: ticket)
-        } catch is CancellationError {
-            return
+            try workPermit.commit(ticket) {
+                persistDraft(step: step, completionPending: false)
+            }
         } catch {
             return
         }
 
-        let body = OnboardingProgressBody(
-            step: step.rawValue,
-            interests: Array(selectedInterestIds),
-            chapterOrder: chapterOrder.rawValue,
-            tone: readingTone.rawValue,
-            dailyGoal: dailyGoalMinutes,
-            reminderHour: reminderHour,
-            reminderMinute: reminderMinute
-        )
         do {
-            try await repository.saveProgress(body)
+            try await repository.saveProgress(progressBody(step: step))
         } catch is CancellationError {
             return
         } catch {
-            // Non-fatal: local stores are already written above.
+            // Non-fatal: the durable draft above already holds this step's
+            // answers, so the run survives without the server round-trip.
         }
 
         moveToStep(step, ticket: ticket)
     }
 
+    // MARK: Private — completion
+
     private func completeOnboarding(ticket: UInt64) async {
+        completionState = .saving
         isLoading = true
         defer {
             if (try? workPermit.validate(ticket)) != nil {
@@ -212,33 +309,81 @@ public final class OnboardingModel {
 
         do {
             try applyChoicesToStores(ticket: ticket)
+            // The pending record is durable BEFORE the write is attempted, so a
+            // kill mid-request cannot lose a claimed unit of user work.
+            try workPermit.commit(ticket) {
+                persistDraft(step: .completed, completionPending: true)
+                hasQueuedCompletion = true
+            }
         } catch {
+            if (try? workPermit.validate(ticket)) != nil { completionState = .idle }
             return
         }
 
-        let body = OnboardingCompleteBody(
-            interests: Array(selectedInterestIds),
-            chapterOrder: chapterOrder.rawValue,
-            tone: readingTone.rawValue,
-            dailyGoal: dailyGoalMinutes,
-            reminderHour: reminderHour,
-            reminderMinute: reminderMinute
-        )
         do {
-            try await repository.complete(body)
+            try await repository.complete(completeBody())
         } catch is CancellationError {
+            if (try? workPermit.validate(ticket)) != nil {
+                completionState = hasQueuedCompletion ? .queued : .idle
+            }
             return
         } catch {
             // The server is authoritative for completion. Keep the flow visible
-            // so a retry cannot become a false local success.
+            // with an explicit, retryable failure so a retry cannot become a
+            // false local success.
+            guard (try? workPermit.validate(ticket)) != nil else { return }
+            completionState = .failed(UserFacingError.mapping(error) ?? UserFacingError(category: .serviceUnavailable))
             return
         }
 
-        // Setting this flag on AppPreferences dismisses the fullScreenCover in AppRootView.
         try? workPermit.commit(ticket) {
-            preferences.onboardingCompleted = true
+            confirmCompletion()
         }
+        await deliverReminderChoice(ticket: ticket)
     }
+
+    /// Replays a durably queued completion. Returns `true` when the server
+    /// acknowledged it and the flow can close.
+    private func flushQueuedCompletion(ticket: UInt64) async -> Bool {
+        do {
+            try await repository.complete(completeBody())
+        } catch {
+            return false
+        }
+        guard (try? workPermit.validate(ticket)) != nil else { return false }
+        try? workPermit.commit(ticket) { confirmCompletion() }
+        await deliverReminderChoice(ticket: ticket)
+        return true
+    }
+
+    /// Hands the reminder answer to its scheduler, once completion is confirmed.
+    ///
+    /// Only an answer given in *this* run is delivered. A replayed queued
+    /// completion carries no notification decision (authorization is an OS fact,
+    /// not a stored one), and writing `enabled: false` there would silently
+    /// switch off a reminder the user had already turned on.
+    private func deliverReminderChoice(ticket: UInt64) async {
+        guard
+            let sink = reminderSink,
+            notificationsAuthorized != nil,
+            (try? workPermit.validate(ticket)) != nil
+        else { return }
+        await sink.applyOnboardingReminder(
+            hour: reminderHour,
+            minute: reminderMinute,
+            enabled: notificationsAuthorized == true
+        )
+    }
+
+    private func confirmCompletion() {
+        completionState = .idle
+        hasQueuedCompletion = false
+        draftStore.clear()
+        // Setting this flag on AppPreferences dismisses the fullScreenCover in AppRootView.
+        preferences.onboardingCompleted = true
+    }
+
+    // MARK: Private — durable state
 
     private func applyChoicesToStores(ticket: UInt64) throws {
         try workPermit.commit(ticket) {
@@ -248,5 +393,71 @@ public final class OnboardingModel {
             preferences.interestIds = Array(selectedInterestIds)
             goalStore.dailyGoalMinutes = dailyGoalMinutes
         }
+    }
+
+    private func persistDraft(step: OnboardingStep, completionPending: Bool) {
+        draftStore.save(
+            OnboardingDraft(
+                step: step,
+                interestIds: Array(selectedInterestIds).sorted(),
+                chapterOrder: chapterOrder,
+                readingTone: readingTone.rawValue,
+                dailyGoalMinutes: dailyGoalMinutes,
+                reminderHour: reminderHour,
+                reminderMinute: reminderMinute,
+                completionPending: completionPending
+            )
+        )
+    }
+
+    private func apply(_ draft: OnboardingDraft) {
+        selectedInterestIds = Set(draft.interestIds)
+        chapterOrder = draft.chapterOrder
+        readingTone = ReadingTone(rawValue: draft.readingTone) ?? readingTone
+        if DailyGoalStore.tiers.contains(draft.dailyGoalMinutes) {
+            dailyGoalMinutes = draft.dailyGoalMinutes
+        }
+        reminderHour = draft.reminderHour
+        reminderMinute = draft.reminderMinute
+        currentStep = draft.step == .completed ? .notifications : draft.step
+        hasQueuedCompletion = draft.completionPending
+        if draft.completionPending { completionState = .queued }
+    }
+
+    private func apply(_ progress: OnboardingServerProgress) {
+        if let ids = progress.interests { selectedInterestIds = Set(ids) }
+        if let raw = progress.chapterOrder { chapterOrder = ChapterOrder(rawValue: raw) ?? .summaryFirst }
+        if let raw = progress.tone { readingTone = ReadingTone(rawValue: raw) ?? .direct }
+        if let goal = progress.dailyGoal, DailyGoalStore.tiers.contains(goal) { dailyGoalMinutes = goal }
+        if let hour = progress.reminderHour, (0...23).contains(hour) { reminderHour = hour }
+        if let minute = progress.reminderMinute, (0...59).contains(minute) { reminderMinute = minute }
+        if let raw = progress.step, let step = OnboardingStep(rawValue: raw), step != .completed {
+            currentStep = step
+        }
+    }
+
+    // MARK: Private — request bodies
+
+    private func progressBody(step: OnboardingStep) -> OnboardingProgressBody {
+        OnboardingProgressBody(
+            step: step.rawValue,
+            interests: Array(selectedInterestIds),
+            chapterOrder: chapterOrder.rawValue,
+            tone: readingTone.rawValue,
+            dailyGoal: dailyGoalMinutes,
+            reminderHour: reminderHour,
+            reminderMinute: reminderMinute
+        )
+    }
+
+    private func completeBody() -> OnboardingCompleteBody {
+        OnboardingCompleteBody(
+            interests: Array(selectedInterestIds),
+            chapterOrder: chapterOrder.rawValue,
+            tone: readingTone.rawValue,
+            dailyGoal: dailyGoalMinutes,
+            reminderHour: reminderHour,
+            reminderMinute: reminderMinute
+        )
     }
 }

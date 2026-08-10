@@ -4,6 +4,20 @@ import Persistence
 
 // MARK: - Reading preferences step
 
+/// ### Removed control (WP-ONB-02, AGENTS §3 — no unwired control)
+///
+/// This step previously also asked for a "Reading Order"
+/// (summary-first / scenarios-first). That answer had no consumer anywhere:
+/// `ReaderContentBuilder` emits one fixed section order, and the backend stores
+/// `settings.chapterOrder` without ever reading it back (the web reader's
+/// ordering preference is the separate `chapterStartMode` key, which this flow
+/// never wrote). Asking the question implied a behaviour the product did not
+/// have, so the picker is gone rather than decorative.
+///
+/// To restore it, `ReaderContentBuilder` must take the preference and reorder
+/// `appendExamples` against `appendKeyTakeaways` — a `ReaderFeature` change
+/// outside this package's write root. ``ChapterOrder`` and the wire field are
+/// retained so the server contract body is unchanged.
 struct ReadingPrefsStepView: View {
     @Bindable var model: OnboardingModel
 
@@ -12,13 +26,12 @@ struct ReadingPrefsStepView: View {
             stepHeader(
                 icon: "books.vertical",
                 title: "How do you\nlike to learn?",
-                subtitle: "Set your preferred reading order and teaching style."
+                subtitle: "Pick the teaching style ChapterFlow uses when it writes for you."
             )
             .padding(.top, .cfSpacing48)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: .cfSpacing32) {
-                    chapterOrderSection
                     toneSection
                 }
                 .padding(.horizontal, .cfSpacing24)
@@ -37,24 +50,6 @@ struct ReadingPrefsStepView: View {
     }
 
     // MARK: Sections
-
-    private var chapterOrderSection: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
-            SectionLabel(text: "Reading Order")
-
-            VStack(spacing: .cfSpacing8) {
-                ForEach(chapterOrderOptions, id: \.order) { option in
-                    PreferenceRow(
-                        title: option.title,
-                        subtitle: option.description,
-                        isSelected: model.chapterOrder == option.order
-                    ) {
-                        model.chapterOrder = option.order
-                    }
-                }
-            }
-        }
-    }
 
     private var toneSection: some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
@@ -76,30 +71,11 @@ struct ReadingPrefsStepView: View {
 
     // MARK: Data
 
-    private struct ChapterOrderOption {
-        let order: ChapterOrder
-        let title: String
-        let description: String
-    }
-
     private struct ToneOption {
         let tone: ReadingTone
         let title: String
         let description: String
     }
-
-    private let chapterOrderOptions: [ChapterOrderOption] = [
-        ChapterOrderOption(
-            order: .summaryFirst,
-            title: "Summary First",
-            description: "See the key ideas upfront, then explore real-world context."
-        ),
-        ChapterOrderOption(
-            order: .scenariosFirst,
-            title: "Scenarios First",
-            description: "Start with real-world examples, then synthesise the core ideas."
-        ),
-    ]
 
     private let toneOptions: [ToneOption] = [
         ToneOption(
