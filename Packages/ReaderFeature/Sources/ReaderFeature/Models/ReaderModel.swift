@@ -326,7 +326,14 @@ public final class ReaderModel {
     /// Fetches the chapter and constructs the controls model.
     /// Always resets to `.loading` — safe for retry on error.
     public func load() {
-        guard let ticket = try? workPermit.begin() else { return }
+        guard let ticket = try? workPermit.begin() else {
+            // Out of scope (signed out, or A → B). Nothing loads and nothing is
+            // transmitted, but the previous window's measured reading is still
+            // real: hand it to account A's own outbox rather than leaving it in
+            // an accrual that dies with this screen.
+            session.end(ticket: nil)
+            return
+        }
         // Anything the reader has already read is committed before the screen is
         // rebuilt — a reload must never be a way to lose the reader's place.
         flushPendingScrollPosition(ticket: ticket)

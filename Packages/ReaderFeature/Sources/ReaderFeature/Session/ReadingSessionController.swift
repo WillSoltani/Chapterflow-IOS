@@ -46,11 +46,15 @@ import Networking
 /// - **Idle time is not reading time.** Accrual stops ``inactivityThreshold``
 ///   seconds after the last reader activity, and resuming activity skips the gap
 ///   rather than back-filling it.
-/// - **Nothing outlives the account scope.** Every tick re-validates the
-///   ``SessionWorkPermit``, and a post without a live ticket is held rather than
-///   sent — account A's reading time is never posted with account B's
-///   credentials. The tick loop also exits when its owner is deallocated, so no
-///   timer survives the screen that created it.
+/// - **Nothing outlives the account scope, and nothing is lost to it.** Every
+///   tick re-validates the ``SessionWorkPermit``, and a post without a live
+///   ticket is never sent — account A's reading time is never posted with
+///   account B's credentials. It is not dropped either: `ReaderModel`'s exit
+///   paths call ``end(ticket:)`` with `nil` precisely when the permit refuses
+///   to issue a ticket, so the measured interval goes to account A's own
+///   outbox instead of dying with the popped reader. The tick loop also exits
+///   when its owner is deallocated, so no timer survives the screen that
+///   created it.
 /// - **Teardown writes survive teardown.** `end` claims the final intervals
 ///   synchronously and the hand-off runs on a task that owns them by value,
 ///   because the moment the write must happen is the moment the screen is being

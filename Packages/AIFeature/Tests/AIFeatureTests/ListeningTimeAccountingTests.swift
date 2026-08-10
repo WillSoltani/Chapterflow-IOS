@@ -364,6 +364,98 @@ struct ListeningTimeAccountingTests {
         // whoever signs in next.
         #expect(model.listeningAccrual.unconfirmedMs == 0)
     }
+
+    // MARK: - Cancellation
+
+    @Test("a listening post cancelled in flight is retired, never re-sent as a second charge")
+    func cancelledListeningPostIsNotResent() async throws {
+        // RED if `postListeningSession` treats cancellation as rejection. Every
+        // session boundary cancels the in-flight session tasks
+        // (`pauseForSessionBoundary()`), and a DISMISSED sign-out resumes on the
+        // same accrual — so re-banking a cancelled post re-offers, on the very
+        // next tick, an increment the server may already have applied. The route
+        // is an unconditional `ADD totalActiveMs :delta` with no
+        // `Idempotency-Key` (`book-metrics-repo.ts:111`), so that second
+        // delivery is a real double-charge on the daily total the listener sees.
+        let clock = Clock()
+        let repository = CancelledInFlightRepository()
+        let model = makeModel(clock: clock, repository: repository)
+        try await model.player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+        beginSession(model)
+        model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
+
+        clock.advance(30)
+        model.postAccruedListening("heartbeat")
+        // The request reached the handler and the server applied the ADD; the
+        // response has not come back yet.
+        await repository.waitUntilCommitted()
+        #expect(await repository.committedSeconds == [30.0])
+
+        // A sign-out prompt appears and is then dismissed.
+        let shouldResume = await model.pauseForSessionBoundary()
+        // Retired, because a cancellation on this route is indistinguishable
+        // from acceptance. Holding it here is what bills 30 s twice.
+        #expect(model.listeningAccrual.unconfirmedMs == 0)
+
+        await model.resumeAfterSessionBoundary(shouldResumePlayback: shouldResume)
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        // The next tick has nothing to offer: no verbatim re-send.
+        #expect(await repository.committedSeconds == [30.0])
+
+        await model.stopForSessionBoundary()
+    }
+}
+
+/// A repository that COMMITS the increment and is then cancelled before it can
+/// answer — the one outcome a client cannot tell apart from a rejection.
+///
+/// The deployed route applies `ADD totalActiveMs :delta` the moment the handler
+/// runs, so `committedSeconds` is what the reader's daily total actually gained.
+/// A second entry here is a double-charge, whatever the client believes.
+private actor CancelledInFlightRepository: AudioRepository {
+    private let base = FakeAudioRepository()
+    private(set) var committedSeconds: [Double] = []
+
+    func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
+        try await base.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
+    }
+
+    func downloadSegment(
+        remoteURL: URL,
+        segmentId: String,
+        to directory: URL
+    ) async throws -> URL {
+        try await base.downloadSegment(remoteURL: remoteURL, segmentId: segmentId, to: directory)
+    }
+
+    nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {
+        base.localURL(for: segmentId, in: directory)
+    }
+
+    func postAudioSessionEvent(
+        event: String,
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String?,
+        listeningSeconds: Double?
+    ) async throws {
+        if let listeningSeconds { committedSeconds.append(listeningSeconds) }
+        // The server has now applied the increment. The client is cancelled
+        // before the response lands: `APIClient` normalises that into
+        // `CancellationError`, which is what `Task.sleep` throws here.
+        for _ in 0..<2_000 {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        throw CancellationError()
+    }
+
+    func waitUntilCommitted() async {
+        while committedSeconds.isEmpty {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
 }
 
 /// A repository whose plan fetch COSTS wall clock on the injected test clock.

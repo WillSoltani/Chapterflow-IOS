@@ -87,10 +87,21 @@ extension ReaderModel {
     /// Shared by every exit path, because they owe the same three writes and a
     /// path that forgot one is exactly how a reader loses their place.
     private func commitPendingWork() {
-        // No live session scope (signed out, or A → B): nothing may be written,
-        // and nothing is — the accrued state stays pending rather than being
-        // attributed to whoever is signed in now.
-        guard let ticket = try? workPermit.begin() else { return }
+        // No live session scope (signed out, or A → B): nothing may be
+        // TRANSMITTED, because the write would be attributed to whoever is
+        // signed in now.
+        guard let ticket = try? workPermit.begin() else {
+            // But measured reading time must still be answered for. `end(ticket:
+            // nil)` takes the interval out of the accrual and routes it to
+            // account A's OWN outbox, which drains when account A signs back in.
+            // Returning here without this call is how a sign-out — or a reader
+            // popped after one — silently deletes reading the user really did;
+            // the controller's out-of-scope hand-off had no production caller
+            // that could reach it, because `begin()` throws once the permit is
+            // invalidated and every other exit path goes through here.
+            session.end(ticket: nil)
+            return
+        }
         // Write the reader's place through synchronously. The debounce that keeps
         // fast scrolling off UserDefaults must not swallow the last position when
         // the screen — or the process — goes away inside the debounce window.

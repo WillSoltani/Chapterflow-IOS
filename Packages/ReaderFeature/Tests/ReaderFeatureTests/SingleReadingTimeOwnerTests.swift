@@ -195,4 +195,43 @@ struct SingleReadingTimeOwnerTests {
         #expect(repo.outboxEnqueues.map(\.deltaMs) == [30_000])
         #expect(model.unconfirmedReadingMs == 30_000)
     }
+
+    @Test("reading measured before sign-out reaches the outbox through the reader's own teardown")
+    func signOutTeardownPersistsThroughTheWiredPath() async {
+        // RED if the out-of-scope hand-off is only reachable from tests. Once the
+        // permit is invalidated, `SessionWorkPermit.begin()` throws, so every
+        // production exit path — `onDisappear`, `onEnterBackground`, a re-entrant
+        // `load()` — used to return BEFORE it ended the session. The controller
+        // was then released still holding the claimed interval: never
+        // transmitted (correct) and never written to the outbox (the loss this
+        // package exists to prevent). Driving `controller.end(ticket:)` directly
+        // cannot catch that; only the wired path can.
+        let clock = Clock()
+        let repo = FakeReaderRepository()
+        let permit = SessionWorkPermit()
+        let model = await makeLoadedModel(repo: repo, clock: clock, permit: permit)
+
+        clock.advance(30)
+        model.didScrollToBlock(1, blockCount: 10, chapterId: "ch-ah-1")
+
+        // Account A signs out, then the reader is popped.
+        permit.invalidate()
+        model.onDisappear()
+        await model.session.settle()
+
+        // Nothing on the wire: it would be attributed to whoever signs in next.
+        #expect(repo.postedDeltasMs.isEmpty)
+        #expect(repo.endSessionCalls.isEmpty)
+        // But recorded, at its measured size, in account A's own outbox — which
+        // drains when account A signs back in.
+        #expect(repo.outboxEnqueues.map(\.deltaMs) == [30_000])
+        #expect(model.unconfirmedReadingMs == 0)
+
+        // SwiftUI can deliver teardown twice, and a backgrounded scene delivers
+        // its own. Neither may enqueue the same thirty seconds again.
+        model.onDisappear()
+        model.onEnterBackground()
+        await model.session.settle()
+        #expect(repo.outboxEnqueues.count == 1)
+    }
 }

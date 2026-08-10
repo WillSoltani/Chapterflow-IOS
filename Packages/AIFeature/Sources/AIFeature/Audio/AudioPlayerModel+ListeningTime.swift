@@ -115,8 +115,10 @@ extension AudioPlayerModel {
     /// ``ReadingSessionAccrual/beginPost(at:)`` is single-flight: while an
     /// interval is on the wire a second caller is answered `nil` rather than a
     /// second copy, because the route adds every delivery it receives. Time is
-    /// released only on acceptance; a failure re-offers the SAME interval
-    /// (same token, same `deltaMs`) on the next tick instead of losing it.
+    /// released on acceptance — and on a cancellation that reached the wire,
+    /// which is indistinguishable from acceptance on a route with no
+    /// idempotency key; a genuine failure re-offers the SAME interval (same
+    /// token, same `deltaMs`) on the next tick instead of losing it.
     func postAccruedListening(_ event: String) {
         guard acceptsSessionWork else { return }
         guard let post = listeningAccrual.beginPost(at: listeningClock()) else { return }
@@ -133,9 +135,11 @@ extension AudioPlayerModel {
             if accepted {
                 self.listeningAccrual.confirmPost(post.token)
             } else {
-                // The listening accrual is never handed off — no durable owner
-                // exists for listening time — so the release always keeps the
-                // interval here for the next tick and answers `nil`.
+                // Provably unrecorded: nothing reached the wire, or the server
+                // refused it. The listening accrual is never handed off — no
+                // durable owner exists for listening time — so the release
+                // always keeps the interval here for the next tick and answers
+                // `nil`.
                 _ = self.listeningAccrual.releasePost(post.token)
             }
             self.sessionEventTasks.removeValue(forKey: taskID)

@@ -33,8 +33,10 @@ extension AudioPlayer {
 
     /// Posts one measured listening increment.
     ///
-    /// - Returns: `true` only when the server accepted it. The deployed route
-    ///   performs an unconditional `ADD totalActiveMs :delta`
+    /// - Returns: `true` when the increment must be RETIRED — either the server
+    ///   accepted it, or it was cancelled in flight and may already have been
+    ///   applied. The deployed route performs an unconditional
+    ///   `ADD totalActiveMs :delta`
     ///   (`app/app/api/book/_lib/book-metrics-repo.ts:111`) and reads no
     ///   `Idempotency-Key`, so a `false` result must leave the increment banked
     ///   for a verbatim retry rather than being counted as sent — and a `true`
@@ -45,6 +47,9 @@ extension AudioPlayer {
         listeningSeconds: Double?
     ) async -> Bool {
         guard acceptsRemoteWork(), let context = remoteListeningContext else { return false }
+        // Nothing has gone on the wire yet, so this increment is provably
+        // unrecorded: hand it back rather than treating it as possibly recorded.
+        guard !Task.isCancelled else { return false }
         do {
             try await remoteRepository.postAudioSessionEvent(
                 event: event,
@@ -53,6 +58,25 @@ extension AudioPlayer {
                 sessionId: sessionId,
                 listeningSeconds: listeningSeconds
             )
+            return true
+        } catch is CancellationError {
+            // **Cancellation is not rejection.** `AudioPlayerModel` cancels these
+            // tasks at every session boundary (`pauseForSessionBoundary()`), and a
+            // cancelled sign-out resumes on the SAME accrual. `APIClient`
+            // normalises a cancelled transport into `CancellationError`, and the
+            // server may already have committed the request — the route reads no
+            // idempotency key, so re-offering the interval would credit the same
+            // minutes twice on the daily total the listener is shown.
+            //
+            // Answering "retire it" is the same trade `LiveReaderRepository`
+            // makes for reading time: losing the tail of one window is a smaller
+            // lie than inflating the number. The residual hole — a response lost
+            // AFTER the server committed it — needs server-side dedupe and is an
+            // OPEN backend drift in the ledger (reading-sessions.post, dimension
+            // idempotency).
+            return true
+        } catch let error as URLError where error.code == .cancelled {
+            // Defensive: a client that does not normalise cancellation.
             return true
         } catch {
             return false
