@@ -296,63 +296,178 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
 
     // MARK: - Reading time
 
-    /// Reports `deltaMs` of active reading time and answers how much of it the
-    /// caller must stop holding.
-    ///
-    /// The return value is the whole point: a report the server *rejected* answers
-    /// `0`, so ``ReadingSessionController`` keeps the delta and folds it into the
-    /// next report instead of quietly losing it — and, because the caller claims
-    /// the delta before this call, a retry cannot bill the same milliseconds twice
-    /// on the client side.
-    ///
-    /// **Cancellation is not rejection.** A request cancelled while it was in
-    /// flight may already have been committed by the server, and the route accepts
-    /// no idempotency key (verified in the deployed handler: it reads `bookId`,
-    /// `deltaMs` and `occurredAt` and nothing else), so re-sending it would credit
-    /// the same minutes twice. Cancellation therefore answers `delta` — the time
-    /// is treated as possibly recorded and dropped rather than re-reported. That
-    /// is the controller's stated policy: losing the tail of one window is a
-    /// smaller lie than inflating a reader's minutes (AGENTS §9 — handle
-    /// `CancellationError` separately from user-facing failures). Cancellation
-    /// noticed *before* anything was sent answers `0`, because nothing can have
-    /// been recorded and the time is genuinely still owed.
-    ///
-    /// Caveat, stated rather than hidden: the same missing idempotency key means a
-    /// response lost *after* the server committed it — a dropped connection rather
-    /// than a cancellation — is still indistinguishable from a rejection and would
-    /// be re-reported. Closing that requires a server-side dedupe key and is not
-    /// something the client can assert on its own.
-    public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
-        guard deltaMs >= ReadingTimeLimits.minDeltaMs else { return 0 }
-        // Never send more than the route accepts; the remainder stays with the
-        // caller and is reported next time rather than being clamped away.
-        let delta = min(deltaMs, ReadingTimeLimits.maxDeltaMs)
-        guard isConnected() else { return 0 }
-        // Nothing has gone on the wire yet, so this delta is provably unrecorded:
-        // hand it back rather than dropping it as "possibly recorded".
-        guard !Task.isCancelled else { return 0 }
+    /// Mints the session identity locally — the deployed route never returns one
+    /// (`reading-sessions/route.ts:135`), so waiting on the server for it left
+    /// `sessionId` permanently nil. No request is sent: a session "start" has no
+    /// elapsed time, and the route only accepts an increment of at least 1 ms.
+    public func startReadingSession(bookId: String, chapterId: String) async -> String? {
+        UUID().uuidString
+    }
+
+    public func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await postReadingIncrement(
+            event: "heartbeat",
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            post: post
+        )
+    }
+
+    public func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        guard let post else { return false }
+        return await postReadingIncrement(
+            event: "end",
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            post: post
+        )
+    }
+
+    /// Sends one measured increment. Returns `true` only on a server-accepted
+    /// post, so the caller keeps unrecorded time banked instead of discarding it.
+    private func postReadingIncrement(
+        event: String,
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        // Offline is not a failure to record — the increment stays banked and is
+        // posted, still carrying its original `occurredAt`, once connectivity returns.
+        guard isConnected() else { return false }
+        // Nothing has gone on the wire yet, so this increment is provably
+        // unrecorded: hand it back rather than treating it as possibly recorded.
+        guard !Task.isCancelled else { return false }
         do {
             let endpoint = try Endpoints.postReadingSessionEvent(
+                event: event,
                 bookId: bookId,
-                deltaMs: delta,
-                occurredAt: occurredAt
+                chapterId: chapterId,
+                sessionId: sessionId,
+                increment: post.increment
             )
-            // The response (`{ readingDay, trackedMinutesToday }`) drives nothing
-            // in the reader, so it is not modelled — accepting the status is the
-            // whole signal this call needs.
-            _ = try await client.sendData(endpoint)
-            return delta
+            // The key carries the accrual token so a retry is CORRELATABLE in
+            // request logs. It is not a dedupe guarantee: the deployed route
+            // reads no Idempotency-Key header and performs an unconditional
+            // `ADD totalActiveMs :delta`
+            // (app/app/api/book/_lib/book-metrics-repo.ts:111), so any delivery
+            // that reaches the handler is counted. Not sending the same interval
+            // twice is therefore the client's job, and belongs to the accrual's
+            // single-flight latch (ReadingSessionAccrual.beginPost), not to this
+            // key. The missing server-side dedupe is an OPEN backend drift in
+            // contracts/native-ios/v1/contract-drift-ledger.json
+            // (reading-sessions.post, dimension idempotency).
+            let _: ReadingSessionAcceptedResponse = try await client.send(
+                endpoint,
+                idempotencyKey: "reading-session:\(sessionId ?? "local"):\(post.token)"
+            )
+            return true
         } catch is CancellationError {
-            // `APIClient` normalises a cancelled transport into `CancellationError`.
-            logger.debug("Reading time report cancelled in flight; not re-sent.")
-            return delta
+            // **Cancellation is not rejection.** `APIClient` normalises a
+            // cancelled transport into `CancellationError`. The request may
+            // already have been committed by the server, and the route accepts no
+            // idempotency key, so re-offering it would credit the same minutes
+            // twice. Answering "accepted" treats the interval as possibly
+            // recorded and retires it. That is the stated trade: losing the tail
+            // of one window is a smaller lie than inflating a reader's minutes
+            // (AGENTS §9 — handle `CancellationError` separately from
+            // user-facing failures).
+            //
+            // Caveat, stated rather than hidden: the same missing idempotency key
+            // means a response lost AFTER the server committed it — a dropped
+            // connection rather than a cancellation — is still indistinguishable
+            // from a rejection and is retried. Closing that needs a server-side
+            // dedupe key; it is an OPEN backend drift in the ledger
+            // (reading-sessions.post, dimension idempotency).
+            logger.debug("Reading increment cancelled in flight; not re-sent.")
+            return true
         } catch let error as URLError where error.code == .cancelled {
             // Defensive: a client that does not normalise cancellation.
-            logger.debug("Reading time report cancelled in flight; not re-sent.")
-            return delta
+            logger.debug("Reading increment cancelled in flight; not re-sent.")
+            return true
         } catch {
-            logger.debug("Reading time not recorded; it stays pending: \(error.localizedDescription)")
-            return 0
+            logger.debug("Reading increment post failed (suppressed): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// The SYNC-03 outbox row for one unaccepted increment.
+    ///
+    /// Field-for-field the JSON shape of `SyncEngine.ReadingSessionPayload`,
+    /// reconstructed here because the reader must not depend on the sync
+    /// package (the cursor path does the same). Both sides use a plain
+    /// `JSONEncoder`/`JSONDecoder`, so `occurredAt` round-trips exactly.
+    private struct ReadingSessionOutboxPayload: Codable {
+        let event: String
+        let bookId: String
+        let chapterId: String
+        let sessionId: String?
+        let deltaMs: Int
+        let occurredAt: Date?
+    }
+
+    public func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        guard let container else { return false }
+        // Deterministic identity: re-offering the same interval (a retried
+        // teardown, a relaunch that replays the same accrual token) must not
+        // add a second additive increment.
+        //
+        // `sessionId` is what makes it an identity rather than a collision.
+        // The accrual mints `post.token` from a counter that restarts at 1 per
+        // reader model, so book+chapter+token alone repeats across sittings.
+        // This id therefore may never fall back to a shared constant: two
+        // sittings would produce the SAME id, the second insert would find the
+        // first row, and its measured time would be reported durable and
+        // silently dropped. The type refuses that at compile time — the
+        // parameter is non-optional and the caller passes an identity unique to
+        // the token space (`ReaderModel.readingSessionIdentity`).
+        let mutationId = "reading-session:\(bookId):\(chapterId):"
+            + "\(sessionId):\(post.token)"
+        do {
+            let ctx = ModelContext(container)
+            var existing = FetchDescriptor<PendingMutation>(
+                predicate: #Predicate { $0.mutationId == mutationId }
+            )
+            existing.fetchLimit = 1
+            if try ctx.fetch(existing).isEmpty == false { return true }
+            let mutation = try PendingMutation.make(
+                mutationId: mutationId,
+                userId: accountID,
+                kind: .readingSession,
+                payload: ReadingSessionOutboxPayload(
+                    event: "end",
+                    bookId: bookId,
+                    chapterId: chapterId,
+                    sessionId: sessionId,
+                    deltaMs: post.deltaMs,
+                    occurredAt: post.occurredAt
+                )
+            )
+            ctx.insert(mutation)
+            try ctx.save()
+            return true
+        } catch {
+            // Not durable, so the caller must keep the time banked rather than
+            // report it recorded.
+            logger.debug("Reading increment enqueue failed: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -466,3 +581,9 @@ private extension BookProgress {
         )
     }
 }
+
+// Response types
+//
+// `POST /book/me/reading-sessions` answers `{ readingDay, trackedMinutesToday }`
+// — see ``ReadingSessionAcceptedResponse`` in Networking. The former local
+// `ReadingSessionResponse { sessionId }` decoded a key the route never emits.

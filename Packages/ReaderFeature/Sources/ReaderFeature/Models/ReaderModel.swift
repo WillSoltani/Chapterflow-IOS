@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Models
+import Networking
 import Persistence
 import CoreKit
 
@@ -177,6 +178,8 @@ public final class ReaderModel {
     @ObservationIgnored private let annotationRepository: (any AnnotationRepository)?
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let store: KeyValueStore
+    // Internal (not private) so the same-module extensions this type is split
+    // across can guard their own async work with the same account-scope ticket.
     @ObservationIgnored let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
 
@@ -257,6 +260,24 @@ public final class ReaderModel {
         set { session.now = newValue }
     }
 
+    /// Fires one reading-time heartbeat pass and waits for it to settle.
+    ///
+    /// The same call the 30-second tick makes, on the same serialized queue.
+    /// Exposed so the accounting is provable without waiting out a real
+    /// interval; it adds no second producer of reading-time posts.
+    func sendReadingIncrement() async {
+        guard let ticket = try? workPermit.begin() else { return }
+        await session.reportNow(ticket: ticket)
+    }
+
+    /// Measured reading time still awaiting server acceptance, in milliseconds.
+    /// Exposed for tests and diagnostics; never presented as recorded time.
+    var unconfirmedReadingMs: Int { session.unconfirmedMs }
+
+    /// The identity every reading-session write of this screen is made under.
+    /// Client-minted — the deployed route issues none.
+    var readingSessionIdentity: String { session.sessionIdentity }
+
     /// How often the reader re-reads connectivity and the outbox while a chapter
     /// is on screen. Production is 5 s — a reader who is not scrolling still finds
     /// out the connection dropped. Tests shorten it.
@@ -305,7 +326,14 @@ public final class ReaderModel {
     /// Fetches the chapter and constructs the controls model.
     /// Always resets to `.loading` — safe for retry on error.
     public func load() {
-        guard let ticket = try? workPermit.begin() else { return }
+        guard let ticket = try? workPermit.begin() else {
+            // Out of scope (signed out, or A → B). Nothing loads and nothing is
+            // transmitted, but the previous window's measured reading is still
+            // real: hand it to account A's own outbox rather than leaving it in
+            // an accrual that dies with this screen.
+            session.end(ticket: nil)
+            return
+        }
         // Anything the reader has already read is committed before the screen is
         // rebuilt — a reload must never be a way to lose the reader's place.
         flushPendingScrollPosition(ticket: ticket)
@@ -347,6 +375,8 @@ public final class ReaderModel {
     public func didScrollToBlock(_ blockIndex: Int, blockCount: Int, chapterId: String) {
         guard blockCount > 0 else { return }
 
+        // Observed reading. The controller banks the stretch since the previous
+        // observation; nothing else in this model measures time.
         session.markActivity()
 
         let newPercent = min(1.0, Double(blockIndex + 1) / Double(blockCount))
@@ -461,7 +491,7 @@ public final class ReaderModel {
             // Begin accruing reading time. The controller owns the accounting and
             // guarantees each millisecond is reported at most once.
             let chapterId = chapter.chapterId
-            session.start(ticket: ticket)
+            session.start(ticket: ticket, chapterId: chapterId)
 
             // Fetch book state for the application axis (best-effort, does not block).
             fetchBookState(chapterId: chapterId, ticket: ticket)

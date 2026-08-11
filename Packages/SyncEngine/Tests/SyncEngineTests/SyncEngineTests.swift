@@ -157,7 +157,10 @@ struct SyncPayloadTests {
     func readingSessionRoundTrip() throws {
         let readAt = Date(timeIntervalSince1970: 1_760_000_000)
         let original = ReadingSessionPayload(
+            event: "heartbeat",
             bookId: "b-1",
+            chapterId: "ch-3",
+            sessionId: "sess-123",
             deltaMs: 42_000,
             occurredAt: readAt
         )
@@ -165,17 +168,25 @@ struct SyncPayloadTests {
             userId: "u", kind: .readingSession, payload: original
         )
         let decoded = try mutation.decodePayload(as: ReadingSessionPayload.self)
+        #expect(decoded.event == "heartbeat")
         #expect(decoded.bookId == "b-1")
+        #expect(decoded.chapterId == "ch-3")
+        #expect(decoded.sessionId == "sess-123")
+        // The deployed route records the increment, so it must survive the round trip.
         #expect(decoded.deltaMs == 42_000)
         #expect(decoded.occurredAt == readAt)
     }
 
-    @Test("a pre-reconciliation reading-session row does not decode as a reading-time report")
-    func legacyReadingSessionPayloadDoesNotDecode() throws {
-        // Rows written by a build that sent `{event, chapterId, sessionId}` carry
-        // no `deltaMs`, which the deployed route requires. Such a row must fail to
-        // decode — and be quarantined — rather than replay a body the server
-        // answers with `400 invalid_input` (WP-READER-02).
+    @Test("a pre-reconciliation reading-session row decodes with no increment, and is held")
+    func legacyReadingSessionPayloadDecodesWithoutAnIncrement() throws {
+        // Rows written by a build that sent `{event, bookId, chapterId, sessionId}`
+        // carry no `deltaMs`, which the deployed route requires. The row DECODES —
+        // throwing here would make an unreadable row indistinguishable from a
+        // corrupt one — and `deltaMs` is nil, which is what dispatch quarantines
+        // as `.missingRequiredField` rather than replaying a body the server
+        // answers with `400 invalid_input`. See DeployedContractDispatchTests,
+        // "a legacy reading-session row without an increment is held, never
+        // replayed with invented time" (SYNC-03 quarantine design).
         let legacy = """
         {"event":"heartbeat","bookId":"b-1","chapterId":"ch-3","sessionId":"sess-123"}
         """
@@ -185,9 +196,12 @@ struct SyncPayloadTests {
             kindRaw: MutationKind.readingSession.rawValue,
             payloadJSON: legacy
         )
-        #expect(throws: (any Error).self) {
-            try mutation.decodePayload(as: ReadingSessionPayload.self)
-        }
+        let decoded = try mutation.decodePayload(as: ReadingSessionPayload.self)
+        #expect(decoded.deltaMs == nil)
+        #expect(decoded.occurredAt == nil)
+        #expect(decoded.event == "heartbeat")
+        #expect(decoded.chapterId == "ch-3")
+        #expect(decoded.sessionId == "sess-123")
     }
 }
 

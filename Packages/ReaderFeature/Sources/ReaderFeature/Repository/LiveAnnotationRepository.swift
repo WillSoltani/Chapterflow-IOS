@@ -277,7 +277,7 @@ public final class LiveAnnotationRepository: AnnotationRepository {
                 continue
             }
             guard let request = try? JSONDecoder().decode(
-                NotebookEntryRequest.self,
+                LegacyAnnotationUploadRequest.self,
                 from: Data(upload.requestJSON.utf8)
             ) else {
                 diagnostics.malformed += 1
@@ -407,7 +407,7 @@ private enum AnnotationCreatePayload {
     case notebook(NotebookWritePayload)
     case highlight(HighlightWritePayload)
 
-    init?(request: NotebookEntryRequest, annotation: LocalAnnotation) {
+    init?(request: LegacyAnnotationUploadRequest, annotation: LocalAnnotation) {
         switch request.type {
         case "highlight":
             guard let anchor = request.anchor, let color = request.color else { return nil }
@@ -485,7 +485,7 @@ private extension NotebookAnchorPayload {
         )
     }
 
-    init(_ anchor: NotebookEntryRequest.Anchor) {
+    init(_ anchor: LegacyAnnotationUploadRequest.Anchor) {
         self.init(
             variantKey: anchor.variantKey,
             toneKey: anchor.toneKey,
@@ -498,7 +498,7 @@ private extension NotebookAnchorPayload {
     }
 }
 
-private extension NotebookEntryRequest {
+extension LegacyAnnotationUploadRequest {
     func matches(_ annotation: LocalAnnotation) -> Bool {
         guard bookId == annotation.bookId,
               chapterId == annotation.chapterId,
@@ -513,5 +513,54 @@ private extension NotebookEntryRequest {
         default:
             return false
         }
+    }
+}
+
+// MARK: - Legacy stored upload shape
+
+/// The annotation-create request as `PendingAnnotationUpload.requestJSON` stored
+/// it before the central mutation journal existed.
+///
+/// This is a PERSISTENCE artifact, not the current wire contract: the deployed
+/// create route takes `chapterNumber` + a top-level `snippet` and a
+/// `variant`/`tone` anchor (see `NotebookEntryRequest` in Networking). Decoding
+/// legacy rows with the live wire type is what allowed the two to be conflated,
+/// so the stored shape is modelled separately and read-only — existing rows must
+/// still migrate intact.
+struct LegacyAnnotationUploadRequest: Codable, Sendable {
+    struct Anchor: Codable, Sendable {
+        let variantKey: String
+        let toneKey: String
+        let blockIndex: Int
+        let blockType: String
+        let startChar: Int
+        let endChar: Int
+        let snippet: String
+    }
+
+    let bookId: String
+    let chapterId: String
+    let type: String
+    let content: String?
+    let quote: String?
+    let color: String?
+    let anchor: Anchor?
+
+    init(
+        bookId: String,
+        chapterId: String,
+        type: String,
+        content: String? = nil,
+        quote: String? = nil,
+        color: String? = nil,
+        anchor: Anchor? = nil
+    ) {
+        self.bookId = bookId
+        self.chapterId = chapterId
+        self.type = type
+        self.content = content
+        self.quote = quote
+        self.color = color
+        self.anchor = anchor
     }
 }

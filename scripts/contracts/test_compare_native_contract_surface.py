@@ -83,10 +83,17 @@ class ComparisonSemantics(unittest.TestCase):
     def test_committed_state_has_no_undocumented_drift(self) -> None:
         report = cmp.compare(SURFACE, BUNDLE, LEDGER)
         self.assertEqual(report["undocumentedDriftCount"], 0)
-        self.assertEqual(report["mechanicalDriftCount"], 3)
+        # WP-CONTRACT-03 FIXED the two notebook path producers, so their ledger
+        # entries no longer reproduce as mechanical drift; they are surfaced as
+        # resolved instead (asserted below). quiz-check.post is still routed to
+        # WP-QUIZ-02 and still drifts.
+        self.assertEqual(report["mechanicalDriftCount"], 1)
         drift_ops = {d["operationId"] for d in report["mechanicalDrifts"]}
+        self.assertEqual(drift_ops, {"quiz-check.post"})
+        self.assertEqual(report["resolvedLedgerDriftCount"], 2)
         self.assertEqual(
-            drift_ops, {"notebook.delete", "notebook.patch", "quiz-check.post"}
+            {r["operationId"] for r in report["resolvedLedgerDrifts"]},
+            {"notebook.delete", "notebook.patch"},
         )
         # Every mechanical drift is a PATH drift; methods all match.
         self.assertTrue(all(d["dimension"] == "path" for d in report["mechanicalDrifts"]))
@@ -100,15 +107,19 @@ class ComparisonSemantics(unittest.TestCase):
 
     def test_red_proof_undocumented_drift_is_detected(self) -> None:
         """RED: drop a documented mechanical drift -> undocumented -> fatal."""
+        # Retargeted from notebook.delete, whose producer WP-CONTRACT-03 fixed:
+        # a drift that no longer reproduces cannot prove the lane detects an
+        # undocumented one. quiz-check.post still drifts against the deployed
+        # route, so removing its ledger entry is a real RED.
         stripped = copy.deepcopy(LEDGER)
         stripped["documentedDrifts"] = [
             d
             for d in stripped["documentedDrifts"]
-            if not (d["operationId"] == "notebook.delete" and d["dimension"] == "path")
+            if not (d["operationId"] == "quiz-check.post" and d["dimension"] == "path")
         ]
         report = cmp.compare(SURFACE, BUNDLE, stripped)
         self.assertEqual(report["undocumentedDriftCount"], 1)
-        self.assertEqual(report["undocumentedDrifts"][0]["operationId"], "notebook.delete")
+        self.assertEqual(report["undocumentedDrifts"][0]["operationId"], "quiz-check.post")
 
     def test_resolved_drift_is_surfaced_not_fatal(self) -> None:
         """A ledger path-drift that no longer reproduces is 'resolved', not fatal."""
@@ -129,17 +140,48 @@ class ComparisonSemantics(unittest.TestCase):
         resolved_ops = {r["operationId"] for r in report["resolvedLedgerDrifts"]}
         self.assertIn("quiz-submit.post", resolved_ops)
         self.assertEqual(report["undocumentedDriftCount"], 0)
-        self.assertEqual(report["mechanicalDriftCount"], 3)
+        self.assertEqual(report["mechanicalDriftCount"], 1)
 
     def test_semantic_findings_are_recorded(self) -> None:
         report = cmp.compare(SURFACE, BUNDLE, LEDGER)
-        self.assertEqual(report["semanticFindingCount"], 6)
+        # 6 -> 13: WP-CONTRACT-03 recorded the semantic drifts it uncovered
+        # (reading/audio wire shape, response envelopes, idempotency, the audio
+        # increment source, and audio durability) instead of papering over them.
+        # The report carries every non-mechanical ledger entry, open or closed.
+        self.assertEqual(report["semanticFindingCount"], 13)
         dims = {f["dimension"] for f in report["semanticRoutedFindings"]}
         self.assertTrue(
             dims.issubset(
-                {"query_key", "request_body", "response_envelope", "response_transport"}
+                {
+                    "query_key",
+                    "request_body",
+                    "response_envelope",
+                    "response_transport",
+                    "idempotency",
+                    "increment_source",
+                    "durability",
+                }
             )
         )
+        # Every recorded finding names an owner and a destination, and declares
+        # a status — an entry that records a drift without saying who fixes it
+        # or where it stands is not a record.
+        for finding in report["semanticRoutedFindings"]:
+            self.assertIn(
+                finding["resolutionOwner"],
+                {
+                    "ios",
+                    "backend",
+                    "coordinated",
+                    "product_or_backend_decision",
+                    "product_or_security_decision",
+                },
+            )
+            self.assertTrue(finding.get("routedTo"))
+            self.assertIn(
+                finding["status"],
+                {"open_routed", "partially_closed", "closed"},
+            )
 
 
 class ComparisonCLI(unittest.TestCase):

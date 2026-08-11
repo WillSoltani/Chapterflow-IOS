@@ -80,8 +80,13 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
             self.replace_once(
                 candidate,
                 path,
-                "        .accessibilityHidden(true)\n",
-                "        .accessibilityHidden(true)\n        .opacity(1)\n",
+                "            .accessibilityHidden(true)\n"
+                "    }\n\n"
+                "    // MARK: - Width-filling cover (editorial grid)\n",
+                "            .accessibilityHidden(true)\n"
+                "            .opacity(1)\n"
+                "    }\n\n"
+                "    // MARK: - Width-filling cover (editorial grid)\n",
             )
 
         self.assert_sources_accepted(mutate)
@@ -285,7 +290,13 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
                 ),
             )
 
-        self.assert_sources_rejected(mutate, "request semantics.*postNotebookEntry")
+        # Either notebook producer is a correct report: `patchNotebookEntry`'s
+        # wire body carries `NotebookEntryRequest.Anchor`, so a change to this
+        # file moves both producers' request semantics and the verifier names
+        # whichever variant sorts first.
+        self.assert_sources_rejected(
+            mutate, "request semantics.*(?:post|patch)NotebookEntry"
+        )
 
     def test_multiline_inferred_property_default_is_witnessed(self) -> None:
         before, _ = drift._stored_property_witnesses(
@@ -491,12 +502,15 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
                 path,
                 (
                     "if let bookId { query.append(URLQueryItem(name: \"bookId\", value: bookId)) }\n"
-                    "        if let chapterId { query.append(URLQueryItem(name: \"chapterId\", value: chapterId)) }\n"
+                    "        if let chapter { query.append(URLQueryItem(name: \"chapter\", "
+                    "value: String(chapter))) }\n"
                     "        return Endpoint(method: .get, path: \"/book/me/notebook\", query: query)"
                 ),
                 (
-                    "if let chapterId { query.append(URLQueryItem(name: \"bookId\", value: chapterId)) }\n"
-                    "        if let chapterId { query.append(URLQueryItem(name: \"chapterId\", value: chapterId)) }\n"
+                    "if let chapter { query.append(URLQueryItem(name: \"bookId\", "
+                    "value: String(chapter))) }\n"
+                    "        if let chapter { query.append(URLQueryItem(name: \"chapter\", "
+                    "value: String(chapter))) }\n"
                     "        return Endpoint(method: .get, path: \"/book/me/notebook\", query: query)"
                 ),
             )
@@ -511,14 +525,14 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
                 candidate,
                 path,
                 (
-                    "        if let chapterId { query.append(URLQueryItem(name: \"chapterId\", "
-                    "value: chapterId)) }\n"
+                    "        if let chapter { query.append(URLQueryItem(name: \"chapter\", "
+                    "value: String(chapter))) }\n"
                     "        return Endpoint(method: .get, path: \"/book/me/notebook\", "
                     "query: query)\n"
                 ),
                 (
-                    "        if let chapterId { query.append(URLQueryItem(name: \"chapterId\", "
-                    "value: chapterId)) }\n"
+                    "        if let chapter { query.append(URLQueryItem(name: \"chapter\", "
+                    "value: String(chapter))) }\n"
                     "        query.swapAt(0, 1)\n"
                     "        return Endpoint(method: .get, path: \"/book/me/notebook\", "
                     "query: query)\n"
@@ -543,14 +557,14 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
                 candidate,
                 path,
                 (
-                    "        if let chapterId { query.append(URLQueryItem(name: \"chapterId\", "
-                    "value: chapterId)) }\n"
+                    "        if let chapter { query.append(URLQueryItem(name: \"chapter\", "
+                    "value: String(chapter))) }\n"
                     "        return Endpoint(method: .get, path: \"/book/me/notebook\", "
                     "query: query)\n"
                 ),
                 (
-                    "        if let chapterId { query.append(URLQueryItem(name: \"chapterId\", "
-                    "value: chapterId)) }\n"
+                    "        if let chapter { query.append(URLQueryItem(name: \"chapter\", "
+                    "value: String(chapter))) }\n"
                     "        query.scrambleForContract()\n"
                     "        return Endpoint(method: .get, path: \"/book/me/notebook\", "
                     "query: query)\n"
@@ -642,19 +656,20 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
 
     def test_request_body_identity_change_fails(self) -> None:
         path = "Packages/Networking/Sources/Networking/Endpoint.swift"
+        body_path = "Packages/Networking/Sources/Networking/EndpointWireBodies.swift"
 
         def mutate(candidate) -> None:
             self.replace_once(
                 candidate,
-                path,
-                "struct Body: Encodable { let bookId: String; let saved: Bool }",
-                "struct Body: Encodable { let bookId: String; let isSaved: Bool }",
+                body_path,
+                "    let bookId: String\n    let saved: Bool\n",
+                "    let bookId: String\n    let isSaved: Bool\n",
             )
             self.replace_once(
                 candidate,
                 path,
-                "body: Body(bookId: bookId, saved: saved)",
-                "body: Body(bookId: bookId, isSaved: saved)",
+                "SavedToggleBody(bookId: bookId, saved: saved)",
+                "SavedToggleBody(bookId: bookId, isSaved: saved)",
             )
 
         self.assert_sources_rejected(mutate, "request semantics.*toggleSaved")
@@ -674,7 +689,13 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
             )
             candidate[path] = source.encode("utf-8")
 
-        self.assert_sources_rejected(mutate, "request semantics.*postNotebookEntry")
+        # Either notebook producer is a correct report: `patchNotebookEntry`'s
+        # wire body carries `NotebookEntryRequest.Anchor`, so a change to this
+        # file moves both producers' request semantics and the verifier names
+        # whichever variant sorts first.
+        self.assert_sources_rejected(
+            mutate, "request semantics.*(?:post|patch)NotebookEntry"
+        )
 
     def test_new_endpoint_producer_in_new_file_fails(self) -> None:
         def mutate(candidate) -> None:
@@ -2059,8 +2080,13 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
             source = target.read_text(encoding="utf-8")
             target.write_text(
                 source.replace(
-                    "        .accessibilityHidden(true)\n",
-                    "        .accessibilityHidden(true)\n        .opacity(1)\n",
+                    "            .accessibilityHidden(true)\n"
+                    "    }\n\n"
+                    "    // MARK: - Width-filling cover (editorial grid)\n",
+                    "            .accessibilityHidden(true)\n"
+                    "            .opacity(1)\n"
+                    "    }\n\n"
+                    "    // MARK: - Width-filling cover (editorial grid)\n",
                     1,
                 ),
                 encoding="utf-8",

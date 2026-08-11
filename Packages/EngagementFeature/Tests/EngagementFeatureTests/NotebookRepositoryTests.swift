@@ -13,24 +13,15 @@ struct NotebookRepositoryTests {
     // MARK: - Helpers
 
     /// Makes a repository backed by a stub client that returns the given fixtures.
-    ///
-    /// `routes` defaults to ``NotebookRouteAvailability/entryRoutesAvailable`` for
-    /// the cases below that exercise the *cache and optimistic-update* mechanics —
-    /// those describe the world in which the entry-scoped routes exist, and must
-    /// keep holding when the backend ships them. The deployed default (no such
-    /// routes) is covered by `NotebookDurabilityTests`, which asserts that nothing
-    /// is sent at all.
     private func makeRepository(
         entries: [NotebookEntry] = NotebookEntry.previewEntries,
-        savedIds: [String] = ["atomic-habits"],
-        routes: NotebookRouteAvailability = .entryRoutesAvailable
+        savedIds: [String] = ["atomic-habits"]
     ) -> NotebookRepository {
         let client = StubNotebookClient(entries: entries, savedIds: savedIds)
         return NotebookRepository(
             apiClient: client,
             accountId: "account-a",
-            modelContainer: nil,
-            routes: routes
+            modelContainer: nil
         )
     }
 
@@ -90,12 +81,14 @@ struct NotebookRepositoryTests {
 
     // MARK: - Delete entry (optimistic, no disk)
 
-    @Test("deleteEntry removes entry from memory cache")
+    @Test("deleteEntry removes a confirmed highlight from the memory cache")
     func deleteEntryRemovesFromCache() async throws {
         let repo = makeRepository()
         _ = try await repo.fetchEntries()  // populate cache
-        let before = try await repo.fetchEntries()
-        let target = before[0].entryId
+        // The deployed mutation routes address highlights only, so this is the
+        // only entry a confirmed delete can apply to.
+        let target = NotebookEntry.previewEntries
+            .first { $0.entryId.hasPrefix("highlight:") }?.entryId ?? ""
         try await repo.deleteEntry(entryId: target)
         let after = try await repo.fetchEntries()  // still from cache
         #expect(!after.map(\.entryId).contains(target))
@@ -117,24 +110,32 @@ struct NotebookRepositoryTests {
 
     // MARK: - Edit entry
 
-    @Test("editEntry applies optimistic patch when offline")
+    @Test("editEntry applies the optimistic patch even though the write is refused")
     func editEntryOptimistic() async throws {
-        // PartialOfflineStub succeeds for GET /book/me/notebook but throws .offline for PATCH.
-        // This seeds the cache then forces the offline code path for the edit.
+        // No deployed route updates a note's content or tags, so the edit is
+        // reported as refused — but what the reader typed is still applied to the
+        // cache and queued. Losing it is the worst thing this feature can do.
         let client = PartialOfflineStubClient(entries: NotebookEntry.previewEntries)
         let repo = NotebookRepository(
             apiClient: client,
             accountId: "account-a",
-            modelContainer: nil,
-            routes: .entryRoutesAvailable
+            modelContainer: nil
         )
         _ = try await repo.fetchEntries()  // populate memory cache
 
         let entry = NotebookEntry.previewEntries[0]
-        let patched = try await repo.editEntry(
-            entryId: entry.entryId,
-            content: "Updated content",
-            tags: ["new-tag"]
+        do {
+            _ = try await repo.editEntry(
+                entryId: entry.entryId,
+                content: "Updated content",
+                tags: ["new-tag"]
+            )
+            Issue.record("a write with no deployed representation must be reported")
+        } catch NotebookMutationError.unsupportedByDeployedAPI {
+            // expected
+        }
+        let patched = try #require(
+            await repo.cachedEntries()?.first { $0.entryId == entry.entryId }
         )
         #expect(patched.content == "Updated content")
     }

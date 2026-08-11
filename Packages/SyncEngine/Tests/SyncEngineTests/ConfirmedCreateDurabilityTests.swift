@@ -9,13 +9,20 @@ import Testing
 /// WP-NOTE-02 — a notebook/highlight create the server has already accepted must
 /// never be sent twice.
 ///
-/// The deployed backend mints a fresh id for every `POST /book/me/notebook` and
-/// (at the pinned reference revision) does not dedupe by idempotency key, so a
-/// second POST for the same local annotation is a *duplicate entry in the user's
+/// The deployed backend mints a fresh id for every `POST /book/me/notebook`
+/// (`notebook/route.ts:198`) and does not dedupe by idempotency key, so a second
+/// POST for the same local annotation is a *duplicate entry in the user's
 /// notebook*, not a no-op. The only thing standing between the user and that
 /// duplicate is the local reconciliation record written from the create response
 /// — therefore recording server truth may not be skipped just because the drain
 /// that carried it is being torn down.
+///
+/// WP-READTIME-01 corrected the fixtures, not the claims: the route creates
+/// HIGHLIGHTS only, and requires an integer `chapterNumber`
+/// (`notebook-highlights-core.ts:178-194`). A create the route cannot represent
+/// is refused before transport, so it can never reach the confirmation path
+/// these tests describe — that refusal is pinned by
+/// ``unservableAICreateIsRefusedBeforeTransport`` below.
 @Suite("Confirmed notebook create durability", .serialized)
 struct ConfirmedCreateDurabilityTests {
 
@@ -28,7 +35,7 @@ struct ConfirmedCreateDurabilityTests {
 
         // Pass 1: the POST succeeds, but the account scope is torn down between
         // the server's acceptance and the drain's bookkeeping.
-        let firstClient = LateReturningCreateClient(responseJSON: #"{"entryId":"entry-first"}"#)
+        let firstClient = LateReturningCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-first"}}"#)
         let firstEngine = SyncEngine(apiClient: firstClient, container: confirmedCreateContainer)
         await firstEngine.triggerDrain(userId: "account-a")
         await firstClient.waitUntilFirstCallStarts()
@@ -47,7 +54,7 @@ struct ConfirmedCreateDurabilityTests {
 
         // Pass 2 (reconnect / next launch): the retained journal row must resolve
         // from the recorded server id, not by creating a second entry.
-        let secondClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-second"}"#)
+        let secondClient = RecordingCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-second"}}"#)
         let secondEngine = SyncEngine(apiClient: secondClient, container: confirmedCreateContainer)
         await secondEngine.drainAndWait(userId: "account-a")
 
@@ -78,7 +85,7 @@ struct ConfirmedCreateDurabilityTests {
         #expect(pending.syncStatus == .pending)
         #expect(fetchConfirmedCreateMutation(from: afterFailure)?.status == .failed)
 
-        let retryClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-retry"}"#)
+        let retryClient = RecordingCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-retry"}}"#)
         let retryEngine = SyncEngine(apiClient: retryClient, container: confirmedCreateContainer)
         await retryEngine.drainAndWait(userId: "account-a")
 
@@ -95,7 +102,7 @@ struct ConfirmedCreateDurabilityTests {
         insertConfirmedCreateFixture(in: context)
         try context.save()
 
-        let otherAccountClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-b"}"#)
+        let otherAccountClient = RecordingCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-b"}}"#)
         let engine = SyncEngine(apiClient: otherAccountClient, container: confirmedCreateContainer)
         await engine.drainAndWait(userId: "account-b")
 
@@ -122,7 +129,7 @@ struct ConfirmedCreateDurabilityTests {
 
         // Pass 1: the POST succeeds, then the scope is torn down before the drain
         // can remove the journal row.
-        let firstClient = LateReturningCreateClient(responseJSON: #"{"entryId":"entry-ai-first"}"#)
+        let firstClient = LateReturningCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-ai-first"}}"#)
         let firstEngine = SyncEngine(apiClient: firstClient, container: confirmedCreateContainer)
         await firstEngine.triggerDrain(userId: "account-a")
         await firstClient.waitUntilFirstCallStarts()
@@ -138,13 +145,37 @@ struct ConfirmedCreateDurabilityTests {
         // Pass 2 (reconnect / next launch): the entry already exists in the
         // account, so a second POST would leave the reader with two copies of the
         // same saved answer.
-        let secondClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-ai-second"}"#)
+        let secondClient = RecordingCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-ai-second"}}"#)
         let secondEngine = SyncEngine(apiClient: secondClient, container: confirmedCreateContainer)
         await secondEngine.drainAndWait(userId: "account-a")
 
         #expect(await secondClient.callCount == 0)
         let settled = ModelContext(confirmedCreateContainer)
         #expect(fetchAINotebookCreateMutation(from: settled) == nil)
+    }
+
+    @Test("the AI note create today's producer writes is refused before transport")
+    @MainActor
+    func unservableAICreateIsRefusedBeforeTransport() async throws {
+        // `POST /book/me/notebook` answers 400 `unsupported_type` for any type
+        // other than "highlight" (`notebook-highlights-core.ts:178-185`), so the
+        // AI "Save to Notebook" row is held, counted, and left recoverable —
+        // never sent, and never reported applied. The producer-side fix is
+        // routed in the drift ledger under `notebook.post`.
+        let context = try resetConfirmedCreateJournal()
+        insertUnservableAINoteCreateFixture(in: context)
+        try context.save()
+
+        let client = RecordingCreateClient()
+        let engine = SyncEngine(apiClient: client, container: confirmedCreateContainer)
+        await engine.drainAndWait(userId: "account-a")
+
+        #expect(await client.callCount == 0)
+        let verification = ModelContext(confirmedCreateContainer)
+        let mutation = try #require(fetchUnservableAICreateMutation(from: verification))
+        #expect(mutation.status == .quarantined)
+        #expect(mutation.lastError
+            == MutationQuarantineReason.unrepresentableOnDeployedContract.safeCode)
     }
 
     @Test("an AI create the server never answered is still sent on the next pass")
@@ -164,7 +195,7 @@ struct ConfirmedCreateDurabilityTests {
         let afterFailure = ModelContext(confirmedCreateContainer)
         #expect(fetchAINotebookCreateMutation(from: afterFailure)?.status == .failed)
 
-        let retryClient = RecordingCreateClient(responseJSON: #"{"entryId":"entry-ai-retry"}"#)
+        let retryClient = RecordingCreateClient(responseJSON: #"{"entry":{"id":"highlight:entry-ai-retry"}}"#)
         let retryEngine = SyncEngine(apiClient: retryClient, container: confirmedCreateContainer)
         await retryEngine.drainAndWait(userId: "account-a")
 
@@ -183,7 +214,7 @@ private actor RecordingCreateClient: APIClientProtocol {
     private let stubbedError: AppError?
     private let responseJSON: String
 
-    init(stubbedError: AppError? = nil, responseJSON: String = #"{"entryId":"entry-test"}"#) {
+    init(stubbedError: AppError? = nil, responseJSON: String = #"{"entry":{"id":"highlight:entry-test"}}"#) {
         self.stubbedError = stubbedError
         self.responseJSON = responseJSON
     }
@@ -310,11 +341,74 @@ private func fetchAINotebookCreateMutation(from context: ModelContext) -> Pendin
     return try? context.fetch(descriptor).first
 }
 
-/// The exact row `AskTheBookModel.saveToNotebook` queues: a notebook create with
-/// no `localAnnotationId`, because the AI path caches a `CachedNotebookEntry`
-/// rather than a `LocalAnnotation`.
+/// A `.notebookWrite` create with NO `localAnnotationId` — the `AskTheBookModel`
+/// shape, in a form the deployed route can serve: a highlight carrying the
+/// integer `chapterNumber` the create requires. The receipt is the only dedupe
+/// available here, because there is no local annotation row to reconcile.
+private struct ServableNotebookCreatePayload: Encodable {
+    let bookId: String
+    let chapterId: String
+    let chapterNumber: Int
+    let type: String
+    let quote: String
+    let color: String
+    let anchor: Anchor
+
+    struct Anchor: Encodable {
+        let variantKey: String
+        let toneKey: String
+        let blockIndex: Int
+        let blockType: String
+        let startChar: Int
+        let endChar: Int
+        let snippet: String
+    }
+}
+
 @MainActor
 private func insertAINotebookCreateFixture(in context: ModelContext) {
+    let payload = ServableNotebookCreatePayload(
+        bookId: "book-a",
+        chapterId: "chapter-a",
+        chapterNumber: 4,
+        type: "highlight",
+        quote: "the thesis is …",
+        color: "yellow",
+        anchor: ServableNotebookCreatePayload.Anchor(
+            variantKey: "medium",
+            toneKey: "direct",
+            blockIndex: 0,
+            blockType: "paragraph",
+            startChar: 0,
+            endChar: 15,
+            snippet: "the thesis is …"
+        )
+    )
+    // swiftlint:disable:next force_try
+    let mutation = try! PendingMutation.make(
+        mutationId: aiNotebookCreateMutationID,
+        userId: "account-a",
+        kind: .notebookWrite,
+        payload: payload
+    )
+    context.insert(mutation)
+}
+
+private let unservableAICreateMutationID = "mutation-ai-save-to-notebook-unservable"
+
+@MainActor
+private func fetchUnservableAICreateMutation(from context: ModelContext) -> PendingMutation? {
+    let mutationID = unservableAICreateMutationID
+    let descriptor = FetchDescriptor<PendingMutation>(
+        predicate: #Predicate { $0.mutationId == mutationID }
+    )
+    return try? context.fetch(descriptor).first
+}
+
+/// The exact row `AskTheBookModel.saveToNotebook` queues today: a note create
+/// with no `localAnnotationId` and no `chapterNumber`.
+@MainActor
+private func insertUnservableAINoteCreateFixture(in context: ModelContext) {
     let payload = NotebookWritePayload(
         entryId: nil,
         localAnnotationId: nil,
@@ -328,7 +422,7 @@ private func insertAINotebookCreateFixture(in context: ModelContext) {
     )
     // swiftlint:disable:next force_try
     let mutation = try! PendingMutation.make(
-        mutationId: aiNotebookCreateMutationID,
+        mutationId: unservableAICreateMutationID,
         userId: "account-a",
         kind: .notebookWrite,
         payload: payload
@@ -347,10 +441,11 @@ private func insertConfirmedCreateFixture(in context: ModelContext) {
         colorRaw: "yellow",
         snippet: "text"
     )
-    let payload = HighlightWritePayload(
+    let payload = ServableHighlightCreatePayload(
         localAnnotationId: annotation.annotationId,
         bookId: annotation.bookId,
         chapterId: annotation.chapterId,
+        chapterNumber: 3,
         variantKey: "medium",
         toneKey: "direct",
         blockIndex: 0,

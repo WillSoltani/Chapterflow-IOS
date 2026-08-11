@@ -1143,8 +1143,9 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
 
 ## Addendum — `POST /book/me/reading-sessions` drift (WP-READER-02, 2026-07-29)
 
-**Status:** reader half reconciled on iOS; audio and offline-replay halves still drifted and
-require a separate work package. No backend change was made or requested.
+**Status:** superseded in part by WP-READTIME-01 (see the next addendum). The diagnosis below
+still holds; four of its "what changed on iOS" bullets describe an intermediate shape that the
+WP-CONTRACT-03 merge replaced, and are marked inline. No backend change was made or requested.
 
 ### What was wrong
 
@@ -1167,18 +1168,21 @@ probe — no network call was made from this work package.
   `{bookId, deltaMs, occurredAt}`. It is the single producer for this route: no second
   package-local factory was minted, so the native-contract producer set is unchanged.
   `ReadingSessionResponse` is deleted; nothing decodes a session id the server never issues.
-- `ReaderRepository` no longer models start / heartbeat / end. It exposes
-  `reportReadingTime(bookId:deltaMs:occurredAt:) -> Int`, returning what the server recorded, so
-  an unrecorded delta stays with the caller instead of being assumed written.
+- ~~`ReaderRepository` no longer models start / heartbeat / end. It exposes
+  `reportReadingTime(bookId:deltaMs:occurredAt:) -> Int`~~ — **superseded by WP-READTIME-01.**
+  The protocol models `startReadingSession` / `postReadingHeartbeat` / `endReadingSession` /
+  `enqueueUnpostedReadingSession` again, as *client-side* lifecycle over the same increment sink.
 - `ReadingSessionController` accounts active reading time locally against an injectable clock
   and reports deltas. Each millisecond is claimed before the write and only the confirmed part is
   deducted, which is what makes a retry, a repeated `onDisappear`, or a background/foreground
   round trip non-double-counting.
-- `SyncEngine.ReadingSessionPayload` now carries `{bookId, deltaMs, occurredAt}` and
-  `SyncDispatch.dispatchReadingSession` replays exactly that. A row written by an older build has
-  no `deltaMs`, fails to decode, and is quarantined as `malformed_payload` instead of replaying a
-  body the route answers with `400 invalid_input`. Nothing in production enqueues
-  `MutationKind.readingSession` today; the path is repaired rather than left as a poison pill.
+- ~~A row written by an older build … fails to decode, and is quarantined as
+  `malformed_payload`~~ — **superseded by WP-READTIME-01.** `ReadingSessionPayload` keeps
+  `{event, bookId, chapterId, sessionId}` and makes `deltaMs` / `occurredAt` optional, so a legacy
+  row DECODES and is quarantined as `missing_required_field`. Throwing at decode made an
+  unreadable row indistinguishable from a corrupt one; the SYNC-03 quarantine design wants the
+  specific reason. `MutationKind.readingSession` IS enqueued in production now — see the next
+  addendum.
 
 ### What is still drifted (not in scope here)
 
@@ -1186,12 +1190,12 @@ probe — no network call was made from this work package.
 |---|---|---|
 | `Endpoints.postAudioSessionEvent` (`Networking`) | `{event, bookId, chapterNumber, sessionId, listeningSeconds, source}` | no `deltaMs` → `400 invalid_input`; listening time is never recorded |
 
-`ReadingSessionController` still does **not** queue an unrecorded reading-time delta through the
-SYNC-03 outbox, for a different reason than before: the route accepts no idempotency key, so a
-replay whose response was lost after the server committed it would bill the same minutes twice.
-Inflating a reader's minutes is a worse lie than losing the tail of one window. Closing this needs
-a server-side dedupe key. Reading *position*, the actual durability requirement, is persisted
-independently and is unaffected.
+~~`ReadingSessionController` still does **not** queue an unrecorded reading-time delta through the
+SYNC-03 outbox~~ — **superseded by WP-READTIME-01.** It does, under a deterministic
+`mutationId` that a replay cannot duplicate. The unresolved half is the server's: the route reads
+no `Idempotency-Key`, so a response lost *after* the server committed it is still
+indistinguishable from a rejection. That is now recorded as an OPEN drift
+(`reading-sessions.post`, dimension `idempotency`) rather than as a reason to drop measured time.
 
 ### Native contract gate — one re-pin still owed (outside this work package)
 
@@ -1218,3 +1222,66 @@ The backend contract registry marks `reading-session.post` as `matched()` with n
 `client_drift` flag and cites `postReadingSessionEvent@Endpoint.swift:181` as a producer. The
 producer citation is still right; the `matched()` verdict was wrong before this change and should
 be re-derived from the repaired body when the audio producer is reconciled.
+
+
+---
+
+## Addendum — reconciling WP-READER-02 with WP-CONTRACT-03 (WP-READTIME-01, 2026-08-10)
+
+**Status:** merged. No backend change was made or requested. Evidence class: static, from the
+deployed-revision backend source at `ef6f6a7ee` plus iOS source and package tests.
+
+### The fork
+
+Two branches repaired the same route from opposite ends and made mutually exclusive claims.
+
+| | WP-READER-02 | WP-CONTRACT-03 |
+|---|---|---|
+| Reading-time owner | `ReadingSessionController` (session boundaries, permit re-validation, teardown writes) | `ReaderModel` + `ReadingSessionAccrual` + `ReadingTimeHandOff` (measurement, durability, wire) |
+| Notebook mutations | no `/book/me/notebook` mutation route exists → fail closed on all of them | the COLLECTION route serves POST/PATCH/DELETE |
+| Legacy reading-session row | throws at decode → `malformed_payload` | decodes with `deltaMs == nil` → `missing_required_field` |
+
+Running both reading-time owners double-counts: the deployed route performs an unconditional
+`ADD totalActiveMs :delta` (`app/app/api/book/_lib/book-metrics-repo.ts:111`) and reads no
+`Idempotency-Key`, so two owners measuring the same wall clock bill the reader twice.
+
+### How it was resolved
+
+1. **Notebook — the deployed collection route wins.** `app/app/api/book/me/notebook/route.ts`
+   exports GET/POST/PATCH/DELETE (192-253): POST answers `{entry}` 201, PATCH reads `highlightId`
+   from the BODY, DELETE reads the id from the QUERY (`?id=` / `?highlightId=`). WP-NOTE-02's
+   `NotebookEntryRouteAvailability` / `NotebookRouteAvailability` gates and the
+   `route_unavailable` quarantine were built on the opposite premise and are retired. Refusal is
+   now scoped to writes the contract genuinely cannot represent — a note's `content`/`tags` (no
+   update route), a non-highlight create, a create with no derivable integer `chapterNumber`, and
+   a delete aimed at a derived note/bookmark/commitment entry. Those are quarantined with
+   `unrepresentable_on_deployed_contract` and surfaced as a count; everything the route accepts
+   now actually lands, including a highlight delete from the notebook screen.
+2. **Reading time — one owner, built on the accrual.** `ReadingSessionController` remains the
+   sole owner of the session lifecycle and is re-implemented on `ReadingSessionAccrual`
+   (wall-clock measurement, deployed-range bounds, single-flight so an interval is handed to one
+   sender at a time) and `ReadingTimeHandOff` (claimed intervals carried BY VALUE to the
+   repository and the SYNC-03 outbox, so teardown completes after its owner is released).
+   `ReaderModel` keeps no accrual, no heartbeat loop and no hand-off of its own.
+3. **Legacy reading-session row — decode and quarantine.** `ReadingSessionPayload` keeps its
+   correlation fields and makes the increment optional; dispatch holds a row with no `deltaMs` as
+   `missing_required_field` rather than inventing a duration or throwing at decode.
+
+### Cancellation policy, stated
+
+`LiveReaderRepository.postReadingIncrement` treats a request cancelled **in flight** as *possibly
+recorded* and retires the interval; a cancellation observed **before** anything was sent answers
+"not accepted" so the time stays owed. On a route with no idempotency key, re-sending a window
+the server may already have committed is how 30 s of reading gets billed as 60 s. Losing the tail
+of one window is the smaller lie, and it is the only place measured time is deliberately dropped.
+
+### Still routed
+
+- `notebook.post` request body: the annotation journal stores an opaque string `chapterId`, and
+  the deployed create requires an integer `chapterNumber`. Reader highlight creates are therefore
+  still refused before transport and never acquire a `serverEntryId`.
+- No backend route creates a note/bookmark or updates a note's text, so `AskTheBookModel`'s
+  "Save to Notebook" and the notebook editor cannot converge until one exists.
+- A requeue path for rows quarantined as `unrepresentable_on_deployed_contract`: quarantined rows
+  are excluded from automatic drains and will not replay on their own.
+- `reading-sessions.post` server-side dedupe (ledger dimension `idempotency`).

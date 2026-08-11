@@ -303,34 +303,6 @@ actor SyncStore {
         try saveOrRollback()
     }
 
-    /// Makes a hidden local row visible again after the delete was **refused**
-    /// before transport (no deployed route can apply it).
-    ///
-    /// The entry is still in the user's account, so continuing to hide it would
-    /// present a deletion the app never performed as done. Only a row that is
-    /// still a tombstone for exactly this server entry is restored; anything else
-    /// is left untouched so a confirmed delete can never be resurrected.
-    ///
-    /// The refused mutation row itself is retained in quarantine (held, counted,
-    /// never deleted) per AGENTS §13. Known gap: because quarantined rows are
-    /// excluded from later drains, a *second* delete of the same entry re-hides it
-    /// through `LiveAnnotationRepository.stageServerDelete` — which reuses the
-    /// existing mutation id — and no drain will restore it again. That is the
-    /// pre-existing terminal-quarantine behaviour, not a new one, and is routed
-    /// with the requeue path in the WP-NOTE-02 ledger entry.
-    func restoreRefusedAnnotationDelete(
-        localAnnotationId: String,
-        serverEntryId: String
-    ) throws {
-        guard let annotation = try fetchAnnotation(annotationId: localAnnotationId),
-              annotation.syncStatus == .pendingDelete,
-              annotation.serverEntryId == serverEntryId else {
-            return
-        }
-        annotation.syncStatus = .synced
-        try saveOrRollback()
-    }
-
     /// After a successful quiz submit, clears the `pendingGrading` flag so the
     /// QuizFeature repository knows the result is now available from the server.
     ///

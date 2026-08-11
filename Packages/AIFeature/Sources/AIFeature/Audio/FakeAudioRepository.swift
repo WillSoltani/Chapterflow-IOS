@@ -23,6 +23,26 @@ public actor FakeAudioRepository: AudioRepository {
     public private(set) var downloadCallCount: Int = 0
     public private(set) var sessionEventCount: Int = 0
 
+    /// One recorded delivery to ``postAudioSessionEvent(event:bookId:chapterNumber:sessionId:listeningSeconds:)``.
+    public struct SessionEvent: Sendable, Equatable {
+        public let event: String
+        public let bookId: String
+        public let chapterNumber: Int
+        public let sessionId: String?
+        public let listeningSeconds: Double?
+    }
+
+    /// Every session delivery, in order, with the arguments it carried.
+    public private(set) var sessionEventHistory: [SessionEvent] = []
+
+    /// Every `listeningSeconds` value that actually reached the transport.
+    ///
+    /// A counter cannot see an increment that is inflated *between* the
+    /// accrual and the wire (the deployed route does an unconditional
+    /// `ADD totalActiveMs :delta`, `book-metrics-repo.ts:111`), so the
+    /// argument itself is recorded and asserted on.
+    public var postedListeningSeconds: [Double?] { sessionEventHistory.map(\.listeningSeconds) }
+
     // MARK: - Init
 
     public init(
@@ -70,6 +90,15 @@ public actor FakeAudioRepository: AudioRepository {
         listeningSeconds: Double?
     ) async throws {
         sessionEventCount += 1
+        sessionEventHistory.append(
+            SessionEvent(
+                event: event,
+                bookId: bookId,
+                chapterNumber: chapterNumber,
+                sessionId: sessionId,
+                listeningSeconds: listeningSeconds
+            )
+        )
     }
 }
 

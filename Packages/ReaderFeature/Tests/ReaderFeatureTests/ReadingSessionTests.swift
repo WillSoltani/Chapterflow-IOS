@@ -1,3 +1,4 @@
+import Networking
 import Testing
 import Foundation
 @testable import ReaderFeature
@@ -53,6 +54,11 @@ struct ReadingSessionTests {
 
         #expect(fake.readingTimeReports.map(\.bookId) == ["book-being-read"])
         #expect(fake.totalReportedMs == 6_000)
+        // …and for the chapter and the session identity that were actually read.
+        // The identity is what keeps two sittings' durable rows apart, so a post
+        // that lost it would collide the second sitting onto the first.
+        #expect(fake.readingTimeReports.map(\.sessionId) == [model.readingSessionIdentity])
+        #expect(fake.readingTimeReports.first?.chapterId == "ch-ah-1")
     }
 
     @Test("no reading time accrues when the chapter fails to load")
@@ -116,9 +122,9 @@ struct ReadingSessionTests {
         let fake = FakeReaderRepository()
         // The conservative repository: cancellation reads as "nothing recorded".
         // The controller must not need a smarter one to stay honest.
-        fake.readingTimeIsUnrecordedWhenCancelled = true
+        fake.incrementIsUnrecordedWhenCancelled = true
         let gate = AsyncGate()
-        fake.reportGate = { await gate.wait() }
+        fake.heartbeatBarrier = { await gate.wait() }
         let clock = TestClock()
         let model = makeModel(repo: fake)
         model.readingClock = clock.read
@@ -135,7 +141,7 @@ struct ReadingSessionTests {
         await model.session.settle()
 
         #expect(
-            !fake.reportSawCancellation,
+            !fake.postSawCancellation,
             "teardown cancelled a reading-time report that was already on the wire"
         )
         #expect(

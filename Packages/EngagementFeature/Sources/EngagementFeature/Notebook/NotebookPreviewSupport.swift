@@ -36,7 +36,10 @@ extension NotebookEntry {
             tags: ["personal", "reflection"]
         ),
         NotebookEntry(
-            entryId: "entry-3",
+            // The deployed GET namespaces highlight ids (`highlight:<uuid>`,
+            // notebook-highlights-core.ts:224-240) and the mutation routes key on
+            // the bare id, so the fixture carries the real projected shape.
+            entryId: "highlight:entry-3",
             bookId: "deep-work",
             chapterId: "ch-1",
             type: .highlight,
@@ -103,7 +106,7 @@ extension NotebookModel {
         model.seedForPreview(
             entries: NotebookEntry.previewEntries,
             state: .loaded,
-            unsyncedEntryIds: ["entry-1", "entry-3"],
+            unsyncedEntryIds: ["entry-1", "highlight:entry-3"],
             blockedMutationCount: 2,
             retryableBlockedCount: 0,
             notice: .writeNotSupported
@@ -175,8 +178,11 @@ extension NotebookRepository {
         )
     }
 
-    /// The same fixtures against a backend that exposes the entry-scoped
-    /// mutation routes, so the confirmed-write path can be exercised.
+    /// The same fixtures, for previews that exercise the confirmed-write path.
+    ///
+    /// Kept as a distinct entry point although it is now configured identically:
+    /// the deployed collection route serves highlight deletes for real, so
+    /// "accepting writes" is the ordinary repository rather than a seam.
     static var previewAcceptingWrites: NotebookRepository {
         let entries = NotebookEntry.previewEntries
         let savedIds = ["atomic-habits", "deep-work"]
@@ -184,8 +190,7 @@ extension NotebookRepository {
         return NotebookRepository(
             apiClient: client,
             accountId: "preview-account",
-            modelContainer: nil,
-            routes: .entryRoutesAvailable
+            modelContainer: nil
         )
     }
 }

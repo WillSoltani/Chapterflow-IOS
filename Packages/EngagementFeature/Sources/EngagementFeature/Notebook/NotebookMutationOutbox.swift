@@ -2,52 +2,21 @@ import Foundation
 import CoreKit
 import Models
 
-// MARK: - Deployed-route availability
-
-/// Which notebook mutation routes the **deployed** backend can actually serve.
-///
-/// Verified by reading the deployed backend reference at `ef6f6a7ee`:
-/// `app/app/api/book/me/notebook/` contains `route.ts` and nothing else. There is
-/// no `[entryId]` segment on disk, so `PATCH /book/me/notebook/{entryId}` and
-/// `DELETE /book/me/notebook/{entryId}` resolve to **no handler**. The collection
-/// route's own PATCH/DELETE only address *highlights* (`highlightId` in the body /
-/// `?id=`) and only accept `color` / `snippet` / `anchor` — they cannot apply a
-/// note's `content` or `tags` at all.
-///
-/// A request that can only 404 is not a write attempt, it is a lie with latency.
-/// So the client does not send it: it fails closed, keeps the reader's text in the
-/// durable outbox, and reports the refusal so the designed treatment renders. See
-/// `contracts/native-ios/v1/contract-drift-ledger.json` (`notebook.patch`,
-/// `notebook.delete`).
-///
-/// When the backend ships the entry-scoped routes, flip ``deployed`` to
-/// ``entryRoutesAvailable`` in the *same* change and the queued rows replay through
-/// the ordinary drain path.
-public struct NotebookRouteAvailability: Sendable, Equatable {
-
-    /// `true` when `PATCH`/`DELETE /book/me/notebook/{entryId}` exist server-side.
-    public let entryScopedMutations: Bool
-
-    public init(entryScopedMutations: Bool) {
-        self.entryScopedMutations = entryScopedMutations
-    }
-
-    /// What the deployed backend actually serves today.
-    public static let deployed = NotebookRouteAvailability(entryScopedMutations: false)
-
-    /// The world in which the entry-scoped routes exist. Used to exercise the
-    /// generic replay/retention machinery, and the single value to promote to
-    /// ``deployed`` when the backend ships those routes.
-    public static let entryRoutesAvailable = NotebookRouteAvailability(entryScopedMutations: true)
-}
-
 // MARK: - Mutation errors
 
 /// A notebook write the app deliberately did **not** attempt.
+///
+/// The deployed collection route (`app/app/api/book/me/notebook/route.ts:192-253`)
+/// serves POST, PATCH and DELETE — but all three address the HIGHLIGHT table
+/// only, and PATCH applies only `color` / `snippet` / `anchor`
+/// (`notebook-highlights-core.ts:208-221`). A note's text, a note's tags, and a
+/// delete aimed at a derived note/bookmark/commitment entry therefore have no
+/// server-side representation at all. Those writes are refused before transport
+/// rather than sent to produce a certain 400/404.
 public enum NotebookMutationError: Error, Equatable, LocalizedError {
-    /// The deployed API exposes no route that could apply this mutation, so the
-    /// request was never sent. The user's text is retained on device and the
-    /// intent is held in the outbox; nothing was discarded and nothing was saved.
+    /// The deployed contract cannot express this mutation, so the request was
+    /// never sent. The user's text is retained on device and the intent is held
+    /// in the outbox; nothing was discarded and nothing was saved.
     case unsupportedByDeployedAPI
 
     public var errorDescription: String? {
@@ -91,11 +60,16 @@ struct PendingNotebookMutation: Codable, Sendable, Identifiable {
     var attempts: Int { attemptCount ?? 0 }
     var isBlocked: Bool { attempts >= Self.retryCeiling }
 
-    /// A row blocked because no deployed route can ever apply it. Retrying it
+    /// A row blocked because the deployed contract cannot express it. Retrying
     /// cannot help, so it is parked at the ceiling immediately instead of burning
-    /// `retryCeiling` guaranteed-404 requests, and no retry affordance is offered.
+    /// `retryCeiling` guaranteed-4xx requests, and no retry affordance is offered.
+    ///
+    /// The legacy code is still recognised: rows queued by the WP-NOTE-02 build
+    /// carry `route_unavailable`, and a durable row must not gain a retry
+    /// affordance for a refusal that is still terminal.
     var isBlockedByContract: Bool {
-        lastFailureCode == NotebookFailureCode.routeUnavailable
+        lastFailureCode == NotebookFailureCode.unrepresentable
+            || lastFailureCode == NotebookFailureCode.legacyRouteUnavailable
     }
 
     func recordingFailure(_ code: String) -> PendingNotebookMutation {
@@ -140,7 +114,12 @@ enum NotebookCacheKey {
 /// Closed, privacy-safe failure codes recorded against a retained mutation.
 /// User content, tokens, and server messages never enter these strings.
 enum NotebookFailureCode {
-    static let routeUnavailable = "notebook.failure.route_unavailable"
+    /// The deployed contract has no representation for this mutation.
+    static let unrepresentable = "notebook.failure.unrepresentable_on_deployed_contract"
+    /// What WP-NOTE-02 wrote for the same terminal refusal, on the since-corrected
+    /// premise that the collection route served no mutations at all. Retained for
+    /// rows already on disk; never written again.
+    static let legacyRouteUnavailable = "notebook.failure.route_unavailable"
     static let unknown = "notebook.failure.unknown"
 }
 
@@ -173,7 +152,7 @@ extension NotebookEntry {
 func notebookFailureCode(for error: Error) -> String {
     if let mutationError = error as? NotebookMutationError {
         switch mutationError {
-        case .unsupportedByDeployedAPI: return NotebookFailureCode.routeUnavailable
+        case .unsupportedByDeployedAPI: return NotebookFailureCode.unrepresentable
         }
     }
     guard let appError = error as? AppError else { return NotebookFailureCode.unknown }

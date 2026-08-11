@@ -1,23 +1,12 @@
 import Foundation
 import Models
+import Networking
 import Persistence
 
-// MARK: - Reading-time limits
-
-/// The bounds the deployed `POST /book/me/reading-sessions` route enforces on
-/// the reading-time delta it accepts.
-///
-/// The route validates with `requireInteger(body.deltaMs, "deltaMs", { min: 1,
-/// max: 3_600_000 })` and answers `400 invalid_input` outside that range — and
-/// for a missing value. Mirrored here so the accrual logic and the transport
-/// agree on what is reportable without either guessing.
-public enum ReadingTimeLimits {
-    /// Smallest delta the route accepts. Anything below this is not reportable
-    /// and stays pending until it has grown.
-    public static let minDeltaMs = 1
-    /// Largest delta the route accepts in one request (one hour).
-    public static let maxDeltaMs = 60 * 60 * 1000
-}
+// The bounds the deployed `POST /book/me/reading-sessions` route enforces live
+// in `Networking.ReadingSessionContract` (min/max deltaMs, the counted-gap
+// ceiling, the banked ceiling). They are not mirrored here: one definition, read
+// by the accrual, the wire bodies, and the outbox alike.
 
 // MARK: - Protocol
 
@@ -33,24 +22,77 @@ public protocol ReaderRepository: Sendable {
     /// the caller is responsible for never sending a lower chapter number).
     func patchBookCursor(bookId: String, chapterId: String) async throws
 
-    /// Reports newly accrued active reading time for `bookId`.
+    /// Opens a reading session and returns its identity.
     ///
-    /// There is no server-side session identity to start or end: the deployed
-    /// route accumulates a per-day total from the deltas it is sent. Reporting is
-    /// therefore an *accounting* call, and the return value is what makes it
-    /// truthful — the caller keeps whatever was not recorded and reports it again
-    /// rather than assuming the write landed.
-    ///
-    /// - Parameters:
-    ///   - deltaMs: Milliseconds of active reading not yet reported.
-    ///   - occurredAt: When the reported window ended; the server buckets by day.
-    /// - Returns: How many of those milliseconds the caller must stop holding —
-    ///   recorded by the server, or (on a request cancelled in flight) possibly
-    ///   recorded and therefore unsafe to send again on a route with no
-    ///   idempotency key. `0` means the write was rejected or never made, and the
-    ///   time is still owed. Never more than `deltaMs`.
-    func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int
+    /// The identity is **client-side**: the deployed
+    /// `POST /book/me/reading-sessions` answers `{ readingDay,
+    /// trackedMinutesToday }` and issues no session id
+    /// (`app/app/api/book/me/reading-sessions/route.ts:135`). It correlates the
+    /// increments of one sitting and seeds their idempotency keys.
+    func startReadingSession(bookId: String, chapterId: String) async -> String?
 
+    /// Posts one measured increment of active reading.
+    ///
+    /// - Returns: `true` only when the server accepted the increment. A `false`
+    ///   result means the time is still unrecorded, so the caller must keep it
+    ///   banked and retry it under the same ``ReadingSessionAccrual/PendingPost``
+    ///   identity rather than counting it as sent.
+    func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
+
+    /// Closes a reading session, posting any final measured increment.
+    ///
+    /// - Parameter post: `nil` when no measurable reading remains. The call is
+    ///   still made so session teardown stays observable, but nothing is sent —
+    ///   the deployed route has no lifecycle event and rejects a zero increment.
+    /// - Returns: `true` only when a final increment was accepted.
+    func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool
+
+    /// Durably queues a measured increment the server did NOT accept.
+    ///
+    /// Reading time measured offline used to live only in the reader model's
+    /// accrual, which is per-push `@State`: popping the view or killing the app
+    /// discarded it and the user recorded zero minutes for a session they
+    /// really read. The increment is handed to the SYNC-03 outbox instead, so it
+    /// converges on reconnect still carrying its own `occurredAt` — the key the
+    /// route uses to pick the reading DAY (`…/reading-sessions/route.ts:56-60`).
+    ///
+    /// Both halves of that claim are wired: ``ReaderModel/onDisappear()``
+    /// covers the view being popped, and ``ReaderModel/onEnterBackground()``
+    /// — driven by the reader's `scenePhase` observer — covers the app being
+    /// backgrounded and then killed, which never calls `.onDisappear`.
+    ///
+    /// Enqueuing the same interval twice is a no-op: the row's identity is
+    /// derived from the book, chapter, session, and accrual token, and the
+    /// outbox key is unique. That matters because the deployed route is not
+    /// idempotent (`book-metrics-repo.ts:111`).
+    ///
+    /// - Parameter sessionId: the identity of the accrual that minted `post`,
+    ///   and NOT optional. The accrual's token counter restarts at 1 per reader
+    ///   model, so an identity shared between two sittings (a constant, a
+    ///   literal fallback) mints one row id for two different intervals: the
+    ///   second collides with the first, is reported durable, and its time is
+    ///   dropped while being counted as recorded. The caller must therefore
+    ///   supply an identity that is unique to the token space — see
+    ///   ``ReaderModel/readingSessionIdentity``.
+    ///
+    /// - Returns: `true` only when the increment is durably owned by the
+    ///   outbox. The caller must keep it banked otherwise — never both.
+    func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
     /// How many durable writes are queued for this account and not yet accepted
     /// by the server.
     ///

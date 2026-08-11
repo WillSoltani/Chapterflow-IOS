@@ -2,6 +2,7 @@
 @preconcurrency import MediaPlayer
 import SwiftUI
 import Models
+import Networking
 import Persistence
 
 /// `@MainActor @Observable` model that drives the audio player UI.
@@ -44,15 +45,28 @@ public final class AudioPlayerModel {
 
     // MARK: - Session tracking
 
-    private var sessionId: String?
-    private var listeningStartTime: Double = 0
-    private var sessionHeartbeatTask: Task<Void, Never>?
+    var sessionId: String?
+
+    /// Measured listening time not yet accepted by the server.
+    ///
+    /// This is WALL-CLOCK elapsed *active* listening, never media position: the
+    /// deployed route adds `deltaMs` straight onto the same daily total the
+    /// product reports as minutes read
+    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`), so anything the
+    /// listener did not actually spend would be invented reading time. Media
+    /// position runs at `rate`× and jumps on a seek; wall clock does neither.
+    var listeningAccrual = ReadingSessionAccrual()
+
+    /// The NET-02 clock seam. Production uses the real wall clock.
+    let listeningClock: @Sendable () -> Date
+
+    var sessionHeartbeatTask: Task<Void, Never>?
     private var playerUpdatesTask: Task<Void, Never>?
     private var audioSessionSetupTask: Task<Void, Never>?
     private var interruptionTask: Task<Void, Never>?
     private var routeChangeTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
-    private var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
+    var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
     private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var lifecycleGeneration: UInt64 = 0
     private var isPausedForSessionBoundary = false
@@ -60,15 +74,22 @@ public final class AudioPlayerModel {
     @ObservationIgnored
     var beforeResumeActivationForTest: (@MainActor @Sendable () async -> Void)?
 
-    private var acceptsSessionWork: Bool {
+    var acceptsSessionWork: Bool {
         !isPausedForSessionBoundary && !isStoppedForSessionBoundary
     }
 
     // MARK: - Init
 
-    public init(player: AudioPlayer, preferences: AppPreferences) {
+    /// - Parameter listeningClock: the NET-02 wall-clock seam used to measure
+    ///   listening time. Tests inject a controllable clock; production does not.
+    public init(
+        player: AudioPlayer,
+        preferences: AppPreferences,
+        listeningClock: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.player = player
         self.preferences = preferences
+        self.listeningClock = listeningClock
         self.rate = Float(preferences.audioSpeed)
         audioSessionSetupTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled, let self, self.acceptsSessionWork else { return }
@@ -96,6 +117,19 @@ public final class AudioPlayerModel {
         startAt: Double = 0
     ) async {
         guard acceptsSessionWork else { return }
+        // Stop the clock BEFORE the load. `play()` runs on every chapter change,
+        // and the load is silent: `AudioPlayer.loadChapter` fetches the plan and
+        // `rebuildQueue` pauses the queue player (`AudioPlayer.swift:210`)
+        // without emitting `.playingChanged(false)`, so nothing else parks the
+        // accrual. Left measuring, the very next `.rateChanged` below folds
+        // [last observation of the OLD chapter → now] in one go — the real tail
+        // PLUS the whole plan fetch and queue rebuild, seconds of silence the
+        // app never measured — and the deployed route adds every millisecond it
+        // is handed (`book-metrics-repo.ts:111`). Parking banks the true tail,
+        // makes that fold a no-op (`observeListening` guards on `isMeasuring`),
+        // and leaves `beginListening()` to credit only from the new chapter's
+        // first instant. It does NOT discard: `park` banks, it never clears.
+        parkListening()
         let generation = lifecycleGeneration
         self.offlineDirectory = offlineDirectory
         phase = .loading
@@ -118,7 +152,9 @@ public final class AudioPlayerModel {
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
-            postSessionEvent("start", seconds: nil)
+            // A "start" carries no increment, and the deployed route accepts
+            // none (`reading-sessions/route.ts:52`). Begin measuring instead.
+            beginListening()
             startHeartbeat()
             prefetchTask?.cancel()
             prefetchTask = Task { [player] in await player.prefetchNextChapter() }
@@ -134,31 +170,35 @@ public final class AudioPlayerModel {
         guard acceptsSessionWork else { return }
         if isPlaying {
             await player.pause()
-            postSessionEvent("pause", seconds: currentGlobalTime - listeningStartTime)
+            parkListening()
+            postAccruedListening("pause")
         } else {
             await player.play()
-            listeningStartTime = currentGlobalTime
-            postSessionEvent("resume", seconds: nil)
+            resumeListening()
         }
     }
 
     public func seek(to globalTime: Double) async {
         guard acceptsSessionWork else { return }
+        observeListening()
         await player.seek(to: globalTime)
     }
 
     public func skipForward() async {
         guard acceptsSessionWork else { return }
+        observeListening()
         await player.skipForward()
     }
 
     public func skipBackward() async {
         guard acceptsSessionWork else { return }
+        observeListening()
         await player.skipBackward()
     }
 
     public func setRate(_ newRate: Float) async {
         guard acceptsSessionWork else { return }
+        observeListening()
         rate = newRate
         preferences.audioSpeed = Double(newRate)
         await player.setRate(newRate)
@@ -201,6 +241,7 @@ public final class AudioPlayerModel {
 
         lifecycleGeneration &+= 1
         isPausedForSessionBoundary = true
+        parkListening()
         stopHeartbeat()
 
         var tasks: [Task<Void, Never>] = []
@@ -267,7 +308,7 @@ public final class AudioPlayerModel {
             guard resumedGeneration == lifecycleGeneration, acceptsSessionWork else { return }
             isPlaying = true
             updateNowPlayingPlayingState(true)
-            listeningStartTime = currentGlobalTime
+            resumeListening()
             startHeartbeat()
         }
     }
@@ -280,6 +321,7 @@ public final class AudioPlayerModel {
     /// than once.
     public func stopForSessionBoundary() async {
         lifecycleGeneration &+= 1
+        parkListening()
         isPausedForSessionBoundary = true
         isStoppedForSessionBoundary = true
 
@@ -317,7 +359,8 @@ public final class AudioPlayerModel {
         rate = 1.0
         offlineDirectory = nil
         sessionId = nil
-        listeningStartTime = 0
+        // The account is gone: unposted listening belongs to nobody.
+        listeningAccrual = ReadingSessionAccrual()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
 
         #if canImport(UIKit)
@@ -351,10 +394,18 @@ public final class AudioPlayerModel {
             updateNowPlayingTime(globalTime)
 
         case .playingChanged(let playing):
+            // The actor is authoritative for playback intent, so this is also
+            // the authoritative edge for "is the user listening right now?" —
+            // an interruption or an unplugged headphone stops crediting here.
+            if playing != isPlaying {
+                if playing { resumeListening() } else { parkListening() }
+            }
             isPlaying = playing
             updateNowPlayingPlayingState(playing)
 
         case .rateChanged(let r):
+            // Re-anchor: banked time is wall clock, so rate never scales it.
+            observeListening()
             rate = r
 
         case .segmentChanged(let idx):
@@ -362,7 +413,8 @@ public final class AudioPlayerModel {
 
         case .chapterEnded:
             isPlaying = false
-            postSessionEvent("end", seconds: currentGlobalTime - listeningStartTime)
+            parkListening()
+            postAccruedListening("end")
             stopHeartbeat()
 
         case .error(let msg):
@@ -371,40 +423,6 @@ public final class AudioPlayerModel {
 
         case .recovering:
             phase = .recovering
-        }
-    }
-
-    // MARK: - Session heartbeat
-
-    private func startHeartbeat() {
-        stopHeartbeat()
-        listeningStartTime = currentGlobalTime
-        sessionHeartbeatTask = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                guard !Task.isCancelled, self.acceptsSessionWork else { break }
-                let elapsed = self.currentGlobalTime - self.listeningStartTime
-                self.postSessionEvent("heartbeat", seconds: elapsed)
-                self.listeningStartTime = self.currentGlobalTime
-            }
-        }
-    }
-
-    private func stopHeartbeat() {
-        sessionHeartbeatTask?.cancel()
-        sessionHeartbeatTask = nil
-    }
-
-    private func postSessionEvent(_ event: String, seconds: Double?) {
-        guard acceptsSessionWork else { return }
-        let taskID = UUID()
-        sessionEventTasks[taskID] = Task { @MainActor [weak self, player, sessionId] in
-            await player.postListeningSession(
-                event: event,
-                sessionId: sessionId,
-                listeningSeconds: seconds
-            )
-            self?.sessionEventTasks.removeValue(forKey: taskID)
         }
     }
 
@@ -455,41 +473,11 @@ public final class AudioPlayerModel {
     }
 
     // MARK: - MPNowPlayingInfoCenter
-
-    private func updateNowPlaying(
-        plan: AudioNarrationPlan,
-        time: Double,
-        timeline: AudioTimeline
-    ) {
-        var info: [String: Any] = [:]
-        info[MPMediaItemPropertyTitle] = plan.chapterTitle ?? "Chapter \(plan.chapterNumber)"
-        info[MPMediaItemPropertyAlbumTitle] = plan.bookTitle ?? ""
-        info[MPMediaItemPropertyPlaybackDuration] = timeline.totalDuration
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        info[MPNowPlayingInfoPropertyPlaybackRate] = Double(rate)
-
-        #if canImport(UIKit)
-        if let artwork = makeArtworkImage(emoji: plan.coverEmoji, colorHex: plan.coverColor) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
-                boundsSize: CGSize(width: 600, height: 600)
-            ) { _ in artwork }
-        }
-        #endif
-
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func updateNowPlayingTime(_ time: Double) {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func updateNowPlayingPlayingState(_ playing: Bool) {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(rate) : 0.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
+    //
+    // `updateNowPlaying(plan:time:timeline:)`, `updateNowPlayingTime(_:)` and
+    // `updateNowPlayingPlayingState(_:)` live in `AudioPlayerModel+Platform.swift`
+    // with the rest of the OS-integration surface. They are lock-screen
+    // metadata only — they neither measure nor post listening time.
 
     // MARK: - MPRemoteCommandCenter
 

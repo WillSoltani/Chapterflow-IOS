@@ -62,13 +62,21 @@ private struct DriftReport: Decodable {
     let backendRevisionMatchesPin: Bool
     let undocumentedDriftCount: Int
     let mechanicalDriftCount: Int
+    let resolvedLedgerDriftCount: Int
     let semanticFindingCount: Int
     let mechanicalDrifts: [Drift]
+    let semanticRoutedFindings: [SemanticFinding]
 
     struct Drift: Decodable {
         let operationId: String
         let dimension: String
         let documented: Bool
+    }
+
+    struct SemanticFinding: Decodable {
+        let operationId: String
+        let dimension: String
+        let status: String
     }
 
     static func load() throws -> Self {
@@ -145,8 +153,40 @@ struct NativeContractSurfaceTests {
         #expect(report.backendRevision == pinnedBackendRevision)
         #expect(report.backendRevisionMatchesPin)
         #expect(report.undocumentedDriftCount == 0)
-        #expect(report.mechanicalDriftCount == 3)
-        #expect(report.semanticFindingCount == 6)
+        // WP-CONTRACT-03 closed the two notebook path drifts in the live
+        // producers, so the comparison lane now reports them as resolved ledger
+        // entries instead of reproducing them. Only quiz-check.post remains
+        // (routed to WP-QUIZ-02, outside these write roots).
+        #expect(report.mechanicalDriftCount == 1)
+        #expect(report.resolvedLedgerDriftCount == 2)
+        #expect(report.mechanicalDrifts.map(\.operationId) == ["quiz-check.post"])
+        // 13, not 10: WP-CONTRACT-03 also RECORDED the drifts it uncovered
+        // rather than papering over them. The report carries every non-
+        // mechanical ledger entry, open and closed alike, so this count tracks
+        // what is written down, not what is still broken:
+        //  • reading-sessions.post [idempotency] — OPEN against the backend,
+        //    which performs an unconditional ADD and reads no Idempotency-Key
+        //    (book-metrics-repo.ts:111);
+        //  • audio-sessions.post [increment_source] — CLOSED in round 2: the
+        //    AIFeature producer measures wall clock, not media position;
+        //  • audio-sessions.post [durability] — OPEN, routed to WP-AUDIO-02:
+        //    listening has no outbox kind, so an unaccepted increment does not
+        //    survive the process (round 4 carries it across chapter changes,
+        //    which is the in-memory half only).
+        #expect(report.semanticFindingCount == 13)
+        let semanticKeys = Set(report.semanticRoutedFindings.map { "\($0.operationId)[\($0.dimension)]" })
+        #expect(semanticKeys.contains("reading-sessions.post[idempotency]"))
+        #expect(semanticKeys.contains("audio-sessions.post[increment_source]"))
+        #expect(semanticKeys.contains("audio-sessions.post[durability]"))
+        // Recorded status is asserted, not just presence: a routed entry that
+        // is quietly flipped to closed must fail this test.
+        let statuses = Dictionary(
+            report.semanticRoutedFindings.map { ("\($0.operationId)[\($0.dimension)]", $0.status) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        #expect(statuses["reading-sessions.post[idempotency]"] == "open_routed")
+        #expect(statuses["audio-sessions.post[increment_source]"] == "closed")
+        #expect(statuses["audio-sessions.post[durability]"] == "open_routed")
         #expect(report.mechanicalDrifts.allSatisfy { $0.documented })
     }
 
@@ -155,14 +195,25 @@ struct NativeContractSurfaceTests {
         let backend = try BackendRouteSurface.load().index()
 
         // notebook.get — GET /book/me/notebook (path + method aligned)
-        let getNotebook = Endpoints.getNotebook(bookId: "book-1", chapterId: "1")
+        let getNotebook = Endpoints.getNotebook(bookId: "book-1", chapter: 1)
         let getInfo = try #require(backend["notebook.get"])
         #expect(getNotebook.method.rawValue == getInfo.method)
         #expect(getNotebook.path == concreteBackendPath(getInfo.route, [:]))
 
         // notebook.post — POST /book/me/notebook
         let postNotebook = try Endpoints.postNotebookEntry(
-            NotebookEntryRequest(bookId: "book-1", chapterId: "1", type: "highlight")
+            NotebookEntryRequest(
+                bookId: "book-1",
+                chapterId: "ch-1",
+                chapterNumber: 1,
+                type: "highlight",
+                snippet: "a passage",
+                color: "yellow",
+                anchor: NotebookEntryRequest.Anchor(
+                    variantKey: "core", toneKey: "plain", blockIndex: 0,
+                    blockType: "paragraph", startChar: 0, endChar: 9, snippet: "a passage"
+                )
+            )
         )
         let postInfo = try #require(backend["notebook.post"])
         #expect(postNotebook.method.rawValue == postInfo.method)
@@ -186,31 +237,38 @@ struct NativeContractSurfaceTests {
         #expect(audioInfo.transport == "raw_json_body")
     }
 
-    @Test("drifted notebook producers do NOT match backend and the drift is recorded")
-    func driftedProducersAreRecordedNotHidden() throws {
+    // WP-CONTRACT-03 flipped the two assertions below. They previously pinned the
+    // BUG — `del.path != backendRoute` and `patch.path != backendRoute` — which
+    // made the drift permanent by contract. The backend has no
+    // `/book/me/notebook/{entryId}` route at all: DELETE reads `?id=`
+    // (app/app/api/book/me/notebook/route.ts:244-249) and PATCH reads a body
+    // `highlightId` (route.ts:226), both on the collection path. The producers
+    // now match, so the expectations pin the CORRECT behaviour and additionally
+    // assert the drift is no longer recorded as open.
+    @Test("notebook delete/patch producers match the deployed route and the drift is closed")
+    func notebookMutationProducersMatchBackend() throws {
         let backend = try BackendRouteSurface.load().index()
         let report = try DriftReport.load()
         let documentedPathDrifts = Set(
             report.mechanicalDrifts.filter { $0.dimension == "path" }.map(\.operationId)
         )
 
-        // notebook.delete — live producer still puts the id in the PATH, but the
-        // backend route has no {entryId} segment (it reads ?id=). The producer
-        // therefore mismatches, and that mismatch MUST be a documented drift.
-        let del = Endpoints.deleteNotebookEntry(entryId: "entry-1")
+        // notebook.delete — DELETE /book/me/notebook?id=<bare highlight id>.
+        let del = Endpoints.deleteNotebookEntry(entryId: "highlight:entry-1")
         let delInfo = try #require(backend["notebook.delete"])
         #expect(del.method.rawValue == delInfo.method)
-        #expect(del.path != concreteBackendPath(delInfo.route, [:]))
-        #expect(documentedPathDrifts.contains("notebook.delete"))
+        #expect(del.path == concreteBackendPath(delInfo.route, [:]))
+        #expect(del.query == [URLQueryItem(name: "id", value: "entry-1")])
+        #expect(!documentedPathDrifts.contains("notebook.delete"))
 
-        // notebook.patch — same shape: id in the path vs backend body highlightId.
+        // notebook.patch — PATCH /book/me/notebook with highlightId in the body.
         let patch = try Endpoints.patchNotebookEntry(
-            entryId: "entry-1", body: NotebookUpdateRequest(content: "x")
+            entryId: "highlight:entry-1", body: NotebookUpdateRequest(color: "yellow")
         )
         let patchInfo = try #require(backend["notebook.patch"])
         #expect(patch.method.rawValue == patchInfo.method)
-        #expect(patch.path != concreteBackendPath(patchInfo.route, [:]))
-        #expect(documentedPathDrifts.contains("notebook.patch"))
+        #expect(patch.path == concreteBackendPath(patchInfo.route, [:]))
+        #expect(!documentedPathDrifts.contains("notebook.patch"))
     }
 
     @Test("notebook DELETE response decodes the backend { deleted } envelope")
@@ -220,18 +278,23 @@ struct NativeContractSurfaceTests {
         #expect(decoded.deleted == true)
     }
 
-    @Test("notebook POST response drift is provable: backend { entry } != iOS { entryId }")
-    func postResponseDriftIsProvable() throws {
-        // Backend POST /me/notebook returns { entry: NotebookEntry } (201), which
-        // has no top-level entryId. Decoding it into the current
-        // NotebookCreateResponse MUST fail — the recorded response_envelope drift.
+    // Flipped by WP-CONTRACT-03: this previously asserted that decoding the REAL
+    // backend body must FAIL, pinning the response_envelope drift as the
+    // contract. `POST /me/notebook` returns `{ entry: NotebookEntry }` with HTTP
+    // 201 (route.ts:216) and the entry id is namespaced `highlight:<uuid>`
+    // (notebook-highlights-core.ts:226), so the deployed body must decode and
+    // yield the bare id that DELETE/PATCH key on.
+    @Test("notebook POST response decodes the deployed { entry } envelope")
+    func postResponseDecodesDeployedEnvelope() throws {
         let backendBody = Data(#"{"entry":{"id":"highlight:abc","type":"highlight"}}"#.utf8)
+        let decoded = try JSONCoding.decoder.decode(NotebookCreateResponse.self, from: backendBody)
+        #expect(decoded.entry.id == "highlight:abc")
+        #expect(decoded.highlightId == "abc")
+
+        // The stale iOS-only `{ entryId }` shape is no longer a valid success body.
+        let staleBody = Data(#"{"entryId":"abc"}"#.utf8)
         #expect(throws: (any Error).self) {
-            _ = try JSONCoding.decoder.decode(NotebookCreateResponse.self, from: backendBody)
+            _ = try JSONCoding.decoder.decode(NotebookCreateResponse.self, from: staleBody)
         }
-        // The stale iOS shape still decodes its own (drifted) contract.
-        let iosBody = Data(#"{"entryId":"abc"}"#.utf8)
-        let decoded = try JSONCoding.decoder.decode(NotebookCreateResponse.self, from: iosBody)
-        #expect(decoded.entryId == "abc")
     }
 }

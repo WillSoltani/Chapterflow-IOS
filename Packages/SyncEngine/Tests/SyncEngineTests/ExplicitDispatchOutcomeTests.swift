@@ -362,20 +362,25 @@ struct ExplicitDispatchOutcomeTests {
         _ = try freshExplicitOutcomeContext()
         let client = OutcomeRecordingClient()
         // Completeness check across kinds: every kind the outbox accepts reaches
-        // transport when the backend serves its route. `.notebookDelete` targets
-        // an entry-scoped route the deployed backend does NOT serve; that refusal
-        // is pinned separately in NotebookEntryRouteFailClosedTests.
-        let engine = SyncEngine(
-            apiClient: client,
-            container: container,
-            notebookEntryRoutes: .available
-        )
+        // transport, except the two the deployed contract cannot represent.
+        // `.notebookDelete` DOES reach it — the deployed collection route serves
+        // `DELETE /book/me/notebook?id=` (notebook/route.ts:239-253) — which is
+        // pinned end to end in NotebookCollectionRouteDispatchTests.
+        let engine = SyncEngine(apiClient: client, container: container)
         let snapshot = try makeSnapshot(for: kind)
 
         let outcome = try await engine.dispatchMutation(snapshot)
 
         if kind == .quizSubmit {
             #expect(outcome == .quarantined(.unsupportedPayloadVersion))
+            #expect(await client.callCount == 0)
+        } else if kind == .notebookWrite {
+            // A note/bookmark create has NO deployed route:
+            // POST /book/me/notebook answers 400 unsupported_type for any type
+            // other than "highlight" (notebook-highlights-core.ts:178-185). The
+            // row is held and counted rather than spending a round trip on a
+            // certain rejection. Routed in the drift ledger (notebook.post).
+            #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
             #expect(await client.callCount == 0)
         } else {
             #expect(outcome == .applied)
@@ -391,7 +396,7 @@ private actor OutcomeRecordingClient: APIClientProtocol {
 
     init(
         stubbedError: AppError? = nil,
-        responseJSON: String = "{\"entryId\":\"entry-test\"}"
+        responseJSON: String = "{\"entry\":{\"id\":\"highlight:entry-test\"}}"
     ) {
         self.stubbedError = stubbedError
         self.responseJSON = responseJSON
@@ -433,7 +438,7 @@ private actor CancellationIgnoringClient: APIClientProtocol {
         }
         return try JSONDecoder().decode(
             T.self,
-            from: Data("{\"entryId\":\"entry-test\"}".utf8)
+            from: Data("{\"entry\":{\"id\":\"highlight:entry-test\"}}".utf8)
         )
     }
 
@@ -567,10 +572,13 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
             )
         )
     case .highlightWrite:
+        // Carries the integer chapterNumber the deployed create route requires
+        // (notebook-highlights-core.ts:186-194) — see
+        // ``ServableHighlightCreatePayload``.
         return try makeSnapshot(
             kind: kind,
-            payload: HighlightWritePayload(
-                bookId: "book-a", chapterId: "chapter-a",
+            payload: ServableHighlightCreatePayload(
+                bookId: "book-a", chapterId: "chapter-a", chapterNumber: 3,
                 variantKey: "medium", toneKey: "direct",
                 blockIndex: 0, blockType: "paragraph",
                 startChar: 0, endChar: 4, snippet: "text", color: "yellow"
@@ -604,8 +612,8 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
         return try makeSnapshot(
             kind: kind,
             payload: ReadingSessionPayload(
-                bookId: "book-a",
-                deltaMs: 30_000,
+                event: "end", bookId: "book-a", chapterId: "chapter-a",
+                sessionId: "reading-session-a", deltaMs: 30_000,
                 occurredAt: Date(timeIntervalSince1970: 1_760_000_000)
             )
         )

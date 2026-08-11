@@ -1,59 +1,72 @@
 import Foundation
 import CoreKit
+import Networking
 
 /// Sole owner of one reader screen's reading-time accounting.
 ///
-/// The reader model delegates open / tick / close to this type so exactly one
-/// object decides how much reading time exists and when it is reported.
+/// The reader model delegates open / activity / tick / close to this type, so
+/// exactly one object decides how much reading time exists and when it is
+/// reported. Nothing else in `ReaderFeature` measures, posts, or persists
+/// reading time: the deployed route performs an unconditional
+/// `ADD totalActiveMs :delta` (`app/app/api/book/_lib/book-metrics-repo.ts:111`)
+/// and reads no `Idempotency-Key`, so a second owner measuring the same
+/// wall-clock stretch is a second charge on the reader's daily total.
 ///
 /// **What the server actually offers.** `POST /book/me/reading-sessions` has no
-/// session identity: it takes a `deltaMs` of active reading and adds it to the
-/// account's daily total (see
-/// ``Endpoints/postReadingSessionEvent(bookId:deltaMs:occurredAt:)`` for the
-/// verified contract). There is nothing to start and nothing to end, and
-/// no session id is ever returned. This controller therefore accounts time
-/// locally and reports deltas; the invariants below are about that accounting,
-/// and each one is exercised by a test rather than asserted in prose:
+/// session identity: it takes an integer `deltaMs` of active reading in
+/// 1…3_600_000 and adds it to the account's daily total
+/// (`app/app/api/book/me/reading-sessions/route.ts:52,135`). There is nothing to
+/// start and nothing to end server-side, and no session id is ever returned. So
+/// this controller measures locally and reports increments.
 ///
-/// - **Every millisecond is reported at most once.** A report claims its delta
-///   from ``unreportedMs`` *before* awaiting the write, so a heartbeat racing a
-///   close cannot send the same milliseconds twice. A repeated `onDisappear`
-///   finds nothing left to report (WP-READER-02 item 3b).
-/// - **A failed report is not a lost one.** Only what the repository says the
-///   server recorded is deducted; the rest stays pending and rides along with the
-///   next report.
+/// **How it is built.** Measurement, durability, and the wire come from
+/// WP-CONTRACT-03:
+/// - ``ReadingSessionAccrual`` measures wall-clock intervals, bounds them to the
+///   deployed range, and hands each one to exactly ONE sender at a time;
+/// - ``ReadingTimeHandOff`` carries claimed intervals BY VALUE to the repository,
+///   so teardown finishes even after its owner is released;
+/// - ``ReaderRepository/enqueueUnpostedReadingSession(bookId:chapterId:sessionId:post:)``
+///   makes anything the server did not take durable in the SYNC-03 outbox.
+///
+/// The guarantees below are the reason this type exists, and each is exercised by
+/// a test rather than asserted in prose:
+///
+/// - **Every millisecond is reported at most once.** The accrual's single-flight
+///   latch hands an interval to one sender; a heartbeat racing a close cannot
+///   send the same milliseconds twice. A repeated `onDisappear` finds nothing
+///   left to report (WP-READER-02 item 3b).
+/// - **Exactly one end per start.** ``end(ticket:)`` closes a session it opened,
+///   once. A second call with nothing measured makes no lifecycle call at all.
+/// - **A re-entrant `load()` closes the previous session first.** Lifecycle
+///   operations are serialized, so two chapters' reading can never merge into one
+///   post and a rapid open/close/open cannot double-count.
+/// - **A failed report is not a lost one.** Only what the server accepted is
+///   cleared; the rest stays banked under the SAME post identity and is retried
+///   verbatim, or made durable in the outbox.
 /// - **Idle time is not reading time.** Accrual stops ``inactivityThreshold``
 ///   seconds after the last reader activity, and resuming activity skips the gap
 ///   rather than back-filling it.
-/// - **Nothing outlives the account scope.** Every tick re-validates the
-///   ``SessionWorkPermit``, and a report without a live ticket is held rather
-///   than sent — account A's reading time is never posted with account B's
-///   credentials. The tick loop also exits when its owner is deallocated, so no
-///   timer survives the screen that created it.
-/// - **Teardown writes survive teardown.** `end` banks the final window
-///   synchronously and the report runs on a task that holds this controller
-///   strongly, because the moment the write must happen is the moment the screen
-///   is being released.
-/// - **Teardown never cancels a report that is already flying.** `stopReporting()`
-///   cancels the heartbeat *loop*, not the write: the loop hands each report to
-///   the (never-cancelled) lifecycle queue rather than awaiting it inside the
+/// - **Nothing outlives the account scope, and nothing is lost to it.** Every
+///   tick re-validates the ``SessionWorkPermit``, and a post without a live
+///   ticket is never sent — account A's reading time is never posted with
+///   account B's credentials. It is not dropped either: `ReaderModel`'s exit
+///   paths call ``end(ticket:)`` with `nil` precisely when the permit refuses
+///   to issue a ticket, so the measured interval goes to account A's own
+///   outbox instead of dying with the popped reader. The tick loop also exits
+///   when its owner is deallocated, so no timer survives the screen that
+///   created it.
+/// - **Teardown writes survive teardown.** `end` claims the final intervals
+///   synchronously and the hand-off runs on a task that owns them by value,
+///   because the moment the write must happen is the moment the screen is being
+///   released.
+/// - **Teardown never cancels a post that is already flying.** ``stopReporting()``
+///   cancels the heartbeat *loop*, not the write: the loop hands each post to the
+///   (never-cancelled) lifecycle queue rather than awaiting it inside the
 ///   cancellable tick task. A POST cancelled after the server committed it cannot
-///   be told apart from one that was rejected, so restoring its delta on a route
-///   with no idempotency key is how 30 s of reading gets billed as 60 s.
-///   ``ReaderRepository/reportReadingTime(bookId:deltaMs:occurredAt:)`` closes the
-///   same hole from the other side: it answers "possibly recorded" for a
-///   cancellation rather than "rejected".
-///
-/// Known gap, recorded rather than papered over: time still pending when the
-/// screen is released — because the last report was rejected — is dropped rather
-/// than queued through the SYNC-03 outbox. The route accepts no idempotency key
-/// (verified in the deployed handler: it reads `bookId`, `deltaMs` and
-/// `occurredAt` and nothing else), so a replay whose response was lost after the
-/// server committed it would bill the same minutes twice. Silently inflating a
-/// reader's minutes is a worse lie than losing the tail of one window, so the
-/// delta is held in memory only. Closing this needs a server-side dedupe key.
-/// Reading *position*, which is the durability requirement, is persisted
-/// separately and is unaffected.
+///   be told apart from one that was rejected, and on a route with no idempotency
+///   key that is how 30 s of reading gets billed as 60 s. `LiveReaderRepository`
+///   closes the same hole from the other side: it treats a cancellation in flight
+///   as possibly recorded rather than as a rejection.
 @MainActor
 final class ReadingSessionController {
 
@@ -71,22 +84,58 @@ final class ReadingSessionController {
     /// minute.
     var now: @Sendable () -> Date
 
+    // MARK: - Identity
+
+    /// Identity of THIS controller's accounting, minted once and never shared.
+    ///
+    /// ``accrual`` numbers its intervals from a counter that restarts at 1 for
+    /// every controller, so a durable outbox row keyed on book + chapter + token
+    /// repeats across sittings. Anything constant standing in for a missing
+    /// server session therefore mints ONE row id for two different intervals: the
+    /// second collides with the first, is reported durable, and its measured time
+    /// is dropped while being counted as recorded. This value makes that
+    /// impossible, including for the window before `startReadingSession` answers.
+    private let localSessionId = UUID().uuidString
+
+    /// The identity every reading-session call is made under. Never absent.
+    ///
+    /// Deliberately this controller's own, never whatever
+    /// ``ReaderRepository/startReadingSession(bookId:chapterId:)`` answers with:
+    /// the deployed route issues no session identity, so any value a repository
+    /// returns is client-minted too — and a repository that returns a CONSTANT
+    /// (a preview, a fixture, a future stub) would hand two sittings the same
+    /// one, which is exactly the collision ``localSessionId`` exists to prevent.
+    var sessionIdentity: String { localSessionId }
+
     // MARK: - State
 
     /// Whether this screen is currently accruing reading time.
     private(set) var isAccruing = false
+
+    /// The chapter the current (or most recent) session belongs to.
+    private var chapterId: String?
+
+    /// Whether a session has been opened and not yet closed. Guarantees exactly
+    /// one end per start: a second `end` with nothing measured makes no call.
+    private var hasOpenSession = false
+
     /// When the reader last did something (scroll, open).
     private var lastActivityDate: Date?
-    /// The instant up to which reading time has already been counted.
-    private var accountedUntil: Date?
-    /// Accrued milliseconds the server has not confirmed recording.
-    private(set) var unreportedMs = 0
+
+    /// Measured reading time not yet accepted by the server. This is the number
+    /// the product reports back as "minutes read", so it only ever holds time
+    /// that was actually observed, and only releases time the server confirmed.
+    private var accrual = ReadingSessionAccrual()
 
     private var lifecycleTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
 
     /// Interval between reading-time reports. Production is 30 s; tests shorten it.
     var reportInterval: Duration = .seconds(30)
+
+    /// Measured time the server has not accepted, including any post in flight.
+    /// Exposed for tests and diagnostics; never presented as recorded time.
+    var unconfirmedMs: Int { accrual.unconfirmedMs }
 
     // MARK: - Init
 
@@ -106,52 +155,110 @@ final class ReadingSessionController {
 
     /// Records reader activity so time keeps accruing.
     ///
-    /// Banks whatever the previous window earned first, then moves the watermark
-    /// to now — so a gap longer than ``inactivityThreshold`` is skipped instead of
-    /// being credited retroactively.
+    /// Banks whatever the previous window earned up to the last *creditable*
+    /// instant, then re-anchors at now — so a gap longer than
+    /// ``inactivityThreshold`` is skipped instead of being credited
+    /// retroactively.
     func markActivity() {
-        accrueActiveTime()
         let instant = now()
-        lastActivityDate = instant
-        if isAccruing, let accounted = accountedUntil, instant > accounted {
-            accountedUntil = instant
+        if isAccruing {
+            let credited = creditableInstant(instant)
+            accrual.observeActivity(at: credited)
+            // The idle stretch between the last activity and now contributes
+            // nothing: re-anchor past it rather than folding it in.
+            if credited < instant { accrual.resume(at: instant) }
         }
+        lastActivityDate = instant
     }
 
     // MARK: - Lifecycle
 
-    /// Begins accruing reading time for this screen, reporting anything a
-    /// previous chapter left behind first.
+    /// Begins accruing reading time for this chapter, closing and reporting
+    /// whatever a previous chapter left behind first.
     ///
     /// Safe to call repeatedly: operations are serialized, so a re-entrant
-    /// `load()` always reports the previous chapter's time before the new one
-    /// starts adding to it — two chapters' reading can never merge into one
-    /// report, and a rapid open/close/open cannot double-count.
-    func start(ticket: UInt64) {
-        closeAccrualWindow()
+    /// `load()` always closes the previous chapter's session before the new one
+    /// starts adding to it.
+    func start(ticket: UInt64, chapterId: String) {
+        end(ticket: ticket)
+        guard (try? workPermit.validate(ticket)) != nil else { return }
+        // Measurement begins the moment the chapter is on screen, synchronously.
+        // Deferring it behind the lifecycle call would drop every millisecond a
+        // reader spends on the first screenful while the round trip completes.
+        self.chapterId = chapterId
+        hasOpenSession = true
+        beginAccruing()
+        startTicking(ticket: ticket)
         enqueue { controller in
-            await controller.report(ticket: ticket)
             guard (try? controller.workPermit.validate(ticket)) != nil else { return }
-            controller.beginAccruing()
-            controller.startTicking(ticket: ticket)
+            // The lifecycle call still happens so opening a session is observable
+            // and the repository can do its own bookkeeping. Its answer is not
+            // adopted as an identity — see ``sessionIdentity``.
+            _ = await controller.repository.startReadingSession(
+                bookId: controller.bookId, chapterId: chapterId
+            )
         }
     }
 
-    /// Stops accruing and reports the reader's time exactly once.
+    /// Closes the session and answers for every measured interval exactly once.
     ///
-    /// The final window is banked synchronously, before the enqueued report can
-    /// be delayed by a main-actor hop, because this is called from `onDisappear`
-    /// — the screen may be released before the report runs.
+    /// The final window is banked and CLAIMED synchronously, before the enqueued
+    /// work can be delayed by a main-actor hop, because this is called from
+    /// `onDisappear` — the screen may be released before the hand-off runs. The
+    /// claimed intervals travel by value, so the hand-off completes whether or
+    /// not this controller's owner survives it.
+    ///
+    /// The one interval a heartbeat is still transmitting is deliberately NOT
+    /// claimed: the deployed route adds every delivery it receives, so teardown
+    /// must not re-send what is already on the wire. Everything measured *behind*
+    /// it does come along — that time is on no wire — and when the hanging post
+    /// finally fails the accrual gives it up to its sender, which records it
+    /// durably instead of returning it to a bank nothing will read again.
     func end(ticket: UInt64?) {
-        closeAccrualWindow()
-        enqueue { controller in
-            await controller.report(ticket: ticket)
+        stopReporting()
+        isAccruing = false
+        let shouldEndSession = hasOpenSession
+        hasOpenSession = false
+        let handOff = claimHandOff()
+        guard shouldEndSession || !handOff.isEmpty else { return }
+
+        // Without a live ticket nothing may be TRANSMITTED: the write would be
+        // attributed to whichever account is signed in now, and account A's
+        // reading time must never be posted with account B's credentials.
+        //
+        // But it may still be RECORDED. The outbox row is scoped to the account
+        // this repository was built for, so persisting it is account A writing
+        // account A's own measured time; it drains when account A signs back in.
+        // The alternative — holding it in a bank that dies with the popped
+        // reader — is a silent loss of reading the user really did, which is the
+        // failure this package exists to prevent.
+        guard let ticket, (try? workPermit.validate(ticket)) != nil else {
+            return persistOutOfScope(handOff)
         }
+        enqueue { controller in
+            guard (try? controller.workPermit.validate(ticket)) != nil else {
+                return controller.persistOutOfScope(handOff)
+            }
+            let unrecorded = shouldEndSession
+                ? await handOff.endSessionAndPersist()
+                : await handOff.persistClaimed()
+            controller.returnUnrecorded(unrecorded)
+        }
+    }
+
+    /// Runs one heartbeat pass through the lifecycle queue and waits for it.
+    ///
+    /// Exactly the path the periodic tick takes — same queue, same serialization
+    /// against a teardown. Callers use it to make the accounting observable
+    /// without a wall-clock wait; there is no second reporting path.
+    func reportNow(ticket: UInt64) async {
+        enqueue { controller in await controller.heartbeat(ticket: ticket) }
+        await settle()
     }
 
     /// Awaits the queued lifecycle work.
     ///
-    /// Reporting is asynchronous by nature, so "the report has settled" is
+    /// Reporting is asynchronous by nature, so "the post has settled" is
     /// otherwise only observable by sleeping and hoping. Tests await this to make
     /// the accounting assertions exact rather than timing-dependent.
     func settle() async {
@@ -166,37 +273,59 @@ final class ReadingSessionController {
 
     // MARK: - Accrual
 
-    /// Banks the elapsed active time and stops accruing.
-    private func closeAccrualWindow() {
-        stopReporting()
-        accrueActiveTime()
-        isAccruing = false
+    /// The instant up to which reading may be credited.
+    ///
+    /// `now` while the reader is active; otherwise the moment the inactivity
+    /// grace window closed. A reader who walks away with the app open is billed
+    /// for the grace period and not a second more, and the same rule governs
+    /// heartbeats and teardown — the watermark simply stops moving.
+    private func creditableInstant(_ instant: Date) -> Date {
+        guard let lastActivityDate else { return instant }
+        return min(instant, lastActivityDate.addingTimeInterval(Self.inactivityThreshold))
     }
 
     private func beginAccruing() {
         let instant = now()
         isAccruing = true
         lastActivityDate = instant
-        // Deliberately does not reset `unreportedMs`: time a previous window
-        // could not report is still owed to the reader.
-        accountedUntil = instant
+        // Deliberately does not clear the accrual: time a previous window could
+        // not report is still owed to the reader. `resume` re-anchors WITHOUT
+        // folding the parked gap, so the stretch between sessions is never
+        // credited.
+        accrual.resume(at: instant)
     }
 
-    /// Moves the accounting watermark forward over the currently-active window.
+    /// Parks the clock and takes every interval the accrual can still hand out
+    /// into a value that answers for them on its own.
+    private func claimHandOff() -> ReadingTimeHandOff {
+        let credited = creditableInstant(now())
+        accrual.park(at: credited)
+        return ReadingTimeHandOff(
+            repository: repository,
+            bookId: bookId,
+            chapterId: chapterId ?? "",
+            sessionId: sessionIdentity,
+            claimed: accrual.claimAllForHandOff(at: credited)
+        )
+    }
+
+    /// Makes claimed intervals durable WITHOUT transmitting them, for a scope
+    /// that is no longer live (sign-out, account A → B).
     ///
-    /// The window ends at the earlier of now and
-    /// `lastActivity + inactivityThreshold`, which is what keeps an idle reader
-    /// from accruing: once the grace period is spent, the watermark stops moving.
-    private func accrueActiveTime() {
-        guard isAccruing,
-              let lastActivity = lastActivityDate,
-              let accounted = accountedUntil else { return }
-        let activeUntil = min(now(), lastActivity.addingTimeInterval(Self.inactivityThreshold))
-        guard activeUntil > accounted else { return }
-        let elapsedMs = Int((activeUntil.timeIntervalSince(accounted) * 1000).rounded(.down))
-        guard elapsedMs > 0 else { return }
-        unreportedMs += elapsedMs
-        accountedUntil = activeUntil
+    /// Runs on its own task so it survives the reader being released in the same
+    /// turn, and consults this controller only to re-bank what the outbox refused.
+    private func persistOutOfScope(_ handOff: ReadingTimeHandOff) {
+        guard !handOff.isEmpty else { return }
+        enqueue { controller in
+            controller.returnUnrecorded(await handOff.persistClaimed())
+        }
+    }
+
+    /// Returns intervals NOTHING would take — neither the server nor the outbox —
+    /// to the bank. The time is real and still unrecorded, so it is kept rather
+    /// than reported as recorded.
+    private func returnUnrecorded(_ posts: [PendingReadingPost]) {
+        for post in posts { accrual.returnUnrecorded(post) }
     }
 
     // MARK: - Reporting
@@ -216,17 +345,17 @@ final class ReadingSessionController {
                 guard (try? self.workPermit.validate(ticket)) != nil else { return }
                 // The window closed: a closed window never reports again.
                 guard self.isAccruing else { return }
-                // The heartbeat *hands the report to the lifecycle queue* instead
+                // The heartbeat *hands the post to the lifecycle queue* instead
                 // of awaiting it inside this task. Every teardown cancels this
                 // task (`stopReporting()`), and a POST cancelled after the server
                 // committed it is indistinguishable from one that was rejected —
                 // on a route with no idempotency key, that is how a 30 s window
                 // gets restored and re-sent as 60 s. The lifecycle queue is never
-                // cancelled, so a report that has started always finishes.
+                // cancelled, so a post that has started always finishes.
                 self.enqueue { controller in
-                    await controller.report(ticket: ticket)
+                    await controller.heartbeat(ticket: ticket)
                 }
-                // Settle before the next tick so reports cannot pile up behind a
+                // Settle before the next tick so posts cannot pile up behind a
                 // slow network. `self` is held only for this await, never across
                 // the sleep, so the loop still dies with its owner.
                 await self.lifecycleTask?.value
@@ -234,31 +363,41 @@ final class ReadingSessionController {
         }
     }
 
-    /// Reports whatever active reading time has accrued and is not yet recorded.
+    /// One heartbeat pass: measure, post, and only then release the time.
     ///
-    /// The delta is claimed before the write and only the confirmed part is
-    /// dropped, which is what makes the accounting exactly-once under a heartbeat
-    /// racing a close. What counts as confirmed is the repository's call: a
-    /// request cancelled in flight answers "possibly recorded", so it is dropped
-    /// rather than restored and re-sent.
-    private func report(ticket: UInt64?) async {
-        accrueActiveTime()
-        guard unreportedMs >= ReadingTimeLimits.minDeltaMs else { return }
-        // Without a live ticket the write would be attributed to whichever
-        // account is signed in now — hold the time rather than credit the wrong
-        // reader.
-        guard let ticket, (try? workPermit.validate(ticket)) != nil else { return }
+    /// The accrual — not the tick count — decides how much time is real, so a
+    /// tick that arrives late (a slow network, a suspended app) credits only what
+    /// was measured. Time the server does not accept stays banked under the same
+    /// post identity, so it is neither lost nor counted twice; while this pass is
+    /// in flight the accrual hands that interval to no one else.
+    private func heartbeat(ticket: UInt64) async {
+        guard (try? workPermit.validate(ticket)) != nil else { return }
+        let instant = now()
+        let credited = creditableInstant(instant)
+        // An idle reader stops the clock at their last observed activity, so the
+        // idle tail is never counted — but whatever was genuinely read before it
+        // is still flushed rather than held until teardown.
+        if credited < instant { accrual.park(at: credited) }
+        guard let post = accrual.beginPost(at: credited) else { return }
 
-        let delta = min(unreportedMs, ReadingTimeLimits.maxDeltaMs)
-        unreportedMs -= delta
-        let recorded = await repository.reportReadingTime(
-            bookId: bookId,
-            deltaMs: delta,
-            occurredAt: now()
+        let chapter = chapterId ?? ""
+        let identity = sessionIdentity
+        let accepted = await repository.postReadingHeartbeat(
+            bookId: bookId, chapterId: chapter, sessionId: identity, post: post
         )
-        // Whatever the server did not record is still owed and rides along with
-        // the next report.
-        unreportedMs += delta - min(max(recorded, 0), delta)
+        if accepted {
+            accrual.confirmPost(post.token)
+        } else if let orphaned = accrual.releasePost(post.token) {
+            // A hand-off already emptied the accrual, so releasing this interval
+            // back into the bank would hand it to storage nothing will read
+            // again. Record it durably instead, under the same deterministic
+            // `mutationId`, which is why it can never become a second increment
+            // even if a later drain and a live post race.
+            let durable = await repository.enqueueUnpostedReadingSession(
+                bookId: bookId, chapterId: chapter, sessionId: identity, post: orphaned
+            )
+            if !durable { accrual.returnUnrecorded(orphaned) }
+        }
     }
 
     /// Serializes lifecycle operations so they can never interleave.

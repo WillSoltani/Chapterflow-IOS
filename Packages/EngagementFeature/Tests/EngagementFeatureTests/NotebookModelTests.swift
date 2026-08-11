@@ -142,10 +142,11 @@ struct NotebookModelTests {
 
     @Test("deleteEntry removes the entry when the server accepts the delete")
     func deleteEntryRemovesOnAcceptedDelete() async {
-        // A backend that exposes the entry-scoped delete route and accepts it.
+        // `DELETE /book/me/notebook?id=` addresses HIGHLIGHTS, so that is the
+        // entry a confirmed delete can actually remove.
         let model = NotebookModel.previewAcceptingWrites
         let initial = model.allEntries.count
-        let target = model.allEntries[0].entryId
+        let target = model.allEntries.first { $0.entryId.hasPrefix("highlight:") }!.entryId
         await model.deleteEntry(entryId: target)
         #expect(model.allEntries.count == initial - 1)
         #expect(!model.allEntries.map(\.entryId).contains(target))
@@ -156,11 +157,11 @@ struct NotebookModelTests {
 
 /// WP-NOTE-02 — the view model must not turn a refused write into a silent one.
 ///
-/// The repository refuses edits and deletes that the deployed backend has no
-/// route for. Everything below asserts that the refusal reaches the screen: the
+/// The repository refuses the writes the deployed contract cannot express — a
+/// note's text, and a delete aimed at an entry the highlight routes cannot
+/// address. Everything below asserts that the refusal reaches the screen: the
 /// reader's text stays, the row stays, the entry is marked unsaved, and a
-/// designed notice is raised. `NotebookModel.preview` uses the production default
-/// (``NotebookRouteAvailability/deployed``).
+/// designed notice is raised.
 @Suite("NotebookModel — honest write state")
 @MainActor
 struct NotebookModelHonestStateTests {
@@ -201,13 +202,16 @@ struct NotebookModelHonestStateTests {
         #expect(NotebookMutationNotice.writeFailed.isRetryable)
     }
 
-    @Test("an accepted edit clears the notice and shows the confirmed entry")
-    func acceptedEditClearsNotice() async {
+    @Test("an accepted delete clears the notice and removes the confirmed entry")
+    func acceptedDeleteClearsNotice() async {
+        // The counterpart of the refusal cases: a write the deployed route CAN
+        // apply raises no notice and leaves nothing marked unsaved.
         let model = NotebookModel.previewAcceptingWrites
-        let target = model.allEntries[0].entryId
-        await model.saveEdit(entryId: target, content: "confirmed", tags: [])
+        let target = model.allEntries.first { $0.entryId.hasPrefix("highlight:") }!.entryId
+        await model.deleteEntry(entryId: target)
         #expect(model.mutationNotice == nil)
         #expect(model.unsyncedEntryIds.isEmpty)
+        #expect(!model.allEntries.map(\.entryId).contains(target))
     }
 
     @Test("dismissing the notice does not un-mark the unsaved entries")

@@ -112,24 +112,39 @@ public struct SavedTogglePayload: Codable, Sendable {
 
 /// Payload for ``MutationKind/readingSession``.
 ///
-/// Mirrors what the deployed `POST /book/me/reading-sessions` route actually
-/// accepts: a book, a millisecond delta of active reading, and when it was read.
-/// The route has no session identity — it accumulates a daily total from deltas
-/// — so there is nothing here to start, heartbeat or end (WP-READER-02).
-///
-/// A row written by an older build carries the pre-reconciliation
-/// `{event, chapterId, sessionId}` shape and has no `deltaMs`. It fails to decode
-/// and is quarantined as a malformed payload rather than replayed as a body the
-/// route rejects with `400 invalid_input`.
+/// The deployed `POST /book/me/reading-sessions` records an additive `deltaMs`
+/// increment and issues no session identity
+/// (`app/app/api/book/me/reading-sessions/route.ts:52,135`), so a replayable
+/// reading-session row must carry the measured increment and the moment it
+/// ended — the latter selects the server-side reading DAY, keeping a post
+/// drained the next morning on the day it was actually read.
 public struct ReadingSessionPayload: Codable, Sendable {
+    /// `"start"`, `"heartbeat"`, or `"end"`. Client correlation context; the
+    /// deployed route does not branch on it.
+    public let event: String
     public let bookId: String
-    /// Milliseconds of active reading. The route requires `1 ... 3_600_000`.
-    public let deltaMs: Int
-    /// When the time was read, so a delta held offline still lands in its own day.
-    public let occurredAt: Date
+    public let chapterId: String
+    /// Client-minted session identity. Never server-issued.
+    public let sessionId: String?
+    /// Measured active reading, in milliseconds. `nil` in rows written before
+    /// the deltaMs contract landed: such a row cannot be replayed without
+    /// inventing a duration, so dispatch holds it instead of guessing.
+    public let deltaMs: Int?
+    /// When the measured interval ended.
+    public let occurredAt: Date?
 
-    public init(bookId: String, deltaMs: Int, occurredAt: Date) {
+    public init(
+        event: String,
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        deltaMs: Int?,
+        occurredAt: Date? = nil
+    ) {
+        self.event = event
         self.bookId = bookId
+        self.chapterId = chapterId
+        self.sessionId = sessionId
         self.deltaMs = deltaMs
         self.occurredAt = occurredAt
     }

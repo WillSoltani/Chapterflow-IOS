@@ -2,6 +2,7 @@
 import Foundation
 import CoreKit
 import Models
+import Networking
 import Persistence
 
 // MARK: - Fake (in-memory)
@@ -23,30 +24,32 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Book state to return from `getBookState`. Override to inject specific states.
     public var bookStateResponse: Result<BookStateResponse, Error>
 
-    /// Whether `reportReadingTime` reports the delta as recorded. Set to `false`
-    /// to simulate a server that did not accept the write.
-    public var readingTimeIsRecorded = true
-
-    /// When set, `reportReadingTime` awaits this after recording the call and
-    /// before answering — so a test can tear the screen down while a report is
-    /// genuinely in flight rather than hoping to hit a window.
-    public var reportGate: (@Sendable () async -> Void)?
-
-    /// Whether `reportReadingTime` answers `0` when its task has been cancelled.
+    /// Whether a post answers "not recorded" when its task has been cancelled.
     ///
     /// Models the *conservative* repository: one that cannot tell a cancelled
-    /// request from a rejected one and so reports nothing recorded. The
-    /// controller's guarantee — that teardown never cancels a report in flight —
-    /// has to hold against that repository too, because a controller that leans on
-    /// the repository's cancellation policy is one policy change away from billing
-    /// the same minutes twice.
-    public var readingTimeIsUnrecordedWhenCancelled = false
+    /// request from a rejected one. The controller's guarantee — that teardown
+    /// never cancels a post in flight — has to hold against that repository too,
+    /// because a controller that leans on the repository's cancellation policy is
+    /// one policy change away from billing the same minutes twice.
+    public var incrementIsUnrecordedWhenCancelled = false
 
-    /// Whether any `reportReadingTime` call observed its task cancelled.
-    public private(set) var reportSawCancellation = false
+    /// Whether a post observed its task cancelled. The controller guarantees
+    /// teardown never cancels a post in flight; this is how that is asserted
+    /// rather than assumed.
+    public private(set) var postSawCancellation = false
+
+    /// The sessionId returned by `startReadingSession` (nil simulates a server
+    /// that issues none — which is what the deployed route actually does).
+    public var startSessionId: String? = "fake-session-id"
 
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
     public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
+
+    /// Recorded calls to `startReadingSession`.
+    public private(set) var startSessionCalls: [(bookId: String, chapterId: String)] = []
+
+    /// Recorded calls to `postReadingHeartbeat`.
+    public private(set) var heartbeatCalls: [HeartbeatCall] = []
 
     /// When non-nil, `patchBookCursor` records the call and then throws this error.
     /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
@@ -61,22 +64,79 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// ``queuedWrites`` grows.
     public var patchCursorQueuesInsteadOfApplying = false
 
-    /// Recorded calls to `reportReadingTime`, in order.
-    public private(set) var readingTimeReports: [ReadingTimeReport] = []
+    /// Awaited inside `postReadingHeartbeat` and `endReadingSession` after the
+    /// call is recorded and before it answers, so a test can hold a post
+    /// genuinely IN FLIGHT and interleave another sender (teardown, a re-load)
+    /// against it.
+    public var heartbeatBarrier: (@Sendable () async -> Void)?
+
+    /// Recorded calls to `endReadingSession`.
+    public private(set) var endSessionCalls: [SessionEventCall] = []
 
     /// Number of times `getBookState` has been called — used in tests to poll
     /// for book-state task completion without a fixed sleep.
     public private(set) var getBookStateCalls: Int = 0
 
     /// One reported window of active reading time.
-    public struct ReadingTimeReport: Sendable {
+    public struct HeartbeatCall: Sendable {
         public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
+        /// The measured increment offered to the server.
+        public let deltaMs: Int
+    }
+
+    public struct SessionEventCall: Sendable {
+        public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
+        /// `nil` when the session ended with no measurable reading to report.
+        public let deltaMs: Int?
+    }
+
+    /// Whether simulated posts are accepted. Set to `false` to exercise the
+    /// caller's "keep the time banked" path.
+    public var acceptsIncrements = true
+
+    /// Every attempted `enqueueUnpostedReadingSession` — the durable hand-off
+    /// of reading time the server did not take. Recorded whether or not the
+    /// simulated outbox accepts it.
+    public private(set) var outboxEnqueues: [OutboxEnqueue] = []
+
+    /// Whether the simulated outbox accepts the hand-off. `false` exercises the
+    /// caller's "keep it banked, do not report it recorded" path.
+    public var acceptsOutboxEnqueue = true
+
+    public struct OutboxEnqueue: Sendable {
+        public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
         public let deltaMs: Int
         public let occurredAt: Date
     }
 
-    /// Total milliseconds this fake has been asked to record.
-    public var totalReportedMs: Int { readingTimeReports.reduce(0) { $0 + $1.deltaMs } }
+    /// One increment offered to the server, whichever call carried it.
+    public struct ReadingTimeReport: Sendable {
+        public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
+        public let deltaMs: Int
+        public let occurredAt: Date
+    }
+
+    /// Every millisecond this fake was asked to record ON THE WIRE, in order,
+    /// whether by a heartbeat or by the final post of a session teardown.
+    ///
+    /// The double-count assertion reads this: with ONE owner driving posts a
+    /// measured interval appears exactly once, and a second owner measuring the
+    /// same wall-clock stretch shows up as a second entry.
+    public private(set) var readingTimeReports: [ReadingTimeReport] = []
+
+    /// The deltas of ``readingTimeReports``, in order.
+    public var postedDeltasMs: [Int] { readingTimeReports.map(\.deltaMs) }
+
+    /// Total milliseconds this fake has been asked to record on the wire.
+    public var totalReportedMs: Int { postedDeltasMs.reduce(0, +) }
 
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
     private var positions: [String: Int] = [:]
@@ -117,16 +177,78 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     public func pendingWriteCount() async -> Int { queuedWrites }
 
-    public func reportReadingTime(bookId: String, deltaMs: Int, occurredAt: Date) async -> Int {
-        readingTimeReports.append(
-            ReadingTimeReport(bookId: bookId, deltaMs: deltaMs, occurredAt: occurredAt)
-        )
-        await reportGate?()
+    public func startReadingSession(bookId: String, chapterId: String) async -> String? {
+        startSessionCalls.append((bookId: bookId, chapterId: chapterId))
+        return startSessionId
+    }
+
+    public func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        heartbeatCalls.append(HeartbeatCall(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post.deltaMs
+        ))
+        recordReport(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+        if let heartbeatBarrier { await heartbeatBarrier() }
         if Task.isCancelled {
-            reportSawCancellation = true
-            if readingTimeIsUnrecordedWhenCancelled { return 0 }
+            postSawCancellation = true
+            if incrementIsUnrecordedWhenCancelled { return false }
         }
-        return readingTimeIsRecorded ? deltaMs : 0
+        return acceptsIncrements
+    }
+
+    public func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        endSessionCalls.append(SessionEventCall(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post?.deltaMs
+        ))
+        if let post {
+            recordReport(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+        }
+        if post != nil, let heartbeatBarrier { await heartbeatBarrier() }
+        if Task.isCancelled {
+            postSawCancellation = true
+            if incrementIsUnrecordedWhenCancelled { return false }
+        }
+        return post != nil && acceptsIncrements
+    }
+
+    public func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        outboxEnqueues.append(OutboxEnqueue(
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            deltaMs: post.deltaMs,
+            occurredAt: post.occurredAt
+        ))
+        return acceptsOutboxEnqueue
+    }
+
+    private func recordReport(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) {
+        readingTimeReports.append(ReadingTimeReport(
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            deltaMs: post.deltaMs,
+            occurredAt: post.occurredAt
+        ))
     }
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {

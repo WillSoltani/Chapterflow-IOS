@@ -159,6 +159,14 @@ GENERIC_BODY_CALLSITE_BINDINGS = {
             "Packages/SocialFeature/Sources/SocialFeature/Repository/LiveSocialRepository.swift",
             "updateSettings",
         ): {"bodyType": "UpdateSettingsBody", "source": "parameter"},
+        # The SYNC-03 outbox replays a queued reading-settings patch offline. It
+        # rebuilds the `{ settings: {...} }` wire shape inline rather than
+        # depending on SettingsFeature, so it is a third, independent call site
+        # for the same producer and its body identity has to be proven here too.
+        (
+            "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift",
+            "dispatchReadingSettings",
+        ): {"bodyType": "ReadingSettingsBody", "source": "local"},
     },
     "patchNotificationSettings": {
         (
