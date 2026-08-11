@@ -92,6 +92,119 @@ struct DeployedContractDispatchTests {
         #expect(await client.callCount == 0)
     }
 
+    // MARK: - Listening sessions (WP-AUDIO-02)
+
+    @Test("a queued listening session replays the AUDIO body, not the reading one")
+    @MainActor
+    func listeningSessionReplaysAudioBody() async throws {
+        // The row exists because the increment was measured while the server
+        // could not take it (offline, refused, or the app was about to die).
+        // Replaying it has to reproduce the audio wire shape — chapter NUMBER and
+        // `source: "audio"` — or the increment is credited under a correlation
+        // context that never happened.
+        let occurredAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let mutation = try PendingMutation.make(
+            mutationId: "audio-session:book-a:2:player-a:1",
+            userId: "account-a",
+            kind: .listeningSession,
+            payload: ListeningSessionPayload(
+                event: "handoff", bookId: "book-a", chapterNumber: 2,
+                sessionId: "player-a", deltaMs: 45_000, occurredAt: occurredAt
+            )
+        )
+        let client = ContractRecordingClient(responseJSON: #"{"trackedMinutesToday":3}"#)
+        let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
+
+        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+
+        #expect(outcome == .applied)
+        let endpoint = try #require(await client.lastEndpoint)
+        #expect(endpoint.method == .post)
+        #expect(endpoint.path == "/book/me/reading-sessions")
+        #expect(endpoint.idempotencyKey == "audio-session:book-a:2:player-a:1")
+        let body = try requireBodyObject(endpoint)
+        #expect(body["deltaMs"] as? Int == 45_000)
+        #expect(body["chapterNumber"] as? Int == 2)
+        #expect(body["source"] as? String == "audio")
+        // The instant the interval ENDED travels with it, so a commute banked in
+        // airplane mode is credited to the day it was listened to rather than to
+        // the morning the drain finally ran (`route.ts:56-60`).
+        #expect(body["occurredAt"] is String)
+    }
+
+    @Test("a listening row without a measured increment is held, never replayed with invented time")
+    @MainActor
+    func listeningRowWithoutIncrementIsHeld() async throws {
+        let mutation = PendingMutation(
+            mutationId: "audio-session:legacy",
+            userId: "account-a",
+            kindRaw: MutationKind.listeningSession.rawValue,
+            payloadJSON: #"{"event":"handoff","bookId":"book-a","chapterNumber":2}"#
+        )
+        let client = ContractRecordingClient()
+        let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
+
+        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+
+        #expect(outcome == .quarantined(.missingRequiredField))
+        #expect(await client.callCount == 0)
+    }
+
+    @Test("a listening increment outside the deployed range is quarantined, not retried forever")
+    @MainActor
+    func outOfRangeListeningIncrementIsQuarantined() async throws {
+        let mutation = try PendingMutation.make(
+            mutationId: "audio-session:huge",
+            userId: "account-a",
+            kind: .listeningSession,
+            payload: ListeningSessionPayload(
+                event: "handoff", bookId: "book-a", chapterNumber: 1,
+                sessionId: "player-a", deltaMs: 0
+            )
+        )
+        let client = ContractRecordingClient()
+        let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
+
+        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+
+        #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
+        #expect(await client.callCount == 0)
+    }
+
+    @Test("a stuck listening increment cannot stall the same book's cursor")
+    @MainActor
+    func listeningRowsHaveTheirOwnCausalStream() throws {
+        // Listening increments are additive and commutative: nothing about a
+        // cursor patch depends on them. Sharing the `book:` stream would let one
+        // increment the server keeps refusing block that book's progress writes
+        // until the terminal retry ceiling.
+        let listening = try PendingMutation.make(
+            mutationId: "audio-session:stream", userId: "account-a", kind: .listeningSession,
+            payload: ListeningSessionPayload(
+                event: "handoff", bookId: "book-a", chapterNumber: 1,
+                sessionId: "player-a", deltaMs: 1_000
+            )
+        )
+        let cursor = try PendingMutation.make(
+            mutationId: "cursor:stream", userId: "account-a", kind: .progressCursor,
+            payload: ProgressCursorPayload(bookId: "book-a", chapterId: "ch-a")
+        )
+        let second = try PendingMutation.make(
+            mutationId: "audio-session:stream-2", userId: "account-a", kind: .listeningSession,
+            payload: ListeningSessionPayload(
+                event: "handoff", bookId: "book-a", chapterNumber: 4,
+                sessionId: "player-a", deltaMs: 1_000
+            )
+        )
+
+        let listeningKey = SyncMutationSnapshot(from: listening).streamKey
+        #expect(listeningKey != SyncMutationSnapshot(from: cursor).streamKey)
+        // Two listening rows for one book still order among themselves.
+        #expect(listeningKey == SyncMutationSnapshot(from: second).streamKey)
+        // Account-scoped, like every other stream.
+        #expect(listeningKey.hasPrefix("account-a|"))
+    }
+
     // MARK: - Notebook
 
     @Test("a highlight update patches the collection route with the fields it can apply")

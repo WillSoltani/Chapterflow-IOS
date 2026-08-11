@@ -1,5 +1,6 @@
 import Foundation
 import Models
+import Networking
 
 /// In-memory ``AudioRepository`` for SwiftUI `#Preview`s and unit tests.
 ///
@@ -99,6 +100,56 @@ public actor FakeAudioRepository: AudioRepository {
                 listeningSeconds: listeningSeconds
             )
         )
+    }
+
+    /// One row this fake made durable.
+    public struct DurableListeningRow: Sendable, Equatable {
+        public let bookId: String
+        public let chapterNumber: Int
+        public let sessionId: String
+        public let token: UInt64
+        public let deltaMs: Int
+        public let occurredAt: Date
+
+        /// The identity the live repository derives, so a test can assert that
+        /// two sittings cannot collide on one row.
+        public var mutationId: String {
+            "audio-session:\(bookId):\(chapterNumber):\(sessionId):\(token)"
+        }
+    }
+
+    /// Every listening increment handed to the outbox, in order.
+    public private(set) var durableListeningRows: [DurableListeningRow] = []
+    /// When true the outbox REFUSES every row, so the caller's "keep it banked
+    /// rather than report it recorded" branch is exercisable.
+    public var refusesDurableListening = false
+
+    public func setRefusesDurableListening(_ refuses: Bool) {
+        refusesDurableListening = refuses
+    }
+
+    public func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        guard !refusesDurableListening else { return false }
+        let row = DurableListeningRow(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            sessionId: sessionId,
+            token: post.token,
+            deltaMs: post.deltaMs,
+            occurredAt: post.occurredAt
+        )
+        // The live store keys on a unique `mutationId`, so a repeated offer of
+        // the same interval finds the existing row and is durable, not doubled.
+        guard !durableListeningRows.contains(where: { $0.mutationId == row.mutationId }) else {
+            return true
+        }
+        durableListeningRows.append(row)
+        return true
     }
 }
 

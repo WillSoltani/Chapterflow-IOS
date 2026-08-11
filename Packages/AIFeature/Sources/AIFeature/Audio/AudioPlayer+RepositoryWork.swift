@@ -1,6 +1,62 @@
+@preconcurrency import AVFoundation
 import Foundation
 
 extension AudioPlayer {
+
+    // MARK: - Expiry recovery
+    //
+    // Relocated here from `AudioPlayer.swift` (which is at its 600-line budget)
+    // because it IS repository work: a failed item is answered by refetching the
+    // plan through the same repository this file already owns, next to the
+    // `isLikelyExpiry` classifier it depends on. Behaviour is unchanged.
+
+    /// Called when an `AVPlayerItem` fails — checks for expiry and recovers.
+    func handleItemFailure(_ item: AVPlayerItem) async {
+        guard acceptsSessionWork, !isRecovering else { return }
+        let error = item.error as NSError?
+
+        // Detect likely presigned-URL expiry (HTTP 403 surfaces as a URL error).
+        guard isLikelyExpiry(error) else {
+            emit(.error(error?.localizedDescription ?? "Playback failed"))
+            return
+        }
+
+        isRecovering = true
+        emit(.recovering)
+
+        let generation = lifecycleGeneration
+        let savedTime = currentGlobalTime
+        do {
+            let freshPlan = try await remoteRepository.fetchPlan(
+                bookId: currentBookId,
+                chapterNumber: currentChapterNumber
+            )
+            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            plan = freshPlan
+            let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
+            timeline = AudioTimeline(durations: hints)
+            await rebuildQueue(from: 0, localOffset: 0)
+            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
+            await seekInternal(to: savedTime)
+            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
+            emit(.planLoaded(freshPlan, timeline))
+            // Recovery resumes only what was requested, and says so. The refetch
+            // and rebuild above are SILENT: the model parks on `.recovering` and
+            // stays parked until this announcement, so the network stretch is
+            // never credited as listening — and a listener who was paused when
+            // the asset expired is not resumed behind their back.
+            if isPlaybackRequested {
+                play()
+            }
+        } catch {
+            if generation == lifecycleGeneration {
+                emit(.error("Could not refresh audio: \(error.localizedDescription)"))
+            }
+        }
+        if generation == lifecycleGeneration {
+            isRecovering = false
+        }
+    }
     /// Downloads all segments of the current plan to `directory` for offline playback.
     /// Re-fetches a fresh plan first to refresh the presigned URLs.
     public func downloadChapter(

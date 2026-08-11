@@ -1,5 +1,6 @@
 import Foundation
 import Models
+import Networking
 
 /// Data access contract for the P6.2 audio narration feature.
 ///
@@ -41,4 +42,33 @@ public protocol AudioRepository: Sendable {
         sessionId: String?,
         listeningSeconds: Double?
     ) async throws
+
+    /// Makes one measured listening increment the server has not accepted
+    /// DURABLE, in the account-scoped SYNC-03 outbox (WP-AUDIO-02).
+    ///
+    /// This is what stops a commute listened to in airplane mode, or a chapter
+    /// finished seconds before the app is killed, from recording zero minutes:
+    /// the row survives the process and is replayed by
+    /// ``MutationKind/listeningSession`` dispatch, still carrying the instant the
+    /// interval ended so it lands on the day it was listened to.
+    ///
+    /// The row identity is `audio-session:<bookId>:<chapterNumber>:<sessionId>:<token>`
+    /// over a unique column, so re-offering the same interval is a no-op rather
+    /// than a second additive increment — the deployed route reads no
+    /// `Idempotency-Key` and adds every delivery it receives
+    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`).
+    ///
+    /// - Parameter sessionId: identity minted per player instance. Never a shared
+    ///   literal: `post.token` restarts at 1 for every accrual, so a constant
+    ///   would make two sittings collide on one row — the second reported durable
+    ///   while its measured time was silently dropped.
+    /// - Returns: `true` only when the increment is durably recorded. `false`
+    ///   means the caller still owns it and must keep it banked rather than
+    ///   report it recorded.
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
 }

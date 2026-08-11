@@ -43,6 +43,15 @@ extension SyncMutationSnapshot {
                 return "book:\(try decodePayload(as: SavedTogglePayload.self).bookId)"
             case .readingSession:
                 return "book:\(try decodePayload(as: ReadingSessionPayload.self).bookId)"
+            case .listeningSession:
+                // Deliberately NOT the `book:` stream. A listening increment is
+                // additive and commutative: it depends on no cursor, no saved
+                // state, and no other increment, so nothing is made correct by
+                // ordering it behind them — while sharing their stream would let
+                // one increment the server keeps refusing stall that book's
+                // cursor and saved-state writes until the retry ceiling. Rows in
+                // this stream still drain in `createdAt` order among themselves.
+                return "audio:\(try decodePayload(as: ListeningSessionPayload.self).bookId)"
             case .commitment:
                 let payload = try decodePayload(as: CommitmentPayload.self)
                 if let commitmentId = payload.commitmentId, !commitmentId.isEmpty {

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import AIFeature
 import Models
+import Networking
 import Persistence
 
 @Suite("Audio session boundary", .serialized)
@@ -299,4 +300,17 @@ private actor BlockingAudioRepository: AudioRepository {
         sessionId: String?,
         listeningSeconds: Double?
     ) async throws {}
+
+    /// Durability is not what this double exercises; it records nothing and
+    /// says so, so a caller that trusted a `true` here would keep the time
+    /// banked rather than report it recorded.
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        false
+    }
+
 }

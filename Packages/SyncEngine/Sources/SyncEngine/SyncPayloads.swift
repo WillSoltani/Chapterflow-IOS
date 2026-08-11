@@ -149,3 +149,52 @@ public struct ReadingSessionPayload: Codable, Sendable {
         self.occurredAt = occurredAt
     }
 }
+
+// MARK: - ListeningSessionPayload
+
+/// Payload for ``MutationKind/listeningSession``.
+///
+/// The audio half of `POST /book/me/reading-sessions`. Same route and same
+/// crediting mechanism as ``ReadingSessionPayload`` — an additive `deltaMs`
+/// (`app/app/api/book/_lib/book-metrics-repo.ts:111`) — but the audio wire body
+/// is keyed by chapter NUMBER and carries `source: "audio"`, so a listening row
+/// cannot be replayed through the reading shape without mislabelling it.
+///
+/// `occurredAt` is the moment the measured interval ENDED, and it is the reason
+/// this row can wait: it selects the server-side reading DAY
+/// (`…/reading-sessions/route.ts:56-60`), so a commute listened to in airplane
+/// mode is still credited to the day it happened when the drain runs the next
+/// morning.
+public struct ListeningSessionPayload: Codable, Sendable {
+    /// `"heartbeat"`, `"end"`, or `"handoff"`. Client correlation context; the
+    /// deployed route does not branch on it.
+    public let event: String
+    public let bookId: String
+    /// 1-based chapter number — the audio route's chapter key.
+    public let chapterNumber: Int
+    /// Client-minted, per-player identity. Never server-issued: the deployed
+    /// route returns no session id (`route.ts:135`).
+    public let sessionId: String?
+    /// Measured active listening, in milliseconds. Optional so a row written by
+    /// a future producer that omits it is HELD rather than replayed with an
+    /// invented duration.
+    public let deltaMs: Int?
+    /// When the measured interval ended.
+    public let occurredAt: Date?
+
+    public init(
+        event: String,
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String?,
+        deltaMs: Int?,
+        occurredAt: Date? = nil
+    ) {
+        self.event = event
+        self.bookId = bookId
+        self.chapterNumber = chapterNumber
+        self.sessionId = sessionId
+        self.deltaMs = deltaMs
+        self.occurredAt = occurredAt
+    }
+}

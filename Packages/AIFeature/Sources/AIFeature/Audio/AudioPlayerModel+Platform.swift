@@ -24,6 +24,95 @@ extension AudioPlayerModel {
         #endif
     }
 
+    // MARK: - Interruption, route, media-services reset, backgrounding
+    //
+    // Every registration below is balanced: each loop is owned by exactly one
+    // retained task, and both boundary paths in `AudioPlayerModel` cancel and
+    // clear all four before the model is released (AMEND-AUDIO-02: the PR #105
+    // class of defect is an observer that outlives its owner). Nothing here
+    // crosses an isolation boundary with a non-`Sendable` value: the loops run
+    // on the main actor and read only the notification's scalar user-info keys.
+
+    func setupInterruptionObservers() {
+        #if canImport(UIKit)
+        // Interruptions (phone calls etc.)
+        interruptionTask = Task { [weak self] in
+            for await notification in NotificationCenter.default.notifications(
+                named: AVAudioSession.interruptionNotification
+            ) {
+                guard let self, self.acceptsSessionWork else { break }
+                guard let info = notification.userInfo,
+                      let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeValue)
+                else { continue }
+
+                if type == .began {
+                    // The actor's `pause()` emits `.playingChanged(false)`, which
+                    // is what parks the accrual — a call must not be billed as
+                    // listening.
+                    await self.player.pause()
+                } else if type == .ended {
+                    let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    let opts = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+                    if opts.contains(.shouldResume) {
+                        // Reactivate the session first: after an interruption the
+                        // category is still ours but the session is inactive, and
+                        // `play()` into an inactive session is silence the model
+                        // would otherwise count as playback.
+                        self.setupAudioSession()
+                        await self.player.play()
+                    }
+                }
+            }
+        }
+
+        // Route changes (headphones unplugged → pause)
+        routeChangeTask = Task { [weak self] in
+            for await notification in NotificationCenter.default.notifications(
+                named: AVAudioSession.routeChangeNotification
+            ) {
+                guard let self, self.acceptsSessionWork else { break }
+                guard let info = notification.userInfo,
+                      let reasonValue = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
+                else { continue }
+
+                if reason == .oldDeviceUnavailable {
+                    await self.player.pause()
+                }
+            }
+        }
+
+        // Media services were reset: every audio object is invalid. Anything
+        // that claims to be playing after this is a lie, and time measured
+        // against it would be invented — so stop, tell the truth, and rebuild
+        // the session so the user's next tap works.
+        mediaResetTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(
+                named: AVAudioSession.mediaServicesWereResetNotification
+            ) {
+                guard let self, self.acceptsSessionWork else { break }
+                await self.player.pause()
+                self.setupAudioSession()
+            }
+        }
+
+        // Leaving the foreground. Playback CONTINUES (this is background audio),
+        // so the accrual keeps measuring — but from here the system may kill the
+        // process without another chance to run, so whatever is measured and
+        // unaccepted is made durable now. Claimed intervals leave the accrual, so
+        // the live path can never send them again.
+        backgroundFlushTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(
+                named: UIApplication.didEnterBackgroundNotification
+            ) {
+                guard let self, self.acceptsSessionWork else { break }
+                await self.persistUnpostedListening()
+            }
+        }
+        #endif
+    }
+
     // MARK: - MPNowPlayingInfoCenter
     //
     // Lock-screen / Control Center metadata. Relocated here from

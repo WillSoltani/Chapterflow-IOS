@@ -456,6 +456,21 @@ private actor CancelledInFlightRepository: AudioRepository {
             try? await Task.sleep(for: .milliseconds(2))
         }
     }
+
+    /// Forwards to the fake so a test can assert what became durable when a
+    /// post was cancelled in flight.
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await base.enqueueUnpostedListeningSession(
+            bookId: bookId, chapterNumber: chapterNumber,
+            sessionId: sessionId, post: post
+        )
+    }
+
 }
 
 /// A repository whose plan fetch COSTS wall clock on the injected test clock.
@@ -524,4 +539,17 @@ private actor SlowLoadingRepository: AudioRepository {
             listeningSeconds: listeningSeconds
         )
     }
+
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await base.enqueueUnpostedListeningSession(
+            bookId: bookId, chapterNumber: chapterNumber,
+            sessionId: sessionId, post: post
+        )
+    }
+
 }

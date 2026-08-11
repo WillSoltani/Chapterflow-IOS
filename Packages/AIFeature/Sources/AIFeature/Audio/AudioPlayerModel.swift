@@ -47,6 +47,17 @@ public final class AudioPlayerModel {
 
     var sessionId: String?
 
+    /// Identity of THIS player's listening accounting, minted once and never
+    /// shared — the rule `ReadingSessionController.localSessionId` follows for
+    /// reading. A durable outbox row is keyed on book + chapter + this + the
+    /// accrual token, and the accrual numbers its intervals from a counter that
+    /// restarts at 1: anything constant here (`"local"`, the book id, a
+    /// per-chapter `sessionId` a re-entered chapter mints again) would give two
+    /// sittings the SAME row id, and the second would be reported durable while
+    /// its measured listening was dropped. Deliberately not ``sessionId``, which
+    /// is re-minted per `play()`: the bank it identifies is not chapter-scoped.
+    let listeningIdentity = UUID().uuidString
+
     /// Measured listening time not yet accepted by the server.
     ///
     /// This is WALL-CLOCK elapsed *active* listening, never media position: the
@@ -63,8 +74,13 @@ public final class AudioPlayerModel {
     var sessionHeartbeatTask: Task<Void, Never>?
     private var playerUpdatesTask: Task<Void, Never>?
     private var audioSessionSetupTask: Task<Void, Never>?
-    private var interruptionTask: Task<Void, Never>?
-    private var routeChangeTask: Task<Void, Never>?
+    var interruptionTask: Task<Void, Never>?
+    var routeChangeTask: Task<Void, Never>?
+    /// Media-services reset and app-backgrounding observers. Registered with the
+    /// same balance rule as every other observer here: created in one place,
+    /// cancelled and cleared on both boundary paths before the model is released.
+    var mediaResetTask: Task<Void, Never>?
+    var backgroundFlushTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
     private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
@@ -249,6 +265,8 @@ public final class AudioPlayerModel {
         if let task = audioSessionSetupTask { tasks.append(task) }
         if let task = interruptionTask { tasks.append(task) }
         if let task = routeChangeTask { tasks.append(task) }
+        if let task = mediaResetTask { tasks.append(task) }
+        if let task = backgroundFlushTask { tasks.append(task) }
         if let task = prefetchTask { tasks.append(task) }
         tasks.append(contentsOf: sessionEventTasks.values)
         tasks.forEach { $0.cancel() }
@@ -257,6 +275,8 @@ public final class AudioPlayerModel {
         audioSessionSetupTask = nil
         interruptionTask = nil
         routeChangeTask = nil
+        mediaResetTask = nil
+        backgroundFlushTask = nil
         prefetchTask = nil
         sessionEventTasks.removeAll(keepingCapacity: false)
         detachRemoteCommands()
@@ -331,6 +351,8 @@ public final class AudioPlayerModel {
         if let task = audioSessionSetupTask { tasks.append(task) }
         if let task = interruptionTask { tasks.append(task) }
         if let task = routeChangeTask { tasks.append(task) }
+        if let task = mediaResetTask { tasks.append(task) }
+        if let task = backgroundFlushTask { tasks.append(task) }
         if let task = prefetchTask { tasks.append(task) }
         tasks.append(contentsOf: sessionEventTasks.values)
         tasks.forEach { $0.cancel() }
@@ -340,6 +362,8 @@ public final class AudioPlayerModel {
         audioSessionSetupTask = nil
         interruptionTask = nil
         routeChangeTask = nil
+        mediaResetTask = nil
+        backgroundFlushTask = nil
         prefetchTask = nil
         sessionEventTasks.removeAll(keepingCapacity: false)
 
@@ -347,6 +371,13 @@ public final class AudioPlayerModel {
 
         await player.stopForSessionBoundary()
         for task in tasks { await task.value }
+
+        // Every post that was on the wire has now answered, so the accrual holds
+        // exactly what nothing has recorded. It belongs to the account that is
+        // LEAVING, so it is written to that account's own outbox — never
+        // transmitted here, because a request made now would be authorized as
+        // whoever signs in next. The row drains when account A signs back in.
+        await persistUnpostedListening()
 
         phase = .idle
         currentGlobalTime = 0
@@ -359,7 +390,11 @@ public final class AudioPlayerModel {
         rate = 1.0
         offlineDirectory = nil
         sessionId = nil
-        // The account is gone: unposted listening belongs to nobody.
+        // The account is gone, so nothing may stay in memory to be posted with
+        // the NEXT account's credentials. What was measured has already been
+        // offered to account A's own outbox above; anything the outbox refused
+        // is genuinely unrecoverable — there is no live scope left to hold it —
+        // and is dropped rather than credited to whoever signs in next.
         listeningAccrual = ReadingSessionAccrual()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
 
@@ -401,6 +436,15 @@ public final class AudioPlayerModel {
                 if playing { resumeListening() } else { parkListening() }
             }
             isPlaying = playing
+            if playing {
+                // Every path that starts audio restarts reporting, not just
+                // `play()`. A chapter boundary stops the heartbeat (`.chapterEnded`
+                // below) and the actor then auto-advances on its own; without this
+                // the rest of the session measured time nothing ever posted, and it
+                // died with the process. `startHeartbeat()` cancels the previous
+                // loop first, so a repeated play/pause cannot stack two loops.
+                startHeartbeat()
+            }
             updateNowPlayingPlayingState(playing)
 
         case .rateChanged(let r):
@@ -422,55 +466,28 @@ public final class AudioPlayerModel {
             isPlaying = false
 
         case .recovering:
+            // A presigned URL expired: the actor is refetching the plan and
+            // rebuilding the queue, and nothing is audible until it announces
+            // playback again. Two things follow, and both are honesty, not
+            // polish. The player must not claim to be playing — the lock screen
+            // and mini-player would show a running chapter over silence — and
+            // the accrual must stop, because a slow refetch on a bad link would
+            // otherwise be folded into the next post and added to the listener's
+            // daily total (`book-metrics-repo.ts:111`) as time they never spent.
             phase = .recovering
+            isPlaying = false
+            parkListening()
+            updateNowPlayingPlayingState(false)
         }
     }
 
     // MARK: - Interruption / route change
-
-    private func setupInterruptionObservers() {
-        #if canImport(UIKit)
-        // Interruptions (phone calls etc.)
-        interruptionTask = Task { [weak self] in
-            for await notification in NotificationCenter.default.notifications(
-                named: AVAudioSession.interruptionNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                guard let info = notification.userInfo,
-                      let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      let type = AVAudioSession.InterruptionType(rawValue: typeValue)
-                else { continue }
-
-                if type == .began {
-                    await self.player.pause()
-                } else if type == .ended {
-                    let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                    let opts = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                    if opts.contains(.shouldResume) {
-                        await self.player.play()
-                    }
-                }
-            }
-        }
-
-        // Route changes (headphones unplugged → pause)
-        routeChangeTask = Task { [weak self] in
-            for await notification in NotificationCenter.default.notifications(
-                named: AVAudioSession.routeChangeNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                guard let info = notification.userInfo,
-                      let reasonValue = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
-                else { continue }
-
-                if reason == .oldDeviceUnavailable {
-                    await self.player.pause()
-                }
-            }
-        }
-        #endif
-    }
+    //
+    // `setupInterruptionObservers()` lives in `AudioPlayerModel+Platform.swift`
+    // with the rest of the OS-integration surface (audio session, Now Playing,
+    // artwork). Every registration it makes is balanced by the two boundary
+    // paths above, which cancel and clear `interruptionTask`, `routeChangeTask`,
+    // `mediaResetTask`, and `backgroundFlushTask` before this model is released.
 
     // MARK: - MPNowPlayingInfoCenter
     //
@@ -575,7 +592,8 @@ public final class AudioPlayerModel {
     var hasRetainedSessionWorkForTest: Bool {
         sessionHeartbeatTask != nil || playerUpdatesTask != nil ||
             audioSessionSetupTask != nil || interruptionTask != nil ||
-            routeChangeTask != nil || prefetchTask != nil ||
+            routeChangeTask != nil || mediaResetTask != nil ||
+            backgroundFlushTask != nil || prefetchTask != nil ||
             !sessionEventTasks.isEmpty || !remoteCommandTargets.isEmpty
     }
 }

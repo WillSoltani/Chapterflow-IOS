@@ -402,18 +402,19 @@ public enum Endpoints {
     /// and a skip adds nothing. `AudioPlayerModel` measures it with a
     /// ``ReadingSessionAccrual``. A lifecycle-only event is refused, not padded.
     ///
+    /// - Parameter occurredAt: when the interval ENDED — `nil` for a live post, its original instant for an outbox replay (it picks the reading DAY).
     /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
     ///   increment is absent, non-finite, or rounds below one millisecond.
     public static func postAudioSessionEvent(
         event: String, bookId: String, chapterNumber: Int,
-        sessionId: String?, listeningSeconds: Double?
+        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/me/reading-sessions",
             body: try AudioSessionEventBody(
                 event: event, bookId: bookId, chapterNumber: chapterNumber,
-                sessionId: sessionId, listeningSeconds: listeningSeconds
+                sessionId: sessionId, listeningSeconds: listeningSeconds, occurredAt: occurredAt
             )
         )
     }

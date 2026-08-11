@@ -27,6 +27,20 @@ public enum MutationKind: String, Sendable, CaseIterable {
     case savedToggle
     /// Log a completed reading session (`POST /book/me/sessions`).
     case readingSession
+    /// One measured LISTENING increment the server has not accepted
+    /// (`POST /book/me/reading-sessions`, audio wire body).
+    ///
+    /// Distinct from ``readingSession`` because the audio body is keyed by
+    /// chapter NUMBER and carries `source: "audio"`, which the reading payload
+    /// (chapter *id*) cannot express — replaying a listening row through the
+    /// reading shape would mislabel the increment's correlation context.
+    ///
+    /// No schema migration accompanies this case: ``PendingMutation`` stores the
+    /// kind as a raw `String` column, so an older store simply never contains
+    /// this value, and a store written here is readable by an older build (the
+    /// row decodes to `kind == nil` and is quarantined as `unknown_kind` —
+    /// held and surfaced, never deleted).
+    case listeningSession
     /// Persist the user's reading preferences (`PATCH /book/me/settings`).
     ///
     /// Last-write-wins per account: each preference edit appends a fresh-UUID row

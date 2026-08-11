@@ -39,8 +39,10 @@ extension AudioPlayerModel {
     /// ``ReadingSessionAccrual/resume(at:)`` never credits the gap between the
     /// two sittings — only time measured from this instant forward.
     ///
-    /// The one place that DOES discard is `stopForSessionBoundary()`: the
-    /// account is gone, so its unposted minutes belong to nobody.
+    /// The one place that stops carrying is `stopForSessionBoundary()`, and it
+    /// no longer discards: WP-AUDIO-02 claims the bank there and writes it to the
+    /// LEAVING account's own outbox before clearing the accrual, so account A's
+    /// minutes are neither posted with account B's credentials nor lost.
     ///
     /// What a carried interval is ATTRIBUTED to: whatever chapter — or book —
     /// is playing when the server finally accepts it. That is exact for the
@@ -50,8 +52,10 @@ extension AudioPlayerModel {
     /// approximate for the opt-in usage analytics the route also writes, which
     /// tag `deltaMs` with the REQUEST's `bookId` (`route.ts:96-115`): carrying
     /// across a book change can tag one interval to the newer book. Losing the
-    /// time outright was the worse answer; flushing at the boundary is part of
-    /// the durable hand-off routed to WP-AUDIO-02.
+    /// time outright was the worse answer, and the carry is bounded now: every
+    /// backgrounding and every finalized boundary flushes the bank durably
+    /// (``persistUnpostedListening()``), tagged with the book and chapter that
+    /// were actually playing when it was measured.
     ///
     /// Carrying is only truthful because ``AudioPlayerModel/play(bookId:chapterNumber:offlineDirectory:startAt:)``
     /// calls ``parkListening()`` before it loads. The bank this resumes on top
@@ -108,6 +112,76 @@ extension AudioPlayerModel {
         sessionHeartbeatTask = nil
     }
 
+    /// Whether the reporting loop is live. Deterministic package-test evidence
+    /// that a chapter boundary does not silently end reporting for the rest of
+    /// the session.
+    var hasListeningHeartbeatForTest: Bool { sessionHeartbeatTask != nil }
+
+    // MARK: - Durability (WP-AUDIO-02)
+
+    /// Takes every interval the accrual can still hand out into a value that
+    /// answers for them on its own.
+    ///
+    /// Claiming is SYNCHRONOUS, before any suspension: the two callers run while
+    /// the scope is ending, and an interval still sitting in the accrual when the
+    /// model is released is measured time that exists nowhere else. The interval
+    /// a post is still transmitting is deliberately not claimed — the deployed
+    /// route adds every delivery it receives, so teardown must not re-send what
+    /// is already on the wire; ``ReadingSessionAccrual/releasePost(_:)`` hands it
+    /// to its sender instead, and ``postAccruedListening(_:)`` records it there.
+    ///
+    /// - Returns: `nil` when there is nothing to answer for, or when no chapter
+    ///   is loaded — the audio row is keyed by book + chapter number, and a row
+    ///   with invented ids is worse than a retained bank.
+    private func claimListeningHandOff() -> ListeningTimeHandOff? {
+        guard let plan else { return nil }
+        let claimed = listeningAccrual.claimAllForHandOff(at: listeningClock())
+        guard !claimed.isEmpty else { return nil }
+        return ListeningTimeHandOff(
+            repository: player.listeningOutbox,
+            bookId: plan.bookId,
+            chapterNumber: plan.chapterNumber,
+            sessionId: listeningIdentity,
+            claimed: claimed
+        )
+    }
+
+    /// Makes everything measured-and-unaccepted durable, without transmitting.
+    ///
+    /// Called where the player stops being observable: the scene leaving the
+    /// foreground (the process may be killed without another chance to run) and a
+    /// finalized account boundary. Measurement itself is untouched — the accrual
+    /// keeps its anchor, so background playback goes on being credited.
+    ///
+    /// Anything the outbox refuses comes back to the bank rather than being
+    /// reported recorded.
+    func persistUnpostedListening() async {
+        guard let handOff = claimListeningHandOff() else { return }
+        let unrecorded = await handOff.persistClaimed()
+        for post in unrecorded { listeningAccrual.returnUnrecorded(post) }
+    }
+
+    /// Records an interval whose live post failed after the accrual had already
+    /// been handed off — its bank is gone, so it must be made durable here.
+    private func persistOrphanedListening(
+        _ orphaned: ReadingSessionAccrual.PendingPost,
+        bookId: String?,
+        chapterNumber: Int?
+    ) async {
+        // No loaded chapter means no truthful row identity. Keep the time rather
+        // than file it under an invented book.
+        guard let bookId, !bookId.isEmpty, let chapterNumber else {
+            return listeningAccrual.returnUnrecorded(orphaned)
+        }
+        let durable = await player.listeningOutbox.enqueueUnpostedListeningSession(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            sessionId: listeningIdentity,
+            post: orphaned
+        )
+        if !durable { listeningAccrual.returnUnrecorded(orphaned) }
+    }
+
     // MARK: - Transport
 
     /// Offers the measured increment to the server, once.
@@ -123,6 +197,8 @@ extension AudioPlayerModel {
         guard acceptsSessionWork else { return }
         guard let post = listeningAccrual.beginPost(at: listeningClock()) else { return }
         let taskID = UUID()
+        let bookId = plan?.bookId
+        let chapterNumber = plan?.chapterNumber
         sessionEventTasks[taskID] = Task { @MainActor [weak self, player, sessionId] in
             let accepted = await player.postListeningSession(
                 event: event,
@@ -134,14 +210,22 @@ extension AudioPlayerModel {
             guard let self else { return }
             if accepted {
                 self.listeningAccrual.confirmPost(post.token)
-            } else {
-                // Provably unrecorded: nothing reached the wire, or the server
-                // refused it. The listening accrual is never handed off — no
-                // durable owner exists for listening time — so the release
-                // always keeps the interval here for the next tick and answers
-                // `nil`.
-                _ = self.listeningAccrual.releasePost(post.token)
+            } else if let orphaned = self.listeningAccrual.releasePost(post.token) {
+                // A hand-off has already emptied the accrual, so re-banking this
+                // interval would return real measured time to storage nothing
+                // will read again. The accrual gave it UP to this sender, which
+                // is now its single owner: record it durably, under the same
+                // deterministic row id, so a later drain and a live post can
+                // never both charge it.
+                await self.persistOrphanedListening(
+                    orphaned,
+                    bookId: bookId,
+                    chapterNumber: chapterNumber
+                )
             }
+            // Otherwise: provably unrecorded and still owned here — nothing
+            // reached the wire, or the server refused it — so the interval stays
+            // banked verbatim (same token, same `deltaMs`) for the next tick.
             self.sessionEventTasks.removeValue(forKey: taskID)
         }
     }
