@@ -80,6 +80,26 @@ extension AudioPlayer {
     // plan through the same repository this file already owns, next to the
     // `isLikelyExpiry` classifier it depends on. Behaviour is unchanged.
 
+    /// Releases a recovery that a session boundary stranded.
+    ///
+    /// `pauseForSessionBoundary()` bumps `lifecycleGeneration`, so a recovery
+    /// that was awaiting its refetch returns at its first generation guard — and
+    /// the `isRecovering = false` at the end of that function is generation-
+    /// guarded too, so it never runs. Left set, the `!isRecovering` guard at the
+    /// top of ``handleItemFailure(error:)`` DISCARDS every later failure for the
+    /// life of this scope: no refetch, and no `.error` either. A failed segment
+    /// does not stop the segments queued behind it, so that is a queue rolling on
+    /// with nothing told to the model, the lock screen or the accrual — the same
+    /// unannounced playback the rest of this file exists to prevent, made
+    /// permanent by a sign-out the listener dismissed.
+    ///
+    /// Clearing here is safe for the same reason it is needed: the stranded
+    /// recovery is generation-invalidated and cannot touch this scope again.
+    func discardRecoveryStrandedByBoundary() {
+        isRecovering = false
+        recoveryIntentOverride = nil
+    }
+
     /// Called when an `AVPlayerItem` fails — checks for expiry and recovers.
     ///
     /// Only the item's `error` decides anything here, so the work is done by
@@ -128,10 +148,20 @@ extension AudioPlayer {
         //
         // The intent is captured BEFORE `pause()` clears it, because the resume
         // below has to restore what the listener asked for, not what this
-        // recovery just did to it.
+        // recovery just did to it. It is only the STARTING intent, though: the
+        // actor suspends across the refetch and `recoveryIntentOverride` records
+        // anything the listener asks for in that window (see `AudioPlayer/play()`).
         let wasRequested = isPlaybackRequested
         isRecovering = true
         pause()
+        // Cleared AFTER that pause, and the order is the whole point: the pause
+        // is THIS recovery's, not the listener's, and `pause()` records an
+        // override while `isRecovering` holds. Clearing first would let the
+        // recovery's own stop masquerade as an instruction and leave every
+        // recovered chapter silent — which is what the existing
+        // `recoveryStopsThePlayerBeforeItAnnouncesRecovery` caught. The window
+        // opens with nothing said in it.
+        recoveryIntentOverride = nil
         emit(.recovering)
 
         let generation = lifecycleGeneration
@@ -142,6 +172,18 @@ extension AudioPlayer {
                 chapterNumber: currentChapterNumber
             )
             guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            // A play that landed inside the window is really playing — the queue
+            // still holds the expired plan's items — and `rebuildQueue` below
+            // throws those items away with a RAW `player.pause()` that announces
+            // nothing. Stopping it here, through `pause()`, is what keeps the
+            // announcement and the transport in step across the rebuild.
+            //
+            // The override is carried across that pause because it is THIS
+            // recovery's pause, not the listener's: letting it record would turn
+            // the listener's play into a stop and resume nothing.
+            let carriedIntent = recoveryIntentOverride
+            if isPlaybackRequested { pause() }
+            recoveryIntentOverride = carriedIntent
             plan = freshPlan
             let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
@@ -156,11 +198,28 @@ extension AudioPlayer {
             // never credited as listening — and a listener who was paused when
             // the asset expired is not resumed behind their back.
             //
-            // The gate is the CAPTURED intent. Reading `isPlaybackRequested`
+            // The gate is the intent that is true when the recovery FINISHES,
+            // not only the one it started with. Reading `isPlaybackRequested`
             // here would read the value this recovery's own `pause()` cleared,
-            // so every recovery of a playing chapter would end in silence with
-            // the chapter reloaded and nothing playing.
-            if wasRequested {
+            // so every recovery of a playing chapter would end in silence; the
+            // captured value ALONE drops every instruction given during the
+            // window, which is a long one by construction — the refetch, the
+            // rebuild and the seek all suspend this actor, and both transports
+            // (mini-player and lock screen) stay live throughout. So it is the
+            // override when the listener gave one, the captured intent when they
+            // did not. Resolved here, at the last suspension-free instant.
+            //
+            // There is no `else`, and that is not an oversight: reconciliation
+            // happens ABOVE, before the rebuild, and nothing between there and
+            // here can put the intent back out of step with the transport. Every
+            // later `play()`/`pause()` — the two things that can — records an
+            // override, and this line reads it. So "not resumed" is reached only
+            // with `isPlaybackRequested` already false over a stopped player,
+            // which is the agreement this path owes: an intent left set over a
+            // player that is not running is this same defect in the direction
+            // that bills invented minutes.
+            let shouldResume = recoveryIntentOverride ?? wasRequested
+            if shouldResume {
                 play()
             }
         } catch {
@@ -182,6 +241,10 @@ extension AudioPlayer {
         }
         if generation == lifecycleGeneration {
             isRecovering = false
+            // Nothing outside a recovery window may read this, and a value left
+            // behind would be answered by the NEXT recovery as if the listener
+            // had spoken during it.
+            recoveryIntentOverride = nil
         }
     }
     // `downloadChapter(bookId:chapterNumber:to:progress:)` used to live here and

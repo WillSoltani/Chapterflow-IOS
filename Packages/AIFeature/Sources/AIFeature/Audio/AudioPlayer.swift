@@ -71,6 +71,21 @@ public actor AudioPlayer {
 
     /// Whether we're in the middle of an expiry-recovery cycle (prevents recursion).
     var isRecovering: Bool = false
+
+    /// Playback intent formed WHILE a recovery is in flight — `nil` when the
+    /// listener said nothing during the window.
+    ///
+    /// A recovery captures the intent it opened with, because its own `pause()`
+    /// clears `isPlaybackRequested`. But the actor SUSPENDS across the plan
+    /// refetch, and both controls stay live in that window with no phase guard:
+    /// the mini-player shows a play glyph while "Reconnecting…" is on screen
+    /// (`.recovering` reports not-playing), and the lock-screen play/pause
+    /// targets and an interruption ending `.shouldResume` all land here too.
+    /// Resuming on the captured value alone would answer the listener's newest
+    /// instruction with an older one — a play left with a stopped transport
+    /// under a playing UI (a heartbeat billing invented minutes), or a pause
+    /// undone tens of seconds later.
+    var recoveryIntentOverride: Bool?
     /// Actor-authoritative playback intent. AVPlayer's status can be `.waiting`
     /// while playback is legitimately requested, and the model mirror is async.
     var isPlaybackRequested = false
@@ -299,6 +314,10 @@ public actor AudioPlayer {
             return
         }
         isPlaybackRequested = true
+        // Recorded only once the guard has passed, so the override is an intent
+        // this actor actually acted on. A recovery in flight is about to decide
+        // what plays on the far side of its refetch, and it reads this.
+        if isRecovering { recoveryIntentOverride = true }
         player.play()
         emit(.playingChanged(true))
     }
@@ -306,6 +325,13 @@ public actor AudioPlayer {
     public func pause() {
         guard acceptsSessionWork else { return }
         isPlaybackRequested = false
+        // The counterpart of the record in `play()`: a stop asked for during a
+        // recovery is the listener's latest word, and without it the resume
+        // restored an intent they had already withdrawn — a transport control
+        // that did nothing, answered tens of seconds later. Recovery's own
+        // internal pauses resolve the override BEFORE they call this, so they
+        // cannot overwrite what the listener asked for.
+        if isRecovering { recoveryIntentOverride = false }
         player.pause()
         emit(.playingChanged(false))
     }
@@ -344,6 +370,7 @@ public actor AudioPlayer {
         currentChapterNumber = 0
         nextChapterPlan = nil
         isRecovering = false
+        recoveryIntentOverride = nil
         chapterEndReported = false
 
         emit(.playingChanged(false))
@@ -384,6 +411,7 @@ public actor AudioPlayer {
         guard !isInvalidated, isPausedForSessionBoundary else { return }
         lifecycleGeneration &+= 1
         isPausedForSessionBoundary = false
+        discardRecoveryStrandedByBoundary()
         if plan != nil {
             startNotificationObservers()
         }
@@ -436,35 +464,8 @@ public actor AudioPlayer {
         await seek(to: newTime)
     }
 
-    // MARK: - Sleep timer
-
-    public func setSleepTimer(_ option: SleepTimerOption) {
-        guard acceptsSessionWork else { return }
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        // Recorded even for `.off`, because the chapter boundary reads it.
-        sleepTimerOption = option
-        guard option != .off else { return }
-
-        switch option {
-        case .off:
-            break
-        case .endOfChapter:
-            // No timer to schedule: this option is a rule the chapter boundary
-            // applies (`handleChapterEnd` stops instead of auto-advancing).
-            // It used to fall through to nothing at all, which made the control
-            // decorative — the listener chose "stop at the end of this chapter"
-            // and the app played on.
-            break
-        case .minutes(let m):
-            sleepTimerTask = Task {
-                try? await Task.sleep(for: .seconds(Double(m) * 60))
-                if !Task.isCancelled {
-                    self.pause()
-                }
-            }
-        }
-    }
+    // `setSleepTimer(_:)` lives in `AudioPlayer+SleepTimer.swift` (this file is
+    // at its 600-line budget); `sleepTimerOption` above is the state it records.
 
     // MARK: - Segment tracking
 
