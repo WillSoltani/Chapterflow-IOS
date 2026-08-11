@@ -9,19 +9,28 @@ extension SettingsView {
     @ViewBuilder
     var pushSection: some View {
         if let status = pushStatus {
+            let summary = pushDeliverySummary(status)
             Section("Notifications") {
-                HStack {
-                    Label("Status", systemImage: pushStatusIcon(status))
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Status", systemImage: summary.symbolName)
                         .foregroundStyle(Color.cfLabel)
                     Spacer()
-                    Text(pushStatusLabel(status))
-                        .font(.cfSubheadline)
-                        .foregroundStyle(pushStatusColor(status))
+                    Text(summary.statusLabel)
+                        .font(.cf(.subhead))
+                        .foregroundStyle(pushStatusColor(summary))
+                        .multilineTextAlignment(.trailing)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Push notification status: \(pushStatusLabel(status))")
+                .accessibilityLabel(summary.accessibilityLabel)
 
-                if status == .denied {
+                if let detail = summary.detail {
+                    Text(detail)
+                        .font(.cf(.footnote))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .accessibilityHidden(true)
+                }
+
+                if summary.showsSystemSettings {
                     Button(action: { onManagePushSettings?() }) {
                         Label("Enable in Settings", systemImage: "arrow.up.right")
                             .foregroundStyle(Color.cfAccent)
@@ -29,13 +38,21 @@ extension SettingsView {
                     .accessibilityLabel("Open iOS Settings to enable push notifications")
                 }
 
+                if summary.showsRetry, let retry = onRetryPushRegistration {
+                    Button { Task { await retry() } } label: {
+                        Label("Try Again", systemImage: "arrow.clockwise")
+                            .foregroundStyle(Color.cfAccent)
+                    }
+                    .accessibilityLabel("Try setting up notifications for this device again")
+                }
+
                 if let error = pushRegistrationError {
                     HStack(spacing: .cfSpacing8) {
                         Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(Color.orange)
+                            .foregroundStyle(Color.cfStateWarning)
                             .accessibilityHidden(true)
                         Text(error.localizedDescription)
-                            .font(.cfFootnote)
+                            .font(.cf(.footnote))
                             .foregroundStyle(Color.cfSecondaryLabel)
                     }
                     .accessibilityElement(children: .combine)
@@ -56,30 +73,16 @@ extension SettingsView {
         }
     }
 
-    func pushStatusLabel(_ status: NotificationPermissionStatus) -> String {
-        switch status {
-        case .authorized: return "On"
-        case .provisional: return "Provisional"
-        case .denied: return "Off"
-        case .notDetermined: return "Not set"
-        case .ephemeral: return "Ephemeral"
-        }
+    /// The single derivation of the delivery claim: OS permission AND the
+    /// backend-acknowledged registration state, never permission alone.
+    func pushDeliverySummary(_ status: NotificationPermissionStatus) -> PushDeliverySummary {
+        PushDeliverySummary(permission: status, registration: pushRegistrationState)
     }
 
-    func pushStatusIcon(_ status: NotificationPermissionStatus) -> String {
-        switch status {
-        case .authorized, .provisional, .ephemeral: return "bell.badge.fill"
-        case .denied: return "bell.slash.fill"
-        case .notDetermined: return "bell"
-        }
-    }
-
-    func pushStatusColor(_ status: NotificationPermissionStatus) -> Color {
-        switch status {
-        case .authorized, .provisional, .ephemeral: return Color.cfAccent
-        case .denied: return Color.orange
-        case .notDetermined: return Color.cfSecondaryLabel
-        }
+    func pushStatusColor(_ summary: PushDeliverySummary) -> Color {
+        if summary.isDelivering { return Color.cfAccent }
+        if summary.showsRetry || summary.showsSystemSettings { return Color.cfStateWarning }
+        return Color.cfSecondaryLabel
     }
 }
 

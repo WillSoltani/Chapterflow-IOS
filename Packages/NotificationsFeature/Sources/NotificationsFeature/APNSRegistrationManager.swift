@@ -45,12 +45,25 @@ public final class APNSRegistrationManager {
     public private(set) var pushStatus: NotificationPermissionStatus = .notDetermined
     public private(set) var registrationError: Error?
 
+    /// What this device's registration is known to be for this account.
+    /// Reaches ``DeviceRegistrationState/registered`` only on backend
+    /// acknowledgement — never from a permission grant or an APNs token.
+    public private(set) var registrationState: DeviceRegistrationState = .unknown
+
+    /// The user-facing summary that combines OS permission with the
+    /// acknowledged registration state. Screens must render this rather than
+    /// deriving a delivery claim from ``pushStatus`` alone.
+    public var deliverySummary: PushDeliverySummary {
+        PushDeliverySummary(permission: pushStatus, registration: registrationState)
+    }
+
     // MARK: - Private
 
     private let authorizer: any NotificationAuthorizerProtocol
     private let repository: any DeviceRegistrationRepository
     private let defaults: UserDefaults
     private let tokenDefaultsKey: String
+    private let pendingDefaultsKey: String
     private let bridgeOwnerID = UUID()
     private let log = AppLog(category: .notifications)
 
@@ -75,6 +88,7 @@ public final class APNSRegistrationManager {
         self.repository = repository
         self.defaults = defaults
         self.tokenDefaultsKey = "com.chapterflow.apns.v2.\(storageNamespace).last-token"
+        self.pendingDefaultsKey = "com.chapterflow.apns.v2.\(storageNamespace).pending-registration"
     }
 
     // MARK: - Lifecycle
@@ -122,6 +136,26 @@ public final class APNSRegistrationManager {
         isPaused = false
         pushStatus = .notDetermined
         registrationError = nil
+        registrationState = .unknown
+    }
+
+    // MARK: - User-initiated retry
+
+    /// Re-attempts the retained registration claim after a failure.
+    ///
+    /// Honest by construction: it can only move the state to `registered` via
+    /// the same acknowledgement path, and leaves the durable claim in place when
+    /// the backend still does not answer.
+    public func retryRegistration() async {
+        guard isStarted, !isPaused else { return }
+        let generation = lifecycleGeneration
+        guard let pending = pendingRegistration() else {
+            // Nothing retained: ask APNs for a token again and re-read authority.
+            scheduleAuthorizationRefresh(generation: generation)
+            await authorizationRefreshTask?.value
+            return
+        }
+        await runTokenRegistration(hex: pending.apnsToken, generation: generation)
     }
 
     // MARK: - Sign-out / revocation
@@ -149,11 +183,14 @@ public final class APNSRegistrationManager {
         do {
             try await repository.unregister(apnsToken: token)
             defaults.removeObject(forKey: tokenDefaultsKey)
+            clearPendingRegistration()
+            registrationState = .unknown
             log.info("APNs token unregistered on sign-out")
             return .unregistered
         } catch {
             log.error("APNs token unregistration failed on sign-out")
             registrationError = APNSRegistrationError.backendUnregistrationFailed
+            registrationState = .failed
             return .unregistrationFailed
         }
     }
@@ -169,6 +206,7 @@ public final class APNSRegistrationManager {
     func handleRegistrationFailed(_: Error) {
         log.error("APNs system registration failed")
         registrationError = APNSRegistrationError.systemRegistrationFailed
+        registrationState = .failed
     }
 
     // MARK: - Test synchronization
@@ -182,6 +220,10 @@ public final class APNSRegistrationManager {
 
     var storedToken: String? {
         defaults.string(forKey: tokenDefaultsKey)
+    }
+
+    var retainedRegistrationClaim: PendingDeviceRegistration? {
+        pendingRegistration()
     }
 
     var isPausedForTesting: Bool {
@@ -239,15 +281,28 @@ public final class APNSRegistrationManager {
     }
 
     private func handleTokenReceived(_ data: Data, generation: Int) async {
+        await registerToken(hex: data.apnsHex, generation: generation)
+    }
+
+    private func registerToken(hex: String, generation: Int) async {
         guard isCurrent(generation), !Task.isCancelled else { return }
-        let hex = data.apnsHex
         let previous = defaults.string(forKey: tokenDefaultsKey)
 
         guard hex != previous else {
+            // This exact token is already acknowledged for this account, so any
+            // retained claim for a different token is obsolete.
+            clearPendingRegistration()
             registrationError = nil
+            registrationState = .registered
             log.info("APNs token unchanged — skipping registration")
             return
         }
+
+        // Record the claim BEFORE any transport. A kill, a crash, or an offline
+        // failure between here and the acknowledgement leaves a durable row that
+        // the next start drains, so the user's "notifications on" is never lost.
+        let claim = retainRegistrationClaim(hex: hex)
+        registrationState = .registering
 
         do {
             if let previous {
@@ -262,13 +317,28 @@ public final class APNSRegistrationManager {
             guard isCurrent(generation)
                     || allowedPendingRegistrationGeneration == generation else { return }
             defaults.set(hex, forKey: tokenDefaultsKey)
+            clearPendingRegistration(ifMatching: claim)
             guard isCurrent(generation), !Task.isCancelled else { return }
             registrationError = nil
+            registrationState = .registered
         } catch {
             guard isCurrent(generation), !Task.isCancelled else { return }
             log.error("APNs backend registration transition failed")
             registrationError = APNSRegistrationError.backendRegistrationFailed
+            // The claim stays retained: a failure is a retry, not a discard.
+            registrationState = .failed
         }
+    }
+
+    /// Runs one registration through the single registration task slot so a
+    /// drain and a freshly delivered token can never post concurrently.
+    private func runTokenRegistration(hex: String, generation: Int) async {
+        tokenRegistrationTask?.cancel()
+        let task = Task<Void, Never> { [weak self] in
+            await self?.registerToken(hex: hex, generation: generation)
+        }
+        tokenRegistrationTask = task
+        await task.value
     }
 
     private func refreshAndRegisterIfNeeded(generation: Int) async {
@@ -278,15 +348,67 @@ public final class APNSRegistrationManager {
 
         switch current {
         case .authorized, .provisional:
+            await reconcileRegistration(generation: generation)
+            guard isCurrent(generation), !Task.isCancelled else { return }
             triggerAPNSRegistration()
         case .denied:
+            registrationState = .permissionMissing
             await unregisterForPermissionRevocation(generation: generation)
         case .notDetermined, .ephemeral:
-            break
+            registrationState = .permissionMissing
         }
     }
 
+    /// Establishes registration authority for a permitted scope: drain a
+    /// retained claim, else report the last acknowledgement, else say the device
+    /// is still waiting for a token. No branch guesses.
+    private func reconcileRegistration(generation: Int) async {
+        if let pending = pendingRegistration() {
+            await runTokenRegistration(hex: pending.apnsToken, generation: generation)
+            return
+        }
+        if defaults.string(forKey: tokenDefaultsKey) != nil {
+            registrationState = .registered
+        } else if registrationState == .unknown {
+            registrationState = .awaitingToken
+        }
+    }
+
+    // MARK: - Durable registration claim
+
+    /// Writes (or reuses) this account's retained registration claim.
+    ///
+    /// The mutation id is minted once per claim and reused by every retry, so a
+    /// replay is the same logical mutation rather than a new one. It is
+    /// per-account and per-claim — never a shared literal.
+    @discardableResult
+    private func retainRegistrationClaim(hex: String) -> PendingDeviceRegistration {
+        if let existing = pendingRegistration(), existing.apnsToken == hex {
+            return existing
+        }
+        let claim = PendingDeviceRegistration(apnsToken: hex, mutationId: UUID().uuidString)
+        if let data = try? JSONEncoder().encode(claim) {
+            defaults.set(data, forKey: pendingDefaultsKey)
+        } else {
+            log.error("APNs registration claim could not be retained")
+        }
+        return claim
+    }
+
+    private func pendingRegistration() -> PendingDeviceRegistration? {
+        guard let data = defaults.data(forKey: pendingDefaultsKey) else { return nil }
+        return try? JSONDecoder().decode(PendingDeviceRegistration.self, from: data)
+    }
+
+    private func clearPendingRegistration(ifMatching claim: PendingDeviceRegistration? = nil) {
+        if let claim, let current = pendingRegistration(), current != claim { return }
+        defaults.removeObject(forKey: pendingDefaultsKey)
+    }
+
     private func unregisterForPermissionRevocation(generation: Int) async {
+        // A revoked permission can never be delivered to, so a retained claim
+        // for it is obsolete and must not be replayed later.
+        clearPendingRegistration()
         guard let token = defaults.string(forKey: tokenDefaultsKey) else { return }
         do {
             try await repository.unregister(apnsToken: token)

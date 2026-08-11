@@ -539,6 +539,7 @@ public struct AppRootView: View {
                     model.showSubscriptionManagement = true
                 },
                 pushStatus: model.sessionCoordinator.apnsManager.pushStatus,
+                pushRegistrationState: model.sessionCoordinator.apnsManager.registrationState,
                 pushRegistrationError: model.sessionCoordinator.apnsManager.registrationError,
                 onManagePushSettings: {
                     #if canImport(UIKit)
@@ -546,6 +547,9 @@ public struct AppRootView: View {
                         Task { await UIApplication.shared.open(url) }
                     }
                     #endif
+                },
+                onRetryPushRegistration: {
+                    await model.sessionCoordinator.apnsManager.retryRegistration()
                 },
                 notificationSettingsModel: model.sessionCoordinator.notificationSettingsModel,
                 settingsModel: model.requiredSessionFeatureModels.settings,

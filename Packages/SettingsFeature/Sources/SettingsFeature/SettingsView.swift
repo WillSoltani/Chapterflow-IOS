@@ -38,8 +38,14 @@ public struct SettingsView: View {
     // MARK: Push / notification state (P9.2)
 
     let pushStatus: NotificationPermissionStatus?
+    /// What the backend has acknowledged for THIS device and account. The push
+    /// row combines it with `pushStatus`; a permission grant alone never renders
+    /// as "On".
+    let pushRegistrationState: DeviceRegistrationState
     let pushRegistrationError: Error?
     let onManagePushSettings: (() -> Void)?
+    /// Retries a retained registration claim that the backend has not confirmed.
+    let onRetryPushRegistration: (() async -> Void)?
 
     // MARK: Privacy (P7.8)
 
@@ -93,8 +99,10 @@ public struct SettingsView: View {
         onShowPaywall: (() -> Void)? = nil,
         onManageSubscription: (() -> Void)? = nil,
         pushStatus: NotificationPermissionStatus? = nil,
+        pushRegistrationState: DeviceRegistrationState = .unknown,
         pushRegistrationError: Error? = nil,
         onManagePushSettings: (() -> Void)? = nil,
+        onRetryPushRegistration: (() async -> Void)? = nil,
         onShowPrivacySettings: (() -> Void)? = nil,
         notificationSettingsModel: NotificationSettingsModel? = nil,
         settingsModel: SettingsModel? = nil,
@@ -109,8 +117,10 @@ public struct SettingsView: View {
         self.onShowPaywall = onShowPaywall
         self.onManageSubscription = onManageSubscription
         self.pushStatus = pushStatus
+        self.pushRegistrationState = pushRegistrationState
         self.pushRegistrationError = pushRegistrationError
         self.onManagePushSettings = onManagePushSettings
+        self.onRetryPushRegistration = onRetryPushRegistration
         self.onShowPrivacySettings = onShowPrivacySettings
         self.notificationSettingsModel = notificationSettingsModel
         self.settingsModel = settingsModel

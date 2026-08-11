@@ -1,0 +1,148 @@
+import Foundation
+
+// MARK: - DeviceRegistrationState
+
+/// What this device's push registration is known to be **for the active account**.
+///
+/// The only value that claims delivery is ``registered``, and it is reachable
+/// only from a backend acknowledgement (`registered: true`). An OS permission
+/// grant, an APNs token, or an unacknowledged POST all stop short of it.
+/// ``unknown`` is a real answer — it means the app has not established authority
+/// yet and must say so rather than guessing on or off.
+public enum DeviceRegistrationState: Sendable, Equatable {
+    /// No authority yet: the scope has not started, or permission has not been read.
+    case unknown
+    /// The OS has not granted permission, so no device row can exist.
+    case permissionMissing
+    /// Permission is granted but APNs has not delivered a token to register.
+    case awaitingToken
+    /// A register call is in flight; nothing may be claimed until it answers.
+    case registering
+    /// The backend acknowledged this device token for this account.
+    case registered
+    /// The last attempt failed. The claim is retained durably and is retryable.
+    case failed
+}
+
+// MARK: - PendingDeviceRegistration
+
+/// A retained, account-scoped registration claim.
+///
+/// Written before the register call is transported and removed only after the
+/// backend acknowledges it, so a kill, crash, or offline failure leaves work to
+/// resume instead of a silently dropped user choice.
+struct PendingDeviceRegistration: Codable, Sendable, Equatable {
+    /// The APNs token this claim is about.
+    let apnsToken: String
+    /// Stable identity for this claim, minted once and reused by every retry so
+    /// a replay is the same logical mutation. Per account and per claim — never
+    /// a shared literal.
+    let mutationId: String
+}
+
+// MARK: - Push delivery summary
+
+/// The user-facing summary of push delivery for one account, derived from the OS
+/// permission status **and** the acknowledged registration state together.
+///
+/// This is the single place the two are combined, so no screen can render
+/// "notifications on" from a permission grant alone.
+public struct PushDeliverySummary: Sendable, Equatable {
+
+    /// Short status word for a settings row value.
+    public let statusLabel: String
+    /// One human sentence explaining the status. `nil` when the status word says
+    /// everything (`registered`).
+    public let detail: String?
+    /// SF Symbol name for the row.
+    public let symbolName: String
+    /// True only when the backend has acknowledged this device for this account.
+    public let isDelivering: Bool
+    /// True when the user can act to move the state forward inside the app.
+    public let showsRetry: Bool
+    /// True when the only way forward is the iOS Settings app.
+    public let showsSystemSettings: Bool
+
+    public init(
+        permission: NotificationPermissionStatus,
+        registration: DeviceRegistrationState
+    ) {
+        // Permission is checked first: without it the backend row is irrelevant.
+        switch permission {
+        case .denied:
+            statusLabel = "Off"
+            detail = "ChapterFlow can't send notifications until you allow them in iOS Settings."
+            symbolName = "bell.slash"
+            isDelivering = false
+            showsRetry = false
+            showsSystemSettings = true
+            return
+        case .notDetermined:
+            statusLabel = "Not set"
+            detail = "Turn on notifications to get reminders and review nudges."
+            symbolName = "bell"
+            isDelivering = false
+            showsRetry = false
+            showsSystemSettings = false
+            return
+        case .ephemeral:
+            statusLabel = "Limited"
+            detail = "Notifications are available only for this session."
+            symbolName = "bell"
+            isDelivering = false
+            showsRetry = false
+            showsSystemSettings = false
+            return
+        case .authorized, .provisional:
+            break
+        }
+
+        switch registration {
+        case .registered:
+            statusLabel = permission == .provisional ? "On, quietly" : "On"
+            detail = permission == .provisional
+                ? "Notifications arrive quietly until you allow them from a banner."
+                : nil
+            symbolName = "bell.badge"
+            isDelivering = true
+            showsRetry = false
+            showsSystemSettings = false
+        case .registering:
+            statusLabel = "Turning on"
+            detail = "Setting this device up for notifications."
+            symbolName = "bell"
+            isDelivering = false
+            showsRetry = false
+            showsSystemSettings = false
+        case .failed:
+            statusLabel = "Not set up"
+            detail = "We couldn't set this device up for notifications. Your choice is saved and we'll try again."
+            symbolName = "bell.badge.slash"
+            isDelivering = false
+            showsRetry = true
+            showsSystemSettings = false
+        case .awaitingToken:
+            statusLabel = "Not set up"
+            detail = "This device isn't set up for notifications yet."
+            symbolName = "bell"
+            isDelivering = false
+            showsRetry = true
+            showsSystemSettings = false
+        case .unknown, .permissionMissing:
+            // Permission says yes, registration authority is not established.
+            // Unknown is reported as unknown — never as on, never as off.
+            statusLabel = "Checking"
+            detail = "Checking whether this device is set up for notifications."
+            symbolName = "bell"
+            isDelivering = false
+            showsRetry = false
+            showsSystemSettings = false
+        }
+    }
+
+    /// The VoiceOver sentence for the settings row.
+    public var accessibilityLabel: String {
+        guard let detail else { return "Notifications: \(statusLabel)" }
+        return "Notifications: \(statusLabel). \(detail)"
+    }
+}
