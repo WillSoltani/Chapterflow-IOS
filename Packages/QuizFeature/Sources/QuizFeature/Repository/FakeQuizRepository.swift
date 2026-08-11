@@ -48,6 +48,11 @@ public actor FakeQuizRepository: QuizRepository {
         draftError = error
     }
 
+    /// Fails only the network submit, leaving quiz loading and draft saves intact.
+    public func setSubmitError(_ error: AppError?) {
+        submitError = error
+    }
+
     public func getQuiz(bookId: String, n: Int, tone: ToneKey?) async throws -> QuizResponse {
         if let e = forcedError { throw e }
         guard let stub = quizStub else { throw AppError.notFound }

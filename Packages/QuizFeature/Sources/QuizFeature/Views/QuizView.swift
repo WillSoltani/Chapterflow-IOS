@@ -155,20 +155,24 @@ public struct QuizView: View {
             }
 
             Button {
-                Task {
-                    if model.requiresSessionRefresh {
-                        await model.load()
-                    } else {
-                        await model.submit()
-                    }
+                switch primaryAction {
+                case .continueUnlocked:
+                    onContinue()
+                case .refresh:
+                    Task { await model.load() }
+                case .saveDraft, .submit:
+                    Task { await model.submit() }
                 }
             } label: {
                 Group {
-                    if model.requiresSessionRefresh {
+                    switch primaryAction {
+                    case .continueUnlocked:
+                        Label("Continue", systemImage: "arrow.forward.circle")
+                    case .refresh:
                         Label("Refresh Quiz", systemImage: "arrow.clockwise")
-                    } else if !model.isOnline {
+                    case .saveDraft:
                         Label("Save Draft", systemImage: "square.and.arrow.down")
-                    } else {
+                    case .submit:
                         Text("Submit Quiz")
                     }
                 }
@@ -247,14 +251,57 @@ public struct QuizView: View {
         }
     }
 
+    /// Renders one submission notice. The symbol and the spoken prefix keep
+    /// "not confirmed yet" legibly distinct from "the server answered you" —
+    /// neither is ever styled as a grading verdict.
     private func submitNotice(_ message: String) -> some View {
-        Label(message, systemImage: "info.circle")
+        Label(message, systemImage: noticeSymbol)
             .font(.cfCallout)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.cfSpacing12)
             .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
             .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(noticeAccessibilityPrefix). \(message)")
+    }
+
+    private var noticeSymbol: String {
+        Self.noticeSymbol(
+            unverified: model.submissionIsUnverified,
+            recorded: model.serverRecordedAttempt
+        )
+    }
+
+    private var noticeAccessibilityPrefix: String {
+        Self.noticeAccessibilityPrefix(
+            unverified: model.submissionIsUnverified,
+            recorded: model.serverRecordedAttempt
+        )
+    }
+
+    static func noticeSymbol(
+        unverified: Bool,
+        recorded: QuizModel.ServerRecordedAttempt?
+    ) -> String {
+        if unverified { return "arrow.triangle.2.circlepath" }
+        switch recorded {
+        case .passed: return "checkmark.seal"
+        case .recordedAwaitingRetry: return "clock.arrow.circlepath"
+        case nil: return "info.circle"
+        }
+    }
+
+    static func noticeAccessibilityPrefix(
+        unverified: Bool,
+        recorded: QuizModel.ServerRecordedAttempt?
+    ) -> String {
+        if unverified { return String(localized: "Not confirmed by the server yet") }
+        switch recorded {
+        case .passed, .recordedAwaitingRetry:
+            return String(localized: "Recorded by the server")
+        case nil:
+            return String(localized: "Quiz notice")
+        }
     }
 
     private var unansweredHint: some View {
@@ -271,18 +318,43 @@ public struct QuizView: View {
     }
 
     private var submitAccessibilityLabel: String {
-        if model.requiresSessionRefresh { return "Refresh quiz from the server" }
-        if !model.isOnline { return "Save quiz draft on this device. Grading requires a connection" }
-        if !model.allAnswered {
-            let answered = model.selectedAnswers.count
-            let total = model.session?.questions.count ?? 0
-            return "Submit — \(answered) of \(total) answered"
+        switch primaryAction {
+        case .continueUnlocked:
+            return "Continue. The server has recorded a passing attempt and unlocked the next chapter"
+        case .refresh:
+            return "Refresh quiz from the server"
+        case .saveDraft:
+            return "Save quiz draft on this device. Grading requires a connection"
+        case .submit:
+            if !model.allAnswered {
+                let answered = model.selectedAnswers.count
+                let total = model.session?.questions.count ?? 0
+                return "Submit — \(answered) of \(total) answered"
+            }
+            return "Submit Quiz"
         }
-        return "Submit Quiz"
+    }
+
+    /// The single action the sticky button performs, chosen from server truth
+    /// first: a confirmed pass with a confirmed unlock is never re-submittable.
+    private enum PrimaryAction {
+        case continueUnlocked
+        case refresh
+        case saveDraft
+        case submit
+    }
+
+    private var primaryAction: PrimaryAction {
+        if model.serverRecordedAttempt == .passed, model.serverConfirmedUnlockedNextChapter {
+            return .continueUnlocked
+        }
+        if model.requiresSessionRefresh { return .refresh }
+        if !model.isOnline { return .saveDraft }
+        return .submit
     }
 
     private var primaryActionEnabled: Bool {
-        model.requiresSessionRefresh || model.canSubmit
+        primaryAction == .continueUnlocked || model.requiresSessionRefresh || model.canSubmit
     }
 
     // MARK: - Submitting spinner
