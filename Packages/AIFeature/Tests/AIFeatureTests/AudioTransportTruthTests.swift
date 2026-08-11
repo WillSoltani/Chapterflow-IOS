@@ -144,10 +144,10 @@ struct AudioTransportTruthTests {
 
         await repository.openGate()
         await recovery.value
-        // And what the listener asked for is restored from the CAPTURED intent.
-        // Reading `isPlaybackRequested` at the resume would read the value this
-        // recovery's own `pause()` cleared, and every recovered chapter would
-        // come back silent.
+        // And what the listener asked for is restored. The recovery's own stop
+        // cleared the transport REQUEST — asserted above, while the window was
+        // open — and left the listener's INTENT standing; reconciling to it is
+        // what keeps a recovered chapter from coming back silent.
         #expect(await player.isPlaybackRequestedForTest)
         #expect(await repository.gateTimedOut == false, "the gate timed out instead of opening")
 
@@ -158,8 +158,8 @@ struct AudioTransportTruthTests {
         let announced = try #require(seen.firstIndex(of: "recovering"))
         #expect(stopped < announced, "the recovery was announced over a running player")
         // Searched from the announcement, because index 0 is the `play()` that
-        // set the baseline: the resume under test is the one the CAPTURED intent
-        // produces on the far side of the refetch.
+        // set the baseline: the resume under test is the one the surviving
+        // intent produces on the far side of the refetch.
         _ = try #require(seen[announced...].firstIndex(of: "playing:true"))
     }
 
@@ -227,6 +227,66 @@ struct AudioTransportTruthTests {
         // running at `restarted` had been stopped by the time the failure was
         // announced.
         _ = try #require(seen[restarted..<announced].firstIndex(of: "playing:false"))
+    }
+
+    // MARK: - A rebuild that stops the audio says so
+
+    @Test("a seek that rebuilds the queue announces the audio it stops")
+    func seekAcrossSegmentsAnnouncesTheStopItMakes() async throws {
+        // `rebuildQueue` opens with a stop, and it used to be a RAW
+        // `player.pause()` that announced nothing. Every caller inherits that:
+        // the audio really goes silent for the rebuild (a suspension point — the
+        // in-segment `player.seek` — sits inside it), while the model, the lock
+        // screen and the 30 s heartbeat all keep claiming playback and crediting
+        // the gap to a route that adds every millisecond it is handed
+        // (`book-metrics-repo.ts:111`).
+        //
+        // The restart was no better: `seekInternal` restored playback from
+        // `timeControlStatus == .playing`, which answers NO for an item still
+        // buffering (`.waitingToPlayAtSpecifiedRate`). A seek made in that state
+        // stopped the audio for good, silently, under a UI still showing a pause
+        // glyph — the listener's only way out being to tap a control that had
+        // become a lie.
+        //
+        // Both halves are asserted here against a real `AVQueuePlayer` playing
+        // real local audio: the stop is announced, and the transport comes back
+        // to where the listener left it.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let repository = GatedRecoveryRepository(plan: fixture.plan)
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+
+        let updates = await player.updates()
+        let collected = Task { await AudioTransportLog.collect(updates) }
+        #expect(await player.awaitSubscriberForTest())
+
+        await player.play()
+        #expect(await AudioTransportFixtures.awaitRate(1, on: player), "playback never started")
+
+        // 70 s is inside the SECOND 60 s segment, so this is the rebuilding
+        // branch of `seekInternal` rather than an in-segment seek.
+        await player.seek(to: 70)
+
+        #expect(
+            await AudioTransportFixtures.awaitRate(1, on: player),
+            "the seek left the audio stopped under a UI still claiming playback"
+        )
+        #expect(await player.isPlaybackRequestedForTest)
+
+        // Finishes every continuation so the collector terminates.
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+
+        let started = try #require(seen.firstIndex(of: "playing:true"))
+        let stopped = try #require(
+            seen[started...].firstIndex(of: "playing:false"),
+            "the rebuild stopped the audio without saying so"
+        )
+        _ = try #require(
+            seen[stopped...].firstIndex(of: "playing:true"),
+            "the seek never announced the playback it restored"
+        )
     }
 
     // MARK: - The other half of the play() guard

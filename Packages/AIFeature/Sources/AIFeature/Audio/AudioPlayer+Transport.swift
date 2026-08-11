@@ -1,0 +1,244 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Models
+
+// MARK: - Transport and intent
+//
+// Relocated from `AudioPlayer.swift` (which is at its 600-line budget) because
+// these members are one subject: what the listener asked for, what
+// `AVQueuePlayer` is doing, and the rules that keep the two in step.
+//
+// The distinction this file exists to hold:
+//
+//  • LISTENER INTENT (`playbackIntent`) — does the user want audio. Formed and
+//    withdrawn only by ``AudioPlayer/play()`` and ``AudioPlayer/pause()``.
+//  • TRANSPORT REQUEST (`isPlaybackRequested`) — is this actor asking the queue
+//    player to run right now. Cleared by every stop, including the ones this
+//    actor makes for its own reasons.
+//
+// They used to be one flag, and the recovery paid for it: a recovery must stop
+// the transport (the queue keeps rolling into the segments behind a failed one)
+// without destroying what the listener asked for, and the actor SUSPENDS across
+// the plan refetch — a window tens of seconds long against a dead link — with
+// both transports live and no phase guard on either. Reading the single flag on
+// the far side answered every recovered chapter with silence; snapshotting it
+// beforehand answered the listener's newest instruction with an older one. The
+// answer is neither: the intent is never destroyed, every stop that is not the
+// listener's says so, and the path that made such a stop reconciles the
+// transport back to the intent when its window closes.
+extension AudioPlayer {
+
+    // MARK: - Listener intent
+
+    /// Starts playback — and announces it ONLY when there is something to play.
+    ///
+    /// The guard is the difference between a measurement and an invention. This
+    /// actor's `.playingChanged(true)` is the single edge that starts
+    /// ``AudioPlayerModel``'s wall-clock accrual and its 30 s reporting loop, and
+    /// the deployed route performs an unconditional `ADD totalActiveMs :delta`
+    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`) on the number the
+    /// product shows as minutes read. Without the guard, a `play()` after a load
+    /// that FAILED — the lock-screen play button, `togglePlayPause`, an
+    /// interruption ending with `.shouldResume` — announced playback over an
+    /// empty `AVQueuePlayer` and billed every silent minute that followed, on a
+    /// chapter the listener never heard a second of.
+    ///
+    /// Both conditions are needed: `plan` proves a chapter was resolved,
+    /// `currentItem` proves the queue actually holds it (a rebuild that produced
+    /// no items, a chapter whose every segment was dropped). Nothing is emitted
+    /// when they fail — silence is the truth, and the model keeps whatever
+    /// failure phase it is already showing.
+    ///
+    /// This is also one of the two places listener intent is FORMED, and it is
+    /// formed on the far side of that guard: a refused play must not leave an
+    /// intent behind for ``reconcileTransportToIntent()`` to act on later.
+    public func play() {
+        guard acceptsSessionWork else { return }
+        guard plan != nil, player.currentItem != nil else {
+            playbackIntent = false
+            isPlaybackRequested = false
+            return
+        }
+        playbackIntent = true
+        isPlaybackRequested = true
+        player.play()
+        emit(.playingChanged(true))
+    }
+
+    /// Stops playback at the listener's word — intent included.
+    ///
+    /// The counterpart of `play()`: this is a WITHDRAWAL, so it is the one stop
+    /// that clears `playbackIntent`. A recovery in flight reads that intent when
+    /// its window closes, which is what makes a pause given while "Reconnecting…"
+    /// is on screen stand instead of being undone tens of seconds later.
+    public func pause() {
+        guard acceptsSessionWork else { return }
+        playbackIntent = false
+        isPlaybackRequested = false
+        player.pause()
+        emit(.playingChanged(false))
+    }
+
+    // MARK: - Transport, without touching intent
+
+    /// Stops the queue player for THIS ACTOR's own reasons, and says so.
+    ///
+    /// Used by a queue rebuild and by the expiry recovery — stops the listener
+    /// never asked for. Two rules make it safe:
+    ///
+    ///  • `playbackIntent` is untouched, so the instruction the listener gave
+    ///    survives the stop and can be answered when the window closes.
+    ///  • The stop is ANNOUNCED whenever anything could still believe playback
+    ///    was running. `.playingChanged(false)` is what parks
+    ///    ``AudioPlayerModel``'s accrual, stops the 30 s heartbeat and repaints
+    ///    the lock screen; a silent stop leaves all three crediting silence to a
+    ///    route that adds every millisecond it is handed
+    ///    (`book-metrics-repo.ts:111`).
+    ///
+    /// When neither the request nor the player was running, nobody could hold
+    /// that belief, so the stop is provably invisible and nothing is emitted —
+    /// which keeps a first load, whose rebuild starts from an idle player, from
+    /// announcing a stop that never happened.
+    func suspendTransport() {
+        let couldBelievePlaying = isPlaybackRequested || player.timeControlStatus != .paused
+        isPlaybackRequested = false
+        player.pause()
+        if couldBelievePlaying { emit(.playingChanged(false)) }
+    }
+
+    /// Puts the transport back in step with what the listener asked for.
+    ///
+    /// The close of every window a ``suspendTransport()`` opened: the recovery's
+    /// refetch, and the queue rebuild inside a cross-segment seek. It is not a
+    /// second `play()` — it re-announces nothing that is already true, so a play
+    /// that landed inside the window (the actor suspends, and both transports
+    /// stay live) is left exactly as it is rather than being announced twice.
+    ///
+    /// Both directions are reconciliations. An intent left set over a stopped
+    /// player bills invented minutes under a UI claiming playback; a transport
+    /// left running under a withdrawn intent is audio with no control anywhere
+    /// in the app to stop it.
+    func reconcileTransportToIntent() {
+        guard acceptsSessionWork else { return }
+        guard playbackIntent else {
+            if isPlaybackRequested || player.timeControlStatus != .paused {
+                suspendTransport()
+            }
+            return
+        }
+        guard !isPlaybackRequested else { return }
+        play()
+    }
+
+    // MARK: - Queue
+
+    /// Rebuilds the AVQueuePlayer queue starting from `segmentStartIndex`.
+    /// Creates fresh AVPlayerItems from the plan's URLs (or local overrides).
+    ///
+    /// The opening stop is a real one — the items being torn down here may be
+    /// audible, and this function suspends (the in-segment seek below) with the
+    /// queue empty — so it goes through ``suspendTransport()`` rather than the
+    /// raw `player.pause()` it used to be. Callers own the far side: whoever
+    /// wants the audio back calls ``reconcileTransportToIntent()`` (a seek,
+    /// a recovery) or forms a new intent with ``play()`` (a chapter boundary,
+    /// ``AudioPlayerModel/play(bookId:chapterNumber:offlineDirectory:startAt:)``).
+    func rebuildQueue(from segmentStartIndex: Int, localOffset: Double) async {
+        guard acceptsSessionWork, let plan else { return }
+
+        suspendTransport()
+        player.removeAllItems()
+        segmentIndex = [:]
+        queueStartSegmentIndex = segmentStartIndex
+
+        let segments = plan.segments.dropFirst(segmentStartIndex)
+        for (offset, segment) in segments.enumerated() {
+            let url = resolvedURL(for: segment)
+            let item = AVPlayerItem(url: url)
+            segmentIndex[ObjectIdentifier(item)] = segmentStartIndex + offset
+            player.insert(item, after: nil)
+        }
+
+        // Seek within the first segment if needed.
+        if localOffset > 0 {
+            let cmTime = CMTime(seconds: localOffset, preferredTimescale: 1000)
+            await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+            guard acceptsSessionWork else { return }
+        }
+
+        chapterEndReported = false
+    }
+
+    /// Returns the local URL if the segment is cached, otherwise the presigned URL.
+    private func resolvedURL(for segment: AudioSegment) -> URL {
+        if let dir = offlineDirectory,
+           let local = remoteRepository.localURL(for: segment.segmentId, in: dir) {
+            return local
+        }
+        return segment.url
+    }
+
+    // MARK: - Segment tracking
+
+    func currentSegmentIndex() -> Int {
+        guard let item = player.currentItem else { return queueStartSegmentIndex }
+        return segmentIndex[ObjectIdentifier(item)] ?? queueStartSegmentIndex
+    }
+
+    // MARK: - Rate and seeking
+
+    public func setRate(_ rate: Float) {
+        guard acceptsSessionWork else { return }
+        player.rate = rate
+        emit(.rateChanged(rate))
+    }
+
+    /// Seeks to an exact global chapter time, crossing segment boundaries as needed.
+    public func seek(to globalTime: Double) async {
+        guard acceptsSessionWork else { return }
+        await seekInternal(to: globalTime)
+    }
+
+    func seekInternal(to globalTime: Double) async {
+        guard acceptsSessionWork else { return }
+        let (targetSeg, localOffset) = timeline.position(at: globalTime)
+        let currentSeg = currentSegmentIndex()
+
+        if targetSeg == currentSeg {
+            // Seek within the current segment.
+            let cmTime = CMTime(seconds: localOffset, preferredTimescale: 1000)
+            await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+            guard acceptsSessionWork else { return }
+        } else {
+            // Target is a different segment — rebuild from there, then give the
+            // listener back what they asked for.
+            //
+            // The restore used to be `timeControlStatus == .playing`, read
+            // before the rebuild and replayed with a raw `player.play()`. That
+            // answers NO for an item still buffering
+            // (`.waitingToPlayAtSpecifiedRate`) — so a seek made in that state
+            // stopped the audio for good, silently, while the model, the lock
+            // screen and the 30 s heartbeat all went on claiming playback. The
+            // intent cannot be misread that way, and the stop that precedes it
+            // is now announced.
+            await rebuildQueue(from: targetSeg, localOffset: localOffset)
+            guard acceptsSessionWork else { return }
+            reconcileTransportToIntent()
+        }
+        currentGlobalTime = globalTime
+        emit(.timeUpdated(globalTime: globalTime, segmentIndex: targetSeg))
+    }
+
+    /// Skips forward by 15 seconds (crosses segment boundaries transparently).
+    public func skipForward() async {
+        guard acceptsSessionWork else { return }
+        let newTime = Swift.min(currentGlobalTime + 15, timeline.totalDuration)
+        await seek(to: newTime)
+    }
+
+    /// Skips backward by 15 seconds (crosses segment boundaries transparently).
+    public func skipBackward() async {
+        guard acceptsSessionWork else { return }
+        let newTime = Swift.max(currentGlobalTime - 15, 0)
+        await seek(to: newTime)
+    }
+}

@@ -6,14 +6,17 @@ import Networking
 
 // WP-AUDIO-02 — a recovery answers the listener's LATEST instruction.
 //
-// `handleItemFailure` captures `isPlaybackRequested` before its own `pause()`
-// clears it, and the resume on the far side of the plan refetch is gated on that
-// captured value. The capture is necessary; alone it is not sufficient. The actor
-// SUSPENDS across the refetch (a dead link makes that window tens of seconds
-// long), and both transports stay live in it with no phase guard: the mini-player
-// shows a PLAY glyph while "Reconnecting…" is up — `.recovering` sets
-// `isPlaying = false` — the lock-screen targets call straight through, and an
-// interruption ending `.shouldResume` calls `play()` too.
+// `handleItemFailure` has to STOP the transport (a failed segment does not stop
+// the segments queued behind it) without destroying what the listener asked for,
+// so the stop it makes is `suspendTransport()`: the transport request is cleared
+// and announced, `playbackIntent` is not. The actor then SUSPENDS across the
+// refetch (a dead link makes that window tens of seconds long) with both
+// transports live in it and no phase guard — the mini-player shows a PLAY glyph
+// while "Reconnecting…" is up, since `.recovering` sets `isPlaying = false`, the
+// lock-screen targets call straight through, and an interruption ending
+// `.shouldResume` calls `play()` too — so every instruction given in the window
+// writes straight into that intent, and the close of the window reconciles the
+// transport to it. Nothing is snapshotted, so nothing can go stale.
 //
 // Dropping what is said in that window fails in both directions, and neither is
 // cosmetic:
@@ -244,4 +247,146 @@ struct AudioRecoveryIntentTests {
         )
         #expect(stopped < announced, "the failure was announced over a running player")
     }
+
+    // MARK: - A cancelled recovery must not keep the guard either
+
+    @Test("a failure still answers after a cancelled recovery whose refetch succeeded")
+    func failuresAreStillAnsweredAfterACancelledRecoverySucceeded() async throws {
+        // The other door to the same stranding, and no session boundary is
+        // involved — so `discardRecoveryStrandedByBoundary()`, which only
+        // `resumeAfterSessionBoundary()` calls, never runs.
+        //
+        // The recovery task is a CHILD of the `startNotificationObservers()`
+        // group, and `applyPlan` restarts that group on every successful
+        // `loadChapter`. So: the listener picks another chapter while
+        // "Reconnecting…" is showing, the new plan lands and cancels the
+        // recovery, and the recovery's own refetch then SUCCEEDS anyway — the
+        // network answered, only the task that asked is gone. The guard on the
+        // far side sees `!Task.isCancelled == false` and returns, skipping the
+        // trailing cleanup, with the generation UNCHANGED.
+        //
+        // From then on the `!isRecovering` guard at the top of
+        // `handleItemFailure` discards every later failure for the life of this
+        // actor: no `pause()`, no `.error`, no recovery — over a queue that
+        // keeps rolling into the segments behind the failed one.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let repository = CancelledFetchRepository(plan: fixture.plan)
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+
+        await player.play()
+        await repository.armGate()
+        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let recovery = Task { await player.handleItemFailure(error: expiry) }
+
+        var turns = 0
+        while await repository.recoveryFetchStarted == false, turns < 10_000 {
+            turns += 1
+            await Task.yield()
+        }
+        #expect(await repository.recoveryFetchStarted, "the recovery refetch never started")
+
+        // The new chapter's `applyPlan` cancels the observer group this recovery
+        // is a child of. The refetch answers only AFTER that cancellation, so
+        // the ordering under test cannot race.
+        recovery.cancel()
+        await recovery.value
+        #expect(
+            await repository.answeredAfterCancellation,
+            "the refetch did not answer on the cancelled-but-successful path"
+        )
+        #expect(await repository.gaveUpWaiting == false, "the fetch timed out instead of answering")
+
+        // Subscribed AFTER the stranded recovery, so the log below is only about
+        // the failure that comes next.
+        let updates = await player.updates()
+        let collected = Task { await AudioTransportLog.collect(updates) }
+        #expect(await player.awaitSubscriberForTest())
+
+        await player.play()
+        #expect(await AudioTransportFixtures.awaitRate(1, on: player), "playback never resumed")
+
+        await player.handleItemFailure(error: nil)
+        #expect(
+            await AudioTransportFixtures.awaitRate(0, on: player),
+            "the failure was discarded by a stranded recovery flag"
+        )
+        #expect(await player.isPlaybackRequestedForTest == false)
+
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+        let stopped = try #require(
+            seen.firstIndex(of: "playing:false"),
+            "the failure stopped nothing"
+        )
+        let announced = try #require(
+            seen.firstIndex(where: { $0.hasPrefix("error:") }),
+            "the failure was never announced"
+        )
+        #expect(stopped < announced, "the failure was announced over a running player")
+    }
+}
+
+// MARK: - Fixture
+
+/// An ``AudioRepository`` whose recovery refetch answers ONLY once the task that
+/// asked for it has been cancelled — and then SUCCEEDS.
+///
+/// That combination is the whole point: a fake that answers immediately would
+/// race the cancellation, and one that threw on cancellation would take the
+/// catch branch instead of the guard under test. Waiting for the cancellation
+/// makes the ordering deterministic without a sleep, and the bound (~3 s of 1 ms
+/// polls) FAILS the run rather than hanging a parallel suite — `gaveUpWaiting`
+/// is asserted false by the caller so a fixture that gave up quietly cannot pass
+/// the test on a false premise.
+private actor CancelledFetchRepository: AudioRepository {
+
+    private let plan: AudioNarrationPlan
+    private var gateArmed = false
+    private(set) var recoveryFetchStarted = false
+    private(set) var answeredAfterCancellation = false
+    private(set) var gaveUpWaiting = false
+
+    init(plan: AudioNarrationPlan) {
+        self.plan = plan
+    }
+
+    /// Arms AFTER the initial load, so only the recovery refetch waits.
+    func armGate() { gateArmed = true }
+
+    func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
+        guard gateArmed else { return plan }
+        recoveryFetchStarted = true
+        var waited = 0
+        while !Task.isCancelled, waited < 3_000 {
+            waited += 1
+            // Cancellation makes this throw immediately; the loop condition is
+            // what ends the wait, so `try?` is the right answer to it here.
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        guard Task.isCancelled else {
+            gaveUpWaiting = true
+            throw URLError(.timedOut)
+        }
+        answeredAfterCancellation = true
+        return plan
+    }
+
+    nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? { nil }
+
+    func postAudioSessionEvent(
+        event: String,
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String?,
+        increment: ReadingSessionIncrement
+    ) async throws {}
+
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool { true }
 }

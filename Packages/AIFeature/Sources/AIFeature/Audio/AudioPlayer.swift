@@ -22,21 +22,22 @@ public actor AudioPlayer {
     //
     // Internal rather than private where the extensions that complete this
     // actor read it: `AudioPlayer+RepositoryWork.swift` owns the repository work
-    // (plan fetches, the listening post, expiry recovery). The isolation
-    // boundary is unchanged — every member below is still actor state reachable
-    // only from the actor's executor.
+    // (plan fetches, the listening post, expiry recovery) and
+    // `AudioPlayer+Transport.swift` owns the transport and the listener's
+    // intent. The isolation boundary is unchanged — every member below is still
+    // actor state reachable only from the actor's executor.
 
-    private let player = AVQueuePlayer()
+    let player = AVQueuePlayer()
 
     /// Current segment plan.
     var plan: AudioNarrationPlan?
 
     /// Maps ObjectIdentifier(AVPlayerItem) → segment index for fast lookup.
-    private var segmentIndex: [ObjectIdentifier: Int] = [:]
+    var segmentIndex: [ObjectIdentifier: Int] = [:]
 
     /// Index of the FIRST segment in the current AVQueuePlayer queue (may differ
     /// from 0 after a seek rebuild or expiry recovery).
-    private var queueStartSegmentIndex: Int = 0
+    var queueStartSegmentIndex: Int = 0
 
     /// Cached timeline built from known segment durations.
     var timeline: AudioTimeline = .init(durations: [])
@@ -45,7 +46,7 @@ public actor AudioPlayer {
     var currentGlobalTime: Double = 0
 
     /// Local directory used for offline audio files.
-    private var offlineDirectory: URL?
+    var offlineDirectory: URL?
 
     /// Repository for plan fetches and session events.
     private let repository: any AudioRepository
@@ -69,25 +70,69 @@ public actor AudioPlayer {
     /// playback, the lock screen reported a chapter the listener had stopped.
     var sleepTimerOption: SleepTimerOption = .off
 
-    /// Whether we're in the middle of an expiry-recovery cycle (prevents recursion).
-    var isRecovering: Bool = false
-
-    /// Playback intent formed WHILE a recovery is in flight — `nil` when the
-    /// listener said nothing during the window.
+    /// The recovery cycle that currently holds the re-entrancy guard, if any.
     ///
-    /// A recovery captures the intent it opened with, because its own `pause()`
-    /// clears `isPlaybackRequested`. But the actor SUSPENDS across the plan
-    /// refetch, and both controls stay live in that window with no phase guard:
-    /// the mini-player shows a play glyph while "Reconnecting…" is on screen
-    /// (`.recovering` reports not-playing), and the lock-screen play/pause
-    /// targets and an interruption ending `.shouldResume` all land here too.
-    /// Resuming on the captured value alone would answer the listener's newest
-    /// instruction with an older one — a play left with a stopped transport
-    /// under a playing UI (a heartbeat billing invented minutes), or a pause
-    /// undone tens of seconds later.
-    var recoveryIntentOverride: Bool?
-    /// Actor-authoritative playback intent. AVPlayer's status can be `.waiting`
-    /// while playback is legitimately requested, and the model mirror is async.
+    /// A plain `Bool` was STRANDABLE, and not through one door: the flag was
+    /// cleared at the end of ``handleItemFailure(error:)`` under a generation
+    /// check, so any exit that skipped that line left it set — a session
+    /// boundary (which bumps the generation), and equally a recovery whose task
+    /// is cancelled while its refetch SUCCEEDS, which returns at the guard with
+    /// the generation unchanged. Left set, the `!isRecovering` guard at the top
+    /// of that function discards every later failure for the life of this actor:
+    /// no `pause()`, no `.error`, no recovery, over a queue that keeps rolling
+    /// into the segments behind the failed one.
+    ///
+    /// The token is what makes the release both UNCONDITIONAL and safe. Each
+    /// recovery takes its own, releases it from a `defer` (so every exit clears
+    /// it, rather than a list of remembered doors), and releases only its OWN:
+    /// a recovery abandoned at a boundary cannot clear the guard of the one that
+    /// started after it.
+    var activeRecoveryToken: UInt64?
+    private var recoveryTokenSeed: UInt64 = 0
+
+    /// Whether an expiry-recovery cycle is in flight (prevents recursion).
+    var isRecovering: Bool { activeRecoveryToken != nil }
+
+    /// Takes the recovery guard, returning the token that releases it.
+    func beginRecovery() -> UInt64 {
+        recoveryTokenSeed &+= 1
+        activeRecoveryToken = recoveryTokenSeed
+        return recoveryTokenSeed
+    }
+
+    /// Releases the recovery guard, but only if `token` still holds it.
+    func endRecovery(_ token: UInt64) {
+        if activeRecoveryToken == token { activeRecoveryToken = nil }
+    }
+
+    /// What the LISTENER wants: the one thing a recovery may not destroy.
+    ///
+    /// Formed and withdrawn ONLY by ``play()`` and ``pause()`` — the listener's
+    /// transport controls, the lock-screen targets, an interruption that ends
+    /// with `.shouldResume`, and the chapter boundary this actor advances on its
+    /// own. A stop this actor makes for its own reasons (``suspendTransport()``,
+    /// used by a queue rebuild and by the recovery) leaves it standing, and the
+    /// path that made that stop owes a ``reconcileTransportToIntent()`` when its
+    /// window closes.
+    ///
+    /// Keeping it apart from `isPlaybackRequested` is the fix for a recovery
+    /// that could neither hear nor keep an instruction: the actor SUSPENDS
+    /// across the plan refetch, and both transports stay live in that window
+    /// with no phase guard (the mini-player shows a PLAY glyph while
+    /// "Reconnecting…" is up, because `.recovering` reports not-playing). An
+    /// intent snapshot taken before the recovery's own stop answered the
+    /// listener's newest instruction with an older one, in both directions: a
+    /// play left with a stopped transport under a playing UI — a heartbeat
+    /// billing invented minutes to a route that adds every millisecond it is
+    /// handed — or a pause undone tens of seconds later.
+    var playbackIntent = false
+
+    /// Whether this actor is asking `AVQueuePlayer` to run RIGHT NOW.
+    ///
+    /// The transport half of the pair above, and deliberately not inferred from
+    /// `AVPlayer`: its status can be `.waitingToPlayAtSpecifiedRate` while
+    /// playback is legitimately requested, and the model mirror is async. Every
+    /// stop clears it, including the ones the listener never asked for.
     var isPlaybackRequested = false
 
     /// Whether all segments in the plan have finished.
@@ -250,91 +295,10 @@ public actor AudioPlayer {
         emit(.planLoaded(newPlan, timeline))
     }
 
-    /// Rebuilds the AVQueuePlayer queue starting from `segmentStartIndex`.
-    /// Creates fresh AVPlayerItems from the plan's URLs (or local overrides).
-    func rebuildQueue(from segmentStartIndex: Int, localOffset: Double) async {
-        guard acceptsSessionWork, let plan else { return }
-
-        player.pause()
-        player.removeAllItems()
-        segmentIndex = [:]
-        queueStartSegmentIndex = segmentStartIndex
-
-        let segments = plan.segments.dropFirst(segmentStartIndex)
-        for (offset, segment) in segments.enumerated() {
-            let url = resolvedURL(for: segment)
-            let item = AVPlayerItem(url: url)
-            segmentIndex[ObjectIdentifier(item)] = segmentStartIndex + offset
-            player.insert(item, after: nil)
-        }
-
-        // Seek within the first segment if needed.
-        if localOffset > 0 {
-            let cmTime = CMTime(seconds: localOffset, preferredTimescale: 1000)
-            await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
-            guard acceptsSessionWork else { return }
-        }
-
-        chapterEndReported = false
-    }
-
-    /// Returns the local URL if the segment is cached, otherwise the presigned URL.
-    private func resolvedURL(for segment: AudioSegment) -> URL {
-        if let dir = offlineDirectory,
-           let local = repository.localURL(for: segment.segmentId, in: dir) {
-            return local
-        }
-        return segment.url
-    }
-
-    // MARK: - Playback controls
-
-    /// Starts playback — and announces it ONLY when there is something to play.
-    ///
-    /// The guard is the difference between a measurement and an invention. This
-    /// actor's `.playingChanged(true)` is the single edge that starts
-    /// `AudioPlayerModel`'s wall-clock accrual and its 30 s reporting loop, and
-    /// the deployed route performs an unconditional `ADD totalActiveMs :delta`
-    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`) on the number the
-    /// product shows as minutes read. Without the guard, a `play()` after a load
-    /// that FAILED — the lock-screen play button, `togglePlayPause`, an
-    /// interruption ending with `.shouldResume` — announced playback over an
-    /// empty `AVQueuePlayer` and billed every silent minute that followed, on a
-    /// chapter the listener never heard a second of.
-    ///
-    /// Both conditions are needed: `plan` proves a chapter was resolved,
-    /// `currentItem` proves the queue actually holds it (a rebuild that produced
-    /// no items, a chapter whose every segment was dropped). Nothing is emitted
-    /// when they fail — silence is the truth, and the model keeps whatever
-    /// failure phase it is already showing.
-    public func play() {
-        guard acceptsSessionWork else { return }
-        guard plan != nil, player.currentItem != nil else {
-            isPlaybackRequested = false
-            return
-        }
-        isPlaybackRequested = true
-        // Recorded only once the guard has passed, so the override is an intent
-        // this actor actually acted on. A recovery in flight is about to decide
-        // what plays on the far side of its refetch, and it reads this.
-        if isRecovering { recoveryIntentOverride = true }
-        player.play()
-        emit(.playingChanged(true))
-    }
-
-    public func pause() {
-        guard acceptsSessionWork else { return }
-        isPlaybackRequested = false
-        // The counterpart of the record in `play()`: a stop asked for during a
-        // recovery is the listener's latest word, and without it the resume
-        // restored an intent they had already withdrawn — a transport control
-        // that did nothing, answered tens of seconds later. Recovery's own
-        // internal pauses resolve the override BEFORE they call this, so they
-        // cannot overwrite what the listener asked for.
-        if isRecovering { recoveryIntentOverride = false }
-        player.pause()
-        emit(.playingChanged(false))
-    }
+    // `rebuildQueue(from:localOffset:)`, `play()`, `pause()` and the rest of the
+    // transport live in `AudioPlayer+Transport.swift` (this file is at its
+    // 600-line budget). That file also owns the intent/transport distinction
+    // `playbackIntent` and `isPlaybackRequested` above record.
 
     /// Stops playback and irreversibly clears all account-owned playback state.
     ///
@@ -345,6 +309,7 @@ public actor AudioPlayer {
         lifecycleGeneration &+= 1
         isInvalidated = true
         isPausedForSessionBoundary = true
+        playbackIntent = false
         isPlaybackRequested = false
 
         sleepTimerTask?.cancel()
@@ -369,8 +334,7 @@ public actor AudioPlayer {
         currentBookId = ""
         currentChapterNumber = 0
         nextChapterPlan = nil
-        isRecovering = false
-        recoveryIntentOverride = nil
+        activeRecoveryToken = nil
         chapterEndReported = false
 
         emit(.playingChanged(false))
@@ -385,9 +349,13 @@ public actor AudioPlayer {
     /// state is retained so a failed sign-out can resume the same account.
     public func pauseForSessionBoundary() async -> Bool {
         guard !isInvalidated, !isPausedForSessionBoundary else { return false }
-        let shouldResumePlayback = isPlaybackRequested
+        // The listener's intent, not the transport request: a boundary that
+        // lands while a recovery holds the transport stopped must still resume
+        // the audio the listener never stopped asking for.
+        let shouldResumePlayback = playbackIntent
         lifecycleGeneration &+= 1
         isPausedForSessionBoundary = true
+        playbackIntent = false
         isPlaybackRequested = false
 
         let sleepTask = sleepTimerTask
@@ -417,62 +385,10 @@ public actor AudioPlayer {
         }
     }
 
-    public func setRate(_ rate: Float) {
-        guard acceptsSessionWork else { return }
-        player.rate = rate
-        emit(.rateChanged(rate))
-    }
-
-    /// Seeks to an exact global chapter time, crossing segment boundaries as needed.
-    public func seek(to globalTime: Double) async {
-        guard acceptsSessionWork else { return }
-        await seekInternal(to: globalTime)
-    }
-
-    func seekInternal(to globalTime: Double) async {
-        guard acceptsSessionWork else { return }
-        let (targetSeg, localOffset) = timeline.position(at: globalTime)
-        let currentSeg = currentSegmentIndex()
-
-        if targetSeg == currentSeg {
-            // Seek within the current segment.
-            let cmTime = CMTime(seconds: localOffset, preferredTimescale: 1000)
-            await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
-            guard acceptsSessionWork else { return }
-        } else {
-            // Target is a different segment — rebuild from there.
-            let wasPlaying = player.timeControlStatus == .playing
-            await rebuildQueue(from: targetSeg, localOffset: localOffset)
-            guard acceptsSessionWork else { return }
-            if wasPlaying { player.play() }
-        }
-        currentGlobalTime = globalTime
-        emit(.timeUpdated(globalTime: globalTime, segmentIndex: targetSeg))
-    }
-
-    /// Skips forward by 15 seconds (crosses segment boundaries transparently).
-    public func skipForward() async {
-        guard acceptsSessionWork else { return }
-        let newTime = Swift.min(currentGlobalTime + 15, timeline.totalDuration)
-        await seek(to: newTime)
-    }
-
-    /// Skips backward by 15 seconds (crosses segment boundaries transparently).
-    public func skipBackward() async {
-        guard acceptsSessionWork else { return }
-        let newTime = Swift.max(currentGlobalTime - 15, 0)
-        await seek(to: newTime)
-    }
-
-    // `setSleepTimer(_:)` lives in `AudioPlayer+SleepTimer.swift` (this file is
-    // at its 600-line budget); `sleepTimerOption` above is the state it records.
-
-    // MARK: - Segment tracking
-
-    private func currentSegmentIndex() -> Int {
-        guard let item = player.currentItem else { return queueStartSegmentIndex }
-        return segmentIndex[ObjectIdentifier(item)] ?? queueStartSegmentIndex
-    }
+    // `setSleepTimer(_:)` lives in `AudioPlayer+SleepTimer.swift` and
+    // `setRate(_:)`, `seek(to:)`, the 15 s skips and `currentSegmentIndex()` in
+    // `AudioPlayer+Transport.swift` (this file is at its 600-line budget);
+    // `sleepTimerOption` above is the state the sleep timer records.
 
     // MARK: - Time observer
 
@@ -565,6 +481,21 @@ public actor AudioPlayer {
     }
 
     var isPlaybackRequestedForTest: Bool { isPlaybackRequested }
+
+    /// The listener's intent, separately from the transport request above.
+    ///
+    /// Test seam, and the two are only worth asserting apart: the claim a
+    /// recovery has to keep is that its own stop clears the REQUEST while
+    /// leaving the INTENT standing, and no other observable distinguishes them
+    /// while the window is open.
+    var playbackIntentForTest: Bool { playbackIntent }
+
+    /// Whether an expiry recovery still holds the re-entrancy guard.
+    ///
+    /// Test seam for the strandings this actor has had twice: the guard is
+    /// observable from outside only through failures it silently discards, which
+    /// is exactly what made both doors easy to miss.
+    var isRecoveringForTest: Bool { isRecovering }
 
     /// Drives the auto-advance path that a finished last segment triggers.
     ///

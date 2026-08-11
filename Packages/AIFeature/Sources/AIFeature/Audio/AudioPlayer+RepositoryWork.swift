@@ -80,24 +80,23 @@ extension AudioPlayer {
     // plan through the same repository this file already owns, next to the
     // `isLikelyExpiry` classifier it depends on. Behaviour is unchanged.
 
-    /// Releases a recovery that a session boundary stranded.
+    /// Releases a recovery that a session boundary left suspended.
     ///
-    /// `pauseForSessionBoundary()` bumps `lifecycleGeneration`, so a recovery
-    /// that was awaiting its refetch returns at its first generation guard — and
-    /// the `isRecovering = false` at the end of that function is generation-
-    /// guarded too, so it never runs. Left set, the `!isRecovering` guard at the
-    /// top of ``handleItemFailure(error:)`` DISCARDS every later failure for the
-    /// life of this scope: no refetch, and no `.error` either. A failed segment
-    /// does not stop the segments queued behind it, so that is a queue rolling on
-    /// with nothing told to the model, the lock screen or the accrual — the same
-    /// unannounced playback the rest of this file exists to prevent, made
-    /// permanent by a sign-out the listener dismissed.
+    /// The guard is released by a `defer` in ``handleItemFailure(error:)``, so
+    /// no exit can strand it any more — but "eventually" is not the same as
+    /// "now": a recovery that a boundary invalidated is still parked inside its
+    /// refetch, and against a dead link that is tens of seconds during which the
+    /// `!isRecovering` guard would discard every failure the resumed scope
+    /// reports. A failed segment does not stop the segments queued behind it, so
+    /// those discarded failures are a queue rolling on with nothing told to the
+    /// model, the lock screen or the accrual.
     ///
-    /// Clearing here is safe for the same reason it is needed: the stranded
-    /// recovery is generation-invalidated and cannot touch this scope again.
+    /// Releasing early is safe in both directions: the parked recovery is
+    /// generation-invalidated and cannot touch this scope again, and its own
+    /// `defer` releases only the token it took, so it cannot clear the guard of
+    /// a recovery that starts after this one.
     func discardRecoveryStrandedByBoundary() {
-        isRecovering = false
-        recoveryIntentOverride = nil
+        activeRecoveryToken = nil
     }
 
     /// Called when an `AVPlayerItem` fails — checks for expiry and recovers.
@@ -133,35 +132,39 @@ extension AudioPlayer {
             return
         }
 
+        // The guard is taken with a token and released from a `defer`, so EVERY
+        // exit below clears it — the two guard returns, the catch, the happy
+        // path — rather than the one line at the end that a generation check
+        // used to skip. It has been stranded through two different doors (a
+        // session boundary, and a cancelled task whose refetch succeeded), and
+        // both of them left the `!isRecovering` guard above discarding every
+        // later failure for the life of this actor. The token is what lets the
+        // release be unconditional without stealing the guard from a recovery
+        // that started after this one was abandoned.
+        let token = beginRecovery()
+        defer { endRecovery(token) }
+
         // `.recovering` is the same kind of claim as `.error`, and it is made the
         // same way: stop first, announce second. ``AudioPlayerModel`` answers it
         // by reporting not-playing, parking the accrual and telling the lock
         // screen the same — but the failed segment does NOT stop the segments
         // queued behind it, and the refetch below is a network round trip. This
         // used to emit and then block on that fetch having touched neither
-        // `AVQueuePlayer` nor `isPlaybackRequested`: `isLikelyExpiry` accepts any
+        // `AVQueuePlayer` nor the playback state: `isLikelyExpiry` accepts any
         // `NSURLErrorDomain` error, so a dropped connection on segment 3 left
         // segment 4 audible for the whole refetch — tens of seconds against a
         // dead link — while the app showed "Reconnecting…" with a play glyph,
         // the lock screen reported rate 0, and every second of that real
         // listening was dropped because the accrual parked at the failure.
         //
-        // The intent is captured BEFORE `pause()` clears it, because the resume
-        // below has to restore what the listener asked for, not what this
-        // recovery just did to it. It is only the STARTING intent, though: the
-        // actor suspends across the refetch and `recoveryIntentOverride` records
-        // anything the listener asks for in that window (see `AudioPlayer/play()`).
-        let wasRequested = isPlaybackRequested
-        isRecovering = true
-        pause()
-        // Cleared AFTER that pause, and the order is the whole point: the pause
-        // is THIS recovery's, not the listener's, and `pause()` records an
-        // override while `isRecovering` holds. Clearing first would let the
-        // recovery's own stop masquerade as an instruction and leave every
-        // recovered chapter silent — which is what the existing
-        // `recoveryStopsThePlayerBeforeItAnnouncesRecovery` caught. The window
-        // opens with nothing said in it.
-        recoveryIntentOverride = nil
+        // ``AudioPlayer/suspendTransport()``, not `pause()`: this stop is THIS
+        // recovery's, not the listener's, so it clears the transport request and
+        // announces it while leaving `playbackIntent` exactly as the listener
+        // left it. The window then opens with the listener's standing
+        // instruction intact and every later `play()`/`pause()` writing straight
+        // into it — no snapshot to go stale, and nothing said in the window to
+        // lose.
+        suspendTransport()
         emit(.recovering)
 
         let generation = lifecycleGeneration
@@ -171,80 +174,58 @@ extension AudioPlayer {
                 bookId: currentBookId,
                 chapterNumber: currentChapterNumber
             )
+            // Abandoned: a newer plan load cancelled this task (`applyPlan`
+            // restarts the observer group this recovery is a child of), or a
+            // session boundary invalidated the scope. Nothing is reconciled
+            // here on purpose — the transport is stopped and was ANNOUNCED
+            // stopped, so nothing believes otherwise, and the load that
+            // abandoned this one owns what plays next. The `defer` above still
+            // releases the guard, so the next failure is answered.
             guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-            // A play that landed inside the window is really playing — the queue
-            // still holds the expired plan's items — and `rebuildQueue` below
-            // throws those items away with a RAW `player.pause()` that announces
-            // nothing. Stopping it here, through `pause()`, is what keeps the
-            // announcement and the transport in step across the rebuild.
-            //
-            // The override is carried across that pause because it is THIS
-            // recovery's pause, not the listener's: letting it record would turn
-            // the listener's play into a stop and resume nothing.
-            let carriedIntent = recoveryIntentOverride
-            if isPlaybackRequested { pause() }
-            recoveryIntentOverride = carriedIntent
             plan = freshPlan
             let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
+            // Stops and announces again if a play landed inside the window: the
+            // queue still holds the expired plan's items, so such a play really
+            // is audible, and these are the items being thrown away.
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             await seekInternal(to: savedTime)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             emit(.planLoaded(freshPlan, timeline))
-            // Recovery resumes only what was requested, and says so. The refetch
-            // and rebuild above are SILENT: the model parks on `.recovering` and
-            // stays parked until this announcement, so the network stretch is
-            // never credited as listening — and a listener who was paused when
-            // the asset expired is not resumed behind their back.
+            // The window closes here, and the transport is brought back to what
+            // the listener actually wants — which is the value they last set,
+            // not a copy of it taken before this recovery stopped the player.
+            // The refetch, the rebuild and the seek are all silent: the model
+            // parks on `.recovering` and stays parked until this line, so the
+            // network stretch is never credited as listening.
             //
-            // The gate is the intent that is true when the recovery FINISHES,
-            // not only the one it started with. Reading `isPlaybackRequested`
-            // here would read the value this recovery's own `pause()` cleared,
-            // so every recovery of a playing chapter would end in silence; the
-            // captured value ALONE drops every instruction given during the
-            // window, which is a long one by construction — the refetch, the
-            // rebuild and the seek all suspend this actor, and both transports
-            // (mini-player and lock screen) stay live throughout. So it is the
-            // override when the listener gave one, the captured intent when they
-            // did not. Resolved here, at the last suspension-free instant.
-            //
-            // There is no `else`, and that is not an oversight: reconciliation
-            // happens ABOVE, before the rebuild, and nothing between there and
-            // here can put the intent back out of step with the transport. Every
-            // later `play()`/`pause()` — the two things that can — records an
-            // override, and this line reads it. So "not resumed" is reached only
-            // with `isPlaybackRequested` already false over a stopped player,
-            // which is the agreement this path owes: an intent left set over a
-            // player that is not running is this same defect in the direction
-            // that bills invented minutes.
-            let shouldResume = recoveryIntentOverride ?? wasRequested
-            if shouldResume {
-                play()
-            }
+            // Both directions matter. A listener who tapped play while
+            // "Reconnecting…" was up gets audio rather than a stopped player
+            // under a UI claiming playback (a heartbeat billing invented minutes
+            // to a route that adds every millisecond it is handed); a listener
+            // who tapped pause, or who was already paused when the asset
+            // expired, is not resumed behind their back.
+            reconcileTransportToIntent()
         } catch {
             if generation == lifecycleGeneration {
-                // The same rule as the terminal branch above, and it is NOT made
-                // redundant by the `pause()` that opened the recovery: this actor
-                // suspended across the refetch, and `play()` is reachable during
-                // that window — `AudioPlayerModel.togglePlayPause` and the
-                // lock-screen play target call it with no phase guard, as does an
-                // interruption that ends with `.shouldResume`. The queue still
-                // holds the items the expired plan built, so such a play really
-                // restarts audio. The refetch then failed, so nothing will
+                // `pause()` rather than `suspendTransport()`, because this is
+                // terminal: the session is over, and an intent left standing
+                // would be an instruction with nothing left to carry it out.
+                //
+                // It is NOT made redundant by the stop that opened the recovery:
+                // this actor suspended across the refetch, and `play()` is
+                // reachable during that window — `AudioPlayerModel.togglePlayPause`
+                // and the lock-screen play target call it with no phase guard, as
+                // does an interruption that ends with `.shouldResume`. The queue
+                // still holds the items the expired plan built, so such a play
+                // really restarts audio. The refetch then failed, so nothing will
                 // rebuild the queue, and announcing a terminal failure over a
                 // running `AVQueuePlayer` would leave audio playing with no
                 // transport anywhere in the app to stop it.
                 pause()
                 emit(.error("Could not refresh audio: \(error.localizedDescription)"))
             }
-        }
-        if generation == lifecycleGeneration {
-            isRecovering = false
-            // Nothing outside a recovery window may read this, and a value left
-            // behind would be answered by the NEXT recovery as if the listener
-            // had spoken during it.
-            recoveryIntentOverride = nil
         }
     }
     // `downloadChapter(bookId:chapterNumber:to:progress:)` used to live here and

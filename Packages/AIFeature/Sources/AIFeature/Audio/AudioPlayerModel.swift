@@ -150,14 +150,14 @@ public final class AudioPlayerModel {
     ) async {
         guard acceptsSessionWork else { return }
         // Stop the clock BEFORE the load. `play()` runs on every chapter change,
-        // and a load that SUCCEEDS is silent: `rebuildQueue` pauses the queue
-        // player without emitting `.playingChanged(false)`, so nothing else
-        // parks the accrual, and the next `.rateChanged` would fold the plan
-        // fetch and rebuild into one credited interval — seconds the app never
-        // heard, on a route that adds every millisecond it is handed
-        // (`book-metrics-repo.ts:111`). Parking banks the true tail and never
-        // clears. A load that FAILS leaves the previous chapter audible and
-        // resumes it again below.
+        // and the plan fetch that follows is a round trip in which nothing of
+        // the NEW chapter is audible. The actor's own stop (`rebuildQueue`
+        // announces one) lands on the FAR side of that fetch, and reaches this
+        // model through an `AsyncStream` at that. Parking here is what keeps the
+        // fetch itself out of the credited interval: it banks the true tail and
+        // never clears, on a route that adds every millisecond it is handed
+        // (`book-metrics-repo.ts:111`). A load that FAILS leaves the previous
+        // chapter audible and resumes it again below.
         parkListening()
         let generation = lifecycleGeneration
         self.offlineDirectory = offlineDirectory
