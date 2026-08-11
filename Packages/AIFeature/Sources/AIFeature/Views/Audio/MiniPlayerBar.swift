@@ -21,10 +21,11 @@ public struct MiniPlayerBar: View {
 
     /// A failure is NOT tappable-to-open, and that is deliberate rather than a
     /// simplification. `NowPlayingView` renders a scrubber, transport controls
-    /// and a chapter title over `model.plan`, which is nil for exactly these
-    /// phases — opening it would present a screen pretending a chapter is ready.
-    /// It also un-nests the retry and dismiss buttons: inside a `Button`'s label
-    /// their taps went to the outer button, so neither control did what it said.
+    /// and a chapter title over `model.plan`, which is nil for a load that never
+    /// succeeded — opening it would present a screen pretending a chapter is
+    /// ready. The failure layout therefore carries its own controls, and they
+    /// are un-nested: inside a `Button`'s label their taps went to the outer
+    /// button, so neither control did what it said.
     @ViewBuilder
     private var bar: some View {
         if model.phase.isFailure {
@@ -91,7 +92,17 @@ public struct MiniPlayerBar: View {
 
             if model.phase.isFailure {
                 retryButton
-                dismissButton
+                // The X only when there is no audio to hide behind it; while a
+                // chapter is still playing the transport takes its place, so the
+                // one control that can stop what the listener can hear never
+                // disappears. `model.canDismissPlaybackFailure` is the same gate
+                // `dismissPlaybackFailure()` enforces, so this is never a button
+                // that would silently do nothing (AGENTS §3/§14).
+                if model.canDismissPlaybackFailure {
+                    dismissButton
+                } else {
+                    transportButton
+                }
             } else {
                 // Progress indicator (thin ring)
                 let fraction = model.timeline.fraction(at: model.currentGlobalTime)
@@ -106,17 +117,7 @@ public struct MiniPlayerBar: View {
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
 
-                // Play/pause
-                Button {
-                    Task { await model.togglePlayPause() }
-                } label: {
-                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                        .font(Font.cf(.headline))
-                        .foregroundStyle(Color.cfLabel)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+                transportButton
             }
         }
         .padding(.horizontal, .cfSpacing16)
@@ -125,6 +126,24 @@ public struct MiniPlayerBar: View {
         .overlay(alignment: .top) {
             Divider()
         }
+    }
+
+    /// Play/pause. The only in-app transport control there is, so it is shown in
+    /// the failure layout too whenever audio is actually playing: a load can
+    /// fail while the PREVIOUS chapter is still audible (nothing pauses the
+    /// queue before the fetch), and replacing this with retry+dismiss there left
+    /// the listener no way to stop what they could hear.
+    private var transportButton: some View {
+        Button {
+            Task { await model.togglePlayPause() }
+        } label: {
+            Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                .font(Font.cf(.headline))
+                .foregroundStyle(Color.cfLabel)
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
     }
 
     /// The retry affordance. Shown only when there is a request to replay, so
@@ -149,9 +168,9 @@ public struct MiniPlayerBar: View {
     /// The way out. A failure phase is otherwise permanent: this bar is owned by
     /// the root tab view, so one failed Listen pinned "Audio unavailable" above
     /// EVERY tab for the rest of the session, and nothing but a successful load
-    /// could clear it. Always offered alongside the retry, because a user who
-    /// has read the message and does not want to try again still has to be able
-    /// to put it away.
+    /// could clear it. Offered whenever there is no live audio behind it,
+    /// because a user who has read the message and does not want to try again
+    /// still has to be able to put it away.
     private var dismissButton: some View {
         Button {
             model.dismissPlaybackFailure()

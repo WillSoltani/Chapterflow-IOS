@@ -21,10 +21,10 @@ public actor AudioPlayer {
     // MARK: - Actor state
     //
     // Internal rather than private where the extensions that complete this
-    // actor read it: `AudioPlayer+RepositoryWork.swift` owns the repository
-    // work (plan fetches, downloads, the listening post, and expiry recovery).
-    // The isolation boundary is unchanged — every member below is still actor
-    // state reachable only from the actor's executor.
+    // actor read it: `AudioPlayer+RepositoryWork.swift` owns the repository work
+    // (plan fetches, the listening post, expiry recovery). The isolation
+    // boundary is unchanged — every member below is still actor state reachable
+    // only from the actor's executor.
 
     private let player = AVQueuePlayer()
 
@@ -62,12 +62,11 @@ public actor AudioPlayer {
 
     /// The sleep timer the listener actually chose.
     ///
-    /// Kept because ``SleepTimerOption/endOfChapter`` has no timer to cancel:
-    /// it is a rule the chapter boundary has to consult. Without it
+    /// Kept because ``SleepTimerOption/endOfChapter`` has no timer to cancel: it
+    /// is a rule the chapter boundary has to consult. Without it
     /// `handleChapterEnd` auto-advanced regardless, so "End of chapter" was a
-    /// control that changed nothing — and once the boundary began announcing
-    /// playback, it also left the lock screen reporting a chapter the listener
-    /// had asked the app to stop before.
+    /// control that changed nothing — and once the boundary announced its
+    /// playback, the lock screen reported a chapter the listener had stopped.
     var sleepTimerOption: SleepTimerOption = .off
 
     /// Whether we're in the middle of an expiry-recovery cycle (prevents recursion).
@@ -99,8 +98,17 @@ public actor AudioPlayer {
     /// existential, so reading it needs no isolation.
     public nonisolated var listeningOutbox: any AudioRepository { repository }
     var remoteGeneration: UInt64 { lifecycleGeneration }
+    /// What a measured increment is reported against: the chapter actually
+    /// LOADED, not the one most recently asked for. `loadChapter` sets
+    /// `currentBookId`/`currentChapterNumber` BEFORE it fetches, so after a
+    /// fetch that fails those name a chapter this player never held while the
+    /// previous one is still queued and audible — and its listening would reach
+    /// the route's per-book usage write (`…/reading-sessions/route.ts:96-115`)
+    /// tagged with a book the listener did not hear. `plan` is replaced only by
+    /// `applyPlan`, i.e. once a chapter is really in the queue.
     var remoteListeningContext: (bookId: String, chapterNumber: Int)? {
-        currentBookId.isEmpty ? nil : (currentBookId, currentChapterNumber)
+        if let plan { return (plan.bookId, plan.chapterNumber) }
+        return currentBookId.isEmpty ? nil : (currentBookId, currentChapterNumber)
     }
     func acceptsRemoteWork(_ generation: UInt64? = nil) -> Bool {
         acceptsSessionWork && (generation.map { $0 == lifecycleGeneration } ?? true)
@@ -277,14 +285,13 @@ public actor AudioPlayer {
     /// that FAILED — the lock-screen play button, `togglePlayPause`, an
     /// interruption ending with `.shouldResume` — announced playback over an
     /// empty `AVQueuePlayer` and billed every silent minute that followed, on a
-    /// chapter the listener never heard a second of. `currentBookId` is set
-    /// before the fetch, so the post even had a book to name.
+    /// chapter the listener never heard a second of.
     ///
-    /// Both conditions are needed and neither is redundant: `plan` proves a
-    /// chapter was resolved, `currentItem` proves the queue actually holds it
-    /// (a rebuild that produced no items, a chapter whose every segment was
-    /// dropped). Nothing is emitted when they fail — silence is the truth here,
-    /// and the model keeps whatever failure phase it is already showing.
+    /// Both conditions are needed: `plan` proves a chapter was resolved,
+    /// `currentItem` proves the queue actually holds it (a rebuild that produced
+    /// no items, a chapter whose every segment was dropped). Nothing is emitted
+    /// when they fail — silence is the truth, and the model keeps whatever
+    /// failure phase it is already showing.
     public func play() {
         guard acceptsSessionWork else { return }
         guard plan != nil, player.currentItem != nil else {

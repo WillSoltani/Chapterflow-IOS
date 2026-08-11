@@ -427,6 +427,62 @@ struct AudioFailureVisibilityTests {
         await model.stopForSessionBoundary()
     }
 
+    @Test("a failed load over a playing chapter keeps its transport, its bar and its minutes")
+    func failureOverLivePlaybackCannotHideOrLoseTheAudio() async throws {
+        // Nothing pauses or clears the queue before the plan fetch — only a plan
+        // that ARRIVES rebuilds it — so a load that fails leaves the PREVIOUS
+        // chapter audible while the phase says failure. The failure surface then
+        // got three things wrong at once: the play/pause button was replaced by
+        // retry+dismiss, so the only in-app transport disappeared; dismiss hid
+        // the whole bar (gated on `phase != .idle`) and cleared the lock screen
+        // over audio that kept playing; and every millisecond of that audible
+        // playback was measured as zero. Reachable in production from
+        // `AppRootView`'s `pendingAudioPlay` handler, which fires while another
+        // chapter is playing.
+        let clock = AudioListeningClock()
+        let repository = FlakyPlanRepository(isFailing: false)
+        let model = try await AudioListeningHarness.makeLoadedModel(
+            clock: clock, repository: repository, bookId: Self.bookId, chapterNumber: 1
+        )
+        AudioListeningHarness.beginSession(model)
+        #expect(model.isPlaying)
+
+        await repository.setFailing(true)
+        await model.play(bookId: Self.bookId, chapterNumber: 2)
+
+        #expect(model.phase == .offline)
+        // Chapter 1 was never stopped: it is still coming out of the speaker.
+        #expect(model.isPlaying)
+        // So the bar refuses to be dismissed out from under it, and the X is not
+        // offered at all — the view keys on the same property.
+        #expect(model.canDismissPlaybackFailure == false)
+        model.dismissPlaybackFailure()
+        #expect(model.phase == .offline)
+        #expect(model.showMiniPlayer)
+        #expect(model.plan?.chapterNumber == 1)
+
+        // The audible minutes are measured and reported — against the chapter
+        // that is playing, not the one that failed to load.
+        #expect(model.hasListeningHeartbeatForTest)
+        clock.advance(60)
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+        #expect(await repository.postedListeningSeconds() == [60.0])
+        #expect(await repository.postedChapters() == [1])
+
+        // The transport is still there and still works, and pausing is what
+        // makes the bar dismissable.
+        await model.togglePlayPause()
+        model.handle(.playingChanged(false))
+        #expect(model.isPlaying == false)
+        #expect(model.canDismissPlaybackFailure)
+        model.dismissPlaybackFailure()
+        #expect(model.phase == .idle)
+        #expect(model.showMiniPlayer == false)
+
+        await model.stopForSessionBoundary()
+    }
+
     @Test("retry replays the same chapter, and succeeds when the link returns")
     func retryReplaysTheSameChapter() async throws {
         let clock = AudioListeningClock()
@@ -482,10 +538,25 @@ struct AudioFailureVisibilityTests {
 /// A link that is down and then comes back, recording exactly what was asked for.
 private actor FlakyPlanRepository: AudioRepository {
     private let base = FakeAudioRepository()
-    private var isFailing = true
+    private var isFailing: Bool
     private(set) var requestedChapters: [Int] = []
 
+    /// - Parameter isFailing: whether the link is down to begin with. A test
+    ///   that needs a chapter PLAYING before the link drops starts it up.
+    init(isFailing: Bool = true) { self.isFailing = isFailing }
+
     func setFailing(_ failing: Bool) { isFailing = failing }
+
+    /// What actually reached the transport, so a test can assert which chapter a
+    /// measured increment was reported against.
+    func postedListeningSeconds() async -> [Double?] {
+        await base.postedListeningSeconds
+    }
+
+    func postedChapters() async -> [Int] {
+        let history = await base.sessionEventHistory
+        return history.map(\.chapterNumber)
+    }
 
     func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
         requestedChapters.append(chapterNumber)

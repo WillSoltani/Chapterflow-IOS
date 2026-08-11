@@ -315,14 +315,12 @@ struct FakeAudioRepositoryTests {
 //  • AUTO-ADVANCE. `AudioPlayer.handleChapterEnd` started the next chapter by
 //    calling `AVQueuePlayer.play()` directly, so no `.playingChanged(true)`
 //    was ever emitted. The model stayed `isPlaying == false` with a PARKED
-//    accrual while audio was actually playing: the lock screen showed paused,
-//    the mini-player showed paused, and every minute of every auto-advanced
-//    chapter was credited as zero.
+//    accrual while audio played: both surfaces showed paused, and every minute
+//    of every auto-advanced chapter was credited as zero.
 //  • EXPIRY RECOVERY. `.recovering` left the accrual measuring, so the whole
 //    silent refetch-and-rebuild — seconds of network on a bad link — was folded
-//    into the next post. The deployed route adds every millisecond it is handed
-//    (`app/app/api/book/_lib/book-metrics-repo.ts:111`), so that silence became
-//    reading time the listener never spent.
+//    into the next post. The route adds every millisecond it is handed
+//    (`book-metrics-repo.ts:111`), so that silence became time never spent.
 //
 // Both are asserted against the exact update sequence the actor emits.
 
@@ -517,13 +515,13 @@ struct AudioSessionReliabilityTests {
         // `.playingChanged(true)` over an empty `AVQueuePlayer`, which started
         // the model's wall clock and its 30 s reporting loop. The deployed route
         // performs an unconditional `ADD totalActiveMs :delta`
-        // (`app/app/api/book/_lib/book-metrics-repo.ts:111`), so every silent
-        // minute after that was added to the number the product shows as
-        // minutes read — for audio the listener never heard a second of.
+        // (`book-metrics-repo.ts:111`), so every silent minute after that was
+        // added to the number the product shows as minutes read.
         //
-        // Reachable from the lock screen and Control Center play buttons, from
-        // an interruption ending with `.shouldResume`, and from
-        // `togglePlayPause()`.
+        // The end-to-end claim is asserted here; the emission itself is pinned
+        // by `playRefusesToAnnounceWhatNeverLoaded` in ListeningDurabilityTests,
+        // because the model observes it through an `AsyncStream` this test never
+        // has to suspend on.
         let clock = AudioListeningClock()
         let repository = FakeAudioRepository(errorToThrow: URLError(.notConnectedToInternet))
         let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
@@ -536,6 +534,9 @@ struct AudioSessionReliabilityTests {
         await model.togglePlayPause()
         #expect(model.isPlaying == false)
         #expect(model.hasListeningHeartbeatForTest == false)
+        // Read from the actor, which is where the refusal happens: the model's
+        // own mirror only moves when the stream is drained.
+        #expect(await model.player.isPlaybackRequestedForTest == false)
 
         // Two reporting windows of silence, offered exactly as a live heartbeat
         // would offer them. Advanced in steps under the 90 s
@@ -561,9 +562,8 @@ struct AudioSessionReliabilityTests {
     @Test("End of chapter stops at the chapter boundary instead of auto-advancing")
     func endOfChapterSleepTimerStops() async throws {
         // The option was recorded nowhere, so `handleChapterEnd` advanced
-        // regardless: the listener's chosen stop never happened. Once the
-        // boundary began announcing its playback, that also left the lock screen
-        // reporting a chapter they had asked the app not to start.
+        // regardless: the chosen stop never happened, and once the boundary
+        // announced its playback the lock screen reported that unwanted chapter.
         let repository = FakeAudioRepository()
         let player = AudioPlayer(repository: repository)
         try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)

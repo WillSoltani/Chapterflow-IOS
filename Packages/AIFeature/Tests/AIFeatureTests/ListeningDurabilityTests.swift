@@ -406,6 +406,54 @@ struct ListeningDurabilityTests {
             ) == false
         )
     }
+
+    // MARK: - Announcing what never loaded
+    //
+    // Kept in this suite because it is a billing rule, not a transport detail:
+    // the emission it forbids is the one that starts the wall clock.
+
+    @Test("the actor refuses to announce playback for a chapter that never loaded")
+    func playRefusesToAnnounceWhatNeverLoaded() async throws {
+        // The red proof for the guard in `AudioPlayer.play()`, asserted on the
+        // EMISSION rather than on the model: `.playingChanged(true)` is the
+        // single edge that starts the wall clock and the 30 s reporting loop,
+        // and the deployed route adds every millisecond it is handed
+        // (`book-metrics-repo.ts:111`). `loadChapter` sets `currentBookId`
+        // before it fetches, so an announcement here even had a book to name.
+        // The lock-screen and Control Center play buttons reach `play()` on this
+        // actor directly, with no `togglePlayPause` in between.
+        let repository = FakeAudioRepository(errorToThrow: URLError(.notConnectedToInternet))
+        let player = AudioPlayer(repository: repository)
+        await #expect(throws: URLError.self) {
+            try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+        }
+
+        let updates = await player.updates()
+        let collected = Task { () -> [String] in
+            var seen: [String] = []
+            for await update in updates {
+                if case .playingChanged(let playing) = update {
+                    seen.append("playing:\(playing)")
+                }
+            }
+            return seen
+        }
+        // Asserted, not merely awaited: without a subscriber the emptiness below
+        // would be about a stream nobody was listening to.
+        #expect(await player.awaitSubscriberForTest())
+
+        await player.play()
+        // Playback intent itself is refused, not just the announcement.
+        #expect(await player.isPlaybackRequestedForTest == false)
+
+        // Finishes every continuation so the collector terminates.
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+        // The teardown itself announces `playing:false`; what never happened is
+        // an announcement that this player STARTED.
+        #expect(seen.contains("playing:true") == false)
+        #expect(seen == ["playing:false"])
+    }
 }
 
 // MARK: - Doubles

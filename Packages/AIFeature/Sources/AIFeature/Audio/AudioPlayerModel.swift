@@ -35,11 +35,10 @@ public final class AudioPlayerModel {
 
     /// Whether this model's mini-player bar should be shown above the tab bar.
     ///
-    /// Deliberately NOT gated on a loaded plan any more. `plan` is nil for every
-    /// load that has not succeeded yet — including one that never will — so the
-    /// old gate made a failed Listen produce nothing at all: no bar, no message,
-    /// no way to retry, which is the silent failure AGENTS §14 forbids. The
-    /// phase is the honest gate: `.idle` means nothing was asked for.
+    /// Deliberately NOT gated on a loaded plan any more: `plan` is nil for every
+    /// load that has not succeeded yet, so the old gate made a failed Listen
+    /// produce nothing at all — no bar, no message, no way to retry, the silent
+    /// failure AGENTS §14 forbids. `.idle` means nothing was asked for.
     public var showMiniPlayer: Bool { phase != .idle }
 
     // MARK: - Dependencies
@@ -67,22 +66,20 @@ public final class AudioPlayerModel {
     /// Identity of THIS player's listening accounting, minted once and never
     /// shared — the rule `ReadingSessionController.localSessionId` follows for
     /// reading. A durable outbox row is keyed on book + chapter + this + the
-    /// accrual token, and the accrual numbers its intervals from a counter that
-    /// restarts at 1: anything constant here (`"local"`, the book id, a
-    /// per-chapter `sessionId` a re-entered chapter mints again) would give two
-    /// sittings the SAME row id, and the second would be reported durable while
-    /// its measured listening was dropped. Deliberately not ``sessionId``, which
-    /// is re-minted per `play()`: the bank it identifies is not chapter-scoped.
+    /// accrual token, and the accrual's token counter restarts at 1: anything
+    /// constant here (`"local"`, the book id, a per-chapter `sessionId`) would
+    /// give two sittings the SAME row id, and the second would be reported
+    /// durable while its measured listening was dropped. Deliberately not
+    /// ``sessionId``, re-minted per `play()`: this bank is not chapter-scoped.
     let listeningIdentity = UUID().uuidString
 
     /// Measured listening time not yet accepted by the server.
     ///
     /// This is WALL-CLOCK elapsed *active* listening, never media position: the
-    /// deployed route adds `deltaMs` straight onto the same daily total the
-    /// product reports as minutes read
-    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`), so anything the
-    /// listener did not actually spend would be invented reading time. Media
-    /// position runs at `rate`× and jumps on a seek; wall clock does neither.
+    /// deployed route adds `deltaMs` straight onto the daily total the product
+    /// reports as minutes read (`app/app/api/book/_lib/book-metrics-repo.ts:111`),
+    /// so anything the listener did not spend would be invented reading time.
+    /// Media position runs at `rate`× and jumps on a seek; wall clock neither.
     var listeningAccrual = ReadingSessionAccrual()
 
     /// The NET-02 clock seam. Production uses the real wall clock.
@@ -93,13 +90,12 @@ public final class AudioPlayerModel {
     private var audioSessionSetupTask: Task<Void, Never>?
     var interruptionTask: Task<Void, Never>?
     var routeChangeTask: Task<Void, Never>?
-    /// Media-services reset and app-backgrounding observers. Registered with the
-    /// same balance rule as every other observer here: created in one place,
-    /// cancelled and cleared on both boundary paths before the model is released.
+    /// Media-services reset observer, under the same balance rule as every other
+    /// observer here: cancelled and cleared on both boundary paths.
     var mediaResetTask: Task<Void, Never>?
     /// One observer per lifecycle notification after which this process may not
-    /// run again. Plural because a single name is not enough: see
-    /// `AudioPlayerModel+Platform.setupInterruptionObservers()`.
+    /// run again — plural because a single name is not enough (see
+    /// `AudioPlayerModel+Platform.setupInterruptionObservers()`).
     var lifecycleFlushTasks: [Task<Void, Never>] = []
     private var prefetchTask: Task<Void, Never>?
     var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
@@ -154,17 +150,14 @@ public final class AudioPlayerModel {
     ) async {
         guard acceptsSessionWork else { return }
         // Stop the clock BEFORE the load. `play()` runs on every chapter change,
-        // and the load is silent: `AudioPlayer.loadChapter` fetches the plan and
-        // `rebuildQueue` pauses the queue player (`AudioPlayer.swift:210`)
-        // without emitting `.playingChanged(false)`, so nothing else parks the
-        // accrual. Left measuring, the very next `.rateChanged` below folds
-        // [last observation of the OLD chapter → now] in one go — the real tail
-        // PLUS the whole plan fetch and queue rebuild, seconds of silence the
-        // app never measured — and the deployed route adds every millisecond it
-        // is handed (`book-metrics-repo.ts:111`). Parking banks the true tail,
-        // makes that fold a no-op (`observeListening` guards on `isMeasuring`),
-        // and leaves `beginListening()` to credit only from the new chapter's
-        // first instant. It does NOT discard: `park` banks, it never clears.
+        // and a load that SUCCEEDS is silent: `rebuildQueue` pauses the queue
+        // player without emitting `.playingChanged(false)`, so nothing else
+        // parks the accrual, and the next `.rateChanged` would fold the plan
+        // fetch and rebuild into one credited interval — seconds the app never
+        // heard, on a route that adds every millisecond it is handed
+        // (`book-metrics-repo.ts:111`). Parking banks the true tail and never
+        // clears. A load that FAILS leaves the previous chapter audible and
+        // resumes it again below.
         parkListening()
         let generation = lifecycleGeneration
         self.offlineDirectory = offlineDirectory
@@ -211,6 +204,17 @@ public final class AudioPlayerModel {
                 // now shown: the mini-player used to gate on a loaded plan, so
                 // a failed load left the tapped Listen producing nothing at all.
                 phase = AudioPlayerPhase.forFailure(error)
+                if isPlaying {
+                    // Only a plan that ARRIVES rebuilds the queue, so a failed
+                    // load leaves the previous chapter audible. `parkListening()`
+                    // above stopped the clock for a silent load; this one is not
+                    // silent, and measuring it as zero loses real listening on
+                    // exactly the offline commute this package protects. It is
+                    // reported against the chapter actually loaded, not the one
+                    // that failed (``AudioPlayer/remoteListeningContext``).
+                    resumeListening()
+                    startHeartbeat()
+                }
             }
         }
     }
@@ -273,10 +277,9 @@ public final class AudioPlayerModel {
     /// Replays the last chapter this model was asked to play.
     ///
     /// This is what makes a failure actionable rather than terminal. It is a
-    /// no-op when nothing has been requested, and it goes through ``play(bookId:chapterNumber:offlineDirectory:startAt:)``
+    /// no-op when nothing has been requested, and goes through `play(bookId:…)`
     /// unchanged, so a retry re-parks the accrual and re-honours the session
-    /// boundary exactly as the first attempt did — a retry must not become a
-    /// second, subtly different entry point.
+    /// boundary exactly as the first attempt did.
     public func retryLastPlay() async {
         guard acceptsSessionWork, let request = lastPlayRequest else { return }
         await play(
@@ -288,26 +291,36 @@ public final class AudioPlayerModel {
     }
 
     /// Whether there is a request a retry could replay. Drives whether the
-    /// failure surfaces offer a "Try again" control at all: a button that
-    /// provably cannot do anything is worse than no button (AGENTS §3).
+    /// failure surfaces offer "Try again" at all: a button that provably cannot
+    /// do anything is worse than no button (AGENTS §3).
     public var canRetryPlayback: Bool { lastPlayRequest != nil }
+
+    /// Whether the failure bar may be put away — and the single source of truth
+    /// the bar's X button and ``dismissPlaybackFailure()`` both key on.
+    ///
+    /// A load can fail while the PREVIOUS chapter is still playing: nothing
+    /// pauses or clears the queue before the fetch. Dismissing there hid a bar
+    /// over audible audio — the mini-player is gated on `phase != .idle`, so the
+    /// whole bar vanished and the lock screen was cleared with it while the
+    /// chapter played on with no control anywhere in the app. While audio plays
+    /// the bar keeps a working play/pause instead; pausing makes it dismissable.
+    public var canDismissPlaybackFailure: Bool { phase.isFailure && !isPlaying }
 
     /// Dismisses a failed player, returning it to `.idle` so the bar goes away.
     ///
     /// Without this a single failed Listen left "Audio unavailable" pinned above
-    /// the tab bar in EVERY tab, for the rest of the session, with no control
+    /// the tab bar in EVERY tab for the rest of the session, with no control
     /// that could remove it — the mini-player shows on `phase != .idle` and no
-    /// path but a successful load ever left a failure phase. A user who has
-    /// read the message and does not want to retry has to be able to put it
-    /// away.
+    /// path but a successful load ever left a failure phase. A user who has read
+    /// the message and does not want to retry must be able to put it away.
     ///
-    /// Refused unless the player is actually showing a failure: this is not a
-    /// second stop button, and it must never be able to hide audio that is
-    /// playing. Measured listening is untouched — the accrual keeps whatever it
-    /// banked, and the chapter is forgotten only because there is nothing left
-    /// on screen to retry from.
+    /// Refused unless ``canDismissPlaybackFailure`` — it is not a second stop
+    /// button, and it must never be able to hide audio that is playing.
+    /// Measured listening is untouched — the accrual keeps whatever it banked,
+    /// and the chapter is forgotten only because there is nothing left on
+    /// screen to retry from.
     public func dismissPlaybackFailure() {
-        guard acceptsSessionWork, phase.isFailure else { return }
+        guard acceptsSessionWork, canDismissPlaybackFailure else { return }
         stopHeartbeat()
         parkListening()
         phase = .idle
@@ -442,10 +455,10 @@ public final class AudioPlayerModel {
         for task in tasks { await task.value }
 
         // Every post that was on the wire has now answered, so the accrual holds
-        // exactly what nothing has recorded. It belongs to the account that is
-        // LEAVING, so it is written to that account's own outbox — never
-        // transmitted here, because a request made now would be authorized as
-        // whoever signs in next. The row drains when account A signs back in.
+        // exactly what nothing has recorded. It belongs to the LEAVING account,
+        // so it is written to that account's own outbox and never transmitted
+        // here — a request made now would be authorized as whoever signs in
+        // next. The row drains when account A signs back in.
         await persistUnpostedListening()
 
         phase = .idle
@@ -457,15 +470,13 @@ public final class AudioPlayerModel {
         sleepTimer = .off
         rate = 1.0
         offlineDirectory = nil
-        // The leaving account's chapter is not something the next account may
-        // retry into.
+        // Not something the next account may retry into.
         lastPlayRequest = nil
         sessionId = nil
         // The account is gone, so nothing may stay in memory to be posted with
         // the NEXT account's credentials. What was measured has already been
         // offered to account A's own outbox above; anything the outbox refused
-        // is genuinely unrecoverable — there is no live scope left to hold it —
-        // and is dropped rather than credited to whoever signs in next.
+        // is unrecoverable and is dropped rather than credited to the next user.
         listeningAccrual = ReadingSessionAccrual()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
 
@@ -509,11 +520,11 @@ public final class AudioPlayerModel {
             isPlaying = playing
             if playing {
                 // Every path that starts audio restarts reporting, not just
-                // `play()`. A chapter boundary stops the heartbeat (`.chapterEnded`
-                // below) and the actor then auto-advances on its own; without this
-                // the rest of the session measured time nothing ever posted, and it
-                // died with the process. `startHeartbeat()` cancels the previous
-                // loop first, so a repeated play/pause cannot stack two loops.
+                // `play()`: a chapter boundary stops the heartbeat
+                // (`.chapterEnded` below) and the actor then auto-advances on
+                // its own, so without this the rest of the session measured time
+                // nothing ever posted. `startHeartbeat()` cancels the previous
+                // loop, so repeated play/pause cannot stack two loops.
                 startHeartbeat()
             }
             updateNowPlayingPlayingState(playing)
@@ -540,11 +551,9 @@ public final class AudioPlayerModel {
             // `pause()`, so no `.playingChanged(false)` follows it and nothing
             // else parks the accrual or stops the reporting loop. Left as it
             // was, a dead player kept measuring and the heartbeat kept offering
-            // 30 s every 30 s for as long as the model lived and the app stayed
-            // foregrounded; the deployed route adds every delivery it receives
-            // (`book-metrics-repo.ts:111`), so that was unbounded invented
-            // reading time on the user's daily total. Bank what was really
-            // heard, offer it once, and stop.
+            // 30 s every 30 s while the app stayed foregrounded, and the route
+            // adds every delivery it receives (`book-metrics-repo.ts:111`) —
+            // unbounded invented time. Bank what was heard, offer it once, stop.
             phase = .error(msg)
             isPlaying = false
             parkListening()
@@ -555,12 +564,11 @@ public final class AudioPlayerModel {
         case .recovering:
             // A presigned URL expired: the actor is refetching the plan and
             // rebuilding the queue, and nothing is audible until it announces
-            // playback again. Two things follow, and both are honesty, not
-            // polish. The player must not claim to be playing — the lock screen
-            // and mini-player would show a running chapter over silence — and
-            // the accrual must stop, because a slow refetch on a bad link would
-            // otherwise be folded into the next post and added to the listener's
-            // daily total (`book-metrics-repo.ts:111`) as time they never spent.
+            // playback again. Both consequences are honesty, not polish. The
+            // player must not claim to be playing — the lock screen would show a
+            // running chapter over silence — and the accrual must stop, or a
+            // slow refetch is folded into the next post and added to the daily
+            // total (`book-metrics-repo.ts:111`) as time never spent.
             phase = .recovering
             isPlaying = false
             parkListening()
@@ -568,23 +576,16 @@ public final class AudioPlayerModel {
         }
     }
 
-    // MARK: - Interruption / route change
+    // MARK: - OS integration lives in AudioPlayerModel+Platform.swift
     //
-    // `setupInterruptionObservers()` lives in `AudioPlayerModel+Platform.swift`
-    // with the rest of the OS-integration surface (audio session, Now Playing,
-    // artwork). Every registration it makes is balanced by the two boundary
-    // paths above, which cancel and clear `interruptionTask`, `routeChangeTask`,
-    // `mediaResetTask`, and every `lifecycleFlushTasks` entry before this model is
-    // released.
-
-    // MARK: - MPNowPlayingInfoCenter / MPRemoteCommandCenter
-    //
-    // The Now Playing writers and `setupRemoteCommands()` /
-    // `detachRemoteCommands()` live in `AudioPlayerModel+Platform.swift` with
-    // the rest of the OS-integration surface; they are lock-screen metadata
-    // only and neither measure nor post listening time. `remoteCommandTargets`
-    // stays here because both boundary paths above must be able to prove every
-    // target has been detached.
+    // `setupInterruptionObservers()`, the Now Playing writers and
+    // `setupRemoteCommands()` / `detachRemoteCommands()` are there with the rest
+    // of the OS-integration surface; they are lock-screen metadata and system
+    // notifications only, and neither measures nor posts listening time. Every
+    // registration they make is balanced by the two boundary paths above, which
+    // cancel and clear `interruptionTask`, `routeChangeTask`, `mediaResetTask`
+    // and every `lifecycleFlushTasks` / `remoteCommandTargets` entry before this
+    // model is released — which is why those handles stay here.
 
     /// Deterministic package-test evidence that every retained lifecycle task
     /// and command target has been detached.
