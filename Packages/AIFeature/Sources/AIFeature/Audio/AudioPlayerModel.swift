@@ -544,16 +544,17 @@ public final class AudioPlayerModel {
             stopHeartbeat()
 
         case .error(let msg):
-            // Terminal, and therefore the same honesty as `.recovering` below
-            // for a stronger reason. `AudioPlayer+RepositoryWork.handleItemFailure`
-            // emits this DIRECTLY for every failure `isLikelyExpiry` rejects — an
-            // AVFoundation decode failure, a nil error — and never calls
-            // `pause()`, so no `.playingChanged(false)` follows it and nothing
-            // else parks the accrual or stops the reporting loop. Left as it
-            // was, a dead player kept measuring and the heartbeat kept offering
-            // 30 s every 30 s while the app stayed foregrounded, and the route
-            // adds every delivery it receives (`book-metrics-repo.ts:111`) —
-            // unbounded invented time. Bank what was heard, offer it once, stop.
+            // Terminal: the end of a session. Bank what was heard, offer it
+            // once, stop measuring. Left measuring, a dead player kept offering
+            // 30 s every 30 s for as long as the app stayed foregrounded, on a
+            // route that adds every delivery (`book-metrics-repo.ts:111`).
+            //
+            // Treating it as terminal is only SAFE because the emitter stops the
+            // transport first: `handleItemFailure(error:)` pauses the
+            // `AVQueuePlayer` and clears the actor's playback intent BEFORE it
+            // announces, so `.playingChanged(false)` arrives just ahead of this
+            // and parks the accrual at the last audible instant. Nothing here
+            // guesses at the player's state.
             phase = .error(msg)
             isPlaying = false
             parkListening()

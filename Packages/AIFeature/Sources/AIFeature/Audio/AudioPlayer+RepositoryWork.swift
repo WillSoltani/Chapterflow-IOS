@@ -81,12 +81,34 @@ extension AudioPlayer {
     // `isLikelyExpiry` classifier it depends on. Behaviour is unchanged.
 
     /// Called when an `AVPlayerItem` fails — checks for expiry and recovers.
+    ///
+    /// Only the item's `error` decides anything here, so the work is done by
+    /// ``handleItemFailure(error:)``: the classification and both answers are
+    /// then reachable from a test, which an `AVPlayerItem` (not `Sendable`, and
+    /// with no way to be put into `.failed` on demand) is not.
     func handleItemFailure(_ item: AVPlayerItem) async {
+        await handleItemFailure(error: item.error as NSError?)
+    }
+
+    /// Answers a failed item: recover from a likely expiry, or stop.
+    ///
+    /// Stopping means STOPPING. A terminal `.error` is a claim about the
+    /// transport — ``AudioPlayerModel`` answers it by reporting not-playing,
+    /// parking the accrual, posting what was heard and killing the reporting
+    /// loop — and this actor is the only thing that can make that claim true.
+    /// It used to emit `.error` and return, touching neither `AVQueuePlayer`
+    /// nor `isPlaybackRequested`: a failed segment leaves the QUEUE alive, so
+    /// the player rolled on into the next one while the app showed a stopped
+    /// player, the lock screen disagreed, the minutes stopped being counted,
+    /// and the transport the listener would have used to stop it was gone.
+    /// ``AudioPlayer/pause()`` is what makes the announcement honest, and it is
+    /// made BEFORE the announcement so nothing observes the lie in between.
+    func handleItemFailure(error: NSError?) async {
         guard acceptsSessionWork, !isRecovering else { return }
-        let error = item.error as NSError?
 
         // Detect likely presigned-URL expiry (HTTP 403 surfaces as a URL error).
         guard isLikelyExpiry(error) else {
+            pause()
             emit(.error(error?.localizedDescription ?? "Playback failed"))
             return
         }
@@ -120,6 +142,13 @@ extension AudioPlayer {
             }
         } catch {
             if generation == lifecycleGeneration {
+                // The same rule as the terminal branch above, and the same
+                // hazard: the refetch failed, so nothing will rebuild the queue,
+                // and the failed segment did not stop the ones queued behind it.
+                // Announcing a terminal failure over a running `AVQueuePlayer`
+                // would leave audio playing with no transport anywhere in the
+                // app to stop it.
+                pause()
                 emit(.error("Could not refresh audio: \(error.localizedDescription)"))
             }
         }
