@@ -97,18 +97,33 @@ extension AudioPlayerModel {
             }
         }
 
-        // Leaving the foreground. Playback CONTINUES (this is background audio),
-        // so the accrual keeps measuring — but from here the system may kill the
-        // process without another chance to run, so whatever is measured and
-        // unaccepted is made durable now. Claimed intervals leave the accrual, so
-        // the live path can never send them again.
-        backgroundFlushTask = Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(
-                named: UIApplication.didEnterBackgroundNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                await self.persistUnpostedListening()
-            }
+        // Every lifecycle transition after which this process may not run again.
+        // Playback CONTINUES across them (this is background audio), so the
+        // accrual keeps measuring — but whatever is measured and unaccepted is
+        // made durable at each one. Claimed intervals leave the accrual, so the
+        // live path can never send them again and the flush is safe to repeat.
+        //
+        // Three names, not one. `didEnterBackground` alone missed the ordinary
+        // way a listener kills an app: opening the app switcher fires only
+        // `willResignActive`, and the swipe that follows can terminate the
+        // process from there. `willTerminate` is the last call an app that does
+        // get it receives. None of the three covers a foreground kill with no
+        // transition at all (jetsam, a crash) — that hole is closed on the other
+        // side, by `postAccruedListening` recording every unaccepted interval
+        // durably within its own reporting window.
+        for name in [
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.willResignActiveNotification,
+            UIApplication.willTerminateNotification
+        ] {
+            lifecycleFlushTasks.append(
+                Task { [weak self] in
+                    for await _ in NotificationCenter.default.notifications(named: name) {
+                        guard let self, self.acceptsSessionWork else { break }
+                        await self.persistUnpostedListening()
+                    }
+                }
+            )
         }
         #endif
     }

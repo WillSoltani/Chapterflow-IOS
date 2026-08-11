@@ -29,7 +29,6 @@ public final class AudioPlayerModel {
     public private(set) var isPlaying: Bool = false
     public private(set) var plan: AudioNarrationPlan?
     public private(set) var sleepTimer: SleepTimerOption = .off
-    public private(set) var isDownloaded: Bool = false
 
     /// Playback speed mirrored from `AVQueuePlayer.rate` (set via ``setRate(_:)``).
     public private(set) var rate: Float = 1.0
@@ -98,7 +97,10 @@ public final class AudioPlayerModel {
     /// same balance rule as every other observer here: created in one place,
     /// cancelled and cleared on both boundary paths before the model is released.
     var mediaResetTask: Task<Void, Never>?
-    var backgroundFlushTask: Task<Void, Never>?
+    /// One observer per lifecycle notification after which this process may not
+    /// run again. Plural because a single name is not enough: see
+    /// `AudioPlayerModel+Platform.setupInterruptionObservers()`.
+    var lifecycleFlushTasks: [Task<Void, Never>] = []
     private var prefetchTask: Task<Void, Never>?
     var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
     var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
@@ -176,11 +178,6 @@ public final class AudioPlayerModel {
             startAt: startAt
         )
         phase = .loading
-        // Nothing is known about the NEW chapter yet. Carrying the previous
-        // chapter's answer forward would leave "plays without a connection" on
-        // screen for a chapter that is not downloaded — and, if this load fails,
-        // leave it there indefinitely.
-        isDownloaded = false
         sessionId = UUID().uuidString
         do {
             try await player.loadChapter(
@@ -192,11 +189,6 @@ public final class AudioPlayerModel {
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
-            // What was RESOLVED, not what was wanted: the actor answers `true`
-            // only when a cached plan and every one of its segment files were
-            // found on disk, so "plays offline" is never a claim the device
-            // cannot back.
-            isDownloaded = await player.isCurrentChapterDownloaded
             await player.setRate(rate)
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
@@ -218,7 +210,7 @@ public final class AudioPlayerModel {
                 // phase because its remedy is different, and BOTH failures are
                 // now shown: the mini-player used to gate on a loaded plan, so
                 // a failed load left the tapped Listen producing nothing at all.
-                phase = Self.failurePhase(for: error)
+                phase = AudioPlayerPhase.forFailure(error)
             }
         }
     }
@@ -226,12 +218,21 @@ public final class AudioPlayerModel {
     public func togglePlayPause() async {
         guard acceptsSessionWork else { return }
         if isPlaying {
+            // Park BEFORE offering: the actor's `.playingChanged(false)` arrives
+            // asynchronously, and an unparked accrual would leave the audible
+            // tail out of this post.
             await player.pause()
             parkListening()
             postAccruedListening("pause")
         } else {
+            // Deliberately no `resumeListening()` here. The actor's
+            // `.playingChanged(true)` is the ONLY thing that may start
+            // crediting, and it is emitted only when a chapter is actually
+            // loaded and queued. Resuming here too meant a tap after a FAILED
+            // load started the wall clock against silence, and the deployed
+            // route adds every millisecond it is handed
+            // (`app/app/api/book/_lib/book-metrics-repo.ts:111`).
             await player.play()
-            resumeListening()
         }
     }
 
@@ -267,21 +268,53 @@ public final class AudioPlayerModel {
         await player.setSleepTimer(option)
     }
 
-    // Downloading is deliberately NOT offered here.
-    //
-    // This model used to expose `downloadChapter(bookId:chapterNumber:to:)`,
-    // which nothing in production ever called — an unreachable API is a finding
-    // on its own (AGENTS §3) — and wiring it would have been worse than leaving
-    // it: `DownloadManager` is the single owner of downloaded audio, and it is
-    // the owner that enforces the storage cap, LRU eviction, the Wi-Fi-only
-    // policy and the durable records the Settings screen reports storage from.
-    // A second writer into that store would leave files its inventory could not
-    // count, evict, or delete.
-    //
-    // The capability is not lost, it is placed: `DownloadManager` downloads the
-    // segments, and this player now PLAYS them with no network at all
-    // (``AudioRepository/downloadedPlan(bookId:chapterNumber:)``), which is what
-    // ``isDownloaded`` reports.
+    // MARK: - Failure surface
+
+    /// Replays the last chapter this model was asked to play.
+    ///
+    /// This is what makes a failure actionable rather than terminal. It is a
+    /// no-op when nothing has been requested, and it goes through ``play(bookId:chapterNumber:offlineDirectory:startAt:)``
+    /// unchanged, so a retry re-parks the accrual and re-honours the session
+    /// boundary exactly as the first attempt did — a retry must not become a
+    /// second, subtly different entry point.
+    public func retryLastPlay() async {
+        guard acceptsSessionWork, let request = lastPlayRequest else { return }
+        await play(
+            bookId: request.bookId,
+            chapterNumber: request.chapterNumber,
+            offlineDirectory: request.offlineDirectory,
+            startAt: request.startAt
+        )
+    }
+
+    /// Whether there is a request a retry could replay. Drives whether the
+    /// failure surfaces offer a "Try again" control at all: a button that
+    /// provably cannot do anything is worse than no button (AGENTS §3).
+    public var canRetryPlayback: Bool { lastPlayRequest != nil }
+
+    /// Dismisses a failed player, returning it to `.idle` so the bar goes away.
+    ///
+    /// Without this a single failed Listen left "Audio unavailable" pinned above
+    /// the tab bar in EVERY tab, for the rest of the session, with no control
+    /// that could remove it — the mini-player shows on `phase != .idle` and no
+    /// path but a successful load ever left a failure phase. A user who has
+    /// read the message and does not want to retry has to be able to put it
+    /// away.
+    ///
+    /// Refused unless the player is actually showing a failure: this is not a
+    /// second stop button, and it must never be able to hide audio that is
+    /// playing. Measured listening is untouched — the accrual keeps whatever it
+    /// banked, and the chapter is forgotten only because there is nothing left
+    /// on screen to retry from.
+    public func dismissPlaybackFailure() {
+        guard acceptsSessionWork, phase.isFailure else { return }
+        stopHeartbeat()
+        parkListening()
+        phase = .idle
+        plan = nil
+        lastPlayRequest = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
 
     /// Reversibly quiesces all playback entry points and joins the retained
     /// account work owned by this model. The loaded plan remains isolated in
@@ -302,7 +335,7 @@ public final class AudioPlayerModel {
         if let task = interruptionTask { tasks.append(task) }
         if let task = routeChangeTask { tasks.append(task) }
         if let task = mediaResetTask { tasks.append(task) }
-        if let task = backgroundFlushTask { tasks.append(task) }
+        tasks.append(contentsOf: lifecycleFlushTasks)
         if let task = prefetchTask { tasks.append(task) }
         tasks.append(contentsOf: sessionEventTasks.values)
         tasks.forEach { $0.cancel() }
@@ -312,7 +345,7 @@ public final class AudioPlayerModel {
         interruptionTask = nil
         routeChangeTask = nil
         mediaResetTask = nil
-        backgroundFlushTask = nil
+        lifecycleFlushTasks.removeAll(keepingCapacity: false)
         prefetchTask = nil
         sessionEventTasks.removeAll(keepingCapacity: false)
         detachRemoteCommands()
@@ -388,7 +421,7 @@ public final class AudioPlayerModel {
         if let task = interruptionTask { tasks.append(task) }
         if let task = routeChangeTask { tasks.append(task) }
         if let task = mediaResetTask { tasks.append(task) }
-        if let task = backgroundFlushTask { tasks.append(task) }
+        tasks.append(contentsOf: lifecycleFlushTasks)
         if let task = prefetchTask { tasks.append(task) }
         tasks.append(contentsOf: sessionEventTasks.values)
         tasks.forEach { $0.cancel() }
@@ -399,7 +432,7 @@ public final class AudioPlayerModel {
         interruptionTask = nil
         routeChangeTask = nil
         mediaResetTask = nil
-        backgroundFlushTask = nil
+        lifecycleFlushTasks.removeAll(keepingCapacity: false)
         prefetchTask = nil
         sessionEventTasks.removeAll(keepingCapacity: false)
 
@@ -422,7 +455,6 @@ public final class AudioPlayerModel {
         isPlaying = false
         plan = nil
         sleepTimer = .off
-        isDownloaded = false
         rate = 1.0
         offlineDirectory = nil
         // The leaving account's chapter is not something the next account may
@@ -456,17 +488,10 @@ public final class AudioPlayerModel {
     func handle(_ update: AudioPlaybackUpdate) {
         guard acceptsSessionWork else { return }
         switch update {
-        case .planLoaded(let newPlan, let newTimeline, let downloaded):
+        case .planLoaded(let newPlan, let newTimeline):
             plan = newPlan
             timeline = newTimeline
             phase = .ready
-            // Refreshed on EVERY plan, not only the one `play()` waited for.
-            // The actor loads the next chapter itself on auto-advance and
-            // refetches from the network on expiry recovery; a flag written once
-            // at `play()` then kept "Downloaded — plays without a connection" on
-            // screen over a chapter that is streaming, and a listener who acts
-            // on that badge loses playback the moment they go offline.
-            isDownloaded = downloaded
             updateNowPlaying(plan: newPlan, time: currentGlobalTime, timeline: newTimeline)
 
         case .timeUpdated(let globalTime, let segIdx):
@@ -549,21 +574,17 @@ public final class AudioPlayerModel {
     // with the rest of the OS-integration surface (audio session, Now Playing,
     // artwork). Every registration it makes is balanced by the two boundary
     // paths above, which cancel and clear `interruptionTask`, `routeChangeTask`,
-    // `mediaResetTask`, and `backgroundFlushTask` before this model is released.
+    // `mediaResetTask`, and every `lifecycleFlushTasks` entry before this model is
+    // released.
 
-    // MARK: - MPNowPlayingInfoCenter
+    // MARK: - MPNowPlayingInfoCenter / MPRemoteCommandCenter
     //
-    // `updateNowPlaying(plan:time:timeline:)`, `updateNowPlayingTime(_:)` and
-    // `updateNowPlayingPlayingState(_:)` live in `AudioPlayerModel+Platform.swift`
-    // with the rest of the OS-integration surface. They are lock-screen
-    // metadata only — they neither measure nor post listening time.
-
-    // MARK: - MPRemoteCommandCenter
-    //
-    // `setupRemoteCommands()` / `detachRemoteCommands()` live in
-    // `AudioPlayerModel+Platform.swift` with the rest of the OS-integration
-    // surface. `remoteCommandTargets` stays here because both boundary paths
-    // above must be able to prove every target has been detached.
+    // The Now Playing writers and `setupRemoteCommands()` /
+    // `detachRemoteCommands()` live in `AudioPlayerModel+Platform.swift` with
+    // the rest of the OS-integration surface; they are lock-screen metadata
+    // only and neither measure nor post listening time. `remoteCommandTargets`
+    // stays here because both boundary paths above must be able to prove every
+    // target has been detached.
 
     /// Deterministic package-test evidence that every retained lifecycle task
     /// and command target has been detached.
@@ -571,7 +592,7 @@ public final class AudioPlayerModel {
         sessionHeartbeatTask != nil || playerUpdatesTask != nil ||
             audioSessionSetupTask != nil || interruptionTask != nil ||
             routeChangeTask != nil || mediaResetTask != nil ||
-            backgroundFlushTask != nil || prefetchTask != nil ||
+            !lifecycleFlushTasks.isEmpty || prefetchTask != nil ||
             !sessionEventTasks.isEmpty || !remoteCommandTargets.isEmpty
     }
 }

@@ -56,11 +56,19 @@ public actor AudioPlayer {
 
     /// Next chapter's plan, prefetched for seamless auto-advance.
     var nextChapterPlan: AudioNarrationPlan?
-    /// Whether that prefetched plan came from a complete download.
-    var isNextChapterDownloaded = false
 
     /// Sleep-timer cancellation handle.
     var sleepTimerTask: Task<Void, Never>?
+
+    /// The sleep timer the listener actually chose.
+    ///
+    /// Kept because ``SleepTimerOption/endOfChapter`` has no timer to cancel:
+    /// it is a rule the chapter boundary has to consult. Without it
+    /// `handleChapterEnd` auto-advanced regardless, so "End of chapter" was a
+    /// control that changed nothing — and once the boundary began announcing
+    /// playback, it also left the lock screen reporting a chapter the listener
+    /// had asked the app to stop before.
+    var sleepTimerOption: SleepTimerOption = .off
 
     /// Whether we're in the middle of an expiry-recovery cycle (prevents recursion).
     var isRecovering: Bool = false
@@ -70,13 +78,6 @@ public actor AudioPlayer {
 
     /// Whether all segments in the plan have finished.
     var chapterEndReported: Bool = false
-
-    /// Whether the chapter now loaded is being played from a complete download.
-    ///
-    /// Set from what was actually resolved, never from a request that a download
-    /// was wanted: the model surfaces it, so a claim here is a claim the user
-    /// reads as "this plays without a connection".
-    var isCurrentChapterDownloaded = false
 
     /// Invalidates late async completions when the owning account scope ends.
     var lifecycleGeneration: UInt64 = 0
@@ -187,24 +188,8 @@ public actor AudioPlayer {
         let generation = lifecycleGeneration
         currentBookId = bookId
         currentChapterNumber = chapterNumber
-        // The caller's directory is an override; when there is none the
-        // repository resolves the account's own download store. Requiring every
-        // caller to supply one is why the offline path was unreachable: the one
-        // production `play(...)` call site had nothing to pass.
-        self.offlineDirectory = offlineDirectory ?? repository.offlineDirectory
+        self.offlineDirectory = offlineDirectory
         chapterEndReported = false
-
-        // A chapter whose plan is cached and whose every segment is on disk
-        // starts with NO network at all. Preferring the download is not just an
-        // airplane-mode fallback: a plan fetch for bytes the device already has
-        // is a billable round trip and one more way to fail on a bad link.
-        if let downloaded = repository.downloadedPlan(bookId: bookId, chapterNumber: chapterNumber) {
-            isCurrentChapterDownloaded = true
-            await applyPlan(downloaded, startAt: startAt)
-            guard generation == lifecycleGeneration else { throw CancellationError() }
-            return
-        }
-        isCurrentChapterDownloaded = false
 
         let fetchedPlan = try await repository.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
         try Task.checkCancellation()
@@ -239,7 +224,7 @@ public actor AudioPlayer {
         // Observe failures for expiry recovery.
         startNotificationObservers()
 
-        emit(.planLoaded(newPlan, timeline, downloaded: isCurrentChapterDownloaded))
+        emit(.planLoaded(newPlan, timeline))
     }
 
     /// Rebuilds the AVQueuePlayer queue starting from `segmentStartIndex`.
@@ -281,8 +266,31 @@ public actor AudioPlayer {
 
     // MARK: - Playback controls
 
+    /// Starts playback — and announces it ONLY when there is something to play.
+    ///
+    /// The guard is the difference between a measurement and an invention. This
+    /// actor's `.playingChanged(true)` is the single edge that starts
+    /// `AudioPlayerModel`'s wall-clock accrual and its 30 s reporting loop, and
+    /// the deployed route performs an unconditional `ADD totalActiveMs :delta`
+    /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`) on the number the
+    /// product shows as minutes read. Without the guard, a `play()` after a load
+    /// that FAILED — the lock-screen play button, `togglePlayPause`, an
+    /// interruption ending with `.shouldResume` — announced playback over an
+    /// empty `AVQueuePlayer` and billed every silent minute that followed, on a
+    /// chapter the listener never heard a second of. `currentBookId` is set
+    /// before the fetch, so the post even had a book to name.
+    ///
+    /// Both conditions are needed and neither is redundant: `plan` proves a
+    /// chapter was resolved, `currentItem` proves the queue actually holds it
+    /// (a rebuild that produced no items, a chapter whose every segment was
+    /// dropped). Nothing is emitted when they fail — silence is the truth here,
+    /// and the model keeps whatever failure phase it is already showing.
     public func play() {
         guard acceptsSessionWork else { return }
+        guard plan != nil, player.currentItem != nil else {
+            isPlaybackRequested = false
+            return
+        }
         isPlaybackRequested = true
         player.play()
         emit(.playingChanged(true))
@@ -308,6 +316,7 @@ public actor AudioPlayer {
 
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
+        sleepTimerOption = .off
         notificationTask?.cancel()
         notificationTask = nil
 
@@ -327,10 +336,8 @@ public actor AudioPlayer {
         currentBookId = ""
         currentChapterNumber = 0
         nextChapterPlan = nil
-        isNextChapterDownloaded = false
         isRecovering = false
         chapterEndReported = false
-        isCurrentChapterDownloaded = false
 
         emit(.playingChanged(false))
         for continuation in continuations.values {
@@ -428,14 +435,19 @@ public actor AudioPlayer {
         guard acceptsSessionWork else { return }
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
+        // Recorded even for `.off`, because the chapter boundary reads it.
+        sleepTimerOption = option
         guard option != .off else { return }
 
         switch option {
         case .off:
             break
         case .endOfChapter:
-            // Pause is triggered naturally when the last item finishes.
-            // We set a flag so `handleChapterEnd` pauses instead of auto-advancing.
+            // No timer to schedule: this option is a rule the chapter boundary
+            // applies (`handleChapterEnd` stops instead of auto-advancing).
+            // It used to fall through to nothing at all, which made the control
+            // decorative — the listener chose "stop at the end of this chapter"
+            // and the app played on.
             break
         case .minutes(let m):
             sleepTimerTask = Task {
@@ -561,14 +573,19 @@ public actor AudioPlayer {
     /// Test seam, and it is about a real hazard rather than tidiness:
     /// `updates()` registers its continuation from a detached `Task`, so a test
     /// that emits immediately after subscribing can observe NOTHING and still
-    /// pass — a green assertion about an emission that never arrived. Bounded so
-    /// a subscription that never lands fails the assertion instead of hanging
-    /// the suite.
-    func awaitSubscriberForTest(maxYields: Int = 10_000) async {
+    /// pass — a green assertion about an emission that never arrived.
+    ///
+    /// - Returns: `false` when the bound was reached with no subscriber. The
+    ///   caller MUST assert on it: a gate that merely returns after N yields
+    ///   lets the suite proceed on a false premise, and one that waits forever
+    ///   hangs a parallel run instead of failing it.
+    @discardableResult
+    func awaitSubscriberForTest(maxYields: Int = 10_000) async -> Bool {
         var yields = 0
         while continuations.isEmpty, yields < maxYields {
             yields += 1
             await Task.yield()
         }
+        return !continuations.isEmpty
     }
 }

@@ -19,94 +19,112 @@ public struct MiniPlayerBar: View {
         }
     }
 
+    /// A failure is NOT tappable-to-open, and that is deliberate rather than a
+    /// simplification. `NowPlayingView` renders a scrubber, transport controls
+    /// and a chapter title over `model.plan`, which is nil for exactly these
+    /// phases — opening it would present a screen pretending a chapter is ready.
+    /// It also un-nests the retry and dismiss buttons: inside a `Button`'s label
+    /// their taps went to the outer button, so neither control did what it said.
+    @ViewBuilder
     private var bar: some View {
-        Button {
-            showNowPlaying = true
-        } label: {
-            HStack(spacing: .cfSpacing12) {
-                // Micro artwork
-                let emoji = model.plan?.coverEmoji ?? "📚"
-                let hex = model.plan?.coverColor ?? "#3B82F6"
-                AudioArtworkView(
-                    emoji: emoji,
-                    color: Color(hex: hex),
-                    size: 40
-                )
-                .clipShape(RoundedRectangle(cornerRadius: .cfRadius8))
+        if model.phase.isFailure {
+            barContent
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(accessibilityLabel)
+        } else {
+            Button {
+                showNowPlaying = true
+            } label: {
+                barContent
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            #if canImport(UIKit)
+            .fullScreenCover(isPresented: $showNowPlaying) {
+                NowPlayingView()
+                    .environment(model)
+            }
+            #endif
+        }
+    }
 
-                // Titles. The chapter title is nil until a plan loads — and for
-                // a load that never succeeds it stays nil — so the phase says
-                // what is happening instead of leaving an empty bar.
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.plan?.chapterTitle ?? primaryFallbackTitle)
-                        .font(Font.cf(.subhead))
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(1)
-                    if let status = model.phase.statusMessage {
-                        Label {
-                            Text(status)
-                        } icon: {
-                            if let symbol = model.phase.statusSymbolName {
-                                Image(systemName: symbol)
-                            }
+    private var barContent: some View {
+        HStack(spacing: .cfSpacing12) {
+            // Micro artwork
+            let emoji = model.plan?.coverEmoji ?? "📚"
+            let hex = model.plan?.coverColor ?? "#3B82F6"
+            AudioArtworkView(
+                emoji: emoji,
+                color: Color(hex: hex),
+                size: 40
+            )
+            .clipShape(RoundedRectangle(cornerRadius: .cfRadius8))
+
+            // Titles. The chapter title is nil until a plan loads — and for
+            // a load that never succeeds it stays nil — so the phase says
+            // what is happening instead of leaving an empty bar.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.plan?.chapterTitle ?? primaryFallbackTitle)
+                    .font(Font.cf(.subhead))
+                    .foregroundStyle(Color.cfLabel)
+                    .lineLimit(1)
+                if let status = model.phase.statusMessage {
+                    Label {
+                        Text(status)
+                    } icon: {
+                        if let symbol = model.phase.statusSymbolName {
+                            Image(systemName: symbol)
                         }
+                    }
+                    .font(Font.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .lineLimit(1)
+                } else {
+                    Text(model.plan?.bookTitle ?? "")
                         .font(Font.cf(.caption))
                         .foregroundStyle(Color.cfSecondaryLabel)
                         .lineLimit(1)
-                    } else {
-                        Text(model.plan?.bookTitle ?? "")
-                            .font(Font.cf(.caption))
-                            .foregroundStyle(Color.cfSecondaryLabel)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer()
-
-                if model.phase.isFailure {
-                    retryButton
-                } else {
-                    // Progress indicator (thin ring)
-                    let fraction = model.timeline.fraction(at: model.currentGlobalTime)
-                    ZStack {
-                        Circle()
-                            .stroke(Color.cfSeparator, lineWidth: 2)
-                        Circle()
-                            .trim(from: 0, to: fraction)
-                            .stroke(Color.cfAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    .frame(width: 28, height: 28)
-                    .accessibilityHidden(true)
-
-                    // Play/pause
-                    Button {
-                        Task { await model.togglePlayPause() }
-                    } label: {
-                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                            .font(Font.cf(.headline))
-                            .foregroundStyle(Color.cfLabel)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
                 }
             }
-            .padding(.horizontal, .cfSpacing16)
-            .padding(.vertical, .cfSpacing8)
-            .background(.regularMaterial)
-            .overlay(alignment: .top) {
-                Divider()
+
+            Spacer()
+
+            if model.phase.isFailure {
+                retryButton
+                dismissButton
+            } else {
+                // Progress indicator (thin ring)
+                let fraction = model.timeline.fraction(at: model.currentGlobalTime)
+                ZStack {
+                    Circle()
+                        .stroke(Color.cfSeparator, lineWidth: 2)
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(Color.cfAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+
+                // Play/pause
+                Button {
+                    Task { await model.togglePlayPause() }
+                } label: {
+                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                        .font(Font.cf(.headline))
+                        .foregroundStyle(Color.cfLabel)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-        #if canImport(UIKit)
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NowPlayingView()
-                .environment(model)
+        .padding(.horizontal, .cfSpacing16)
+        .padding(.vertical, .cfSpacing8)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) {
+            Divider()
         }
-        #endif
     }
 
     /// The retry affordance. Shown only when there is a request to replay, so
@@ -128,6 +146,25 @@ public struct MiniPlayerBar: View {
         }
     }
 
+    /// The way out. A failure phase is otherwise permanent: this bar is owned by
+    /// the root tab view, so one failed Listen pinned "Audio unavailable" above
+    /// EVERY tab for the rest of the session, and nothing but a successful load
+    /// could clear it. Always offered alongside the retry, because a user who
+    /// has read the message and does not want to try again still has to be able
+    /// to put it away.
+    private var dismissButton: some View {
+        Button {
+            model.dismissPlaybackFailure()
+        } label: {
+            Image(systemName: "xmark")
+                .font(Font.cf(.footnote))
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss audio message")
+    }
+
     /// What the first line says before a plan exists.
     private var primaryFallbackTitle: String {
         switch model.phase {
@@ -140,10 +177,12 @@ public struct MiniPlayerBar: View {
     /// failure must not be announced as a playing chapter.
     private var accessibilityLabel: String {
         let title = model.plan?.chapterTitle ?? primaryFallbackTitle
-        if let status = model.phase.statusMessage {
-            return "Audio player — \(title). \(status). Tap to open."
+        guard let status = model.phase.statusMessage else {
+            return "Audio player — \(title). Tap to open."
         }
-        return "Audio player — \(title). Tap to open."
+        // A failure bar does not open anything, so it must not say it does.
+        let action = model.phase.isFailure ? "" : " Tap to open."
+        return "Audio player — \(title). \(status).\(action)"
     }
 }
 

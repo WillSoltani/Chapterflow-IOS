@@ -16,42 +16,18 @@ public protocol AudioRepository: Sendable {
     /// Call again to refresh presigned URLs after a 403/expiry error.
     func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan
 
-    /// Downloads a single segment asset to a local file and returns its URL.
-    ///
-    /// - Parameters:
-    ///   - remoteURL: Presigned source URL (call after fetching a fresh plan).
-    ///   - segmentId: Stable identifier used as the local filename.
-    ///   - directory: Directory to store the file in.
-    /// - Returns: The local file URL.
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL
-
     /// Returns the local file URL for a downloaded segment, or `nil` if not cached.
     /// Implemented as `nonisolated` on actor types (file-system check only, no actor state).
+    ///
+    /// `downloadSegment(remoteURL:segmentId:to:)` used to sit beside this and has
+    /// been REMOVED (AGENTS §3): its only caller was `AudioPlayer.downloadChapter`,
+    /// which this package deleted because nothing in production reached it and
+    /// because it wrote audio assets into storage owned by `DownloadManager` —
+    /// the single owner that enforces the storage cap, LRU eviction, the
+    /// Wi-Fi-only policy and the records the Settings storage figure is computed
+    /// from. Reading a file that owner put on disk is safe; writing one around it
+    /// is not, so only the read survives.
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL?
-
-    /// The account-scoped directory downloaded segments resolve against, or
-    /// `nil` when this composition has no offline storage.
-    ///
-    /// Resolved by the repository rather than passed in by every caller: the
-    /// only production `play(...)` call site never had a directory to pass, so
-    /// the whole offline path was unreachable and a downloaded chapter still
-    /// demanded the network.
-    nonisolated var offlineDirectory: URL? { get }
-
-    /// The plan of a chapter that can be played with NO network — cached from a
-    /// previous successful fetch, and only when every segment it names is
-    /// present on disk.
-    ///
-    /// Returning a plan whose assets are missing would be a download claim the
-    /// device cannot back (AGENTS §15): playback would fall through to presigned
-    /// URLs that are expired, offline, or both. `nil` means "not playable
-    /// offline", never "not downloaded" — the caller must not turn it into a
-    /// user-facing claim about downloads.
-    nonisolated func downloadedPlan(bookId: String, chapterNumber: Int) -> AudioNarrationPlan?
 
     /// Posts a listening-session event (start/heartbeat/end) to count audio time
     /// toward the user's reading sessions and streak.
@@ -76,12 +52,10 @@ public protocol AudioRepository: Sendable {
     ///
     /// This is what stops measured listening from recording zero minutes when
     /// nothing can transmit it: a link that dies mid-chapter, a post the server
-    /// refuses, a chapter finished seconds before the app is killed, and — since
-    /// ``downloadedPlan(bookId:chapterNumber:)`` made offline playback reachable —
-    /// a commute listened to from a downloaded chapter with the radio off. The
-    /// row survives the process and is replayed by
-    /// ``MutationKind/listeningSession`` dispatch, still carrying the instant the
-    /// interval ended so it lands on the day it was listened to.
+    /// refuses, a chapter finished seconds before the app is killed. The row
+    /// survives the process and is replayed by ``MutationKind/listeningSession``
+    /// dispatch, still carrying the instant the interval ended so it lands on the
+    /// day it was listened to.
     ///
     /// The row identity is `audio-session:<bookId>:<chapterNumber>:<sessionId>:<token>`
     /// over a unique column, so re-offering the same interval is a no-op rather
@@ -102,17 +76,4 @@ public protocol AudioRepository: Sendable {
         sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool
-}
-
-public extension AudioRepository {
-    /// Default for a composition with nowhere durable to read from — a preview,
-    /// or a test double that is not exercising offline playback. It answers
-    /// "there is no offline storage here", which is true of such a composition;
-    /// it never answers "not downloaded" on behalf of one that has storage.
-    nonisolated var offlineDirectory: URL? { nil }
-
-    /// Default for the same compositions: nothing is playable offline.
-    nonisolated func downloadedPlan(bookId: String, chapterNumber: Int) -> AudioNarrationPlan? {
-        nil
-    }
 }

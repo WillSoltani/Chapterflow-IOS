@@ -265,6 +265,32 @@ struct ListeningTimeAccountingTests {
         #expect(json["deltaMs"] as? Int == 45_000)
     }
 
+    // MARK: - Which reading DAY an increment lands on
+
+    @Test("a live post carries the instant the interval ended")
+    func livePostCarriesOccurredAt() async throws {
+        // The deployed route buckets by `occurredAt`
+        // (`app/app/api/book/me/reading-sessions/route.ts:56-60`) and defaults
+        // to server NOW when the key is absent. The live producer used to send
+        // a bare duration, so the reading day was whatever day the request
+        // happened to arrive on — and an increment can arrive late: a refused
+        // one is banked and answered for up to 24 h later.
+        let clock = Clock()
+        let repository = FakeAudioRepository()
+        let model = try await makeLoadedModel(clock: clock, repository: repository)
+        beginSession(model)
+
+        clock.advance(30)
+        let ended = clock.now
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        #expect(await repository.postedListeningSeconds == [30.0])
+        #expect(await repository.postedOccurredAt == [ended])
+
+        await model.stopForSessionBoundary()
+    }
+
     // MARK: - Chapter changes
 
     @Test("listening the server has not accepted survives picking another chapter")
@@ -422,14 +448,6 @@ private actor CancelledInFlightRepository: AudioRepository {
         try await base.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
     }
 
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        try await base.downloadSegment(remoteURL: remoteURL, segmentId: segmentId, to: directory)
-    }
-
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {
         base.localURL(for: segmentId, in: directory)
     }
@@ -510,14 +528,6 @@ private actor SlowLoadingRepository: AudioRepository {
             chargeLoadLatency()
         }
         return try await base.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
-    }
-
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        try await base.downloadSegment(remoteURL: remoteURL, segmentId: segmentId, to: directory)
     }
 
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {

@@ -45,13 +45,6 @@ public struct NowPlayingView: View {
                         .padding(.horizontal, .cfSpacing24)
                         .padding(.bottom, .cfSpacing24)
 
-                    // Loading / reconnecting / offline / error, and what to do
-                    // about it. Nothing here used to be shown at all: the whole
-                    // screen rendered as though a chapter were ready.
-                    statusSection
-                        .padding(.horizontal, .cfSpacing24)
-                        .padding(.bottom, .cfSpacing24)
-
                     // Scrubber
                     scrubberSection
                         .padding(.horizontal, .cfSpacing24)
@@ -127,59 +120,6 @@ public struct NowPlayingView: View {
             Text(model.plan?.bookTitle ?? "")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
-        }
-    }
-
-    /// The honest state of the player, with the one action that can change it.
-    ///
-    /// Every branch is reachable: `.loading` on entry, `.recovering` when a
-    /// presigned URL expires mid-chapter, `.offline` when the device cannot
-    /// reach the server and this chapter is not downloaded, `.error` for
-    /// everything the server did answer. `.ready` shows the offline badge when
-    /// the chapter is playing from a download, so "this keeps working without a
-    /// connection" is stated where the listener can see it.
-    @ViewBuilder
-    private var statusSection: some View {
-        switch model.phase {
-        case .idle, .ready:
-            if model.isDownloaded {
-                Label("Downloaded — plays without a connection", systemImage: "arrow.down.circle.fill")
-                    .font(Font.cf(.footnote))
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .accessibilityElement(children: .combine)
-            }
-        case .loading, .recovering:
-            HStack(spacing: .cfSpacing8) {
-                ProgressView()
-                Text(model.phase.statusMessage ?? "")
-                    .font(Font.cf(.footnote))
-                    .foregroundStyle(Color.cfSecondaryLabel)
-            }
-            .accessibilityElement(children: .combine)
-        case .offline, .error:
-            VStack(spacing: .cfSpacing12) {
-                Label {
-                    Text(model.phase.statusMessage ?? "")
-                        .multilineTextAlignment(.center)
-                } icon: {
-                    if let symbol = model.phase.statusSymbolName {
-                        Image(systemName: symbol)
-                    }
-                }
-                .font(Font.cf(.callout))
-                .foregroundStyle(Color.cfLabel)
-
-                if model.canRetryPlayback {
-                    Button("Try again") {
-                        Task { await model.retryLastPlay() }
-                    }
-                    .font(Font.cf(.subhead))
-                    .foregroundStyle(Color.cfAccent)
-                    .frame(minWidth: 44, minHeight: 44)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .contain)
         }
     }
 

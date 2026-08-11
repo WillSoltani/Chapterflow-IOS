@@ -1,8 +1,77 @@
 @preconcurrency import AVFoundation
 import Foundation
+import Models
 import Networking
 
 extension AudioPlayer {
+
+    // MARK: - Auto-advance
+    //
+    // Relocated from `AudioPlayer.swift` (which is at its 600-line budget) with
+    // behaviour unchanged apart from the two fixes noted below. It belongs next
+    // to the expiry recovery: both are things this actor does in reaction to an
+    // `AVPlayerItem` notification, and both re-enter the repository.
+
+    /// Prefetches the next chapter's plan so auto-advance is seamless.
+    /// Called by ``AudioPlayerModel`` after the current chapter loads successfully.
+    public func prefetchNextChapter() async {
+        guard acceptsSessionWork, let plan else { return }
+        let generation = lifecycleGeneration
+        let next = plan.chapterNumber + 1
+        do {
+            let fetchedPlan = try await remoteRepository.fetchPlan(
+                bookId: plan.bookId,
+                chapterNumber: next
+            )
+            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            nextChapterPlan = fetchedPlan
+        } catch {
+            if generation == lifecycleGeneration {
+                nextChapterPlan = nil
+            }
+        }
+    }
+
+    func handleChapterEnd() async {
+        guard acceptsSessionWork, !chapterEndReported else { return }
+        let generation = lifecycleGeneration
+        chapterEndReported = true
+        sleepTimerTask?.cancel()
+        emit(.chapterEnded(bookId: currentBookId, chapterNumber: currentChapterNumber))
+
+        // "End of chapter" is a stop, and it is checked BEFORE the advance.
+        // The option used to be recorded nowhere, so the boundary advanced
+        // anyway: the listener's chosen stop never happened, and once the
+        // advance began announcing playback (below) the lock screen reported a
+        // chapter they had asked the app not to start.
+        guard sleepTimerOption != .endOfChapter else {
+            pause()
+            return
+        }
+
+        // Auto-advance if next plan is ready.
+        if let next = nextChapterPlan {
+            plan = next
+            currentChapterNumber = next.chapterNumber
+            chapterEndReported = false
+            let hints = next.segments.map { $0.durationSeconds ?? 60.0 }
+            timeline = AudioTimeline(durations: hints)
+            await rebuildQueue(from: 0, localOffset: 0)
+            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
+            emit(.planLoaded(next, timeline))
+            // `play()`, not `player.play()`. Starting the next chapter is a
+            // playback intent this actor formed on its own, and the actor is the
+            // sole authority for that intent: driving `AVQueuePlayer` directly
+            // emitted no `.playingChanged(true)`, so the model kept a PARKED
+            // accrual and a paused lock screen while audio played — every
+            // auto-advanced chapter credited zero listening.
+            play()
+            // Schedule next-next prefetch so the chain continues.
+            Task { await self.prefetchNextChapter() }
+        } else {
+            pause()
+        }
+    }
 
     // MARK: - Expiry recovery
     //
@@ -34,17 +103,13 @@ extension AudioPlayer {
             )
             guard generation == lifecycleGeneration, !Task.isCancelled else { return }
             plan = freshPlan
-            // This plan came off the network, whatever the last one was. A
-            // recovered chapter that still claimed "plays without a connection"
-            // would be a promise the refetch just proved false.
-            isCurrentChapterDownloaded = false
             let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             await seekInternal(to: savedTime)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            emit(.planLoaded(freshPlan, timeline, downloaded: isCurrentChapterDownloaded))
+            emit(.planLoaded(freshPlan, timeline))
             // Recovery resumes only what was requested, and says so. The refetch
             // and rebuild above are SILENT: the model parks on `.recovering` and
             // stays parked until this announcement, so the network stretch is
@@ -63,17 +128,18 @@ extension AudioPlayer {
         }
     }
     // `downloadChapter(bookId:chapterNumber:to:progress:)` used to live here and
-    // has been removed. It had no caller in production (AGENTS §3), and it wrote
-    // audio assets into storage owned by `DownloadManager` — the single owner
-    // that enforces the storage cap, LRU eviction, the Wi-Fi-only policy and the
-    // records the Settings storage figure is computed from. Files written around
-    // that owner cannot be counted, evicted or deleted by it.
+    // has been removed, together with the `AudioRepository.downloadSegment` it
+    // was the only caller of. It had no caller in production (AGENTS §3), and it
+    // wrote audio assets into storage owned by `DownloadManager` — the single
+    // owner that enforces the storage cap, LRU eviction, the Wi-Fi-only policy
+    // and the records the Settings storage figure is computed from. Files
+    // written around that owner cannot be counted, evicted or deleted by it.
     //
-    // Playback of what that owner downloaded is handled instead:
-    // `loadChapter` prefers ``AudioRepository/downloadedPlan(bookId:chapterNumber:)``
-    // over any fetch, and resolves each segment through
-    // ``AudioRepository/localURL(for:in:)``, which reads `DownloadManager`'s own
-    // `audio_<segmentId>` key.
+    // Playing what that owner downloaded is a real gap and is NOT closed here:
+    // it is routed in the drift ledger (audio-plan.get, dimension
+    // offline_playback), because the plan metadata a downloaded chapter needs to
+    // start offline has to be owned, sized and reclaimed by `DownloadManager` /
+    // `DownloadInventory` like every other downloaded byte.
 
     /// Posts one measured listening increment.
     ///

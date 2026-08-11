@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import Testing
 @testable import AIFeature
@@ -104,7 +105,14 @@ struct AudioSessionBoundaryTests {
         #expect(model.currentSegmentIndex == 0)
         #expect(model.isPlaying == false)
         #expect(model.sleepTimer == .off)
-        #expect(model.isDownloaded == false)
+        // `isDownloaded` was asserted here and the property no longer exists.
+        // Its only writer was `downloadChapter`, which this package removed as
+        // unreachable production surface (AGENTS §3) — a second writer into the
+        // store `DownloadManager` owns — so the flag could only ever read
+        // `false`. The retry request that replaced it as cleared-at-teardown
+        // state is asserted instead: it names the LEAVING account's chapter, and
+        // the next account must not be able to replay it.
+        #expect(model.canRetryPlayback == false)
         #expect(model.showMiniPlayer == false)
         #expect(model.hasRetainedSessionWorkForTest == false)
         #expect(await player.hasAccountPlaybackStateForTest == false)
@@ -181,7 +189,7 @@ struct AudioSessionBoundaryTests {
 
     @Test("reversible pause uses actor-authoritative playback intent")
     @MainActor
-    func reversiblePauseUsesAuthoritativePlaybackIntent() async {
+    func reversiblePauseUsesAuthoritativePlaybackIntent() async throws {
         let suite = "AudioSessionBoundaryTests.authority.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -201,6 +209,14 @@ struct AudioSessionBoundaryTests {
 
         // Conversely, an actor-accepted play wins even before its stream update
         // reaches the model, and a failed sign-out resumes it exactly once.
+        //
+        // The chapter load is what makes this an ACCEPTED play rather than a
+        // requested one: `play()` refuses — and announces nothing — when no
+        // chapter is loaded and the queue is empty, because that announcement is
+        // what starts billing listening time against silence. The assertions
+        // below are unchanged; only the fixture now reaches the state they
+        // describe.
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
         await player.play()
         let actualPlaybackResult = await model.pauseForSessionBoundary()
         #expect(actualPlaybackResult)
@@ -283,14 +299,6 @@ private actor BlockingAudioRepository: AudioRepository {
         fetchRelease = nil
     }
 
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        directory.appending(path: "\(segmentId).mp3")
-    }
-
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? { nil }
 
     func postAudioSessionEvent(
@@ -313,4 +321,205 @@ private actor BlockingAudioRepository: AudioRepository {
         false
     }
 
+}
+
+// MARK: - Failure visibility
+
+// WP-AUDIO-02 — the failure that used to be silent.
+//
+// When `loadChapter` failed, `plan` stayed nil, the mini-player gated ITSELF off
+// on that nil plan, and a tapped Listen produced NOTHING: no message, no retry,
+// no explanation (AGENTS §14). The bar now shows on the phase instead — which
+// makes a second obligation: a state the user cannot leave is not a fix, so the
+// failure must also be dismissable.
+
+@MainActor
+@Suite("Audio failure visibility")
+struct AudioFailureVisibilityTests {
+
+    private static let bookId = "b-atomic-habits"
+
+    @Test("a load that fails offline is visible, named and retryable")
+    func failedLoadIsVisible() async throws {
+        let clock = AudioListeningClock()
+        let repository = FakeAudioRepository(errorToThrow: URLError(.notConnectedToInternet))
+        let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
+
+        await model.play(bookId: Self.bookId, chapterNumber: 1)
+
+        // The bar appears at all — its old gate required a loaded plan, which a
+        // failed load never produces.
+        #expect(model.showMiniPlayer)
+        #expect(model.phase == .offline)
+        #expect(model.phase.statusMessage?.isEmpty == false)
+        #expect(model.phase.statusSymbolName != nil)
+        #expect(model.canRetryPlayback)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a server refusal is reported as itself, not as being offline")
+    func serverRefusalIsNotCalledOffline() {
+        // Telling a listener to check their connection when the server answered
+        // and said no sends them to fix something that is not broken.
+        #expect(AudioPlayerPhase.forFailure(AppError.offline) == .offline)
+        #expect(AudioPlayerPhase.forFailure(URLError(.notConnectedToInternet)) == .offline)
+        #expect(AudioPlayerPhase.isConnectivityFailure(AppError.notFound) == false)
+        #expect(
+            AudioPlayerPhase.isConnectivityFailure(
+                AppError.server(code: "x", message: "y", requestId: nil)
+            ) == false
+        )
+        if case .error = AudioPlayerPhase.forFailure(AppError.notFound) {} else {
+            Issue.record("a server refusal must keep its own description")
+        }
+    }
+
+    @Test("the offline message promises nothing about downloads")
+    func offlineMessageMakesNoDownloadClaim() {
+        // This app cannot yet play a chapter's audio without a connection
+        // (drift ledger: audio-plan.get [offline_playback]). A message telling a
+        // listener that downloaded chapters play offline would send them out of
+        // range on a promise the device cannot keep.
+        let message = AudioPlayerPhase.offline.statusMessage ?? ""
+        #expect(message.isEmpty == false)
+        #expect(message.lowercased().contains("download") == false)
+    }
+
+    @Test("a failed Listen can be dismissed, and does not come back")
+    func failureIsDismissable() async throws {
+        // The bar is owned by the ROOT tab view, so before this a single failed
+        // Listen pinned "Audio unavailable" above every tab for the rest of the
+        // session, with no control that could remove it.
+        let clock = AudioListeningClock()
+        let repository = FakeAudioRepository(errorToThrow: URLError(.notConnectedToInternet))
+        let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
+        await model.play(bookId: Self.bookId, chapterNumber: 1)
+        #expect(model.showMiniPlayer)
+
+        model.dismissPlaybackFailure()
+
+        #expect(model.phase == .idle)
+        #expect(model.showMiniPlayer == false)
+        // Nothing left on screen to retry from, so nothing claims one is possible.
+        #expect(model.canRetryPlayback == false)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("dismiss is refused while a chapter is actually playing")
+    func dismissCannotHideLivePlayback() async throws {
+        // It is a way out of a failure, not a second stop button: hiding a bar
+        // over audio that is still playing would be a lie in the other direction.
+        let clock = AudioListeningClock()
+        let repository = FakeAudioRepository()
+        let model = try await AudioListeningHarness.makeLoadedModel(
+            clock: clock, repository: repository
+        )
+        AudioListeningHarness.beginSession(model)
+
+        model.dismissPlaybackFailure()
+
+        #expect(model.phase == .ready)
+        #expect(model.showMiniPlayer)
+        #expect(model.plan != nil)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("retry replays the same chapter, and succeeds when the link returns")
+    func retryReplaysTheSameChapter() async throws {
+        let clock = AudioListeningClock()
+        let repository = FlakyPlanRepository()
+        let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
+
+        await model.play(bookId: Self.bookId, chapterNumber: 4, startAt: 90)
+        #expect(model.phase == .offline)
+
+        await repository.setFailing(false)
+        await model.retryLastPlay()
+
+        #expect(model.phase.isFailure == false)
+        // The SAME chapter, not chapter 1 and not the last one that worked.
+        #expect(await repository.requestedChapters.filter { $0 == 4 }.count == 2)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a retry after a finalized boundary does nothing")
+    func retryIsRefusedAfterTeardown() async throws {
+        let clock = AudioListeningClock()
+        let repository = FlakyPlanRepository()
+        let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
+        await model.play(bookId: Self.bookId, chapterNumber: 4)
+        let attempts = await repository.requestedChapters.count
+
+        await model.stopForSessionBoundary()
+        await model.retryLastPlay()
+
+        #expect(await repository.requestedChapters.count == attempts)
+        #expect(model.phase == .idle)
+    }
+
+    @Test("a stopped player shows nothing")
+    func stoppedPlayerIsIdle() async throws {
+        // The looser mini-player gate must not resurrect a bar for an account
+        // that has gone away.
+        let clock = AudioListeningClock()
+        let repository = FakeAudioRepository(errorToThrow: URLError(.notConnectedToInternet))
+        let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
+        await model.play(bookId: Self.bookId, chapterNumber: 1)
+        #expect(model.showMiniPlayer)
+
+        await model.stopForSessionBoundary()
+
+        #expect(model.phase == .idle)
+        #expect(model.showMiniPlayer == false)
+        #expect(model.canRetryPlayback == false)
+    }
+}
+
+/// A link that is down and then comes back, recording exactly what was asked for.
+private actor FlakyPlanRepository: AudioRepository {
+    private let base = FakeAudioRepository()
+    private var isFailing = true
+    private(set) var requestedChapters: [Int] = []
+
+    func setFailing(_ failing: Bool) { isFailing = failing }
+
+    func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
+        requestedChapters.append(chapterNumber)
+        if isFailing { throw URLError(.notConnectedToInternet) }
+        return .makeFake(bookId: bookId, chapterNumber: chapterNumber)
+    }
+
+    nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? { nil }
+
+    func postAudioSessionEvent(
+        event: String,
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String?,
+        increment: ReadingSessionIncrement
+    ) async throws {
+        try await base.postAudioSessionEvent(
+            event: event,
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            sessionId: sessionId,
+            increment: increment
+        )
+    }
+
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await base.enqueueUnpostedListeningSession(
+            bookId: bookId, chapterNumber: chapterNumber,
+            sessionId: sessionId, post: post
+        )
+    }
 }

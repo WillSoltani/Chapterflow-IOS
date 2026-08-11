@@ -1,4 +1,3 @@
-import AIFeature
 import Foundation
 import Models
 import Persistence
@@ -185,7 +184,6 @@ extension BackgroundStore {
         record.downloadedAudioSegmentCount = presentSegments
         record.totalBytes = segmentBytes + chapterBytes
             + reclaimableSidecarBytes(bookId: bid, userId: uid)
-            + DownloadedAudioPlanStore.storedBytes(bookId: bid, in: fileStore)
 
         if record.status == .downloaded, !Self.isComplete(record) {
             record.status = .failed

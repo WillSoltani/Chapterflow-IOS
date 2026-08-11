@@ -14,14 +14,13 @@ public actor FakeAudioRepository: AudioRepository {
     public var planToReturn: AudioNarrationPlan
     /// When non-nil, `fetchPlan` throws this error instead.
     public var errorToThrow: Error?
-    /// Simulated download delay (seconds).
+    /// Simulated fetch delay (seconds).
     public var downloadDelay: Double
 
     // MARK: - Observation
 
     public private(set) var fetchCallCount: Int = 0
     public private(set) var planFetchHistory: [(bookId: String, chapterNumber: Int)] = []
-    public private(set) var downloadCallCount: Int = 0
     public private(set) var sessionEventCount: Int = 0
 
     /// One recorded delivery to
@@ -55,28 +54,14 @@ public actor FakeAudioRepository: AudioRepository {
 
     // MARK: - Init
 
-    /// - Parameters:
-    ///   - downloadedPlans: chapters this fake reports as fully downloaded, so a
-    ///     test can exercise a start that needs no network at all.
-    ///   - offlineDirectory: the directory those downloads resolve against.
     public init(
         plan: AudioNarrationPlan = .makeFake(),
         errorToThrow: Error? = nil,
-        downloadDelay: Double = 0,
-        downloadedPlans: [AudioNarrationPlan] = [],
-        offlineDirectory: URL? = nil
+        downloadDelay: Double = 0
     ) {
         self.planToReturn = plan
         self.errorToThrow = errorToThrow
         self.downloadDelay = downloadDelay
-        self.downloadedPlans = Dictionary(
-            downloadedPlans.map { ("\($0.bookId)#\($0.chapterNumber)", $0) },
-            uniquingKeysWith: { _, latest in latest }
-        )
-        // A download with nowhere to live is not a download: default the
-        // directory whenever plans were supplied, so a fixture cannot half-exist.
-        self.offlineDirectory = offlineDirectory
-            ?? (downloadedPlans.isEmpty ? nil : URL(fileURLWithPath: "/fake-audio-downloads"))
     }
 
     // MARK: - AudioRepository
@@ -91,42 +76,9 @@ public actor FakeAudioRepository: AudioRepository {
         return planToReturn
     }
 
-    public func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        downloadCallCount += 1
-        // Return a fake local URL — tests don't need real files.
-        return directory.appending(path: "\(segmentId).mp3")
-    }
-
     public nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {
-        // By default report nothing is cached (allows download path testing).
+        // By default report nothing is cached.
         return nil
-    }
-
-    // MARK: - Offline fixtures
-
-    /// The directory downloaded segments would resolve against, or `nil` for a
-    /// composition with no offline storage (the default).
-    public nonisolated let offlineDirectory: URL?
-
-    /// Plans this fake reports as playable with NO network, keyed by
-    /// `<bookId>#<chapterNumber>`. Empty by default: a fake claims a download
-    /// only when a test has actually given it one.
-    ///
-    /// Immutable, and read through `nonisolated` members, because the player
-    /// resolves a download synchronously while loading — exactly as the live
-    /// file-system checks are — and because an immutable `Sendable` value needs
-    /// no lock and no concurrency escape hatch to be read from anywhere.
-    private nonisolated let downloadedPlans: [String: AudioNarrationPlan]
-
-    public nonisolated func downloadedPlan(
-        bookId: String,
-        chapterNumber: Int
-    ) -> AudioNarrationPlan? {
-        downloadedPlans["\(bookId)#\(chapterNumber)"]
     }
 
     public func postAudioSessionEvent(
@@ -148,6 +100,8 @@ public actor FakeAudioRepository: AudioRepository {
             )
         )
     }
+
+    // MARK: - Durable listening rows
 
     /// One row this fake made durable.
     public struct DurableListeningRow: Sendable, Equatable {
