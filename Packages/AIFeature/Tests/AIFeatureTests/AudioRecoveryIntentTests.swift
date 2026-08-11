@@ -248,6 +248,109 @@ struct AudioRecoveryIntentTests {
         #expect(stopped < announced, "the failure was announced over a running player")
     }
 
+    // MARK: - The boundary releases the guard NOW, not eventually
+
+    @Test("a failure answers while the recovery a boundary invalidated is still in flight")
+    func failuresAreAnsweredWhileABoundaryInvalidatedRecoveryIsStillParked() async throws {
+        // The test above releases the guard by letting the stranded recovery RUN
+        // TO COMPLETION — which the `defer` in `handleItemFailure` now does on
+        // its own, from every exit. That is not what
+        // `discardRecoveryStrandedByBoundary()` is for, and with only that test
+        // the call could be deleted with nothing going red.
+        //
+        // What it is for is the GAP: a recovery the boundary invalidated is
+        // still parked inside its refetch, and against a dead link that is tens
+        // of seconds. Its `defer` fires when the network finally answers, and
+        // until then the `!isRecovering` guard at the top of `handleItemFailure`
+        // discards every failure the resumed scope reports — while a failed
+        // segment does NOT stop the segments queued behind it. So the resumed
+        // listener would keep a rolling queue with nothing told to the model, the
+        // lock screen or the accrual, for as long as the dead link takes.
+        //
+        // This test therefore never lets the stale recovery finish: the gate is
+        // held open for the whole run and `gateTimedOut` is asserted false while
+        // the claims are being made, which is what proves the refetch was still
+        // in flight when the new failure was answered.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        // A longer hold than the default: the assertions below have wall-clock
+        // bounds of their own, and a fixture that gave up underneath them would
+        // release the recovery early and quietly test the other mechanism.
+        let repository = GatedRecoveryRepository(plan: fixture.plan, holdBound: 10_000)
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+
+        await player.play()
+        await repository.armGate()
+        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let recovery = Task { await player.handleItemFailure(error: expiry) }
+
+        var turns = 0
+        while await repository.recoveryFetchStarted == false, turns < 10_000 {
+            turns += 1
+            await Task.yield()
+        }
+        #expect(await repository.recoveryFetchStarted, "the recovery refetch never started")
+
+        // The account sheet opens mid-recovery, and the listener dismisses it.
+        // The recovery is now invalidated — its generation is stale twice over —
+        // but it is still sitting in the refetch it started before the sheet.
+        _ = await player.pauseForSessionBoundary()
+        await player.resumeAfterSessionBoundary()
+
+        // THE CLAIM, directly: the resumed scope does not carry an invalidated
+        // recovery's guard, and does not have to wait for a dead link to time
+        // out before it stops carrying it.
+        #expect(
+            await player.isRecoveringForTest == false,
+            "the boundary left an invalidated recovery holding the re-entrancy guard"
+        )
+
+        let updates = await player.updates()
+        let collected = Task { await AudioTransportLog.collect(updates) }
+        #expect(await player.awaitSubscriberForTest())
+
+        await player.play()
+        #expect(await AudioTransportFixtures.awaitRate(1, on: player), "playback never resumed")
+
+        // A segment of the resumed chapter fails the way `isLikelyExpiry`
+        // rejects: terminal, and it must be answered NOW rather than discarded
+        // until the parked refetch happens to return.
+        await player.handleItemFailure(error: nil)
+        #expect(
+            await AudioTransportFixtures.awaitRate(0, on: player),
+            "the failure was discarded by a recovery the boundary had invalidated"
+        )
+        #expect(await player.isPlaybackRequestedForTest == false)
+        // Made while the stale refetch is demonstrably STILL in flight — the
+        // whole point of the claim. Asserted before the gate is opened, because
+        // afterwards it says nothing.
+        #expect(
+            await repository.gateTimedOut == false,
+            "the stale recovery ended on its own before the claim was made"
+        )
+
+        // Let the abandoned recovery answer, and confirm it stays abandoned: its
+        // generation is stale, so it touches neither the transport nor the guard
+        // the resumed scope is using.
+        await repository.openGate()
+        await recovery.value
+        #expect(await player.isPlaybackRequestedForTest == false)
+        #expect(await player.isRecoveringForTest == false)
+
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+        let stopped = try #require(
+            seen.firstIndex(of: "playing:false"),
+            "the failure stopped nothing"
+        )
+        let announced = try #require(
+            seen.firstIndex(where: { $0.hasPrefix("error:") }),
+            "the failure was never announced"
+        )
+        #expect(stopped < announced, "the failure was announced over a running player")
+    }
+
     // MARK: - A cancelled recovery must not keep the guard either
 
     @Test("a failure still answers after a cancelled recovery whose refetch succeeded")

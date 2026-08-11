@@ -208,24 +208,42 @@ extension AudioPlayer {
             // expired, is not resumed behind their back.
             reconcileTransportToIntent()
         } catch {
-            if generation == lifecycleGeneration {
-                // `pause()` rather than `suspendTransport()`, because this is
-                // terminal: the session is over, and an intent left standing
-                // would be an instruction with nothing left to carry it out.
-                //
-                // It is NOT made redundant by the stop that opened the recovery:
-                // this actor suspended across the refetch, and `play()` is
-                // reachable during that window — `AudioPlayerModel.togglePlayPause`
-                // and the lock-screen play target call it with no phase guard, as
-                // does an interruption that ends with `.shouldResume`. The queue
-                // still holds the items the expired plan built, so such a play
-                // really restarts audio. The refetch then failed, so nothing will
-                // rebuild the queue, and announcing a terminal failure over a
-                // running `AVQueuePlayer` would leave audio playing with no
-                // transport anywhere in the app to stop it.
-                pause()
-                emit(.error("Could not refresh audio: \(error.localizedDescription)"))
-            }
+            // ABANDONED, exactly as on the success path above — and the guard is
+            // symmetric with it for the same reason: cancellation of this
+            // recovery is not a failure of the chapter, it is another load
+            // taking ownership. `loadChapter` never bumps `lifecycleGeneration`,
+            // so the generation alone cannot tell the two apart; `applyPlan`
+            // restarts `startNotificationObservers()`, which cancels the group
+            // this recovery is a child of, and on the live path the cancelled
+            // fetch THROWS (`APIClient` normalises both `CancellationError` and
+            // `URLError.cancelled` into `CancellationError`).
+            //
+            // Without `!Task.isCancelled` the listener who picks another chapter
+            // while "Reconnecting…" is up loses it: the new plan lands, the model
+            // calls `play()` and the new chapter starts, and then this catch —
+            // for a chapter nobody is playing any more — clears the freshly
+            // formed intent, stops the `AVQueuePlayer` and ends the session with
+            // `.error`, leaving a healthy loaded chapter under "Audio
+            // unavailable" with no transport at all (the failure bar offers
+            // dismiss once `!isPlaying`). The `defer` above still releases the
+            // guard, so the next failure is answered.
+            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            // `pause()` rather than `suspendTransport()`, because this is
+            // terminal: the session is over, and an intent left standing
+            // would be an instruction with nothing left to carry it out.
+            //
+            // It is NOT made redundant by the stop that opened the recovery:
+            // this actor suspended across the refetch, and `play()` is
+            // reachable during that window — `AudioPlayerModel.togglePlayPause`
+            // and the lock-screen play target call it with no phase guard, as
+            // does an interruption that ends with `.shouldResume`. The queue
+            // still holds the items the expired plan built, so such a play
+            // really restarts audio. The refetch then failed, so nothing will
+            // rebuild the queue, and announcing a terminal failure over a
+            // running `AVQueuePlayer` would leave audio playing with no
+            // transport anywhere in the app to stop it.
+            pause()
+            emit(.error("Could not refresh audio: \(error.localizedDescription)"))
         }
     }
     // `downloadChapter(bookId:chapterNumber:to:progress:)` used to live here and

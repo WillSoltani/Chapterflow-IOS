@@ -186,9 +186,37 @@ extension AudioPlayer {
 
     // MARK: - Rate and seeking
 
+    /// Records the speed the listener chose — WITHOUT starting anything.
+    ///
+    /// A speed is not a transport instruction, and this was the third writer of
+    /// the transport, outside the discipline the rest of this file keeps. It
+    /// assigned `player.rate` unconditionally, and assigning a non-zero rate to
+    /// a PAUSED `AVQueuePlayer` holding an item starts it (verified against
+    /// AVFoundation: `rate = 1.0` on a paused player drives
+    /// `timeControlStatus` off `.paused`). So changing speed while paused —
+    /// `NowPlayingView`'s speed control, and `AudioPlayerModel`'s
+    /// `resumeAfterSessionBoundary`, which sets the rate BEFORE it decides
+    /// whether to resume — started audio with `playbackIntent == false`,
+    /// `isPlaybackRequested == false`, `isPlaying == false` in the model and a
+    /// lock screen reporting rate 0: real listening lost by an accrual that was
+    /// never started, under a mini-player showing a PLAY glyph, with no in-app
+    /// control matching what the device was doing.
+    ///
+    /// `defaultRate` is where the choice is kept instead: it changes nothing
+    /// about what the player is doing now, and ``play()`` starts at it — so the
+    /// listener's speed survives a pause, and a chapter starts at the speed they
+    /// chose rather than at 1× (`AudioPlayerModel.play(bookId:…)` sets the rate
+    /// and then calls `play()`, which used to reset it).
+    ///
+    /// A non-positive rate is refused rather than passed on: it is a STOP, not a
+    /// speed, and this actor's stops go through ``pause()`` or
+    /// ``suspendTransport()`` so that something is announced. Assigned here it
+    /// would stop the audio with the model, the lock screen and the 30 s
+    /// heartbeat all still claiming playback.
     public func setRate(_ rate: Float) {
-        guard acceptsSessionWork else { return }
-        player.rate = rate
+        guard acceptsSessionWork, rate > 0 else { return }
+        player.defaultRate = rate
+        if isPlaybackRequested { player.rate = rate }
         emit(.rateChanged(rate))
     }
 

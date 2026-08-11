@@ -457,6 +457,14 @@ actor GatedRecoveryRepository: AudioRepository {
     /// catch branch — the terminal `.error` over a queue nothing will rebuild.
     private let failsAfterRelease: Bool
 
+    /// How long the held fetch waits to be opened, in 1 ms polls. Raised by a
+    /// test that has to make several bounded assertions (each with a wall-clock
+    /// bound of its own) while the fetch is still parked: a fixture that gave up
+    /// underneath them would end the recovery early and quietly change what the
+    /// test is about. It is still a BOUND — a gate nobody opens fails the run
+    /// rather than hanging a parallel suite.
+    private let holdBound: Int
+
     private var gateArmed = false
     private var gateOpen = false
 
@@ -470,9 +478,10 @@ actor GatedRecoveryRepository: AudioRepository {
     /// rather than fail it.
     private(set) var gateTimedOut = false
 
-    init(plan: AudioNarrationPlan, failsAfterRelease: Bool = false) {
+    init(plan: AudioNarrationPlan, failsAfterRelease: Bool = false, holdBound: Int = 3_000) {
         self.plan = plan
         self.failsAfterRelease = failsAfterRelease
+        self.holdBound = holdBound
     }
 
     /// Arms the gate AFTER the initial load, so only the recovery refetch is
@@ -485,10 +494,10 @@ actor GatedRecoveryRepository: AudioRepository {
     func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
         guard gateArmed else { return plan }
         recoveryFetchStarted = true
-        // Bounded wait: ~3 s of 1 ms polls. `while` over an `await` inside an
-        // actor is what lets `openGate()` run at all.
+        // Bounded wait: `holdBound` × 1 ms polls (~3 s by default). `while` over
+        // an `await` inside an actor is what lets `openGate()` run at all.
         var waited = 0
-        while !gateOpen, waited < 3_000 {
+        while !gateOpen, waited < holdBound {
             waited += 1
             try? await Task.sleep(for: .milliseconds(1))
         }
