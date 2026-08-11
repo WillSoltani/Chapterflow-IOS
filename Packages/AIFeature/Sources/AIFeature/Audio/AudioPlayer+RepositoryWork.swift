@@ -34,13 +34,17 @@ extension AudioPlayer {
             )
             guard generation == lifecycleGeneration, !Task.isCancelled else { return }
             plan = freshPlan
+            // This plan came off the network, whatever the last one was. A
+            // recovered chapter that still claimed "plays without a connection"
+            // would be a promise the refetch just proved false.
+            isCurrentChapterDownloaded = false
             let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             await seekInternal(to: savedTime)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            emit(.planLoaded(freshPlan, timeline))
+            emit(.planLoaded(freshPlan, timeline, downloaded: isCurrentChapterDownloaded))
             // Recovery resumes only what was requested, and says so. The refetch
             // and rebuild above are SILENT: the model parks on `.recovering` and
             // stays parked until this announcement, so the network stretch is

@@ -22,12 +22,14 @@ public actor LiveAudioRepository: AudioRepository {
     /// under `"anon"`/`"local"` (AGENTS §9).
     private let accountID: String
     /// The account's download store — the SAME one `DownloadManager` writes
-    /// segments into. This repository never writes an audio asset there: audio
-    /// downloads have exactly one owner (`DownloadManager`, which enforces the
-    /// storage cap, LRU eviction, Wi-Fi policy and the durable records the
-    /// Settings screen reports), and a second writer would leave files that
-    /// owner's inventory cannot see, count, or delete. It reads its files, and
-    /// writes only its own small plan-metadata cache.
+    /// segments into, and this repository holds it READ-ONLY. Audio downloads
+    /// have exactly one owner (`DownloadManager`, which enforces the storage
+    /// cap, LRU eviction, Wi-Fi policy and the durable records the Settings
+    /// screen reports), and a second writer would leave files that owner's
+    /// inventory cannot see, count, or delete. That rule now covers the plan
+    /// metadata too: the download writes its own
+    /// ``DownloadedAudioPlanStore`` record for each chapter it fetches a plan
+    /// for, and this side only reads it.
     private let downloadStore: FileStore?
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "AudioRepository")
 
@@ -50,11 +52,13 @@ public actor LiveAudioRepository: AudioRepository {
     public func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
         let endpoint = Endpoints.getAudioPlan(bookId: bookId, chapterNumber: chapterNumber)
         let response: AudioNarrationResponse = try await client.send(endpoint)
-        // Remember the plan so this chapter can start with no connection later.
-        // The segments themselves are downloaded by `DownloadManager`; without
-        // the plan the app has the bytes but not the order, the roles, or the
-        // durations, and inventing any of those would be inventing the chapter.
-        cachePlan(response.plan)
+        // Nothing is written to the download store here, and that is deliberate.
+        // A stream leaves no segment bytes behind, so a plan remembered from one
+        // could never make the chapter playable offline — it would only be a
+        // file in someone else's store that no inventory counts and no "delete
+        // downloads" reclaims. The plan a downloaded chapter starts from is
+        // written by the download that fetched it
+        // (``DownloadedAudioPlanStore``).
         return response.plan
     }
 
@@ -98,59 +102,17 @@ public actor LiveAudioRepository: AudioRepository {
         chapterNumber: Int
     ) -> AudioNarrationPlan? {
         guard let downloadStore else { return nil }
-        let name = Self.planCacheName(bookId: bookId, chapterNumber: chapterNumber)
-        guard let data = try? downloadStore.read(named: name),
-              let plan = try? JSONDecoder().decode(AudioNarrationPlan.self, from: data)
-        else { return nil }
-        // The cache is keyed by a sanitised name, so verify the identity it
-        // actually carries rather than trusting the file it was found under.
-        guard plan.bookId == bookId, plan.chapterNumber == chapterNumber else { return nil }
-        // Every segment must be on disk. A partially evicted chapter is NOT
-        // playable offline, and answering otherwise would send playback to
-        // presigned URLs that are expired, unreachable, or both — the download
-        // claim the device cannot back (AGENTS §15).
-        guard !plan.segments.isEmpty else { return nil }
-        let allPresent = plan.segments.allSatisfy {
-            localURL(for: $0.segmentId, in: downloadStore.root) != nil
+        // Every segment must be on disk, and the plan is rebuilt FROM those
+        // files: the record holds no URLs, so a chapter can only be called
+        // playable offline while the device still holds every byte of it. A
+        // partially evicted chapter is not a download (AGENTS §15).
+        return DownloadedAudioPlanStore.load(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            in: downloadStore
+        ) { segmentId in
+            self.localURL(for: segmentId, in: downloadStore.root)
         }
-        return allPresent ? plan : nil
-    }
-
-    /// Caches a fetched plan's metadata. Best effort: a failure here costs a
-    /// later offline start, never a live one, so it is logged and swallowed
-    /// rather than surfaced as a playback failure.
-    private nonisolated func cachePlan(_ plan: AudioNarrationPlan) {
-        guard let downloadStore else { return }
-        do {
-            let data = try JSONEncoder().encode(plan)
-            try downloadStore.write(
-                data,
-                named: Self.planCacheName(
-                    bookId: plan.bookId,
-                    chapterNumber: plan.chapterNumber
-                )
-            )
-        } catch {
-            logger.debug("Audio plan cache write failed: \(error.localizedDescription)")
-        }
-    }
-
-    /// File name for one chapter's cached plan. The book id is reduced to
-    /// path-safe characters so an id carrying `/` or `..` cannot escape the
-    /// store, and a digest of the FULL id is appended so two different ids
-    /// cannot reduce to one file and serve each other's chapters.
-    ///
-    /// The digest is FNV-1a, not `Hasher`: `Hasher` is seeded per process, so a
-    /// name derived from it would not survive a relaunch — which is the only
-    /// moment this cache exists for.
-    private nonisolated static func planCacheName(bookId: String, chapterNumber: Int) -> String {
-        let safe = String(bookId.map { $0.isLetter || $0.isNumber ? $0 : "-" })
-        var digest: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in Data(bookId.utf8) {
-            digest ^= UInt64(byte)
-            digest = digest &* 0x100_0000_01b3
-        }
-        return "audio-plan_\(safe.prefix(48))_\(String(digest, radix: 36))_\(chapterNumber).json"
     }
 
     public func postAudioSessionEvent(

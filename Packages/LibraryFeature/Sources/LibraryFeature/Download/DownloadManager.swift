@@ -1,3 +1,4 @@
+import AIFeature
 import Foundation
 import SwiftData
 import Models
@@ -446,6 +447,12 @@ public actor DownloadManager: DownloadInfoProviding {
                     named: CachedDownloadedSegment.fileStoreKey(segmentId: segmentID)
                 )
             }
+            // The plan records this book's run wrote are the download's bytes
+            // too, and they are the only ones with no row behind them — they are
+            // enumerated by name instead, so an interrupted run's leftovers are
+            // reclaimed as well. Missing this is how "delete all downloads" left
+            // files no surface could ever free.
+            DownloadedAudioPlanStore.removeAll(bookId: bookId, in: fileStore)
             try deleteBookDownloadRecords(
                 bookId: bookId, userId: userId, reclaimingCachedPayload: ownsCachedPayload
             )

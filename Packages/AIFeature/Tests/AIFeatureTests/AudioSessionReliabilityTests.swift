@@ -187,6 +187,10 @@ struct AudioSessionReliabilityTests {
             }
             return seen
         }
+        // `updates()` subscribes asynchronously. Without this the collector can
+        // miss the whole sequence and the `contains` checks below would be
+        // asserting on an empty log.
+        await player.awaitSubscriberForTest()
 
         await player.handleChapterEndForTest()
         // Finishes every continuation, so the collector terminates instead of

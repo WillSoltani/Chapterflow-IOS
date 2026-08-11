@@ -127,6 +127,75 @@ struct AudioOfflineTests {
         await model.stopForSessionBoundary()
     }
 
+    @Test("the offline badge follows the chapter that is actually playing")
+    func downloadBadgeFollowsTheCurrentChapter() async throws {
+        // Chapter 1 downloaded, chapter 2 streaming, is the ordinary case. The
+        // model never calls `play()` for chapter 2 — the actor auto-advances on
+        // its own — so the announcement is the only chance to stop claiming
+        // "plays without a connection" over a chapter that is streaming.
+        let clock = AudioListeningClock()
+        let model = AudioListeningHarness.makeModel(clock: clock)
+
+        model.handle(.planLoaded(
+            .makeFake(bookId: Self.bookId, chapterNumber: 1),
+            AudioTimeline(durations: [10, 120]),
+            downloaded: true
+        ))
+        #expect(model.isDownloaded)
+
+        model.handle(.planLoaded(
+            .makeFake(bookId: Self.bookId, chapterNumber: 2),
+            AudioTimeline(durations: [10, 120]),
+            downloaded: false
+        ))
+        #expect(model.isDownloaded == false)
+
+        // An expiry recovery refetches from the network and announces the fresh
+        // plan the same way; a badge left over from the download would survive
+        // the very fetch that disproved it.
+        model.handle(.planLoaded(
+            .makeFake(bookId: Self.bookId, chapterNumber: 2),
+            AudioTimeline(durations: [10, 120])
+        ))
+        #expect(model.isDownloaded == false)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("auto-advance announces the next chapter's real download state")
+    func autoAdvanceAnnouncesTheResolvedDownloadState() async throws {
+        // The actor already tracked this correctly; nothing carried it out, so
+        // the badge went stale at the chapter boundary.
+        let repository = FakeAudioRepository(
+            plan: .makeFake(bookId: Self.bookId, chapterNumber: 2),
+            downloadedPlans: [.makeFake(bookId: Self.bookId, chapterNumber: 1)]
+        )
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: Self.bookId, chapterNumber: 1)
+        #expect(await player.isCurrentChapterDownloaded)
+        await player.prefetchNextChapter()
+        #expect(await player.isNextChapterDownloaded == false)
+
+        let updates = await player.updates()
+        let collected = Task { () -> [Bool] in
+            var seen: [Bool] = []
+            for await update in updates {
+                if case .planLoaded(_, _, let downloaded) = update { seen.append(downloaded) }
+            }
+            return seen
+        }
+        // `updates()` subscribes asynchronously; emitting before it lands would
+        // observe nothing and pass on an emission that never happened.
+        await player.awaitSubscriberForTest()
+
+        await player.handleChapterEndForTest()
+        // Finishes every continuation, so the collector terminates instead of
+        // hanging when the emission under test is the one that never arrives.
+        await player.stopForSessionBoundary()
+
+        #expect(await collected.value == [false])
+    }
+
     @Test("listening from a downloaded chapter is measured and made durable")
     func offlineListeningIsBankedDurably() async throws {
         // The claim the outbox row is documented with, end to end: a commute
@@ -222,17 +291,21 @@ struct AudioOfflineTests {
             downloadStore: store
         )
 
-        // Nothing cached yet.
+        // Nothing downloaded yet.
         #expect(repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 3) == nil)
 
-        // A successful fetch remembers the plan — without it the device can hold
-        // every byte of a chapter and still not know its order, roles or
-        // durations, none of which may be invented.
+        // A STREAM is not a download, and it leaves nothing behind in the
+        // download owner's store. Writing a plan record here would be a file
+        // that owner's inventory could not count and whose "delete downloads"
+        // could not reclaim — and it could never make the chapter playable
+        // anyway, because streaming stores no segment bytes.
         _ = try await repository.fetchPlan(bookId: Self.bookId, chapterNumber: 3)
+        #expect(DownloadedAudioPlanStore.fileNames(bookId: Self.bookId, in: store).isEmpty)
+        #expect(repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 3) == nil)
 
-        // Still not playable: the segments themselves are not on disk. Claiming
-        // otherwise would send playback to presigned URLs that are expired,
-        // unreachable, or both.
+        // The download producer records the plan it fetched. Still not playable:
+        // the segments themselves are not on disk yet.
+        DownloadedAudioPlanStore.save(plan, in: store)
         #expect(repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 3) == nil)
 
         // `DownloadManager` writes each segment under `audio_<segmentId>`; that
@@ -243,7 +316,21 @@ struct AudioOfflineTests {
                 named: CachedDownloadedSegment.fileStoreKey(segmentId: segment.segmentId)
             )
         }
-        #expect(repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 3) == plan)
+        let resolved = try #require(
+            repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 3)
+        )
+        // Same chapter, in the same order, with the same roles and durations —
+        // none of which the app may invent.
+        #expect(resolved.bookId == plan.bookId)
+        #expect(resolved.chapterNumber == plan.chapterNumber)
+        #expect(resolved.chapterTitle == plan.chapterTitle)
+        #expect(resolved.segments.map(\.segmentId) == plan.segments.map(\.segmentId))
+        #expect(resolved.segments.map(\.kind) == plan.segments.map(\.kind))
+        #expect(resolved.segments.map(\.durationSeconds) == plan.segments.map(\.durationSeconds))
+        // Every URL points at a file on THIS device. No presigned URL is ever
+        // written to disk, so an offline start cannot reach for an expired one.
+        #expect(resolved.segments.allSatisfy { $0.url.isFileURL })
+        #expect(resolved.segments.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
         #expect(
             repository.localURL(for: plan.segments[0].segmentId, in: store.root) != nil
         )
@@ -255,8 +342,34 @@ struct AudioOfflineTests {
         )
         #expect(repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 3) == nil)
 
-        // A different chapter of the same book is not served by this cache.
+        // A different chapter of the same book is not served by this record.
         #expect(repository.downloadedPlan(bookId: Self.bookId, chapterNumber: 4) == nil)
+    }
+
+    @Test("a plan record is reclaimable and never serves another book")
+    func planRecordsAreOwnedByTheDownloadStore() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "audio-plan-record-\(UUID().uuidString)")
+        let store = try FileStore(root: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let mine = AudioNarrationPlan.makeFake(bookId: "b-one", chapterNumber: 1)
+        let other = AudioNarrationPlan.makeFake(bookId: "b/../two", chapterNumber: 1)
+        DownloadedAudioPlanStore.save(mine, in: store)
+        DownloadedAudioPlanStore.save(other, in: store)
+
+        // An id carrying path separators cannot escape the store, and cannot
+        // collide with another book's record.
+        #expect(DownloadedAudioPlanStore.fileNames(bookId: "b-one", in: store).count == 1)
+        #expect(DownloadedAudioPlanStore.fileNames(bookId: "b/../two", in: store).count == 1)
+        #expect(DownloadedAudioPlanStore.storedBytes(bookId: "b-one", in: store) > 0)
+
+        // Deleting one book's download reclaims exactly its own records. These
+        // bytes have no row behind them, so nothing else could ever free them.
+        #expect(DownloadedAudioPlanStore.removeAll(bookId: "b-one", in: store).count == 1)
+        #expect(DownloadedAudioPlanStore.fileNames(bookId: "b-one", in: store).isEmpty)
+        #expect(DownloadedAudioPlanStore.storedBytes(bookId: "b-one", in: store) == 0)
+        #expect(DownloadedAudioPlanStore.fileNames(bookId: "b/../two", in: store).count == 1)
     }
 
     @Test("a repository with no download store reports no offline storage")

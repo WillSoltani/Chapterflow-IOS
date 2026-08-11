@@ -1,3 +1,4 @@
+import AIFeature
 import CoreKit
 import Foundation
 import Fixtures
@@ -277,7 +278,7 @@ struct DownloadFailureAndReclaimTests {
         #expect(await harness.manager.totalUsedBytes(userId: Self.accountA) == 0)
     }
 
-    @Test("reported storage counts the quiz and manifest payloads the download wrote")
+    @Test("reported storage counts the quiz, manifest and plan payloads the download wrote")
     func reportedStorageCountsQuizAndManifest() async throws {
         let harness = try await DownloadHarness.make(namespace: "account-v1-reclaim-bytes")
         try await harness.runDownloadToCompletion()
@@ -296,8 +297,16 @@ struct DownloadFailureAndReclaimTests {
         let chapterBytes = try Self.chapterRows(in: context).reduce(Int64(0)) {
             $0 + Int64($1.dataJSON.utf8.count)
         }
+        // The narration plan record is the newest thing a download writes — the
+        // order, roles and durations a downloaded chapter needs to start without
+        // a link. It has no durable row behind it, so if the total misses it,
+        // nothing else can ever notice those bytes are there.
+        let planBytes = DownloadedAudioPlanStore.storedBytes(
+            bookId: Self.bookId, in: harness.resources.downloadFileStore
+        )
+        #expect(planBytes > 0)
         #expect(
-            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes,
+            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes + planBytes,
             "storage the screen reports must be every byte the download put on the device"
         )
     }

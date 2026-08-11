@@ -13,7 +13,19 @@ public struct AudioPlayerSnapshot: Sendable {
 
 /// Playback phase broadcast by ``AudioPlayer`` via its `AsyncStream`.
 public enum AudioPlaybackUpdate: Sendable {
-    case planLoaded(AudioNarrationPlan, AudioTimeline)
+    /// A chapter's plan is loaded and the queue is built.
+    ///
+    /// `downloaded` is what the actor RESOLVED for the chapter this update
+    /// carries — never what a caller wanted. It rides on the update because it
+    /// changes underneath the model: an auto-advance loads the next chapter
+    /// inside the actor, and expiry recovery refetches from the network, so a
+    /// flag read once at `play()` goes stale and keeps "plays without a
+    /// connection" on screen over a chapter that is streaming.
+    ///
+    /// It defaults to `false` so a producer that has nothing to say cannot
+    /// accidentally over-claim: under-claiming costs a badge, over-claiming
+    /// sends a listener offline on a promise the device cannot keep.
+    case planLoaded(AudioNarrationPlan, AudioTimeline, downloaded: Bool = false)
     case timeUpdated(globalTime: Double, segmentIndex: Int)
     case playingChanged(Bool)
     case rateChanged(Float)

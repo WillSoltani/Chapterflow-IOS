@@ -1,3 +1,4 @@
+import AIFeature
 import Foundation
 import Models
 import Networking
@@ -128,6 +129,14 @@ extension DownloadManager {
             let plan: AudioNarrationResponse = try await apiClient.send(
                 Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
             )
+            // A downloaded chapter is bytes plus an ORDER, and only this run
+            // ever sees the order: the segment files below carry no sequence,
+            // no roles and no durations, and none of that may be invented. Kept
+            // here — in the download's own store, under a name this manager can
+            // size and delete — so a chapter whose every byte is on the device
+            // can start with the radio off. The record holds identities only;
+            // the presigned URLs in `plan` are never written to disk.
+            DownloadedAudioPlanStore.save(plan.plan, in: fileStore)
             for seg in plan.plan.segments {
                 allSegmentCount += 1
                 if !storedSegIds.contains(seg.segmentId) {

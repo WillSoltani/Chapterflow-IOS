@@ -38,6 +38,11 @@ let package = Package(
                 "LibraryFeature",
                 "Networking",
                 "Persistence",
+                // The offline-listening suite drives the real download producer
+                // and then asks the real audio repository over the same store,
+                // so it depends on AIFeature explicitly rather than relying on
+                // it being reachable through LibraryFeature.
+                .product(name: "AIFeature", package: "AIFeature"),
                 .product(name: "Fixtures", package: "Fixtures"),
             ]
         ),

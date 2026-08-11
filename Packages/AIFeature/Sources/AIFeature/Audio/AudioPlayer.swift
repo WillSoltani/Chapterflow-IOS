@@ -239,7 +239,7 @@ public actor AudioPlayer {
         // Observe failures for expiry recovery.
         startNotificationObservers()
 
-        emit(.planLoaded(newPlan, timeline))
+        emit(.planLoaded(newPlan, timeline, downloaded: isCurrentChapterDownloaded))
     }
 
     /// Rebuilds the AVQueuePlayer queue starting from `segmentStartIndex`.
@@ -554,5 +554,21 @@ public actor AudioPlayer {
     /// actor starts playback on its own — is otherwise unobservable.
     func handleChapterEndForTest() async {
         await handleChapterEnd()
+    }
+
+    /// Waits until a stream returned by ``updates()`` is actually subscribed.
+    ///
+    /// Test seam, and it is about a real hazard rather than tidiness:
+    /// `updates()` registers its continuation from a detached `Task`, so a test
+    /// that emits immediately after subscribing can observe NOTHING and still
+    /// pass — a green assertion about an emission that never arrived. Bounded so
+    /// a subscription that never lands fails the assertion instead of hanging
+    /// the suite.
+    func awaitSubscriberForTest(maxYields: Int = 10_000) async {
+        var yields = 0
+        while continuations.isEmpty, yields < maxYields {
+            yields += 1
+            await Task.yield()
+        }
     }
 }

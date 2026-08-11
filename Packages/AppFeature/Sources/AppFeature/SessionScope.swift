@@ -304,10 +304,10 @@ final class SessionPrivateGraph {
         //
         // `downloadStore` is the account's own download directory — the SAME one
         // `DownloadManager` writes segments into, below. It is passed READ-ONLY:
-        // the audio repository plays the files that manager already downloaded
-        // (and caches the small plan each chapter needs to start without the
-        // network), while downloads keep exactly one owner, which is what keeps
-        // the storage cap, LRU eviction and the Settings storage figure true.
+        // the audio repository plays the files that manager already downloaded,
+        // and reads the plan record that manager wrote for each chapter, while
+        // downloads keep exactly one owner — which is what keeps the storage
+        // cap, LRU eviction and the Settings storage figure true.
         let audioPlayer = AudioPlayer(
             repository: LiveAudioRepository(
                 client: client,

@@ -59,7 +59,10 @@ extension AudioPlayer {
             timeline = AudioTimeline(durations: hints)
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            emit(.planLoaded(next, timeline))
+            // Carries the NEW chapter's resolved answer. Chapter 1 downloaded
+            // and chapter 2 not is the ordinary case, and without this the
+            // badge kept asserting offline playability across the boundary.
+            emit(.planLoaded(next, timeline, downloaded: isCurrentChapterDownloaded))
             // `play()`, not `player.play()`. Starting the next chapter is a
             // playback intent this actor formed on its own, and the actor is the
             // sole authority for that intent: driving `AVQueuePlayer` directly

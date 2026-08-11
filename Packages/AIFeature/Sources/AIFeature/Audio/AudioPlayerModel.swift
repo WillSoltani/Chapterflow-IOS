@@ -456,10 +456,17 @@ public final class AudioPlayerModel {
     func handle(_ update: AudioPlaybackUpdate) {
         guard acceptsSessionWork else { return }
         switch update {
-        case .planLoaded(let newPlan, let newTimeline):
+        case .planLoaded(let newPlan, let newTimeline, let downloaded):
             plan = newPlan
             timeline = newTimeline
             phase = .ready
+            // Refreshed on EVERY plan, not only the one `play()` waited for.
+            // The actor loads the next chapter itself on auto-advance and
+            // refetches from the network on expiry recovery; a flag written once
+            // at `play()` then kept "Downloaded — plays without a connection" on
+            // screen over a chapter that is streaming, and a listener who acts
+            // on that badge loses playback the moment they go offline.
+            isDownloaded = downloaded
             updateNowPlaying(plan: newPlan, time: currentGlobalTime, timeline: newTimeline)
 
         case .timeUpdated(let globalTime, let segIdx):
