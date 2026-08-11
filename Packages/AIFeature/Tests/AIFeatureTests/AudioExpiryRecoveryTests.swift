@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import AIFeature
 import Models
+import Networking
 
 // MARK: - Expiry recovery logic tests
 
@@ -295,7 +296,10 @@ struct FakeAudioRepositoryTests {
             bookId: "b-test",
             chapterNumber: 1,
             sessionId: "s-1",
-            listeningSeconds: nil
+            increment: ReadingSessionIncrement(
+                deltaMs: 1_000,
+                occurredAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
         )
         let count = await repo.sessionEventCount
         #expect(count == 1)

@@ -402,7 +402,7 @@ public enum Endpoints {
     /// and a skip adds nothing. `AudioPlayerModel` measures it with a
     /// ``ReadingSessionAccrual``. A lifecycle-only event is refused, not padded.
     ///
-    /// - Parameter occurredAt: when the interval ENDED — `nil` for a live post, its original instant for an outbox replay (it picks the reading DAY).
+    /// - Parameter occurredAt: when the interval ENDED — it picks the reading DAY (`route.ts:56-60`). Every producer that measured an interval passes it, live post and outbox replay alike: a banked interval is re-offered verbatim for up to 24 h, so an attempt that first fails at 23:58 and succeeds at 00:05 must still be credited to the day it was listened to. `nil` only where no interval was measured, and the route then defaults to server now.
     /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
     ///   increment is absent, non-finite, or rounds below one millisecond.
     public static func postAudioSessionEvent(

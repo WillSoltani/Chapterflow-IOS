@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import Networking
 
 extension AudioPlayer {
 
@@ -57,37 +58,33 @@ extension AudioPlayer {
             isRecovering = false
         }
     }
-    /// Downloads all segments of the current plan to `directory` for offline playback.
-    /// Re-fetches a fresh plan first to refresh the presigned URLs.
-    public func downloadChapter(
-        bookId: String,
-        chapterNumber: Int,
-        to directory: URL,
-        progress: (@Sendable (Double) -> Void)? = nil
-    ) async throws {
-        guard acceptsRemoteWork() else { throw CancellationError() }
-        let generation = remoteGeneration
-        let freshPlan = try await remoteRepository.fetchPlan(
-            bookId: bookId,
-            chapterNumber: chapterNumber
-        )
-        try Task.checkCancellation()
-        guard acceptsRemoteWork(generation) else { throw CancellationError() }
-        let total = Double(freshPlan.segments.count)
-        for (index, segment) in freshPlan.segments.enumerated() {
-            try Task.checkCancellation()
-            guard acceptsRemoteWork(generation) else { throw CancellationError() }
-            _ = try await remoteRepository.downloadSegment(
-                remoteURL: segment.url,
-                segmentId: segment.segmentId,
-                to: directory
-            )
-            guard acceptsRemoteWork(generation) else { throw CancellationError() }
-            progress?(Double(index + 1) / total)
-        }
-    }
+    // `downloadChapter(bookId:chapterNumber:to:progress:)` used to live here and
+    // has been removed. It had no caller in production (AGENTS §3), and it wrote
+    // audio assets into storage owned by `DownloadManager` — the single owner
+    // that enforces the storage cap, LRU eviction, the Wi-Fi-only policy and the
+    // records the Settings storage figure is computed from. Files written around
+    // that owner cannot be counted, evicted or deleted by it.
+    //
+    // Playback of what that owner downloaded is handled instead:
+    // `loadChapter` prefers ``AudioRepository/downloadedPlan(bookId:chapterNumber:)``
+    // over any fetch, and resolves each segment through
+    // ``AudioRepository/localURL(for:in:)``, which reads `DownloadManager`'s own
+    // `audio_<segmentId>` key.
 
     /// Posts one measured listening increment.
+    ///
+    /// The increment is taken BY VALUE, not as a bare duration, and that is the
+    /// point: a ``ReadingSessionIncrement`` carries the instant the interval
+    /// ended alongside its milliseconds, so the wire cannot silently lose the
+    /// reading day it belongs to. The accrual keeps a refused interval banked
+    /// for up to ``ReadingSessionContract/maxBankedMs`` (24 h) and re-offers the
+    /// SAME interval verbatim, so a post first attempted at 23:58 and accepted
+    /// at 00:05 would otherwise be credited to the wrong day — the deployed
+    /// route buckets by `occurredAt`
+    /// (`app/app/api/book/me/reading-sessions/route.ts:56-60`) and defaults to
+    /// server now only when the key is absent. This mirrors
+    /// `LiveReaderRepository.postReadingIncrement`, which passes the reading
+    /// side's increment whole for the same reason.
     ///
     /// - Returns: `true` when the increment must be RETIRED — either the server
     ///   accepted it, or it was cancelled in flight and may already have been
@@ -100,7 +97,7 @@ extension AudioPlayer {
     public func postListeningSession(
         event: String,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async -> Bool {
         guard acceptsRemoteWork(), let context = remoteListeningContext else { return false }
         // Nothing has gone on the wire yet, so this increment is provably
@@ -112,7 +109,9 @@ extension AudioPlayer {
                 bookId: context.bookId,
                 chapterNumber: context.chapterNumber,
                 sessionId: sessionId,
-                listeningSeconds: listeningSeconds
+                // Whole: wall-clock milliseconds already clamped to the deployed
+                // 1…3_600_000 range by the accrual, plus the instant they ended.
+                increment: increment
             )
             return true
         } catch is CancellationError {

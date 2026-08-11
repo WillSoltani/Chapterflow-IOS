@@ -203,9 +203,15 @@ extension AudioPlayerModel {
             let accepted = await player.postListeningSession(
                 event: event,
                 sessionId: sessionId,
-                // Wall-clock milliseconds, already clamped to the deployed
-                // 1…3_600_000 range by the accrual.
-                listeningSeconds: Double(post.deltaMs) / 1000
+                // The whole interval, not just its length. `post.increment`
+                // carries the instant it ENDED, which is what picks the
+                // server-side reading day (`…/reading-sessions/route.ts:56-60`).
+                // Dropping it credited a retry to whatever day the retry landed
+                // on, and a refused interval stays banked for up to 24 h
+                // (``ReadingSessionContract/maxBankedMs``) — so the window in
+                // which that is wrong is not small. The reading side passes
+                // `post.increment` for exactly this reason.
+                increment: post.increment
             )
             guard let self else { return }
             if accepted {

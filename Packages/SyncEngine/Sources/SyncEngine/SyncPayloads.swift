@@ -162,9 +162,17 @@ public struct ReadingSessionPayload: Codable, Sendable {
 ///
 /// `occurredAt` is the moment the measured interval ENDED, and it is the reason
 /// this row can wait: it selects the server-side reading DAY
-/// (`…/reading-sessions/route.ts:56-60`), so a commute listened to in airplane
-/// mode is still credited to the day it happened when the drain runs the next
-/// morning.
+/// (`…/reading-sessions/route.ts:56-60`), so listening banked while nothing
+/// could transmit it — a link that died mid-chapter, an app killed seconds after
+/// a chapter finished, or a commute played from a downloaded chapter with the
+/// radio off — is still credited to the day it happened when the drain runs the
+/// next morning.
+///
+/// Offline listening reaches this row only for a chapter the device can actually
+/// play offline: a cached plan plus every one of its segment files
+/// (`AudioRepository.downloadedPlan`). A chapter that has never been prepared
+/// for offline use cannot start without a connection, so it produces no
+/// listening to bank.
 public struct ListeningSessionPayload: Codable, Sendable {
     /// `"heartbeat"`, `"end"`, or `"handoff"`. Client correlation context; the
     /// deployed route does not branch on it.

@@ -7,6 +7,8 @@
 // crashes across the light / dark / Dynamic-Type / device-size matrix.
 // See docs/VISUAL-QA.md.
 
+import Foundation
+import Persistence
 import SwiftUI
 import Testing
 @testable import AIFeature
@@ -78,5 +80,50 @@ struct AIRenderGuardTests {
                 selectionContext: "Habits are the compound interest of self-improvement."
             ))
         }
+    }
+}
+
+// MARK: - Audio failure and offline states
+
+@MainActor
+@Suite("Audio player — render guards")
+struct AudioPlayerRenderGuardTests {
+
+    /// A model whose load failed with no connection: `plan` is nil and the
+    /// phase is `.offline`. Both surfaces must render that state rather than an
+    /// empty bar or a screen pretending a chapter is ready — the states are new,
+    /// and a nil plan is exactly where a layout trap would hide.
+    private func offlineModel() async -> AudioPlayerModel {
+        let suite = "AudioRenderGuard.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let model = AudioPlayerModel(
+            player: AudioPlayer(
+                repository: FakeAudioRepository(
+                    errorToThrow: URLError(.notConnectedToInternet)
+                )
+            ),
+            preferences: AppPreferences(defaults: defaults, keyPrefix: "account-a.")
+        )
+        await model.play(bookId: "b-atomic-habits", chapterNumber: 1)
+        return model
+    }
+
+    @Test("the mini player renders its offline failure across the matrix")
+    func miniPlayerOfflineMatrix() async {
+        let model = await offlineModel()
+        #expect(model.phase == .offline)
+        assertMatrix("Mini player (offline)") {
+            MiniPlayerBar().environment(model)
+        }
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("Now Playing renders its offline failure across the matrix")
+    func nowPlayingOfflineMatrix() async {
+        let model = await offlineModel()
+        assertMatrix("Now Playing (offline)") {
+            NowPlayingView().environment(model)
+        }
+        await model.stopForSessionBoundary()
     }
 }

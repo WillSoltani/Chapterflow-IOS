@@ -24,13 +24,19 @@ public actor FakeAudioRepository: AudioRepository {
     public private(set) var downloadCallCount: Int = 0
     public private(set) var sessionEventCount: Int = 0
 
-    /// One recorded delivery to ``postAudioSessionEvent(event:bookId:chapterNumber:sessionId:listeningSeconds:)``.
+    /// One recorded delivery to
+    /// ``postAudioSessionEvent(event:bookId:chapterNumber:sessionId:increment:)``.
     public struct SessionEvent: Sendable, Equatable {
         public let event: String
         public let bookId: String
         public let chapterNumber: Int
         public let sessionId: String?
         public let listeningSeconds: Double?
+        /// The instant the interval ended, as it reached the transport. Recorded
+        /// because it decides the server-side reading DAY, so a live post that
+        /// dropped it credited a retry to the wrong day and no counter could see
+        /// it happen.
+        public let occurredAt: Date?
     }
 
     /// Every session delivery, in order, with the arguments it carried.
@@ -44,16 +50,33 @@ public actor FakeAudioRepository: AudioRepository {
     /// argument itself is recorded and asserted on.
     public var postedListeningSeconds: [Double?] { sessionEventHistory.map(\.listeningSeconds) }
 
+    /// Every `occurredAt` that actually reached the transport, in order.
+    public var postedOccurredAt: [Date?] { sessionEventHistory.map(\.occurredAt) }
+
     // MARK: - Init
 
+    /// - Parameters:
+    ///   - downloadedPlans: chapters this fake reports as fully downloaded, so a
+    ///     test can exercise a start that needs no network at all.
+    ///   - offlineDirectory: the directory those downloads resolve against.
     public init(
         plan: AudioNarrationPlan = .makeFake(),
         errorToThrow: Error? = nil,
-        downloadDelay: Double = 0
+        downloadDelay: Double = 0,
+        downloadedPlans: [AudioNarrationPlan] = [],
+        offlineDirectory: URL? = nil
     ) {
         self.planToReturn = plan
         self.errorToThrow = errorToThrow
         self.downloadDelay = downloadDelay
+        self.downloadedPlans = Dictionary(
+            downloadedPlans.map { ("\($0.bookId)#\($0.chapterNumber)", $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        // A download with nowhere to live is not a download: default the
+        // directory whenever plans were supplied, so a fixture cannot half-exist.
+        self.offlineDirectory = offlineDirectory
+            ?? (downloadedPlans.isEmpty ? nil : URL(fileURLWithPath: "/fake-audio-downloads"))
     }
 
     // MARK: - AudioRepository
@@ -83,12 +106,35 @@ public actor FakeAudioRepository: AudioRepository {
         return nil
     }
 
+    // MARK: - Offline fixtures
+
+    /// The directory downloaded segments would resolve against, or `nil` for a
+    /// composition with no offline storage (the default).
+    public nonisolated let offlineDirectory: URL?
+
+    /// Plans this fake reports as playable with NO network, keyed by
+    /// `<bookId>#<chapterNumber>`. Empty by default: a fake claims a download
+    /// only when a test has actually given it one.
+    ///
+    /// Immutable, and read through `nonisolated` members, because the player
+    /// resolves a download synchronously while loading — exactly as the live
+    /// file-system checks are — and because an immutable `Sendable` value needs
+    /// no lock and no concurrency escape hatch to be read from anywhere.
+    private nonisolated let downloadedPlans: [String: AudioNarrationPlan]
+
+    public nonisolated func downloadedPlan(
+        bookId: String,
+        chapterNumber: Int
+    ) -> AudioNarrationPlan? {
+        downloadedPlans["\(bookId)#\(chapterNumber)"]
+    }
+
     public func postAudioSessionEvent(
         event: String,
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {
         sessionEventCount += 1
         sessionEventHistory.append(
@@ -97,7 +143,8 @@ public actor FakeAudioRepository: AudioRepository {
                 bookId: bookId,
                 chapterNumber: chapterNumber,
                 sessionId: sessionId,
-                listeningSeconds: listeningSeconds
+                listeningSeconds: Double(increment.deltaMs) / 1000,
+                occurredAt: increment.occurredAt
             )
         )
     }

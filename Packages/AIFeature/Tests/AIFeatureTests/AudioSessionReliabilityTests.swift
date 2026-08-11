@@ -119,6 +119,48 @@ struct AudioSessionReliabilityTests {
         await model.stopForSessionBoundary()
     }
 
+    // MARK: - Terminal failure
+
+    @Test("a terminal playback error stops measuring and stops reporting")
+    func playbackErrorParksAndStopsReporting() async throws {
+        // `AudioPlayer+RepositoryWork.handleItemFailure` emits `.error` DIRECTLY
+        // for every failure `isLikelyExpiry` rejects — a decode failure, a nil
+        // error — and never calls `pause()`, so no `.playingChanged(false)`
+        // follows and nothing else parks the accrual or stops the heartbeat.
+        // Left measuring, a dead player keeps offering 30 s every 30 s for as
+        // long as the model lives, and the deployed route adds every delivery it
+        // receives (`book-metrics-repo.ts:111`): unbounded invented reading time
+        // on the number the product shows as minutes read.
+        let clock = AudioListeningClock()
+        let repository = FakeAudioRepository()
+        let model = try await AudioListeningHarness.makeLoadedModel(
+            clock: clock, repository: repository
+        )
+        AudioListeningHarness.beginSession(model)
+
+        clock.advance(30)
+        model.handle(.error("Playback failed"))
+        await model.awaitSessionPosts()
+
+        #expect(model.isPlaying == false)
+        #expect(model.hasListeningHeartbeatForTest == false)
+
+        // Two more reporting windows of silence, offered the way the heartbeat
+        // would offer them if it were still alive.
+        clock.advance(30)
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+        clock.advance(30)
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        // 30 s were heard, so 30 s are posted — once, and nothing after.
+        #expect(await repository.postedListeningSeconds == [30.0])
+        #expect(model.listeningAccrual.unconfirmedMs == 0)
+
+        await model.stopForSessionBoundary()
+    }
+
     // MARK: - Actor-emitted intent
 
     @Test("the actor announces the playback it starts on auto-advance")

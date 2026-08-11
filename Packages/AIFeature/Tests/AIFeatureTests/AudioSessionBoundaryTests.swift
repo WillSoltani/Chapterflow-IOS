@@ -298,7 +298,7 @@ private actor BlockingAudioRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {}
 
     /// Durability is not what this double exercises; it records nothing and

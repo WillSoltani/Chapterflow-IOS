@@ -439,9 +439,9 @@ private actor CancelledInFlightRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {
-        if let listeningSeconds { committedSeconds.append(listeningSeconds) }
+        committedSeconds.append(Double(increment.deltaMs) / 1000)
         // The server has now applied the increment. The client is cancelled
         // before the response lands: `APIClient` normalises that into
         // `CancellationError`, which is what `Task.sleep` throws here.
@@ -529,14 +529,14 @@ private actor SlowLoadingRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {
         try await base.postAudioSessionEvent(
             event: event,
             bookId: bookId,
             chapterNumber: chapterNumber,
             sessionId: sessionId,
-            listeningSeconds: listeningSeconds
+            increment: increment
         )
     }
 

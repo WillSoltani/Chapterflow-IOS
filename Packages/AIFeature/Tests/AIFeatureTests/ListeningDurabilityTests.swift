@@ -334,7 +334,7 @@ private actor RefusingPostRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {
         hasStarted = true
         let waiters = startWaiters

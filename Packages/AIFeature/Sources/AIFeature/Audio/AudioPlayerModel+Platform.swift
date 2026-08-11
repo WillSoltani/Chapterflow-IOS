@@ -154,6 +154,97 @@ extension AudioPlayerModel {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    // MARK: - MPRemoteCommandCenter
+
+    func setupRemoteCommands() {
+        guard acceptsSessionWork, remoteCommandTargets.isEmpty else { return }
+        let center = MPRemoteCommandCenter.shared()
+
+        let playTarget = center.playCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.player.play()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.playCommand, playTarget))
+
+        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.player.pause()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.pauseCommand, pauseTarget))
+
+        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.togglePlayPause()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.togglePlayPauseCommand, toggleTarget))
+
+        center.skipForwardCommand.preferredIntervals = [15]
+        let skipForwardTarget = center.skipForwardCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.skipForward()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.skipForwardCommand, skipForwardTarget))
+
+        center.skipBackwardCommand.preferredIntervals = [15]
+        let skipBackwardTarget = center.skipBackwardCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.skipBackward()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.skipBackwardCommand, skipBackwardTarget))
+
+        let positionTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let self, let e = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.seek(to: e.positionTime)
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.changePlaybackPositionCommand, positionTarget))
+
+        center.changePlaybackRateCommand.supportedPlaybackRates = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+        let rateTarget = center.changePlaybackRateCommand.addTarget { [weak self] event in
+            guard let self, let e = event as? MPChangePlaybackRateCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.acceptsSessionWork else { return }
+                await self.setRate(Float(e.playbackRate))
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.changePlaybackRateCommand, rateTarget))
+    }
+
+    func detachRemoteCommands() {
+        for entry in remoteCommandTargets {
+            entry.command.removeTarget(entry.target)
+        }
+        remoteCommandTargets.removeAll(keepingCapacity: false)
+    }
+
     // MARK: - Artwork
 
     #if canImport(UIKit)

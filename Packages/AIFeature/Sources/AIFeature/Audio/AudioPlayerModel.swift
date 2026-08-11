@@ -35,13 +35,31 @@ public final class AudioPlayerModel {
     public private(set) var rate: Float = 1.0
 
     /// Whether this model's mini-player bar should be shown above the tab bar.
-    public var showMiniPlayer: Bool { plan != nil && phase != .idle }
+    ///
+    /// Deliberately NOT gated on a loaded plan any more. `plan` is nil for every
+    /// load that has not succeeded yet — including one that never will — so the
+    /// old gate made a failed Listen produce nothing at all: no bar, no message,
+    /// no way to retry, which is the silent failure AGENTS §14 forbids. The
+    /// phase is the honest gate: `.idle` means nothing was asked for.
+    public var showMiniPlayer: Bool { phase != .idle }
 
     // MARK: - Dependencies
 
     public let player: AudioPlayer
     private let preferences: AppPreferences
     private var offlineDirectory: URL?
+
+    /// The last chapter this model was asked to play, kept so a failure can be
+    /// retried with the same identity. See ``retryLastPlay()``.
+    var lastPlayRequest: PlayRequest?
+
+    /// One `play(...)` request, remembered verbatim.
+    struct PlayRequest: Sendable, Equatable {
+        let bookId: String
+        let chapterNumber: Int
+        let offlineDirectory: URL?
+        let startAt: Double
+    }
 
     // MARK: - Session tracking
 
@@ -83,7 +101,7 @@ public final class AudioPlayerModel {
     var backgroundFlushTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
-    private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
+    var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var lifecycleGeneration: UInt64 = 0
     private var isPausedForSessionBoundary = false
     private var isStoppedForSessionBoundary = false
@@ -148,7 +166,21 @@ public final class AudioPlayerModel {
         parkListening()
         let generation = lifecycleGeneration
         self.offlineDirectory = offlineDirectory
+        // Remembered so the failure this may end in is ACTIONABLE: the user's
+        // "Try again" replays exactly this request rather than dropping them
+        // back at a bar with no chapter in it (AGENTS §14).
+        lastPlayRequest = PlayRequest(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            offlineDirectory: offlineDirectory,
+            startAt: startAt
+        )
         phase = .loading
+        // Nothing is known about the NEW chapter yet. Carrying the previous
+        // chapter's answer forward would leave "plays without a connection" on
+        // screen for a chapter that is not downloaded — and, if this load fails,
+        // leave it there indefinitely.
+        isDownloaded = false
         sessionId = UUID().uuidString
         do {
             try await player.loadChapter(
@@ -160,6 +192,11 @@ public final class AudioPlayerModel {
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
+            // What was RESOLVED, not what was wanted: the actor answers `true`
+            // only when a cached plan and every one of its segment files were
+            // found on disk, so "plays offline" is never a claim the device
+            // cannot back.
+            isDownloaded = await player.isCurrentChapterDownloaded
             await player.setRate(rate)
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
@@ -177,7 +214,11 @@ public final class AudioPlayerModel {
         } catch {
             if generation == lifecycleGeneration, acceptsSessionWork,
                !(error is CancellationError) {
-                phase = .error(error.localizedDescription)
+                // Named, not swallowed. A connectivity failure gets its own
+                // phase because its remedy is different, and BOTH failures are
+                // now shown: the mini-player used to gate on a loaded plan, so
+                // a failed load left the tapped Listen producing nothing at all.
+                phase = Self.failurePhase(for: error)
             }
         }
     }
@@ -226,26 +267,21 @@ public final class AudioPlayerModel {
         await player.setSleepTimer(option)
     }
 
-    /// Downloads all segments to `directory` for offline playback.
-    public func downloadChapter(
-        bookId: String,
-        chapterNumber: Int,
-        to directory: URL,
-        progress: (@Sendable (Double) -> Void)? = nil
-    ) async throws {
-        guard acceptsSessionWork else { throw CancellationError() }
-        let generation = lifecycleGeneration
-        try await player.downloadChapter(
-            bookId: bookId,
-            chapterNumber: chapterNumber,
-            to: directory,
-            progress: progress
-        )
-        guard generation == lifecycleGeneration, acceptsSessionWork else {
-            throw CancellationError()
-        }
-        isDownloaded = true
-    }
+    // Downloading is deliberately NOT offered here.
+    //
+    // This model used to expose `downloadChapter(bookId:chapterNumber:to:)`,
+    // which nothing in production ever called — an unreachable API is a finding
+    // on its own (AGENTS §3) — and wiring it would have been worse than leaving
+    // it: `DownloadManager` is the single owner of downloaded audio, and it is
+    // the owner that enforces the storage cap, LRU eviction, the Wi-Fi-only
+    // policy and the durable records the Settings screen reports storage from.
+    // A second writer into that store would leave files its inventory could not
+    // count, evict, or delete.
+    //
+    // The capability is not lost, it is placed: `DownloadManager` downloads the
+    // segments, and this player now PLAYS them with no network at all
+    // (``AudioRepository/downloadedPlan(bookId:chapterNumber:)``), which is what
+    // ``isDownloaded`` reports.
 
     /// Reversibly quiesces all playback entry points and joins the retained
     /// account work owned by this model. The loaded plan remains isolated in
@@ -389,6 +425,9 @@ public final class AudioPlayerModel {
         isDownloaded = false
         rate = 1.0
         offlineDirectory = nil
+        // The leaving account's chapter is not something the next account may
+        // retry into.
+        lastPlayRequest = nil
         sessionId = nil
         // The account is gone, so nothing may stay in memory to be posted with
         // the NEXT account's credentials. What was measured has already been
@@ -462,8 +501,24 @@ public final class AudioPlayerModel {
             stopHeartbeat()
 
         case .error(let msg):
+            // Terminal, and therefore the same honesty as `.recovering` below
+            // for a stronger reason. `AudioPlayer+RepositoryWork.handleItemFailure`
+            // emits this DIRECTLY for every failure `isLikelyExpiry` rejects — an
+            // AVFoundation decode failure, a nil error — and never calls
+            // `pause()`, so no `.playingChanged(false)` follows it and nothing
+            // else parks the accrual or stops the reporting loop. Left as it
+            // was, a dead player kept measuring and the heartbeat kept offering
+            // 30 s every 30 s for as long as the model lived and the app stayed
+            // foregrounded; the deployed route adds every delivery it receives
+            // (`book-metrics-repo.ts:111`), so that was unbounded invented
+            // reading time on the user's daily total. Bank what was really
+            // heard, offer it once, and stop.
             phase = .error(msg)
             isPlaying = false
+            parkListening()
+            postAccruedListening("end")
+            stopHeartbeat()
+            updateNowPlayingPlayingState(false)
 
         case .recovering:
             // A presigned URL expired: the actor is refetching the plan and
@@ -497,95 +552,11 @@ public final class AudioPlayerModel {
     // metadata only — they neither measure nor post listening time.
 
     // MARK: - MPRemoteCommandCenter
-
-    private func setupRemoteCommands() {
-        guard acceptsSessionWork, remoteCommandTargets.isEmpty else { return }
-        let center = MPRemoteCommandCenter.shared()
-
-        let playTarget = center.playCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.player.play()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.playCommand, playTarget))
-
-        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.player.pause()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.pauseCommand, pauseTarget))
-
-        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.togglePlayPause()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.togglePlayPauseCommand, toggleTarget))
-
-        center.skipForwardCommand.preferredIntervals = [15]
-        let skipForwardTarget = center.skipForwardCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.skipForward()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.skipForwardCommand, skipForwardTarget))
-
-        center.skipBackwardCommand.preferredIntervals = [15]
-        let skipBackwardTarget = center.skipBackwardCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.skipBackward()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.skipBackwardCommand, skipBackwardTarget))
-
-        let positionTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let self, let e = event as? MPChangePlaybackPositionCommandEvent else {
-                return .commandFailed
-            }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.seek(to: e.positionTime)
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.changePlaybackPositionCommand, positionTarget))
-
-        center.changePlaybackRateCommand.supportedPlaybackRates = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
-        let rateTarget = center.changePlaybackRateCommand.addTarget { [weak self] event in
-            guard let self, let e = event as? MPChangePlaybackRateCommandEvent else {
-                return .commandFailed
-            }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.setRate(Float(e.playbackRate))
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.changePlaybackRateCommand, rateTarget))
-    }
-
-    private func detachRemoteCommands() {
-        for entry in remoteCommandTargets {
-            entry.command.removeTarget(entry.target)
-        }
-        remoteCommandTargets.removeAll(keepingCapacity: false)
-    }
+    //
+    // `setupRemoteCommands()` / `detachRemoteCommands()` live in
+    // `AudioPlayerModel+Platform.swift` with the rest of the OS-integration
+    // surface. `remoteCommandTargets` stays here because both boundary paths
+    // above must be able to prove every target has been detached.
 
     /// Deterministic package-test evidence that every retained lifecycle task
     /// and command target has been detached.

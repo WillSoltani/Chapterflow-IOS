@@ -34,44 +34,63 @@ public struct MiniPlayerBar: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: .cfRadius8))
 
-                // Titles
+                // Titles. The chapter title is nil until a plan loads — and for
+                // a load that never succeeds it stays nil — so the phase says
+                // what is happening instead of leaving an empty bar.
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.plan?.chapterTitle ?? "")
-                        .font(.cfSubheadline)
+                    Text(model.plan?.chapterTitle ?? primaryFallbackTitle)
+                        .font(Font.cf(.subhead))
                         .foregroundStyle(Color.cfLabel)
                         .lineLimit(1)
-                    Text(model.plan?.bookTitle ?? "")
-                        .font(.cfCaption)
+                    if let status = model.phase.statusMessage {
+                        Label {
+                            Text(status)
+                        } icon: {
+                            if let symbol = model.phase.statusSymbolName {
+                                Image(systemName: symbol)
+                            }
+                        }
+                        .font(Font.cf(.caption))
                         .foregroundStyle(Color.cfSecondaryLabel)
                         .lineLimit(1)
+                    } else {
+                        Text(model.plan?.bookTitle ?? "")
+                            .font(Font.cf(.caption))
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer()
 
-                // Progress indicator (thin ring)
-                let fraction = model.timeline.fraction(at: model.currentGlobalTime)
-                ZStack {
-                    Circle()
-                        .stroke(Color.cfSeparator, lineWidth: 2)
-                    Circle()
-                        .trim(from: 0, to: fraction)
-                        .stroke(Color.cfAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
+                if model.phase.isFailure {
+                    retryButton
+                } else {
+                    // Progress indicator (thin ring)
+                    let fraction = model.timeline.fraction(at: model.currentGlobalTime)
+                    ZStack {
+                        Circle()
+                            .stroke(Color.cfSeparator, lineWidth: 2)
+                        Circle()
+                            .trim(from: 0, to: fraction)
+                            .stroke(Color.cfAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
 
-                // Play/pause
-                Button {
-                    Task { await model.togglePlayPause() }
-                } label: {
-                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Color.cfLabel)
-                        .frame(width: 44, height: 44)
+                    // Play/pause
+                    Button {
+                        Task { await model.togglePlayPause() }
+                    } label: {
+                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                            .font(Font.cf(.headline))
+                            .foregroundStyle(Color.cfLabel)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
             }
             .padding(.horizontal, .cfSpacing16)
             .padding(.vertical, .cfSpacing8)
@@ -81,13 +100,50 @@ public struct MiniPlayerBar: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Audio player — \(model.plan?.chapterTitle ?? ""). Tap to open.")
+        .accessibilityLabel(accessibilityLabel)
         #if canImport(UIKit)
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
                 .environment(model)
         }
         #endif
+    }
+
+    /// The retry affordance. Shown only when there is a request to replay, so
+    /// the control is never a dead one (AGENTS §14: no visible control that is
+    /// unwired).
+    @ViewBuilder
+    private var retryButton: some View {
+        if model.canRetryPlayback {
+            Button {
+                Task { await model.retryLastPlay() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(Font.cf(.headline))
+                    .foregroundStyle(Color.cfAccent)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Try again")
+        }
+    }
+
+    /// What the first line says before a plan exists.
+    private var primaryFallbackTitle: String {
+        switch model.phase {
+        case .offline, .error: return "Audio unavailable"
+        default: return "Audio"
+        }
+    }
+
+    /// VoiceOver reads the state, not just the title: a bar that is showing a
+    /// failure must not be announced as a playing chapter.
+    private var accessibilityLabel: String {
+        let title = model.plan?.chapterTitle ?? primaryFallbackTitle
+        if let status = model.phase.statusMessage {
+            return "Audio player — \(title). \(status). Tap to open."
+        }
+        return "Audio player — \(title). Tap to open."
     }
 }
 

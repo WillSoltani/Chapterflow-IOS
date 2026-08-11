@@ -55,10 +55,12 @@ public actor AudioPlayer {
     var currentChapterNumber: Int = 0
 
     /// Next chapter's plan, prefetched for seamless auto-advance.
-    private var nextChapterPlan: AudioNarrationPlan?
+    var nextChapterPlan: AudioNarrationPlan?
+    /// Whether that prefetched plan came from a complete download.
+    var isNextChapterDownloaded = false
 
     /// Sleep-timer cancellation handle.
-    private var sleepTimerTask: Task<Void, Never>?
+    var sleepTimerTask: Task<Void, Never>?
 
     /// Whether we're in the middle of an expiry-recovery cycle (prevents recursion).
     var isRecovering: Bool = false
@@ -67,7 +69,14 @@ public actor AudioPlayer {
     var isPlaybackRequested = false
 
     /// Whether all segments in the plan have finished.
-    private var chapterEndReported: Bool = false
+    var chapterEndReported: Bool = false
+
+    /// Whether the chapter now loaded is being played from a complete download.
+    ///
+    /// Set from what was actually resolved, never from a request that a download
+    /// was wanted: the model surfaces it, so a claim here is a claim the user
+    /// reads as "this plays without a connection".
+    var isCurrentChapterDownloaded = false
 
     /// Invalidates late async completions when the owning account scope ends.
     var lifecycleGeneration: UInt64 = 0
@@ -178,8 +187,24 @@ public actor AudioPlayer {
         let generation = lifecycleGeneration
         currentBookId = bookId
         currentChapterNumber = chapterNumber
-        self.offlineDirectory = offlineDirectory
+        // The caller's directory is an override; when there is none the
+        // repository resolves the account's own download store. Requiring every
+        // caller to supply one is why the offline path was unreachable: the one
+        // production `play(...)` call site had nothing to pass.
+        self.offlineDirectory = offlineDirectory ?? repository.offlineDirectory
         chapterEndReported = false
+
+        // A chapter whose plan is cached and whose every segment is on disk
+        // starts with NO network at all. Preferring the download is not just an
+        // airplane-mode fallback: a plan fetch for bytes the device already has
+        // is a billable round trip and one more way to fail on a bad link.
+        if let downloaded = repository.downloadedPlan(bookId: bookId, chapterNumber: chapterNumber) {
+            isCurrentChapterDownloaded = true
+            await applyPlan(downloaded, startAt: startAt)
+            guard generation == lifecycleGeneration else { throw CancellationError() }
+            return
+        }
+        isCurrentChapterDownloaded = false
 
         let fetchedPlan = try await repository.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
         try Task.checkCancellation()
@@ -302,8 +327,10 @@ public actor AudioPlayer {
         currentBookId = ""
         currentChapterNumber = 0
         nextChapterPlan = nil
+        isNextChapterDownloaded = false
         isRecovering = false
         chapterEndReported = false
+        isCurrentChapterDownloaded = false
 
         emit(.playingChanged(false))
         for continuation in continuations.values {
@@ -417,59 +444,6 @@ public actor AudioPlayer {
                     self.pause()
                 }
             }
-        }
-    }
-
-    // MARK: - Auto-advance
-
-    /// Prefetches the next chapter's plan so auto-advance is seamless.
-    /// Called by ``AudioPlayerModel`` after the current chapter loads successfully.
-    public func prefetchNextChapter() async {
-        guard acceptsSessionWork, let plan else { return }
-        let generation = lifecycleGeneration
-        let next = plan.chapterNumber + 1
-        do {
-            let fetchedPlan = try await repository.fetchPlan(
-                bookId: plan.bookId,
-                chapterNumber: next
-            )
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-            nextChapterPlan = fetchedPlan
-        } catch {
-            if generation == lifecycleGeneration {
-                nextChapterPlan = nil
-            }
-        }
-    }
-
-    private func handleChapterEnd() async {
-        guard acceptsSessionWork, !chapterEndReported else { return }
-        let generation = lifecycleGeneration
-        chapterEndReported = true
-        sleepTimerTask?.cancel()
-        emit(.chapterEnded(bookId: currentBookId, chapterNumber: currentChapterNumber))
-
-        // Auto-advance if next plan is ready.
-        if let next = nextChapterPlan {
-            plan = next
-            currentChapterNumber = next.chapterNumber
-            chapterEndReported = false
-            let hints = next.segments.map { $0.durationSeconds ?? 60.0 }
-            timeline = AudioTimeline(durations: hints)
-            await rebuildQueue(from: 0, localOffset: 0)
-            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            emit(.planLoaded(next, timeline))
-            // `play()`, not `player.play()`. Starting the next chapter is a
-            // playback intent this actor formed on its own, and the actor is the
-            // sole authority for that intent: driving `AVQueuePlayer` directly
-            // emitted no `.playingChanged(true)`, so the model kept a PARKED
-            // accrual and a paused lock screen while audio played — every
-            // auto-advanced chapter credited zero listening.
-            play()
-            // Schedule next-next prefetch so the chain continues.
-            Task { await self.prefetchNextChapter() }
-        } else {
-            pause()
         }
     }
 

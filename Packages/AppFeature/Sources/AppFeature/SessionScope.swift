@@ -300,12 +300,20 @@ final class SessionPrivateGraph {
         // DURABLE (WP-AUDIO-02): an increment the server has not accepted is
         // written to this account's SYNC-03 outbox and replayed by
         // `MutationKind.listeningSession`. Without them every enqueue answers
-        // `false` and a commute listened to offline records zero minutes.
+        // `false` and listening the server refused records zero minutes.
+        //
+        // `downloadStore` is the account's own download directory — the SAME one
+        // `DownloadManager` writes segments into, below. It is passed READ-ONLY:
+        // the audio repository plays the files that manager already downloaded
+        // (and caches the small plan each chapter needs to start without the
+        // network), while downloads keep exactly one owner, which is what keeps
+        // the storage cap, LRU eviction and the Settings storage figure true.
         let audioPlayer = AudioPlayer(
             repository: LiveAudioRepository(
                 client: client,
                 container: container,
-                accountID: context.accountID
+                accountID: context.accountID,
+                downloadStore: persistence.downloadFileStore
             )
         )
         audioPlayerModel = AudioPlayerModel(player: audioPlayer, preferences: preferences)
