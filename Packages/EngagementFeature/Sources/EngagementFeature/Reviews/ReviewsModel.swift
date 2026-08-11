@@ -11,8 +11,13 @@ import CoreKit
 ///
 /// ```
 ///  idle → loading → loaded (due cards) → session → done
-///                 └→ empty (no cards due)
+///                 ├→ empty     (server says nothing is due)
+///                 ├→ offline   (nothing cached to show yet)
+///                 └→ error     (the load itself failed)
 /// ```
+///
+/// Those last three are deliberately separate: "no cards due" and "we could not
+/// load your cards" are opposite facts and must never render alike.
 @Observable
 @MainActor
 public final class ReviewsModel {
@@ -29,7 +34,11 @@ public final class ReviewsModel {
     public enum LoadState: Sendable {
         case idle
         case loading
+        /// The server answered. `dueCount` is the server's count, never reduced
+        /// by a grade it has not acknowledged.
         case loaded(dueCount: Int, nextDue: Date?)
+        /// Offline with nothing cached: the deck is unknown, not empty.
+        case offline
         case error(AppError)
     }
 
@@ -74,11 +83,18 @@ public final class ReviewsModel {
         return false
     }
 
-    // MARK: Offline pending badge
+    // MARK: Sync-truth surfaces
 
+    /// Grades made on this device that the server has not acknowledged.
     public private(set) var pendingGradeCount: Int = 0
+    /// Grades held after the terminal retry ceiling: not draining, not lost.
+    public private(set) var heldGradeCount: Int = 0
+    /// The rendered deck came from the on-device cache, not a fresh read.
+    public private(set) var isShowingCachedDeck = false
     public private(set) var isGrading = false
     public private(set) var gradeError: AppError?
+    /// The last grade could not be recorded anywhere. Nothing was saved.
+    public private(set) var lastGradeWasNotSaved = false
 
     // MARK: Init
 
@@ -111,19 +127,19 @@ public final class ReviewsModel {
             loadState = .loading
         }
         do {
-            let resp = try await repository.fetchDueCards(forceRefresh: forceRefresh)
-            let nextDue = resp.cards
-                .compactMap { $0.dueDate }
-                .filter { $0 > Date() }
-                .sorted()
-                .first
-            let pendingCount = await repository.pendingGradeCount()
+            let deck = try await repository.fetchDueCards(forceRefresh: forceRefresh)
+            let nextDue = deck.nextDueDate()
             try workPermit.commit(ticket) {
-                loadState = .loaded(dueCount: resp.dueCount, nextDue: nextDue)
-                pendingGradeCount = pendingCount
+                loadState = .loaded(dueCount: deck.dueCount, nextDue: nextDue)
+                apply(deck)
             }
         } catch is CancellationError {
             return
+        } catch AppError.offline {
+            // No cached deck: say the deck is unknown, never that it is empty.
+            try? workPermit.commit(ticket) {
+                loadState = .offline
+            }
         } catch {
             try? workPermit.commit(ticket) {
                 loadState = .error(AppError(from: error))
@@ -131,28 +147,44 @@ public final class ReviewsModel {
         }
     }
 
+    private func apply(_ deck: ReviewsDeck) {
+        pendingGradeCount = deck.pendingGradeCount
+        heldGradeCount = deck.heldGradeCount
+        isShowingCachedDeck = deck.isFromCache
+    }
+
     // MARK: - Session lifecycle
 
     /// Starts a review session with the currently cached due cards.
+    ///
+    /// A card whose grade is still queued is withheld from the queue — the
+    /// reader is not asked it twice — but it stays counted as pending, so it is
+    /// honestly outstanding rather than quietly gone.
     public func startSession() {
         guard let ticket = try? workPermit.begin() else { return }
         Task {
             do {
-                let resp = try await repository.fetchDueCards()
-                let due  = resp.cards.filter { $0.isDue() }
+                let deck = try await repository.fetchDueCards()
+                let due = deck.dueCards()
                 guard !due.isEmpty else {
                     try workPermit.commit(ticket) {
+                        apply(deck)
                         sessionState = .done(reviewed: 0)
                     }
                     return
                 }
                 try workPermit.commit(ticket) {
+                    apply(deck)
                     sessionCards = due
                     sessionIndex = 0
                     sessionState = .front
                 }
             } catch is CancellationError {
                 return
+            } catch AppError.offline {
+                try? workPermit.commit(ticket) {
+                    loadState = .offline
+                }
             } catch {
                 try? workPermit.commit(ticket) {
                     loadState = .error(AppError(from: error))
@@ -169,8 +201,10 @@ public final class ReviewsModel {
 
     /// Grades the current card and advances to the next.
     ///
-    /// Advances the UI immediately (optimistic), then submits the grade in a
-    /// background task so the session never blocks on the network.
+    /// The session advances once the grade is **durable** — confirmed by the
+    /// server, or journaled under this account for replay. It does not advance
+    /// when nothing could be saved: that is a failure the reader must see, not
+    /// a card silently consumed.
     public func grade(_ gradeValue: FSRSGrade) {
         guard case .back = sessionState,
               let card = sessionCards[safe: sessionIndex],
@@ -181,13 +215,23 @@ public final class ReviewsModel {
         let capturedGrade = gradeValue
         isGrading = true
         gradeError = nil
+        lastGradeWasNotSaved = false
         gradeTask = Task { [weak self] in
             guard let self else { return }
             do {
-                _ = try await repository.gradeCard(capturedCard, grade: capturedGrade)
+                let receipt = try await repository.gradeCard(capturedCard, grade: capturedGrade)
+                let pending = await repository.pendingGradeCount()
+                let held = await repository.heldGradeCount()
                 try workPermit.commit(ticket) {
                     isGrading = false
-                    advanceSession(ticket: ticket)
+                    pendingGradeCount = pending
+                    heldGradeCount = held
+                    switch receipt.durability {
+                    case .confirmed, .pendingSync:
+                        advanceSession(ticket: ticket)
+                    case .notDurable:
+                        lastGradeWasNotSaved = true
+                    }
                 }
             } catch is CancellationError {
                 return
@@ -222,6 +266,7 @@ public final class ReviewsModel {
             sessionIndex = 0
             isGrading = false
             gradeError = nil
+            lastGradeWasNotSaved = false
         }
     }
 }

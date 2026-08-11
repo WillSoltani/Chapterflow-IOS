@@ -204,7 +204,7 @@ struct ReviewsRepositoryTests {
         let updated = try await repo.gradeCard(sampleCard, grade: .good)
         #expect(fetchCalled.value)
         #expect(gradeCalled.value)
-        #expect(updated.scheduledDays == 30)
+        #expect(updated.card.scheduledDays == 30)
     }
 
     @Test("gradeCard updates the in-memory cache with server response")
@@ -217,7 +217,7 @@ struct ReviewsRepositoryTests {
         _ = try await repo.fetchDueCards()
         let updated = try await repo.gradeCard(sampleCard, grade: .good)
         let cached = try await repo.fetchDueCards()
-        #expect(cached.cards.first?.scheduledDays == updated.scheduledDays)
+        #expect(cached.cards.first?.scheduledDays == updated.card.scheduledDays)
     }
 
     // MARK: Grade card — offline
@@ -235,8 +235,8 @@ struct ReviewsRepositoryTests {
         _ = try await repo.fetchDueCards()
         let optimistic = try await repo.gradeCard(sampleCard, grade: .good, now: now)
         // Should have a future due date (FSRS schedules forward)
-        #expect(optimistic.dueAt != nil)
-        #expect(optimistic.reps == (sampleCard.reps ?? 0) + 1)
+        #expect(optimistic.card.dueAt != nil)
+        #expect(optimistic.card.reps == (sampleCard.reps ?? 0) + 1)
     }
 
     @Test("gradeCard offline adds to pendingGradeCount")

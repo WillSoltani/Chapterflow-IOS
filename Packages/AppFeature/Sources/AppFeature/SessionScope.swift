@@ -286,6 +286,7 @@ final class SessionPrivateGraph {
         reviewsRepository = ReviewsRepository(
             apiClient: client,
             modelContainer: container,
+            accountID: context.accountID,
             workPermit: permit
         )
         notebookRepository = NotebookRepository(

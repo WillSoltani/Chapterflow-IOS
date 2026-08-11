@@ -7,9 +7,15 @@ import CoreKit
 
 /// Hub view for the Reviews tab.
 ///
-/// Shows today's due-card count, a "Start Session" CTA, and a pending-sync
-/// badge when offline grades are waiting to be uploaded. Presents
-/// ``ReviewSessionView`` as a full-screen cover when the user starts a session.
+/// Shows today's due-card count, a "Start Session" CTA, and — separately from
+/// that count — the grades this device is still holding for the server.
+/// Presents ``ReviewSessionView`` as a full-screen cover when the user starts
+/// a session.
+///
+/// Four outcomes are rendered as four different things, per
+/// DESIGN_LANGUAGE_SPEC §State treatments: cards are due; nothing is due;
+/// the deck is unknown because the device is offline; the load failed. "No
+/// cards due" and "we could not load your cards" never look alike.
 public struct ReviewsView: View {
 
     @State private var model: ReviewsModel
@@ -23,9 +29,18 @@ public struct ReviewsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: .cfSpacing24) {
+                    if model.isShowingCachedDeck {
+                        OfflineBannerView(
+                            isOffline: true,
+                            pendingCount: model.pendingGradeCount
+                        )
+                    }
                     heroSection
                     if model.pendingGradeCount > 0 {
                         pendingBadge
+                    }
+                    if model.heldGradeCount > 0 {
+                        heldBadge
                     }
                     actionSection
                 }
@@ -63,7 +78,13 @@ public struct ReviewsView: View {
         case .idle, .loading:
             loadingHero
         case .loaded(let dueCount, let nextDue):
-            loadedHero(dueCount: dueCount, nextDue: nextDue)
+            if dueCount > 0 {
+                loadedHero(dueCount: dueCount)
+            } else {
+                caughtUpHero(nextDue: nextDue)
+            }
+        case .offline:
+            offlineHero
         case .error(let error):
             errorHero(error)
         }
@@ -87,83 +108,94 @@ public struct ReviewsView: View {
         }
     }
 
-    private func loadedHero(dueCount: Int, nextDue: Date?) -> some View {
+    /// Cards are due. The number shown is the server's — a grade the server has
+    /// not acknowledged never reduces it; it is reported separately below.
+    private func loadedHero(dueCount: Int) -> some View {
         CFCard {
             VStack(spacing: .cfSpacing16) {
                 ZStack {
                     Circle()
                         .fill(Color.cfAccent.opacity(0.12))
                         .frame(width: 80, height: 80)
-                    Image(systemName: dueCount > 0 ? "star.fill" : "checkmark.seal.fill")
-                        .font(.system(size: 36))
-                        .foregroundStyle(dueCount > 0 ? Color.cfAccent : .green)
+                    Image(systemName: "star.fill")
+                        .font(.cf(.titleXL))
+                        .foregroundStyle(Color.cfAccent)
                 }
 
                 VStack(spacing: .cfSpacing4) {
-                    if dueCount > 0 {
-                        Text("\(dueCount)")
-                            .font(.cfLargeTitle)
-                            .foregroundStyle(Color.cfLabel)
-                        Text(dueCount == 1 ? "card due today" : "cards due today")
-                            .font(.cfSubheadline)
-                            .foregroundStyle(Color.cfSecondaryLabel)
-                    } else {
-                        Text("All caught up!")
-                            .font(.cfTitle2)
-                            .foregroundStyle(Color.cfLabel)
-                        if let nextDue {
-                            Text("Next review \(nextDue.formatted(.relative(presentation: .named)))")
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        } else {
-                            Text("No upcoming reviews")
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        }
-                    }
+                    Text("\(dueCount)")
+                        .font(.cfLargeTitle)
+                        .foregroundStyle(Color.cfLabel)
+                    Text(dueCount == 1 ? "card due today" : "cards due today")
+                        .font(.cfSubheadline)
+                        .foregroundStyle(Color.cfSecondaryLabel)
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, .cfSpacing24)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(dueCount > 0
-            ? "\(dueCount) \(dueCount == 1 ? "card" : "cards") due today"
-            : "All caught up. \(nextDue.map { "Next review \($0.formatted(.relative(presentation: .named)))" } ?? "No upcoming reviews")"
-        )
+        .accessibilityLabel("\(dueCount) \(dueCount == 1 ? "card" : "cards") due today")
     }
 
-    private func errorHero(_ error: AppError) -> some View {
+    /// Nothing is due — a designed, calm end state, not an apology and not the
+    /// same shape as a failure.
+    private func caughtUpHero(nextDue: Date?) -> some View {
         CFCard {
-            VStack(spacing: .cfSpacing12) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 32))
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .accessibilityHidden(true)
-                Text("Couldn't load reviews")
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfLabel)
-                Text(error.localizedDescription)
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .multilineTextAlignment(.center)
-                Button("Try Again") { Task { await model.refresh() } }
-                    .font(.cfSubheadline)
-                    .tint(Color.cfAccent)
+            CFEmptyState(
+                systemImage: "checkmark.seal",
+                title: "All caught up",
+                description: nextDue.map {
+                    "Your next review is \($0.formatted(.relative(presentation: .named)))."
+                } ?? "New cards appear as you finish chapters."
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, .cfSpacing24)
+        }
+    }
+
+    /// The deck is unknown because the device is offline and nothing is cached.
+    /// Unknown is not empty: this must never read as "you have no cards".
+    private var offlineHero: some View {
+        CFCard {
+            CFEmptyState(
+                systemImage: "wifi.slash",
+                title: "You're offline",
+                description: "Your due cards will be here when you reconnect.",
+                actionLabel: "Try Again"
+            ) {
+                Task { await model.refresh() }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, .cfSpacing24)
         }
     }
 
-    // MARK: - Offline pending badge
+    /// The load itself failed. A human sentence and one retry.
+    private func errorHero(_ error: AppError) -> some View {
+        CFCard {
+            CFErrorState(
+                title: "We couldn't load your cards",
+                message: error.reviewsMessage,
+                retryLabel: "Try Again"
+            ) {
+                Task { await model.refresh() }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, .cfSpacing24)
+        }
+    }
 
+    // MARK: - Pending / held grade badges
+
+    /// Graded here, not yet acknowledged. Deliberately worded as work in
+    /// transit, never as a completed review.
     private var pendingBadge: some View {
         HStack(spacing: .cfSpacing8) {
             Image(systemName: "arrow.up.circle")
                 .foregroundStyle(Color.cfAccent)
                 .accessibilityHidden(true)
-            Text("\(model.pendingGradeCount) grade\(model.pendingGradeCount == 1 ? "" : "s") pending upload")
+            Text("\(model.pendingGradeCount) grade\(model.pendingGradeCount == 1 ? "" : "s") saved on this device, waiting to sync")
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
             Spacer()
@@ -171,7 +203,24 @@ public struct ReviewsView: View {
         .padding(.horizontal, .cfSpacing12)
         .padding(.vertical, .cfSpacing8)
         .background(Color.cfAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: .cfRadius8))
-        .accessibilityLabel("\(model.pendingGradeCount) offline \(model.pendingGradeCount == 1 ? "grade" : "grades") pending upload")
+        .accessibilityLabel("\(model.pendingGradeCount) \(model.pendingGradeCount == 1 ? "grade" : "grades") saved on this device, waiting to sync")
+    }
+
+    /// Held after repeated failures. Surfaced rather than allowed to vanish.
+    private var heldBadge: some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            Text("\(model.heldGradeCount) grade\(model.heldGradeCount == 1 ? "" : "s") couldn't be sent. \(model.heldGradeCount == 1 ? "It's" : "They're") still saved here.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.vertical, .cfSpacing8)
+        .background(Color.cfSecondaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: .cfRadius8))
+        .accessibilityLabel("\(model.heldGradeCount) \(model.heldGradeCount == 1 ? "grade" : "grades") could not be sent, still saved on this device")
     }
 
     // MARK: - Action section
@@ -198,16 +247,17 @@ public struct ReviewsView: View {
 // MARK: - AppError description
 
 private extension AppError {
-    var localizedDescription: String {
+    /// Human copy for a failed deck load. Raw codes, domains and server strings
+    /// never reach the primary UI (DESIGN_LANGUAGE_SPEC §State treatments).
+    var reviewsMessage: String {
         switch self {
-        case .offline:           return "You're offline. Pull to refresh when you reconnect."
+        case .offline:           return "You're offline. We'll try again when you reconnect."
         case .unauthenticated,
-             .reauthRequired:    return "Please sign in again."
-        case .rateLimited:       return "Too many requests. Please wait and try again."
-        case .notFound:          return "Reviews not found."
-        case .decoding:          return "Received unexpected data from the server."
-        case .server(_, let msg, _): return msg
-        default:                 return "Something went wrong."
+             .reauthRequired:    return "Please sign in again to see your cards."
+        case .rateLimited:       return "Too many requests just now. Give it a moment."
+        case .notFound:          return "We couldn't find your review deck."
+        case .decoding:          return "Your cards came back in a form we didn't understand."
+        default:                 return "Something went wrong on our side."
         }
     }
 }
@@ -244,7 +294,13 @@ import Persistence
 
 #Preview("Error state") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .error(.offline)
+    model.loadState = .error(.server(code: "boom", message: "", requestId: nil))
+    return ReviewsView(model: model)
+}
+
+#Preview("Offline — deck unknown") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.loadState = .offline
     return ReviewsView(model: model)
 }
 

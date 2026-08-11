@@ -194,12 +194,26 @@ public struct ReviewSessionView: View {
             if model.isGrading {
                 ProgressView("Saving review")
                     .font(.cfCaption)
+            } else if model.lastGradeWasNotSaved {
+                // Nothing was written anywhere. Say so plainly rather than let
+                // the card advance as if the grade had landed.
+                Text("That grade couldn't be saved. Try again.")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfStateDanger)
+                    .multilineTextAlignment(.center)
+                    .accessibilityLabel("That grade was not saved. Try again.")
             } else if let error = model.gradeError {
                 Text(error.errorDescription ?? "The review could not be saved. Try again.")
                     .font(.cfCaption)
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(Color.cfStateDanger)
                     .multilineTextAlignment(.center)
                     .accessibilityLabel("Review not saved")
+            } else if model.pendingGradeCount > 0 {
+                // Durable, not synchronized — and never worded as synchronized.
+                Text("Saved on this device · waiting to sync")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .accessibilityLabel("\(model.pendingGradeCount) \(model.pendingGradeCount == 1 ? "grade" : "grades") saved on this device, waiting to sync")
             }
         }
     }
@@ -211,18 +225,23 @@ public struct ReviewSessionView: View {
             Spacer()
 
             Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 64))
+                .font(.cf(.display))
                 .foregroundStyle(Color.cfAccent)
                 .accessibilityHidden(true)
 
             VStack(spacing: .cfSpacing8) {
-                Text("All caught up!")
+                Text("All caught up")
                     .font(.cfTitle2)
                     .foregroundStyle(Color.cfLabel)
 
                 if reviewed > 0 {
                     Text("Reviewed \(reviewed) \(reviewed == 1 ? "card" : "cards")")
                         .font(.cfBody)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                }
+                if model.pendingGradeCount > 0 {
+                    Text("\(model.pendingGradeCount) \(model.pendingGradeCount == 1 ? "grade is" : "grades are") still waiting to sync")
+                        .font(.cfFootnote)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
             }
