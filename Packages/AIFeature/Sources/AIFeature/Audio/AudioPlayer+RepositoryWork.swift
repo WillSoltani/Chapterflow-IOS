@@ -113,7 +113,25 @@ extension AudioPlayer {
             return
         }
 
+        // `.recovering` is the same kind of claim as `.error`, and it is made the
+        // same way: stop first, announce second. ``AudioPlayerModel`` answers it
+        // by reporting not-playing, parking the accrual and telling the lock
+        // screen the same — but the failed segment does NOT stop the segments
+        // queued behind it, and the refetch below is a network round trip. This
+        // used to emit and then block on that fetch having touched neither
+        // `AVQueuePlayer` nor `isPlaybackRequested`: `isLikelyExpiry` accepts any
+        // `NSURLErrorDomain` error, so a dropped connection on segment 3 left
+        // segment 4 audible for the whole refetch — tens of seconds against a
+        // dead link — while the app showed "Reconnecting…" with a play glyph,
+        // the lock screen reported rate 0, and every second of that real
+        // listening was dropped because the accrual parked at the failure.
+        //
+        // The intent is captured BEFORE `pause()` clears it, because the resume
+        // below has to restore what the listener asked for, not what this
+        // recovery just did to it.
+        let wasRequested = isPlaybackRequested
         isRecovering = true
+        pause()
         emit(.recovering)
 
         let generation = lifecycleGeneration
@@ -137,17 +155,27 @@ extension AudioPlayer {
             // stays parked until this announcement, so the network stretch is
             // never credited as listening — and a listener who was paused when
             // the asset expired is not resumed behind their back.
-            if isPlaybackRequested {
+            //
+            // The gate is the CAPTURED intent. Reading `isPlaybackRequested`
+            // here would read the value this recovery's own `pause()` cleared,
+            // so every recovery of a playing chapter would end in silence with
+            // the chapter reloaded and nothing playing.
+            if wasRequested {
                 play()
             }
         } catch {
             if generation == lifecycleGeneration {
-                // The same rule as the terminal branch above, and the same
-                // hazard: the refetch failed, so nothing will rebuild the queue,
-                // and the failed segment did not stop the ones queued behind it.
-                // Announcing a terminal failure over a running `AVQueuePlayer`
-                // would leave audio playing with no transport anywhere in the
-                // app to stop it.
+                // The same rule as the terminal branch above, and it is NOT made
+                // redundant by the `pause()` that opened the recovery: this actor
+                // suspended across the refetch, and `play()` is reachable during
+                // that window — `AudioPlayerModel.togglePlayPause` and the
+                // lock-screen play target call it with no phase guard, as does an
+                // interruption that ends with `.shouldResume`. The queue still
+                // holds the items the expired plan built, so such a play really
+                // restarts audio. The refetch then failed, so nothing will
+                // rebuild the queue, and announcing a terminal failure over a
+                // running `AVQueuePlayer` would leave audio playing with no
+                // transport anywhere in the app to stop it.
                 pause()
                 emit(.error("Could not refresh audio: \(error.localizedDescription)"))
             }

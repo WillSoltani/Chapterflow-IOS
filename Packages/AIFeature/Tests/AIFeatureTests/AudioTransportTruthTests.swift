@@ -88,6 +88,147 @@ struct AudioTransportTruthTests {
         await model.stopForSessionBoundary()
     }
 
+    // MARK: - A recovery really stops before it says it has
+
+    @Test("a recovery stops the player before it announces the recovery")
+    func recoveryStopsThePlayerBeforeItAnnouncesRecovery() async throws {
+        // `.recovering` is a state assertion, not a spinner: the model answers it
+        // with `isPlaying = false`, `parkListening()` and a paused lock screen.
+        // The actor used to emit it and only THEN await the plan refetch, having
+        // touched neither `AVQueuePlayer` nor `isPlaybackRequested` — the first
+        // pause on the success path is inside `rebuildQueue`, on the far side of
+        // the round trip. `isLikelyExpiry` accepts ANY `NSURLErrorDomain` error,
+        // so a connection dropped on one segment leaves the NEXT one audible for
+        // the whole refetch (tens of seconds against a dead link) while the app
+        // shows "Reconnecting…" and banks nothing — and the `!isRecovering` guard
+        // discards the second failure that would otherwise correct it.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let repository = GatedRecoveryRepository(plan: fixture.plan)
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+
+        let updates = await player.updates()
+        let collected = Task { await AudioTransportLog.collect(updates) }
+        // Asserted, not merely awaited: without a subscriber the ordering below
+        // would be about a stream nobody was listening to.
+        #expect(await player.awaitSubscriberForTest())
+
+        // Real transport, so the assertions below are about an `AVQueuePlayer`
+        // and not about a description of one.
+        await player.play()
+        #expect(await AudioTransportFixtures.awaitRate(1, on: player), "playback never started")
+        #expect(await player.isPlaybackRequestedForTest)
+
+        await repository.armGate()
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let recovery = Task { await player.handleItemFailure(error: failure) }
+
+        // Hold the test at the exact moment the old code was lying: the refetch
+        // is in flight and `.recovering` has been announced. Bounded so a gate
+        // that never opens FAILS the run instead of hanging a parallel suite.
+        var turns = 0
+        while await repository.recoveryFetchStarted == false, turns < 10_000 {
+            turns += 1
+            await Task.yield()
+        }
+        #expect(await repository.recoveryFetchStarted, "the recovery refetch never started")
+
+        // The claim is true while it is being made. The refetch is held open, so
+        // this waits inside the window rather than racing past it.
+        #expect(
+            await AudioTransportFixtures.awaitRate(0, on: player),
+            "the recovery was announced over a running player"
+        )
+        #expect(await player.isPlaybackRequestedForTest == false)
+
+        await repository.openGate()
+        await recovery.value
+        // And what the listener asked for is restored from the CAPTURED intent.
+        // Reading `isPlaybackRequested` at the resume would read the value this
+        // recovery's own `pause()` cleared, and every recovered chapter would
+        // come back silent.
+        #expect(await player.isPlaybackRequestedForTest)
+        #expect(await repository.gateTimedOut == false, "the gate timed out instead of opening")
+
+        // Finishes every continuation so the collector terminates.
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+        let stopped = try #require(seen.firstIndex(of: "playing:false"))
+        let announced = try #require(seen.firstIndex(of: "recovering"))
+        #expect(stopped < announced, "the recovery was announced over a running player")
+        // Searched from the announcement, because index 0 is the `play()` that
+        // set the baseline: the resume under test is the one the CAPTURED intent
+        // produces on the far side of the refetch.
+        _ = try #require(seen[announced...].firstIndex(of: "playing:true"))
+    }
+
+    // MARK: - A recovery that fails stops what it restarted
+
+    @Test("a recovery whose refetch fails stops the player that was restarted")
+    func recoveryRefetchFailureStopsTheRestartedPlayer() async throws {
+        // The `pause()` in the refetch-throws catch is NOT made redundant by the
+        // one that opens the recovery: the actor suspends across the refetch, and
+        // `play()` is reachable in that window with no phase guard —
+        // `AudioPlayerModel.togglePlayPause` (the mini-player and the lock-screen
+        // play target) and an interruption ending with `.shouldResume` both call
+        // it. The queue still holds the expired plan's items, so that play really
+        // restarts audio; the refetch then fails, nothing rebuilds the queue, and
+        // an `.error` announced over it would end the session — parking the
+        // accrual, killing the heartbeat and offering the listener a dismissable
+        // failure bar — while audio kept coming out of the device.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let repository = GatedRecoveryRepository(plan: fixture.plan, failsAfterRelease: true)
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+
+        let updates = await player.updates()
+        let collected = Task { await AudioTransportLog.collect(updates) }
+        #expect(await player.awaitSubscriberForTest())
+
+        await player.play()
+        await repository.armGate()
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        let recovery = Task { await player.handleItemFailure(error: failure) }
+
+        var turns = 0
+        while await repository.recoveryFetchStarted == false, turns < 10_000 {
+            turns += 1
+            await Task.yield()
+        }
+        #expect(await repository.recoveryFetchStarted, "the recovery refetch never started")
+
+        // The listener taps play while "Reconnecting…" is on screen.
+        await player.play()
+        #expect(await AudioTransportFixtures.awaitRate(1, on: player), "the restart never took")
+        #expect(await player.isPlaybackRequestedForTest)
+
+        await repository.openGate()
+        await recovery.value
+
+        // The terminal announcement is backed by a stopped transport.
+        #expect(
+            await AudioTransportFixtures.awaitRate(0, on: player),
+            "the failure was announced over a running player"
+        )
+        #expect(await player.isPlaybackRequestedForTest == false)
+        #expect(await repository.gateTimedOut == false, "the gate timed out instead of opening")
+
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+        let announced = try #require(seen.firstIndex(where: { $0.hasPrefix("error:") }))
+        let recovering = try #require(seen.firstIndex(of: "recovering"))
+        // The restart under test is the one INSIDE the recovery window — index 0
+        // is the `play()` that set the baseline, and matching that one would make
+        // the recovery's own opening `pause()` satisfy the claim below.
+        let restarted = try #require(seen[recovering..<announced].firstIndex(of: "playing:true"))
+        // Requiring the stop between them is the whole claim: the player that was
+        // running at `restarted` had been stopped by the time the failure was
+        // announced.
+        _ = try #require(seen[restarted..<announced].firstIndex(of: "playing:false"))
+    }
+
     // MARK: - The other half of the play() guard
 
     @Test("play announces nothing when the queue holds nothing")
@@ -137,4 +278,182 @@ struct AudioTransportTruthTests {
         // announcement that this player STARTED.
         #expect(seen == ["playing:false"])
     }
+}
+
+// MARK: - Fixtures
+
+/// A plan whose segments are REAL local audio.
+///
+/// Not tidiness: `AVQueuePlayer` drops items it cannot load, so a plan of
+/// unreachable `https` URLs empties the queue a little while after the load, and
+/// `play()` — which refuses an empty queue by design — stops being callable.
+/// Under parallel suite load that window is easily wide enough to reach, which
+/// made the RESTART these recovery tests depend on vanish and the run fail for a
+/// reason that had nothing to do with the actor. Local files also keep the tests
+/// off the network, which the fake URLs quietly are not.
+enum AudioTransportFixtures {
+
+    /// Writes one silent LPCM WAV and returns a plan whose segments play it.
+    ///
+    /// - Returns: the plan and the directory holding it; the caller deletes the
+    ///   directory when the test ends.
+    static func silentPlan(
+        bookId: String = "b-atomic-habits",
+        chapterNumber: Int = 1,
+        segments: Int = 2,
+        seconds: Double = 60
+    ) throws -> (plan: AudioNarrationPlan, directory: URL) {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "AudioTransportTruth-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "silence.wav")
+        try writeSilence(to: file, seconds: seconds)
+
+        let plan = AudioNarrationPlan(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            chapterTitle: "The Habit Loop",
+            bookTitle: "Atomic Habits",
+            coverEmoji: "⚛️",
+            coverColor: "#3B82F6",
+            segments: (0..<segments).map { index in
+                AudioSegment(
+                    segmentId: "silence-\(index)",
+                    kind: index == 0 ? .greeting : .body,
+                    url: file,
+                    durationSeconds: seconds
+                )
+            }
+        )
+        return (plan, directory)
+    }
+
+    /// Waits, bounded, for the actor's `AVQueuePlayer` to report `rate`.
+    ///
+    /// Real audio settles asynchronously — `AVPlayer` applies a rate change on
+    /// its own queue — so a read taken the instant the actor returns can still
+    /// see the previous rate, which is a flake and not a finding. The bound is
+    /// wall-clock (~2 s) and the caller ASSERTS the result: a gate that gave up
+    /// quietly would pass a player that never stopped, and one that waited
+    /// forever would hang a parallel run instead of failing it.
+    static func awaitRate(_ expected: Float, on player: AudioPlayer) async -> Bool {
+        for _ in 0..<2_000 {
+            if await player.currentState.rate == expected { return true }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return await player.currentState.rate == expected
+    }
+
+    private static func writeSilence(to url: URL, seconds: Double) throws {
+        let sampleRate = 8_000
+        let dataSize = Int(Double(sampleRate) * seconds) * 2  // 16-bit mono
+        var data = Data()
+        func ascii(_ text: String) { data.append(contentsOf: Array(text.utf8)) }
+        func u32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        func u16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        ascii("RIFF"); u32(UInt32(36 + dataSize)); ascii("WAVE")
+        ascii("fmt "); u32(16); u16(1); u16(1)
+        u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
+        ascii("data"); u32(UInt32(dataSize))
+        data.append(Data(count: dataSize))
+        try data.write(to: url)
+    }
+}
+
+/// Flattens the actor's stream into an ordered log of what it CLAIMED.
+///
+/// Order is the assertion in both recovery tests — a stop that arrives after the
+/// claim it was supposed to make true is exactly the defect — so the log keeps
+/// the sequence rather than a set.
+enum AudioTransportLog {
+    static func collect(_ updates: AsyncStream<AudioPlaybackUpdate>) async -> [String] {
+        var seen: [String] = []
+        for await update in updates {
+            switch update {
+            case .playingChanged(let playing): seen.append("playing:\(playing)")
+            case .recovering: seen.append("recovering")
+            case .planLoaded: seen.append("loaded")
+            case .error(let message): seen.append("error:\(message)")
+            default: break
+            }
+        }
+        return seen
+    }
+}
+
+/// An ``AudioRepository`` whose RECOVERY refetch is held open until the test
+/// opens it.
+///
+/// The window between "`.recovering` announced" and "plan refetched" is where
+/// the actor's claim about the transport either is or is not true, and it is
+/// invisible to every fake that answers immediately: the model-level
+/// `expiryRecoverySilenceIsNotCredited` calls `model.handle(.recovering)`
+/// directly and can never observe an `AVQueuePlayer` at all. Holding the fetch
+/// open is what makes that window assertable.
+actor GatedRecoveryRepository: AudioRepository {
+
+    private let plan: AudioNarrationPlan
+    /// When true the held fetch THROWS once opened, which is the recovery's
+    /// catch branch — the terminal `.error` over a queue nothing will rebuild.
+    private let failsAfterRelease: Bool
+
+    private var gateArmed = false
+    private var gateOpen = false
+
+    /// True once the gated (recovery) fetch is actually in flight. The tests
+    /// wait on this rather than on a delay, so the assertions land inside the
+    /// window instead of racing it.
+    private(set) var recoveryFetchStarted = false
+    /// True if the gate hit its bound instead of being opened. Asserted false by
+    /// every test: a fixture that gives up quietly would let the run proceed on a
+    /// false premise, and one that waited forever would hang a parallel suite
+    /// rather than fail it.
+    private(set) var gateTimedOut = false
+
+    init(plan: AudioNarrationPlan, failsAfterRelease: Bool = false) {
+        self.plan = plan
+        self.failsAfterRelease = failsAfterRelease
+    }
+
+    /// Arms the gate AFTER the initial load, so only the recovery refetch is
+    /// held. Arming rather than counting calls keeps the fixture honest if
+    /// anything else (a prefetch) ever fetches in between.
+    func armGate() { gateArmed = true }
+
+    func openGate() { gateOpen = true }
+
+    func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
+        guard gateArmed else { return plan }
+        recoveryFetchStarted = true
+        // Bounded wait: ~3 s of 1 ms polls. `while` over an `await` inside an
+        // actor is what lets `openGate()` run at all.
+        var waited = 0
+        while !gateOpen, waited < 3_000 {
+            waited += 1
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        guard gateOpen else {
+            gateTimedOut = true
+            throw URLError(.timedOut)
+        }
+        if failsAfterRelease { throw URLError(.networkConnectionLost) }
+        return plan
+    }
+
+    nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? { nil }
+
+    func postAudioSessionEvent(
+        event: String,
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String?,
+        increment: ReadingSessionIncrement
+    ) async throws {}
+
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool { true }
 }
