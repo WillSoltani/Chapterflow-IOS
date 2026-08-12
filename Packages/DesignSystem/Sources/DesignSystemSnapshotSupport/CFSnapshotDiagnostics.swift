@@ -27,6 +27,7 @@ public enum CFSnapshotFailure: Error, CustomStringConvertible {
         artifacts: [String]
     )
     case accessibilitySizeUnavailable(name: String, variant: String)
+    case tooFewCasesToCompare(names: [String])
     case recordModeForbiddenInCI
 
     public var description: String {
@@ -64,6 +65,13 @@ public enum CFSnapshotFailure: Error, CustomStringConvertible {
                 today: `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both run \
                 them as `swift test` on macOS, and the simulator job is \
                 `-only-testing:ChapterFlowUITests`.
+                """
+        case .tooFewCasesToCompare(let names):
+            let listed = names.isEmpty ? "none" : names.joined(separator: ", ")
+            return """
+                Distinctness needs at least two states to compare; it was handed \(names.count) \
+                (\(listed)). A sweep that performs no comparison is not a pass — it is a test \
+                name asserting something nothing measured.
                 """
         case .recordModeForbiddenInCI:
             return """

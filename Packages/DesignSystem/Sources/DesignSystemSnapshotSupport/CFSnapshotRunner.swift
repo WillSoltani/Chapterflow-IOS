@@ -14,7 +14,10 @@
 //
 // 1. **Fail closed.** A missing reference is a FAILURE outside record mode.
 //    The previous helper recorded a missing reference and returned success
-//    (CF2-010), so a state with no reference at all reported as covered.
+//    (CF2-010), so a state with no reference at all reported as covered. The
+//    same rule binds the distinctness sweep: a render it cannot compare, or a
+//    sweep of fewer than two states, throws rather than reaching the end having
+//    compared nothing. An unanswerable question is never a pass here.
 // 2. **Deterministic.** Fixed locale, fixed calendar, fixed time zone, fixed
 //    layout direction, fixed colour scheme / Dynamic Type / Reduce Motion, a
 //    fixed render scale, and no clock, network, or ambient environment read.
@@ -304,6 +307,13 @@ public struct CFSnapshotRunner {
     /// for a model to settle. Yielding between renders keeps this lane from
     /// making its neighbours flaky, which is the fastest way for a snapshot
     /// lane to get switched off.
+    ///
+    /// - Throws: ``CFSnapshotFailure/tooFewCasesToCompare(names:)`` when fewer
+    ///   than two states are handed in, and
+    ///   ``CFSnapshotFailure/renderFailed(name:)`` when a state renders into
+    ///   something this harness cannot compare. Both are "no pair was
+    ///   compared", and this method must never report success for that — rule
+    ///   one of this harness is that an unanswerable question is not a pass.
     public func assertRendersDistinctly(
         _ cases: [CFSnapshotCase],
         variant: CFSnapshotVariant,
@@ -316,6 +326,12 @@ public struct CFSnapshotRunner {
                 variant: variant.name
             )
         }
+        guard cases.count >= 2 else {
+            // Distinctness is a statement about a pair. One state (or none)
+            // produces zero comparisons, and zero comparisons passing is the
+            // same green-over-nothing this type exists to remove.
+            throw CFSnapshotFailure.tooFewCasesToCompare(names: cases.map(\.name))
+        }
         var rendered: [CFRenderedCase] = []
         for snapshotCase in cases {
             await Task.yield()
@@ -326,8 +342,23 @@ public struct CFSnapshotRunner {
             ) else {
                 throw CFSnapshotFailure.renderFailed(name: "\(snapshotCase.name)-\(variant.name)")
             }
-            guard let png = output.png, let raster = output.raster else { return }
-            rendered.append(CFRenderedCase(name: snapshotCase.name, png: png, raster: raster))
+            guard let renderedCase = try Self.comparableCase(
+                named: snapshotCase.name,
+                variantName: variant.name,
+                png: output.png,
+                raster: output.raster
+            ) else {
+                // No bitmap back end on this platform: nothing was compared, so
+                // say that out loud rather than let the caller's test name
+                // ("… render as four different pictures") stand as the finding.
+                print("""
+                    [snapshot] this platform has no bitmap back end, so \
+                    \(cases.map(\.name).joined(separator: ", ")) were rendered but NOT \
+                    compared in variant '\(variant.name)'. Nothing here proves they differ.
+                    """)
+                return
+            }
+            rendered.append(renderedCase)
         }
 
         for i in rendered.indices {
@@ -356,6 +387,38 @@ public struct CFSnapshotRunner {
                 )
             }
         }
+    }
+
+    /// Turns one render into the case a distinctness sweep can compare — or
+    /// refuses to.
+    ///
+    /// Three answers, kept apart on purpose, because collapsing any two of them
+    /// into a silent `return` is how a sweep reports success having compared
+    /// nothing:
+    ///
+    /// - a `CFRenderedCase`: comparable, get on with it;
+    /// - `nil`: **this platform has no bitmap back end at all**. That is the one
+    ///   documented skip, it is a property of the host rather than of the view
+    ///   (`CFSnapshotRaster.render` returns a nil `png` only from its
+    ///   no-back-end branch, never from AppKit or UIKit), and it is the same
+    ///   skip ``assertMatchesReference(_:fileNamed:size:tolerance:)`` takes for
+    ///   the same reason;
+    /// - a throw: a PNG arrived but no readable raster came with it, so this
+    ///   state cannot be compared to anything. `NSBitmapImageRep.cgImage` and
+    ///   `CFSnapshotRaster.canonicalRaster(from:)` are both Optional-returning
+    ///   and neither is guaranteed. "I could not look at this picture" must not
+    ///   reach the reader as "these states are distinct".
+    static func comparableCase(
+        named name: String,
+        variantName: String,
+        png: Data?,
+        raster: CFSnapshotRaster?
+    ) throws -> CFRenderedCase? {
+        guard let png else { return nil }
+        guard let raster else {
+            throw CFSnapshotFailure.renderFailed(name: "\(name)-\(variantName)")
+        }
+        return CFRenderedCase(name: name, png: png, raster: raster)
     }
 
     // MARK: Dynamic Type

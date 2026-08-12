@@ -12,14 +12,17 @@
 // - `unmeasurableSweepIsNotEvidence` pins the trap that made two feature suites
 //   green while measuring nothing: `!outcome.isDefect` is true for a state that
 //   grew AND for a host that never applied an accessibility size.
+// - `unreadableRasterIsAFailure` and `tooFewCasesIsNotAPass` pin the two ways
+//   `assertRendersDistinctly` used to reach the end having compared zero pairs
+//   and report success anyway.
 //
 // Every test runs against a throwaway reference directory, so nothing here can
 // create, overwrite, or depend on a committed reference.
 
-import DesignSystemSnapshotSupport
 import Foundation
 import SwiftUI
 import Testing
+@testable import DesignSystemSnapshotSupport
 
 @MainActor
 @Suite("Snapshot harness fails closed")
@@ -226,6 +229,87 @@ struct SnapshotHarnessTests {
                 variant: .light,
                 size: size
             )
+        }
+    }
+
+    // MARK: - A sweep that compared nothing is not a pass
+
+    /// A render that produced a PNG but no readable raster is an *unanswerable*
+    /// question: this state cannot be held up against any other. The sweep used
+    /// to `return` here — leaving the caller's test ("queued, confirmed, failed
+    /// and nothing-recorded render as four different pictures") printing a green
+    /// tick over zero comparisons, on the safety surface, for exactly the
+    /// confusion the suite exists to pin.
+    @Test("A render with no readable raster fails the sweep instead of ending it")
+    func unreadableRasterIsAFailure() throws {
+        var reported: String?
+        do {
+            _ = try CFSnapshotRunner.comparableCase(
+                named: "queued",
+                variantName: "light",
+                png: Data([0x89, 0x50, 0x4E, 0x47]),
+                raster: nil
+            )
+        } catch {
+            reported = String(describing: error)
+        }
+        let message = try #require(
+            reported,
+            "a state the harness cannot compare must fail, not silently end the sweep"
+        )
+        #expect(message.contains("queued-light"))
+        #expect(message.contains("produced no image"))
+    }
+
+    /// The one skip that is allowed, and it is a property of the platform, not
+    /// of the view: no bitmap back end at all means no PNG for *any* case.
+    @Test("A platform with no bitmap back end is a skip, distinct from a comparison")
+    func noBitmapBackEndIsASkipNotAVerdict() throws {
+        #expect(
+            try CFSnapshotRunner.comparableCase(
+                named: "queued",
+                variantName: "light",
+                png: nil,
+                raster: nil
+            ) == nil
+        )
+        // ...and a raster is not enough on its own: without the PNG there is no
+        // failure artifact to hand a human, which is rule three of the harness.
+        #expect(
+            try CFSnapshotRunner.comparableCase(
+                named: "queued",
+                variantName: "light",
+                png: nil,
+                raster: CFSnapshotRaster(width: 1, height: 1, pixels: [0, 0, 0, 255])
+            ) == nil
+        )
+    }
+
+    @Test("Distinctness over fewer than two states fails instead of passing vacuously")
+    func tooFewCasesIsNotAPass() async throws {
+        try await withScratchRoot { root in
+            let subject = try runner(mode: .compare, root: root)
+            let sweeps: [[CFSnapshotCase]] = [
+                [],
+                [CFSnapshotCase("queued") { Color.black }],
+            ]
+            for cases in sweeps {
+                var reported: String?
+                do {
+                    try await subject.assertRendersDistinctly(
+                        cases,
+                        variant: .light,
+                        size: size
+                    )
+                } catch {
+                    reported = String(describing: error)
+                }
+                let message = try #require(
+                    reported,
+                    "\(cases.count) state(s) produce zero comparisons; that is not distinctness"
+                )
+                #expect(message.contains("at least two states"))
+            }
         }
     }
 
