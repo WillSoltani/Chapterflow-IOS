@@ -608,13 +608,22 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
         return try makeSnapshot(
             kind: kind, payload: SavedTogglePayload(bookId: "book-a", saved: true)
         )
-    case .readingSession:
+    case .readingSession, .listeningSession, .readingSettings:
+        return try makeAccountScopedSnapshot(for: kind)
+    }
+}
+
+/// The account-scoped kinds (reading time, listening time, preferences), split
+/// out so the switch above stays inside the 80-line function budget.
+private func makeAccountScopedSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot {
+    let occurredAt = Date(timeIntervalSince1970: 1_760_000_000)
+    switch kind {
+    case .listeningSession:
         return try makeSnapshot(
             kind: kind,
-            payload: ReadingSessionPayload(
-                event: "end", bookId: "book-a", chapterId: "chapter-a",
-                sessionId: "reading-session-a", deltaMs: 30_000,
-                occurredAt: Date(timeIntervalSince1970: 1_760_000_000)
+            payload: ListeningSessionPayload(
+                event: "handoff", bookId: "book-a", chapterNumber: 2,
+                sessionId: "player-a", deltaMs: 30_000, occurredAt: occurredAt
             )
         )
     case .readingSettings:
@@ -623,6 +632,14 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
             payload: ReadingSettingsPayload(
                 defaultDepth: "medium", readingTone: "direct",
                 fontScale: 1.0, audioSpeed: 1.0
+            )
+        )
+    default:
+        return try makeSnapshot(
+            kind: kind,
+            payload: ReadingSessionPayload(
+                event: "end", bookId: "book-a", chapterId: "chapter-a",
+                sessionId: "reading-session-a", deltaMs: 30_000, occurredAt: occurredAt
             )
         )
     }

@@ -197,8 +197,13 @@ struct ListeningTimeAccountingTests {
 
     @Test("the transport receives the measured wall clock, not rate-scaled media")
     func transportReceivesWallClockNotMediaPosition() async throws {
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = Clock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await makeLoadedModel(clock: clock, repository: repository)
         beginSession(model)
         model.handle(.rateChanged(2.0))
@@ -223,8 +228,13 @@ struct ListeningTimeAccountingTests {
 
     @Test("a skip and an already-accepted interval both reach the transport as nothing")
     func transportGetsNoPhantomOrRepeatedIncrement() async throws {
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = Clock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await makeLoadedModel(clock: clock, repository: repository)
         beginSession(model)
         model.handle(.timeUpdated(globalTime: 0, segmentIndex: 0))
@@ -265,6 +275,37 @@ struct ListeningTimeAccountingTests {
         #expect(json["deltaMs"] as? Int == 45_000)
     }
 
+    // MARK: - Which reading DAY an increment lands on
+
+    @Test("a live post carries the instant the interval ended")
+    func livePostCarriesOccurredAt() async throws {
+        // The deployed route buckets by `occurredAt`
+        // (`app/app/api/book/me/reading-sessions/route.ts:56-60`) and defaults
+        // to server NOW when the key is absent. The live producer used to send
+        // a bare duration, so the reading day was whatever day the request
+        // happened to arrive on — and an increment can arrive late: a refused
+        // one is banked and answered for up to 24 h later.
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
+        let clock = Clock()
+        let repository = FakeAudioRepository(plan: fixture.plan)
+        let model = try await makeLoadedModel(clock: clock, repository: repository)
+        beginSession(model)
+
+        clock.advance(30)
+        let ended = clock.now
+        model.postAccruedListening("heartbeat")
+        await model.awaitSessionPosts()
+
+        #expect(await repository.postedListeningSeconds == [30.0])
+        #expect(await repository.postedOccurredAt == [ended])
+
+        await model.stopForSessionBoundary()
+    }
+
     // MARK: - Chapter changes
 
     @Test("listening the server has not accepted survives picking another chapter")
@@ -275,8 +316,13 @@ struct ListeningTimeAccountingTests {
         // by the most ordinary thing a listener does next. The bank is not
         // chapter-scoped: the deployed route credits it to the reading DAY
         // (`…/reading-sessions/route.ts:56-60`).
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = Clock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await makeLoadedModel(clock: clock, repository: repository)
         beginSession(model)
 
@@ -315,8 +361,10 @@ struct ListeningTimeAccountingTests {
         // player was SILENT. The deployed route adds every millisecond it is
         // handed (`book-metrics-repo.ts:111`), so the load latency would be
         // posted as listening the app never measured.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = Clock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         // Only the first chapter-2 fetch is slow, so neither the concurrent
         // prefetch of chapter 3 nor an expiry-recovery refetch can move the
         // clock: the arithmetic below is exact and free of wall-clock sleeps.
@@ -377,8 +425,10 @@ struct ListeningTimeAccountingTests {
         // is an unconditional `ADD totalActiveMs :delta` with no
         // `Idempotency-Key` (`book-metrics-repo.ts:111`), so that second
         // delivery is a real double-charge on the daily total the listener sees.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = Clock()
-        let repository = CancelledInFlightRepository()
+        let repository = CancelledInFlightRepository(plan: fixture.plan)
         let model = makeModel(clock: clock, repository: repository)
         try await model.player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
         beginSession(model)
@@ -415,19 +465,17 @@ struct ListeningTimeAccountingTests {
 /// runs, so `committedSeconds` is what the reader's daily total actually gained.
 /// A second entry here is a double-charge, whatever the client believes.
 private actor CancelledInFlightRepository: AudioRepository {
-    private let base = FakeAudioRepository()
+    private let base: FakeAudioRepository
     private(set) var committedSeconds: [Double] = []
+
+    /// The plan is passed in so the assets it names are REAL local files: the
+    /// actor queues them into a live `AVQueuePlayer` (see `AudioTransportFixtures`).
+    init(plan: AudioNarrationPlan) {
+        base = FakeAudioRepository(plan: plan)
+    }
 
     func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
         try await base.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
-    }
-
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        try await base.downloadSegment(remoteURL: remoteURL, segmentId: segmentId, to: directory)
     }
 
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {
@@ -439,9 +487,9 @@ private actor CancelledInFlightRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {
-        if let listeningSeconds { committedSeconds.append(listeningSeconds) }
+        committedSeconds.append(Double(increment.deltaMs) / 1000)
         // The server has now applied the increment. The client is cancelled
         // before the response lands: `APIClient` normalises that into
         // `CancellationError`, which is what `Task.sleep` throws here.
@@ -456,6 +504,21 @@ private actor CancelledInFlightRepository: AudioRepository {
             try? await Task.sleep(for: .milliseconds(2))
         }
     }
+
+    /// Forwards to the fake so a test can assert what became durable when a
+    /// post was cancelled in flight.
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await base.enqueueUnpostedListeningSession(
+            bookId: bookId, chapterNumber: chapterNumber,
+            sessionId: sessionId, post: post
+        )
+    }
+
 }
 
 /// A repository whose plan fetch COSTS wall clock on the injected test clock.
@@ -497,14 +560,6 @@ private actor SlowLoadingRepository: AudioRepository {
         return try await base.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
     }
 
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        try await base.downloadSegment(remoteURL: remoteURL, segmentId: segmentId, to: directory)
-    }
-
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {
         base.localURL(for: segmentId, in: directory)
     }
@@ -514,14 +569,27 @@ private actor SlowLoadingRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: ReadingSessionIncrement
     ) async throws {
         try await base.postAudioSessionEvent(
             event: event,
             bookId: bookId,
             chapterNumber: chapterNumber,
             sessionId: sessionId,
-            listeningSeconds: listeningSeconds
+            increment: increment
         )
     }
+
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await base.enqueueUnpostedListeningSession(
+            bookId: bookId, chapterNumber: chapterNumber,
+            sessionId: sessionId, post: post
+        )
+    }
+
 }

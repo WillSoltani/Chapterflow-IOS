@@ -402,18 +402,19 @@ public enum Endpoints {
     /// and a skip adds nothing. `AudioPlayerModel` measures it with a
     /// ``ReadingSessionAccrual``. A lifecycle-only event is refused, not padded.
     ///
+    /// - Parameter occurredAt: when the interval ENDED — it picks the reading DAY (`route.ts:56-60`). Every producer that measured an interval passes it, live post and outbox replay alike: a banked interval is re-offered verbatim for up to 24 h, so an attempt that first fails at 23:58 and succeeds at 00:05 must still be credited to the day it was listened to. `nil` only where no interval was measured, and the route then defaults to server now.
     /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
     ///   increment is absent, non-finite, or rounds below one millisecond.
     public static func postAudioSessionEvent(
         event: String, bookId: String, chapterNumber: Int,
-        sessionId: String?, listeningSeconds: Double?
+        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/me/reading-sessions",
             body: try AudioSessionEventBody(
                 event: event, bookId: bookId, chapterNumber: chapterNumber,
-                sessionId: sessionId, listeningSeconds: listeningSeconds
+                sessionId: sessionId, listeningSeconds: listeningSeconds, occurredAt: occurredAt
             )
         )
     }

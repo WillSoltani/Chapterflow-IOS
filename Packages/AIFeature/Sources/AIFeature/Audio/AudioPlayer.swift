@@ -18,64 +18,179 @@ import Models
 ///   queue seamlessly at the same point.
 public actor AudioPlayer {
 
-    // MARK: - Private state
+    // MARK: - Actor state
+    //
+    // Internal rather than private where the extensions that complete this
+    // actor read it: `AudioPlayer+RepositoryWork.swift` owns the repository work
+    // (plan fetches, the listening post, expiry recovery) and
+    // `AudioPlayer+Transport.swift` owns the transport and the listener's
+    // intent. The isolation boundary is unchanged — every member below is still
+    // actor state reachable only from the actor's executor.
 
-    private let player = AVQueuePlayer()
+    let player = AVQueuePlayer()
 
     /// Current segment plan.
-    private var plan: AudioNarrationPlan?
+    var plan: AudioNarrationPlan?
 
     /// Maps ObjectIdentifier(AVPlayerItem) → segment index for fast lookup.
-    private var segmentIndex: [ObjectIdentifier: Int] = [:]
+    var segmentIndex: [ObjectIdentifier: Int] = [:]
 
     /// Index of the FIRST segment in the current AVQueuePlayer queue (may differ
     /// from 0 after a seek rebuild or expiry recovery).
-    private var queueStartSegmentIndex: Int = 0
+    var queueStartSegmentIndex: Int = 0
 
     /// Cached timeline built from known segment durations.
-    private var timeline: AudioTimeline = .init(durations: [])
+    var timeline: AudioTimeline = .init(durations: [])
 
     /// Latest global time derived from the periodic time observer.
-    private var currentGlobalTime: Double = 0
+    var currentGlobalTime: Double = 0
 
     /// Local directory used for offline audio files.
-    private var offlineDirectory: URL?
+    var offlineDirectory: URL?
 
     /// Repository for plan fetches and session events.
     private let repository: any AudioRepository
 
     /// Book + chapter being played (used for expiry recovery and auto-advance).
-    private var currentBookId: String = ""
-    private var currentChapterNumber: Int = 0
+    var currentBookId: String = ""
+    var currentChapterNumber: Int = 0
 
     /// Next chapter's plan, prefetched for seamless auto-advance.
-    private var nextChapterPlan: AudioNarrationPlan?
+    var nextChapterPlan: AudioNarrationPlan?
 
     /// Sleep-timer cancellation handle.
-    private var sleepTimerTask: Task<Void, Never>?
+    var sleepTimerTask: Task<Void, Never>?
 
-    /// Whether we're in the middle of an expiry-recovery cycle (prevents recursion).
-    private var isRecovering: Bool = false
-    /// Actor-authoritative playback intent. AVPlayer's status can be `.waiting`
-    /// while playback is legitimately requested, and the model mirror is async.
-    private var isPlaybackRequested = false
+    /// The sleep timer the listener actually chose.
+    ///
+    /// Kept because ``SleepTimerOption/endOfChapter`` has no timer to cancel: it
+    /// is a rule the chapter boundary has to consult. Without it
+    /// `handleChapterEnd` auto-advanced regardless, so "End of chapter" was a
+    /// control that changed nothing — and once the boundary announced its
+    /// playback, the lock screen reported a chapter the listener had stopped.
+    var sleepTimerOption: SleepTimerOption = .off
+
+    /// The recovery cycle that currently holds the re-entrancy guard, if any.
+    ///
+    /// A plain `Bool` was STRANDABLE, and not through one door: the flag was
+    /// cleared at the end of ``handleItemFailure(error:)`` under a generation
+    /// check, so any exit that skipped that line left it set — a session
+    /// boundary (which bumps the generation), and equally a recovery whose task
+    /// is cancelled while its refetch SUCCEEDS, which returns at the guard with
+    /// the generation unchanged. Left set, the `!isRecovering` guard at the top
+    /// of that function discards every later failure for the life of this actor:
+    /// no `pause()`, no `.error`, no recovery, over a queue that keeps rolling
+    /// into the segments behind the failed one.
+    ///
+    /// The token is what makes the release both UNCONDITIONAL and safe. Each
+    /// recovery takes its own, releases it from a `defer` (so every exit clears
+    /// it, rather than a list of remembered doors), and releases only its OWN:
+    /// a recovery abandoned at a boundary cannot clear the guard of the one that
+    /// started after it.
+    var activeRecoveryToken: UInt64?
+    private var recoveryTokenSeed: UInt64 = 0
+
+    /// Where the listener asked to be, said INSIDE a recovery window.
+    ///
+    /// The recovery restores the position it saved before its refetch. A seek or
+    /// a 15 s skip made while "Reconnecting…" is up moved the playhead after that
+    /// snapshot was taken, so restoring the snapshot silently undid it: the
+    /// listener skipped back over the sentence they missed, watched the time
+    /// label move, and the chapter resumed tens of seconds later exactly where it
+    /// had been. HONOURED rather than refused, for the same reason a play or a
+    /// pause given in the window is honoured — the window is invisible to the
+    /// person using the app, and the last instruction is the one that counts.
+    /// Refusing would need a way to say so, and there is nowhere to say it.
+    ///
+    /// Deliberately not `currentGlobalTime` read on the far side: the periodic
+    /// time observer also writes that, and a queue emptied by `removeAllItems()`
+    /// reports whatever `AVQueuePlayer` has left. This records only what the
+    /// LISTENER asked for, and is cleared with the guard it belongs to.
+    var seekRequestedDuringRecovery: Double?
+
+    /// Whether an expiry-recovery cycle is in flight (prevents recursion).
+    var isRecovering: Bool { activeRecoveryToken != nil }
+
+    /// Takes the recovery guard, returning the token that releases it.
+    func beginRecovery() -> UInt64 {
+        recoveryTokenSeed &+= 1
+        activeRecoveryToken = recoveryTokenSeed
+        seekRequestedDuringRecovery = nil
+        return recoveryTokenSeed
+    }
+
+    /// Releases the recovery guard, but only if `token` still holds it.
+    func endRecovery(_ token: UInt64) {
+        if activeRecoveryToken == token {
+            activeRecoveryToken = nil
+            seekRequestedDuringRecovery = nil
+        }
+    }
+
+    /// What the LISTENER wants: the one thing a recovery may not destroy.
+    ///
+    /// Formed and withdrawn ONLY by ``play()`` and ``pause()`` — the listener's
+    /// transport controls, the lock-screen targets, an interruption that ends
+    /// with `.shouldResume`, and the chapter boundary this actor advances on its
+    /// own. A stop this actor makes for its own reasons (``suspendTransport()``,
+    /// used by a queue rebuild and by the recovery) leaves it standing, and the
+    /// path that made that stop owes a ``reconcileTransportToIntent()`` when its
+    /// window closes.
+    ///
+    /// Keeping it apart from `isPlaybackRequested` is the fix for a recovery
+    /// that could neither hear nor keep an instruction: the actor SUSPENDS
+    /// across the plan refetch, and both transports stay live in that window
+    /// with no phase guard (the mini-player shows a PLAY glyph while
+    /// "Reconnecting…" is up, because `.recovering` reports not-playing). An
+    /// intent snapshot taken before the recovery's own stop answered the
+    /// listener's newest instruction with an older one, in both directions: a
+    /// play left with a stopped transport under a playing UI — a heartbeat
+    /// billing invented minutes to a route that adds every millisecond it is
+    /// handed — or a pause undone tens of seconds later.
+    var playbackIntent = false
+
+    /// Whether this actor is asking `AVQueuePlayer` to run RIGHT NOW.
+    ///
+    /// The transport half of the pair above, and deliberately not inferred from
+    /// `AVPlayer`: its status can be `.waitingToPlayAtSpecifiedRate` while
+    /// playback is legitimately requested, and the model mirror is async. Every
+    /// stop clears it, including the ones the listener never asked for.
+    var isPlaybackRequested = false
 
     /// Whether all segments in the plan have finished.
-    private var chapterEndReported: Bool = false
+    var chapterEndReported: Bool = false
 
     /// Invalidates late async completions when the owning account scope ends.
-    private var lifecycleGeneration: UInt64 = 0
+    var lifecycleGeneration: UInt64 = 0
     private var isInvalidated = false
     private var isPausedForSessionBoundary = false
 
-    private var acceptsSessionWork: Bool {
+    var acceptsSessionWork: Bool {
         !isInvalidated && !isPausedForSessionBoundary
     }
 
     var remoteRepository: any AudioRepository { repository }
+
+    /// The durable-write seam, reachable WITHOUT entering the actor.
+    ///
+    /// A listening hand-off runs while its owner is being torn down, and hopping
+    /// onto this actor to fetch the repository would put a suspension point
+    /// between claiming the intervals and recording them — on a path where the
+    /// actor is also being invalidated. `repository` is an immutable `Sendable`
+    /// existential, so reading it needs no isolation.
+    public nonisolated var listeningOutbox: any AudioRepository { repository }
     var remoteGeneration: UInt64 { lifecycleGeneration }
+    /// What a measured increment is reported against: the chapter actually
+    /// LOADED, not the one most recently asked for. `loadChapter` sets
+    /// `currentBookId`/`currentChapterNumber` BEFORE it fetches, so after a
+    /// fetch that fails those name a chapter this player never held while the
+    /// previous one is still queued and audible — and its listening would reach
+    /// the route's per-book usage write (`…/reading-sessions/route.ts:96-115`)
+    /// tagged with a book the listener did not hear. `plan` is replaced only by
+    /// `applyPlan`, i.e. once a chapter is really in the queue.
     var remoteListeningContext: (bookId: String, chapterNumber: Int)? {
-        currentBookId.isEmpty ? nil : (currentBookId, currentChapterNumber)
+        if let plan { return (plan.bookId, plan.chapterNumber) }
+        return currentBookId.isEmpty ? nil : (currentBookId, currentChapterNumber)
     }
     func acceptsRemoteWork(_ generation: UInt64? = nil) -> Bool {
         acceptsSessionWork && (generation.map { $0 == lifecycleGeneration } ?? true)
@@ -140,7 +255,7 @@ public actor AudioPlayer {
         continuations.removeValue(forKey: id)
     }
 
-    private func emit(_ update: AudioPlaybackUpdate) {
+    func emit(_ update: AudioPlaybackUpdate) {
         for c in continuations.values { c.yield(update) }
     }
 
@@ -202,58 +317,10 @@ public actor AudioPlayer {
         emit(.planLoaded(newPlan, timeline))
     }
 
-    /// Rebuilds the AVQueuePlayer queue starting from `segmentStartIndex`.
-    /// Creates fresh AVPlayerItems from the plan's URLs (or local overrides).
-    private func rebuildQueue(from segmentStartIndex: Int, localOffset: Double) async {
-        guard acceptsSessionWork, let plan else { return }
-
-        player.pause()
-        player.removeAllItems()
-        segmentIndex = [:]
-        queueStartSegmentIndex = segmentStartIndex
-
-        let segments = plan.segments.dropFirst(segmentStartIndex)
-        for (offset, segment) in segments.enumerated() {
-            let url = resolvedURL(for: segment)
-            let item = AVPlayerItem(url: url)
-            segmentIndex[ObjectIdentifier(item)] = segmentStartIndex + offset
-            player.insert(item, after: nil)
-        }
-
-        // Seek within the first segment if needed.
-        if localOffset > 0 {
-            let cmTime = CMTime(seconds: localOffset, preferredTimescale: 1000)
-            await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
-            guard acceptsSessionWork else { return }
-        }
-
-        chapterEndReported = false
-    }
-
-    /// Returns the local URL if the segment is cached, otherwise the presigned URL.
-    private func resolvedURL(for segment: AudioSegment) -> URL {
-        if let dir = offlineDirectory,
-           let local = repository.localURL(for: segment.segmentId, in: dir) {
-            return local
-        }
-        return segment.url
-    }
-
-    // MARK: - Playback controls
-
-    public func play() {
-        guard acceptsSessionWork else { return }
-        isPlaybackRequested = true
-        player.play()
-        emit(.playingChanged(true))
-    }
-
-    public func pause() {
-        guard acceptsSessionWork else { return }
-        isPlaybackRequested = false
-        player.pause()
-        emit(.playingChanged(false))
-    }
+    // `rebuildQueue(from:localOffset:)`, `play()`, `pause()` and the rest of the
+    // transport live in `AudioPlayer+Transport.swift` (this file is at its
+    // 600-line budget). That file also owns the intent/transport distinction
+    // `playbackIntent` and `isPlaybackRequested` above record.
 
     /// Stops playback and irreversibly clears all account-owned playback state.
     ///
@@ -264,10 +331,12 @@ public actor AudioPlayer {
         lifecycleGeneration &+= 1
         isInvalidated = true
         isPausedForSessionBoundary = true
+        playbackIntent = false
         isPlaybackRequested = false
 
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
+        sleepTimerOption = .off
         notificationTask?.cancel()
         notificationTask = nil
 
@@ -287,7 +356,8 @@ public actor AudioPlayer {
         currentBookId = ""
         currentChapterNumber = 0
         nextChapterPlan = nil
-        isRecovering = false
+        activeRecoveryToken = nil
+        seekRequestedDuringRecovery = nil
         chapterEndReported = false
 
         emit(.playingChanged(false))
@@ -302,9 +372,13 @@ public actor AudioPlayer {
     /// state is retained so a failed sign-out can resume the same account.
     public func pauseForSessionBoundary() async -> Bool {
         guard !isInvalidated, !isPausedForSessionBoundary else { return false }
-        let shouldResumePlayback = isPlaybackRequested
+        // The listener's intent, not the transport request: a boundary that
+        // lands while a recovery holds the transport stopped must still resume
+        // the audio the listener never stopped asking for.
+        let shouldResumePlayback = playbackIntent
         lifecycleGeneration &+= 1
         isPausedForSessionBoundary = true
+        playbackIntent = false
         isPlaybackRequested = false
 
         let sleepTask = sleepTimerTask
@@ -328,179 +402,16 @@ public actor AudioPlayer {
         guard !isInvalidated, isPausedForSessionBoundary else { return }
         lifecycleGeneration &+= 1
         isPausedForSessionBoundary = false
+        discardRecoveryStrandedByBoundary()
         if plan != nil {
             startNotificationObservers()
         }
     }
 
-    public func setRate(_ rate: Float) {
-        guard acceptsSessionWork else { return }
-        player.rate = rate
-        emit(.rateChanged(rate))
-    }
-
-    /// Seeks to an exact global chapter time, crossing segment boundaries as needed.
-    public func seek(to globalTime: Double) async {
-        guard acceptsSessionWork else { return }
-        await seekInternal(to: globalTime)
-    }
-
-    private func seekInternal(to globalTime: Double) async {
-        guard acceptsSessionWork else { return }
-        let (targetSeg, localOffset) = timeline.position(at: globalTime)
-        let currentSeg = currentSegmentIndex()
-
-        if targetSeg == currentSeg {
-            // Seek within the current segment.
-            let cmTime = CMTime(seconds: localOffset, preferredTimescale: 1000)
-            await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
-            guard acceptsSessionWork else { return }
-        } else {
-            // Target is a different segment — rebuild from there.
-            let wasPlaying = player.timeControlStatus == .playing
-            await rebuildQueue(from: targetSeg, localOffset: localOffset)
-            guard acceptsSessionWork else { return }
-            if wasPlaying { player.play() }
-        }
-        currentGlobalTime = globalTime
-        emit(.timeUpdated(globalTime: globalTime, segmentIndex: targetSeg))
-    }
-
-    /// Skips forward by 15 seconds (crosses segment boundaries transparently).
-    public func skipForward() async {
-        guard acceptsSessionWork else { return }
-        let newTime = Swift.min(currentGlobalTime + 15, timeline.totalDuration)
-        await seek(to: newTime)
-    }
-
-    /// Skips backward by 15 seconds (crosses segment boundaries transparently).
-    public func skipBackward() async {
-        guard acceptsSessionWork else { return }
-        let newTime = Swift.max(currentGlobalTime - 15, 0)
-        await seek(to: newTime)
-    }
-
-    // MARK: - Sleep timer
-
-    public func setSleepTimer(_ option: SleepTimerOption) {
-        guard acceptsSessionWork else { return }
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        guard option != .off else { return }
-
-        switch option {
-        case .off:
-            break
-        case .endOfChapter:
-            // Pause is triggered naturally when the last item finishes.
-            // We set a flag so `handleChapterEnd` pauses instead of auto-advancing.
-            break
-        case .minutes(let m):
-            sleepTimerTask = Task {
-                try? await Task.sleep(for: .seconds(Double(m) * 60))
-                if !Task.isCancelled {
-                    self.pause()
-                }
-            }
-        }
-    }
-
-    // MARK: - Auto-advance
-
-    /// Prefetches the next chapter's plan so auto-advance is seamless.
-    /// Called by ``AudioPlayerModel`` after the current chapter loads successfully.
-    public func prefetchNextChapter() async {
-        guard acceptsSessionWork, let plan else { return }
-        let generation = lifecycleGeneration
-        let next = plan.chapterNumber + 1
-        do {
-            let fetchedPlan = try await repository.fetchPlan(
-                bookId: plan.bookId,
-                chapterNumber: next
-            )
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-            nextChapterPlan = fetchedPlan
-        } catch {
-            if generation == lifecycleGeneration {
-                nextChapterPlan = nil
-            }
-        }
-    }
-
-    private func handleChapterEnd() async {
-        guard acceptsSessionWork, !chapterEndReported else { return }
-        let generation = lifecycleGeneration
-        chapterEndReported = true
-        sleepTimerTask?.cancel()
-        emit(.chapterEnded(bookId: currentBookId, chapterNumber: currentChapterNumber))
-
-        // Auto-advance if next plan is ready.
-        if let next = nextChapterPlan {
-            plan = next
-            currentChapterNumber = next.chapterNumber
-            chapterEndReported = false
-            let hints = next.segments.map { $0.durationSeconds ?? 60.0 }
-            timeline = AudioTimeline(durations: hints)
-            await rebuildQueue(from: 0, localOffset: 0)
-            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            emit(.planLoaded(next, timeline))
-            player.play()
-            // Schedule next-next prefetch so the chain continues.
-            Task { await self.prefetchNextChapter() }
-        } else {
-            pause()
-        }
-    }
-
-    // MARK: - Expiry recovery
-
-    /// Called when an `AVPlayerItem` fails — checks for expiry and recovers.
-    private func handleItemFailure(_ item: AVPlayerItem) async {
-        guard acceptsSessionWork, !isRecovering else { return }
-        let error = item.error as NSError?
-
-        // Detect likely presigned-URL expiry (HTTP 403 surfaces as a URL error).
-        guard isLikelyExpiry(error) else {
-            emit(.error(error?.localizedDescription ?? "Playback failed"))
-            return
-        }
-
-        isRecovering = true
-        emit(.recovering)
-
-        let generation = lifecycleGeneration
-        let savedTime = currentGlobalTime
-        do {
-            let freshPlan = try await repository.fetchPlan(
-                bookId: currentBookId,
-                chapterNumber: currentChapterNumber
-            )
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-            plan = freshPlan
-            let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
-            timeline = AudioTimeline(durations: hints)
-            await rebuildQueue(from: 0, localOffset: 0)
-            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            await seekInternal(to: savedTime)
-            guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            player.play()
-            emit(.planLoaded(freshPlan, timeline))
-        } catch {
-            if generation == lifecycleGeneration {
-                emit(.error("Could not refresh audio: \(error.localizedDescription)"))
-            }
-        }
-        if generation == lifecycleGeneration {
-            isRecovering = false
-        }
-    }
-
-    // MARK: - Segment tracking
-
-    private func currentSegmentIndex() -> Int {
-        guard let item = player.currentItem else { return queueStartSegmentIndex }
-        return segmentIndex[ObjectIdentifier(item)] ?? queueStartSegmentIndex
-    }
+    // `setSleepTimer(_:)` lives in `AudioPlayer+SleepTimer.swift` and
+    // `setRate(_:)`, `seek(to:)`, the 15 s skips and `currentSegmentIndex()` in
+    // `AudioPlayer+Transport.swift` (this file is at its 600-line budget);
+    // `sleepTimerOption` above is the state the sleep timer records.
 
     // MARK: - Time observer
 
@@ -593,4 +504,50 @@ public actor AudioPlayer {
     }
 
     var isPlaybackRequestedForTest: Bool { isPlaybackRequested }
+
+    /// The listener's intent, separately from the transport request above.
+    ///
+    /// Test seam, and the two are only worth asserting apart: the claim a
+    /// recovery has to keep is that its own stop clears the REQUEST while
+    /// leaving the INTENT standing, and no other observable distinguishes them
+    /// while the window is open.
+    var playbackIntentForTest: Bool { playbackIntent }
+
+    /// Whether an expiry recovery still holds the re-entrancy guard.
+    ///
+    /// Test seam for the strandings this actor has had twice: the guard is
+    /// observable from outside only through failures it silently discards, which
+    /// is exactly what made both doors easy to miss.
+    var isRecoveringForTest: Bool { isRecovering }
+
+    /// Drives the auto-advance path that a finished last segment triggers.
+    ///
+    /// Test seam. `handleItemDidFinish` is reachable only from an
+    /// `AVPlayerItem.didPlayToEndTimeNotification` carrying an item this actor
+    /// built, so the emitted sequence of a chapter boundary — the one place the
+    /// actor starts playback on its own — is otherwise unobservable.
+    func handleChapterEndForTest() async {
+        await handleChapterEnd()
+    }
+
+    /// Waits until a stream returned by ``updates()`` is actually subscribed.
+    ///
+    /// Test seam, and it is about a real hazard rather than tidiness:
+    /// `updates()` registers its continuation from a detached `Task`, so a test
+    /// that emits immediately after subscribing can observe NOTHING and still
+    /// pass — a green assertion about an emission that never arrived.
+    ///
+    /// - Returns: `false` when the bound was reached with no subscriber. The
+    ///   caller MUST assert on it: a gate that merely returns after N yields
+    ///   lets the suite proceed on a false premise, and one that waits forever
+    ///   hangs a parallel run instead of failing it.
+    @discardableResult
+    func awaitSubscriberForTest(maxYields: Int = 10_000) async -> Bool {
+        var yields = 0
+        while continuations.isEmpty, yields < maxYields {
+            yields += 1
+            await Task.yield()
+        }
+        return !continuations.isEmpty
+    }
 }

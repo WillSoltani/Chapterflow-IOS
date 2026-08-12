@@ -2,6 +2,8 @@ import Testing
 import Foundation
 @testable import AIFeature
 import Models
+import Networking
+import Persistence
 
 // MARK: - Expiry recovery logic tests
 
@@ -60,8 +62,14 @@ struct AudioExpiryRecoveryTests {
 
     @Test("recovery re-fetches the plan exactly once more")
     func recoveryRefetchesPlan() async throws {
-        let freshPlan = AudioNarrationPlan.makeFake(bookId: "b-deep-work", chapterNumber: 2)
-        let repo = FakeAudioRepository(plan: freshPlan)
+        // Local assets: a successful `loadChapter` queues every segment into the
+        // actor's real `AVQueuePlayer`, and `makeFake` segments are remote URLs
+        // it would go out to the network for (see `AudioTransportFixtures`).
+        let fixture = try AudioTransportFixtures.silentPlan(
+            bookId: "b-deep-work", chapterNumber: 2
+        )
+        defer { fixture.cleanUp() }
+        let repo = FakeAudioRepository(plan: fixture.plan)
         let player = AudioPlayer(repository: repo)
 
         // Simulate loading a chapter (1 fetch)
@@ -83,13 +91,16 @@ struct AudioExpiryRecoveryTests {
 
     @Test("recovery preserves global time position")
     func recoveryPreservesPosition() async throws {
-        // Build a plan with known durations so timeline is deterministic.
-        let plan = AudioNarrationPlan.makeFake(
+        // Build a plan with known durations so timeline is deterministic — and
+        // with REAL local audio of exactly those durations, because the seek
+        // below runs against the actor's live `AVQueuePlayer`.
+        let fixture = try AudioTransportFixtures.silentPlan(
             bookId: "b-atomic",
             chapterNumber: 1,
             segmentDurations: [10, 120, 60]
         )
-        let repo = FakeAudioRepository(plan: plan)
+        defer { fixture.cleanUp() }
+        let repo = FakeAudioRepository(plan: fixture.plan)
         let player = AudioPlayer(repository: repo)
 
         // Load and seek to a mid-chapter position.
@@ -116,7 +127,9 @@ struct AudioExpiryRecoveryTests {
 
     @Test("recovery fetch count matches expected calls when error occurs twice")
     func recoveryFetchCountMultipleErrors() async throws {
-        let plan = AudioNarrationPlan.makeFake()
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
+        let plan = fixture.plan
         let repo = FakeAudioRepository(plan: plan)
         let player = AudioPlayer(repository: repo)
 
@@ -295,7 +308,10 @@ struct FakeAudioRepositoryTests {
             bookId: "b-test",
             chapterNumber: 1,
             sessionId: "s-1",
-            listeningSeconds: nil
+            increment: ReadingSessionIncrement(
+                deltaMs: 1_000,
+                occurredAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
         )
         let count = await repo.sessionEventCount
         #expect(count == 1)

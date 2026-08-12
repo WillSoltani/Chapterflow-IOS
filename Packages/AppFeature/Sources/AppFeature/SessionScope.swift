@@ -296,7 +296,19 @@ final class SessionPrivateGraph {
         onboardingRepository = LiveOnboardingRepository(apiClient: client)
         settingsRepository = LiveSettingsRepository(client: client)
 
-        let audioPlayer = AudioPlayer(repository: LiveAudioRepository(client: client))
+        // The store and account identity are what make measured listening
+        // DURABLE (WP-AUDIO-02): an increment the server has not accepted is
+        // written to this account's SYNC-03 outbox and replayed by
+        // `MutationKind.listeningSession`. Without them every enqueue answers
+        // `false` and listening the server refused records zero minutes.
+        //
+        let audioPlayer = AudioPlayer(
+            repository: LiveAudioRepository(
+                client: client,
+                container: container,
+                accountID: context.accountID
+            )
+        )
         audioPlayerModel = AudioPlayerModel(player: audioPlayer, preferences: preferences)
 
         let storeKitService = StoreKitService(

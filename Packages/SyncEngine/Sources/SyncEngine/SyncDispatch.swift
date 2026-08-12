@@ -88,6 +88,8 @@ extension SyncEngine {
                 return try await dispatchSavedToggle(snapshot)
             case .readingSession:
                 return try await dispatchReadingSession(snapshot)
+            case .listeningSession:
+                return try await dispatchListeningSession(snapshot)
             case .readingSettings:
                 return try await dispatchReadingSettings(snapshot)
             }
@@ -372,6 +374,47 @@ extension SyncEngine {
             )
         } catch is ReadingSessionContractError {
             // Outside the deployed 1…3_600_000 range: unrepresentable, not transient.
+            return .quarantined(.unrepresentableOnDeployedContract)
+        }
+        let _: ReadingSessionAcceptedResponse = try await apiClient.send(
+            endpoint, idempotencyKey: snapshot.mutationId
+        )
+        return .applied
+    }
+
+    /// Replays one measured LISTENING increment (WP-AUDIO-02).
+    ///
+    /// Rebuilds the audio wire body from the row rather than the reading one, so
+    /// the increment keeps the `chapterNumber` and `source: "audio"` context it
+    /// was measured with. The row's `occurredAt` travels with it: the deployed
+    /// route buckets by reading DAY (`…/reading-sessions/route.ts:56-60`), so a
+    /// commute banked offline is credited to the day it was listened to and not
+    /// to whenever the drain happened to run.
+    private func dispatchListeningSession(
+        _ snapshot: SyncMutationSnapshot
+    ) async throws -> MutationDispatchOutcome {
+        let payload = try decodeStoredPayload(snapshot, as: ListeningSessionPayload.self)
+        // No measured increment: the deployed validator rejects the request
+        // (400 invalid_input) and there is no truthful duration to substitute.
+        // Hold the row rather than invent listening time or drop it as a
+        // silent success.
+        guard let deltaMs = payload.deltaMs else {
+            return .quarantined(.missingRequiredField)
+        }
+        let endpoint: Endpoint
+        do {
+            endpoint = try Endpoints.postAudioSessionEvent(
+                event: payload.event,
+                bookId: payload.bookId,
+                chapterNumber: payload.chapterNumber,
+                sessionId: payload.sessionId,
+                // The producer clamped this into the deployed 1…3_600_000 range
+                // before the row was written; the body validates it again.
+                listeningSeconds: Double(deltaMs) / 1000,
+                occurredAt: payload.occurredAt
+            )
+        } catch is ReadingSessionContractError {
+            // Outside the deployed range: unrepresentable, not transient.
             return .quarantined(.unrepresentableOnDeployedContract)
         }
         let _: ReadingSessionAcceptedResponse = try await apiClient.send(

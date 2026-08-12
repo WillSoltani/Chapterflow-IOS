@@ -82,12 +82,17 @@ struct AudioSessionEventBody: Encodable, Sendable {
 
     /// - Parameter listeningSeconds: INCREMENTAL wall-clock listening since the
     ///   last posted event. It converts directly into `deltaMs`.
+    /// - Parameter occurredAt: when the measured interval ENDED. `nil` lets the
+    ///   route default to server now (`route.ts:56-60`), which is right for a
+    ///   live post; a durable row replayed from the SYNC-03 outbox carries the
+    ///   original instant so a commute banked offline is still credited to the
+    ///   reading DAY it happened on, not to whenever the drain ran.
     /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
     ///   increment is absent, non-finite, or rounds below one millisecond — a
     ///   lifecycle-only event is refused rather than padded with invented time.
     init(
         event: String, bookId: String, chapterNumber: Int,
-        sessionId: String?, listeningSeconds: Double?
+        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil
     ) throws {
         self.event = event
         self.bookId = bookId
@@ -97,9 +102,7 @@ struct AudioSessionEventBody: Encodable, Sendable {
         self.deltaMs = try ReadingSessionContract.deltaMs(
             fromIncrementalSeconds: listeningSeconds
         )
-        // An absent `occurredAt` defaults to server now (route.ts:56-60), which
-        // is right here: listening increments are posted as they happen.
-        self.occurredAt = nil
+        self.occurredAt = occurredAt
         self.source = "audio"
     }
 }
