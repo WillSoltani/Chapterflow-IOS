@@ -1,0 +1,361 @@
+import CoreKit
+import Foundation
+import Models
+import Networking
+import Persistence
+import SwiftData
+import Testing
+@testable import EngagementFeature
+
+// MARK: - WP-REVIEW-01 — the hub tells the truth about which state it is in
+//
+// "No cards due", "we could not load your cards" and "we do not know, you are
+// offline" are three different facts. The model must not collapse them, or the
+// screen cannot render them differently (DESIGN_LANGUAGE_SPEC §State treatments).
+
+@Suite("Reviews model state", .serialized)
+@MainActor
+struct ReviewsModelStateTests {
+
+    @Test("offline with nothing cached is offline, not empty and not an error")
+    func offlineIsItsOwnState() async {
+        let model = ReviewsModel(repository: makeRepository(deck: nil, gradeSucceeds: false))
+        await model.refresh()
+        guard case .offline = model.loadState else {
+            Issue.record("Expected .offline, got \(model.loadState)")
+            return
+        }
+    }
+
+    @Test("a load failure is an error state, distinct from an empty deck")
+    func loadFailureIsAnErrorState() async {
+        let model = ReviewsModel(repository: makeFailingRepository())
+        await model.refresh()
+        guard case .error = model.loadState else {
+            Issue.record("Expected .error, got \(model.loadState)")
+            return
+        }
+    }
+
+    @Test("a server-confirmed empty deck loads as zero due, not as an error")
+    func emptyDeckIsLoadedNotError() async {
+        let model = ReviewsModel(repository: makeRepository(deck: .empty, gradeSucceeds: true))
+        await model.refresh()
+        guard case .loaded(let dueCount, _) = model.loadState else {
+            Issue.record("Expected .loaded, got \(model.loadState)")
+            return
+        }
+        #expect(dueCount == 0)
+    }
+
+    @Test("a grade that could not be saved anywhere does not advance the session")
+    func unsavableGradeDoesNotAdvance() async throws {
+        // No durable store and a server that refuses: there is nowhere to put
+        // the grade, so the card must stay put and the reader must be told.
+        let repository = ReviewsRepository(apiClient: ReviewsStateClient(deck: .due, gradeSucceeds: false))
+        let model = ReviewsModel(repository: repository)
+        model.startSession()
+        try await waitUntil("the session to start") { model.sessionState != .inactive }
+
+        #expect(model.sessionState == .front)
+        model.revealBack()
+        model.grade(.good)
+        try await waitUntil("the grade attempt to finish") { !model.isGrading }
+
+        #expect(model.lastGradeWasNotSaved)
+        #expect(model.sessionState == .back)
+    }
+
+    @Test("a durably queued grade advances the session and is counted as pending")
+    func queuedGradeAdvancesAndIsCounted() async throws {
+        let repository = makeRepository(deck: .due, gradeSucceeds: false)
+        let model = ReviewsModel(repository: repository)
+        model.startSession()
+        try await waitUntil("the session to start") { model.sessionState != .inactive }
+        #expect(model.sessionState == .front)
+
+        model.revealBack()
+        model.grade(.good)
+        try await waitUntil("the grade attempt to finish") { !model.isGrading }
+
+        #expect(!model.lastGradeWasNotSaved)
+        #expect(model.pendingGradeCount == 1)
+        if case .done = model.sessionState {} else {
+            Issue.record("Expected the session to advance past the graded card")
+        }
+    }
+
+    // MARK: - A failed refresh never erases a deck that is already on screen
+
+    @Test("a refresh that fails leaves the loaded deck on screen")
+    func failedRefreshKeepsTheLoadedDeck() async throws {
+        let client = ReviewsFlakyDeckClient()
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
+        await model.refresh()
+        guard case .loaded(let dueCount, _) = model.loadState, dueCount == 1 else {
+            Issue.record("Expected a loaded deck, got \(model.loadState)")
+            return
+        }
+
+        await client.setDeckOutcome(.failure(.server(code: "boom", message: "", requestId: nil)))
+        await model.refresh()
+
+        // The hub said "1 card due today". A transient 500 must not turn that
+        // into "we couldn't load your cards" — the deck is still known.
+        guard case .loaded(let retained, _) = model.loadState else {
+            Issue.record("A failed refresh erased the loaded deck: \(model.loadState)")
+            return
+        }
+        #expect(retained == 1)
+        #expect(model.refreshFailure != nil)
+    }
+
+    @Test("a refresh in flight never replaces the deck with skeletons")
+    func refreshInFlightDoesNotShowSkeletons() async throws {
+        let client = ReviewsFlakyDeckClient(deckDelay: .milliseconds(200))
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
+        await model.refresh()
+        #expect(!model.isLoading)
+
+        let refreshing = Task { await model.refresh() }
+        try await waitUntil("the refresh to start") { model.isRefreshing }
+        #expect(!model.isLoading)
+        guard case .loaded = model.loadState else {
+            Issue.record("A refresh replaced the loaded deck: \(model.loadState)")
+            return
+        }
+        await refreshing.value
+    }
+
+    @Test("a failed first load with nothing behind it still owns the screen")
+    func failedFirstLoadIsAFullScreenError() async {
+        let client = ReviewsFlakyDeckClient()
+        await client.setDeckOutcome(.failure(.server(code: "boom", message: "", requestId: nil)))
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
+        await model.refresh()
+
+        guard case .error = model.loadState else {
+            Issue.record("Expected .error, got \(model.loadState)")
+            return
+        }
+        #expect(model.refreshFailure == nil)
+    }
+
+    // MARK: - A session that cannot start says so instead of reporting "done"
+
+    @Test("a hub with due cards but nothing answerable offers no session to start")
+    func startIsBlockedWhenEveryDueCardIsWaitingToSync() async throws {
+        let schema = Schema(PersistenceSchemaV8.models)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: configuration)
+        // The one due card has already been graded on this device and is waiting
+        // to sync, so it is withheld from the session — while the server's due
+        // count still counts it, because it is still owed.
+        let context = ModelContext(container)
+        context.insert(
+            try PendingMutation.make(
+                mutationId: "review-grade.account-a.card-1.instance.1",
+                userId: "account-a",
+                kind: .reviewGrade,
+                payload: ReviewGradeJournalPayload(cardId: "card-1", rating: 3)
+            )
+        )
+        try context.save()
+
+        let repository = ReviewsRepository(
+            apiClient: ReviewsStateClient(deck: .due, gradeSucceeds: true),
+            modelContainer: container,
+            accountID: "account-a"
+        )
+        let model = ReviewsModel(repository: repository)
+        await model.refresh()
+
+        guard case .loaded(let dueCount, _) = model.loadState else {
+            Issue.record("Expected a loaded deck, got \(model.loadState)")
+            return
+        }
+        // The count the hub renders is unchanged — it is the server's...
+        #expect(dueCount == 1)
+        #expect(model.pendingGradeCount == 1)
+        // ...but there is nothing a session could ask, so the control that
+        // starts one must not present itself as ready.
+        #expect(model.reviewableCardCount == 0)
+
+        model.startSession()
+        try await waitUntil("the start attempt to resolve") { model.sessionUnavailable != nil }
+
+        // Reporting a completed session of zero cards is a state the hub renders
+        // as nothing at all — a tap the reader sees no answer to.
+        #expect(model.sessionState == .inactive)
+        #expect(model.sessionUnavailable == .gradesWaitingToSync(count: 1))
+    }
+
+    @Test("a hub with answerable cards still starts a session and clears the reason")
+    func startIsOfferedWhenCardsAreAnswerable() async throws {
+        let repository = makeRepository(deck: .due, gradeSucceeds: true)
+        let model = ReviewsModel(repository: repository)
+        await model.refresh()
+
+        #expect(model.reviewableCardCount == 1)
+        #expect(model.sessionUnavailable == nil)
+
+        model.startSession()
+        try await waitUntil("the session to start") { model.sessionState != .inactive }
+        #expect(model.sessionState == .front)
+        #expect(model.sessionUnavailable == nil)
+    }
+
+    // MARK: - Held legacy rows reach a surface a person can see
+
+    @Test("unattributable legacy grades are counted on the model, not only on disk")
+    func legacyHeldGradesReachTheModel() async throws {
+        let schema = Schema(PersistenceSchemaV8.models)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: configuration)
+        let context = ModelContext(container)
+        context.insert(
+            PendingReviewGrade(
+                cardId: "legacy-card",
+                rating: 3,
+                reviewedAt: "2001-01-01T00:00:00.000Z",
+                optimisticStability: 1,
+                optimisticDifficulty: 1,
+                optimisticDueAt: "2001-01-08T00:00:00.000Z"
+            )
+        )
+        try context.save()
+
+        let repository = ReviewsRepository(
+            apiClient: ReviewsStateClient(deck: .due, gradeSucceeds: true),
+            modelContainer: container,
+            accountID: "account-a"
+        )
+        let model = ReviewsModel(repository: repository)
+        await model.refresh()
+
+        // Held is not enough: a row nothing counts anywhere a person can see is
+        // work that has silently stopped draining.
+        #expect(model.legacyHeldGradeCount == 1)
+    }
+}
+
+// MARK: - Support
+
+/// Waits for a condition the model reaches on its own detached task.
+///
+/// Bounded by a deadline that RECORDS A FAILURE rather than hanging: an
+/// unbounded gate would wedge the whole parallel suite silently.
+@MainActor
+private func waitUntil(
+    _ description: String,
+    timeout: Duration = .seconds(10),
+    _ condition: () -> Bool,
+    sourceLocation: SourceLocation = #_sourceLocation
+) async throws {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while ContinuousClock.now < deadline {
+        if condition() { return }
+        try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    Issue.record("Timed out waiting for \(description)", sourceLocation: sourceLocation)
+}
+
+private enum ReviewsStateDeck {
+    case due
+    case empty
+}
+
+@MainActor
+private func makeRepository(deck: ReviewsStateDeck?, gradeSucceeds: Bool) -> ReviewsRepository {
+    let schema = Schema(PersistenceSchemaV8.models)
+    let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+    let container = try? ModelContainer(for: schema, configurations: configuration)
+    return ReviewsRepository(
+        apiClient: ReviewsStateClient(deck: deck, gradeSucceeds: gradeSucceeds),
+        modelContainer: container,
+        accountID: "account-a"
+    )
+}
+
+@MainActor
+private func makeFailingRepository() -> ReviewsRepository {
+    ReviewsRepository(apiClient: ReviewsFailingClient())
+}
+
+/// Serves the deck and lets a test change what the NEXT deck read does, so a
+/// refresh over a loaded screen can be made to fail.
+private actor ReviewsFlakyDeckClient: APIClientProtocol {
+    enum DeckOutcome: Sendable {
+        case success
+        case failure(AppError)
+    }
+
+    private var deckOutcome: DeckOutcome = .success
+    private let deckDelay: Duration?
+
+    init(deckDelay: Duration? = nil) {
+        self.deckDelay = deckDelay
+    }
+
+    func setDeckOutcome(_ outcome: DeckOutcome) {
+        deckOutcome = outcome
+    }
+
+    nonisolated func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        try await handle(endpoint)
+    }
+
+    private func handle<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        // A bounded delay only — never a gate that could wedge the suite.
+        if let deckDelay {
+            try? await Task.sleep(for: deckDelay)
+        }
+        guard endpoint.path == "/book/me/reviews" else { throw AppError.notFound }
+        switch deckOutcome {
+        case .failure(let error):
+            throw error
+        case .success:
+            return try JSONCoding.decoder.decode(T.self, from: Data(stateDueDeckJSON.utf8))
+        }
+    }
+}
+
+private struct ReviewsFailingClient: APIClientProtocol {
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        throw AppError.server(code: "boom", message: "", requestId: nil)
+    }
+}
+
+/// `deck == nil` models a device that is offline with nothing cached.
+private struct ReviewsStateClient: APIClientProtocol {
+    let deck: ReviewsStateDeck?
+    let gradeSucceeds: Bool
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        if endpoint.path == "/book/me/reviews" {
+            guard let deck else { throw AppError.offline }
+            let json = deck == .due ? stateDueDeckJSON : stateEmptyDeckJSON
+            return try JSONCoding.decoder.decode(T.self, from: Data(json.utf8))
+        }
+        guard gradeSucceeds else { throw AppError.offline }
+        return try JSONCoding.decoder.decode(T.self, from: Data(stateGradedCardJSON.utf8))
+    }
+}
+
+private let stateDueDeckJSON = """
+{"cards":[{"cardId":"card-1","bookId":"book-1","chapterId":"chapter-1","front":"Q","back":"A",
+"dueAt":"2000-12-31T00:00:00Z","stability":5.0,"difficulty":4.5,"state":"review",
+"lastReviewAt":"2000-12-27T00:00:00Z","reps":2,"lapses":0,"elapsedDays":5.0,
+"scheduledDays":5,"retrievability":0.9}],"count":1}
+"""
+
+private let stateEmptyDeckJSON = """
+{"cards":[],"count":0}
+"""
+
+private let stateGradedCardJSON = """
+{"card":{"cardId":"card-1","bookId":"book-1","chapterId":"chapter-1","front":"Q","back":"A",
+"dueAt":"2099-01-31T00:00:00Z","stability":8.0,"difficulty":4.9,"state":"review",
+"lastReviewAt":"2001-01-01T00:00:00Z","reps":3,"lapses":0,"elapsedDays":5.0,
+"scheduledDays":30,"retrievability":0.9}}
+"""
