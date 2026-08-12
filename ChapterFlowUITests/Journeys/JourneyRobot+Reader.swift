@@ -42,6 +42,57 @@ extension JourneyRobot {
         Int(positionValue.prefix { $0.isNumber }) ?? 0
     }
 
+    // MARK: - Where the reader has actually been carried to
+
+    /// The reading column: the scrolling surface the chapter's blocks live in.
+    ///
+    /// Its frame is the reference the block placements below are measured
+    /// against, which is what makes them a measurement of *scrolling* rather
+    /// than of layout: chrome appearing or hiding moves the column and its
+    /// content together.
+    var readingColumn: XCUIElement {
+        app.scrollViews.firstMatch
+    }
+
+    /// Where a chapter block has come to rest inside the reading column.
+    struct BlockPlacement {
+        /// How far below the top of the reading column the block's top edge sits.
+        /// Negative once the block has been carried up out of the column.
+        let offsetBelowColumnTop: CGFloat
+        /// The block's own height — the scale "is this block at the top of the
+        /// column?" is judged against, so the bound comes from the content on
+        /// screen instead of from a constant chosen to make a test pass.
+        let height: CGFloat
+    }
+
+    /// Where `blockText` is sitting in the reading column, or `nil` when it or
+    /// the column is not on screen.
+    ///
+    /// Both frames are read in the same pass and in the same coordinate space,
+    /// so a toolbar that hides, a sheet that dismisses or a device with
+    /// different safe-area insets moves them together and cancels out. Only a
+    /// real scroll changes ``BlockPlacement/offsetBelowColumnTop``.
+    ///
+    /// Returns `nil` rather than failing because it is written to be read from
+    /// inside a ``JourneyRobot/waitUntil(_:timeout:file:line:_:)`` condition,
+    /// which supplies the bound and the failure: a scroll needs time to settle,
+    /// and a single sample taken mid-animation would be a race rather than a
+    /// measurement. It is never the last word on its own — every caller is a
+    /// bounded expectation that fails when the placement never arrives.
+    func placement(of blockText: String) -> BlockPlacement? {
+        // `firstMatch` resolves lazily, so an unexpectedly ambiguous query
+        // cannot throw inside a wait; these chapter blocks each render once.
+        let block = app.staticTexts.matching(identifier: blockText).firstMatch
+        let column = readingColumn
+        guard block.exists, column.exists else { return nil }
+        let blockFrame = block.frame
+        guard blockFrame.height > 0 else { return nil }
+        return BlockPlacement(
+            offsetBelowColumnTop: blockFrame.minY - column.frame.minY,
+            height: blockFrame.height
+        )
+    }
+
     // MARK: - Reading by scrolling
 
     /// Reads forward by `swipes` real scrolls, then waits for the model to have
@@ -60,7 +111,7 @@ extension JourneyRobot {
         line: UInt = #line
     ) {
         let before = positionValue
-        let content = app.scrollViews.firstMatch
+        let content = readingColumn
         waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
             content.exists && content.isHittable && self.positionScrubber.exists
         }
@@ -99,7 +150,7 @@ extension JourneyRobot {
         line: UInt = #line,
         condition: @escaping () -> Bool
     ) {
-        let content = app.scrollViews.firstMatch
+        let content = readingColumn
         waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
             content.exists && content.isHittable && self.positionScrubber.exists
         }

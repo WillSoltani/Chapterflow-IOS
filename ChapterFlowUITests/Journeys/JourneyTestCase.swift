@@ -141,11 +141,13 @@ class JourneyTestCase: CFUITestCase {
             `ReaderToolbar`, which is why it is a product finding and not a \
             missing test seam: the seam worked and the product did not. The \
             annotations list's "jump to this note" is the same write reached \
-            with no seam at all, and it is dead too: the list dismisses, so the \
-            row's action ran, and the scrubber holds 4 % for 15 s (2 runs of \
-            2). A depth or tone switch writes that anchor as well; that one is \
-            read off the code, not measured here, so it is named and not \
-            counted.
+            with no seam at all, and it banks nothing either — but there the \
+            reader IS carried to the note: measured by frame, the chapter's \
+            blocks move up 139.7 pt inside an unmoved reading column and the \
+            noted block comes to rest 8 pt below its top, while the scrubber \
+            holds 4 % for the full 15 s (2 runs of 2). A depth or tone switch \
+            writes that anchor as well; that one is read off the code, not \
+            measured here, so it is named and not counted.
             4. Paginated reading mode turns pages without banking anything: \
             `ReaderPaginatedView` is handed a page binding only, and nothing \
             maps a page back to a block, so `currentTopBlockIndex` is never \

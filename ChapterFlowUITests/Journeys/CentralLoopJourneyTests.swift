@@ -25,8 +25,9 @@ import XCTest
 /// this reader's read percentage at all — scrolling wedges the app
 /// (`READER-SCROLL-STALL`), the scrubber's synthesised drag dismisses the
 /// reader, the scrubber's own seek path never republishes the top block
-/// (`READER-SEEK-DEAD`), the highlights list's jump lands on that same dead
-/// write, and paginated mode turns pages while banking nothing
+/// (`READER-SEEK-DEAD`), the highlights list's jump carries the reader to the
+/// note but banks nothing on that same dead write, and paginated mode turns
+/// pages while banking nothing
 /// (`READER-PAGEMODE-POSITION-DEAD`). All four are measured; see
 /// `JourneyTestCase.skipBlockedByReaderPosition`,
 /// ``ReaderPositionPathsJourneyTests`` and `docs/PerfBudget.md`. The

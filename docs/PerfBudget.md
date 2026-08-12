@@ -188,8 +188,17 @@ the app:
   the chapter's second block (the chapter opens on the first), the row is
   tapped, the list dismisses itself — so the row's jump action ran — and the
   scrubber stays at `4 percent read` for the full 15 s bound with the reader
-  still on screen. This one is a user-visible dead control, not only a test
-  problem: the reader taps a note and is not taken to it;
+  still on screen. The jump *itself* works, and that was measured too rather
+  than assumed, because a percentage that does not move is equally consistent
+  with a seek that was swallowed: with the reading column's own frame unchanged
+  at `(0, 141.3, 402, 732.7)`, every chapter block moves up by the same 139.7 pt
+  as the list dismisses — the noted paragraph from 147.7 pt below the column's
+  top to 8.0 pt below it, the chapter-opening title heading up out of the column
+  altogether — and stays there. So the reader **is** taken to the note. That
+  makes this the clearest evidence of what the defect is: `proxy.scrollTo` runs
+  and moves the content, and `.scrollPosition(id:)` does not republish, so the
+  position, the reading time and the durable write are silently lost for a
+  reader who is demonstrably somewhere else in the chapter;
 - switching depth or tone (`ReaderControlsModel.rebuildContent(preservingTopIndex:)`),
   whose whole purpose is to hold the reader's place across a content rebuild.
   This one is read off the code, **not** measured end to end — it is listed
@@ -199,12 +208,21 @@ The first pass of WP-JOURNEY-01 listed the first two and called the enumeration
 complete. It was not; the list above is now bounded by the code (every
 `pendingScrollAnchor` write) rather than by what had been tried.
 
+Only the third bullet's *content* movement was measured. The others share the
+same writer, so they are likely to move the reading column too and lose only the
+banking — but that is an inference from the code, and none of the three has been
+watched by frame the way the highlights jump was. Do not read the earlier
+"the read percentage did not move" measurements as saying the content stayed
+put; they say nothing either way.
+
 **First place to look.** `ReaderControlSurface.scrollContent` mixes
 `.scrollPosition(id: $scrollPositionID)` with `ScrollViewReader.scrollTo`; those
 two are separate mechanisms and the binding is not documented to follow the
-proxy. Driving the position by *writing* `scrollPositionID` instead of calling
-`proxy.scrollTo` is the obvious candidate fix, and it would also give the
-journeys a real product path to a mid-chapter position.
+proxy. The highlights-list measurement above is that split observed directly —
+the proxy moved the content 139.7 pt and the binding never republished — so
+driving the position by *writing* `scrollPositionID` instead of calling
+`proxy.scrollTo` is the candidate fix, and it would also give the journeys a
+real product path to a mid-chapter position.
 
 **Also seen while measuring.** `adjust(toNormalizedSliderPosition:)` on the
 "Chapter position" slider dismisses the reader back to Book Detail before the
