@@ -53,13 +53,17 @@ public protocol RichMediaByteSource: Sendable {
 /// Ordering matters, and is the point of the type:
 ///
 /// 1. **Privacy first.** The URL is vetted before a socket is opened, so a
-///    payload naming a third-party host never causes a request at all.
+///    payload naming a third-party host never causes a request at all — and the
+///    transport re-applies the same policy to every redirect hop, so no host the
+///    allow-list refuses is contacted either.
 /// 2. **Declared size before body.** A `Content-Length` above budget refuses the
 ///    fetch before one body byte is buffered.
 /// 3. **Actual size while streaming.** Servers omit or lie about
 ///    `Content-Length`; the running total is checked on every chunk and the
 ///    stream is abandoned at the limit — the loader never holds more than
-///    `maxByteCount` plus one chunk.
+///    `maxByteCount` plus one chunk. The *producer* is bounded too
+///    (`RichMediaTransport.boundedChunks`), so an unbounded response cannot pile
+///    up in the stream's buffer behind the loader's ceiling.
 /// 4. **Decode ceiling before the decoder.** Dimensions are read from the
 ///    image's own header, so a small file that decodes to hundreds of megabytes
 ///    is refused before the system ever sees it.
@@ -99,6 +103,10 @@ public struct BoundedRichMediaLoader: Sendable {
         let stream: RichMediaByteStream
         do {
             stream = try await source.open(request)
+        } catch let refusal as RichMediaRefusal {
+            // The source refused by name — e.g. it was redirected off the
+            // allow-list — so report that bound rather than a generic failure.
+            return .refused(refusal)
         } catch is CancellationError {
             return .refused(.cancelled)
         } catch {

@@ -7,7 +7,11 @@ import Foundation
 /// **To whom:** one host, and only a ChapterFlow-controlled one — the request is
 /// only issued after `RichMediaURLPolicy` has confirmed the host matches
 /// `RichMediaBudget.allowedHostSuffixes` (`chapterflow.ca` and its subdomains).
-/// A payload naming any other host never opens a socket.
+/// A payload naming any other host never opens a socket. **Redirects are held to
+/// the same rule**: `RichMediaRedirectGuard` re-applies the policy to every hop
+/// `URLSession` offers, so a first-party URL answering `302 Location:
+/// https://tracker.example.com/…` is cut before a task — and so a socket — is
+/// created for that host, and the fetch reports `.redirectNotAllowed`.
 ///
 /// **What it sends:** a plain `GET` for the media path, and nothing else that
 /// could identify the reader:
@@ -45,7 +49,9 @@ public struct RichMediaTransport: RichMediaByteSource {
     public static let acceptLanguage = "en"
 
     /// Bytes accumulated before a chunk is yielded to the loader. Small enough
-    /// that the loader's byte ceiling is never overshot by more than this.
+    /// that the loader's byte ceiling is never overshot by more than this —
+    /// `boundedChunks(from:chunkSize:maxByteCount:)` stops the producer one
+    /// chunk past `maxByteCount`, so that overshoot is the whole overshoot.
     public static let chunkSize = 16 * 1024
 
     private let budget: RichMediaBudget
@@ -94,14 +100,40 @@ public struct RichMediaTransport: RichMediaByteSource {
     }
 
     public func open(_ request: URLRequest) async throws -> RichMediaByteStream {
-        let session = URLSession(configuration: Self.sessionConfiguration(budget: budget))
+        try await Self.fetch(
+            request,
+            budget: budget,
+            session: URLSession(configuration: Self.sessionConfiguration(budget: budget))
+        )
+    }
+
+    /// The fetch itself, against a caller-supplied session.
+    ///
+    /// `open(_:)` hands it the shipping ephemeral session. `RichMediaRedirectTests`
+    /// hands it a session whose `protocolClasses` answer below `URLSession`, so
+    /// the host bound is proven end to end — including across a redirect — with
+    /// no network and no chance of hanging on a remote host.
+    static func fetch(
+        _ request: URLRequest,
+        budget: RichMediaBudget,
+        session: URLSession
+    ) async throws -> RichMediaByteStream {
+        let redirectGuard = RichMediaRedirectGuard(budget: budget)
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (bytes, response) = try await session.bytes(for: request)
+            (bytes, response) = try await session.bytes(for: request, delegate: redirectGuard)
         } catch {
             session.invalidateAndCancel()
+            // A cut hop may surface as an error rather than as the 3xx response;
+            // report the bound that fired, not an anonymous transport failure.
+            if let refusal = redirectGuard.refusal { throw refusal }
             throw error
+        }
+
+        if let refusal = redirectGuard.refusal ?? redirectRefusal(for: response, budget: budget) {
+            session.invalidateAndCancel()
+            throw refusal
         }
 
         let http = response as? HTTPURLResponse
@@ -114,29 +146,7 @@ public struct RichMediaTransport: RichMediaByteSource {
         // The body is produced only when the loader asks for it, so a head that
         // already breaks a bound never causes a body byte to be read.
         let body: @Sendable () -> AsyncThrowingStream<Data, any Error> = {
-            AsyncThrowingStream<Data, any Error> { continuation in
-                let pump = Task {
-                    var buffer = Data()
-                    buffer.reserveCapacity(Self.chunkSize)
-                    do {
-                        for try await byte in bytes {
-                            buffer.append(byte)
-                            if buffer.count >= Self.chunkSize {
-                                continuation.yield(buffer)
-                                buffer.removeAll(keepingCapacity: true)
-                            }
-                        }
-                        if !buffer.isEmpty { continuation.yield(buffer) }
-                        continuation.finish()
-                    } catch {
-                        continuation.finish(throwing: error)
-                    }
-                }
-                // Terminating the stream — because the loader hit a bound, or the
-                // service extension's time expired — cancels the transfer.
-                // Nothing keeps downloading past a refusal.
-                continuation.onTermination = { _ in pump.cancel() }
-            }
+            boundedChunks(from: bytes, chunkSize: chunkSize, maxByteCount: budget.maxByteCount)
         }
 
         return RichMediaByteStream(
@@ -144,5 +154,84 @@ public struct RichMediaTransport: RichMediaByteSource {
             body: body,
             close: { session.invalidateAndCancel() }
         )
+    }
+
+    /// The refusal that applies to whoever actually answered, or `nil` when the
+    /// response came from an allowed host with no hop cut.
+    ///
+    /// Two cheap checks, both about *who answered* rather than what they said:
+    ///
+    /// - A 3xx status arriving here means a hop was cut — `URLSession` hands
+    ///   back the redirect response itself when the delegate declines it.
+    /// - The URL that produced the response must satisfy exactly the policy the
+    ///   payload URL had to, so no followed chain can end somewhere the
+    ///   allow-list would have refused.
+    ///
+    /// This is deliberately redundant with `RichMediaRedirectGuard`: the guard
+    /// is the bound, and this is the proof that the bound held.
+    static func redirectRefusal(for response: URLResponse, budget: RichMediaBudget) -> RichMediaRefusal? {
+        if let status = (response as? HTTPURLResponse)?.statusCode, (300..<400).contains(status) {
+            return .redirectNotAllowed
+        }
+        guard RichMediaRedirectGuard.allows(response.url, budget: budget) else {
+            return .redirectNotAllowed
+        }
+        return nil
+    }
+
+    /// Chunks an async byte sequence and **stops reading** once the bytes handed
+    /// on pass `maxByteCount`.
+    ///
+    /// `AsyncThrowingStream` buffers with the default `.unbounded` policy:
+    /// `yield` never suspends, so the consumer exerts no back-pressure at all.
+    /// Without a bound here the producer races ahead of `BoundedRichMediaLoader`
+    /// and the peak memory of a fetch is set by the response, not by the budget
+    /// — a 200 MB body on a first-party host (no `Content-Length`, a correct
+    /// `image/png`, so every head check passes) would cross the 24 MB
+    /// service-extension memory limit and the extension would be **killed**,
+    /// delivering nothing. `URLSession` also decompresses transparently, so the
+    /// declared `Content-Length` is not a bound on what gets buffered either.
+    ///
+    /// The stop is deliberately **one chunk late**: reading ends only after
+    /// yielding the chunk that carries the total *past* `maxByteCount`, so the
+    /// loader's `received.count > maxByteCount` check still trips and reports
+    /// `.bodySizeOverBudget`. Stopping exactly at the limit would instead hand a
+    /// truncated body to `ImageHeaderInspector`, whose header would still parse
+    /// — a notification claiming an image the user cannot properly see.
+    static func boundedChunks<Bytes: AsyncSequence & Sendable>(
+        from bytes: Bytes,
+        chunkSize: Int,
+        maxByteCount: Int
+    ) -> AsyncThrowingStream<Data, any Error> where Bytes.Element == UInt8 {
+        AsyncThrowingStream<Data, any Error> { continuation in
+            let pump = Task {
+                var buffer = Data()
+                buffer.reserveCapacity(chunkSize)
+                var handedOn = 0
+                do {
+                    for try await byte in bytes {
+                        buffer.append(byte)
+                        guard buffer.count >= chunkSize else { continue }
+                        handedOn += buffer.count
+                        continuation.yield(buffer)
+                        buffer.removeAll(keepingCapacity: true)
+                        // Past the ceiling: stop pulling. The loader has enough
+                        // to refuse, and nothing more is read or retained.
+                        if handedOn > maxByteCount {
+                            continuation.finish()
+                            return
+                        }
+                    }
+                    if !buffer.isEmpty { continuation.yield(buffer) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            // Terminating the stream — because the loader hit a bound, or the
+            // service extension's time expired — cancels the transfer.
+            // Nothing keeps downloading past a refusal.
+            continuation.onTermination = { _ in pump.cancel() }
+        }
     }
 }

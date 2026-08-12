@@ -8,7 +8,12 @@ import Foundation
 ///
 /// The raw values are stable, non-identifying diagnostic strings: they name the
 /// rule that fired, never the URL, host, payload, or account.
-public enum RichMediaRefusal: String, Sendable, Equatable, CaseIterable {
+///
+/// It is also an `Error`, so a `RichMediaByteSource` can refuse **by name**
+/// rather than throwing something anonymous the loader could only report as
+/// `.transportFailure` — that is how an off-allow-list redirect reaches the
+/// caller as `.redirectNotAllowed`.
+public enum RichMediaRefusal: String, Error, Sendable, Equatable, CaseIterable {
     /// The media URL was not `https://`.
     case insecureScheme
     /// The media URL embedded a user/password — a credential the extension has
@@ -18,6 +23,10 @@ public enum RichMediaRefusal: String, Sendable, Equatable, CaseIterable {
     case hostNotAllowed
     /// The media URL specified a non-default port.
     case nonDefaultPort
+    /// The response redirected to a URL the host allow-list refuses. The hop was
+    /// cut before a task existed for that host, so no socket was ever opened to
+    /// it — the allow-list binds every hop, not just the payload's URL.
+    case redirectNotAllowed
     /// The response status was not 2xx.
     case httpStatusNotOK
     /// The response declared a `Content-Length` above `maxByteCount`; refused
