@@ -21,9 +21,16 @@ import XCTest
 /// ``ReviewGradeRefusedJourneyTests``, which drives the identical flow against a
 /// route that refuses the POST and requires the surface to appear — so the
 /// absence asserted here cannot pass by the surface simply not existing.
+///
+/// That pinning journey is the one journey that ends with grades the server
+/// refused still journaled, so the two are kept apart on two axes rather than on
+/// run order: `JourneyTestCase` resets the account's durable state at launch, so
+/// no outbox residue survives into this journey, and the refusal journey grades
+/// card ids of its own so it could not withhold a card from this deck even if it
+/// did (`CFStubJourneyFixtures.reviewsDeckRefused`).
 final class ReviewLoopJourneyTests: JourneyTestCase {
 
-    override var extraLaunchEnvironment: [String: String] {
+    override var journeyLaunchEnvironment: [String: String] {
         ["CF_STUB_REVIEWS_DUE": "1"]
     }
 
@@ -158,9 +165,15 @@ enum ReviewSyncSurfaces {
 /// It also pins the honest-state rule for this screen: the session still
 /// advances (the grade IS durable), and the app must never present that as
 /// synchronised.
+/// It runs on a **deck of its own** (`CFStubJourneyFixtures.reviewsDeckRefused`)
+/// for the same reason it is worth having: it is the one journey that ends with
+/// work the server refused still on the device. Grading the accepted journey's
+/// cards would leave rows that withhold those cards from that journey's deck and
+/// change the count in its CTA — isolation by run order and drain timing, which
+/// the WP rules out.
 final class ReviewGradeRefusedJourneyTests: JourneyTestCase {
 
-    override var extraLaunchEnvironment: [String: String] {
+    override var journeyLaunchEnvironment: [String: String] {
         [
             "CF_STUB_REVIEWS_DUE": "1",
             "CF_STUB_REVIEW_GRADE_REFUSED": "1",
@@ -180,6 +193,18 @@ final class ReviewGradeRefusedJourneyTests: JourneyTestCase {
             self.app.navigationBars["Review"].exists
                 && self.app.buttons["Show the card's answer"].exists
         }
+
+        // This journey's own subjects reached the session — the proof that the
+        // two review journeys cannot be grading each other's cards.
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(
+                NSPredicate(
+                    format: "label == %@",
+                    "Question: Journey refused review one: what did the server not take?"
+                )
+            ).firstMatch.exists,
+            "The refusal journey must be working its own deck, not the accepted journey's"
+        )
 
         robot.tap(app.buttons["Show the card's answer"], "the Show Answer button")
         robot.tap(

@@ -41,7 +41,14 @@ final class JourneyBudget {
 /// 2. `executionTimeAllowance` — the harness-level stop for the case the budget
 ///    cannot see, namely an interaction that never returns control to the test.
 ///    It only takes effect when the lane is run with `-test-timeouts-enabled
-///    YES`; the package's documented lane command passes it.
+///    YES`, which is why both committed XCUITest lanes
+///    (`.github/workflows/pr.yml`, `.github/workflows/pr-v2.yml`) pass that flag.
+///    Without it in the lane this line is decoration, so the flag and this
+///    setting have to be changed together.
+///
+/// It also puts every journey on **freshly reset account state** — see
+/// `TestEnv.resetAccountState`. Journeys assert on durability, and durability
+/// assertions are the ones a previous run can satisfy for free.
 class JourneyTestCase: CFUITestCase {
 
     /// 240 s. The slowest journey here (write a note, relaunch, resume) is
@@ -50,53 +57,105 @@ class JourneyTestCase: CFUITestCase {
     /// that a hang fails inside one lane rather than at the end.
     private(set) var budget = JourneyBudget(limit: 240)
 
-    var robot: JourneyRobot { JourneyRobot(app: app, budget: budget) }
+    /// A note body unique to this run of this test.
+    ///
+    /// Not a shared literal, and the reason is a real vacuity rather than
+    /// tidiness: the container is not reinstalled between runs, so a fixed body
+    /// makes "the note survived relaunch" satisfiable by the note the *previous*
+    /// run wrote — the journey then passes against an app that persists nothing.
+    /// Combined with the account reset this is belt and braces, and deliberately
+    /// so: the assertion must be about work *this* run did even if the reset
+    /// seam is ever removed.
+    private(set) var noteBody = ""
+
+    /// Journey-specific launch environment.
+    ///
+    /// Subclasses override this instead of `extraLaunchEnvironment`, which this
+    /// class owns so the account reset cannot be dropped by an override that
+    /// simply forgot about it.
+    var journeyLaunchEnvironment: [String: String] { [:] }
+
+    override var extraLaunchEnvironment: [String: String] {
+        var environment = journeyLaunchEnvironment
+        environment[TestEnv.resetAccountState] = "1"
+        return environment
+    }
+
+    var robot: JourneyRobot { JourneyRobot(app: app, budget: budget, noteBody: noteBody) }
 
     override func setUp() {
-        // Applies only when the lane enables test timeouts; harmless otherwise.
+        // Enforced by the lanes' `-test-timeouts-enabled YES`.
         executionTimeAllowance = 300
+        noteBody = "Journey note \(UUID().uuidString.prefix(8))"
         super.setUp()
         budget.start()
     }
 
-    /// Flip to `true` to run the journeys blocked by `READER-SCROLL-STALL`.
+    /// Flip to `true` to run the journeys blocked by the reader position defects.
     ///
-    /// They are left off because they cannot pass: the app wedges, and each one
-    /// then costs ~5 minutes of lane time to fail inside a single XCUI drag. Off,
-    /// they report as **skipped with the defect named**, which is the honest
-    /// state — the assertions are still here, unweakened, and the moment the
-    /// reader is fixed this constant is the only thing standing between the lane
-    /// and the proof.
-    static let runsJourneysBlockedByReaderScrollStall = false
+    /// They are left off because they cannot pass: nothing available to a UI
+    /// test can move this reader's measured read position, so every assertion
+    /// downstream of "the reader has read some of the chapter" is unreachable.
+    /// Off, they report as **skipped with the defects named**, which is the
+    /// honest state — the assertions are here, whole and unweakened, and this
+    /// constant is the only thing between the lane and the proof once the reader
+    /// is fixed.
+    static let runsJourneysBlockedByReaderPosition = false
 
     /// Skips a journey a product defect currently makes impossible, naming it.
     ///
     /// Never used to skip something that merely fails: `flow` must be blocked by
     /// a defect that is reported and reproducible, and the message has to carry
     /// enough for the next reader to reproduce it without this file.
-    func skipBlockedByReaderScrollStall(_ flow: String) throws {
-        guard !Self.runsJourneysBlockedByReaderScrollStall else { return }
+    func skipBlockedByReaderPosition(_ flow: String) throws {
+        guard !Self.runsJourneysBlockedByReaderPosition else { return }
         throw XCTSkip(
             """
-            BLOCKED by product defect READER-SCROLL-STALL — \(flow).
+            BLOCKED by product defects READER-SCROLL-STALL and READER-SEEK-DEAD \
+            (docs/PerfBudget.md) — \(flow).
 
-            Scrolling the reader wedges the app's main thread: a sustained drag \
-            over the reading column of the ~25-block fixture chapter leaves the \
-            main thread 100% inside SwiftUI layout (nested _FlexFrameLayout / \
-            StackLayout / ScrollViewLayoutComputer sizeThatFits recursion, \
-            captured with `sample`) and it does not come back — measured at 4½ \
-            minutes before the harness gave up, on a clean install, 4 runs out \
-            of 4. XCUI then fails with "Failed to get matching snapshot" or \
-            "process main thread busy for 30.0s".
+            All three ways to move this reader's position are broken, measured, \
+            not assumed:
 
-            Not a test artefact: a fast flick (`swipeUp(velocity: .fast)`) does \
-            not scroll this reader at all, and the only gesture that does move \
-            the position is the one that wedges it.
+            1. Dragging the reading column wedges the app's main thread inside \
+            SwiftUI layout and it does not come back — 4½ minutes before the \
+            harness gave up, 4 runs of 4 (READER-SCROLL-STALL).
+            2. `positionScrubber.adjust(toNormalizedSliderPosition:)` dismisses \
+            the reader: the failure dump shows Book Detail with no reader on \
+            screen, 2 runs of 2.
+            3. The scrubber's own seek path does nothing to the position. \
+            Driving `ReaderControlsModel.pendingScrollAnchor` directly — the \
+            exact value `ChapterScrubberView.onSeek` writes — leaves the read \
+            percentage at the chapter-opening 4 % for 15 s, so \
+            `didScrollToBlock` is never called and no position is banked \
+            (READER-SEEK-DEAD). Measured with a temporary DEBUG control in \
+            `ReaderToolbar`, which is why it is a product finding and not a \
+            missing test seam: the seam worked and the product did not.
 
-            To reproduce: set `runsJourneysBlockedByReaderScrollStall = true` in \
-            JourneyRobot.swift and run this test. Expect ~5 minutes and a red.
+            To reproduce: set `runsJourneysBlockedByReaderPosition = true` in \
+            JourneyRobot.swift and run this test.
             """
         )
+    }
+
+    /// Terminates and relaunches the app, keeping everything the user's account
+    /// wrote in the previous process.
+    ///
+    /// Deliberately not a fresh install, and deliberately **not** another
+    /// account reset: the reset is a first-launch-only seam, so it is dropped
+    /// from the launch environment here. Leaving it in would wipe the very state
+    /// the relaunch exists to interrogate — a resume journey would then be
+    /// asserting against an app that had just been handed a blank disk.
+    func relaunchApp() {
+        app.launchEnvironment.removeValue(forKey: TestEnv.resetAccountState)
+        app.terminate()
+        robot.waitUntil("the app to terminate", timeout: 30) {
+            self.app.state == .notRunning
+        }
+        app.launch()
+        robot.waitUntil("the app to be running again", timeout: 60) {
+            self.app.state == .runningForeground
+        }
     }
 }
 
@@ -118,6 +177,9 @@ struct JourneyRobot {
     /// interaction so an unresponsive app fails here rather than inside XCTest's
     /// own multi-minute interaction retries.
     let budget: JourneyBudget
+    /// The note body for this run, unique per test — see
+    /// ``JourneyTestCase/noteBody``.
+    let noteBody: String
 
     // MARK: - Fixture vocabulary
     //
@@ -129,7 +191,6 @@ struct JourneyRobot {
     static let chapterTitle = "The Surprising Power of Atomic Habits"
     static let readerParagraph =
         "Atomic journey paragraph: small habits compound remarkably over time."
-    static let noteBody = "Journey note kept across relaunch"
 
     // MARK: - Bounded waiting
 
@@ -308,25 +369,16 @@ struct JourneyRobot {
         Int(positionValue.prefix { $0.isNumber }) ?? 0
     }
 
-    /// The number of blocks the loaded chapter actually produced.
-    ///
-    /// Derived from the product's own arithmetic rather than from the fixture:
-    /// a chapter opens with block 0 on top, so the first percentage the scrubber
-    /// reports is `1 / blockCount`. Reading it back gives every bound in this
-    /// file a real relationship to the content on screen instead of a constant.
-    /// Returns `nil` before the reader has measured anything.
-    func measuredBlockCount() -> Int? {
-        let percent = positionPercent
-        guard percent > 0 else { return nil }
-        return Int((100.0 / Double(percent)).rounded())
-    }
-
     /// Reads forward by `swipes` real scrolls, then waits for the model to have
     /// re-derived the read percentage from the block now on top.
     ///
     /// Scrolling, not a programmatic seek: this is the action a reader performs,
     /// and it is what drives `ReaderModel.didScrollToBlock` — the same path that
     /// banks reading time and schedules the durable position write.
+    ///
+    /// Currently blocked by `READER-SCROLL-STALL`; the journeys that call it are
+    /// skipped with the defect named. It is kept exactly as it would run so that
+    /// re-enabling them is one constant, not a rewrite.
     func readForward(
         swipes: Int = 3,
         file: StaticString = #file,
@@ -337,7 +389,7 @@ struct JourneyRobot {
         waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
             content.exists && content.isHittable && self.positionScrubber.exists
         }
-        for _ in 0..<swipes { dragContentUp() }
+        for _ in 0..<swipes { dragContentUp(file: file, line: line) }
         waitUntil(
             "the reader's read percentage to move away from \(before)",
             timeout: 8,
@@ -386,7 +438,7 @@ struct JourneyRobot {
             guard checkBudget("reading forward towards \(description)", file: file, line: line) else {
                 return
             }
-            dragContentUp()
+            dragContentUp(file: file, line: line)
             drags += 1
             let now = positionValue
             if now == lastPosition {
@@ -407,6 +459,19 @@ struct JourneyRobot {
         )
     }
 
+    /// The number of blocks the loaded chapter actually produced.
+    ///
+    /// Derived from the product's own arithmetic rather than from the fixture:
+    /// a chapter opens with block 0 on top, so the first percentage the scrubber
+    /// reports is `1 / blockCount`. Reading it back gives every bound in this
+    /// file a real relationship to the content on screen instead of a constant.
+    /// Returns `nil` before the reader has measured anything.
+    func measuredBlockCount() -> Int? {
+        let percent = positionPercent
+        guard percent > 0 else { return nil }
+        return Int((100.0 / Double(percent)).rounded())
+    }
+
     /// Consecutive drags with no position change that mean "this is as far as
     /// scrolling goes". Three, so one dropped frame or one coalesced scroll
     /// event cannot end the loop early.
@@ -419,19 +484,23 @@ struct JourneyRobot {
     /// long before it.
     static let dragsPerBlockCeiling = 4
 
-    // Measured while trying to reach the chapter end without a scroll loop, and
-    // recorded here because the next reader will try the same two things:
+    // Every other way to move this reader was tried and measured, and the
+    // results are recorded here because the next reader will try the same ones:
     //
-    // - `positionScrubber.adjust(toNormalizedSliderPosition:)` starts its drag
-    //   at the thumb. A chapter opens at 4 %, so the thumb sits a few points
-    //   from the left edge and the drag is taken by the interactive back-swipe:
-    //   the reader popped and Book Detail was back on screen.
-    // - Pressing and dragging the slider's TRACK (away from the edge) does not
-    //   move a SwiftUI `Slider` at all — the value stayed at 4 %.
+    // - `positionScrubber.adjust(toNormalizedSliderPosition:)` DISMISSES the
+    //   reader — the failure dump shows Book Detail with no slider, 2 runs of 2.
+    // - Pressing and dragging the slider's TRACK does not move a SwiftUI
+    //   `Slider` at all; its drag only starts on the thumb.
+    // - Driving `ReaderControlsModel.pendingScrollAnchor` (what the scrubber's
+    //   own `onSeek` writes) through a temporary DEBUG control in `ReaderToolbar`
+    //   left the read percentage at the opening 4 % for 15 s. That is
+    //   `READER-SEEK-DEAD` in docs/PerfBudget.md: the seam worked, the product
+    //   did not, so it is a defect and not a missing test affordance. The
+    //   control was removed rather than shipped — a control that appears to do
+    //   something must actually do it.
     //
-    // So the position can only be moved by scrolling the column, which is what
-    // `READER-SCROLL-STALL` wedges. Neither workaround is kept as code: a helper
-    // that cannot move the reader is exactly the silent no-op this file forbids.
+    // None is kept as code: a helper that cannot move the reader is exactly the
+    // silent no-op this file exists to forbid.
 
     /// One controlled upward drag inside the reading column.
     ///
@@ -496,11 +565,15 @@ struct JourneyRobot {
 
     /// Writes a durable note on a real paragraph — the reader action the exact
     /// resume journey later proves survived a relaunch.
+    ///
+    /// `body` defaults to this run's unique note, so the row asserted after the
+    /// relaunch cannot be one an earlier run left behind.
     func addNote(
-        _ body: String = JourneyRobot.noteBody,
+        _ body: String? = nil,
         file: StaticString = #file,
         line: UInt = #line
     ) {
+        let body = body ?? noteBody
         longPressReaderParagraph(file: file, line: line)
         waitUntil("the block context menu to offer Add Note", file: file, line: line) {
             self.contextAction("Add Note").exists && self.contextAction("Add Note").isHittable
@@ -544,8 +617,9 @@ struct JourneyRobot {
         }
     }
 
-    func noteRow(_ body: String = JourneyRobot.noteBody) -> XCUIElement {
-        app.buttons["Note: \(body)"]
+    /// The annotations-list row for a note body, defaulting to this run's own.
+    func noteRow(_ body: String? = nil) -> XCUIElement {
+        app.buttons["Note: \(body ?? noteBody)"]
     }
 
     // MARK: - Refresh

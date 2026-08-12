@@ -257,12 +257,20 @@ nonisolated enum CFStubRoutes {
     {"reviews":[],"nextDueAt":null}
     """
 
-    /// `CF_STUB_REVIEWS_DUE=1` serves the two-card journey deck; every other
+    /// `CF_STUB_REVIEWS_DUE=1` serves a two-card journey deck; every other
     /// launch keeps the empty deck the rest of the suite was written against.
+    ///
+    /// The refusal journey gets a deck of its own (`CF_STUB_REVIEW_GRADE_REFUSED`),
+    /// because it is the one journey that deliberately ends with grades still on
+    /// the device — see ``CFStubJourneyFixtures/reviewsDeckRefused``. Two
+    /// journeys grading the same card ids would make each one's result depend on
+    /// which ran first.
     private static var dueReviewsIfRequested: String {
-        ProcessInfo.processInfo.environment["CF_STUB_REVIEWS_DUE"] == "1"
-            ? CFStubJourneyFixtures.reviewsDeckDue
-            : emptyReviews
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["CF_STUB_REVIEWS_DUE"] == "1" else { return emptyReviews }
+        return environment["CF_STUB_REVIEW_GRADE_REFUSED"] == "1"
+            ? CFStubJourneyFixtures.reviewsDeckRefused
+            : CFStubJourneyFixtures.reviewsDeckDue
     }
 
     private static let emptyNotifications = """

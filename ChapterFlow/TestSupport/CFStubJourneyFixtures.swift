@@ -124,6 +124,23 @@ nonisolated enum CFStubJourneyFixtures {
     {"cards":[{"cardId":"card-journey-1","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review one: what compounds?","back":"Journey answer one: small habits compound.","dueAt":"2020-01-01T00:00:00.000Z","state":"due","stability":5.2,"difficulty":5,"elapsedDays":3,"scheduledDays":4,"retrievability":0.9,"lastReviewAt":"2019-12-28T00:00:00.000Z","reps":3,"lapses":0},{"cardId":"card-journey-2","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review two: what is the 1% rule?","back":"Journey answer two: one percent better every day.","dueAt":"2020-01-02T00:00:00.000Z","state":"due","stability":4.1,"difficulty":6,"elapsedDays":2,"scheduledDays":3,"retrievability":0.88,"lastReviewAt":"2019-12-30T00:00:00.000Z","reps":2,"lapses":1}],"count":2}
     """
 
+    /// The deck served to the **refused-grade** journey, with card ids of its own.
+    ///
+    /// The refusal journey ends by design with grades the server would not take,
+    /// still journaled on the device. Sharing subjects with the accepted-grade
+    /// journey would make one journey's residue decide what the other sees:
+    /// `ReviewsDeck.dueCards()` withholds any card id in `pendingCardIDs` or
+    /// `awaitingScheduleCardIDs`, so a leftover row for `card-journey-1` shrinks
+    /// the other journey's deck and its CTA label. Distinct ids mean neither
+    /// journey can withhold a card from the other, whichever runs first.
+    ///
+    /// (Ordering is not what makes them safe — `JourneyTestCase` resets the
+    /// account's durable state at launch, so no residue crosses at all. This is
+    /// the second lock: the isolation survives that seam being removed.)
+    static let reviewsDeckRefused = """
+    {"cards":[{"cardId":"card-journey-refused-1","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey refused review one: what did the server not take?","back":"Journey refused answer one: this grade stayed on the device.","dueAt":"2020-01-01T00:00:00.000Z","state":"due","stability":5.2,"difficulty":5,"elapsedDays":3,"scheduledDays":4,"retrievability":0.9,"lastReviewAt":"2019-12-28T00:00:00.000Z","reps":3,"lapses":0},{"cardId":"card-journey-refused-2","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey refused review two: where is the grade now?","back":"Journey refused answer two: still saved here.","dueAt":"2020-01-02T00:00:00.000Z","state":"due","stability":4.1,"difficulty":6,"elapsedDays":2,"scheduledDays":3,"retrievability":0.88,"lastReviewAt":"2019-12-30T00:00:00.000Z","reps":2,"lapses":1}],"count":2}
+    """
+
     /// `POST /book/me/reviews/{cardId}` — the server's authoritative card back,
     /// scheduled far enough ahead that a re-read of the deck cannot re-offer it.
     ///

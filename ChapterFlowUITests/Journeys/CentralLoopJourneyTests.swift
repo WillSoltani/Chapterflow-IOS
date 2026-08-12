@@ -20,24 +20,27 @@ import XCTest
 /// in the catalog it is tapping from. It passes whether or not detail opens.
 /// That test is left exactly as it is; this file adds the depth it never had.
 ///
-/// **Status: the read-to-quiz journey is blocked by `READER-SCROLL-STALL`.**
-/// Reaching the quiz CTA requires the read percentage to pass 0.85, the read
-/// percentage only moves by scrolling, and scrolling wedges the app's main
-/// thread (see `JourneyTestCase.skipBlockedByReaderScrollStall`). The journey is
-/// kept whole and reports as skipped-with-the-defect-named rather than sitting
-/// red or being trimmed down to the part that still passes.
+/// **Status: the read-to-quiz journey is blocked in the product.** Reaching the
+/// quiz CTA requires the read percentage to pass 0.85; nothing available to a UI
+/// test moves this reader's read percentage at all — scrolling wedges the app
+/// (`READER-SCROLL-STALL`), the scrubber's synthesised drag dismisses the
+/// reader, and the scrubber's own seek path never republishes the top block
+/// (`READER-SEEK-DEAD`). All three are measured; see
+/// `JourneyTestCase.skipBlockedByReaderPosition` and `docs/PerfBudget.md`. The
+/// journey is kept whole and reports as skipped-with-the-defects-named rather
+/// than sitting red or being trimmed to the part that still passes.
 final class CentralLoopJourneyTests: JourneyTestCase {
 
     /// First use: the server says this book has not been started, so the journey
     /// drives the real `POST .../start` path rather than a resume.
-    override var extraLaunchEnvironment: [String: String] {
+    override var journeyLaunchEnvironment: [String: String] {
         ["CF_STUB_BOOK_NOT_STARTED": "1"]
     }
 
     /// Populated first-use path: nothing has been read, so detail offers the
     /// start action, and the loop runs to a server-graded pass.
     func testDiscoverToDetailToReaderActionToGradedQuiz() throws {
-        try skipBlockedByReaderScrollStall(
+        try skipBlockedByReaderPosition(
             "reading to the chapter-end quiz CTA, which is gated on readPercent ≥ 0.85"
         )
         robot.waitForShell()
@@ -74,12 +77,19 @@ final class CentralLoopJourneyTests: JourneyTestCase {
         robot.readForward(swipes: 2)
         XCTAssertNotEqual(openedAt, robot.positionValue)
 
-        // Reading to the END is what unlocks the quiz CTA (readPercent ≥ 0.85);
-        // it cannot be reached without actually getting there. The loop stops on
-        // the reader's own signal — the position no longer advancing — so a
-        // regression that stalls the reader fails here rather than a constant
-        // running out.
+        // The quiz CTA is not on screen part-way through: it is gated on
+        // readPercent ≥ 0.85, so an app that offered it here would be offering a
+        // quiz for a chapter the reader has not reached the end of.
         let quizCTA = app.buttons["Take the quiz for this chapter"]
+        XCTAssertFalse(
+            quizCTA.exists,
+            "The chapter-end CTA must not be offered from the middle of the chapter"
+        )
+
+        // Reading to the END is what unlocks the quiz CTA; it cannot be reached
+        // without actually getting there. The loop stops on the reader's own
+        // signal — the position no longer advancing — so a regression that
+        // stalls the reader fails here rather than a constant running out.
         robot.readForward(until: "the chapter-end quiz CTA") { quizCTA.exists }
         XCTAssertGreaterThanOrEqual(
             robot.positionPercent,

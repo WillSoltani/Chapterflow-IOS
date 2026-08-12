@@ -13,31 +13,40 @@ import XCTest
 /// there, and — in the second test — at the *same* read position.
 ///
 /// The two halves are separate tests on purpose. The note half runs; the
-/// position half cannot, because moving the position means scrolling and
-/// scrolling wedges the reader (`READER-SCROLL-STALL`). Splitting keeps the
+/// position half cannot, because it needs a real mid-chapter position and
+/// nothing available to a UI test moves this reader's position (see
+/// ``JourneyTestCase/skipBlockedByReaderPosition(_:)``). Splitting keeps the
 /// blocked assertion whole and unweakened instead of quietly dropping it from a
 /// journey that would otherwise still pass.
+///
+/// Both start from **reset account state** (`TestEnv.resetAccountState`) and the
+/// note half writes a body unique to the run. Without those two things the
+/// container carries the previous run's note and position, and both assertions
+/// pass against an app that has stopped persisting anything at all.
 ///
 /// ## Red proof
 ///
 /// The break, re-appliable in one line —
 /// `Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveAnnotationRepository.swift`,
-/// in `addNote(bookId:chapterId:anchor:content:)` (line 111), delete the single
-/// line `try persistCreate(annotation, payload: .notebook(payload), ticket:
-/// ticket)`, so the note is returned to the reader and shown in this session but
-/// never written to the store:
+/// in `addNote(bookId:chapterId:anchor:content:)`, delete the single line
+/// `try persistCreate(annotation, payload: .notebook(payload), ticket: ticket)`,
+/// so the note is returned to the reader and shown in this session but never
+/// written to the store:
 ///
 /// | Lane, one run, break applied | Result |
 /// |---|---|
 /// | pre-existing `ReadQuizUnlockFlowTests` | **6 of 6 passed** (102.5 s) — the old suite cannot see the break at all |
-/// | `ExactResumeJourneyTests.testTheReadersOwnNoteSurvivesRelaunch` | **FAILED** (43.3 s) at line 90, "A note written before relaunch must survive the app being killed" |
+/// | `ExactResumeJourneyTests.testTheReadersOwnNoteSurvivesRelaunch` | **FAILED** (43.3 s) on "A note written before relaunch must survive the app being killed" |
 ///
 /// With the line restored, the same two lanes are green (the journey passes in
 /// 43.0 s). Measured on iPhone 17 Pro / iOS 26.5, `-parallel-testing-enabled NO`,
-/// clean install, no concurrent build.
+/// clean install, no concurrent build, at commit `ad583d2` — i.e. before the
+/// account reset and the run-unique note body were added. Both of those make the
+/// journey *harder* to pass (the previous run's note can no longer stand in for
+/// this one's), so the proof still holds; it has not been re-measured since.
 final class ExactResumeJourneyTests: JourneyTestCase {
 
-    /// The half that runs: a reader action survives the app being killed.
+    /// A reader action survives the app being killed.
     ///
     /// Nothing here is reachable without doing the step before it — the note
     /// editor opens from a block's own context menu, the annotations list is the
@@ -98,11 +107,13 @@ final class ExactResumeJourneyTests: JourneyTestCase {
 
     /// The half that cannot run: the same book, chapter **and read position**.
     ///
-    /// This is the package's highest-value assertion and it is kept exactly as
-    /// it would run. It needs a real mid-chapter position, a real position is
-    /// only produced by scrolling, and scrolling wedges the reader.
+    /// The package's highest-value assertion, kept exactly as it would run. It
+    /// needs a real mid-chapter position, and nothing available to a UI test
+    /// moves this reader's position — see
+    /// ``JourneyTestCase/skipBlockedByReaderPosition(_:)`` for the three routes
+    /// that were measured and the two defects they landed on.
     func testTheExactReadPositionSurvivesRelaunch() throws {
-        try skipBlockedByReaderScrollStall(
+        try skipBlockedByReaderPosition(
             "reading forward to a mid-chapter position before relaunching"
         )
 
@@ -152,22 +163,5 @@ final class ExactResumeJourneyTests: JourneyTestCase {
             "Resume must land on the same chapter, not merely the same book"
         )
         robot.closeReader()
-    }
-
-    // MARK: - Relaunch
-
-    /// Terminates and relaunches the app with the identical launch environment.
-    ///
-    /// Deliberately not a fresh install: the whole point is that the on-disk,
-    /// account-scoped state written by the previous run is still there.
-    private func relaunchApp() {
-        app.terminate()
-        robot.waitUntil("the app to terminate", timeout: 30) {
-            self.app.state == .notRunning
-        }
-        app.launch()
-        robot.waitUntil("the app to be running again", timeout: 60) {
-            self.app.state == .runningForeground
-        }
     }
 }

@@ -23,6 +23,12 @@ enum TestEnv {
     static let failBootstrapSession = "CF_BOOTSTRAP_FAIL_SESSION"
     /// Set to "1" to enable the optional smoke lane (hits real prod API, non-blocking).
     static let realAPI     = "CF_REAL_API"
+    /// Set to "1", with the hermetic bypass, to delete the account's durable
+    /// state before the app opens it. The declared WP-JOURNEY-01 testing seam —
+    /// see ``CFAppLaunchSupport.resetHermeticAccountStateIfRequested``. Without
+    /// it a durability journey can be satisfied by the *previous* run's data,
+    /// and one journey's outbox residue is counted by the next one.
+    static let resetAccountState = "CF_UITEST_RESET_ACCOUNT_STATE"
 }
 
 // MARK: - Bootstrap state machine

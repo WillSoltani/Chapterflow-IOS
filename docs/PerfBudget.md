@@ -136,20 +136,69 @@ First place to look: the double `frame(maxWidth: 680)` / `frame(maxWidth:
 **Not a test artefact.** `swipeUp(velocity: .fast)` on the app and on the scroll
 view does not scroll this reader at all (the read percentage never leaves 4 %),
 and the slider workarounds are dead ends too: `adjust(toNormalizedSliderPosition:)`
-starts its drag on the thumb, which at 4 % sits in the interactive-back-swipe
-region and pops the reader, and pressing the slider's track does not move a
-SwiftUI `Slider`. The only gesture that moves the reader is the one that wedges it.
-
-**Consequence for the suite.** `CentralLoopJourneyTests`'
-`testDiscoverToDetailToReaderActionToGradedQuiz` and `ExactResumeJourneyTests`'
-`testTheExactReadPositionSurvivesRelaunch` cannot pass. They are kept whole and
-report as skipped with this defect named; flip
-`JourneyTestCase.runsJourneysBlockedByReaderScrollStall` to `true` to reproduce
-(~5 minutes per journey, and they fail inside a drag).
+dismisses the reader outright (see `READER-SEEK-DEAD` below), and pressing the
+slider's track does not move a SwiftUI `Slider`. The only gesture that moves the
+reader is the one that wedges it.
 
 **Owner.** Unassigned — needs a reader-performance work package: capture an
 Instruments SwiftUI/Hangs trace during a scroll-to-quiz-CTA run, then flatten the
-layout until the stall is gone and the two journeys above are re-enabled.
+layout until the stall is gone and the journeys below are re-enabled.
+
+---
+
+## Open defect — `READER-SEEK-DEAD` (found by WP-JOURNEY-01, second pass)
+
+Not a budget violation; filed here because it is what closes off the last route
+around `READER-SCROLL-STALL`, and because it is a live product bug.
+
+**Symptom.** Setting `ReaderControlsModel.pendingScrollAnchor` — the *only* thing
+the shipped chapter scrubber does (`ChapterScrubberView.onSeek` →
+`ReaderToolbar.scrubberRow` → `pendingScrollAnchor`) — does not change the read
+percentage. Measured directly: a temporary DEBUG control in `ReaderToolbar` set
+the anchor to the middle block and to the last block; the scrubber's own
+accessibility value stayed at the chapter-opening `4 percent read` for the full
+15 s bound, on two separate targets, in a reader that was still on screen and
+responsive.
+
+**Why that matters beyond the tests.** `currentTopBlockIndex` is only ever
+written from `.onChange(of: scrollPositionID)` in `ReaderControlSurface`, and
+`ReaderView` calls `ReaderModel.didScrollToBlock` only from
+`.onChange(of: controlsModel.currentTopBlockIndex)`. If a programmatic
+`proxy.scrollTo(anchor)` does not republish the `.scrollPosition(id:)` binding —
+which is what the measurement says — then **no** programmatic seek updates the
+read percentage, banks reading time, or schedules the durable position write.
+Two shipped paths go through it:
+
+- dragging the chapter scrubber (the reader moves the control, the progress
+  reading does not follow, and nothing is saved);
+- restoring a saved position on reopen (`ReaderModel` line ~465 sets
+  `pendingScrollAnchor` from `loadScrollPosition`), where the progress bar and
+  scrubber would report an unread chapter after resuming into the middle of one.
+
+**First place to look.** `ReaderControlSurface.scrollContent` mixes
+`.scrollPosition(id: $scrollPositionID)` with `ScrollViewReader.scrollTo`; those
+two are separate mechanisms and the binding is not documented to follow the
+proxy. Driving the position by *writing* `scrollPositionID` instead of calling
+`proxy.scrollTo` is the obvious candidate fix, and it would also give the
+journeys a real product path to a mid-chapter position.
+
+**Also seen while measuring.** `adjust(toNormalizedSliderPosition:)` on the
+"Chapter position" slider dismisses the reader back to Book Detail before the
+value moves — 2 runs of 2, failure dumps show Book Detail with no slider on
+screen. Worth confirming a real finger cannot do the same thing to a reader
+mid-chapter.
+
+**Consequence for the suite.** `CentralLoopJourneyTests`'
+`testDiscoverToDetailToReaderActionToGradedQuiz` and `ExactResumeJourneyTests`'
+`testTheExactReadPositionSurvivesRelaunch` cannot pass: between this defect and
+`READER-SCROLL-STALL` there is no way — gesture or seam — to give the reader a
+position it has measured. Both journeys are kept whole and report as skipped with
+both defects named; flip `JourneyTestCase.runsJourneysBlockedByReaderPosition`
+to `true` to reproduce. The quiz half of the central loop therefore has **no
+running coverage at all** until one of the two is fixed.
+
+**Owner.** Unassigned. Fixing `READER-SEEK-DEAD` alone re-enables both journeys
+even if the scroll stall is still open, so it is the cheaper of the two.
 
 ---
 
