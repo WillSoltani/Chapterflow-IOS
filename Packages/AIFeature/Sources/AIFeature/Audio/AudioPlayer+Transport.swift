@@ -52,17 +52,32 @@ extension AudioPlayer {
     /// This is also one of the two places listener intent is FORMED, and it is
     /// formed on the far side of that guard: a refused play must not leave an
     /// intent behind for ``reconcileTransportToIntent()`` to act on later.
-    public func play() {
-        guard acceptsSessionWork else { return }
+    ///
+    /// - Returns: whether playback was actually announced. Every caller that
+    ///   reaches this from the lock screen, `togglePlayPause` or an interruption
+    ///   ending with `.shouldResume` may discard it — they start nothing
+    ///   themselves and wait for `.playingChanged(true)` like everyone else. The
+    ///   two that may NOT are the ones that credit listening on the strength of
+    ///   their own call:
+    ///   ``AudioPlayerModel/play(bookId:chapterNumber:offlineDirectory:startAt:)``
+    ///   and ``AudioPlayerModel/resumeAfterSessionBoundary(shouldResumePlayback:)``.
+    ///   The refusal above is what keeps silence off a route that adds every
+    ///   millisecond it is handed, and it is worth nothing if the caller starts
+    ///   the wall clock regardless — which is precisely what the Listen entry
+    ///   point used to do.
+    @discardableResult
+    public func play() -> Bool {
+        guard acceptsSessionWork else { return false }
         guard plan != nil, player.currentItem != nil else {
             playbackIntent = false
             isPlaybackRequested = false
-            return
+            return false
         }
         playbackIntent = true
         isPlaybackRequested = true
         player.play()
         emit(.playingChanged(true))
+        return true
     }
 
     /// Stops playback at the listener's word — intent included.

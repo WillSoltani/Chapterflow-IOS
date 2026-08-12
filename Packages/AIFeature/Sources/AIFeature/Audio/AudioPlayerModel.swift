@@ -33,14 +33,6 @@ public final class AudioPlayerModel {
     /// Playback speed mirrored from `AVQueuePlayer.rate` (set via ``setRate(_:)``).
     public private(set) var rate: Float = 1.0
 
-    /// Whether this model's mini-player bar should be shown above the tab bar.
-    ///
-    /// Deliberately NOT gated on a loaded plan any more: `plan` is nil for every
-    /// load that has not succeeded yet, so the old gate made a failed Listen
-    /// produce nothing at all — no bar, no message, no way to retry, the silent
-    /// failure AGENTS §14 forbids. `.idle` means nothing was asked for.
-    public var showMiniPlayer: Bool { phase != .idle }
-
     // MARK: - Dependencies
 
     public let player: AudioPlayer
@@ -48,7 +40,14 @@ public final class AudioPlayerModel {
     private var offlineDirectory: URL?
 
     /// The last chapter this model was asked to play, kept so a failure can be
-    /// retried with the same identity. See ``retryLastPlay()``.
+    /// retried with the same identity. See ``retryLastPlay()``, which is in
+    /// `AudioPlayerModel+FailureSurface.swift` with the rest of the failure
+    /// bar's questions (this file is at its 600-line budget).
+    ///
+    /// The property and its type stay HERE, together: `@Observable` rewrites
+    /// every stored property through a macro expansion that cannot resolve a
+    /// nested type declared in an extension in another file. Splitting them
+    /// compiles this package and then fails the app target.
     var lastPlayRequest: PlayRequest?
 
     /// One `play(...)` request, remembered verbatim.
@@ -186,14 +185,27 @@ public final class AudioPlayerModel {
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
-            await player.play()
+            let started = await player.play()
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
-            // A "start" carries no increment, and the deployed route accepts
-            // none (`reading-sessions/route.ts:52`). Begin measuring instead.
-            beginListening()
-            startHeartbeat()
+            // Only a play the actor ACCEPTED may start crediting — the same rule
+            // `togglePlayPause` states below, and the one this caller used to be
+            // exempt from. ``AudioPlayer/play()`` refuses to announce playback
+            // when the queue holds nothing (a chapter whose segment list came
+            // back empty, a rebuild that produced no items) and returns `false`
+            // there, emitting nothing; starting the wall clock and the 30 s
+            // reporting loop anyway invented listening for a chapter that never
+            // made a sound, under a mini-player showing a PLAY glyph and a lock
+            // screen at rate 0, on a route that performs an unconditional
+            // `ADD totalActiveMs` (`book-metrics-repo.ts:111`) and reads no
+            // idempotency key. A "start" itself carries no increment, and the
+            // deployed route accepts none (`reading-sessions/route.ts:52`) —
+            // measuring is the whole of what happens here.
+            if started {
+                beginListening()
+                startHeartbeat()
+            }
             prefetchTask?.cancel()
             prefetchTask = Task { [player] in await player.prefetchNextChapter() }
         } catch {
@@ -273,38 +285,12 @@ public final class AudioPlayerModel {
     }
 
     // MARK: - Failure surface
-
-    /// Replays the last chapter this model was asked to play.
-    ///
-    /// This is what makes a failure actionable rather than terminal. It is a
-    /// no-op when nothing has been requested, and goes through `play(bookId:…)`
-    /// unchanged, so a retry re-parks the accrual and re-honours the session
-    /// boundary exactly as the first attempt did.
-    public func retryLastPlay() async {
-        guard acceptsSessionWork, let request = lastPlayRequest else { return }
-        await play(
-            bookId: request.bookId,
-            chapterNumber: request.chapterNumber,
-            offlineDirectory: request.offlineDirectory,
-            startAt: request.startAt
-        )
-    }
-
-    /// Whether there is a request a retry could replay. Drives whether the
-    /// failure surfaces offer "Try again" at all: a button that provably cannot
-    /// do anything is worse than no button (AGENTS §3).
-    public var canRetryPlayback: Bool { lastPlayRequest != nil }
-
-    /// Whether the failure bar may be put away — and the single source of truth
-    /// the bar's X button and ``dismissPlaybackFailure()`` both key on.
-    ///
-    /// A load can fail while the PREVIOUS chapter is still playing: nothing
-    /// pauses or clears the queue before the fetch. Dismissing there hid a bar
-    /// over audible audio — the mini-player is gated on `phase != .idle`, so the
-    /// whole bar vanished and the lock screen was cleared with it while the
-    /// chapter played on with no control anywhere in the app. While audio plays
-    /// the bar keeps a working play/pause instead; pausing makes it dismissable.
-    public var canDismissPlaybackFailure: Bool { phase.isFailure && !isPlaying }
+    //
+    // Everything the failure bar ASKS — ``showMiniPlayer``, ``canRetryPlayback``,
+    // ``canDismissPlaybackFailure`` — and the retry it offers are in
+    // `AudioPlayerModel+FailureSurface.swift`. The one member below stays because
+    // it WRITES this model's published state, whose setters are `private(set)`
+    // and therefore reachable only from this file.
 
     /// Dismisses a failed player, returning it to `.idle` so the bar goes away.
     ///
@@ -406,8 +392,14 @@ public final class AudioPlayerModel {
             updateNowPlaying(plan: plan, time: currentGlobalTime, timeline: timeline)
         }
         if shouldResumePlayback {
-            await player.play()
+            let resumed = await player.play()
             guard resumedGeneration == lifecycleGeneration, acceptsSessionWork else { return }
+            // The boundary pause keeps the plan and the queue, so this play is
+            // normally honoured — but "normally" is not evidence, and the four
+            // lines below state playback on four surfaces at once (the model,
+            // the lock screen, the accrual and the 30 s reporting loop). If the
+            // actor refused, all four would be claims about silence.
+            guard resumed else { return }
             isPlaying = true
             updateNowPlayingPlayingState(true)
             resumeListening()
