@@ -159,3 +159,94 @@ No endpoint method, path, query, body, authentication, retry policy, contract ar
 `WP-BOOT-01A` is merged, but production composition remains deliberately deferred. `WP-OBS-01B` must compose `CrashBreadcrumbAPIObserver` at the production AppFeature/bootstrap composition root, prove the live observer is created once, and validate production-like scrubbed breadcrumb behavior. That later slice must separately handle approved diagnostics governance and must not broaden this foundation into analytics consent, persistent queues, session correlation/teardown, dashboards, backend metrics, or release telemetry policy without their owning work packages.
 
 No AppModel, AppFeature, bootstrap, persistence, endpoint factory, contract artifact, backend, CI architecture, release, App Store, TestFlight, signing, PR #117, or unrelated user-worktree state was changed.
+
+---
+
+## WP-OBS-02 — privacy-safe, bounded, enumerated diagnostics
+
+Base: `12d5f90`. Branch: `fable/wp-obs-02`. Worktree: `/Users/radinsoltani/cf-wt/obs-02`.
+
+Outcome: the app is diagnosable in production without betraying the user. This
+slice audits what is ACTUALLY emitted rather than what the emitter APIs are
+named, closes the defects that audit found, and enumerates the remainder.
+
+### Reproduced defects (all failing at `12d5f90`)
+
+| # | Defect | Evidence at base |
+|---|---|---|
+| 1 | `AppLog` stamps every composed message `.public`, defeating `os.Logger`'s default `.private` treatment of interpolated `String`s. The "privacy-aware wrapper" was strictly LESS private than the raw API it wraps, across ~150 call sites. | `AppLog.swift` had no redaction on any `.public` path |
+| 2 | `PIIScrubber` removed only emails and `Bearer` credentials. A raw `AccountContext.accountID` (Cognito subject, UUID-shaped, interpolated into cache keys that failure paths log), a bare JWT, an APNs hex device token and an absolute URL carrying the user's search query all survived. | 4 failing assertions |
+| 3 | `PIIScrubber` ran `NSRegularExpression` over the caller's string at full length. A 200,000-character message took **632 seconds** of CPU to scrub — the diagnostic path was itself the outage. | 1 failing assertion, 632 s wall |
+| 4 | `CrashBreadcrumbAPIObserver` was unbounded. It is the one path that leaves the device unasked (breadcrumbs are retained by the crash SDK and uploaded with the next report), and `APIClient` calls it once per network attempt. A retry storm of 10,000 attempts produced 10,000 breadcrumbs. | `10000 <= 121` failed |
+
+### What changed
+
+- `DiagnosticRedaction` (new, `CoreKit/Logging`) is the single redaction pass every
+  diagnostic string crosses. It bounds the input to 1,024 UTF-8 bytes **before**
+  running any regular expression, then removes email, `Bearer` credential, bare
+  JWT, absolute URL, UUID and long-hex-digest shapes — replacing each with a
+  class placeholder (`[email]`, `[token]`, `[url]`, `[id]`) so the structure
+  around the hole survives and the reader can still tell where the failure was.
+  `PIIScrubber` is retained as a forwarding name so breadcrumbs, crash
+  attachments and log lines cannot drift apart on what is safe to disclose.
+- `AppLog` routes every `.public` message (and every public label of the
+  `private:` overloads) through `DiagnosticRedaction`. `AppLog.publicMessage` is
+  public so the guarantee is assertable rather than a doc-comment claim.
+- `CrashBreadcrumbAPIObserver` enforces an explicit budget: 120 breadcrumbs per
+  rolling 60-second window on an injected monotonic clock. The budget is
+  spendable in full, then closed — with exactly one suppression breadcrumb, so
+  the gap is visible instead of silent — and refills at the window boundary so
+  throttling never blinds the trail for the process lifetime.
+
+### Consent (D2-ANALYTICS-CONSENT)
+
+No new consent notion was authored. Optional analytics remains gated at the
+single `DefaultAnalyticsClient` choke point derived from `PrivacySettingsService`
+(default `.denied`; revocation clears memory and disk immediately, so withdrawal
+takes effect at once and not at next launch). Crash/API-health diagnostics remain
+`required-diagnostic` — the always-on class the shipped consent model already
+defines — and this package only made them carry less, never more.
+
+### §5 enumeration — every production diagnostic surface in the iOS packages
+
+`docs/diagnostic-emission-inventory.json` is the committed census, reconciled
+against real source by `CoreKitTests/DiagnosticEmissionInventoryTests`. A new
+emitter cannot be added without appearing in the census.
+
+| Surface | Files | Redaction | Disposition |
+|---|---|---|---|
+| `AppLog` | 15 | choke point | **CLOSED** by this package |
+| Direct `os.Logger` | 26 | `os.Logger` default `.private` for interpolated `String` | **NOT CLOSED** — enumerated, see below |
+| `print`/`NSLog`/`debugPrint`/`dump` | 0 in production | n/a | **CLOSED** — the only two calls are inside `#if DEBUG`/`#Preview` |
+| Crash breadcrumbs / analytics | `CrashBreadcrumb`, `AnalyticsCollectionSurface` | closed schemas + `docs/privacy-inventory.json` | already closed by WP-OBS-01B / WP-PRIV-02 |
+
+### What this package did NOT close
+
+1. **The 26 direct `os.Logger` files.** They do not route through
+   `DiagnosticRedaction`. They are not equivalent to the `AppLog` defect: `os.Logger`
+   defaults an interpolated `String` to `.private`, so release builds redact them
+   at the platform level. The residual risk is a call site that writes
+   `privacy: .public` explicitly on a value-bearing interpolation. Migrating them
+   to the choke point is a follow-up; the census makes the set enumerable and
+   stops it growing silently.
+2. **`CrashReporter.setUser(id:)`.** The API sets a Sentry user identity from the
+   Cognito subject. Nothing in production calls it, so no account identifier
+   currently reaches Sentry — but per AGENTS §3 a model API nothing calls in
+   production is a finding, and this one would export an account identifier the
+   moment it were wired. Reported, not removed: removal is a crash-reporting
+   ownership decision, not an observability one.
+3. **The web-side `console.*` sweep (~121 sites).** Out of repository. Not
+   touched, not counted, not claimed.
+4. **Live Sentry/MetricKit delivery, dashboards, alerting and retention
+   (`CF2-016`).** `UNEVALUABLE` under D2-RUNTIME-ENVIRONMENT: proving them needs a
+   signed physical device and a live vendor project. Source integration is not
+   delivery proof and is not reported as one.
+
+### Diagnosability (§3)
+
+Verified as already satisfied by the shipped taxonomy rather than re-built: a
+network drop is `APIRequestObservation.Outcome.networkFailure`, a decode failure
+is `.decodingFailure`, and a sync refusal is `SyncEngine`'s
+`quarantined mutation: <MutationFailureCode.safeCode>` — three distinct closed
+codes, none of which carries content. `UserFacingError` remains the user-facing
+taxonomy with its `CF-BD-*` support codes and validated `req-` correlation ID.
