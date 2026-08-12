@@ -84,6 +84,31 @@ public final class ReviewsModel {
 
     public var sessionState: SessionState = .inactive
 
+    /// Why a tap on "Start Review Session" could not open one.
+    ///
+    /// The server's due count and the cards a reader can actually be *asked* are
+    /// two different numbers: a card graded here and not yet acknowledged stays
+    /// in the count (it is still owed) but is withheld from the session (asking
+    /// it again would grade it twice). When every due card is withheld, the tap
+    /// has no session to open — and reporting that as a completed session of
+    /// zero cards is a state the hub renders as nothing at all. This says which
+    /// of the two it is, so the hub can say so.
+    public enum SessionUnavailable: Sendable, Equatable {
+        /// Every due card is graded on this device and waiting to sync.
+        case gradesWaitingToSync(count: Int)
+        /// Nothing in the deck is answerable right now — the cards the server
+        /// counts have already been answered here, and their new schedules have
+        /// not been read back yet.
+        case nothingToAnswer
+    }
+
+    public private(set) var sessionUnavailable: SessionUnavailable?
+
+    /// How many cards a session would actually be able to ask, from the last deck
+    /// this model applied. Drives the CTA: a control that cannot do anything must
+    /// not present itself as ready (AGENTS §3, §14).
+    public private(set) var reviewableCardCount: Int = 0
+
     // MARK: Session data
 
     private var sessionCards: [FsrsCard] = []
@@ -211,6 +236,10 @@ public final class ReviewsModel {
         heldGradeCount = deck.heldGradeCount
         legacyHeldGradeCount = deck.legacyHeldGradeCount
         isShowingCachedDeck = deck.isFromCache
+        reviewableCardCount = deck.dueCards().count
+        // The reason a session could not start no longer holds once there is
+        // something to ask again.
+        if reviewableCardCount > 0 { sessionUnavailable = nil }
     }
 
     // MARK: - Session lifecycle
@@ -220,6 +249,11 @@ public final class ReviewsModel {
     /// A card whose grade is still queued is withheld from the queue — the
     /// reader is not asked it twice — but it stays counted as pending, so it is
     /// honestly outstanding rather than quietly gone.
+    ///
+    /// When that leaves nothing to ask, the session does not "complete" zero
+    /// cards: ``sessionUnavailable`` says which case it is and the hub renders
+    /// it. `.done(reviewed: 0)` presents no cover and no message, so the reader
+    /// would tap an enabled button and watch nothing happen.
     public func startSession() {
         guard let ticket = try? workPermit.begin() else { return }
         Task {
@@ -229,12 +263,15 @@ public final class ReviewsModel {
                 guard !due.isEmpty else {
                     try workPermit.commit(ticket) {
                         apply(deck)
-                        sessionState = .done(reviewed: 0)
+                        sessionUnavailable = deck.pendingGradeCount > 0
+                            ? .gradesWaitingToSync(count: deck.pendingGradeCount)
+                            : .nothingToAnswer
                     }
                     return
                 }
                 try workPermit.commit(ticket) {
                     apply(deck)
+                    sessionUnavailable = nil
                     sessionCards = due
                     sessionIndex = 0
                     sessionState = .front
@@ -320,8 +357,12 @@ public final class ReviewsModel {
         pendingGradeCount: Int = 0,
         heldGradeCount: Int = 0,
         legacyHeldGradeCount: Int = 0,
-        isShowingCachedDeck: Bool = false
+        isShowingCachedDeck: Bool = false,
+        reviewableCardCount: Int = 0,
+        sessionUnavailable: SessionUnavailable? = nil
     ) {
+        self.reviewableCardCount = reviewableCardCount
+        self.sessionUnavailable = sessionUnavailable
         self.loadState = loadState
         if case .loaded(let dueCount, let nextDue) = loadState {
             retainedDueCount = dueCount

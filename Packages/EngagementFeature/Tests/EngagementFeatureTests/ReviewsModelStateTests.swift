@@ -141,6 +141,70 @@ struct ReviewsModelStateTests {
         #expect(model.refreshFailure == nil)
     }
 
+    // MARK: - A session that cannot start says so instead of reporting "done"
+
+    @Test("a hub with due cards but nothing answerable offers no session to start")
+    func startIsBlockedWhenEveryDueCardIsWaitingToSync() async throws {
+        let schema = Schema(PersistenceSchemaV8.models)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: configuration)
+        // The one due card has already been graded on this device and is waiting
+        // to sync, so it is withheld from the session — while the server's due
+        // count still counts it, because it is still owed.
+        let context = ModelContext(container)
+        context.insert(
+            try PendingMutation.make(
+                mutationId: "review-grade.account-a.card-1.instance.1",
+                userId: "account-a",
+                kind: .reviewGrade,
+                payload: ReviewGradeJournalPayload(cardId: "card-1", rating: 3)
+            )
+        )
+        try context.save()
+
+        let repository = ReviewsRepository(
+            apiClient: ReviewsStateClient(deck: .due, gradeSucceeds: true),
+            modelContainer: container,
+            accountID: "account-a"
+        )
+        let model = ReviewsModel(repository: repository)
+        await model.refresh()
+
+        guard case .loaded(let dueCount, _) = model.loadState else {
+            Issue.record("Expected a loaded deck, got \(model.loadState)")
+            return
+        }
+        // The count the hub renders is unchanged — it is the server's...
+        #expect(dueCount == 1)
+        #expect(model.pendingGradeCount == 1)
+        // ...but there is nothing a session could ask, so the control that
+        // starts one must not present itself as ready.
+        #expect(model.reviewableCardCount == 0)
+
+        model.startSession()
+        try await waitUntil("the start attempt to resolve") { model.sessionUnavailable != nil }
+
+        // Reporting a completed session of zero cards is a state the hub renders
+        // as nothing at all — a tap the reader sees no answer to.
+        #expect(model.sessionState == .inactive)
+        #expect(model.sessionUnavailable == .gradesWaitingToSync(count: 1))
+    }
+
+    @Test("a hub with answerable cards still starts a session and clears the reason")
+    func startIsOfferedWhenCardsAreAnswerable() async throws {
+        let repository = makeRepository(deck: .due, gradeSucceeds: true)
+        let model = ReviewsModel(repository: repository)
+        await model.refresh()
+
+        #expect(model.reviewableCardCount == 1)
+        #expect(model.sessionUnavailable == nil)
+
+        model.startSession()
+        try await waitUntil("the session to start") { model.sessionState != .inactive }
+        #expect(model.sessionState == .front)
+        #expect(model.sessionUnavailable == nil)
+    }
+
     // MARK: - Held legacy rows reach a surface a person can see
 
     @Test("unattributable legacy grades are counted on the model, not only on disk")

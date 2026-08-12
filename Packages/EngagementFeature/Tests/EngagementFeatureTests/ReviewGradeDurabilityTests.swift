@@ -184,6 +184,9 @@ struct ReviewGradeDurabilityTests {
         _ = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
         // The card is no longer due; a repeat tap must not re-post it.
         _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        // The hand-off no longer runs on the reader's time, so the assertions
+        // below wait for the pass the taps started rather than for the taps.
+        await repo.waitForGradeHandOff()
 
         #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
         #expect(await repo.pendingGradeCount() == 0)
@@ -374,11 +377,19 @@ struct ReviewGradeDurabilityTests {
         let repo = makeRepository(client: client, container: container, accountID: "account-a")
         _ = try await repo.fetchDueCards()
 
+        // At the moment of the tap the grade is durable and unacknowledged, and
+        // the receipt says exactly that. It is never reported as confirmed on
+        // the strength of a request that has not come back.
         let receipt = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
-        #expect(receipt.durability == .confirmed)
-        // The dispatcher discards the server's answer, so the new schedule is
-        // unknown here — nothing may be invented for it.
-        #expect(receipt.card == nil)
+        #expect(receipt.durability == .pendingSync)
+
+        await repo.waitForGradeHandOff()
+        // Now the dispatcher has applied it. A repeat tap is answered from that
+        // knowledge — confirmed, and carrying no card, because the dispatcher
+        // discards the server's answer and the new schedule is unknown here.
+        let repeatTap = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        #expect(repeatTap.durability == .confirmed)
+        #expect(repeatTap.card == nil)
 
         // Now the deck cannot be re-read. The cached copy still lists the card as
         // due, but the server has already recorded an answer for it: asking it
@@ -391,158 +402,140 @@ struct ReviewGradeDurabilityTests {
         #expect(deck.pendingCardIDs.isEmpty)
         #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
     }
-}
 
-// MARK: - Fixtures
+    // MARK: 15 — an offline session does not spend the terminal retry budget
 
-private let fixedNow = Date(timeIntervalSinceReferenceDate: 0)
+    @Test("an offline review session quarantines nothing and never blocks the reader")
+    func offlineSessionSpendsNoRetryBudget() async throws {
+        let container = try makeReviewsContainer()
+        // Unrelated durable work already queued for this account: a reading
+        // cursor from earlier. A drain pass spends an attempt on this row too.
+        let context = ModelContext(container)
+        context.insert(
+            try PendingMutation.make(
+                mutationId: "cursor-1",
+                userId: "account-a",
+                kind: .progressCursor,
+                payload: ReviewsCursorPayload(bookId: "book-9", chapterNumber: 2, offset: 0.4)
+            )
+        )
+        try context.save()
 
-private let sampleDueCard = FsrsCard(
-    cardId: "card-1",
-    bookId: "book-1",
-    chapterId: "chapter-1",
-    front: "What is FSRS?",
-    back: "A spaced repetition scheduling algorithm.",
-    dueAt: "2000-12-31T00:00:00Z",
-    stability: 5.0,
-    difficulty: 4.5,
-    state: .due,
-    lastReviewAt: "2000-12-27T00:00:00Z",
-    reps: 2,
-    lapses: 0,
-    elapsedDays: 5.0,
-    scheduledDays: 5,
-    retrievability: 0.9
-)
+        let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
+        let engine = SyncEngine(apiClient: client, container: container)
+        let repo = ReviewsRepository(
+            apiClient: client,
+            modelContainer: container,
+            accountID: "account-a",
+            dispatchGrades: { await engine.drainPendingWork(userId: "account-a") },
+            isConnected: { false }
+        )
+        _ = try await repo.fetchDueCards()
 
-/// The production wiring: this repository journals a grade, and `SyncEngine` —
-/// the app's only `PendingMutation` dispatcher — sends it.
-private func makeRepository(
-    client: ReviewsScriptedClient,
-    container: ModelContainer,
-    accountID: String
-) -> ReviewsRepository {
-    let engine = SyncEngine(apiClient: client, container: container)
-    return ReviewsRepository(
-        apiClient: client,
-        modelContainer: container,
-        accountID: accountID,
-        dispatchGrades: { await engine.drainPendingWork(userId: accountID) }
-    )
-}
-
-private func makeReviewsContainer() throws -> ModelContainer {
-    let schema = Schema(PersistenceSchemaV8.models)
-    let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: configuration)
-}
-
-private let reviewsDeckJSON = """
-{
-    "cards": [{
-        "cardId": "card-1",
-        "bookId": "book-1",
-        "chapterId": "chapter-1",
-        "front": "What is FSRS?",
-        "back": "A spaced repetition scheduling algorithm.",
-        "dueAt": "2000-12-31T00:00:00Z",
-        "stability": 5.0,
-        "difficulty": 4.5,
-        "state": "review",
-        "lastReviewAt": "2000-12-27T00:00:00Z",
-        "reps": 2,
-        "lapses": 0,
-        "elapsedDays": 5.0,
-        "scheduledDays": 5,
-        "retrievability": 0.9
-    }],
-    "count": 1
-}
-"""
-
-private let gradedCardJSON = """
-{
-    "card": {
-        "cardId": "card-1",
-        "bookId": "book-1",
-        "chapterId": "chapter-1",
-        "front": "What is FSRS?",
-        "back": "A spaced repetition scheduling algorithm.",
-        "dueAt": "2099-01-31T00:00:00Z",
-        "stability": 8.0,
-        "difficulty": 4.9,
-        "state": "review",
-        "lastReviewAt": "2001-01-01T00:00:00Z",
-        "reps": 3,
-        "lapses": 0,
-        "elapsedDays": 5.0,
-        "scheduledDays": 30,
-        "retrievability": 0.9
-    }
-}
-"""
-
-/// Every call fails offline, so the only deck a repository could show is a
-/// cached one.
-private struct ReviewsOfflineDeckClient: APIClientProtocol {
-    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
-        throw AppError.offline
-    }
-}
-
-// MARK: - Scripted client
-
-enum ReviewGradeOutcome: Sendable {
-    case success
-    case failure(AppError)
-}
-
-/// Serves the deck and lets the test script the grade outcome mid-flight,
-/// recording every card id posted and every idempotency key sent.
-private actor ReviewsScriptedClient: APIClientProtocol {
-
-    private var gradeOutcome: ReviewGradeOutcome
-    private var deckReachable = true
-    private let gradeDelay: Duration?
-    private(set) var gradedCardIDs: [String] = []
-    private(set) var idempotencyKeys: [String] = []
-
-    init(gradeOutcome: ReviewGradeOutcome, gradeDelay: Duration? = nil) {
-        self.gradeOutcome = gradeOutcome
-        self.gradeDelay = gradeDelay
-    }
-
-    func setGradeOutcome(_ outcome: ReviewGradeOutcome) {
-        gradeOutcome = outcome
-    }
-
-    /// Whether `GET /book/me/reviews` can be served at all.
-    func setDeckReachable(_ reachable: Bool) {
-        deckReachable = reachable
-    }
-
-    nonisolated func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
-        try await handle(endpoint)
-    }
-
-    private func handle<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
-        if endpoint.path == "/book/me/reviews" {
-            guard deckReachable else { throw AppError.offline }
-            return try JSONCoding.decoder.decode(T.self, from: Data(reviewsDeckJSON.utf8))
+        // The reader works through an eight-card deck with no connection — the
+        // routine case for spaced repetition.
+        let start = ContinuousClock.now
+        for index in 1...8 {
+            _ = try? await repo.gradeCard(dueCard(id: "card-\(index)"), grade: .good, now: fixedNow)
         }
-        guard endpoint.path.hasPrefix("/book/me/reviews/") else { throw AppError.notFound }
-        let cardID = String(endpoint.path.dropFirst("/book/me/reviews/".count))
-        idempotencyKeys.append(endpoint.idempotencyKey ?? "")
-        // A bounded delay only — never a gate that could wedge the suite.
-        if let gradeDelay {
-            try? await Task.sleep(for: gradeDelay)
+        let elapsed = ContinuousClock.now - start
+        await repo.waitForGradeHandOff()
+
+        let rows = try ModelContext(container).fetch(FetchDescriptor<PendingMutation>())
+        // Every grade is durable...
+        #expect(rows.filter { $0.kind == .reviewGrade }.count == 8)
+        // ...none of them is quarantined, which is terminal and has no way back...
+        #expect(rows.allSatisfy { $0.status != .quarantined })
+        // ...the queued reading cursor was not touched at all...
+        #expect(rows.first { $0.mutationId == "cursor-1" }?.attemptCount == 0)
+        #expect(await repo.pendingGradeCount() == 8)
+        #expect(await repo.heldGradeCount() == 0)
+        // ...and nothing was sent, because nothing could be.
+        #expect(await client.gradedCardIDs.isEmpty)
+        // A grade tap costs a disk write, not an outbox drain: this loop used to
+        // take ~1.5 s per queued row per tap and grow with the deck.
+        #expect(elapsed < .seconds(2))
+    }
+
+    // MARK: 16 — a failing hand-off does not restart on every tap
+
+    @Test("a hand-off that cannot clear the queue is not restarted by every later grade")
+    func stalledHandOffIsNotRestartedPerTap() async throws {
+        let container = try makeReviewsContainer()
+        let client = ReviewsScriptedClient(
+            gradeOutcome: .failure(.server(code: "boom", message: "", requestId: nil))
+        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
+        _ = try await repo.fetchDueCards()
+
+        for index in 1...8 {
+            _ = try? await repo.gradeCard(dueCard(id: "card-\(index)"), grade: .good, now: fixedNow)
+            await repo.waitForGradeHandOff()
         }
-        switch gradeOutcome {
-        case .failure(let error):
-            throw error
-        case .success:
-            gradedCardIDs.append(cardID)
-            return try JSONCoding.decoder.decode(T.self, from: Data(gradedCardJSON.utf8))
-        }
+
+        let rows = try ModelContext(container).fetch(FetchDescriptor<PendingMutation>())
+        #expect(rows.count == 8)
+        #expect(rows.allSatisfy { $0.status != .quarantined })
+        // The first grade was tried once and then left to the engine's own
+        // reconnect/foreground triggers. Eight taps must not cost it eight of
+        // its eight attempts.
+        let first = try #require(rows.sorted { $0.createdAt < $1.createdAt }.first)
+        #expect(first.attemptCount <= 1)
+    }
+
+    // MARK: 17 — a confirmed grade survives relaunch
+
+    @Test("a grade the server applied is not re-offered after a relaunch")
+    func confirmedGradeSurvivesRelaunch() async throws {
+        let container = try makeReviewsContainer()
+        let client = ReviewsScriptedClient(gradeOutcome: .success)
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
+        _ = try await repo.fetchDueCards()
+        _ = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        await repo.waitForGradeHandOff()
+        #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
+
+        // The reader swipes the app away before the deck is re-read, and comes
+        // back with no connection. The journal row is gone (the server has it)
+        // and the cached deck predates the grade, so the only thing that can
+        // stop the card being asked again is a record that survived the kill.
+        let offlineClient = ReviewsScriptedClient(gradeOutcome: .success)
+        await offlineClient.setDeckReachable(false)
+        let relaunched = makeRepository(
+            client: offlineClient, container: container, accountID: "account-a"
+        )
+        let deck = try await relaunched.fetchDueCards()
+
+        #expect(deck.isFromCache)
+        #expect(deck.dueCards().isEmpty)
+        #expect(deck.awaitingScheduleCardIDs.contains(sampleDueCard.cardId))
+        // ...and it is not claimed as owed to the server either.
+        #expect(deck.pendingCardIDs.isEmpty)
+    }
+
+    // MARK: 18 — a deck read that predates a grade cannot answer for it
+
+    @Test("a deck response computed before a grade does not clear that grade's marker")
+    func inFlightDeckReadKeepsTheConfirmedMarker() async throws {
+        let container = try makeReviewsContainer()
+        let client = ReviewsScriptedClient(gradeOutcome: .success, deckDelay: .milliseconds(300))
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
+        _ = try await repo.fetchDueCards()
+
+        // A slow pull-to-refresh is on the wire when the reader grades a card.
+        // The response was computed server-side before the grade landed, so it
+        // still lists the card as due — it cannot account for it.
+        async let refresh: ReviewsDeck = repo.fetchDueCards(forceRefresh: true)
+        // Proven on the wire, not guessed at with a sleep: the grade must land
+        // while the request the server has already answered is still open.
+        await waitForDeckRequests(client, atLeast: 2)
+        _ = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        await repo.waitForGradeHandOff()
+        _ = try await refresh
+
+        let deck = try await repo.fetchDueCards()
+        #expect(deck.awaitingScheduleCardIDs.contains(sampleDueCard.cardId))
+        #expect(deck.dueCards().isEmpty)
+        #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
     }
 }

@@ -292,21 +292,75 @@ public struct ReviewsView: View {
 
     // MARK: - Action section
 
+    /// The server's due count and the cards a session can actually ask are two
+    /// different numbers: a grade this device has made and the server has not
+    /// acknowledged keeps its card in the count (it is still owed) while
+    /// withholding it from the session (asking it again would grade it twice).
+    ///
+    /// When that leaves nothing to ask, the CTA must not sit there enabled — a
+    /// tap would do nothing visible at all, which is an unwired control
+    /// (AGENTS §3, §14). It is disabled and the reason is written underneath.
     @ViewBuilder
     private var actionSection: some View {
         if case .loaded(let dueCount, _) = model.loadState, dueCount > 0 {
-            Button {
-                model.startSession()
-            } label: {
-                Text("Start Review Session")
-                    .font(.cfHeadline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, .cfSpacing16)
+            VStack(spacing: .cfSpacing8) {
+                Button {
+                    model.startSession()
+                } label: {
+                    Text("Start Review Session")
+                        .font(.cf(.headline))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, .cfSpacing16)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.cfAccent)
+                .disabled(model.isLoading || model.isRefreshing || isStartBlocked)
+                .accessibilityLabel(
+                    isStartBlocked
+                        ? "Start a review session"
+                        : "Start a review session with \(model.reviewableCardCount) cards"
+                )
+                .accessibilityHint(startBlockedMessage ?? "")
+
+                if let message = startBlockedMessage {
+                    Text(message)
+                        .font(.cfFootnote)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHidden(true)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.cfAccent)
-            .disabled(model.isLoading || model.isRefreshing)
-            .accessibilityLabel("Start a review session with \(dueCount) due cards")
+        }
+    }
+
+    /// Whether a session has anything it could ask right now.
+    private var isStartBlocked: Bool { model.reviewableCardCount == 0 }
+
+    /// Why the session cannot start, in the reader's terms. The model's own
+    /// answer (set by a tap that found nothing) wins; otherwise it is derived
+    /// from the deck already applied, so the button never reads as ready and
+    /// unexplained.
+    private var startBlockedMessage: String? {
+        if let unavailable = model.sessionUnavailable {
+            return Self.copy(for: unavailable)
+        }
+        guard isStartBlocked else { return nil }
+        return Self.copy(
+            for: model.pendingGradeCount > 0
+                ? .gradesWaitingToSync(count: model.pendingGradeCount)
+                : .nothingToAnswer
+        )
+    }
+
+    private static func copy(for unavailable: ReviewsModel.SessionUnavailable) -> String {
+        switch unavailable {
+        case .gradesWaitingToSync(let count):
+            let grades = count == 1 ? "1 grade is" : "\(count) grades are"
+            return "You've answered every card due today. \(grades) still waiting to sync — "
+                + "the count above updates once the server has them."
+        case .nothingToAnswer:
+            return "You've answered every card due today. The count above updates once we can "
+                + "reach the server again."
         }
     }
 }
@@ -337,7 +391,18 @@ import Persistence
 
 #Preview("Due cards (hub)", traits: .sizeThatFitsLayout) {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 7, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 7, nextDue: nil), reviewableCardCount: 7)
+    return ReviewsView(model: model)
+}
+
+#Preview("Due, but every card is waiting to sync") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.seedForPreview(
+        loadState: .loaded(dueCount: 5, nextDue: nil),
+        pendingGradeCount: 5,
+        reviewableCardCount: 0,
+        sessionUnavailable: .gradesWaitingToSync(count: 5)
+    )
     return ReviewsView(model: model)
 }
 
@@ -355,7 +420,7 @@ import Persistence
 
 #Preview("Pending offline badge") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 3, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 3, nextDue: nil), reviewableCardCount: 3)
     return ReviewsView(model: model)
 }
 
@@ -375,7 +440,8 @@ import Persistence
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
     model.seedForPreview(
         loadState: .loaded(dueCount: 12, nextDue: nil),
-        refreshFailure: .server(code: "boom", message: "", requestId: nil)
+        refreshFailure: .server(code: "boom", message: "", requestId: nil),
+        reviewableCardCount: 12
     )
     return ReviewsView(model: model)
 }
@@ -386,21 +452,22 @@ import Persistence
         loadState: .loaded(dueCount: 4, nextDue: nil),
         pendingGradeCount: 2,
         heldGradeCount: 1,
-        legacyHeldGradeCount: 3
+        legacyHeldGradeCount: 3,
+        reviewableCardCount: 2
     )
     return ReviewsView(model: model)
 }
 
 #Preview("Dark mode — due") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 12, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 12, nextDue: nil), reviewableCardCount: 12)
     return ReviewsView(model: model)
         .preferredColorScheme(.dark)
 }
 
 #Preview("XXL Dynamic Type — due") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 5, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 5, nextDue: nil), reviewableCardCount: 5)
     return ReviewsView(model: model)
         .dynamicTypeSize(.accessibility3)
 }

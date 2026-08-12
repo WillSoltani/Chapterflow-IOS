@@ -293,7 +293,11 @@ final class SessionPrivateGraph {
             // feature would race this engine and apply a grade twice.
             dispatchGrades: { [syncEngine, accountID = context.accountID] in
                 await syncEngine.drainPendingWork(userId: accountID)
-            }
+            },
+            // Offline, a grade is journaled and nothing is handed off: a drain
+            // pass spends one of the engine's eight terminal attempts on every
+            // queued row for this account, and quarantine has no way back.
+            isConnected: { [reachability] in reachability.isConnectedSync }
         )
         notebookRepository = NotebookRepository(
             apiClient: client,
