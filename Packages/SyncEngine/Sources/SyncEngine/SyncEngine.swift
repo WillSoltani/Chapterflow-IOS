@@ -46,36 +46,13 @@ enum MutationFailureCode: String, Sendable, Equatable {
     }
 }
 
-// MARK: - DispatchOutcomeClass
-
-/// Explicit per-dispatch outcome classification (WP-SYNC-03 / AMEND-SYNC-03).
-///
-/// Every drained mutation resolves to exactly one of these. **Only
-/// ``applied``/``alreadyApplied`` may remove a journal entry** — every other
-/// class retains the durable row. A non-applied class also *blocks* later
-/// mutations in the same causal stream from dispatching this pass.
-enum DispatchOutcomeClass: String, Sendable, Equatable {
-    /// Server applied the mutation; the row is removed.
-    case applied
-    /// Server proved the mutation was already applied; the row is removed.
-    case alreadyApplied = "already_applied"
-    /// A retryable failure. The row is held as `failed` and retried on a later pass.
-    case retryable
-    /// The terminal retry ceiling was crossed. The row is moved to quarantine
-    /// (held, counted, no longer retried).
-    case terminal
-    /// The row is structurally undispatchable (unknown kind, malformed payload,
-    /// missing field, unsupported version); held in quarantine.
-    case quarantined
-    /// Authentication failed; the drain pauses. The row is retained and the user
-    /// must re-authenticate before it is retried. Not success, not deletion.
-    case authPause
-
-    /// Whether this outcome removed the journal entry.
-    var didRemoveEntry: Bool {
-        self == .applied || self == .alreadyApplied
-    }
-}
+// MARK: - Dispatch outcome vocabulary
+//
+// `DispatchOutcomeClass` (WP-SYNC-03 / AMEND-SYNC-03) is defined in Packages/
+// Persistence. It moved there when outcomes became durable: this engine RECORDS
+// what the server said (``MutationOutcomeLedger``) and the feature that owns the
+// work reads it back, and those two packages do not import each other. One
+// vocabulary, written and read verbatim.
 
 // MARK: - SyncEngine
 
@@ -495,11 +472,21 @@ public actor SyncEngine {
         try Task.checkCancellation()
         switch outcome {
         case .applied, .alreadyApplied:
-            return try await store.deleteMutation(mutationId: snapshot.mutationId)
+            // The acknowledgement is written down HERE, by the party that
+            // received it, in the same save that removes the row. Once the row is
+            // gone nothing else can testify that the server took this work, and a
+            // reader that inferred it from the row's absence could not tell an
+            // acknowledgement from a quarantine.
+            return try await store.deleteMutation(
+                mutationId: snapshot.mutationId,
+                outcome: outcome == .alreadyApplied ? .alreadyApplied : .applied,
+                subjectId: snapshot.acknowledgementSubject
+            )
         case .quarantined(let reason):
             try await store.markQuarantined(
                 mutationId: snapshot.mutationId,
-                reason: reason
+                reason: reason,
+                subjectId: snapshot.acknowledgementSubject
             )
             logger.warning(
                 "SyncEngine: quarantined mutation: \(reason.safeCode, privacy: .public)"
@@ -522,7 +509,8 @@ public actor SyncEngine {
             try Task.checkCancellation()
             return try await store.markFailed(
                 mutationId: snapshot.mutationId,
-                failureCode: failureCode
+                failureCode: failureCode,
+                subjectId: snapshot.acknowledgementSubject
             )
         } catch is CancellationError {
             return false

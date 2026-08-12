@@ -71,7 +71,8 @@ struct ReviewGradeDurabilityTests {
     func pendingIsDistinguishableFromConfirmed() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repo = makeRepository(client: client, container: container, accountID: "account-a")
+        let stack = makeReviewsStack(client: client, container: container, accountID: "account-a")
+        let repo = stack.repository
         _ = try await repo.fetchDueCards()
 
         let pendingReceipt = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -82,6 +83,9 @@ struct ReviewGradeDurabilityTests {
 
         await client.setGradeOutcome(.success)
         await repo.invalidate()
+        // The queue is drained by the engine on its own trigger — reading the
+        // deck is not one, because a pass costs every queued row an attempt.
+        await stack.engine.drainPendingWork(userId: "account-a")
         let drained = try await repo.fetchDueCards(forceRefresh: true)
         #expect(drained.pendingCardIDs.isEmpty)
     }
@@ -101,14 +105,18 @@ struct ReviewGradeDurabilityTests {
             #expect(await repo.pendingGradeCount() == 1)
         }
 
-        // Relaunch: a brand-new repository over the same durable store.
+        // Relaunch: a brand-new repository over the same durable store, and the
+        // engine the session scope starts alongside it. `SyncEngine.start` takes
+        // an eager pass exactly like this one, which is what resumes the queue —
+        // the deck read no longer does, and must not.
         let onlineClient = ReviewsScriptedClient(gradeOutcome: .success)
-        let relaunched = makeRepository(
+        let relaunched = makeReviewsStack(
             client: onlineClient, container: container, accountID: "account-a"
         )
-        #expect(await relaunched.pendingGradeCount() == 1)
-        _ = try await relaunched.fetchDueCards()
-        #expect(await relaunched.pendingGradeCount() == 0)
+        #expect(await relaunched.repository.pendingGradeCount() == 1)
+        _ = try await relaunched.repository.fetchDueCards()
+        await relaunched.engine.drainPendingWork(userId: "account-a")
+        #expect(await relaunched.repository.pendingGradeCount() == 0)
         #expect(await onlineClient.gradedCardIDs == [sampleDueCard.cardId])
     }
 
@@ -165,11 +173,20 @@ struct ReviewGradeDurabilityTests {
         )
         _ = try await repo.fetchDueCards()
         _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        await repo.waitForGradeHandOff()
 
         permit.invalidate()
         await client.setGradeOutcome(.success)
+
+        // The account is gone. Nothing the reader's own session can still do —
+        // another grade, a deck read, the pass either of them would start — may
+        // put her grade on the wire under whoever signs in next.
+        _ = try? await repo.gradeCard(dueCard(id: "card-2"), grade: .good, now: fixedNow)
         _ = try? await repo.fetchDueCards(forceRefresh: true)
+        await repo.waitForGradeHandOff()
         #expect(await client.gradedCardIDs.isEmpty)
+        // ...and her unsynced work is retained, not discarded with the session.
+        #expect(await repo.pendingGradeCount() == 1)
     }
 
     // MARK: 7 — repeated action applies exactly once
@@ -198,14 +215,17 @@ struct ReviewGradeDurabilityTests {
     func retriesReuseOneIdempotencyKey() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repo = makeRepository(client: client, container: container, accountID: "account-a")
-        _ = try await repo.fetchDueCards()
-        _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        let stack = makeReviewsStack(client: client, container: container, accountID: "account-a")
+        _ = try await stack.repository.fetchDueCards()
+        _ = try? await stack.repository.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        await stack.repository.waitForGradeHandOff()
 
+        // Two more passes on the engine's own triggers — reconnect, then
+        // foreground — each of which must reuse the id minted with the row.
         await client.setGradeOutcome(.failure(.server(code: "x", message: "", requestId: nil)))
-        _ = try? await repo.fetchDueCards(forceRefresh: true)
+        await stack.engine.drainPendingWork(userId: "account-a")
         await client.setGradeOutcome(.success)
-        _ = try? await repo.fetchDueCards(forceRefresh: true)
+        await stack.engine.drainPendingWork(userId: "account-a")
 
         let keys = await client.idempotencyKeys
         #expect(keys.count >= 2)
@@ -350,22 +370,19 @@ struct ReviewGradeDurabilityTests {
         // the first request is still on the wire — the exact window in which a
         // second drainer would send the same row again.
         let client = ReviewsScriptedClient(gradeOutcome: .success, gradeDelay: .milliseconds(150))
-        let engine = SyncEngine(apiClient: client, container: container)
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a",
-            dispatchGrades: { await engine.drainPendingWork(userId: "account-a") }
-        )
+        let stack = makeReviewsStack(client: client, container: container, accountID: "account-a")
 
-        // Background refresh and pull-to-refresh, overlapping.
-        async let background: Void = engine.drainPendingWork(userId: "account-a")
-        async let foreground = repo.fetchDueCards(forceRefresh: true)
-        _ = try await foreground
+        // A background drain and the reader grading her next card, overlapping.
+        // The tap is the repository's only remaining hand-off trigger, so it is
+        // the one that can still race the engine's own passes.
+        async let background: Void = stack.engine.drainPendingWork(userId: "account-a")
+        _ = try await stack.repository.gradeCard(dueCard(id: "card-2"), grade: .good, now: fixedNow)
         await background
+        await stack.repository.waitForGradeHandOff()
 
-        #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
-        #expect(await repo.pendingGradeCount() == 0)
+        // The seeded row is posted exactly once despite two live drainers.
+        #expect(await client.gradedCardIDs.sorted() == [sampleDueCard.cardId, "card-2"])
+        #expect(await stack.repository.pendingGradeCount() == 0)
     }
 
     // MARK: 14 — an applied grade is not re-offered from a stale cached deck
@@ -416,7 +433,7 @@ struct ReviewGradeDurabilityTests {
                 mutationId: "cursor-1",
                 userId: "account-a",
                 kind: .progressCursor,
-                payload: ReviewsCursorPayload(bookId: "book-9", chapterNumber: 2, offset: 0.4)
+                payload: ReviewsCursorPayload(bookId: "book-9", chapterId: "ch-9-2")
             )
         )
         try context.save()

@@ -16,20 +16,13 @@ struct ReviewsCacheEnvelope: Codable {
 // MARK: - ReviewsCacheStore
 
 /// Account-scoped on-device storage for the reviews feature: the last deck the
-/// server answered with, and the set of cards whose grade the dispatcher has
-/// already applied.
+/// server answered with.
 ///
-/// ### Why the confirmed set is stored, not just remembered
-///
-/// The one dispatcher deletes a journal row the moment the server acknowledges
-/// it and discards the response body, so after that the journal can no longer
-/// answer "have I already graded this card?". The only remaining record is the
-/// confirmed-but-unread set — and a set that lives in memory dies with the
-/// process. A reader who grades a card and swipes the app away before the deck
-/// is re-read would come back, find a journal with nothing in it and a cached
-/// deck that predates the grade, and be asked the same card again — a second
-/// FSRS advance for one intended review. So the set is as durable as the
-/// journal row it replaces.
+/// Which cards the server has already applied a grade for is deliberately NOT
+/// stored here. That is not this device's opinion to keep — it is what the
+/// dispatcher was told, and it is recorded where the dispatcher records it
+/// (``MutationOutcomeLedger``), so a drain this feature never observed leaves
+/// the same durable answer as one it asked for.
 ///
 /// Everything here is account-scoped: an account-less store reads and writes
 /// nothing rather than falling back to an unscoped key another reader could
@@ -53,24 +46,6 @@ struct ReviewsCacheStore: Sendable {
         write(json, key: deckKey)
     }
 
-    // MARK: Confirmed-but-unread schedules
-
-    /// Cards the dispatcher has already had applied, whose new schedule has not
-    /// been read back from the server yet.
-    func loadAwaitingSchedule() -> Set<String> {
-        guard let json = read(key: awaitingKey), let data = json.data(using: .utf8) else { return [] }
-        guard let ids = try? JSONCoding.decoder.decode([String].self, from: data) else { return [] }
-        return Set(ids)
-    }
-
-    func saveAwaitingSchedule(_ cardIDs: Set<String>) {
-        // Sorted so the stored blob is stable and diffable rather than reordering
-        // itself on every write.
-        guard let data = try? JSONCoding.encoder.encode(cardIDs.sorted()),
-              let json = String(data: data, encoding: .utf8) else { return }
-        write(json, key: awaitingKey)
-    }
-
     // MARK: Keys
 
     /// The cached deck is private user content, so its key carries the account.
@@ -82,11 +57,6 @@ struct ReviewsCacheStore: Sendable {
     private var deckKey: String? {
         guard let accountID, !accountID.isEmpty else { return nil }
         return "engagement.reviews.\(accountID)"
-    }
-
-    private var awaitingKey: String? {
-        guard let accountID, !accountID.isEmpty else { return nil }
-        return "engagement.reviews.awaiting.\(accountID)"
     }
 
     // MARK: Key-value plumbing

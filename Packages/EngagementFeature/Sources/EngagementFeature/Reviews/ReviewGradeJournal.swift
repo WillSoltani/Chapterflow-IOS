@@ -55,6 +55,10 @@ struct ReviewGradeJournalRow: Sendable, Equatable {
 /// applied twice and the card's FSRS schedule advanced twice. So this journal
 /// deliberately exposes no send, delete, or failure-recording API: rows are
 /// enqueued and observed, and the engine settles them.
+///
+/// What the engine settled is not guessed at from what the rows look like
+/// afterwards — see ``acknowledgedCardIDs()``. The engine writes its verdict
+/// down as it receives it, and this reads that.
 struct ReviewGradeJournal: Sendable {
 
     /// The shared store. `nil` in previews/tests with no durable persistence.
@@ -109,21 +113,11 @@ struct ReviewGradeJournal: Sendable {
 
     // MARK: Reads
 
-    /// Whether this grade is still owed to the server.
-    ///
-    /// `false` means the one dispatcher removed the row, which it does only on an
-    /// acknowledgement — so the server has the grade. It does NOT mean the new
-    /// schedule is known here: the engine discards the response body.
-    func contains(mutationID: String) -> Bool {
-        guard let container, let accountID, !accountID.isEmpty else { return false }
-        let uid = accountID
-        let identifier = mutationID
-        let descriptor = FetchDescriptor<PendingMutation>(
-            predicate: #Predicate { $0.mutationId == identifier && $0.userId == uid }
-        )
-        let context = ModelContext(container)
-        return ((try? context.fetch(descriptor))?.isEmpty == false)
-    }
+    // A row-presence lookup used to live here, documented as "absent means the
+    // server has it". That is the fallacy this package now closes — a row is also
+    // absent from the drainable set when it was REFUSED — and it had no callers,
+    // so it is gone rather than left as a trap. What the server said is read from
+    // ``acknowledgedCardIDs()``.
 
     /// This account's drainable grades, oldest first, quarantine excluded.
     func pendingRows() -> [ReviewGradeJournalRow] {
@@ -133,6 +127,40 @@ struct ReviewGradeJournal: Sendable {
     /// This account's quarantined grades — held, surfaced, never retried.
     func heldRows() -> [ReviewGradeJournalRow] {
         rows(quarantined: true)
+    }
+
+    // MARK: Acknowledgements
+
+    /// Cards the **dispatcher** recorded as applied by the server.
+    ///
+    /// This is not inferred from the journal, and it must never be: a row leaves
+    /// the drainable set both when the server accepts it (deleted) and when it is
+    /// refused (quarantined), so absence is not agreement. The dispatcher writes
+    /// the verdict down as it receives it — in the same save that removes or holds
+    /// the row — and this reads that record back. Which component triggered the
+    /// drain is irrelevant, which is the point: a pass started by reachability,
+    /// by a background refresh, or by another feature entirely leaves exactly the
+    /// record a pass this repository asked for would.
+    func acknowledgedCardIDs() -> Set<String> {
+        guard let container, let accountID, !accountID.isEmpty else { return [] }
+        return MutationOutcomeLedger.appliedSubjects(
+            userId: accountID, kind: .reviewGrade, in: ModelContext(container)
+        )
+    }
+
+    /// Drops the acknowledgements a fresh server deck has accounted for.
+    ///
+    /// The record exists to bridge one gap: between the server applying a grade
+    /// and this device reading back the schedule that grade produced. A deck read
+    /// closes that gap for every card it can answer for, so the record has done
+    /// its job and is removed rather than left to accumulate.
+    func consumeAcknowledgements(cardIDs: Set<String>) {
+        guard let container, let accountID, !accountID.isEmpty, !cardIDs.isEmpty else { return }
+        let context = ModelContext(container)
+        MutationOutcomeLedger.stageConsume(
+            userId: accountID, kind: .reviewGrade, subjectIds: cardIDs, in: context
+        )
+        try? context.save()
     }
 
     /// Grades queued by an app build that predates account scoping.

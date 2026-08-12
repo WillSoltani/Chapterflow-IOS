@@ -118,10 +118,17 @@ actor SyncStore {
     /// retry policy: once a row has failed `maxAttempts` times it is moved to
     /// `quarantined` (held, never deleted, exposed as a count) instead of being
     /// retried forever. Returns `true` when the row crossed into quarantine.
+    ///
+    /// - Parameter subjectId: the identity a later reader keys this work on
+    ///   (``SyncMutationSnapshot/acknowledgementSubject``). Crossing into
+    ///   quarantine is a SETTLED outcome and is recorded in the same save, so the
+    ///   reader learns "rejected" rather than being left to guess from a row that
+    ///   quietly left the drainable set.
     @discardableResult
     func markFailed(
         mutationId: String,
         failureCode: MutationFailureCode,
+        subjectId: String? = nil,
         maxAttempts: Int = SyncStore.defaultTerminalRetryCeiling
     ) throws -> Bool {
         guard let mutation = try fetchMutation(mutationId: mutationId) else { return false }
@@ -130,6 +137,7 @@ actor SyncStore {
         if nextAttempt >= maxAttempts {
             mutation.statusRaw = MutationStatus.quarantined.rawValue
             mutation.lastError = MutationQuarantineReason.terminalRetryExhausted.safeCode
+            stageOutcome(.terminal, for: mutation, subjectId: subjectId)
             try modelContext.save()
             return true
         }
@@ -146,24 +154,56 @@ actor SyncStore {
     /// Retains an unsafe-to-dispatch mutation with a closed quarantine reason.
     func markQuarantined(
         mutationId: String,
-        reason: MutationQuarantineReason
+        reason: MutationQuarantineReason,
+        subjectId: String? = nil
     ) throws {
         guard let mutation = try fetchMutation(mutationId: mutationId) else { return }
         mutation.statusRaw = MutationStatus.quarantined.rawValue
         mutation.lastError = reason.safeCode
+        stageOutcome(.quarantined, for: mutation, subjectId: subjectId)
         try modelContext.save()
     }
 
-    /// Removes a successfully synced (or idempotently accepted) mutation from the outbox.
+    /// Removes a synced (or idempotently accepted) mutation from the outbox, and
+    /// records — in the same save — that the server is the reason it went.
+    ///
+    /// The record is the point. Deleting the row destroys the only local evidence
+    /// that this work was ever owed, so without it a later reader can only infer
+    /// what happened from the row's absence — and a quarantined row is absent from
+    /// the drainable set too. One says "the server has it", the other says "the
+    /// server refused it", and inference cannot tell them apart.
     @discardableResult
-    func deleteMutation(mutationId: String) throws -> Bool {
+    func deleteMutation(
+        mutationId: String,
+        outcome: DispatchOutcomeClass = .applied,
+        subjectId: String? = nil
+    ) throws -> Bool {
         try Task.checkCancellation()
         guard let mutation = try fetchMutation(mutationId: mutationId) else { return false }
         try Task.checkCancellation()
         stageCreateReceiptRemoval(mutationId: mutationId, userId: mutation.userId)
+        stageOutcome(outcome, for: mutation, subjectId: subjectId)
         modelContext.delete(mutation)
         try modelContext.save()
         return true
+    }
+
+    /// Stages the dispatcher's settled verdict for one row. No-op without a
+    /// subject: see ``SyncMutationSnapshot/acknowledgementSubject``.
+    private func stageOutcome(
+        _ outcome: DispatchOutcomeClass,
+        for mutation: PendingMutation,
+        subjectId: String?
+    ) {
+        guard let subjectId, let kind = mutation.kind else { return }
+        MutationOutcomeLedger.stage(
+            outcome,
+            mutationId: mutation.mutationId,
+            for: MutationOutcomeSubject(
+                userId: mutation.userId, kind: kind, subjectId: subjectId
+            ),
+            in: modelContext
+        )
     }
 
     // MARK: - Post-sync state updates

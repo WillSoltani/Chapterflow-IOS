@@ -56,32 +56,51 @@ public typealias ReviewGradeDispatchTrigger = @Sendable () async -> Void
 /// twice and the review is logged twice — and both drainers would burn the
 /// 8-attempt quarantine budget at double rate.
 ///
-/// So the flow is: journal the grade, hand it over
-/// (``ReviewGradeDispatchTrigger``), and read the journal back to learn what
-/// happened. The row is gone → the server applied it. The row is still there →
-/// it is still owed.
+/// ### The server's answer is recorded, never inferred
 ///
-/// ### The hand-off never runs on the reader's time, and never offline
+/// This repository used to learn what happened by DIFFING the journal around a
+/// hand-off: note what was owed, ask for a pass, treat every row that had left
+/// the pending set as applied. That reading was wrong in two directions and
+/// expensive in a third.
 ///
-/// Retry accounting is the engine's repo-wide policy: a pass fetches *every*
-/// non-quarantined row for the account and spends one attempt on each, and a row
-/// that reaches eight attempts is quarantined — terminally, since nothing in the
-/// repo un-quarantines a row. So a hand-off pass is not free, and three rules
-/// keep an ordinary offline review session from spending the whole budget:
+/// - A row also leaves the pending set when it is **quarantined** — refused,
+///   never sent, terminal. Diffing wrote that down as "the server has it".
+/// - The diff only exists for a pass this repository itself triggered. When
+///   `SyncEngine` drained on its own reachability trigger, nothing recorded the
+///   acknowledgement and the card was answered — and applied — a second time.
+/// - And to have a diff at all, every deck read had to take a pass, which spends
+///   one of the engine's eight terminal attempts on every queued row for the
+///   account: the reader's notes and reading cursors included.
 ///
-/// 1. **Nothing is handed off while the device has no path.** The NET-02 probe
-///    (`isConnected`) is checked first; offline, the grade is journaled and that
-///    is all. `SyncEngine`'s own path monitor starts the drain on reconnect.
+/// So the acknowledgement is now written down by the party that receives it. The
+/// dispatcher records each settled outcome in the shared
+/// ``MutationOutcomeLedger`` in the same save that removes or holds the row, and
+/// this repository reads it (``ReviewGradeJournal/acknowledgedCardIDs()``). A
+/// quarantine can no longer read as an acknowledgement, a drain nobody watched
+/// leaves the same record as one that was watched, and a deck read learns what
+/// happened without draining anything.
+///
+/// ### What a hand-off is for, and when one happens
+///
+/// A pass is not free: it spends one of the engine's eight terminal attempts on
+/// every queued row for the account, and a row that reaches eight is quarantined
+/// terminally, since nothing in the repo un-quarantines one. So the only thing
+/// that starts a pass here is the reader making a grade, and only then:
+///
+/// 1. **Never while the device has no path.** The NET-02 probe (`isConnected`)
+///    is checked first; offline, the grade is journaled and that is all.
+///    `SyncEngine`'s own path monitor starts the drain on reconnect.
 /// 2. **A grade never waits for the pass.** ``gradeCard(_:grade:now:)`` journals,
 ///    hands off, and returns `pendingSync` immediately, so a tap costs a disk
 ///    write rather than a full outbox drain — which offline took ~1.5 s per
 ///    queued row and grew with every card in the deck.
-/// 3. **A pass that could not clear the queue latches.** While this account's
-///    grades are still owed, further taps do not start further passes; an
-///    explicit deck read (pull-to-refresh, opening the hub, finishing a session)
-///    clears the latch and takes one. Without this, eight taps against an
-///    unreachable server would burn eight attempts on every queued row on the
-///    device — the reader's notes and reading progress included.
+/// 3. **A pass that could not clear the queue latches**, so a burst of taps
+///    against an unreachable server costs one pass rather than one each. A deck
+///    read clears the latch — it is a deliberate act by the reader — but takes
+///    no pass of its own.
+///
+/// Draining the queue otherwise belongs to `SyncEngine`, which already does it on
+/// reconnect, on foreground, on background refresh, and at sign-in.
 ///
 /// A quarantined grade is still held, still counted, still surfaced, and its
 /// card is still offered again (``ReviewsDeck/heldCardIDs``), so nothing is lost.
@@ -136,23 +155,6 @@ public actor ReviewsRepository {
     /// on the type.
     private var handOffStalled = false
 
-    // MARK: Confirmed-but-unread schedules
-
-    /// Cards whose grade the dispatcher has applied and whose new schedule has
-    /// not been read back from the server yet.
-    ///
-    /// The dispatcher deletes the journal row the moment the server acknowledges
-    /// it and discards the response, so after that the journal can no longer
-    /// answer "have I already graded this card?" — and answering "no" twice is a
-    /// grade applied twice. This set answers it until a fresh server deck lands,
-    /// which is the only thing that can say what the card's schedule now is.
-    ///
-    /// Durable, and read through ``awaitingIDs()`` rather than directly: it
-    /// replaces a journal row that survived relaunch, so it has to survive one
-    /// too (``ReviewsCacheStore``).
-    private var awaitingScheduleCardIDs: Set<String> = []
-    private var didLoadAwaitingSchedule = false
-
     // MARK: In-memory cache
 
     private struct MemEntry {
@@ -205,12 +207,19 @@ public actor ReviewsRepository {
     /// - Offline: returns the last cached deck (memory → disk → `AppError.offline`),
     ///   flagged as cached so the UI can say so.
     ///
-    /// Before fetching, hands this account's journaled grades to the dispatcher
-    /// so the server sees them before it computes a fresh deck.
+    /// Reading the deck costs the outbox nothing. It does not drain, because it
+    /// no longer has to: the dispatcher already recorded what the server said
+    /// about every grade, whoever triggered the pass that carried it. A pass here
+    /// would claim every queued row for the account and spend one of eight
+    /// terminal attempts on each — so merely opening Reviews would push the
+    /// reader's notes and reading cursors towards quarantine.
+    ///
+    /// What a deck read does do is clear the hand-off stall latch: it is a
+    /// deliberate act by the reader, so the next grade she makes is allowed to
+    /// hand the queue over again.
     public func fetchDueCards(forceRefresh: Bool = false) async throws -> ReviewsDeck {
         let ticket = try workPermit.begin()
-        await handOffJournaledGrades(ticket: ticket)
-        try workPermit.validate(ticket)
+        handOffStalled = false
 
         let unsettled = unsettledCardIDs()
         if !forceRefresh, let entry = memCache, !entry.isStale(ttl: cacheTTL),
@@ -221,17 +230,18 @@ public actor ReviewsRepository {
         // Captured BEFORE the request goes out. A deck the server computed at
         // time T can only answer for grades it already knew about at time T —
         // the actor releases isolation across the `await` below, so a grade can
-        // be made, confirmed and added to the set while this request is on the
-        // wire. Clearing the whole set on the response would wipe that marker
-        // and re-offer a card the server has already recorded an answer for.
-        let answeredByThisResponse = awaitingIDs()
+        // be made, acknowledged and recorded while this request is on the wire.
+        // Consuming every record on the response would drop that one and
+        // re-offer a card the server has already recorded an answer for.
+        let answeredByThisResponse = acknowledgedCardIDs()
 
         do {
             let resp: ReviewsResponse = try await apiClient.send(Endpoints.getReviews())
             try workPermit.commit(ticket) {
                 // The server has told us the real schedule of every card it knew
-                // about; anything confirmed since is still unaccounted for.
-                setAwaitingIDs(awaitingScheduleCardIDs.subtracting(answeredByThisResponse))
+                // about, so those acknowledgements have been read back and are
+                // spent. Anything acknowledged since is still unaccounted for.
+                journal.consumeAcknowledgements(cardIDs: answeredByThisResponse)
                 memCache = MemEntry(
                     cards: resp.cards, dueCount: resp.dueCount, storedAt: Date(),
                     isFromCache: false, unsettledCardIDs: unsettledCardIDs()
@@ -291,10 +301,11 @@ public actor ReviewsRepository {
             return ReviewGradeReceipt(card: projection, durability: .pendingSync)
         }
 
-        // Already applied by the dispatcher, which deleted the row. Without this
-        // the journal would look empty and a repeat tap would grade the card a
+        // The server has this grade: the dispatcher said so when it received the
+        // answer. Without that record the journal would look empty — the row is
+        // deleted on acknowledgement — and a repeat tap would grade the card a
         // second time. The new schedule is not known here, so no card is carried.
-        if awaitingIDs().contains(card.cardId) {
+        if acknowledgedCardIDs().contains(card.cardId) {
             return ReviewGradeReceipt(card: nil, durability: .confirmed)
         }
 
@@ -379,26 +390,6 @@ public actor ReviewsRepository {
 
     // MARK: - Hand journaled grades to the dispatcher
 
-    /// Hands this account's outstanding grades to the single dispatcher and
-    /// waits for that pass, so the server has them before it computes a deck.
-    ///
-    /// Nothing is sent here. Whether a row applies, is retried, or is quarantined
-    /// is the dispatcher's decision and the dispatcher's bookkeeping — this
-    /// repository only reads the result back out of the journal.
-    ///
-    /// The wait is taken only when this account actually owes a grade, so opening
-    /// Reviews with an empty queue never blocks on an unrelated drain. A deck
-    /// read is a deliberate, user-visible act — the hub opening, a pull to
-    /// refresh, a finished session — so it also clears the stall latch: this is
-    /// the retry affordance for grades that stopped being handed off.
-    private func handOffJournaledGrades(ticket: UInt64) async {
-        guard canHandOff, !journal.pendingRows().isEmpty else { return }
-        guard (try? workPermit.validate(ticket)) != nil else { return }
-        handOffStalled = false
-        startHandOff()
-        await waitForGradeHandOff()
-    }
-
     /// Whether a hand-off could be attempted at all right now.
     ///
     /// Offline the answer is no, and that is the point: a pass spends one of the
@@ -435,17 +426,20 @@ public actor ReviewsRepository {
         handOffTask = nil
     }
 
-    /// One pass: note what is owed, hand it over, then read the journal back to
-    /// see what the dispatcher managed to apply.
+    /// One pass: hand the queue over, then note whether it is still owed.
     ///
-    /// A row that was owed and is gone was acknowledged by the server (only an
-    /// acknowledgement deletes one), so its card moves into the
-    /// confirmed-but-unread set — the only remaining record that the reader has
-    /// already answered it.
+    /// Nothing about the outcome is worked out here. Which rows the server took,
+    /// which it refused, and which are still owed is the dispatcher's knowledge,
+    /// and the dispatcher writes it down as it receives it. Deducing it from what
+    /// the journal looks like afterwards is exactly the mistake this replaced: a
+    /// row that vanished may have been accepted OR quarantined, and a pass that
+    /// happened elsewhere leaves nothing to deduce from at all.
+    ///
+    /// The one thing this needs from the pass is whether the queue emptied, which
+    /// decides only whether later taps keep starting passes.
     private func runHandOffPass() async {
         guard let dispatchGrades else { return }
-        let owed = journal.pendingRows()
-        guard !owed.isEmpty else {
+        guard !journal.pendingRows().isEmpty else {
             handOffStalled = false
             return
         }
@@ -456,14 +450,7 @@ public actor ReviewsRepository {
         await dispatchGrades()
 
         guard (try? workPermit.validate(ticket)) != nil else { return }
-        let stillOwed = Set(journal.pendingRows().map(\.mutationID))
-        let applied = owed.filter { !stillOwed.contains($0.mutationID) }.map(\.cardID)
-        if !applied.isEmpty {
-            try? workPermit.commit(ticket) {
-                setAwaitingIDs(awaitingIDs().union(applied))
-            }
-        }
-        handOffStalled = !stillOwed.isEmpty
+        handOffStalled = !journal.pendingRows().isEmpty
     }
 
     /// Waits for the hand-off pass this repository has running, if any.
@@ -498,30 +485,21 @@ public actor ReviewsRepository {
     /// Cards a cached deck cannot honestly describe: a grade is still owed for
     /// them, or one was applied and the new schedule has not been read back.
     private func unsettledCardIDs() -> Set<String> {
-        journalPendingCardIDs().union(awaitingIDs())
+        journalPendingCardIDs().union(acknowledgedCardIDs())
     }
 
-    // MARK: - Confirmed-but-unread schedules
+    // MARK: - Acknowledged-but-unread schedules
 
-    /// The confirmed-but-unread set, read through disk once per instance.
+    /// Cards the server has applied a grade for, whose new schedule this device
+    /// has not read back yet.
     ///
-    /// A relaunch has to find it: it is the only record that a card was already
-    /// answered once the dispatcher deleted its journal row, and a reader who
-    /// grades a card and then kills the app would otherwise be asked it again
-    /// and graded twice for one intended review.
-    private func awaitingIDs() -> Set<String> {
-        if !didLoadAwaitingSchedule {
-            didLoadAwaitingSchedule = true
-            awaitingScheduleCardIDs = cacheStore.loadAwaitingSchedule()
-        }
-        return awaitingScheduleCardIDs
-    }
-
-    private func setAwaitingIDs(_ cardIDs: Set<String>) {
-        didLoadAwaitingSchedule = true
-        guard cardIDs != awaitingScheduleCardIDs else { return }
-        awaitingScheduleCardIDs = cardIDs
-        cacheStore.saveAwaitingSchedule(cardIDs)
+    /// Durable and dispatcher-written, so it answers across a relaunch and across
+    /// a drain this repository never saw. Both matter: a reader who grades a card
+    /// and swipes the app away, or whose queue was drained by the engine's own
+    /// reconnect trigger, must not be asked that card again — one intended
+    /// review, one FSRS advance.
+    private func acknowledgedCardIDs() -> Set<String> {
+        journal.acknowledgedCardIDs()
     }
 
     // MARK: - Deck assembly
@@ -532,7 +510,7 @@ public actor ReviewsRepository {
             dueCount: dueCount,
             pendingCardIDs: journalPendingCardIDs(),
             heldCardIDs: Set(journal.heldRows().map(\.cardID)),
-            awaitingScheduleCardIDs: awaitingIDs(),
+            awaitingScheduleCardIDs: acknowledgedCardIDs(),
             legacyHeldGradeCount: journal.legacyUnattributedCount(),
             isFromCache: isFromCache
         )

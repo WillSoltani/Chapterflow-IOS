@@ -65,6 +65,11 @@ public enum UserDataWipe {
                            where: #Predicate<CachedBookDownload> { $0.userId == uid })
         try context.delete(model: CachedDownloadedSegment.self,
                            where: #Predicate<CachedDownloadedSegment> { $0.userId == uid })
+        // What the server said about this account's work. Erasure removes the
+        // record with the work; sign-out deliberately keeps it (see below).
+        let outcomePrefix = MutationOutcomeLedger.accountPrefix(userId: uid)
+        try context.delete(model: CachedKeyValue.self,
+                           where: #Predicate<CachedKeyValue> { $0.key.starts(with: outcomePrefix) })
         try context.save()
     }
 
@@ -109,6 +114,10 @@ public enum UserDataWipe {
         try context.delete(model: CachedDownloadedSegment.self,
                            where: #Predicate<CachedDownloadedSegment> { $0.userId == uid })
         // PendingMutation is intentionally NOT deleted — unsynced writes are retained.
+        // Neither are this account's mutation-outcome records: each one stands in
+        // for a journal row the server already acknowledged, so dropping it at
+        // sign-out would let the same work be offered — and applied — again when
+        // the account signs back in.
         try context.save()
 
         let retained = try context.fetchCount(
@@ -150,6 +159,11 @@ extension BackgroundStore {
                                 where: #Predicate<CachedBookDownload> { $0.userId == uid })
         try modelContext.delete(model: CachedDownloadedSegment.self,
                                 where: #Predicate<CachedDownloadedSegment> { $0.userId == uid })
+        let outcomePrefix = MutationOutcomeLedger.accountPrefix(userId: uid)
+        try modelContext.delete(
+            model: CachedKeyValue.self,
+            where: #Predicate<CachedKeyValue> { $0.key.starts(with: outcomePrefix) }
+        )
         try modelContext.save()
     }
 }

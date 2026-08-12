@@ -19,10 +19,15 @@ let fixedNow = Date(timeIntervalSinceReferenceDate: 0)
 
 /// The shape `SyncEngine` expects for a queued reading cursor — used only to
 /// put unrelated durable work in the same account's outbox.
+///
+/// It must match `SyncEngine.ProgressCursorPayload` EXACTLY. A row the dispatcher
+/// cannot decode is quarantined before transport without ever spending an
+/// attempt, which would quietly make "this row was not retried" true for the
+/// wrong reason and let a test that guards the reader's retry budget pass while
+/// the budget was in fact being spent.
 struct ReviewsCursorPayload: Codable, Sendable {
     let bookId: String
-    let chapterNumber: Int
-    let offset: Double
+    let chapterId: String
 }
 
 func dueCard(id: String) -> FsrsCard {
@@ -77,6 +82,29 @@ func makeRepository(
         accountID: accountID,
         dispatchGrades: { await engine.drainPendingWork(userId: accountID) }
     )
+}
+
+/// The same wiring, with the engine handed back.
+///
+/// A test needs it whenever the drain it wants is the one the app takes on its
+/// own — reconnect, foreground, background refresh — rather than one this
+/// repository asked for. That distinction is the whole point of the
+/// acknowledgement ledger, so it has to be expressible here.
+func makeReviewsStack(
+    client: some APIClientProtocol,
+    container: ModelContainer,
+    accountID: String,
+    isConnected: @escaping @Sendable () -> Bool = { true }
+) -> (repository: ReviewsRepository, engine: SyncEngine) {
+    let engine = SyncEngine(apiClient: client, container: container)
+    let repository = ReviewsRepository(
+        apiClient: client,
+        modelContainer: container,
+        accountID: accountID,
+        dispatchGrades: { await engine.drainPendingWork(userId: accountID) },
+        isConnected: isConnected
+    )
+    return (repository, engine)
 }
 
 func makeReviewsContainer() throws -> ModelContainer {
