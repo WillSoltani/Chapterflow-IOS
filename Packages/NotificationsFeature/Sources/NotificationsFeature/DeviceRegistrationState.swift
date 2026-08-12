@@ -40,6 +40,28 @@ struct PendingDeviceRegistration: Codable, Sendable, Equatable {
     let mutationId: String
 }
 
+// MARK: - PendingDeviceRemoval
+
+/// A retained, account-scoped **de**registration claim.
+///
+/// Written when a sign-out unregister is not acknowledged, and removed only when
+/// the backend confirms the device row is gone. Until then that row still exists
+/// under this account and still receives this account's pushes on a device that
+/// may already belong to somebody else, so the removal is owed work rather than
+/// a discarded attempt.
+///
+/// Only the credentials of the owning account can delete its own device row
+/// (`PK=BOOK_USER#<sub>`), so the claim is drained on the next start of the same
+/// account scope — never by whoever signs in next.
+struct PendingDeviceRemoval: Codable, Sendable, Equatable {
+    /// The APNs token whose device row is still owed a removal.
+    let apnsToken: String
+    /// Stable identity for this claim, minted once and reused by every retry so
+    /// a replay is the same logical mutation. Per account and per claim — never
+    /// a shared literal.
+    let mutationId: String
+}
+
 // MARK: - Push delivery summary
 
 /// The user-facing summary of push delivery for one account, derived from the OS

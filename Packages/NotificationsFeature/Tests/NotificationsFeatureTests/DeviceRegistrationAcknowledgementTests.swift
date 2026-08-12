@@ -208,6 +208,219 @@ struct DeviceRegistrationDurabilityTests {
         #expect(accountB.deliverySummary.isDelivering == false)
     }
 
+    @Test("a failed sign-out removal is retried on this account's next start")
+    func failedSignOutRemovalSurvivesRelaunch() async {
+        let suiteName = "test-apns-signout-removal-durable"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repository = FakeDeviceRegistrationRepository()
+        let authorizer = MockNotificationAuthorizer()
+        authorizer.stubbedStatus = .authorized
+
+        let first = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        first.start()
+        await first.handleTokenReceived(Data([0xAB, 0xCD]))
+        await first.waitForPendingOperations()
+        #expect(first.registrationState == .registered)
+
+        // Sign-out with no network: the removal is owed, not discarded.
+        repository.shouldFailUnregistration = true
+        #expect(await first.handleSignOut() == .unregistrationFailed)
+        #expect(first.retainedRemovalClaim?.apnsToken == "abcd")
+        // Scope teardown resets presentation state; the durable claim survives it.
+        first.stopAndReset()
+        #expect(first.retainedRemovalClaim?.apnsToken == "abcd")
+
+        // The same account signs in again on this device, network recovered.
+        repository.shouldFailUnregistration = false
+        let second = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        second.start()
+        defer { second.stopAndReset() }
+        await second.waitForPendingOperations()
+
+        #expect(repository.unregisteredTokens.contains("abcd"))
+        #expect(second.retainedRemovalClaim == nil)
+        #expect(second.storedToken == nil)
+        #expect(second.registrationState != .registered)
+    }
+
+    @Test("a failed sign-out is never inherited as delivery by account B")
+    func failedSignOutIsNotInheritedByAccountB() async {
+        let suiteName = "test-apns-signout-removal-account-b"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repository = FakeDeviceRegistrationRepository()
+        let authorizer = MockNotificationAuthorizer()
+        authorizer.stubbedStatus = .authorized
+
+        let accountA = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        accountA.start()
+        await accountA.handleTokenReceived(Data([0xAB, 0xCD]))
+        await accountA.waitForPendingOperations()
+        repository.shouldFailUnregistration = true
+        #expect(await accountA.handleSignOut() == .unregistrationFailed)
+        accountA.stopAndReset()
+
+        // Account B takes the same physical device and the same APNs token.
+        repository.shouldFailUnregistration = false
+        let accountB = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-b",
+            defaults: defaults
+        )
+        accountB.start()
+        defer { accountB.stopAndReset() }
+        await accountB.waitForPendingOperations()
+        // B never sees A's owed removal: only A's credentials can delete A's row.
+        #expect(accountB.retainedRemovalClaim == nil)
+        #expect(accountB.storedToken == nil)
+        await accountB.handleTokenReceived(Data([0xAB, 0xCD]))
+        await accountB.waitForPendingOperations()
+        #expect(accountB.registrationState == .registered)
+
+        // A's removal is still owed and still the exact token A registered.
+        let accountAAgain = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        #expect(accountAAgain.retainedRemovalClaim?.apnsToken == "abcd")
+        #expect(accountAAgain.registrationState != .registered)
+    }
+
+    @Test("a stored acknowledgement is re-asserted on the next cold start")
+    func storedAcknowledgementIsRevalidated() async {
+        let suiteName = "test-apns-reassert-cold-start"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repository = FakeDeviceRegistrationRepository()
+        let authorizer = MockNotificationAuthorizer()
+        authorizer.stubbedStatus = .authorized
+
+        let first = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        first.start()
+        await first.handleTokenReceived(Data([0xAB, 0xCD]))
+        await first.waitForPendingOperations()
+        #expect(repository.registeredTokens == ["abcd"])
+        first.stopAndReset()
+
+        let second = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        second.start()
+        defer { second.stopAndReset() }
+        await second.waitForPendingOperations()
+
+        // The row may have been pruned or evicted since; the app asks again and
+        // the fresh acknowledgement — not the stored token — is what claims On.
+        #expect(repository.registeredTokens == ["abcd", "abcd"])
+        #expect(repository.unregisteredTokens.isEmpty)
+        #expect(second.registrationState == .registered)
+        #expect(second.retainedRegistrationClaim == nil)
+    }
+
+    @Test("a stored token whose row was pruned stops claiming delivery")
+    func prunedRowStopsClaimingDelivery() async {
+        let suiteName = "test-apns-pruned-row"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repository = FakeDeviceRegistrationRepository()
+        let authorizer = MockNotificationAuthorizer()
+        authorizer.stubbedStatus = .authorized
+
+        let first = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        first.start()
+        await first.handleTokenReceived(Data([0xAB, 0xCD]))
+        await first.waitForPendingOperations()
+        first.stopAndReset()
+
+        // The backend no longer acknowledges this device (row pruned on APNs 410).
+        repository.shouldFailRegistration = true
+        let second = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        second.start()
+        defer { second.stopAndReset() }
+        await second.waitForPendingOperations()
+
+        #expect(second.registrationState == .failed)
+        #expect(second.deliverySummary.isDelivering == false)
+        #expect(second.deliverySummary.statusLabel != "On")
+        #expect(second.deliverySummary.showsRetry)
+        // The claim is retained, so the next start or retry asks again.
+        #expect(second.retainedRegistrationClaim?.apnsToken == "abcd")
+    }
+
+    @Test("a redelivered token is not re-posted once this launch has an ack")
+    func redeliveredTokenIsNotRepostedAfterFreshAck() async {
+        let suiteName = "test-apns-redelivery-after-ack"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repository = FakeDeviceRegistrationRepository()
+        let authorizer = MockNotificationAuthorizer()
+        authorizer.stubbedStatus = .authorized
+        let manager = APNSRegistrationManager(
+            authorizer: authorizer,
+            repository: repository,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        manager.start()
+        defer { manager.stopAndReset() }
+        await manager.handleTokenReceived(Data([0xAB, 0xCD]))
+        await manager.waitForPendingOperations()
+
+        await manager.handleTokenReceived(Data([0xAB, 0xCD]))
+        await manager.handleTokenReceived(Data([0xAB, 0xCD]))
+        await manager.waitForPendingOperations()
+
+        #expect(repository.registeredTokens == ["abcd"])
+        #expect(manager.registrationState == .registered)
+    }
+
     @Test("permission alone never renders as delivering")
     func permissionAloneIsNotDelivery() async {
         let suiteName = "test-apns-permission-only"
