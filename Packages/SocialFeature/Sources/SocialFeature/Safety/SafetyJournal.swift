@@ -212,29 +212,39 @@ struct SafetyJournal: Sendable {
         }
     }
 
-    /// The state of the latest settled answer about blocking one person.
+    /// What may honestly be said about blocking one person.
+    ///
+    /// This is the roster's rule (``delivery(for:owed:answer:cached:)``) applied
+    /// to one person, and it is shared rather than restated on purpose: the
+    /// partner-facing surfaces and the blocked-people list describe the SAME
+    /// person at the same moment, so a second ordering here would have one of
+    /// them say "Block received" while the other says "Unblocking".
+    ///
+    /// Owed work therefore speaks before a settled answer on both paths. A
+    /// person can have an applied block from last week and a queued unblock from
+    /// this morning; answering `.confirmed` there claims the server settled a
+    /// question the user has already moved on from, and in the re-block
+    /// direction it claims the server holds a block it has never been sent.
     ///
     /// `block:` and `unblock:` are separate subjects — opposite facts that must
-    /// not overwrite each other — so the newer record wins.
+    /// not overwrite each other — so among settled answers the newer one wins.
     ///
     /// With no record and nothing owed, the account's cached authoritative list
     /// answers: it is the server's own statement of who this account blocks, and
     /// it is what the acknowledgement was retired in favour of. Saying `.unknown`
     /// there would under-report a block the server demonstrably holds.
     func blockState(userID: String) -> SafetyDeliveryState {
-        guard let container, let accountID, !accountID.isEmpty, !userID.isEmpty else {
+        guard container != nil, accountID?.isEmpty == false, !userID.isEmpty else {
             return .unknown
         }
-        let context = ModelContext(container)
-        let records = MutationOutcomeLedger.records(
-            userId: accountID, kind: .safetyBlock, in: context
+        // `blockIntents()` is oldest first, so the last row about this person is
+        // the last thing the user asked for.
+        return delivery(
+            for: userID,
+            owed: blockIntents().last { $0.userID == userID },
+            answer: latestBlockAnswers()[userID],
+            cached: cachedServerBlockedUserIDs()
         )
-        let mine = records.filter { $0.key.hasSuffix(":\(userID)") }
-        guard let latest = mine.values.max(by: { $0.recordedAt < $1.recordedAt }) else {
-            if blockIntents().contains(where: { $0.userID == userID }) { return .queued }
-            return cachedServerBlockedUserIDs()?.contains(userID) == true ? .confirmed : .unknown
-        }
-        return latest.wasApplied ? .confirmed : .failed
     }
 
     /// Drops the block answers a fresh authoritative block-list read has

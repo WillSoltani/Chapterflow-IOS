@@ -152,7 +152,12 @@ extension SafetyJournal {
     /// have both: an applied block from last week and a queued unblock from this
     /// morning, in which case "confirmed" would describe an answer to a question
     /// the user has already moved on from.
-    private func delivery(
+    ///
+    /// The ONE rule for this, deliberately not private: ``blockState(userID:)``
+    /// answers the partner-detail and public-profile banners from it too, and two
+    /// orderings would have those surfaces contradict this list about the same
+    /// person at the same moment.
+    func delivery(
         for userID: String,
         owed: SafetyBlockIntent?,
         answer: LatestBlockAnswer?,
