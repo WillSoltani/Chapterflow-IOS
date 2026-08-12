@@ -133,6 +133,21 @@ extension AudioPlayerModel {
     // Lock-screen / Control Center metadata. Relocated here from
     // `AudioPlayerModel.swift` so the producer file keeps room for the
     // listening-time accounting it owns; nothing below measures or posts time.
+    //
+    // These are the app's THIRD playback surface, next to the mini-player and the
+    // accrual, and they are under the same rule as the other two: what they state
+    // has to be what the transport is doing. The lock screen and Control Center
+    // are also the only surface a listener can see with the app closed, so a
+    // stale claim there is the one they cannot check against anything.
+
+    /// The rate the lock screen is allowed to state.
+    ///
+    /// `MPNowPlayingInfoPropertyPlaybackRate` is not a speed setting: the system
+    /// reads a non-zero value as "audio is coming out of the device right now",
+    /// draws the pause glyph and runs the elapsed-time counter forward from it.
+    /// So the listener's chosen speed may only be published while playback is
+    /// actually running; otherwise the honest value is 0.
+    private var statedNowPlayingRate: Double { isPlaying ? Double(rate) : 0 }
 
     func updateNowPlaying(
         plan: AudioNarrationPlan,
@@ -144,7 +159,19 @@ extension AudioPlayerModel {
         info[MPMediaItemPropertyAlbumTitle] = plan.bookTitle ?? ""
         info[MPMediaItemPropertyPlaybackDuration] = timeline.totalDuration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        info[MPNowPlayingInfoPropertyPlaybackRate] = Double(rate)
+        // Reconciled, not assumed. This writes a WHOLE new dictionary, so it is
+        // also where a stale claim is minted: it used to publish `Double(rate)`
+        // unconditionally, i.e. "playing", for every `.planLoaded` — and a
+        // recovery that ends PAUSED settles on exactly that. The listener was
+        // paused when the presigned URL expired (or paused while "Reconnecting…"
+        // was up), the actor reconciles the transport to that standing
+        // instruction and therefore announces nothing more, and the last word the
+        // lock screen had was this dictionary claiming rate 1.0 over silence —
+        // with a pause glyph to tap and a counter ticking through a chapter
+        // nobody was hearing. `resumeAfterSessionBoundary` reached the same lie
+        // by the other door: it repaints from here and only THEN decides whether
+        // to resume.
+        info[MPNowPlayingInfoPropertyPlaybackRate] = statedNowPlayingRate
 
         #if canImport(UIKit)
         if let artwork = makeArtworkImage(emoji: plan.coverEmoji, colorHex: plan.coverColor) {
