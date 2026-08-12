@@ -131,6 +131,58 @@ struct ModelStoreOpenerTests {
         #expect(exempted.count == 1, "exactly one file may declare the funnel; found \(exempted)")
         #expect(offenders.isEmpty, "open these through ModelStoreOpener: \(offenders)")
     }
+
+    // MARK: - The storm harness reports, it does not hang
+
+    /// The funnel's worst-case failure is a deadlock inside a store open, and a
+    /// deadlocked *thread* cannot be rescued by `.timeLimit`, which cancels a
+    /// task. Both waits in ``runStorm`` therefore carry a deadline — and these
+    /// two tests exist so that removing either one turns red instead of turning
+    /// the whole run into a silent hang.
+    ///
+    /// Here the gate deadline is the one under test: one of two threads is
+    /// never released, so it can only reach ``runStorm``'s join by timing out
+    /// of its own gate wait. The storm runs on a thread of its own, so an
+    /// unbounded wait fails the `#require` below rather than parking the test.
+    @Test("a thread that is never released stops waiting instead of parking forever", .timeLimit(.minutes(1)))
+    func gateWaitIsBounded() throws {
+        let outcome = OpenOutcome()
+        let returned = completesWithin(20) {
+            outcome.record(
+                runStorm(threads: 2, releases: 1, gateDeadline: 0.5, joinDeadline: 10) { _ in
+                    outcome.recordSuccess()
+                }
+            )
+        }
+        try #require(returned, "runStorm never returned within 20s — a wait inside it is unbounded")
+        #expect(
+            outcome.stormOutcome == .allThreadsFinished,
+            "the unreleased thread never left its gate wait — that wait is unbounded"
+        )
+        #expect(outcome.successes == 1, "only the released thread should have run the body")
+    }
+
+    /// Here the join deadline is the one under test: the unreleased thread
+    /// cannot signal until its own (deliberately long) gate deadline expires,
+    /// so a bounded join must give up first and *report* the outstanding
+    /// thread. An unbounded join would instead block until the gate expired and
+    /// report success.
+    @Test("the join gives up on time and names the unfinished threads", .timeLimit(.minutes(1)))
+    func joinWaitIsBounded() throws {
+        let outcome = OpenOutcome()
+        let returned = completesWithin(20) {
+            outcome.record(
+                runStorm(threads: 2, releases: 1, gateDeadline: 8, joinDeadline: 0.5) { _ in
+                    outcome.recordSuccess()
+                }
+            )
+        }
+        try #require(returned, "runStorm never returned within 20s — a wait inside it is unbounded")
+        #expect(
+            outcome.stormOutcome == .timedOut(unfinished: 1),
+            "the join did not give up on its deadline — that wait is unbounded"
+        )
+    }
 }
 
 // MARK: - Helpers
@@ -150,13 +202,48 @@ private func releaseTogether(
     deadline: TimeInterval = 20,
     _ body: @escaping @Sendable (Int) -> Void
 ) throws {
+    let outcome = runStorm(
+        threads: threads,
+        releases: threads,
+        gateDeadline: deadline,
+        joinDeadline: deadline,
+        body
+    )
+    try #require(
+        outcome == .allThreadsFinished,
+        "a storm thread did not finish within \(deadline)s — the store-open lock may be deadlocked"
+    )
+}
+
+/// How a storm ended.
+private enum StormOutcome: Equatable {
+    /// Every thread ran to completion and was joined.
+    case allThreadsFinished
+    /// The join gave up with this many threads still outstanding.
+    case timedOut(unfinished: Int)
+}
+
+/// Starts `threads` real threads parked on a gate, releases `releases` of them
+/// at once, and joins them — returning what happened rather than asserting, so
+/// that the deadlines themselves can be tested.
+///
+/// `releases < threads` is a deliberate mismatch used only by the tests that
+/// pin the deadlines: it leaves a thread parked on the gate, which is exactly
+/// the shape an unbounded wait turns into a permanent hang.
+private func runStorm(
+    threads: Int,
+    releases: Int,
+    gateDeadline: TimeInterval,
+    joinDeadline: TimeInterval,
+    _ body: @escaping @Sendable (Int) -> Void
+) -> StormOutcome {
     let gate = DispatchSemaphore(value: 0)
     let finished = DispatchSemaphore(value: 0)
     for index in 0..<threads {
         let thread = Thread {
             // A missed release skips the work rather than parking this thread
-            // forever; the success count below then fails the test.
-            if gate.wait(timeout: .now() + deadline) == .success {
+            // forever; the success count in the caller then fails the test.
+            if gate.wait(timeout: .now() + gateDeadline) == .success {
                 body(index)
             }
             finished.signal()
@@ -166,28 +253,67 @@ private func releaseTogether(
     }
     // Let every thread reach the gate before any of them is released.
     Thread.sleep(forTimeInterval: 0.02)
-    for _ in 0..<threads { gate.signal() }
-    for _ in 0..<threads {
-        try #require(
-            finished.wait(timeout: .now() + deadline) == .success,
-            "a storm thread did not finish within \(deadline)s — the store-open lock may be deadlocked"
-        )
+    for _ in 0..<releases { gate.signal() }
+    var joined = 0
+    while joined < threads {
+        guard finished.wait(timeout: .now() + joinDeadline) == .success else { break }
+        joined += 1
     }
+    guard joined < threads else { return .allThreadsFinished }
+    // Give up on the join, but never leave a thread parked past the end of the
+    // test: release the gate for anything still waiting and drain it, bounded.
+    for _ in 0..<max(0, threads - releases) { gate.signal() }
+    for _ in joined..<threads {
+        _ = finished.wait(timeout: .now() + gateDeadline + joinDeadline + 5)
+    }
+    return .timedOut(unfinished: threads - joined)
+}
+
+/// Runs `work` on its own thread and waits `deadline` for it to return.
+///
+/// - Returns: `true` if `work` returned in time. This is what lets a test
+///   *fail* on an unbounded wait inside `work` instead of hanging the whole
+///   run: the blocked thread is not the test's thread.
+private func completesWithin(
+    _ deadline: TimeInterval,
+    _ work: @escaping @Sendable () -> Void
+) -> Bool {
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        work()
+        done.signal()
+    }
+    thread.stackSize = 1 << 20
+    thread.start()
+    return done.wait(timeout: .now() + deadline) == .success
 }
 
 /// Collects results from the storm threads.
 ///
-/// concurrency-invariant: every access to `errors`/`succeeded` is taken under
-/// `lock`; no other state is shared.
+/// concurrency-invariant: every access to `errors`/`succeeded`/`storm` is taken
+/// under `lock`; no other state is shared.
 private final class OpenOutcome: @unchecked Sendable {
     private let lock = NSLock()
     private var errors: [any Error] = []
     private var succeeded = 0
+    private var storm: StormOutcome?
 
     func record(_ error: any Error) {
         lock.lock()
         errors.append(error)
         lock.unlock()
+    }
+
+    func record(_ outcome: StormOutcome) {
+        lock.lock()
+        storm = outcome
+        lock.unlock()
+    }
+
+    var stormOutcome: StormOutcome? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storm
     }
 
     func recordSuccess() {
