@@ -84,6 +84,7 @@ public final class PairsModel {
         // could not read must never be mistaken for a list with nobody on it.
         _ = try? await repository.refreshBlockedUsers()
         blockedUserIds = await repository.blockedUserIds()
+        await adoptLatestReport()
         do {
             applyBlockFilter(to: try await repository.getPairs())
             phase = .loaded
@@ -234,6 +235,72 @@ public final class PairsModel {
     public func refreshReportState() async {
         guard let key = lastReportKey else { return }
         lastReportState = await repository.reportDeliveryState(reportKey: key)
+    }
+
+    /// Picks up the account's most recent report — filed on this screen or a
+    /// previous launch — and reads its current state.
+    ///
+    /// The drain that carries a report runs somewhere else entirely and may well
+    /// finish while this screen is closed or the app is backgrounded. Nothing
+    /// here would ever notice on its own, which is why every appearance and every
+    /// return to the foreground asks again.
+    private func adoptLatestReport() async {
+        if lastReportKey == nil {
+            lastReportKey = await repository.latestReportKey(targetUserId: nil)
+        }
+        await refreshReportState()
+    }
+
+    /// Re-reads everything the server may have settled while this screen was
+    /// away: the blocked set and the last report's delivery state.
+    public func refreshSafetyState() async {
+        blockedUserIds = await repository.blockedUserIds()
+        await adoptLatestReport()
+    }
+
+    /// Retries a refused report, then re-reads its state.
+    ///
+    /// This is not a re-read dressed as a retry: a refused row is held out of the
+    /// drainable set, so the repository re-arms it first. When there was nothing
+    /// to re-arm the state is simply read again and the banner keeps telling the
+    /// truth.
+    public func retryLastReport() async {
+        guard let key = lastReportKey else { return }
+        _ = await repository.retryReport(reportKey: key)
+        lastReportState = await repository.reportDeliveryState(reportKey: key)
+    }
+
+    /// What the server said about blocking one partner.
+    public func blockState(partnerId: String) async -> SafetyDeliveryState {
+        await repository.blockDeliveryState(userId: partnerId)
+    }
+
+    /// Retries a refused block and returns its state afterwards.
+    public func retryBlock(partnerId: String) async -> SafetyDeliveryState {
+        _ = await repository.retryBlock(userId: partnerId)
+        return await repository.blockDeliveryState(userId: partnerId)
+    }
+
+    /// What became of the last report filed against ONE partner.
+    ///
+    /// A screen about one person must not report on a report about somebody
+    /// else, so the partner detail asks this rather than reading
+    /// ``lastReportState``, which is the account's most recent report whoever it
+    /// named.
+    public func reportState(partnerId: String) async -> SafetyDeliveryState {
+        guard let key = await repository.latestReportKey(targetUserId: partnerId) else {
+            return .unknown
+        }
+        return await repository.reportDeliveryState(reportKey: key)
+    }
+
+    /// Retries a refused report about one partner and returns its state after.
+    public func retryReport(partnerId: String) async -> SafetyDeliveryState {
+        guard let key = await repository.latestReportKey(targetUserId: partnerId) else {
+            return .unknown
+        }
+        _ = await repository.retryReport(reportKey: key)
+        return await repository.reportDeliveryState(reportKey: key)
     }
 
     public func dismissSafetyError() { safetyError = nil }

@@ -16,6 +16,12 @@ public struct PairsView: View {
     @State private var showInvite = false
     @State private var showEnterCode = false
 
+    /// The drain that settles a report or a block runs outside this screen and
+    /// finishes without telling it. Coming back to the foreground is the moment
+    /// to ask again — otherwise a report stays `queued` on screen forever, and a
+    /// refusal is never seen at all.
+    @Environment(\.scenePhase) private var scenePhase
+
     /// When non-empty, show the AcceptInviteView sheet pre-filled with this code.
     /// Used by the deep-link path from ``ProfileView``.
     @Binding private var pendingAcceptCode: String
@@ -38,6 +44,10 @@ public struct PairsView: View {
             .toolbar { toolbarContent }
             .refreshable { await model.load() }
             .task { await model.load() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await model.refreshSafetyState() }
+            }
             .sheet(isPresented: $showInvite) {
                 NavigationStack {
                     InvitePairView(repository: repository)
@@ -109,7 +119,7 @@ public struct PairsView: View {
                     SafetyDeliveryBanner(
                         state: model.lastReportState,
                         subject: "Report",
-                        onRetry: { Task { await model.refreshReportState() } }
+                        onRetry: { Task { await model.retryLastReport() } }
                     )
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)

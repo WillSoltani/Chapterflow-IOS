@@ -213,6 +213,29 @@ public protocol SocialRepository: Sendable {
     /// What the SERVER said about one report, as recorded by the dispatcher.
     func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState
 
+    /// The key of the most recent report this account filed, from durable state.
+    ///
+    /// A report's outcome must stay answerable after the screen that filed it is
+    /// gone. Held only in a model, `.confirmed` and `.failed` are unreachable in
+    /// production no matter what the server says.
+    ///
+    /// - Parameter targetUserId: the person a surface is showing, so it reports
+    ///   on the report it actually filed about them. `nil` asks about the
+    ///   account's most recent report, whoever it named.
+    func latestReportKey(targetUserId: String?) async -> String?
+
+    /// Puts a refused report back in the drainable set so the next drain sends it
+    /// again, and clears the refusal that described it.
+    ///
+    /// Returns `false` when there was nothing held to retry — in which case the
+    /// caller must not imply that anything was retried.
+    @discardableResult
+    func retryReport(reportKey: String) async -> Bool
+
+    /// The same for a refused block or unblock.
+    @discardableResult
+    func retryBlock(userId: String) async -> Bool
+
     // MARK: - Referrals
 
     /// Fetches the authenticated user's referral programme profile.

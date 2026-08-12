@@ -20,9 +20,13 @@ public actor LiveSocialRepository: SocialRepository {
     private let instanceID = UUID().uuidString
     private var sequence: UInt64 = 0
 
-    /// The server's own block list, or `nil` when it has never been read.
+    /// The server's own block list when there is nowhere durable to keep it —
+    /// previews and tests with no container. With a container the list lives on
+    /// disk (``SafetyJournal/cachedServerBlockedUserIDs()``), because an actor
+    /// property is gone at the next launch and the block would go with it.
+    ///
     /// `nil` is not an empty list: an unread list must never un-hide anybody.
-    private var serverBlockedUserIds: Set<String>?
+    private var inMemoryServerBlockedUserIds: Set<String>?
     /// Blocks and unblocks this instance has journaled. Redundant with the
     /// journal in production; the fallback when no durable container exists
     /// (previews), so an in-session block still takes effect.
@@ -246,17 +250,23 @@ public actor LiveSocialRepository: SocialRepository {
 
     /// The acting account's blocked set, assembled from durable state only.
     ///
-    /// Three sources, in order of authority:
-    /// 1. the server list, when it has been read (`nil` means unread, which is
-    ///    never treated as "nobody is blocked");
-    /// 2. what the dispatcher recorded the server as having applied;
+    /// Three sources, applied in that order so the most recent statement about a
+    /// person wins:
+    /// 1. the last authoritative list, read back from disk rather than from
+    ///    memory (`nil` means unread, which is never treated as "nobody is
+    ///    blocked");
+    /// 2. what the dispatcher recorded the server as having APPLIED since — an
+    ///    unblock the server accepted must not be undone by a list read before
+    ///    it, and a block it accepted must not wait on the next list read;
     /// 3. what the user has asked for and is still owed — including work the
     ///    server refused, because a refused block is still a block the user
     ///    asked for and un-hiding that person is the one direction this must
     ///    never fail in.
     public func blockedUserIds() async -> Set<String> {
-        var result = serverBlockedUserIds ?? []
-        result.formUnion(journal.serverConfirmedBlockedUserIDs())
+        var result = journal.cachedServerBlockedUserIDs() ?? inMemoryServerBlockedUserIds ?? []
+        for (userID, blocked) in journal.appliedBlockAnswers() {
+            if blocked { result.insert(userID) } else { result.remove(userID) }
+        }
         // Durable intent, oldest first — the last word about a person wins.
         for intent in journal.blockIntents() {
             if intent.blocked { result.insert(intent.userID) } else { result.remove(intent.userID) }
@@ -277,18 +287,37 @@ public actor LiveSocialRepository: SocialRepository {
         let response: BlockedUsersResponse = try await client.send(Endpoints.getBlockedUsers())
         let ids = Set(response.blockedUsers.map(\.userId))
         try workPermit.commit(ticket) {
-            serverBlockedUserIds = ids
-            // The authoritative read supersedes the dispatcher's per-person
-            // answers for everyone it can speak for, so a block lifted on another
-            // device does not stay in force here forever. People with work still
-            // queued are left alone: their answer has not been superseded yet.
-            let stillOwed = Set(journal.blockIntents().map(\.userID))
-            journal.consumeBlockAcknowledgements(
-                userIDs: ids.union(journal.serverConfirmedBlockedUserIDs())
-                    .subtracting(stillOwed)
-            )
+            inMemoryServerBlockedUserIds = ids
+            reconcile(serverBlockList: ids)
         }
         return response.blockedUsers
+    }
+
+    /// Files an authoritative block list and retires the acknowledgements it
+    /// accounts for.
+    ///
+    /// Order is the whole point. The list is cached FIRST, and nothing is retired
+    /// unless that write succeeded: once the dispatcher applies a block it
+    /// deletes the row, leaving the acknowledgement as the only durable evidence
+    /// the block exists, so retiring one against a list held in memory would
+    /// leave the block resting on nothing at all by the next launch.
+    ///
+    /// Even with the list on disk, only the answers it AGREES with are retired.
+    /// A list generated before the block landed is stale, not contradictory — it
+    /// simply has not heard — and treating its silence as a supersession is
+    /// precisely how an accepted block disappears. So a `block:` answer is
+    /// retired only when the person is on the fresh list, and an `unblock:`
+    /// answer only when they are not; anyone with work still queued is left
+    /// alone, because their answer has not been superseded yet either.
+    private func reconcile(serverBlockList ids: Set<String>) {
+        guard journal.cacheServerBlockedUserIDs(ids) else { return }
+        let stillOwed = Set(journal.blockIntents().map(\.userID))
+        let reconciled = journal.appliedBlockAnswers()
+            .filter { userID, blocked in
+                !stillOwed.contains(userID) && blocked == ids.contains(userID)
+            }
+            .keys
+        journal.consumeBlockAcknowledgements(userIDs: reconciled)
     }
 
     /// Records a moderation report durably and returns the key the reporting
@@ -317,12 +346,44 @@ public actor LiveSocialRepository: SocialRepository {
             ),
             payload: payload
         )
-        try workPermit.commit(ticket) {}
+        try workPermit.commit(ticket) {
+            // Remembered on disk so the outcome stays answerable after this
+            // screen — and this launch — is gone. Without it the only state a
+            // report can ever be seen in is the one it starts in.
+            journal.rememberLatestReport(reportKey: key, targetUserID: targetUserId)
+        }
         return key
     }
 
     public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
         journal.reportState(reportKey: reportKey)
+    }
+
+    public func latestReportKey(targetUserId: String?) async -> String? {
+        journal.latestReportKey(targetUserID: targetUserId)
+    }
+
+    /// Puts a refused report back in the drainable set.
+    ///
+    /// The engine's pending fetch excludes quarantined rows and there is no other
+    /// route back in, so a retry that only re-read the same verdict would be a
+    /// control that does nothing. Returns whether anything was actually re-armed.
+    @discardableResult
+    public func retryReport(reportKey: String) async -> Bool {
+        rearm { journal.rearmReport(reportKey: reportKey) }
+    }
+
+    /// The same for a refused block or unblock.
+    @discardableResult
+    public func retryBlock(userId: String) async -> Bool {
+        rearm { journal.rearmBlock(userID: userId) }
+    }
+
+    /// Re-arms under the session permit: retrying is a durable write, and account
+    /// A's held work must never be re-armed after B has taken the session.
+    private func rearm(_ operation: () -> Bool) -> Bool {
+        guard let ticket = try? workPermit.begin() else { return false }
+        return (try? workPermit.commit(ticket, operation)) ?? false
     }
 
     private func nextSequence() -> UInt64 {

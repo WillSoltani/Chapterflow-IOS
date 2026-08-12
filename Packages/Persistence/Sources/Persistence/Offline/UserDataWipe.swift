@@ -70,6 +70,13 @@ public enum UserDataWipe {
         let outcomePrefix = MutationOutcomeLedger.accountPrefix(userId: uid)
         try context.delete(model: CachedKeyValue.self,
                            where: #Predicate<CachedKeyValue> { $0.key.starts(with: outcomePrefix) })
+        // Everything else this account owns in the key-value cache — cached
+        // authoritative lists and pointers to its own work. Account-keyed rather
+        // than account-columned, so an erasure that skipped this prefix would
+        // leave one account's data behind for the device's next user.
+        let accountPrefix = AccountScopedCache.prefix(userId: uid)
+        try context.delete(model: CachedKeyValue.self,
+                           where: #Predicate<CachedKeyValue> { $0.key.starts(with: accountPrefix) })
         try context.save()
     }
 
@@ -118,6 +125,10 @@ public enum UserDataWipe {
         // for a journal row the server already acknowledged, so dropping it at
         // sign-out would let the same work be offered — and applied — again when
         // the account signs back in.
+        // The account-scoped key-value cache is retained for the same reason and
+        // one more: it holds the cached block list, which is the only thing
+        // keeping a blocked person hidden once their block has been applied and
+        // its row deleted. Signing out must not un-hide anybody.
         try context.save()
 
         let retained = try context.fetchCount(
@@ -163,6 +174,11 @@ extension BackgroundStore {
         try modelContext.delete(
             model: CachedKeyValue.self,
             where: #Predicate<CachedKeyValue> { $0.key.starts(with: outcomePrefix) }
+        )
+        let accountPrefix = AccountScopedCache.prefix(userId: uid)
+        try modelContext.delete(
+            model: CachedKeyValue.self,
+            where: #Predicate<CachedKeyValue> { $0.key.starts(with: accountPrefix) }
         )
         try modelContext.save()
     }

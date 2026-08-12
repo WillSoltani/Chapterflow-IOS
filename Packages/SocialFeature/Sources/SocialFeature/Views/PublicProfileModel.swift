@@ -59,17 +59,34 @@ public final class PublicProfileModel {
 
     public func load() async {
         phase = .loading
+        // This screen is reachable by deep link in a session where nothing else
+        // has read the block list yet, so it asks for one itself. A failure is
+        // tolerated: the durable blocked set below is authoritative for this
+        // device, and a list that could not be read is not a list of nobody.
+        _ = try? await repository.refreshBlockedUsers()
+        await refreshSafetyState()
         do {
-            async let profileResult = repository.getPublicProfile(userId: userId)
-            async let blockedResult = repository.isBlocked(userId: userId)
-            profile = try await profileResult
-            isBlocked = await blockedResult
+            profile = try await repository.getPublicProfile(userId: userId)
             phase = .loaded
         } catch let appError as AppError {
             phase = .error(appError.errorDescription ?? appError.code)
         } catch {
             phase = .error(error.localizedDescription)
         }
+    }
+
+    /// Re-reads the durable answers about this person: whether they are blocked,
+    /// what the server did with that block, and what became of the last report.
+    ///
+    /// Called on appear and on every return to the foreground, because the drain
+    /// that settles any of it runs elsewhere and finishes without telling anyone.
+    public func refreshSafetyState() async {
+        isBlocked = await repository.isBlocked(userId: userId)
+        blockState = await repository.blockDeliveryState(userId: userId)
+        if reportKey == nil {
+            reportKey = await repository.latestReportKey(targetUserId: userId)
+        }
+        await refreshReportState()
     }
 
     // MARK: - Safety actions
@@ -147,6 +164,23 @@ public final class PublicProfileModel {
     public func refreshReportState() async {
         guard let reportKey else { return }
         reportState = await repository.reportDeliveryState(reportKey: reportKey)
+    }
+
+    /// Retries a refused report about this person, then re-reads its state.
+    ///
+    /// The repository re-arms the held row first — re-reading alone could only
+    /// ever return the same refusal, which is a button that does nothing.
+    public func retryReport() async {
+        guard let reportKey else { return }
+        _ = await repository.retryReport(reportKey: reportKey)
+        reportState = await repository.reportDeliveryState(reportKey: reportKey)
+    }
+
+    /// The same for a block this account placed on this person that the server
+    /// refused. The person stays hidden throughout: only the delivery state moves.
+    public func retryBlock() async {
+        _ = await repository.retryBlock(userId: userId)
+        blockState = await repository.blockDeliveryState(userId: userId)
     }
 
     public func dismissSafetyError() { safetyError = nil }

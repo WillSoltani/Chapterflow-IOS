@@ -22,6 +22,10 @@ public actor FakeSocialRepository: SocialRepository {
     /// Delivery state the fake reports back for safety work, keyed by subject.
     private var reportStates: [String: SafetyDeliveryState] = [:]
     private var blockStates: [String: SafetyDeliveryState] = [:]
+    /// The report a fresh screen would ask about, as the durable pointer does —
+    /// for the account, and for each person reported.
+    private var storedLatestReportKey: String?
+    private var storedLatestReportKeyByTarget: [String: String] = [:]
     /// What a newly queued piece of safety work resolves to. `.queued` by
     /// default: recorded durably, nothing claimed about the server.
     private var simulatedServerAnswer: SafetyDeliveryState = .queued
@@ -323,11 +327,36 @@ public actor FakeSocialRepository: SocialRepository {
         recordedReports.append((targetUserId: targetUserId, reason: reason))
         let key = "fake-report-\(recordedReports.count)"
         reportStates[key] = simulatedServerAnswer
+        storedLatestReportKey = key
+        if let targetUserId, !targetUserId.isEmpty {
+            storedLatestReportKeyByTarget[targetUserId] = key
+        }
         return key
     }
 
     public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
         reportStates[reportKey] ?? .unknown
+    }
+
+    public func latestReportKey(targetUserId: String?) async -> String? {
+        guard let targetUserId, !targetUserId.isEmpty else { return storedLatestReportKey }
+        return storedLatestReportKeyByTarget[targetUserId]
+    }
+
+    /// Mirrors the live re-arm: a refused piece of work becomes owed again, and
+    /// a retry of anything else changes nothing and says so.
+    @discardableResult
+    public func retryReport(reportKey: String) async -> Bool {
+        guard reportStates[reportKey] == .failed else { return false }
+        reportStates[reportKey] = .queued
+        return true
+    }
+
+    @discardableResult
+    public func retryBlock(userId: String) async -> Bool {
+        guard blockStates[userId] == .failed else { return false }
+        blockStates[userId] = .queued
+        return true
     }
 
     /// Drives what a later delivery-state read reports, so a test can exercise

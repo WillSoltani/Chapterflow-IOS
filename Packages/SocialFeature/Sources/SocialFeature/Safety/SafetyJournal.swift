@@ -216,6 +216,11 @@ struct SafetyJournal: Sendable {
     ///
     /// `block:` and `unblock:` are separate subjects — opposite facts that must
     /// not overwrite each other — so the newer record wins.
+    ///
+    /// With no record and nothing owed, the account's cached authoritative list
+    /// answers: it is the server's own statement of who this account blocks, and
+    /// it is what the acknowledgement was retired in favour of. Saying `.unknown`
+    /// there would under-report a block the server demonstrably holds.
     func blockState(userID: String) -> SafetyDeliveryState {
         guard let container, let accountID, !accountID.isEmpty, !userID.isEmpty else {
             return .unknown
@@ -226,39 +231,21 @@ struct SafetyJournal: Sendable {
         )
         let mine = records.filter { $0.key.hasSuffix(":\(userID)") }
         guard let latest = mine.values.max(by: { $0.recordedAt < $1.recordedAt }) else {
-            return blockIntents().contains { $0.userID == userID } ? .queued : .unknown
+            if blockIntents().contains(where: { $0.userID == userID }) { return .queued }
+            return cachedServerBlockedUserIDs()?.contains(userID) == true ? .confirmed : .unknown
         }
         return latest.wasApplied ? .confirmed : .failed
-    }
-
-    /// The users the SERVER has confirmed as blocked, per the dispatcher's own
-    /// record — never inferred from which rows are gone.
-    func serverConfirmedBlockedUserIDs() -> Set<String> {
-        guard let container, let accountID, !accountID.isEmpty else { return [] }
-        let context = ModelContext(container)
-        let records = MutationOutcomeLedger.records(
-            userId: accountID, kind: .safetyBlock, in: context
-        )
-        // Latest settled answer per person, whichever direction it was about.
-        var latest: [String: LatestBlockAnswer] = [:]
-        for (subject, record) in records {
-            let parts = subject.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, !parts[1].isEmpty else { continue }
-            let userID = String(parts[1])
-            if let existing = latest[userID], existing.recordedAt >= record.recordedAt { continue }
-            latest[userID] = LatestBlockAnswer(
-                blocked: parts[0] == "block",
-                applied: record.wasApplied,
-                recordedAt: record.recordedAt
-            )
-        }
-        return Set(latest.filter { $0.value.blocked && $0.value.applied }.keys)
     }
 
     /// Drops the block answers a fresh authoritative block-list read has
     /// accounted for, so the record cannot outlive the gap it exists to bridge
     /// (a block lifted on another device would otherwise stay in force here
     /// forever).
+    ///
+    /// The caller decides who qualifies, and the bar is high: an acknowledgement
+    /// is the only durable evidence of a block whose row the dispatcher has
+    /// already deleted, so it may be retired only once a list that AGREES with it
+    /// is itself durable. See `LiveSocialRepository.reconcile(serverBlockList:)`.
     func consumeBlockAcknowledgements(userIDs: some Sequence<String>) {
         guard let container, let accountID, !accountID.isEmpty else { return }
         let subjects = userIDs.flatMap { ["block:\($0)", "unblock:\($0)"] }
@@ -300,7 +287,7 @@ struct SafetyJournalUnavailable: Error, Equatable {}
 // MARK: - Supporting types
 
 /// The most recent settled answer about blocking one person.
-private struct LatestBlockAnswer {
+struct LatestBlockAnswer {
     let blocked: Bool
     let applied: Bool
     let recordedAt: Date

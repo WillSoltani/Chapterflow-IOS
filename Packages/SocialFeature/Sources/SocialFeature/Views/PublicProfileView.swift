@@ -22,6 +22,10 @@ public struct PublicProfileView: View {
     /// hidden is suppressed even if the server returned a value.
     private let privacySettings: PrivacySettings?
 
+    /// A report or block filed here is settled by a drain this screen never
+    /// observes, so every return to the foreground re-asks what became of it.
+    @Environment(\.scenePhase) private var scenePhase
+
     public init(
         userId: String,
         repository: any SocialRepository,
@@ -78,6 +82,10 @@ public struct PublicProfileView: View {
             }
             .refreshable { await model.load() }
             .task { await model.load() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await model.refreshSafetyState() }
+            }
     }
 
     // MARK: - Content states
@@ -93,7 +101,7 @@ public struct PublicProfileView: View {
                 SafetyDeliveryBanner(
                     state: model.reportState,
                     subject: "Report",
-                    onRetry: { Task { await model.refreshReportState() } }
+                    onRetry: { Task { await model.retryReport() } }
                 )
                 .padding(.horizontal, .cfSpacing16)
 
@@ -131,8 +139,13 @@ public struct PublicProfileView: View {
 
             // The block is already in force here whatever the server says; this
             // says what the SERVER has done with it, so "blocked everywhere" is
-            // never implied before it is true.
-            SafetyDeliveryBanner(state: model.blockState, subject: "Block")
+            // never implied before it is true. Retrying re-arms the refused row;
+            // it never lifts the block, which stays in force either way.
+            SafetyDeliveryBanner(
+                state: model.blockState,
+                subject: "Block",
+                onRetry: { Task { await model.retryBlock() } }
+            )
         }
         .padding(.cfSpacing32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

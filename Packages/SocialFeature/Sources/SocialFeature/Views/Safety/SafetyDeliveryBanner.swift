@@ -12,7 +12,10 @@ import DesignSystem
 /// - **confirmed** — the server said it applied. Only reachable from the
 ///   dispatcher's own record, never from a row's disappearance.
 /// - **failed** — the server refused it, or it ran out of retries. Said plainly,
-///   with a retry, instead of being swallowed.
+///   with a retry, instead of being swallowed. The retry must RE-ARM the held
+///   row, not merely re-read its verdict: a refused row is excluded from the
+///   dispatcher's drainable set, so a re-read could only ever return the same
+///   refusal, and the button would be a control that does nothing (AGENTS §14).
 ///
 /// Shared by every surface that files a report, so the same fact never gets two
 /// different voices. Built on ``CFInlineStateView`` so the queued and failed
