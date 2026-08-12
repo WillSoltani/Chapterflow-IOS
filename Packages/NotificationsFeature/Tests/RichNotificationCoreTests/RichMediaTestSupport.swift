@@ -75,6 +75,42 @@ actor ScriptedByteSource: RichMediaByteSource {
     }
 }
 
+/// A gate a test opens to release work it has already cancelled.
+///
+/// Lets the cancellation edge be asserted deterministically: the test cancels
+/// the task, *then* opens the gate, so the work under test always observes
+/// `Task.isCancelled == true` instead of racing the cancel. Opening before
+/// waiting is safe — `wait()` returns immediately — and `open()` is called
+/// unconditionally, so a waiter can never be stranded and the test fails rather
+/// than hangs.
+final class TestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+        lock.lock()
+        isOpen = true
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for waiter in pending { waiter.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if isOpen {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+}
+
 /// A one-way latch readable from a test after `@Sendable` closures have run.
 final class TestFlag: @unchecked Sendable {
     private let lock = NSLock()

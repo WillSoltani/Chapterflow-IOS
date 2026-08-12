@@ -238,8 +238,15 @@ struct BoundedRichMediaLoaderTests {
     func cancellationIsDistinctFromFailure() async {
         let source = ScriptedByteSource(.mustNotBeCalled)
         let loader = BoundedRichMediaLoader(budget: Self.budget, source: source)
-        let task = Task { await loader.load(RichMediaFixtures.preparation()) }
+        // Cancel first, release second, so the loader always observes the
+        // cancellation rather than racing it.
+        let released = TestGate()
+        let task = Task {
+            await released.wait()
+            return await loader.load(RichMediaFixtures.preparation())
+        }
         task.cancel()
+        released.open()
 
         let outcome = await task.value
         #expect(outcome.refusal == .cancelled)
