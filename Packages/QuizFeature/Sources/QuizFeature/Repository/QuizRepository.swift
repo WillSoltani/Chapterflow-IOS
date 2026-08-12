@@ -6,10 +6,20 @@ import CoreKit
 public struct LoadedQuiz: Sendable {
     public let response: QuizResponse
     public let selectedAnswers: [String: String]
+    /// `true` only when this load actually reached the server on this call.
+    ///
+    /// A cache-served load answers nothing about an attempt this device already
+    /// sent, so callers must not treat it as server confirmation.
+    public let isServerConfirmed: Bool
 
-    public init(response: QuizResponse, selectedAnswers: [String: String] = [:]) {
+    public init(
+        response: QuizResponse,
+        selectedAnswers: [String: String] = [:],
+        isServerConfirmed: Bool = true
+    ) {
         self.response = response
         self.selectedAnswers = selectedAnswers
+        self.isServerConfirmed = isServerConfirmed
     }
 }
 

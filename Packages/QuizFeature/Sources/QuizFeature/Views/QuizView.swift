@@ -146,29 +146,36 @@ public struct QuizView: View {
 
     private var submitArea: some View {
         VStack(spacing: 0) {
-            if model.requiresSessionRefresh {
+            switch submitBanner {
+            case .refreshRequired:
                 refreshRequiredBanner
-            } else if !model.isOnline {
+            case .offline:
                 offlineBanner
-            } else if !model.allAnswered {
+            case .unanswered:
                 unansweredHint
+            case .none:
+                EmptyView()
             }
 
             Button {
-                Task {
-                    if model.requiresSessionRefresh {
-                        await model.load()
-                    } else {
-                        await model.submit()
-                    }
+                switch primaryAction {
+                case .continueUnlocked:
+                    onContinue()
+                case .refresh:
+                    Task { await model.load() }
+                case .saveDraft, .submit:
+                    Task { await model.submit() }
                 }
             } label: {
                 Group {
-                    if model.requiresSessionRefresh {
+                    switch primaryAction {
+                    case .continueUnlocked:
+                        Label("Continue", systemImage: "arrow.forward.circle")
+                    case .refresh:
                         Label("Refresh Quiz", systemImage: "arrow.clockwise")
-                    } else if !model.isOnline {
+                    case .saveDraft:
                         Label("Save Draft", systemImage: "square.and.arrow.down")
-                    } else {
+                    case .submit:
                         Text("Submit Quiz")
                     }
                 }
@@ -223,7 +230,7 @@ public struct QuizView: View {
 
     private var refreshRequiredBanner: some View {
         HStack(spacing: .cfSpacing8) {
-            Image(systemName: "arrow.clockwise.circle")
+            Image(systemName: Self.refreshBannerSymbol(isOnline: model.isOnline))
                 .font(.cfCaption)
                 .accessibilityHidden(true)
             Text(refreshRequiredMessage)
@@ -236,8 +243,73 @@ public struct QuizView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Matches the banner glyph to what is actually blocking the refresh, so
+    /// the icon never promises an action the connection cannot support.
+    static func refreshBannerSymbol(isOnline: Bool) -> String {
+        isOnline ? "arrow.clockwise.circle" : "wifi.slash"
+    }
+
+    /// Which single banner sits above the sticky button.
+    ///
+    /// Exactly one renders, so the screen can never show the offline
+    /// "tap Submit Quiz" instruction and a "refresh first" notice at once.
+    enum SubmitBanner: Equatable {
+        case refreshRequired
+        case offline
+        case unanswered
+        case none
+    }
+
+    private var submitBanner: SubmitBanner {
+        Self.submitBanner(
+            requiresServerRefresh: model.requiresServerRefresh,
+            isOnline: model.isOnline,
+            allAnswered: model.allAnswered
+        )
+    }
+
+    static func submitBanner(
+        requiresServerRefresh: Bool,
+        isOnline: Bool,
+        allAnswered: Bool
+    ) -> SubmitBanner {
+        if requiresServerRefresh { return .refreshRequired }
+        if !isOnline { return .offline }
+        if !allAnswered { return .unanswered }
+        return .none
+    }
+
     private var refreshRequiredMessage: String {
-        switch model.session?.status {
+        Self.refreshRequiredMessage(
+            isOnline: model.isOnline,
+            unverified: model.submissionIsUnverified,
+            recorded: model.serverRecordedAttempt,
+            sessionStatus: model.session?.status
+        )
+    }
+
+    /// Explains, in the state actually on screen, what refreshing will settle.
+    static func refreshRequiredMessage(
+        isOnline: Bool,
+        unverified: Bool,
+        recorded: QuizModel.ServerRecordedAttempt?,
+        sessionStatus: QuizSessionStatus?
+    ) -> String {
+        if recorded == .passed || sessionStatus == .passed {
+            return String(localized: "This quiz is complete on the server.")
+        }
+        guard isOnline else {
+            return String(
+                localized: "You're offline. Nothing here is lost — reconnect to refresh this quiz from the server."
+            )
+        }
+        if unverified {
+            return String(localized: "Refresh to find out whether the server recorded that attempt.")
+        }
+        if recorded == .recordedAwaitingRetry, sessionStatus != .cooldown {
+            return String(localized: "Refresh to see where this chapter stands.")
+        }
+        switch sessionStatus {
         case .passed:
             return String(localized: "This quiz is complete on the server.")
         case .cooldown:
@@ -247,14 +319,65 @@ public struct QuizView: View {
         }
     }
 
+    /// Renders one submission notice. The symbol and the spoken prefix keep
+    /// "not confirmed yet" legibly distinct from "the server answered you" —
+    /// neither is ever styled as a grading verdict.
     private func submitNotice(_ message: String) -> some View {
-        Label(message, systemImage: "info.circle")
+        Label(message, systemImage: noticeSymbol)
             .font(.cfCallout)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.cfSpacing12)
             .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
             .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(noticeAccessibilityPrefix). \(message)")
+    }
+
+    private var noticeSymbol: String {
+        Self.noticeSymbol(
+            unverified: model.submissionIsUnverified,
+            recorded: model.serverRecordedAttempt
+        )
+    }
+
+    private var noticeAccessibilityPrefix: String {
+        Self.noticeAccessibilityPrefix(
+            unverified: model.submissionIsUnverified,
+            recorded: model.serverRecordedAttempt
+        )
+    }
+
+    static func noticeSymbol(
+        unverified: Bool,
+        recorded: QuizModel.ServerRecordedAttempt?
+    ) -> String {
+        if unverified { return "arrow.triangle.2.circlepath" }
+        switch recorded {
+        case .passed: return "checkmark.seal"
+        case .recordedAwaitingRetry: return "clock.arrow.circlepath"
+        case nil: return "info.circle"
+        }
+    }
+
+    static func noticeAccessibilityPrefix(
+        unverified: Bool,
+        recorded: QuizModel.ServerRecordedAttempt?
+    ) -> String {
+        if unverified { return String(localized: "Not confirmed by the server yet") }
+        switch recorded {
+        case .passed, .recordedAwaitingRetry:
+            return String(localized: "Recorded by the server")
+        case nil:
+            return String(localized: "Quiz notice")
+        }
+    }
+
+    /// Spoken name for the refresh button, including why it is unavailable —
+    /// the disabled trait alone does not explain a missing connection.
+    static func refreshAccessibilityLabel(isOnline: Bool) -> String {
+        isOnline
+            ? String(localized: "Refresh quiz from the server")
+            : String(localized: "Refresh quiz from the server. Unavailable while offline")
     }
 
     private var unansweredHint: some View {
@@ -271,18 +394,76 @@ public struct QuizView: View {
     }
 
     private var submitAccessibilityLabel: String {
-        if model.requiresSessionRefresh { return "Refresh quiz from the server" }
-        if !model.isOnline { return "Save quiz draft on this device. Grading requires a connection" }
-        if !model.allAnswered {
-            let answered = model.selectedAnswers.count
-            let total = model.session?.questions.count ?? 0
-            return "Submit — \(answered) of \(total) answered"
+        switch primaryAction {
+        case .continueUnlocked:
+            return "Continue. The server has recorded a passing attempt and unlocked the next chapter"
+        case .refresh:
+            return Self.refreshAccessibilityLabel(isOnline: model.isOnline)
+        case .saveDraft:
+            return "Save quiz draft on this device. Grading requires a connection"
+        case .submit:
+            if !model.allAnswered {
+                let answered = model.selectedAnswers.count
+                let total = model.session?.questions.count ?? 0
+                return "Submit — \(answered) of \(total) answered"
+            }
+            return "Submit Quiz"
         }
-        return "Submit Quiz"
+    }
+
+    /// The single action the sticky button performs, chosen from server truth
+    /// first: a confirmed pass with a confirmed unlock is never re-submittable.
+    enum PrimaryAction: Equatable {
+        case continueUnlocked
+        case refresh
+        case saveDraft
+        case submit
+    }
+
+    private var primaryAction: PrimaryAction {
+        Self.primaryAction(
+            recorded: model.serverRecordedAttempt,
+            unlockConfirmed: model.serverConfirmedUnlockedNextChapter,
+            requiresServerRefresh: model.requiresServerRefresh,
+            isOnline: model.isOnline
+        )
+    }
+
+    static func primaryAction(
+        recorded: QuizModel.ServerRecordedAttempt?,
+        unlockConfirmed: Bool,
+        requiresServerRefresh: Bool,
+        isOnline: Bool
+    ) -> PrimaryAction {
+        if recorded == .passed, unlockConfirmed { return .continueUnlocked }
+        if requiresServerRefresh { return .refresh }
+        if !isOnline { return .saveDraft }
+        return .submit
     }
 
     private var primaryActionEnabled: Bool {
-        model.requiresSessionRefresh || model.canSubmit
+        Self.primaryActionEnabled(
+            primaryAction,
+            isOnline: model.isOnline,
+            canSubmit: model.canSubmit
+        )
+    }
+
+    static func primaryActionEnabled(
+        _ action: PrimaryAction,
+        isOnline: Bool,
+        canSubmit: Bool
+    ) -> Bool {
+        switch action {
+        case .continueUnlocked:
+            return true
+        case .refresh:
+            // Only the server can settle this state; an enabled button that
+            // provably cannot reach it would be an unwired affordance.
+            return isOnline
+        case .saveDraft, .submit:
+            return canSubmit
+        }
     }
 
     // MARK: - Submitting spinner

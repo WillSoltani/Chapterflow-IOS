@@ -51,7 +51,7 @@ public actor LiveQuizRepository: QuizRepository {
 
         guard isConnected() else {
             guard let cached else { throw AppError.offline }
-            return cached
+            return cached  // already flagged `isServerConfirmed: false`
         }
 
         do {
@@ -86,7 +86,8 @@ public actor LiveQuizRepository: QuizRepository {
         )
         return LoadedQuiz(
             response: response,
-            selectedAnswers: document.answers(matching: document.session)
+            selectedAnswers: document.answers(matching: document.session),
+            isServerConfirmed: false
         )
     }
 
@@ -221,6 +222,11 @@ public actor LiveQuizRepository: QuizRepository {
             }) != nil
             return .graded(result, draftCleared: draftCleared)
         } catch let error as AppError where error.code == "quiz_session_stale" {
+            // The submit POST suspended; this account's session may have ended
+            // while it was in flight. Re-validate before spending a second
+            // request, so nothing is ever fetched or posted for a signed-out
+            // account (the local commit below is guarded by the same ticket).
+            try workPermit.validate(ticket)
             let refreshed: QuizResponse = try await client.send(
                 Endpoints.getQuiz(bookId: bookId, n: n, tone: session.tone?.rawValue)
             )
