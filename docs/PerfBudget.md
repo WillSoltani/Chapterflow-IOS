@@ -460,14 +460,24 @@ Pro / iOS 26.5, `-parallel-testing-enabled NO`, clean install:
   on the **second** drag, 2 runs of 2, with the same signature: `App event loop
   idle notification not received` at t≈14 s, then three 30 s `Find the "Chapter
   position" Slider` retries and a failed accessibility snapshot at t≈289 s.
-- `ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` is
+- `ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` was
   intermittent on the same gesture: **1 run of 2 passed end to end** — three
   drags, a banked mid-chapter position, and an exact resume across a relaunch —
   and the other wedged inside a drag with `process main thread busy for 30.0s`.
+  That journey no longer drags: it reaches its mid-chapter position by jumping
+  to a note from the highlights list, which is a product path a finger can drive
+  and one this stall does not touch, so it now runs unconditionally and passes
+  (55.7 s). The assertion it was kept for is unchanged; only the gesture that
+  gets it mid-chapter is.
 
 The passing run is worth recording: when the gesture does not stall, the drag
 path banks its position and resumes exactly, so nothing downstream of the
 gesture is broken. What remains is this layout stall alone.
+
+**What it still blocks.** One journey:
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`, which
+has to read all the way to the chapter-end quiz CTA and can only get there by
+dragging.
 
 **Owner.** Unassigned — still needs a reader-performance work package: capture an
 Instruments SwiftUI/Hangs trace during a scroll-to-quiz-CTA run, then flatten the
@@ -498,12 +508,37 @@ still loading, so an `onChange` observer never fired for it at all.
 XCUITest lane instead of reporting as skipped, and both journeys pass on iPhone
 17 Pro / iOS 26.5: the highlights list's jump-to-note moves the read percentage
 off the chapter-opening value (26.4 s), and a page turn does the same (13.2 s).
-Full lane on the fixed reader: **41 tests, 4 skipped, 0 failures** — the four
-being the two real-API smokes and the two journeys `READER-SCROLL-STALL` still
-blocks. Unit-level pins that fail fast are in
+`ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` — the restore
+half, and the only lane that covers it — now runs too: re-routed off the drag
+that `READER-SCROLL-STALL` wedges and onto the jump-to-note path, it reaches a
+mid-chapter position, is killed, relaunched, and comes back to exactly that
+position (55.7 s). Full lane on the fixed reader: **41 tests, 3 skipped, 0
+failures** in 539.4 s — the three being the two real-API smokes and the one
+journey `READER-SCROLL-STALL` still blocks. Unit-level pins that fail fast are in
 `Packages/ReaderFeature/Tests/ReaderFeatureTests/ReaderPositionSignalTests.swift`,
 including the exact geometry this defect turned on (a seek that leaves an 8 pt
 sliver of the previous block on screen must still report the block seeked to).
+
+**Red-team: each mechanism reverted on its own, and what went red.** Reversions
+1–3 and 5 in the package tests (`swift test --package-path Packages/ReaderFeature
+--parallel`, ~75 s), 4 on the simulator, all against the fixed tree with only the
+named line changed:
+
+| Reverted | Lane that fails | Fails as |
+|---|---|---|
+| `reportVisibleTopBlock` stores the index as given (clamp + `private(set)` dropped) | package tests | "a position outside the chapter is clamped, never stored as given" — stores 9 999 and −3 |
+| `ReaderTopBlockProbe.isAtTopReadingLine` → "topmost visible block" (`maxY > 0`) | package tests | 4 tests, including the 8 pt-sliver case this defect turned on, and "contiguous blocks name exactly one block at the reading line" (5 claim it) |
+| `ReaderPagination` publishes page indices as block indices | package tests | "every page reports the block it starts on…" (`[0, 1, 2]` ≠ `[0, 2, 5]`) and the clamp test |
+| `ReaderScrollColumn`'s `.task(id:)` seek → `.onChange` | XCUITest | `testTheExactReadPositionSurvivesRelaunch` fails at 86.5 s: `Timed out after 40s waiting for: the reader to resume at exactly 9 percent read` — the relaunched reader is back at the top of a chapter it was 9 % into, which is the restore the `onChange` observer never sees |
+| the report removed from `ReaderControlSurface.pageSelection` | package tests | "turning a page moves the reader's measured position" and "a seek in paginated reading turns to the anchor's page and reports it" |
+
+That red-team is why the last two rows exist at all. As first shipped, reverting
+either of those two turned **nothing** red: the paginated pin called the sink
+directly instead of writing the page, and the only test that could have caught
+the `.task(id:)` regression was skipped. Both are now covered — paging by two
+pins that go through the production write path and are not `#if os(iOS)` (the
+committed `swift test` lane runs the packages on macOS, so an iOS-gated test in a
+package is not a lane), and the restore path by the re-routed resume journey.
 
 The original finding follows, unedited.
 
@@ -593,13 +628,20 @@ mid-chapter.
 `READER-SCROLL-STALL` and `READER-PAGEMODE-POSITION-DEAD` there is no way —
 gesture or seam — to give the reader a position it has measured.
 
-*Update after the fix.* Both journeys reach their mid-chapter position by
-**dragging**, so both are still blocked — by `READER-SCROLL-STALL` alone, which
-is what they now name (`JourneyTestCase.skipBlockedByScrollStall`). The
-expectation in the line below turned out to be wrong: fixing the position signal
-did not re-enable them, because the gesture they use is the one that wedges.
-What it did re-enable is `ReaderPositionPathsJourneyTests`, which drives the two
-product paths a UI test can reach without dragging, and those now run and pass.
+*Update after the fix.* Both journeys reached their mid-chapter position by
+**dragging**, so fixing the position signal did not on its own re-enable either
+— the gesture they used is the one that wedges, and the expectation in the line
+below was wrong about that. What it re-enabled directly is
+`ReaderPositionPathsJourneyTests`, which drives the two product paths a UI test
+can reach without dragging.
+
+*Update after the red-team.* `testTheExactReadPositionSurvivesRelaunch` runs too
+now. It does not need the drag — only a mid-chapter position — so it takes the
+jump-to-note path the journeys above proved, and it is the only lane that
+exercises a *restore*. One journey is still skipped and still names
+`READER-SCROLL-STALL` (`JourneyTestCase.skipBlockedByScrollStall`):
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`, which
+has to read all the way to the chapter-end quiz CTA.
 
 **Owner.** Fixed by WP-READER-SEEK-01. *(Filed as: "Fixing `READER-SEEK-DEAD`
 alone re-enables both journeys even if the scroll stall is still open, so it is
@@ -612,9 +654,13 @@ the two journeys that do not drag.)*
 
 **Fix.** `ReaderPagination` is now the one mapping between blocks and pages, held
 next to `blocks` on `ReaderControlsModel` and rebuilt with them. Every page
-change — a swipe, or a seek the control surface turns into a page turn — reports
-the first block index of the page now on screen through the same sink the
-scrolling column reports through. The reported block is the page's first block:
+change — a swipe, which is `TabView` writing its selection, or a seek, which
+`ReaderControlSurface.seekPaginatedReadingToPendingAnchor()` turns into a page
+turn — goes through one binding, `ReaderControlSurface.pageSelection`, and that
+setter reports the first block index of the page now on screen through the same
+sink the scrolling column reports through. One write site rather than each mover
+of the page remembering to report for itself. The reported block is the page's
+first block:
 the top of what the page turn actually brought on screen, a floor the reader has
 demonstrably reached rather than an estimate of how much of a scrolling page they
 went on to read. A reader who switches presentation mid-chapter keeps their

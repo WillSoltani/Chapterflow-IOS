@@ -96,12 +96,15 @@ class JourneyTestCase: CFUITestCase {
     /// The reader's *position* defects are fixed (WP-READER-SEEK-01): every
     /// product path that moves the reader — a seek, a jump to a note, a page
     /// turn — now reports the block it actually landed on, and
-    /// ``ReaderPositionPathsJourneyTests`` runs unconditionally to prove it.
+    /// ``ReaderPositionPathsJourneyTests`` runs unconditionally to prove it, and
+    /// ``ExactResumeJourneyTests/testTheExactReadPositionSurvivesRelaunch()`` —
+    /// re-routed onto the jump-to-note path — proves the restore half.
+    ///
     /// What is still open is the **gesture** path: a sustained drag over the
-    /// reading column wedges the app's main thread inside SwiftUI layout. The
-    /// journeys below reach their mid-chapter position by dragging, so they are
-    /// still blocked — by one defect now, named, and by nothing to do with the
-    /// position signal.
+    /// reading column wedges the app's main thread inside SwiftUI layout. What
+    /// is left blocked is what genuinely needs that gesture — reading to the
+    /// chapter-end quiz CTA — so this constant now gates one journey, by one
+    /// named defect, and by nothing to do with the position signal.
     static let runsJourneysBlockedByScrollStall = false
 
     /// Skips a journey a product defect currently makes impossible, naming it.

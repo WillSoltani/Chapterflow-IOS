@@ -215,9 +215,71 @@ struct ReaderPositionSignalTests {
         )
     }
 
+    /// Turning a page — the write a swipe makes — moves the reader's measured
+    /// position to the block that page starts on.
+    ///
+    /// Driven through `pageSelection`, the binding paginated reading is handed
+    /// and `TabView` writes, so this is the production path rather than a call
+    /// to the sink placed next to it. Take the report out of that setter and
+    /// this is red, which is the regression that shipped: pages turned, the
+    /// chapter went by, and the product recorded that the reader never left the
+    /// block it opened on (`READER-PAGEMODE-POSITION-DEAD`).
+    @MainActor
+    @Test("turning a page moves the reader's measured position")
+    func turningAPageReportsThePageItLandsOn() throws {
+        let model = try Self.makeModel("pages.turn")
+        model.readingMode = .paginate
+        let surface = ReaderControlSurface(model: model)
+        try #require(model.pagination.pageCount > 1, "the fixture must have a page to turn to")
+
+        surface.pageSelection.wrappedValue = 1
+
+        #expect(
+            model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: 1),
+            "turning a page measures a position that never reaches the model"
+        )
+        #expect(model.readPercent > 0)
+    }
+
+    /// A seek arrives in paginated reading as a page turn, and reports the page
+    /// it turned to — the four writers of `pendingScrollAnchor` bank in pages
+    /// exactly as they do in the scrolling column.
+    @MainActor
+    @Test("a seek in paginated reading turns to the anchor's page and reports it")
+    func seekInPaginatedReadingReportsThePageItTurnsTo() throws {
+        let model = try Self.makeModel("pages.seek")
+        model.readingMode = .paginate
+        let surface = ReaderControlSurface(model: model)
+
+        let anchor = model.blocks.count - 1
+        let anchorPage = model.pagination.page(containingBlock: anchor)
+        try #require(anchorPage > 0, "the anchor must be on a page the reader is not already on")
+
+        model.pendingScrollAnchor = anchor
+        surface.seekPaginatedReadingToPendingAnchor()
+
+        #expect(
+            model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: anchorPage),
+            "a seek turns the page without the reader's position following it"
+        )
+        #expect(
+            model.pendingScrollAnchor == nil,
+            "a consumed anchor must be cleared, or the next seek to it is swallowed"
+        )
+    }
+
 #if os(iOS)
-    /// Paginated reading is handed the same sink, and the page it reports
-    /// through is the page's own first block.
+    /// The paginated view the reader actually builds is handed that reporting
+    /// binding, and not a plain one.
+    ///
+    /// Hand it `$paginatedPage` directly — the state it used to get — and this
+    /// is red while every other test in this file stays green: the pager works
+    /// perfectly and reports nothing.
+    ///
+    /// `ReaderPaginatedView` is iOS-only (`TabView(.page)`), so this test is
+    /// compiled out of the committed `swift test` lane, which runs the packages
+    /// on macOS. It is the two tests above — neither of which touches an
+    /// iOS-only type — that gate paginated reading's position on every lane.
     @MainActor
     @Test("paginated reading is wired to the reader's position sink")
     func paginatedViewIsWiredToTheSink() throws {
@@ -230,10 +292,9 @@ struct ReaderPositionSignalTests {
             "paginated reading is not mounted by ReaderControlSurface"
         )
 
-        let secondPage = model.pagination.firstBlockIndex(ofPage: 1)
-        pages.reportTopBlock(secondPage)
+        pages.$currentPage.wrappedValue = 1
         #expect(
-            model.currentTopBlockIndex == secondPage,
+            model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: 1),
             "turning a page measures a position that never reaches the model"
         )
     }

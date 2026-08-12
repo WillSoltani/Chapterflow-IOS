@@ -9,40 +9,41 @@ import DesignSystem
 /// right to advance through pages — same content as the scroll view, arranged
 /// for a focused, page-at-a-time reading experience.
 ///
-/// **Paging is reading, so paging reports a position.** Every page change —
-/// a swipe, or a seek the control surface turns into a page — reports the first
-/// block index of the page now on screen through ``reportTopBlock``, the same
-/// sink the scrolling column reports through. Before that this view was handed a
-/// page binding and nothing else, and a reader could page through a whole
-/// chapter while the product recorded that they never left the first block
+/// **Paging is reading, so paging reports a position.** Turning a page is the
+/// reader moving through the chapter, and the only record of where they are is
+/// ``currentPage`` — so this view writes every page change through that binding
+/// and nothing else, and the binding it is handed
+/// (`ReaderControlSurface.pageSelection`) is what reports the block the page
+/// starts on. Before that this view was handed a page number and no way back to
+/// a block, and a reader could page through a whole chapter while the product
+/// recorded that they never left the first one
 /// (`READER-PAGEMODE-POSITION-DEAD`).
 ///
-/// The reported block is the page's **first** block: it is the block at the top
-/// of what the page turn actually brought on screen. A page taller than the
-/// screen scrolls inside itself, and that further movement is not measured here —
-/// the reported position is a floor the reader has demonstrably reached, never
-/// an estimate of how much of the page they went on to read.
+/// Nothing here decides what a page *means* in blocks: ``ReaderPagination`` is
+/// the one map, read by this view for its content and by the control surface for
+/// the position, so a page and a block index can never name two different places.
 public struct ReaderPaginatedView: View {
     private let blocks: [ReaderBlock]
     private let pagination: ReaderPagination
-    @Binding private var currentPage: Int
     private let appearance: ReadingAppearance
 
-    /// Called with the block index at the top of the page now on screen.
-    let reportTopBlock: (Int) -> Void
+    /// The page on screen.
+    ///
+    /// Internal rather than private so a test can drive the same write a swipe
+    /// makes — `TabView` writing its selection — and prove the reader's measured
+    /// position follows it, without a simulator.
+    @Binding var currentPage: Int
 
     public init(
         blocks: [ReaderBlock],
         pagination: ReaderPagination,
         currentPage: Binding<Int>,
-        appearance: ReadingAppearance,
-        reportTopBlock: @escaping (Int) -> Void
+        appearance: ReadingAppearance
     ) {
         self.blocks = blocks
         self.pagination = pagination
         self._currentPage = currentPage
         self.appearance = appearance
-        self.reportTopBlock = reportTopBlock
     }
 
     public var body: some View {
@@ -64,10 +65,6 @@ public struct ReaderPaginatedView: View {
             }
         }
         .readerAppearance(appearance)
-        // The reader has been carried somewhere: say so, whoever turned the page.
-        .onChange(of: currentPage) { _, page in
-            reportTopBlock(pagination.firstBlockIndex(ofPage: page))
-        }
     }
 
     // MARK: - Page content

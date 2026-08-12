@@ -171,19 +171,14 @@ public struct ReaderControlSurface: View {
             ReaderPaginatedView(
                 blocks: model.blocks,
                 pagination: model.pagination,
-                currentPage: $paginatedPage,
-                appearance: appearance,
-                reportTopBlock: positionSink
+                currentPage: pageSelection,
+                appearance: appearance
             )
             // A seek reaches paginated reading as a page turn. Same anchor, same
             // four writers; `.task(id:)` rather than `.onChange` so an anchor
             // that is already set when this view is built — the saved-position
             // restore — is honoured instead of being missed.
-            .task(id: model.pendingScrollAnchor) {
-                guard let anchor = model.pendingScrollAnchor else { return }
-                paginatedPage = model.pagination.page(containingBlock: anchor)
-                model.clearPendingAnchor()
-            }
+            .task(id: model.pendingScrollAnchor) { seekPaginatedReadingToPendingAnchor() }
 #else
             scrollContent(appearance: appearance)
 #endif
@@ -203,6 +198,46 @@ public struct ReaderControlSurface: View {
     /// screen. Both of them measure a position; neither of them owns one.
     private var positionSink: (Int) -> Void {
         { [model] index in model.reportVisibleTopBlock(index) }
+    }
+
+    // MARK: - Paginated reading's position
+
+    /// The page paginated reading is on — and, because the page *is* what the
+    /// reader can see in that mode, the one write that moves the reader there.
+    ///
+    /// Every page change goes through this setter: a swipe, which is `TabView`
+    /// writing its selection, and a seek, which is
+    /// ``seekPaginatedReadingToPendingAnchor()`` below. So paging reports the
+    /// block it landed on exactly once and from one place, rather than each
+    /// mover of the page remembering to report for itself —
+    /// `READER-PAGEMODE-POSITION-DEAD` was every one of them forgetting.
+    ///
+    /// The reported block is the page's **first** block: the block at the top of
+    /// the page now on screen. A page taller than the screen scrolls inside
+    /// itself and that further movement is not measured here, so the reported
+    /// position is a floor the reader has demonstrably reached and never an
+    /// estimate of how much of the page they went on to read.
+    var pageSelection: Binding<Int> {
+        Binding(
+            get: { paginatedPage },
+            set: { page in
+                paginatedPage = page
+                positionSink(model.pagination.firstBlockIndex(ofPage: page))
+            }
+        )
+    }
+
+    /// Turns a pending seek into a page turn.
+    ///
+    /// The anchor is a block index — the one currency every seek in the app
+    /// speaks — and ``ReaderPagination`` is the only thing that knows which page
+    /// holds it. Turning to that page reports through ``pageSelection`` like any
+    /// other page change, so a scrubber drag, a jump to a note, a depth switch
+    /// and a saved-position restore all bank in paginated mode too.
+    func seekPaginatedReadingToPendingAnchor() {
+        guard let anchor = model.pendingScrollAnchor else { return }
+        pageSelection.wrappedValue = model.pagination.page(containingBlock: anchor)
+        model.clearPendingAnchor()
     }
 
     // MARK: - Toolbar layer
