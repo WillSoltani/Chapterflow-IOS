@@ -206,18 +206,30 @@ struct FakeSocialRepositorySafetyTests {
         #expect(recorded[0].reason == .harassment)
     }
 
-    @Test("submitReport returns a reportId")
-    func submitReportReturnsId() async throws {
+    // WP-SAFE-02 contract change, recorded rather than quietly dropped.
+    //
+    // This test used to assert `response.status == "received"` — that submitting
+    // a report yields a server acknowledgement synchronously. Under WP-SAFE-02 it
+    // cannot and must not: the report is written into the durable outbox and the
+    // server answers later (or refuses), so anything claiming "received" at
+    // submit time is the false success this package exists to remove. The
+    // assertion is not relaxed but tightened: a fresh report must be `.queued`,
+    // i.e. explicitly NOT received, and `.confirmed` is reachable only from a
+    // recorded server answer.
+    @Test("submitReport returns a key and claims nothing about the server yet")
+    func submitReportReturnsKeyAndIsNotYetReceived() async throws {
         let repo = FakeSocialRepository()
-        let response = try await repo.submitReport(
+        let key = try await repo.submitReport(
             targetUserId: "user-spam",
             contentId: nil,
             contentType: nil,
             reason: .spam,
             details: nil
         )
-        #expect(response.reportId != nil)
-        #expect(response.status == "received")
+        #expect(!key.isEmpty)
+        let state = await repo.reportDeliveryState(reportKey: key)
+        #expect(state == .queued)
+        #expect(state != .confirmed)
     }
 
     @Test("forced error propagates through all safety methods")

@@ -49,6 +49,24 @@ public enum MutationKind: String, Sendable, CaseIterable {
     /// later rather than silently discarded — and no row is overwritten while a
     /// concurrent drain holds it inflight.
     case readingSettings
+    /// Place or lift a block on another user (`POST`/`DELETE /book/me/blocks`).
+    ///
+    /// A block is durable user work, not a local hide: the acting user asked for
+    /// it once, and it must still be owed after a kill, a relaunch, or a week
+    /// offline. Block and unblock share one kind so that both land in the same
+    /// per-target causal stream and can never be applied out of order.
+    ///
+    /// Like ``listeningSession``, no schema migration accompanies this case —
+    /// the kind is a raw `String` column, so an older build reads a row written
+    /// here as `kind == nil` and quarantines it (held and surfaced, never
+    /// deleted, never reported as applied).
+    case safetyBlock
+    /// Submit a moderation report (`POST /book/moderation/reports`).
+    ///
+    /// Durable for the same reason: a report made on a train must still be sent
+    /// when the tunnel ends, and the reporting user must never be told it was
+    /// received before the server says so.
+    case safetyReport
 }
 
 // MARK: - MutationStatus

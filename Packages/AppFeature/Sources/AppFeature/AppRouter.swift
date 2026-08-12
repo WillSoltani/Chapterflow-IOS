@@ -33,6 +33,10 @@ enum AppModalRoute: Equatable {
     case paywall(PaywallContext)
     case subscriptionManagement
     case notificationInbox
+    /// The blocked-people list, presented from Settings. It is the one screen
+    /// where a block can be lifted, so it must be presentable from a surface the
+    /// blocked person is filtered out of.
+    case blockedPeople
 }
 
 /// The single authoritative owner of all app-shell navigation.
@@ -152,6 +156,17 @@ final class AppRouter {
             if newValue {
                 presentedModal = .notificationInbox
             } else if presentedModal == .notificationInbox {
+                presentedModal = nil
+            }
+        }
+    }
+
+    var showBlockedPeople: Bool {
+        get { presentedModal == .blockedPeople }
+        set {
+            if newValue {
+                presentedModal = .blockedPeople
+            } else if presentedModal == .blockedPeople {
                 presentedModal = nil
             }
         }

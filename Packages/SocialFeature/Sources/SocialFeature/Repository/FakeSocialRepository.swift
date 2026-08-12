@@ -19,6 +19,24 @@ public actor FakeSocialRepository: SocialRepository {
     private var pendingReflections: [PendingReflectionItem] = []
     private var reflectionIdCounter: Int = 0
     private var blockedUserIds: Set<String>
+    /// How the fake describes the people it has blocked, as the durable label
+    /// store does — written when the user blocks, absent for anyone blocked
+    /// elsewhere.
+    private var blockedPersonLabels: [String: BlockedPersonLabel] = [:]
+    /// People whose UNBLOCK the server has not confirmed. Listed by
+    /// ``blockedPeople()`` though they are no longer hidden, so a refused
+    /// unblock is visible and retryable rather than silently dropped.
+    private var unsettledUnblocks: Set<String> = []
+    /// Delivery state the fake reports back for safety work, keyed by subject.
+    private var reportStates: [String: SafetyDeliveryState] = [:]
+    private var blockStates: [String: SafetyDeliveryState] = [:]
+    /// The report a fresh screen would ask about, as the durable pointer does —
+    /// for the account, and for each person reported.
+    private var storedLatestReportKey: String?
+    private var storedLatestReportKeyByTarget: [String: String] = [:]
+    /// What a newly queued piece of safety work resolves to. `.queued` by
+    /// default: recorded durably, nothing claimed about the server.
+    private var simulatedServerAnswer: SafetyDeliveryState = .queued
     private let forcedError: AppError?
 
     /// Every `UpdateSettingsBody` that `updateSettings` has been called with, in order.
@@ -41,6 +59,7 @@ public actor FakeSocialRepository: SocialRepository {
         gifts: [String: Gift] = [:],
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
+        blockedPersonNames: [String: String] = [:],
         referralProfile: ReferralProfile = ReferralProfile.preview,
         error: AppError? = nil
     ) {
@@ -51,6 +70,9 @@ public actor FakeSocialRepository: SocialRepository {
         self.gifts = gifts
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
+        self.blockedPersonLabels = blockedPersonNames.mapValues {
+            BlockedPersonLabel(name: $0, blockedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        }
         self.referralProfile = referralProfile
         self.forcedError = error
     }
@@ -280,15 +302,57 @@ public actor FakeSocialRepository: SocialRepository {
     public func blockUser(userId: String) async throws {
         if let err = forcedError { throw err }
         blockedUserIds.insert(userId)
+        unsettledUnblocks.remove(userId)
+        blockStates[userId] = simulatedServerAnswer
     }
 
     public func unblockUser(userId: String) async throws {
         if let err = forcedError { throw err }
         blockedUserIds.remove(userId)
+        blockStates[userId] = simulatedServerAnswer
+        // Mirrors the live roster: an unblock the server has not confirmed keeps
+        // the person listed, so a refused one still has somewhere to be retried.
+        if simulatedServerAnswer == .confirmed {
+            unsettledUnblocks.remove(userId)
+            blockedPersonLabels[userId] = nil
+        } else {
+            unsettledUnblocks.insert(userId)
+        }
+    }
+
+    public func blockedPeople() async -> [BlockedPerson] {
+        // A confirmed unblock is settled: nothing is owed and nothing is
+        // refused, so the person leaves the list exactly as they do live.
+        let listed = blockedUserIds.union(unsettledUnblocks.filter { blockStates[$0] != .confirmed })
+        return listed.map { userId in
+            BlockedPerson(
+                userId: userId,
+                displayName: blockedPersonLabels[userId]?.name,
+                blockedAt: blockedPersonLabels[userId]?.blockedAt,
+                isBlocked: blockedUserIds.contains(userId),
+                delivery: blockStates[userId] ?? .unknown
+            )
+        }
+        .sorted { $0.userId < $1.userId }
+    }
+
+    public func rememberBlockedPerson(userId: String, displayName: String?) async {
+        guard !userId.isEmpty else { return }
+        blockedPersonLabels[userId] = BlockedPersonLabel(
+            name: displayName, blockedAt: Date()
+        )
     }
 
     public func isBlocked(userId: String) async -> Bool {
         blockedUserIds.contains(userId)
+    }
+
+    public func blockedUserIds() async -> Set<String> {
+        blockedUserIds
+    }
+
+    public func blockDeliveryState(userId: String) async -> SafetyDeliveryState {
+        blockStates[userId] ?? .unknown
     }
 
     public func refreshBlockedUsers() async throws -> [BlockedUser] {
@@ -302,10 +366,66 @@ public actor FakeSocialRepository: SocialRepository {
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse {
+    ) async throws -> String {
         if let err = forcedError { throw err }
         recordedReports.append((targetUserId: targetUserId, reason: reason))
-        return ReportResponse(reportId: "fake-report-\(recordedReports.count)", status: "received")
+        let key = "fake-report-\(recordedReports.count)"
+        reportStates[key] = simulatedServerAnswer
+        storedLatestReportKey = key
+        if let targetUserId, !targetUserId.isEmpty {
+            storedLatestReportKeyByTarget[targetUserId] = key
+        }
+        return key
+    }
+
+    public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
+        reportStates[reportKey] ?? .unknown
+    }
+
+    public func latestReportKey(targetUserId: String?) async -> String? {
+        guard let targetUserId, !targetUserId.isEmpty else { return storedLatestReportKey }
+        return storedLatestReportKeyByTarget[targetUserId]
+    }
+
+    /// Mirrors the live re-arm: a refused piece of work becomes owed again, and
+    /// a retry of anything else changes nothing and says so.
+    @discardableResult
+    public func retryReport(reportKey: String) async -> Bool {
+        guard reportStates[reportKey] == .failed else { return false }
+        reportStates[reportKey] = .queued
+        return true
+    }
+
+    @discardableResult
+    public func retryBlock(userId: String) async -> Bool {
+        guard blockStates[userId] == .failed else { return false }
+        blockStates[userId] = .queued
+        return true
+    }
+
+    /// Mirrors the live retirement: the account-wide pointer goes only while it
+    /// still names this report, and a report the server has not applied keeps its
+    /// per-person pointer and its state so its own screen goes on saying so.
+    @discardableResult
+    public func retireLatestReport(reportKey: String) async -> Bool {
+        guard let stored = storedLatestReportKey else { return true }
+        guard stored == reportKey else { return false }
+        storedLatestReportKey = nil
+        if reportStates[reportKey] == .confirmed {
+            reportStates[reportKey] = nil
+            for (target, key) in storedLatestReportKeyByTarget where key == reportKey {
+                storedLatestReportKeyByTarget[target] = nil
+            }
+        }
+        return true
+    }
+
+    /// Drives what a later delivery-state read reports, so a test can exercise
+    /// the queued, confirmed, and refused branches without a network.
+    public func setSimulatedServerAnswer(_ state: SafetyDeliveryState) {
+        simulatedServerAnswer = state
+        for key in reportStates.keys { reportStates[key] = state }
+        for key in blockStates.keys { blockStates[key] = state }
     }
 
     // MARK: - Referrals

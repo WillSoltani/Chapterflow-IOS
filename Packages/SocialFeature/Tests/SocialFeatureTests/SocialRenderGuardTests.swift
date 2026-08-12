@@ -66,4 +66,30 @@ struct SocialRenderGuardTests {
             ProfileView(repository: FakeSocialRepository.errored)
         }
     }
+
+    /// The blocked list is the only screen that can undo a block, so it has to
+    /// survive the same matrix as everything else — including accessibility type
+    /// sizes, where its two-line status copy is most likely to break.
+    @Test("BlockedPeopleView renders across the matrix")
+    func blockedPeopleMatrix() {
+        assertMatrix("Blocked people") {
+            NavigationStack {
+                BlockedPeopleView(
+                    repository: FakeSocialRepository(
+                        blockedUserIds: ["partner-1", "partner-2"],
+                        blockedPersonNames: ["partner-1": "Alex Rivera"]
+                    )
+                )
+            }
+        }
+    }
+
+    @Test("BlockedPeopleView renders with nobody blocked")
+    func blockedPeopleEmptyMatrix() {
+        assertMatrix("Blocked people (empty)") {
+            NavigationStack {
+                BlockedPeopleView(repository: FakeSocialRepository())
+            }
+        }
+    }
 }

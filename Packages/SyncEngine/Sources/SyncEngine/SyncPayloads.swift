@@ -204,3 +204,62 @@ public struct ListeningSessionPayload: Codable, Sendable {
         self.occurredAt = occurredAt
     }
 }
+
+// MARK: - SafetyBlockPayload
+
+/// Payload for ``MutationKind/safetyBlock``.
+///
+/// One kind carries both directions so block and unblock of the same person
+/// share a causal stream and can never be applied out of order — an unblock that
+/// overtook its block would leave the server holding a block the user has
+/// already lifted.
+///
+/// Mirrored verbatim by `SocialFeature.SafetyBlockJournalPayload`, which writes
+/// these rows without importing this module; `SafetyJournalPayloadPinTests`
+/// pins the two shapes together.
+public struct SafetyBlockPayload: Codable, Sendable, Equatable {
+    /// The user being blocked or unblocked.
+    public let userId: String
+    /// `true` places the block, `false` lifts it.
+    public let blocked: Bool
+
+    public init(userId: String, blocked: Bool) {
+        self.userId = userId
+        self.blocked = blocked
+    }
+}
+
+// MARK: - SafetyReportPayload
+
+/// Payload for ``MutationKind/safetyReport``.
+///
+/// `reportKey` is client-minted and is the ONLY identity the reporting screen
+/// can ask about afterwards: the server's `reportId` does not exist until the
+/// report is accepted, and the row's `mutationId` is gone by the time an answer
+/// is available. It is therefore also the acknowledgement subject.
+public struct SafetyReportPayload: Codable, Sendable, Equatable {
+    /// Client-minted, stable across every retry and relaunch of this report.
+    public let reportKey: String
+    public let targetUserId: String?
+    public let contentId: String?
+    public let contentType: String?
+    /// The wire reason code (`ReportReason.rawValue` on the client side).
+    public let reason: String
+    public let details: String?
+
+    public init(
+        reportKey: String,
+        targetUserId: String?,
+        contentId: String?,
+        contentType: String?,
+        reason: String,
+        details: String?
+    ) {
+        self.reportKey = reportKey
+        self.targetUserId = targetUserId
+        self.contentId = contentId
+        self.contentType = contentType
+        self.reason = reason
+        self.details = details
+    }
+}

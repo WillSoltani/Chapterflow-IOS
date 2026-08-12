@@ -8,6 +8,9 @@ import DesignSystem
 public struct ReportView: View {
 
     let displayName: String?
+    /// Set when the report could not be written down. The sheet STAYS OPEN and
+    /// says so, rather than closing on a submission that did not happen.
+    let errorMessage: String?
     let onSubmit: (ReportReason, String) async -> Void
     let onCancel: () -> Void
 
@@ -18,10 +21,12 @@ public struct ReportView: View {
 
     public init(
         displayName: String?,
+        errorMessage: String? = nil,
         onSubmit: @escaping (ReportReason, String) async -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.displayName = displayName
+        self.errorMessage = errorMessage
         self.onSubmit = onSubmit
         self.onCancel = onCancel
     }
@@ -29,6 +34,19 @@ public struct ReportView: View {
     public var body: some View {
         NavigationStack {
             Form {
+                if let errorMessage {
+                    Section {
+                        CFInlineStateView(
+                            state: CFInlineState(
+                                kind: .error,
+                                title: "Report not sent",
+                                message: errorMessage
+                            )
+                        )
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 reasonSection
                 detailsSection
                 conductSection

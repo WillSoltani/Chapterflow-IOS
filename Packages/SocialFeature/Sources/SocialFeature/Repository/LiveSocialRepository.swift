@@ -2,6 +2,8 @@ import Foundation
 import CoreKit
 import Models
 import Networking
+import Persistence
+import SwiftData
 import os
 
 /// Production ``SocialRepository`` that fetches from the ChapterFlow REST API.
@@ -14,15 +16,33 @@ public actor LiveSocialRepository: SocialRepository {
     private let outbox: ReflectionOutbox
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "LiveSocialRepo")
-    private var cachedBlockedUserIds: Set<String> = []
+    private let journal: SafetyJournal
+    private let instanceID = UUID().uuidString
+    private var sequence: UInt64 = 0
+
+    /// The server's own block list when there is nowhere durable to keep it —
+    /// previews and tests with no container. With a container the list lives on
+    /// disk (``SafetyJournal/cachedServerBlockedUserIDs()``), because an actor
+    /// property is gone at the next launch and the block would go with it.
+    ///
+    /// `nil` is not an empty list: an unread list must never un-hide anybody.
+    private var inMemoryServerBlockedUserIds: Set<String>?
+    /// Blocks and unblocks this instance has journaled. Redundant with the
+    /// journal in production; the fallback when no durable container exists
+    /// (previews), so an in-session block still takes effect.
+    private var localBlockedUserIds: Set<String> = []
+    private var localUnblockedUserIds: Set<String> = []
 
     public init(
         client: any APIClientProtocol,
         storageNamespace: String,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        container: ModelContainer? = nil,
+        accountID: String? = nil
     ) throws {
         self.client = client
         self.workPermit = workPermit
+        self.journal = SafetyJournal(container: container, accountID: accountID)
         self.outbox = try ReflectionOutbox(
             storageNamespace: storageNamespace,
             workPermit: workPermit
@@ -187,50 +207,235 @@ public actor LiveSocialRepository: SocialRepository {
 
     // MARK: - Safety
 
+    /// Blocks `userId` for the acting account.
+    ///
+    /// Nothing is POSTed from here. The block is written into the shared durable
+    /// journal, which has exactly one dispatcher; a second sender here would race
+    /// it and post the same row twice. Recording it is what makes the block
+    /// survive a kill — the failure the red proof for this package captured, where
+    /// the block lived only in this actor's memory and was gone on relaunch.
+    ///
+    /// The enqueue happens INSIDE `commit`, not between `begin()` and it. The
+    /// permit's guarantee is that once `quiesce()`/`invalidate()` returns, no
+    /// prior-generation local commit is still running or can begin — and it can
+    /// only make that promise about work the commit is actually holding. A
+    /// durable write left outside it lands after the session was torn down, so
+    /// the commit then throws, the caller reports "Block not applied", and the
+    /// row drains anyway at the next sign-in; on the consented-erasure path it
+    /// lands after ``UserDataWipe/wipe(userId:context:)`` has already removed
+    /// this account's rows, and survives an erasure the user asked for. Inside,
+    /// the throw and the row are the same event: either both happen or neither.
     public func blockUser(userId: String) async throws {
         let ticket = try workPermit.begin()
-        let _: BlockActionResponse = try await client.send(try Endpoints.blockUser(userId: userId))
+        let mutationID = SafetyJournal.blockMutationID(
+            accountID: journal.accountID ?? "",
+            userID: userId,
+            instanceID: instanceID,
+            sequence: nextSequence()
+        )
         try workPermit.commit(ticket) {
-            cachedBlockedUserIds.insert(userId)
+            try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: true)
+            localBlockedUserIds.insert(userId)
+            localUnblockedUserIds.remove(userId)
         }
     }
 
     public func unblockUser(userId: String) async throws {
         let ticket = try workPermit.begin()
-        let _: BlockActionResponse = try await client.send(Endpoints.unblockUser(userId: userId))
+        let mutationID = SafetyJournal.blockMutationID(
+            accountID: journal.accountID ?? "",
+            userID: userId,
+            instanceID: instanceID,
+            sequence: nextSequence()
+        )
         try workPermit.commit(ticket) {
-            cachedBlockedUserIds.remove(userId)
+            try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: false)
+            localBlockedUserIds.remove(userId)
+            localUnblockedUserIds.insert(userId)
         }
     }
 
     public func isBlocked(userId: String) async -> Bool {
-        cachedBlockedUserIds.contains(userId)
+        await blockedUserIds().contains(userId)
+    }
+
+    /// The acting account's blocked set, assembled from durable state only.
+    ///
+    /// Three sources, applied in that order so the most recent statement about a
+    /// person wins:
+    /// 1. the last authoritative list, read back from disk rather than from
+    ///    memory (`nil` means unread, which is never treated as "nobody is
+    ///    blocked");
+    /// 2. what the dispatcher recorded the server as having APPLIED since — an
+    ///    unblock the server accepted must not be undone by a list read before
+    ///    it, and a block it accepted must not wait on the next list read;
+    /// 3. what the user has asked for and is still owed — including work the
+    ///    server refused, because a refused block is still a block the user
+    ///    asked for and un-hiding that person is the one direction this must
+    ///    never fail in.
+    public func blockedUserIds() async -> Set<String> {
+        var result = journal.cachedServerBlockedUserIDs() ?? inMemoryServerBlockedUserIds ?? []
+        for (userID, blocked) in journal.appliedBlockAnswers() {
+            if blocked { result.insert(userID) } else { result.remove(userID) }
+        }
+        // Durable intent, oldest first — the last word about a person wins.
+        for intent in journal.blockIntents() {
+            if intent.blocked { result.insert(intent.userID) } else { result.remove(intent.userID) }
+        }
+        // This instance's own actions, which are already journaled but may not be
+        // visible through a previews/tests container.
+        result.formUnion(localBlockedUserIds)
+        result.subtract(localUnblockedUserIds)
+        return result
+    }
+
+    public func blockDeliveryState(userId: String) async -> SafetyDeliveryState {
+        journal.blockState(userID: userId)
+    }
+
+    /// The blocked list, assembled from the same durable state the filter uses.
+    ///
+    /// `blockedUserIds()` decides who is hidden; this decides who is SHOWN on
+    /// the one screen that can undo it. They are deliberately the same answer
+    /// plus the unsettled unblocks, because a screen that disagreed with the
+    /// filter would either hide a block the user cannot then lift, or offer to
+    /// lift one that is not there.
+    public func blockedPeople() async -> [BlockedPerson] {
+        journal.blockRoster(inForce: await blockedUserIds())
+    }
+
+    /// Writes down how to describe somebody the user is blocking.
+    ///
+    /// Under the permit like every other durable write here — account A's label
+    /// must not land after B has taken the session — and silent on failure by
+    /// design: the block itself is the thing that must not be lost, and it is
+    /// recorded separately, by ``blockUser(userId:)``.
+    public func rememberBlockedPerson(userId: String, displayName: String?) async {
+        _ = underPermit {
+            journal.rememberBlockedPerson(userID: userId, displayName: displayName)
+        }
     }
 
     public func refreshBlockedUsers() async throws -> [BlockedUser] {
         let ticket = try workPermit.begin()
         let response: BlockedUsersResponse = try await client.send(Endpoints.getBlockedUsers())
+        let ids = Set(response.blockedUsers.map(\.userId))
         try workPermit.commit(ticket) {
-            cachedBlockedUserIds = Set(response.blockedUsers.map(\.userId))
+            inMemoryServerBlockedUserIds = ids
+            reconcile(serverBlockList: ids)
         }
         return response.blockedUsers
     }
 
+    /// Files an authoritative block list and retires the acknowledgements it
+    /// accounts for.
+    ///
+    /// Order is the whole point. The list is cached FIRST, and nothing is retired
+    /// unless that write succeeded: once the dispatcher applies a block it
+    /// deletes the row, leaving the acknowledgement as the only durable evidence
+    /// the block exists, so retiring one against a list held in memory would
+    /// leave the block resting on nothing at all by the next launch.
+    ///
+    /// Even with the list on disk, only the answers it AGREES with are retired.
+    /// A list generated before the block landed is stale, not contradictory — it
+    /// simply has not heard — and treating its silence as a supersession is
+    /// precisely how an accepted block disappears. So a `block:` answer is
+    /// retired only when the person is on the fresh list, and an `unblock:`
+    /// answer only when they are not; anyone with work still queued is left
+    /// alone, because their answer has not been superseded yet either.
+    private func reconcile(serverBlockList ids: Set<String>) {
+        guard journal.cacheServerBlockedUserIDs(ids) else { return }
+        let stillOwed = Set(journal.blockIntents().map(\.userID))
+        let reconciled = journal.appliedBlockAnswers()
+            .filter { userID, blocked in
+                !stillOwed.contains(userID) && blocked == ids.contains(userID)
+            }
+            .keys
+        journal.consumeBlockAcknowledgements(userIDs: reconciled)
+    }
+
+    /// Records a moderation report durably and returns the key the reporting
+    /// screen asks about. No success is claimed here: the report has been written
+    /// down, not received.
     public func submitReport(
         targetUserId: String?,
         contentId: String?,
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse {
-        let endpoint = try Endpoints.submitReport(
+    ) async throws -> String {
+        let ticket = try workPermit.begin()
+        let key = SafetyJournal.reportKey(instanceID: instanceID, sequence: nextSequence())
+        let payload = SafetyReportJournalPayload(
+            reportKey: key,
             targetUserId: targetUserId,
             contentId: contentId,
             contentType: contentType,
             reason: reason.rawValue,
             details: details
         )
-        return try await client.send(endpoint)
+        // Enqueued inside the permit for the same reason as a block: a report row
+        // written outside it lands after the session was quiesced, the commit then
+        // throws, and the user — told the report was not sent — files it again,
+        // leaving two reports queued for one complaint.
+        try workPermit.commit(ticket) {
+            try journal.enqueueReport(
+                mutationID: SafetyJournal.reportMutationID(
+                    accountID: journal.accountID ?? "", reportKey: key
+                ),
+                payload: payload
+            )
+            // Remembered on disk so the outcome stays answerable after this
+            // screen — and this launch — is gone. Without it the only state a
+            // report can ever be seen in is the one it starts in.
+            journal.rememberLatestReport(reportKey: key, targetUserID: targetUserId)
+        }
+        return key
+    }
+
+    public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
+        journal.reportState(reportKey: reportKey)
+    }
+
+    public func latestReportKey(targetUserId: String?) async -> String? {
+        journal.latestReportKey(targetUserID: targetUserId)
+    }
+
+    /// Puts a refused report back in the drainable set.
+    ///
+    /// The engine's pending fetch excludes quarantined rows and there is no other
+    /// route back in, so a retry that only re-read the same verdict would be a
+    /// control that does nothing. Returns whether anything was actually re-armed.
+    @discardableResult
+    public func retryReport(reportKey: String) async -> Bool {
+        underPermit { journal.rearmReport(reportKey: reportKey) }
+    }
+
+    /// The same for a refused block or unblock.
+    @discardableResult
+    public func retryBlock(userId: String) async -> Bool {
+        underPermit { journal.rearmBlock(userID: userId) }
+    }
+
+    @discardableResult
+    public func retireLatestReport(reportKey: String) async -> Bool {
+        underPermit { journal.retireLatestReport(reportKey: reportKey) }
+    }
+
+    /// Runs one non-suspending durable local write under the session permit.
+    ///
+    /// Every durable write in this repository goes through the permit, not just
+    /// the ones that create work: retrying is a durable write, and account A's
+    /// held work must never be re-armed — or retired — after B has taken the
+    /// session.
+    private func underPermit(_ operation: () -> Bool) -> Bool {
+        guard let ticket = try? workPermit.begin() else { return false }
+        return (try? workPermit.commit(ticket, operation)) ?? false
+    }
+
+    private func nextSequence() -> UInt64 {
+        sequence &+= 1
+        return sequence
     }
 
     // MARK: - Referrals

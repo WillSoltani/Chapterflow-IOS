@@ -62,6 +62,28 @@ struct SettingsRenderGuardTests {
         }
     }
 
+    /// The blocked-people row is a safety remedy: it is the only reachable way
+    /// back to somebody the app has filtered out of every other surface. So it
+    /// is offered exactly when it is wired, and never as a row that does
+    /// nothing (AGENTS §14).
+    @Test("the blocked-people row is offered only when the host wired a route")
+    func blockedPeopleRowFollowsItsWiring() {
+        #expect(SettingsView.offersBlockedPeople(hasHandler: true))
+        #expect(
+            !SettingsView.offersBlockedPeople(hasHandler: false),
+            "Settings would show a Blocked People row that goes nowhere"
+        )
+    }
+
+    @Test("SettingsView renders with the blocked-people route wired")
+    func blockedPeopleRowMatrix() {
+        assertMatrix("Settings (blocked people)") {
+            NavigationStack {
+                SettingsView(isPro: false, onShowBlockedPeople: {})
+            }
+        }
+    }
+
     @Test("SettingsView renders the Pro state")
     func proMatrix() {
         assertMatrix("Settings (Pro)") {

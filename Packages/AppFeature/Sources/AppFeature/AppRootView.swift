@@ -456,6 +456,15 @@ public struct AppRootView: View {
                 }
             )
         }
+        // Blocked people — the only screen where a block can be seen and lifted,
+        // reached from Settings because every other surface filters the blocked
+        // person out.
+        .sheet(isPresented: Binding(
+            get: { model.showBlockedPeople },
+            set: { model.showBlockedPeople = $0 }
+        )) {
+            blockedPeopleSheetContent
+        }
         // What's New (P10.9) — auto-presents once after an app update (self-contained).
         .whatsNewLaunchGate(onboardingCompleted: model.sessionCoordinator.preferences.onboardingCompleted)
     }
@@ -463,7 +472,6 @@ public struct AppRootView: View {
     // MARK: - Tab content
 
     @ViewBuilder
-    // swiftlint:disable:next function_body_length
     func tabContent(for tab: AppTab) -> some View {
         switch tab {
         case .home:
@@ -526,43 +534,8 @@ public struct AppRootView: View {
         case .reviews:
             ReviewsView(model: model.requiredSessionFeatureModels.reviews)
         case .settings:
-            SettingsView(
-                isPro: model.sessionCoordinator.entitlementService.isPro,
-                remainingFreeStarts: model.sessionCoordinator.entitlementService.remainingFreeStarts,
-                currentPeriodEnd: model.sessionCoordinator.entitlementService.currentPeriodEnd,
-                cancelAtPeriodEnd: model.sessionCoordinator.entitlementService.cancelAtPeriodEnd,
-                onShowPaywall: {
-                    model.paywallContext = .settings
-                    model.showPaywall = true
-                },
-                onManageSubscription: {
-                    model.showSubscriptionManagement = true
-                },
-                pushStatus: model.sessionCoordinator.apnsManager.pushStatus,
-                pushRegistrationState: model.sessionCoordinator.apnsManager.registrationState,
-                pushRegistrationError: model.sessionCoordinator.apnsManager.registrationError,
-                onManagePushSettings: {
-                    #if canImport(UIKit)
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        Task { await UIApplication.shared.open(url) }
-                    }
-                    #endif
-                },
-                onRetryPushRegistration: {
-                    await model.sessionCoordinator.apnsManager.retryRegistration()
-                },
-                notificationSettingsModel: model.sessionCoordinator.notificationSettingsModel,
-                settingsModel: model.requiredSessionFeatureModels.settings,
-                syncStatus: model.sessionCoordinator.syncStatus,
-                userEmail: model.displayName.isEmpty ? nil : {
-                    if let token = model.session.currentIdToken(),
-                       let profile = UserProfile.from(idToken: token) {
-                        return profile.email
-                    }
-                    return nil
-                }(),
-                onSignOut: { await model.signOut() }
-            )
+            // Built in AppRootView+SettingsTab.swift.
+            settingsTab
         }
     }
 }

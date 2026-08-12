@@ -608,6 +608,18 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
         return try makeSnapshot(
             kind: kind, payload: SavedTogglePayload(bookId: "book-a", saved: true)
         )
+    case .safetyBlock:
+        return try makeSnapshot(
+            kind: kind, payload: SafetyBlockPayload(userId: "user-a", blocked: true)
+        )
+    case .safetyReport:
+        return try makeSnapshot(
+            kind: kind,
+            payload: SafetyReportPayload(
+                reportKey: "report-a", targetUserId: "user-a", contentId: nil,
+                contentType: "public_profile", reason: "harassment", details: nil
+            )
+        )
     case .readingSession, .listeningSession, .readingSettings:
         return try makeAccountScopedSnapshot(for: kind)
     }

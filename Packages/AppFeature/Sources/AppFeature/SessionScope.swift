@@ -257,7 +257,13 @@ final class SessionPrivateGraph {
         socialRepository = try LiveSocialRepository(
             client: client,
             storageNamespace: context.storageNamespace,
-            workPermit: permit
+            workPermit: permit,
+            // Blocks and reports are durable user work: they are journaled into
+            // the shared mutation outbox and their server answers are read back
+            // from the outcome ledger, so a block still holds after a kill and a
+            // report is never called received before the server says it is.
+            container: container,
+            accountID: context.accountID
         )
         aiRepository = LiveAIRepository(client: client, accountID: context.accountID)
         readerRepository = LiveReaderRepository(

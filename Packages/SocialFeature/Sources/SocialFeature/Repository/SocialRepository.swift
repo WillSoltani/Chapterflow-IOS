@@ -155,21 +155,57 @@ public protocol SocialRepository: Sendable {
 
     /// Blocks `userId`, preventing them from pairing, nudging, or viewing your profile.
     ///
+    /// Records the block durably (shared `PendingMutation` outbox, kind
+    /// `.safetyBlock`) and puts it in force on this device immediately. It is NOT
+    /// a claim the server has it — ask ``blockDeliveryState(userId:)`` for that.
+    /// Throws if the block could not be recorded durably, in which case the
+    /// caller must not report it as taken.
+    ///
     /// Maps to `POST /book/me/blocks`.
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func blockUser(userId: String) async throws
 
-    /// Removes a block previously placed on `userId`.
+    /// Removes a block previously placed on `userId`. Durable in the same way.
     ///
     /// Maps to `DELETE /book/me/blocks/{userId}`.
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func unblockUser(userId: String) async throws
 
-    /// Returns `true` if the current user has `userId` in their block list.
+    /// Returns `true` if `userId` is blocked for the acting account.
     ///
-    /// Uses the locally-cached block list for speed; call ``refreshBlockedUsers()``
-    /// to sync with the server first.
+    /// Answers from durable state, so it is true straight after the user asks and
+    /// still true after a relaunch with no network. Never answers `false` merely
+    /// because the server list has not been read: unknown is not empty.
     func isBlocked(userId: String) async -> Bool
+
+    /// Every user blocked for the acting account, from durable state.
+    ///
+    /// The filter every surface rendering another person's content must apply, so
+    /// a blocked author cannot come back through a different screen, a cached
+    /// list, or a notification.
+    func blockedUserIds() async -> Set<String>
+
+    /// What the SERVER said about blocking `userId`, as recorded by the
+    /// dispatcher. Never inferred from the absence of a queued row.
+    func blockDeliveryState(userId: String) async -> SafetyDeliveryState
+
+    /// Everybody the acting account has blocked, described well enough to be
+    /// recognised and undone, plus anybody whose UNBLOCK is still unsettled.
+    ///
+    /// This is the list behind the only screen where a block can be lifted, so
+    /// it is assembled from durable state and answers offline. It never omits
+    /// somebody merely because the server refused the block: the user asked for
+    /// it, it is in force here, and hiding it would hide the way to undo it.
+    func blockedPeople() async -> [BlockedPerson]
+
+    /// Remembers how this device should describe somebody the user is about to
+    /// block, so the blocked list shows a person rather than an opaque id.
+    ///
+    /// Call it BEFORE ``blockUser(userId:)``. A label with no block is inert; a
+    /// block with no label is a row the user cannot recognise. Never throws and
+    /// never gates the block — a lost label must not stop somebody being
+    /// blocked.
+    func rememberBlockedPerson(userId: String, displayName: String?) async
 
     /// Fetches the complete blocked-user list and refreshes the local cache.
     ///
@@ -177,9 +213,11 @@ public protocol SocialRepository: Sendable {
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func refreshBlockedUsers() async throws -> [BlockedUser]
 
-    /// Submits a moderation report for a user or piece of content.
+    /// Records a moderation report for a user or piece of content durably and
+    /// returns the client-minted key the caller asks about afterwards.
     ///
-    /// At least one of `targetUserId` / `contentId` must be non-nil.
+    /// At least one of `targetUserId` / `contentId` must be non-nil. Returning
+    /// does not mean the report was received — ask ``reportDeliveryState(reportKey:)``.
     /// Maps to `POST /book/moderation/reports`.
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func submitReport(
@@ -188,7 +226,45 @@ public protocol SocialRepository: Sendable {
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse
+    ) async throws -> String
+
+    /// What the SERVER said about one report, as recorded by the dispatcher.
+    func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState
+
+    /// The key of the most recent report this account filed, from durable state.
+    ///
+    /// A report's outcome must stay answerable after the screen that filed it is
+    /// gone. Held only in a model, `.confirmed` and `.failed` are unreachable in
+    /// production no matter what the server says.
+    ///
+    /// - Parameter targetUserId: the person a surface is showing, so it reports
+    ///   on the report it actually filed about them. `nil` asks about the
+    ///   account's most recent report, whoever it named.
+    func latestReportKey(targetUserId: String?) async -> String?
+
+    /// Puts a refused report back in the drainable set so the next drain sends it
+    /// again, and clears the refusal that described it.
+    ///
+    /// Returns `false` when there was nothing held to retry — in which case the
+    /// caller must not imply that anything was retried.
+    @discardableResult
+    func retryReport(reportKey: String) async -> Bool
+
+    /// The same for a refused block or unblock.
+    @discardableResult
+    func retryBlock(userId: String) async -> Bool
+
+    /// Retires the account-wide "your last report" pointer once the user has
+    /// seen what became of it, so the banner it drives is not permanent.
+    ///
+    /// Retires nothing else: a report the server has not applied keeps its
+    /// durable record and its per-person pointer, because its work is still owed
+    /// and the reported person's own screen must go on saying so.
+    ///
+    /// - Returns: whether the pointer is gone afterwards. `false` means the
+    ///   banner will be back and the caller must not imply it was dismissed.
+    @discardableResult
+    func retireLatestReport(reportKey: String) async -> Bool
 
     // MARK: - Referrals
 

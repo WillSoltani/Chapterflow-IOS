@@ -2,6 +2,8 @@ import AuthKit
 import Foundation
 import Networking
 import Persistence
+import SocialFeature
+import SwiftData
 import Testing
 @testable import AppFeature
 @testable import CoreKit
@@ -91,43 +93,113 @@ struct AccountAnalyticsGraphSeamTests {
     // MARK: - Real production graph, built directly
 
     private func makeProductionGraph() async throws -> SessionPrivateGraph {
-        let config = makeTestValidatedConfig()
-        // Unique subject → unique storageNamespace → fresh durable analytics
-        // disk queue and consent store on every run (no cross-run contamination).
-        let subject = "wire02-seam-\(UUID().uuidString)"
-        let identity = try #require(SessionIdentity(
-            subject: subject,
-            username: "Reader",
-            email: nil,
-            source: .cognitoUserPool
-        ))
-        let session = SessionManager(
-            tokenStore: InMemoryTokenStore(tokens: StoredTokens(
-                idToken: "id-\(subject)",
-                accessToken: "access-\(subject)",
-                refreshToken: "refresh-\(subject)",
-                expiresAt: Date().addingTimeInterval(3_600)
-            )),
-            refresher: StubTokenRefresher(),
-            hermeticIdentity: identity
-        )
-        let factory = DefaultSessionScopeFactory(
-            config: config,
-            apiClientFactory: LiveAPIClientFactory(
-                config: config.value,
-                session: URLSession(configuration: .ephemeral),
-                observer: NoopAPIClientObserver()
-            ),
-            session: session,
-            persistenceLoader: InMemoryAccountPersistenceLoader(
-                root: FileManager.default.temporaryDirectory
-                    .appending(path: "cf-wire02-seam-\(UUID().uuidString)")
-            ),
-            reachability: ReachabilityService(),
-            backgroundBroker: SessionBackgroundWorkBroker()
-        )
-        let context = AccountContext(identity: identity, config: config)
-        let scope = try await factory.make(context: context)
-        return try #require(scope.graph)
+        try await makeSeamProductionGraph()
     }
+}
+
+// MARK: - WP-SAFE-02 production seam
+
+/// The safety half of the same argument, and a gap an independent-revert
+/// red-team found: every durability assertion WP-SAFE-02 makes is made against a
+/// `LiveSocialRepository` a test constructed itself, with a container and an
+/// account. Production builds that repository in exactly one place, and nothing
+/// asserted that the place hands it either one.
+///
+/// Without them `SafetyJournal.isAvailable` is `false`, so on a real device every
+/// block throws `SafetyJournalUnavailable`, nothing is journaled, nothing drains,
+/// and the whole package is inert while its own package suite stays green.
+///
+/// Red proof: dropping `container:` / `accountID:` from the `LiveSocialRepository`
+/// construction in `SessionScope.swift` makes both tests here fail.
+@Suite("WP-SAFE-02 durable safety production seam")
+@MainActor
+struct DurableSafetyGraphSeamTests {
+
+    @Test("the production graph's social repository journals a block durably")
+    func productionSocialRepositoryJournalsBlocks() async throws {
+        let graph = try await makeSeamProductionGraph()
+
+        try await graph.socialRepository.blockUser(userId: "partner-1")
+
+        let context = ModelContext(graph.persistence.controller.container)
+        let rows = try context.fetch(FetchDescriptor<PendingMutation>())
+            .filter { $0.kindRaw == MutationKind.safetyBlock.rawValue }
+        #expect(
+            rows.count == 1,
+            "the production social repository has nowhere durable to record a block"
+        )
+        #expect(
+            rows.first?.userId == graph.context.accountID,
+            "durable safety work was recorded outside the acting account"
+        )
+        #expect(await graph.socialRepository.isBlocked(userId: "partner-1"))
+    }
+
+    @Test("the production graph's social repository journals a report durably")
+    func productionSocialRepositoryJournalsReports() async throws {
+        let graph = try await makeSeamProductionGraph()
+
+        let key = try await graph.socialRepository.submitReport(
+            targetUserId: "partner-1",
+            contentId: nil,
+            contentType: "public_profile",
+            reason: .harassment,
+            details: nil
+        )
+        #expect(!key.isEmpty)
+
+        let context = ModelContext(graph.persistence.controller.container)
+        let rows = try context.fetch(FetchDescriptor<PendingMutation>())
+            .filter { $0.kindRaw == MutationKind.safetyReport.rawValue }
+        #expect(rows.count == 1, "a report filed in production was never written down")
+        #expect(rows.first?.userId == graph.context.accountID)
+        // Recorded, and honest about it: nothing here has reached a server.
+        let state = await graph.socialRepository.reportDeliveryState(reportKey: key)
+        #expect(state == .queued)
+        #expect(state != .confirmed)
+    }
+}
+
+// MARK: - Shared production graph
+
+@MainActor
+private func makeSeamProductionGraph() async throws -> SessionPrivateGraph {
+    let config = makeTestValidatedConfig()
+    // Unique subject → unique storageNamespace → fresh durable analytics
+    // disk queue and consent store on every run (no cross-run contamination).
+    let subject = "wire02-seam-\(UUID().uuidString)"
+    let identity = try #require(SessionIdentity(
+        subject: subject,
+        username: "Reader",
+        email: nil,
+        source: .cognitoUserPool
+    ))
+    let session = SessionManager(
+        tokenStore: InMemoryTokenStore(tokens: StoredTokens(
+            idToken: "id-\(subject)",
+            accessToken: "access-\(subject)",
+            refreshToken: "refresh-\(subject)",
+            expiresAt: Date().addingTimeInterval(3_600)
+        )),
+        refresher: StubTokenRefresher(),
+        hermeticIdentity: identity
+    )
+    let factory = DefaultSessionScopeFactory(
+        config: config,
+        apiClientFactory: LiveAPIClientFactory(
+            config: config.value,
+            session: URLSession(configuration: .ephemeral),
+            observer: NoopAPIClientObserver()
+        ),
+        session: session,
+        persistenceLoader: InMemoryAccountPersistenceLoader(
+            root: FileManager.default.temporaryDirectory
+                .appending(path: "cf-wire02-seam-\(UUID().uuidString)")
+        ),
+        reachability: ReachabilityService(),
+        backgroundBroker: SessionBackgroundWorkBroker()
+    )
+    let context = AccountContext(identity: identity, config: config)
+    let scope = try await factory.make(context: context)
+    return try #require(scope.graph)
 }

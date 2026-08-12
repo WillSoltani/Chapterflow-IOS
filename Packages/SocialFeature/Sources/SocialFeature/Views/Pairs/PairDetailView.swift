@@ -14,33 +14,106 @@ public struct PairDetailView: View {
 
     @State private var showUnpairConfirm = false
     @State private var nudgeSuccessVisible = false
+
+    /// What the SERVER has done with the block and the report filed about THIS
+    /// partner. Held per screen but read from durable state, so they survive the
+    /// screen closing and answer for work settled while it was away.
+    @State private var blockDelivery: SafetyDeliveryState = .unknown
+    @State private var reportDelivery: SafetyDeliveryState = .unknown
+
+    /// Which safety sheet THIS screen is presenting.
+    ///
+    /// Deliberately local rather than `model.reportTarget` / `model.blockTarget`:
+    /// the pairs list is still in the hierarchy behind this screen with its own
+    /// sheets bound to those shared properties, so driving them from here asked
+    /// one window to present the same sheet twice. UIKit accepts one and drops
+    /// the other, and the loser's completion — the only thing that re-reads what
+    /// the server said about the work just filed — never runs. One authoritative
+    /// owner per flow (AGENTS §9): the list owns the model's targets, this screen
+    /// owns these.
+    @State private var reportTarget: ReadingPair?
+    @State private var blockTarget: ReadingPair?
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(pair: ReadingPair, model: PairsModel) {
         _currentPair = State(initialValue: pair)
         self.model = model
     }
 
+    /// Whether the acting user has blocked this partner.
+    ///
+    /// Answered by the model, never by the pair passed in — that is a copy taken
+    /// when the screen opened and it knows nothing about what has happened since.
+    /// Blocking from this screen's own toolbar left the copy still rendering the
+    /// blocked person's avatar, name and streak, and still reporting `.active`,
+    /// which kept a live "Send a Nudge" button pointed at the person the user had
+    /// just blocked.
+    ///
+    /// Takes the pair as a parameter so the rule can be asserted on its own,
+    /// without a rendered view: this is the fix, and a test has to be able to
+    /// prove the answer moves.
+    func hasBlocked(_ pair: ReadingPair) -> Bool {
+        model.blockedUserIds.contains(pair.partnerId)
+    }
+
+    /// Whether partner-directed controls — the nudge that reaches them, ending a
+    /// partnership that is already over for them — may be offered at all.
+    func offersPartnerActions(_ pair: ReadingPair) -> Bool {
+        !hasBlocked(pair) && pair.status == .active
+    }
+
     public var body: some View {
         ScrollView {
             VStack(spacing: .cfSpacing24) {
-                partnerHeader
-                statsGrid
-                if currentPair.status == .active {
-                    actionButtons
-                }
-                if currentPair.status == .expired {
-                    expiredBanner
+                if hasBlocked(currentPair) {
+                    blockedState
+                } else {
+                    partnerHeader
+                    statsGrid
+                    if offersPartnerActions(currentPair) {
+                        actionButtons
+                    }
+                    if currentPair.status == .expired {
+                        expiredBanner
+                    }
                 }
             }
             .padding(.horizontal, .cfSpacing16)
             .padding(.vertical, .cfSpacing24)
         }
         .background(Color.cfGroupedBackground)
-        .navigationTitle(currentPair.partnerDisplayName ?? "Partner")
+        .navigationTitle(
+            hasBlocked(currentPair) ? "Blocked" : (currentPair.partnerDisplayName ?? "Partner")
+        )
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        // This screen renders another person's name, avatar and activity, so it
+        // owns the remedy for them too. Reaching the pairs list to block someone
+        // whose profile you are looking at is not a remedy.
+        .toolbar { safetyToolbar }
+        .modifier(
+            PartnerSafetySheets(
+                model: model,
+                reportTarget: $reportTarget,
+                blockTarget: $blockTarget,
+                onSafetyWorkFiled: { await refreshDelivery() }
+            )
+        )
+        .safeAreaInset(edge: .bottom) { deliveryBanners }
+        .task { await refreshDelivery() }
+        .onChange(of: model.blockedUserIds) { _, _ in
+            Task { await refreshDelivery() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task {
+                await model.refreshSafetyState()
+                await refreshDelivery()
+            }
+        }
         .alert(
             "End Partnership?",
             isPresented: $showUnpairConfirm,
@@ -74,6 +147,90 @@ public struct PairDetailView: View {
         } message: {
             Text(model.operationError ?? "")
         }
+        // Unblock has no sheet of its own, so without this a refused unblock
+        // would leave the person hidden and say nothing at all. Held back while
+        // a safety sheet is up (that sheet shows the error itself) and while the
+        // operation alert is up, so this never fights another presentation.
+        .alert("Couldn't complete that", isPresented: safetyErrorBinding) {
+            Button("OK", role: .cancel) { model.dismissSafetyError() }
+        } message: {
+            Text(model.safetyError ?? "")
+        }
+    }
+
+    // MARK: - Safety
+
+    @ToolbarContentBuilder
+    private var safetyToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            SafetyMenuButton(
+                displayName: currentPair.partnerDisplayName,
+                isBlocked: model.blockedUserIds.contains(currentPair.partnerId),
+                isLoading: model.isSubmittingBlock,
+                onBlockTapped: { blockTarget = currentPair },
+                onUnblockTapped: { Task { await model.unblock(partnerId: currentPair.partnerId) } },
+                onReportTapped: { reportTarget = currentPair }
+            )
+        }
+    }
+
+    /// What this screen becomes once the person on it is blocked.
+    ///
+    /// Their avatar, name, streak and books go the moment the block is written
+    /// down — "blocked content disappears straight away" has to hold on the
+    /// surface the block was placed from, not only on the list behind it — and
+    /// every partner-directed control goes with them. Unblock stays in the
+    /// toolbar, so this is a hidden partner, not a dead end.
+    private var blockedState: some View {
+        VStack(spacing: .cfSpacing16) {
+            Image(systemName: "hand.raised.fill")
+                .font(.cfLargeTitle)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            Text("You've blocked this partner")
+                .font(.cfTitle3)
+                .foregroundStyle(Color.cfLabel)
+            Text(
+                "Their profile and activity are hidden, and they can't nudge you. "
+                    + "You can unblock them from the menu above."
+            )
+            .font(.cfBody)
+            .foregroundStyle(Color.cfSecondaryLabel)
+            .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, .cfSpacing32)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Delivery
+
+    /// The honest state of the safety work filed about this partner. Both read
+    /// `.unknown` — and render nothing — until something has actually been filed.
+    private var deliveryBanners: some View {
+        VStack(spacing: .cfSpacing8) {
+            SafetyDeliveryBanner(
+                state: blockDelivery,
+                subject: "Block",
+                onRetry: {
+                    Task { blockDelivery = await model.retryBlock(partnerId: currentPair.partnerId) }
+                }
+            )
+            SafetyDeliveryBanner(
+                state: reportDelivery,
+                subject: "Report",
+                onRetry: {
+                    Task {
+                        reportDelivery = await model.retryReport(partnerId: currentPair.partnerId)
+                    }
+                }
+            )
+        }
+        .padding(.horizontal, .cfSpacing16)
+    }
+
+    private func refreshDelivery() async {
+        blockDelivery = await model.blockState(partnerId: currentPair.partnerId)
+        reportDelivery = await model.reportState(partnerId: currentPair.partnerId)
     }
 
     // MARK: - Header
@@ -251,6 +408,32 @@ public struct PairDetailView: View {
         )
     }
 
+    /// Whether the safety alert may present.
+    ///
+    /// A pure rule so it can be asserted directly: an alert asked to present
+    /// from a view that is already presenting a sheet is dropped by UIKit, which
+    /// is exactly how a failed block came to show the user nothing.
+    static func showsSafetyAlert(
+        safetyError: String?,
+        operationError: String?,
+        safetySheetPresented: Bool
+    ) -> Bool {
+        safetyError != nil && operationError == nil && !safetySheetPresented
+    }
+
+    private var safetyErrorBinding: Binding<Bool> {
+        Binding(
+            get: {
+                Self.showsSafetyAlert(
+                    safetyError: model.safetyError,
+                    operationError: model.operationError,
+                    safetySheetPresented: reportTarget != nil || blockTarget != nil
+                )
+            },
+            set: { if !$0 { model.dismissSafetyError() } }
+        )
+    }
+
     private func performUnpair() async {
         await model.unpair(partnerId: currentPair.partnerId)
         if model.operationError == nil {
@@ -300,3 +483,67 @@ public struct PairDetailView: View {
     .dynamicTypeSize(.accessibility3)
 }
 #endif
+
+// MARK: - Partner safety sheets
+
+/// The report and block flows for a single partner, plus the honest delivery
+/// state of the last report.
+///
+/// A modifier rather than an inline chain so the detail screen's body stays
+/// inside the type checker's budget.
+///
+/// Presentation is driven by the OWNING SCREEN's own state, passed in as
+/// bindings — never by `model.reportTarget` / `model.blockTarget`, which the
+/// pairs list behind this screen is already bound to. Two views in one hierarchy
+/// presenting the same sheet from the same window is a race UIKit settles by
+/// dropping one of them, taking `onSafetyWorkFiled` with it. The work itself
+/// still goes through the shared model, so a report filed from either place is
+/// one report against one durable outbox.
+private struct PartnerSafetySheets: ViewModifier {
+
+    let model: PairsModel
+    @Binding var reportTarget: ReadingPair?
+    @Binding var blockTarget: ReadingPair?
+    /// Called once a report or block has been written down, so the screen can
+    /// re-read what the server has said about it rather than assuming.
+    let onSafetyWorkFiled: () async -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $reportTarget) { target in
+                ReportView(
+                    displayName: target.partnerDisplayName,
+                    errorMessage: model.safetyError,
+                    onSubmit: { reason, details in
+                        let filed = await model.report(
+                            partnerId: target.partnerId, reason: reason, details: details
+                        )
+                        // Closes on a report that was written down, stays open
+                        // with the error on one that was not.
+                        if filed { reportTarget = nil }
+                        await onSafetyWorkFiled()
+                    },
+                    onCancel: { reportTarget = nil; model.dismissSafetyError() }
+                )
+            }
+            .sheet(item: $blockTarget) { target in
+                BlockConfirmationView(
+                    displayName: target.partnerDisplayName,
+                    errorMessage: model.safetyError,
+                    isLoading: model.isSubmittingBlock,
+                    onBlock: {
+                        Task {
+                            let blocked = await model.block(
+                                partnerId: target.partnerId,
+                                displayName: target.partnerDisplayName
+                            )
+                            if blocked { blockTarget = nil }
+                            await onSafetyWorkFiled()
+                        }
+                    },
+                    onCancel: { blockTarget = nil; model.dismissSafetyError() }
+                )
+                .presentationDetents([.medium])
+            }
+    }
+}

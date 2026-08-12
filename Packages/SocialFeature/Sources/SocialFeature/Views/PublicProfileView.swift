@@ -22,6 +22,10 @@ public struct PublicProfileView: View {
     /// hidden is suppressed even if the server returned a value.
     private let privacySettings: PrivacySettings?
 
+    /// A report or block filed here is settled by a drain this screen never
+    /// observes, so every return to the foreground re-asks what became of it.
+    @Environment(\.scenePhase) private var scenePhase
+
     public init(
         userId: String,
         repository: any SocialRepository,
@@ -49,27 +53,32 @@ public struct PublicProfileView: View {
                     )
                 }
             }
+            // A failed block leaves this sheet open on purpose, so the sheet is
+            // the thing that has to say why. The alert below cannot: it would be
+            // asked to present from a view already presenting this sheet.
             .sheet(isPresented: $model.showBlockConfirmation) {
                 BlockConfirmationView(
                     displayName: model.profile?.displayName,
+                    errorMessage: model.safetyError,
                     isLoading: model.isSubmittingBlock,
                     onBlock: { Task { await model.blockUser() } },
-                    onCancel: { model.showBlockConfirmation = false }
+                    onCancel: { model.showBlockConfirmation = false; model.dismissSafetyError() }
                 )
                 .presentationDetents([.medium])
             }
             .sheet(isPresented: $model.showReportSheet) {
                 ReportView(
                     displayName: model.profile?.displayName,
+                    errorMessage: model.safetyError,
                     onSubmit: { reason, details in
                         await model.submitReport(reason: reason, details: details)
                     },
-                    onCancel: { model.showReportSheet = false }
+                    onCancel: { model.showReportSheet = false; model.dismissSafetyError() }
                 )
             }
             .alert("Error", isPresented: Binding(
-                get: { model.safetyError != nil },
-                set: { if !$0 { /* model clears on next action */ } }
+                get: { model.showsSafetyErrorAlert },
+                set: { if !$0 { model.dismissSafetyError() } }
             )) {
                 Button("OK") {}
             } message: {
@@ -77,6 +86,10 @@ public struct PublicProfileView: View {
             }
             .refreshable { await model.load() }
             .task { await model.load() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await model.refreshSafetyState() }
+            }
     }
 
     // MARK: - Content states
@@ -86,15 +99,28 @@ public struct PublicProfileView: View {
         if model.isBlocked {
             blockedBanner
         } else {
-            switch model.phase {
-            case .idle where model.profile == nil,
-                 .loading where model.profile == nil:
-                loadingSkeleton
-            case .error(let message):
-                errorView(message)
-            default:
-                if let profile = model.profile {
-                    loadedScrollView(profile: profile)
+            VStack(spacing: .cfSpacing8) {
+                // Reporting someone does not hide them, so the outcome of the
+                // report has to be visible on the profile it was filed from.
+                SafetyDeliveryBanner(
+                    state: model.reportState,
+                    subject: "Report",
+                    onRetry: { Task { await model.retryReport() } }
+                )
+                .padding(.horizontal, .cfSpacing16)
+
+                Group {
+                    switch model.phase {
+                    case .idle where model.profile == nil,
+                         .loading where model.profile == nil:
+                        loadingSkeleton
+                    case .error(let message):
+                        errorView(message)
+                    default:
+                        if let profile = model.profile {
+                            loadedScrollView(profile: profile)
+                        }
+                    }
                 }
             }
         }
@@ -114,6 +140,16 @@ public struct PublicProfileView: View {
                 .font(.cfBody)
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .multilineTextAlignment(.center)
+
+            // The block is already in force here whatever the server says; this
+            // says what the SERVER has done with it, so "blocked everywhere" is
+            // never implied before it is true. Retrying re-arms the refused row;
+            // it never lifts the block, which stays in force either way.
+            SafetyDeliveryBanner(
+                state: model.blockState,
+                subject: "Block",
+                onRetry: { Task { await model.retryBlock() } }
+            )
         }
         .padding(.cfSpacing32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
