@@ -242,6 +242,18 @@ emitter cannot be added without appearing in the census.
    signed physical device and a live vendor project. Source integration is not
    delivery proof and is not reported as one.
 
+### Review findings closed (independent verification of the four defects)
+
+The independent tester reverted each claimed fix on its own and reran the suite.
+Three gaps came back; all three are closed here, and each was re-proved by
+reverting the fix again and watching the named test go red.
+
+| Finding | What was wrong | Fix | Red proof on the reverted fix |
+|---|---|---|---|
+| Defect #1 had no behavioural test | `DiagnosticEmissionInventoryTests.appLogSurfaceIsRedacted` only greps `AppLog.swift` for the pattern `Self.publicMessage(…)` at each call site. That is a claim about source TEXT: emptying `publicMessage`'s body back to a passthrough — the original defect — left all 222 CoreKit tests green. | Three tests in `DiagnosticEmissionBoundaryTests` call `AppLog.publicMessage` and read its output: a raw Cognito subject, a `Bearer` credential plus a search query, and a 50,000-character line. The routing test is kept; it answers a different question (every `.public` interpolation names the transform) and the two together are the guarantee. | body → `message`: 3 tests, 4 assertions fail |
+| The bound let a straddling identifier escape | `bounded(_:)` cut the input to 1,012 bytes *before* any rule ran, so a value the cut landed inside no longer matched its own pattern: `…account=9f1c2b3a-7d4e-4f60-8a91-0b…[truncated]` published 28 of the 36 characters of a Cognito subject through the very pass whose test asserts an account identifier never survives. Emails and bare JWTs degraded identically. The pre-bound is correct and stays — the cut is what had to stop manufacturing unmatchable values. | `bounded(_:)` now drops the trailing partial run when the character at the cut is one an identifier can contain, so the rules see either a complete value or nothing. Separators (` `, `=`, `'`) end a value, so a complete one is unaffected and the structural key around it survives. A parameterized test puts each of the four real shapes — Cognito subject, bare JWT, APNs device token, email — at EVERY interior position of the bound and asserts nothing of the value follows its key and that the key remains. | strip removed: all 4 shapes escape at every cut position |
+| The ordering fix had no failing assertion, and its test could hang | `boundsMessageLength` asserts only `result ≤ 1,024`. `redact(_:)` re-bounds its result, so moving the bound back after the rules — defect #3 exactly — still returns ≤ 1,024 and the test still PASSES, after burning the full quadratic cost (measured here: 10,000 chars 1.3 s, 20,000 5.3 s, 40,000 29.8 s, 200,000 632 s). A gate that stalls for ten minutes and then reports green is the failure mode the campaign's "every gate must have a bound that FAILS rather than hangs" rule exists to prevent. | `boundsRedactionCostBeforeRulesRun` asserts COST: the redaction runs off the test's task and a 20-second deadline is what is asserted, so a reordering is caught at the deadline instead of after the work finishes. `boundsMessageLength` is untouched — it still owns the memory bound. | bound moved after the rules: fails at 20.003 s (not 632 s) |
+
 ### Diagnosability (§3)
 
 Verified as already satisfied by the shipped taxonomy rather than re-built: a

@@ -1,4 +1,6 @@
 import Testing
+import Dispatch
+import os
 import Foundation
 @testable import CoreKit
 
@@ -79,6 +81,109 @@ struct DiagnosticEmissionBoundaryTests {
         #expect(DiagnosticRedaction.redact(message) == message)
     }
 
+    // MARK: - No PII through the AppLog choke point itself
+
+    /// `DiagnosticEmissionInventoryTests.appLogSurfaceIsRedacted` proves every
+    /// `.public` interpolation inside `AppLog` NAMES `Self.publicMessage`. That is
+    /// a claim about source text, and it stays green if `publicMessage` is itself
+    /// reduced to a passthrough — which is precisely defect #1, the reason ~150
+    /// call sites were publishing whatever they interpolated. The tests below call
+    /// the transform and read what comes out, so the guarantee is behavioural:
+    /// emptying `publicMessage`'s body fails a test instead of passing the suite.
+    ///
+    /// `AppLog.publicMessage` is the exact string every `.public` emission path
+    /// hands to `os.Logger`, so asserting on its output asserts on what would be
+    /// written to the unified log.
+
+    @Test("the AppLog public-message transform removes a raw account identifier")
+    func appLogPublicMessageRemovesAccountIdentifier() {
+        let emitted = AppLog.publicMessage(
+            "Notebook cache write failed for 'notebook.entries.\(Self.cognitoSubject)'"
+        )
+        #expect(!emitted.contains(Self.cognitoSubject),
+                "AppLog would publish a raw account identifier: \(emitted)")
+        #expect(emitted.contains("notebook.entries."),
+                "AppLog destroyed the diagnosable part of the message: \(emitted)")
+    }
+
+    @Test("the AppLog public-message transform removes a credential and a search query")
+    func appLogPublicMessageRemovesCredentialAndQuery() {
+        let emitted = AppLog.publicMessage(
+            "retry after 401: Authorization: Bearer abc.def.ghi for "
+                + "https://api.example.test/book/search?q=how+do+i+stop+procrastinating"
+        )
+        #expect(!emitted.contains("abc.def.ghi"),
+                "AppLog would publish a credential: \(emitted)")
+        #expect(!emitted.contains("how+do+i+stop+procrastinating"),
+                "AppLog would publish the user's search text: \(emitted)")
+        #expect(emitted.contains("retry after 401"),
+                "AppLog destroyed the diagnosable part of the message: \(emitted)")
+    }
+
+    @Test("the AppLog public-message transform bounds an unbounded line")
+    func appLogPublicMessageIsBounded() {
+        let emitted = AppLog.publicMessage(String(repeating: "x", count: 50_000))
+        #expect(emitted.utf8.count <= DiagnosticRedaction.maxMessageBytes,
+                "AppLog would publish an unbounded line: \(emitted.utf8.count) bytes")
+    }
+
+    // MARK: - No PII at the bound
+
+    /// The shapes this repository really carries, each placed so the byte bound
+    /// falls at every interior position of the value.
+    struct IdentifierShape: Sendable, CustomStringConvertible {
+        let name: String
+        let secret: String
+        var description: String { name }
+    }
+
+    private static let identifierShapes: [IdentifierShape] = [
+        IdentifierShape(name: "cognito subject", secret: cognitoSubject),
+        IdentifierShape(
+            name: "bare JWT",
+            secret: "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9"
+                + ".eyJzdWIiOiI5ZjFjMmIzYSIsImV4cCI6MTc2NzIyNTYwMH0"
+                + ".Q1dEc2FkZmFzZGZhc2RmYXNkZmFzZGZhc2RmYXNkZg"
+        ),
+        IdentifierShape(
+            name: "APNs device token",
+            secret: "740f4707bebcf74f9b7c25d48e3358945f6aa01da5ddb387462c7eaf61bb78ad"
+        ),
+        IdentifierShape(name: "email address", secret: "reader@example.test")
+    ]
+
+    /// The two guarantees interact, and their interaction is where a value gets
+    /// out: bounding runs BEFORE the rules, so a cut landing inside an identifier
+    /// leaves a fragment that matches no pattern and is then emitted verbatim and
+    /// stamped `.public`. Nothing of the value may follow the key it was attached
+    /// to; the key itself must survive, because the structure around the hole is
+    /// the whole of the diagnosability this pass promises.
+    @Test("an identifier straddling the byte bound cannot escape through the cut",
+          arguments: identifierShapes)
+    func redactsIdentifierStraddlingTheBound(shape: IdentifierShape) {
+        let key = "account="
+        let budget = DiagnosticRedaction.maxMessageBytes
+            - DiagnosticRedaction.truncationMarker.utf8.count
+        // A tail long enough that the message always exceeds the bound, whichever
+        // interior position the cut is aimed at.
+        let tail = " " + String(repeating: "z", count: 64)
+
+        for cut in 1..<shape.secret.count {
+            let head = String(repeating: "z", count: budget - cut - key.count)
+            let result = DiagnosticRedaction.redact(head + key + shape.secret + tail)
+            let escaped = key + String(shape.secret.prefix(1))
+
+            #expect(!result.contains(escaped), """
+                \(shape.name) escaped a bound landing \(cut) characters into it: \
+                …\(result.suffix(72))
+                """)
+            #expect(result.contains(key),
+                    "the structural key around the removed value was destroyed: …\(result.suffix(72))")
+            #expect(result.utf8.count <= DiagnosticRedaction.maxMessageBytes,
+                    "redacted message exceeded the declared bound: \(result.utf8.count)")
+        }
+    }
+
     // MARK: - Bounded cost (memory)
 
     @Test("an unbounded message is truncated to the declared byte bound")
@@ -87,6 +192,59 @@ struct DiagnosticEmissionBoundaryTests {
         let result = DiagnosticRedaction.redact(huge)
         #expect(result.utf8.count <= DiagnosticRedaction.maxMessageBytes,
                 "redacted message exceeded the declared bound: \(result.utf8.count)")
+    }
+
+    // MARK: - Bounded cost (CPU)
+
+    /// Defect #3 was an ORDERING defect, and the memory bound above cannot see
+    /// it: `redact(_:)` re-bounds its result, so running the rules first and
+    /// bounding afterwards still returns ≤ 1,024 bytes — the size assertion would
+    /// pass, having first burned the entire quadratic cost. Measured on this
+    /// machine with the pass's own email pattern over a run of `x`: 10,000 chars
+    /// 1.3 s, 20,000 chars 5.3 s, 40,000 chars 29.8 s, 200,000 chars 632 s.
+    ///
+    /// So the assertion has to be on cost, and it has to FAIL rather than stall: a
+    /// gate that hangs for ten minutes and then reports green is not a gate. The
+    /// work runs off this task and the deadline is what is asserted, so a
+    /// reordering is caught at the deadline instead of after it finishes.
+    @Test("redaction bounds its input BEFORE any rule runs, so cost stays linear")
+    func boundsRedactionCostBeforeRulesRun() async {
+        // PII first, so the rules have real work to do either way; the run of `x`
+        // is what the regressed ordering scans quadratically.
+        let huge = "reader@example.test " + String(repeating: "x", count: 200_000)
+        let budget = Duration.seconds(20)
+
+        let finished = await Self.completes(within: budget) {
+            _ = DiagnosticRedaction.redact(huge)
+        }
+
+        #expect(finished, """
+            redact(_:) did not return within \(budget) for a 200,000-character message. \
+            The length bound must be applied before any regular expression runs.
+            """)
+    }
+
+    /// Runs `work` off the caller's task and waits at most `budget` for it,
+    /// returning `false` at the deadline rather than waiting for the work.
+    private static func completes(
+        within budget: Duration,
+        _ work: @escaping @Sendable () -> Void
+    ) async -> Bool {
+        let done = OSAllocatedUnfairLock(initialState: false)
+        DispatchQueue.global(qos: .userInitiated).async {
+            work()
+            done.withLock { $0 = true }
+        }
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        while ContinuousClock.now < deadline {
+            if done.withLock({ $0 }) { return true }
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+            } catch {
+                break
+            }
+        }
+        return done.withLock { $0 }
     }
 
     // MARK: - Bounded cost (off-device volume)

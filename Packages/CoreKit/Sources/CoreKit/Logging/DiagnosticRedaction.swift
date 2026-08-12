@@ -20,6 +20,16 @@ import Foundation
 ///   full length, and a 200,000-character message took over ten minutes of CPU
 ///   to scrub. A diagnostic path must never become the outage.
 ///
+/// The two properties interact, and the interaction is where a value escapes:
+/// bounding first means the cut can land *inside* an identifier, and a value the
+/// cut runs through no longer matches its own pattern — its surviving prefix
+/// would be emitted verbatim and stamped `.public`. ``bounded(_:)`` therefore
+/// never ends a truncated message inside a run of identifier characters: when
+/// the cut falls mid-run it drops the whole partial run, so what reaches the
+/// rules is either a complete value they can match or nothing at all. Dropping a
+/// truncated word is the safe direction; emitting 28 characters of a Cognito
+/// subject is not.
+///
 /// Redaction is deliberately lossy in one direction only. It removes values the
 /// app must not disclose; it never invents one, and it preserves the structural
 /// text around a removed value (`notebook.entries.[id]`, `Bearer [token]`) so
@@ -108,7 +118,16 @@ public enum DiagnosticRedaction {
     // MARK: - Bounding
 
     /// Truncates to ``maxMessageBytes`` UTF-8 bytes on a Character boundary,
-    /// leaving room for the truncation marker inside the bound.
+    /// leaving room for the truncation marker inside the bound — and never
+    /// leaving a partial identifier behind the cut.
+    ///
+    /// A cut that lands inside a value defeats the rule that would have removed
+    /// it: half a UUID matches no UUID pattern, half a JWT matches no JWT
+    /// pattern, and half an email matches no email pattern, so the fragment
+    /// would survive the pass it was supposed to die in. When the character at
+    /// the cut is one an identifier can contain, the trailing partial run is
+    /// dropped as well. Separators (a space, a quote, `=`, `'`) end a value, so a
+    /// cut on one leaves the preceding value complete and the rules still see it.
     static func bounded(_ value: String) -> String {
         guard value.utf8.count > maxMessageBytes else { return value }
 
@@ -116,13 +135,32 @@ public enum DiagnosticRedaction {
         var kept = ""
         kept.reserveCapacity(budget)
         var used = 0
+        var characterAtCut: Character?
         for character in value {
             let width = String(character).utf8.count
-            guard used + width <= budget else { break }
+            guard used + width <= budget else {
+                characterAtCut = character
+                break
+            }
             kept.append(character)
             used += width
         }
+
+        if let characterAtCut, isIdentifierCharacter(characterAtCut) {
+            while let last = kept.last, isIdentifierCharacter(last) {
+                kept.removeLast()
+            }
+        }
         return kept + truncationMarker
+    }
+
+    /// Whether `character` can appear *inside* one of the values the rules
+    /// remove: the union of their alphabets — letters, digits, and the symbols
+    /// that occur within a UUID, a hex digest, a base64url JWT segment, an email
+    /// address and an absolute URL.
+    private static func isIdentifierCharacter(_ character: Character) -> Bool {
+        if character.isLetter || character.isNumber { return true }
+        return "-_.+%@:/".contains(character)
     }
 }
 
