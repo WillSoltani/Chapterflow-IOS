@@ -231,8 +231,14 @@ public final class SettingsModel {
         // Everything holding bytes, so the list and the total describe the same
         // storage: a partial transfer the list omitted would be storage the
         // screen reports and no row here can free.
+        //
+        // One inventory pass. Each pass re-derives every download record from
+        // disk (~40 ms for 12 books × 30 segments), and the total is exactly the
+        // sum of these rows — a record is excluded only when it owns no bytes.
+        // A second pass bought nothing and let the list and the total come from
+        // two different moments (WP-PERF-01).
         let books = await provider.storedDownloads(userId: accountID)
-        let total = await provider.totalUsedBytes(userId: accountID)
+        let total = books.reduce(Int64(0)) { $0 + $1.totalBytes }
         try? workPermit.commit(ticket) {
             downloadedFiles = books.map {
                 DownloadedFile(

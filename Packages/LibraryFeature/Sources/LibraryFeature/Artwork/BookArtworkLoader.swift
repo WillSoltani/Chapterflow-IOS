@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+#if canImport(UIKit)
+import UIKit
+#endif
 
 protocol BookArtworkLoading: Sendable {
     func image(for rawURL: String, pixelSize: CGSize) async -> CGImage?
@@ -39,7 +42,66 @@ actor BookArtworkLoader: BookArtworkLoading {
     static let memoryCapacity = 24 * 1_024 * 1_024
     static let diskCapacity = 128 * 1_024 * 1_024
     static let maximumEncodedResponseSize = 8 * 1_024 * 1_024
-    static let shared = BookArtworkLoader()
+
+    /// Ceiling on decoded thumbnails held in memory.
+    ///
+    /// Derived from the shelf geometry this package renders — see
+    /// ``DecodedCoverWorkingSet`` — rather than copied from `memoryCapacity`.
+    /// The ceiling is enforced by budget **P-2**; ``purge()`` is the release
+    /// path that a ceiling alone does not give.
+    static let decodedCacheCapacity = DecodedCoverWorkingSet.byteCapacity
+
+    /// The one process-wide loader. Creating it also attaches its release path
+    /// — a decoded-image store that lives for the lifetime of the app and
+    /// cannot be reclaimed by the system is a leak, not a cache.
+    ///
+    /// The attachment is enqueued on this actor rather than performed inline,
+    /// so there is a window of a few instructions between the first caller
+    /// receiving the loader and the observers being live. Nothing is cached in
+    /// that window (the first request has not returned yet), so the worst case
+    /// is a release signal arriving before there is anything to release.
+    static let shared: BookArtworkLoader = {
+        let loader = BookArtworkLoader()
+        Task { await loader.startObservingReleaseSignals() }
+        return loader
+    }()
+
+    /// The system telling the app it is short of memory *now*.
+    ///
+    /// On UIKit platforms this is the real memory warning. Elsewhere — the
+    /// macOS lane the package suites run on — it is a package-owned name, so
+    /// the release path is exercised by the same test on every lane instead of
+    /// being compiled out and never run.
+    static let memoryPressureNotification: Notification.Name = {
+        #if canImport(UIKit)
+        return UIApplication.didReceiveMemoryWarningNotification
+        #else
+        return Notification.Name("ChapterFlow.BookArtworkLoader.memoryPressure")
+        #endif
+    }()
+
+    /// The app going to the background.
+    ///
+    /// A memory warning alone is not enough. Jetsam picks its victim by
+    /// resident size and frequently does so without warning anyone, and while
+    /// the app is backgrounded not one of these covers is on screen: the whole
+    /// decoded store is dead weight at exactly the moment it is being counted
+    /// against the process. Backgrounding therefore releases it too. The cost
+    /// is one re-decode per cover on the next appearance, served from the
+    /// encoded bytes still in `URLCache` — no network, no wrong image, and off
+    /// the main actor.
+    static let backgroundNotification: Notification.Name = {
+        #if canImport(UIKit)
+        return UIApplication.didEnterBackgroundNotification
+        #else
+        return Notification.Name("ChapterFlow.BookArtworkLoader.didEnterBackground")
+        #endif
+    }()
+
+    /// Every signal that empties the decoded store.
+    static var releaseNotifications: [Notification.Name] {
+        [memoryPressureNotification, backgroundNotification]
+    }
 
     private struct InFlight: Sendable {
         let id: UUID
@@ -49,6 +111,9 @@ actor BookArtworkLoader: BookArtworkLoading {
     private let cache: URLCache
     private let transport: BookArtworkTransport
     private var inFlight: [BookArtworkURL: InFlight] = [:]
+    private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
+    private var releaseObservers: [any NSObjectProtocol] = []
+    private var releaseCenter: NotificationCenter?
 
     init(configuration: URLSessionConfiguration? = nil) {
         let resolvedConfiguration = configuration ?? Self.makeConfiguration()
@@ -72,9 +137,21 @@ actor BookArtworkLoader: BookArtworkLoading {
         }
 
         let request = Self.makeRequest(for: artworkURL.url)
+        let thumbnailKey = DecodedThumbnailKey(url: artworkURL, pixelSize: pixelSize)
+
+        // A shelf recycles cover views constantly, and every reappearance asks
+        // for the SAME url at the SAME size. Holding only the encoded bytes made
+        // each of those repeats pay a full decode + resample — measured at
+        // 6.2 ms for a 177 KB cover, which is most of a 120 Hz frame and all of
+        // the scroll cost. The already-decoded thumbnail is the answer to that
+        // exact question, so it is what gets kept (WP-PERF-01).
+        if let image = decoded.value(for: thumbnailKey) {
+            return image
+        }
 
         if let cachedResponse = cache.cachedResponse(for: request) {
             if let image = Self.downsample(cachedResponse.data, to: pixelSize) {
+                decoded.insert(image, for: thumbnailKey)
                 return image
             }
             cache.removeCachedResponse(for: request)
@@ -101,6 +178,7 @@ actor BookArtworkLoader: BookArtworkLoading {
             guard let image = Self.downsample(payload.data, to: pixelSize) else {
                 return nil
             }
+            decoded.insert(image, for: thumbnailKey)
 
             cache.storeCachedResponse(
                 CachedURLResponse(
@@ -118,6 +196,59 @@ actor BookArtworkLoader: BookArtworkLoading {
             }
             return nil
         }
+    }
+
+    // MARK: - Release path
+
+    /// Releases every decoded thumbnail this loader is holding.
+    ///
+    /// The encoded bodies stay in `URLCache`, whose memory portion the system
+    /// evicts on its own; the decoded pixels are the part it cannot reach. A
+    /// purge therefore costs a re-decode of whatever is asked for next — the
+    /// work a cache miss always owed — and never a wrong or missing image.
+    ///
+    /// This store holds the only reference it has to each `CGImage`, so
+    /// emptying it frees the pixel buffers rather than merely uncounting them.
+    /// `PerfBudgetMemoryTests` proves that with images whose backing buffer
+    /// reports its own deallocation; a byte counter returning to zero looks
+    /// identical whether the memory went or not.
+    func purge() {
+        decoded.removeAll()
+    }
+
+    /// Starts releasing the decoded store when the system reports memory
+    /// pressure, and when the app goes to the background.
+    /// Idempotent: a second call keeps the first registration.
+    func startObservingReleaseSignals(center: NotificationCenter = .default) {
+        guard releaseObservers.isEmpty else { return }
+        releaseCenter = center
+        releaseObservers = Self.releaseNotifications.map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                Task { await self.purge() }
+            }
+        }
+    }
+
+    /// Stops observing. The shared loader never does; a loader owned by a test
+    /// or a preview does, so its registration does not outlive it.
+    func stopObservingReleaseSignals() {
+        let center = releaseCenter ?? .default
+        for observer in releaseObservers {
+            center.removeObserver(observer)
+        }
+        releaseObservers = []
+        releaseCenter = nil
+    }
+
+    /// Decoded bytes currently held. Read by the memory budget suite.
+    var decodedByteCount: Int { decoded.byteCount }
+
+    /// Decoded thumbnails currently held. Read by the memory budget suite.
+    var decodedCount: Int { decoded.count }
+
+    var isObservingReleaseSignals: Bool {
+        releaseObservers.count == Self.releaseNotifications.count
     }
 
     static func makeConfiguration(

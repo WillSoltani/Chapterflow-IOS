@@ -4,16 +4,323 @@
 
 ---
 
-## Targets (device reference: iPhone 15 Pro)
+## Two kinds of entry in this document
 
-| Metric | Budget | Measurement method |
+Everything below is one of exactly two things, and they must not be confused:
+
+1. **Enforced budgets** — measured on a lane that exists, encoded as an assertion
+   that FAILS when crossed. `scripts/perf-budget.sh` runs them. These are in
+   [Enforced budgets (WP-PERF-01)](#enforced-budgets-wp-perf-01).
+2. **Reference targets** — device figures nothing currently enforces. They are
+   aspirations until a signed device lane measures them, and are labelled
+   `UNEVALUABLE` where that is the honest status.
+
+## Reference targets — NOT enforced (device reference: iPhone 15 Pro)
+
+Per decision `D2-RUNTIME-ENVIRONMENT`, work that genuinely requires a signed
+physical device is reported `UNEVALUABLE` rather than estimated. None of the
+figures in this table has been measured on the reference device on a current
+revision; they are the intended targets, and the "current" column says so.
+
+| Metric | Target | Current measured value | Measurement method |
+|---|---|---|---|
+| Cold launch (process start → first interactive frame) | ≤ 1.5 s | `UNEVALUABLE` — needs a signed device lane; the fixed `OSSignposter` events from `WP-BOOT-01B` are in place to capture it | Instruments › Launch template, Time Profiler |
+| Reader scroll hitch rate | < 5 ms/s (no hitches at 120 Hz) | `UNEVALUABLE` on device. The largest known contributor was measured and removed off-device — see budget **P-1** | Instruments › Hangs & Hitches + SwiftUI profiler |
+| Memory — library + reader open (1 large book) | ≤ 120 MB | `UNEVALUABLE` on device. The one deliberate in-memory addition since is bounded, sized from the shelf geometry it renders, and released under memory pressure and on backgrounding — see budgets **P-2** and **P-7** | Instruments › Leaks + Allocations |
+| Memory — 3 large books cached | ≤ 180 MB | `UNEVALUABLE` | same |
+| SwiftData chapter fetch (cache hit) | ≤ 2 ms | `UNEVALUABLE` on device | OSLog + `Date()` bracket |
+| Main-thread stall (any) | 0 stalls > 250 ms | `UNEVALUABLE` on device | Instruments › Hangs |
+
+---
+
+<a name="enforced-budgets-wp-perf-01"></a>
+## Enforced budgets (WP-PERF-01)
+
+Lane: `scripts/perf-budget.sh`. It runs the `PerfBudget` suites in
+`LibraryFeature`, `SettingsFeature` and `ReaderFeature` under a hard deadline
+(`PERF_BUDGET_DEADLINE_SECONDS`, default 1800) so the gate fails rather than
+hangs.
+
+**Why the budgets are ratios and counts, not milliseconds.** This lane runs on
+machines of unknown and varying speed, frequently under load. An absolute
+millisecond ceiling on such a lane is either loose enough to catch nothing or
+tight enough to fail honest work. Every budget below is therefore a ratio
+against a reference cost measured in the *same process and run*, or a count of
+units of work — both of which mean the same thing on every machine. The
+absolute numbers each was derived from are recorded here.
+
+| ID | Scenario | Budget (enforced) | Measured on the lane |
+|---|---|---|---|
+| P-1 | Library list scroll — repeat cover request | repeat request ≤ 25% of one decode of the same payload at the same size | **0.001×** (6.3 µs vs a 5 955 µs decode) |
+| P-2 | Decoded cover cache memory | never exceeds its declared byte ceiling; an oversized entry is skipped, not allowed to empty the cache; the on-screen working set recomputes from the grid's own constants (that many columns fit and one more does not; that many rows reach the bottom and one fewer does not); the ceiling holds a full screen of shelf covers at the largest phone geometry | holds; 2 columns × 4 rows on screen, ceiling **23.7 MB** = 12 × a measured 2 074 464-byte cover |
+| P-3 | Storage screen — inventory passes per load | exactly **1** pass per screen load; ≤ 1 further pass per delete | 1 (was 2) |
+| P-4 | Storage screen — one inventory pass | ≤ 40× the bare file-system probe floor it cannot go below | 1.71–1.86× across runs |
+| P-5 | Reader open — main-actor pre-render work | ≤ 1× the chapter's JSON decode | 0.046× |
+| P-6 | Chapter turn / depth switch | ≤ 3× the open path's resolve+build | 1.011× |
+| P-7 | Decoded cover cache — release under memory pressure and on backgrounding | a memory warning **and** a move to the background each empty the decoded store; the pixel buffers are actually freed, not merely uncounted, on both purge and eviction; the next request still returns a correctly sized image with **no** new network request | empties to 0 bytes on both signals; buffers observed released; 1 request total per URL |
+
+### Measurement environment
+
+All numbers below were measured by the suites named above, on an Apple silicon
+macOS host running the package suites, **while three other package builds were
+running on the same machine**. Absolute microsecond figures are therefore
+pessimistic and are recorded only as the evidence behind each ratio; the ratios
+are what the lane enforces, and they are unaffected by that load.
+
+---
+
+## Measured changes (WP-PERF-01)
+
+### P-1 — Repeated cover decode on the library scroll path
+
+**Measurement first.** `BookArtworkLoader` cached only the *encoded* response
+bytes. A shelf recycles cover views constantly, and every reappearance re-runs
+`BookCoverView`'s `.task(id:)`, which asks the loader for the same URL at the
+same pixel size again — paying a full JPEG decode + thumbnail resample each
+time.
+
+| | Repeat cover request | Reference: one raw decode + downsample |
 |---|---|---|
-| Cold launch (process start → first interactive frame) | ≤ 1.5 s | Instruments › Launch template, Time Profiler |
-| Reader scroll hitch rate | < 5 ms/s (no hitches at 120 Hz) | Instruments › Hangs & Hitches + SwiftUI profiler |
-| Memory — library + reader open (1 large book) | ≤ 120 MB | Instruments › Leaks + Allocations |
-| Memory — 3 large books cached | ≤ 180 MB | same |
-| SwiftData chapter fetch (cache hit) | ≤ 2 ms | OSLog + `Date()` bracket |
-| Main-thread stall (any) | 0 stalls > 250 ms | Instruments › Hangs |
+| Before | **6 237.8 µs** | 6 172.3 µs |
+| After | **6.8 µs** | 6 314.1 µs |
+
+Fixture: a 177 KB book-cover JPEG downsampled to 468×702 px (a 156 pt shelf
+cover at 3× scale). Ratio to a full decode: **1.011 → 0.001**, a 917× reduction
+in the repeat path. At 120 Hz a frame is 8 333 µs, so *one* recycled cover was
+consuming three quarters of a frame before the change.
+
+**The change.** A bounded least-recently-used cache of decoded thumbnails inside
+the loader actor, keyed by normalized URL **and** exact pixel bounds. Both halves
+are part of the key: serving a thumbnail decoded for another size would render
+an image the cover was never measured for, and one decoded for another URL would
+put a different book's artwork in the row (AGENTS §15).
+
+**What it costs.** Memory, deliberately: `decodedCacheCapacity` of decoded
+pixels, bounded in *decoded bytes* rather than entry count, because bytes are
+what actually occupy memory. Budget **P-2** enforces the ceiling and proves an
+entry too large to fit is skipped instead of emptying the cache. This is the one
+memory addition in this package and it is why the 120 MB device figure above is
+called out as still unmeasured.
+
+### P-2 — Where the 24 MB ceiling comes from, and how it is released
+
+Two things were wrong with the first version of this cache and are fixed here.
+
+**The number was not measured.** `decodedCacheCapacity` was `memoryCapacity`
+copied — 24 MB with nothing behind it, in a package whose own doctrine is that
+every change cites the measurement that motivated it. It is now built from two
+kinds of number, and `DecodedCoverWorkingSet` keeps them apart, because a
+derivation that does not compute is worse than an admitted guess: it invites
+the reader to trust it.
+
+**Derived — what is on screen.** Every input is a constant `EditorialShelfGrid`
+actually lays out with, and the arithmetic really produces the result. All
+figures below were recomputed on this lane.
+
+| Step | Arithmetic | Result |
+|---|---|---|
+| Row width available | 440 − 2 × `Space.md` (16) | 408 pt |
+| Columns `.adaptive(minimum:)` fits | ⌊(408 + 16) / (`shelfColumnMinimum` 156 + 16)⌋ = ⌊2.465⌋ | **2** |
+| Cover width | (408 − 16) / 2 | **196 pt** |
+| Cover height | 196 × `CFCoverMetrics.editorialAspect` (1.5) | **294 pt** |
+| Rows with any part on screen | ⌈(956 + `Space.lg` 20) / (294 + 20)⌉ = ⌈3.11⌉ | **4** |
+| Covers on screen | 2 × 4 | **8** |
+| Decoded size at 3× | 588 × 882 px RGBA | **2 074 464 B**, measured from a real `CGImage` at that geometry, `bytesPerRow` padding included |
+
+Two of those inputs are deliberately over-estimates. The 956 pt screen height is
+used whole, without subtracting navigation or tab-bar chrome, and the row stride
+uses the cover height alone even though a cell also carries a title and an
+author. Both err towards *more* on-screen covers, which is the safe direction:
+under-counting would let the cache evict inside one stationary screen, which is
+exactly what P-1's repeat path must never do.
+
+**Chosen — scroll-back retention.** Two further rows: 4 covers, 8 297 856 B
+(7.9 MB). This number is a choice and is written as one — nothing in this
+package measures how far a reader scrolls back before abandoning a shelf, so no
+honest arithmetic produces it. It is enough that reversing direction mid-shelf
+costs nothing, and small enough that the ceiling stays half again above the
+screen rather than a multiple of it.
+
+**Ceiling** = (8 + 4) × 2 074 464 = **24 893 568 B ≈ 23.7 MB**.
+
+An earlier revision of this document derived the same 12 covers as "8 visible
+(two columns by three rows) plus 4 scroll-ahead (one further screen)". Two by
+three is six, and one further screen is another six; neither justification
+produced its own constant. The covers and the ceiling are unchanged — 12 covers,
+24 893 568 B, within 1% of the figure originally copied from `memoryCapacity` —
+but the reasoning now computes, and `PerfBudgetMemoryTests` re-derives it as
+properties of the layout rather than restating the arithmetic: that many columns
+fit and one more does not, that many rows reach the bottom of the screen and one
+fewer does not. Feed it the old "three rows" and it fails, because three rows
+span 922 pt of a 956 pt screen.
+
+The suite also asserts the per-cover byte figure against a real decoded image
+rather than against the arithmetic that produced it, and asserts that a full
+visible screen of covers actually fits.
+
+*Honest limit:* this sizes the phone shelf, which is the surface P-1 was
+measured on. A wide iPad layout puts more covers on screen than the ceiling
+holds, so there the LRU evicts within a screen and scrolling back re-decodes.
+That is a bounded, visible cost — a slower repeat, never a wrong image — and it
+is recorded here rather than papered over with a larger number nothing measured.
+
+**A bound is not a release path.** The decoded store sits *on top of*
+`URLCache`, not instead of it. `URLCache`'s memory portion is evicted by the
+system under pressure; a Swift `Dictionary` of `CGImage` is not — including
+while the app is backgrounded and jetsam is choosing a victim. Before this
+change the repository contained no `didReceiveMemoryWarning`, no `NSCache` and
+no purge API anywhere: this was the app's first image cache iOS could not
+reclaim, holding up to ~20% of the (still `UNEVALUABLE`) 120 MB figure above.
+
+`BookArtworkLoader.purge()` empties the decoded store, and
+`BookArtworkLoader.shared` — the one instance whose lifetime is the app's —
+attaches itself to **two** signals at construction:
+
+* `UIApplication.didReceiveMemoryWarningNotification` — the system asking.
+* `UIApplication.didEnterBackgroundNotification` — because jetsam usually does
+  not ask. While the app is backgrounded not one of these covers is on screen,
+  so the entire decoded store is pure resident cost at exactly the moment the
+  process is being scored by resident size. The cost of releasing it is one
+  re-decode per cover on the next appearance, served from the encoded bytes
+  still in `URLCache`: no network, no wrong image, and off the main actor.
+
+**Why not `NSCache`.** `NSCache` would have supplied the reclaim and nothing
+else. Its eviction is opaque and non-deterministic, so budget P-2 — the byte
+ceiling and the guarantee that a full stationary screen fits inside it — would
+become untestable, and the one thing this package can prove about the cost side
+would be lost. The deterministic byte-bounded LRU is kept; the two release
+signals supply the reclaim.
+
+**Proving a release is a release.** A byte counter falling to zero says the
+store stopped *counting* an image. It looks identical whether the memory went or
+is still resident behind another reference — and "still resident" is the entire
+failure being guarded against. P-7 therefore inserts images whose pixel buffer
+reports its own deallocation (a `CGDataProvider` release callback) and asserts
+the buffer is freed by both ways an entry leaves the store: `purge()` and
+eviction under the ceiling. Red proof measured on this lane: with the store
+dropping its dictionary entry while something else still held the image, the
+byte-count assertion `purging the cache releases every decoded byte` **passed**
+while both buffer assertions failed — which is precisely the gap the old
+assertion could not see.
+
+P-7 also posts each signal to a live loader, proves the store empties, and
+proves the next request still returns a correctly sized image **without a new
+network request** — a purge must drop decoded pixels, never the encoded bytes
+already fetched. On the macOS package lane both notification names are
+package-owned constants so the same tests exercise the same code path there; the
+UIKit names are compiled and linked by the iOS app build.
+
+**Also observed, not fixed (routed finding).** The first measurement ran against
+a deliberately noise-dense 1 200×1 800 cover, and there the loader made **17
+network requests for 17 displays of one cover**: `URLCache` declined to retain a
+body that large against a 24 MB memory capacity, so the encoded bytes were not
+there to decode from either. The decoded cache removes the repeat for a size
+already produced, so the observable symptom is gone at every payload size. The
+underlying question — whether `URLCache`'s effective per-entry limit is right for
+the largest artwork the catalog can serve — was not changed here, because no
+measurement of real catalog artwork sizes exists to justify a number. It is
+recorded as a finding with the observation attached rather than fixed on a guess.
+
+### P-3 / P-4 — The storage screen read the inventory twice
+
+**Measurement first.** One inventory pass is `reconcileDownloads`, which
+re-derives every download record from disk: two file-system probes per stored
+segment, a SwiftData fetch per book, and a save.
+
+| | Measured |
+|---|---|
+| One inventory pass, 12 books × 30 segments (360 segments) | **40 016 µs** |
+| Bare file-system probe floor for the same segments | 21 514 µs (ratio 1.86×) |
+| Passes per storage-screen load — before | **2** |
+| Passes per storage-screen load — after | **1** |
+
+Both `DownloadsSettingsModel.load()` and `SettingsModel.loadDownloads()` called
+`storedDownloads` *and* `totalUsedBytes`, and each of those is a complete pass.
+
+**The change.** The total is now summed from the rows the screen already
+listed. This is exact, not an approximation: a record is left out of the list
+only when it is not `downloaded` **and** owns zero bytes, so an omitted row
+contributes nothing to the total.
+
+**The coupling this depends on, and what pins it.** That exactness is an
+*unstated coupling between two `DownloadInfoProviding` methods*:
+`storedDownloads` lists `status == .downloaded || totalBytes > 0` while
+`totalUsedBytes` sums every record. Narrow `storedDownloads` to
+`status == .downloaded` — a change its own doc-comment openly debates — and the
+storage screen silently stops reporting the bytes held by every partial and
+failed transfer. Before the one-pass change that drift would at least have
+surfaced as `total > sum(rows)`; summing the rows makes it invisible by
+construction, which is the opposite of AGENTS §15.
+
+`DownloadStorageTotalTests.listedDownloadsAccountForEveryStoredByte`
+(LibraryFeatureTests) pins it by calling **both live methods** on a real
+`DownloadManager` over a real store and file store, holding a finished
+download, a partial transfer that owns bytes, and a refusal that wrote none. A
+companion test repeats the identity for a library with *only* partial
+transfers, the sharpest form of the drift. Narrowing the predicate fails both
+(observed: listed 24 688 B against a 28 784 B total; the partial-only library
+lists nothing while the device holds 2 048 B).
+
+Red proof re-measured on this lane: narrowing the predicate to
+`status == .downloaded` fails both tests — the mixed fixture lists 24 688 B
+against a 28 784 B total, and the partial-only library lists nothing while the
+device holds 2 048 B.
+
+An earlier version of this document claimed the identity was pinned by
+`PerfBudgetTests.listedDownloadsAccountForEveryStoredByte`. It was not: that
+test re-implemented the list predicate locally and so asserted an expression
+equals itself, and the SettingsFeature test double answers both methods from
+one array. Both are still present — they pin the fixture shape and the pass
+count respectively — and both now say in their own doc-comments what they do
+*not* prove.
+
+**And where the editor will actually be standing.** A test pins the invariant,
+but nobody consults a test before tightening a filter. The coupling is therefore
+also stated at the definition site: `DownloadManager.storedDownloads` and
+`DownloadManager.totalUsedBytes` (`DownloadManager+Reporting.swift`) each carry
+a doc-comment naming the other, naming budget P-3, spelling out what narrowing
+the filter costs the user, and naming the test to run before changing either.
+
+**Correctness, not only speed.** Two passes also sampled the disk at two
+different moments, so a transfer that finished between them made the list and
+the total disagree on the same screen. One pass cannot.
+
+**Not changed:** the cost of a single pass. It is proportional to the bytes it
+verifies (1.86× the bare probe floor), and it is the price of the screen never
+reporting storage the device does not hold — an honest-state requirement, not
+overhead. Budget **P-4** guards its shape; it is not an invitation to trim it.
+
+### P-5 / P-6 — Reader open and chapter turn: measured, no change made
+
+The reader was measured before anything was touched, and the suspected hotspot
+did not appear.
+
+| Scenario | Measured |
+|---|---|
+| Chapter JSON decode (144 KB chapter → 93 blocks), off the main actor | 671.3 µs |
+| Main-actor `resolve` + `build` between bytes and first frame | **30.9 µs** (0.046× the decode) |
+| Depth/tone switch `resolve` + `build`, no decode at all | 30.9 µs (1.011× the open path) |
+
+`ReaderModel.performLoad` does construct `ReaderControlsModel` on the main
+actor, so the resolve and block build genuinely block the chapter's first frame
+— but at 31 µs that is 0.4% of a 120 Hz frame. **No change was made to the
+reader.** The budgets are kept as regression guards so the day that work grows
+into a real cost, the lane says so.
+
+`ReaderContentView` — which rebuilds its block array in `init` and would be a
+per-body cost — was inspected and is reachable only from `#Preview`s. The live
+reader renders `ReaderControlsModel.blocks`, built once. Nothing to fix.
+
+### Not evaluated
+
+- **Cold launch and first meaningful render on a device:** `UNEVALUABLE` per
+  `D2-RUNTIME-ENVIRONMENT`. A simulator launch figure taken on a machine running
+  three concurrent builds would not be evidence of anything, and is not reported
+  as one. The fixed `OSSignposter` events from `WP-BOOT-01B` are what a signed
+  device lane should capture.
+- **On-device scroll hitch rate, memory and energy:** `UNEVALUABLE` for the same
+  reason. P-1's before/after is off-device work removed from the scroll path, not
+  a device hitch measurement, and is not presented as one.
 
 ---
 
