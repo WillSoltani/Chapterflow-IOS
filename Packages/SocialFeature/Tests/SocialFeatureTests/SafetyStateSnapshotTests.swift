@@ -22,6 +22,19 @@
 //    PNG, so a silent restyle of a safety banner has to be approved rather than
 //    noticed later.
 //
+// What the committed PNGs are NOT
+// -------------------------------
+// They are not the shipped appearance. These suites run on macOS (`swift test`
+// is the only lane that reaches them), and every semantic colour token resolves
+// through the non-UIKit branch of `Color+CF.swift` there:
+// `cfSecondaryBackground` is `.underPageBackgroundColor` in these images and
+// `.secondarySystemBackground` on the phone, and the same substitution applies
+// to `cfLabel`, `cfSecondaryLabel`, `cfGroupedBackground`, `cfFill` and
+// `cfSeparator`. So a reference here pins composition, symbols, spacing and copy
+// layout — **not** colour, and not contrast. A regression confined to the
+// `canImport(UIKit)` branch moves zero pixels in either reference test. The full
+// statement, and what closing it would take, is docs/VISUAL-QA.md §3b.
+//
 // Determinism: fixed locale, calendar, time zone, layout direction, colour
 // scheme and render scale come from `CFSnapshotVariant`; the fixtures below use
 // no clock, no dates, no network, and no repository I/O.
@@ -100,6 +113,12 @@ struct SafetyStateSnapshotTests {
         )
     }
 
+    /// Pins the designed *composition*: three banners, their symbols, their
+    /// spacing, and how their copy lays out. Not colour — the reference was
+    /// drawn with the AppKit substitutions of the semantic tokens (file header,
+    /// docs/VISUAL-QA.md §3b), so approving this image is not approving what the
+    /// phone draws, and a change confined to the iOS colour branch will not move
+    /// it.
     @Test("the safety delivery stack matches its approved reference", arguments: [
         CFSnapshotVariant.light, .dark,
     ])
@@ -146,6 +165,9 @@ struct SafetyStateSnapshotTests {
         )
     }
 
+    /// Same contract as the delivery stack: this pins the two empty states'
+    /// composition, symbols, spacing and copy layout, and says nothing about
+    /// shipped colour or its contrast (file header, docs/VISUAL-QA.md §3b).
     @Test("the partner empty states match their approved reference")
     func emptyStatesMatchReference() throws {
         let stack = NavigationStack {

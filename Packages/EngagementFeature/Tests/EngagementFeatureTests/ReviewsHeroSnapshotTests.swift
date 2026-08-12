@@ -24,6 +24,13 @@
 // Determinism: colour scheme, Dynamic Type, locale, calendar, time zone,
 // layout direction and render scale are pinned by `CFSnapshotVariant`; every
 // fixture below is a plain value with no clock, no network and no repository.
+//
+// One limit worth naming: `swift test` runs this on macOS, so the semantic
+// colour tokens resolve through the non-UIKit branch of `Color+CF.swift`. These
+// heroes are told apart by symbol, copy, composition and the presence of a retry
+// button, all of which are identical on both platforms — but a difference that
+// existed only in colour would be proved under the macOS palette, not the
+// shipped one. docs/VISUAL-QA.md §3b states the axis in full.
 
 import DesignSystem
 import DesignSystemSnapshotSupport

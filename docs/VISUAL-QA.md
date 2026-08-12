@@ -31,7 +31,10 @@ drifting. This document is the **checklist** the Definition of Done refers to.
 
 Two complementary, **flake-free** layers. CI runs every package's `swift test`
 on `macos-26`; the author's dev machine is the same OS, so references and
-renders match.
+renders match. They match *each other* — read §3 before reading any rendered
+evidence here as the appearance of the shipped app: the lane cannot show
+accessibility text sizes, and it draws the AppKit substitutions of the semantic
+colour tokens rather than the iOS ones.
 
 ### 1. Pixel snapshots — design system only
 
@@ -67,7 +70,12 @@ Snapshot suites are deterministic by construction (fixed viewports, fixed fake
 data, animations frozen by `ImageRenderer`) and were verified green across 5
 consecutive local runs — see the PR body.
 
-### 3. What the `swift test` lane cannot prove: accessibility TEXT SIZES
+### 3. What the `swift test` lane cannot prove
+
+Two axes. Both have the same root cause — every package suite in this repository
+runs on macOS — and the same close: running these suites on an iOS host.
+
+#### 3a. Accessibility TEXT SIZES
 
 Dynamic Type is an iOS behaviour. Every package suite in this repository runs on
 macOS — `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both reach
@@ -97,6 +105,54 @@ Consequences, stated so nobody reads more into a green run than it earned:
   package scheme with an iOS Simulator destination); until that lane exists the
   known issue is the honest status.
 
+#### 3b. Shipped COLOUR — the rendered images are AppKit token substitutions
+
+The larger omission, and the one a reference PNG most invites a reviewer to read
+into. Every semantic colour token in
+`Packages/DesignSystem/Sources/DesignSystem/Color+CF.swift` is declared twice:
+a `#if canImport(UIKit)` branch — **the branch users see** — and an AppKit
+`#else` branch, which is the one that drew every committed reference and every
+distinctness comparison in this repository.
+
+| Token | iOS (ships) | macOS (renders these tests) |
+|-------|-------------|------------------------------|
+| `cfLabel` / `cfSecondaryLabel` / `cfTertiaryLabel` / `cfQuaternaryLabel` | `.label` … `.quaternaryLabel` | `.labelColor` … `.quaternaryLabelColor` |
+| `cfBackground` | `.systemBackground` | `.windowBackgroundColor` |
+| `cfSecondaryBackground` | `.secondarySystemBackground` | `.underPageBackgroundColor` |
+| `cfTertiaryBackground` | `.tertiarySystemBackground` | `.controlBackgroundColor` |
+| `cfGroupedBackground` | `.systemGroupedBackground` | `.windowBackgroundColor` |
+| `cfFill` / `cfSecondaryFill` | `.systemFill` / `.secondarySystemFill` | `.controlColor` (both) |
+| `cfSeparator` / `cfOpaqueSeparator` | `.separator` / `.opaqueSeparator` | `.separatorColor` (both) |
+| `cfAccent` | dynamic `UIColor`, resolves per `userInterfaceStyle` | the **Light** value in both schemes |
+
+Consequences, stated as plainly as the Dynamic Type ones:
+
+- A committed reference pins **composition, symbols, spacing and copy layout —
+  not shipped colour.** Sampled from the committed file:
+  `safety-delivery-stack-light.png` is mid-grey cards (sRGB 177,177,177 —
+  `underPageBackgroundColor`) on a white panel (255,255,255 —
+  `windowBackgroundColor`); the dark one is 53,53,53 on 40,40,40. On the phone
+  those two tokens are `secondarySystemBackground` and `systemGroupedBackground`
+  instead, and what *that* pair looks like is something this lane has never
+  rendered. So the contrast question the image most invites — "is that
+  grey-on-grey readable?" — is **unanswerable from it**, in either direction.
+- A regression confined to the `canImport(UIKit)` branch moves **zero pixels** in
+  `deliveryStackMatchesReference` and `emptyStatesMatchReference`; both stay
+  green. Approving a recorded reference in review is approving a picture the
+  product never draws.
+- Distinctness assertions inherit the same limit: they prove two states differ
+  under the *macOS* resolution of the tokens. A difference made of symbol, copy,
+  composition, or the presence of a control carries over to iOS unchanged; a
+  difference that existed only in colour would not — one more reason status is
+  never colour-only (AGENTS §14).
+- What *is* owned today: `cfAccent` is asserted numerically, against the shipped
+  sRGB components of both schemes, by `SpecTokenConformanceTests.accentContrast`
+  — a value test, independent of the render host. Nothing equivalent exists for
+  the system-derived tokens above.
+- Closing it needs the same lane as 3a. A colour assertion guarded by
+  `#if canImport(UIKit)` would compile out on every lane that exists today —
+  a test nothing runs is not coverage, so this is declared rather than faked.
+
 ## Manual review (Xcode Previews / simulator)
 
 Two axes cannot be injected through public `EnvironmentValues` writable
@@ -117,7 +173,10 @@ view hierarchies were restructured.
 
 ## Checklist (Definition of Done)
 
-- [x] Light + dark verified on every top screen (render guards + DS pixel snapshots).
+- [x] Light + dark verified on every top screen (render guards + DS pixel
+      snapshots). The *pixels* are the macOS resolution of the semantic colour
+      tokens, not the iOS one — see 3b; shipped colour is covered by previews and
+      the manual pass, plus the `cfAccent` value test.
 - [x] Dynamic Type XS and AX5 *injected* on every top screen (render guards
       prove the layout survives the size class). Text **growth** at AX5 is not
       provable on the macOS `swift test` lane — see "What the `swift test` lane
