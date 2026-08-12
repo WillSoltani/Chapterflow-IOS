@@ -26,10 +26,10 @@ public final class QuizModel {
         case failed(String)
     }
 
-    /// Server-confirmed disposition of an attempt this device already sent.
+    /// Server-confirmed disposition of this chapter's quiz.
     ///
-    /// Only ever set from a refreshed server session — never inferred locally,
-    /// and never accompanied by a locally computed score.
+    /// Only ever set from a response that genuinely reached the server — never
+    /// inferred locally, and never accompanied by a locally computed score.
     public enum ServerRecordedAttempt: Equatable, Sendable {
         /// The server reports this chapter's quiz as passed.
         case passed
@@ -58,8 +58,10 @@ public final class QuizModel {
     public private(set) var isOnline: Bool = true
     public private(set) var draftState: DraftState = .none
     public private(set) var submissionMessage: String?
-    /// Set only when a refreshed server session proves this device's attempt was
-    /// already recorded. `nil` means the server has told us nothing of the kind.
+    /// Set only when a server-confirmed response proves this chapter's quiz
+    /// already has a recorded outcome — whether that response arrived as a
+    /// stale-submit refresh or as an ordinary load. `nil` means the server has
+    /// told us nothing of the kind.
     public private(set) var serverRecordedAttempt: ServerRecordedAttempt?
     /// True while a sent submission's fate is unknown — it may or may not have
     /// been graded. Never a pass, never a fail.
@@ -147,12 +149,17 @@ public final class QuizModel {
                 n: chapterNumber,
                 tone: tone
             )
+            let confirmation = serverConfirmation(in: loaded, submittedAttempt: nil)
             try workPermit.commit(ticket) {
                 session = loaded.response.quiz
                 selectedAnswers = loaded.selectedAnswers
                 draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
                 phase = .active
-                if !loaded.isServerConfirmed { restore(pending) }
+                if loaded.isServerConfirmed {
+                    apply(confirmation, answeringPending: pending)
+                } else {
+                    restore(pending)
+                }
             }
         } catch is CancellationError {
             try? workPermit.commit(ticket) {
@@ -349,71 +356,54 @@ public final class QuizModel {
         submissionMessage = pending.message
     }
 
+    /// Reads what the server confirmed about this chapter, from the one
+    /// derivation in ``QuizServerConfirmation``.
+    private func serverConfirmation(
+        in loaded: LoadedQuiz,
+        submittedAttempt: Int?
+    ) -> ServerConfirmation {
+        Self.serverConfirmation(
+            in: loaded,
+            chapterNumber: chapterNumber,
+            submittedAttempt: submittedAttempt
+        )
+    }
+
+    /// Writes what a server-confirmed load settled.
+    ///
+    /// The notice at the top of the quiz reports on an attempt *this device
+    /// sent*, so it is written only when there was one waiting on an answer.
+    /// Simply opening an already-passed chapter has no attempt to report; the
+    /// sticky area's own copy and its Continue action carry that state.
+    private func apply(
+        _ confirmation: ServerConfirmation,
+        answeringPending pending: PendingServerConfirmation
+    ) {
+        serverRecordedAttempt = confirmation.recorded
+        submissionIsUnverified = false
+        serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
+        submissionMessage = pending.isEmpty ? nil : confirmation.recorded?.message
+    }
+
     /// Applies a server session fetched because the submitted attempt was stale.
     ///
     /// When the refreshed session proves the server already consumed the attempt,
     /// the user is told exactly that. Only a session the server has genuinely
     /// re-opened is described as "changed — review it".
     private func applyRefreshedSession(_ loaded: LoadedQuiz, submittedAttempt: Int?) {
-        let refreshedSession = loaded.response.quiz
-        session = refreshedSession
+        session = loaded.response.quiz
         selectedAnswers = loaded.selectedAnswers
         draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
         result = nil
         retryEligibleAt = nil
         phase = .active
 
-        let recorded = Self.recordedAttempt(
-            in: refreshedSession,
-            submittedAttempt: submittedAttempt
-        )
-        serverRecordedAttempt = recorded
+        let confirmation = serverConfirmation(in: loaded, submittedAttempt: submittedAttempt)
+        serverRecordedAttempt = confirmation.recorded
         submissionIsUnverified = false
-        serverConfirmedUnlockedNextChapter = recorded != nil
-            && loaded.response.progress.unlockedThroughChapterNumber > chapterNumber
-        submissionMessage = recorded?.message
+        serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
+        submissionMessage = confirmation.recorded?.message
             ?? String(localized: "The quiz changed on the server. Review it before submitting again.")
-    }
-
-    /// Reads server-confirmed proof that the submitted attempt was consumed.
-    ///
-    /// `nil` means the refresh proves nothing about the attempt — the session
-    /// simply differs from the one that was submitted.
-    private static func recordedAttempt(
-        in refreshed: QuizClientSession,
-        submittedAttempt: Int?
-    ) -> ServerRecordedAttempt? {
-        switch refreshed.status {
-        case .passed:
-            return .passed
-        case .cooldown:
-            return .recordedAwaitingRetry
-        case .ready:
-            guard let submittedAttempt,
-                  let refreshedAttempt = refreshed.attemptNumber,
-                  refreshedAttempt > submittedAttempt else {
-                return nil
-            }
-            return .recordedAwaitingRetry
-        case .unknown, nil:
-            return nil
-        }
-    }
-
-    /// Whether a failed submit leaves the server outcome genuinely unknown.
-    ///
-    /// The client sees a mapped ``AppError``, not a status code, so any transport
-    /// or server-class failure may have been applied before the response was
-    /// lost. Only errors that prove the request was refused before it could be
-    /// graded — auth, permission, validation, missing route, throttling — are
-    /// treated as definitively not applied.
-    private static func leavesSubmissionUnverified(_ error: AppError) -> Bool {
-        switch error {
-        case .offline, .server, .decoding, .verifierUnavailable:
-            return true
-        case .unauthenticated, .reauthRequired, .forbidden, .invalidInput, .notFound, .rateLimited:
-            return false
-        }
     }
 
     private func recordServerResult(_ graded: QuizAttemptResult, ticket: UInt64) {

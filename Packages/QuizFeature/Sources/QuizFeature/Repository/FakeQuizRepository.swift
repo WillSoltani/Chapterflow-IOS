@@ -55,6 +55,11 @@ public actor FakeQuizRepository: QuizRepository {
         submitError = error
     }
 
+    /// Replaces what a subsequent load returns, so a test can move the server on.
+    public func setQuiz(_ quiz: QuizResponse?) {
+        quizStub = quiz
+    }
+
     /// Makes `loadQuiz` answer from "cache" — a load that confirms nothing.
     public func setLoadIsServerConfirmed(_ confirmed: Bool) {
         loadIsServerConfirmed = confirmed

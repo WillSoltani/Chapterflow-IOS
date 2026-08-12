@@ -279,6 +279,34 @@ struct QuizCachedRefreshHonestyTests {
         #expect(model.submissionIsUnverified)
     }
 
+    @Test("a genuine server refresh resolves a passed chapter instead of re-offering refresh")
+    @MainActor
+    func serverRefreshResolvesConfirmedPass() async {
+        let repository = FakeQuizRepository(
+            quiz: QuizResponse(quiz: recoverySession(), progress: recoveryProgress(unlockedThrough: 1))
+        )
+        await repository.setSubmitError(unverifiableFailure)
+        let model = recoveryModel(repository)
+        await model.submit()
+        #expect(model.submissionIsUnverified)
+
+        // The server had in fact graded that attempt as a pass and unlocked the
+        // next chapter. The refresh the user was told to take must settle it.
+        await repository.setSubmitError(nil)
+        await repository.setQuiz(
+            QuizResponse(
+                quiz: recoverySession(attempt: 2, next: nil, status: .passed),
+                progress: recoveryProgress(unlockedThrough: 2)
+            )
+        )
+        await model.load()
+
+        #expect(model.submissionIsUnverified == false)
+        #expect(model.serverRecordedAttempt == .passed)
+        #expect(model.serverConfirmedUnlockedNextChapter)
+        #expect(stickyAction(model) == .continueUnlocked, "a refresh that resolves nothing is a dead end")
+    }
+
     @Test("a genuine server refresh does clear the pending marker")
     @MainActor
     func serverRefreshClearsUnverifiedState() async {
@@ -296,5 +324,113 @@ struct QuizCachedRefreshHonestyTests {
         #expect(model.submissionIsUnverified == false)
         #expect(model.submissionMessage == nil)
         #expect(model.requiresServerRefresh == false)
+    }
+}
+
+// MARK: - One confirmed server truth renders one UI, whichever path reached it
+
+@Suite("Quiz confirmed state on a plain load")
+struct QuizConfirmedLoadStateTests {
+
+    @Test("re-opening an already-passed chapter offers Continue, not a refresh")
+    @MainActor
+    func plainLoadOfPassedChapterOffersContinue() async {
+        // Reader → Take Quiz on a chapter the account already passed: the server
+        // answers `passed` with the unlock already granted.
+        let repository = FakeQuizRepository(
+            quiz: QuizResponse(
+                quiz: recoverySession(attempt: 2, next: nil, status: .passed),
+                progress: recoveryProgress(unlockedThrough: 2)
+            )
+        )
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+
+        await model.load()
+
+        #expect(model.phase == .active)
+        #expect(model.serverRecordedAttempt == .passed)
+        #expect(model.serverConfirmedUnlockedNextChapter)
+        #expect(stickyAction(model) == .continueUnlocked)
+        // Nothing was sent from this screen, so there is no attempt to report on.
+        #expect(model.submissionMessage == nil)
+    }
+
+    @Test("a plain load and a stale-submit refresh agree on the same server truth")
+    @MainActor
+    func bothPathsAgreeOnConfirmedPass() async {
+        let passed = QuizResponse(
+            quiz: recoverySession(attempt: 2, next: nil, status: .passed),
+            progress: recoveryProgress(unlockedThrough: 2)
+        )
+
+        let loadRepository = FakeQuizRepository(quiz: passed)
+        let loaded = QuizModel(bookId: "b-test", chapterNumber: 1, repository: loadRepository)
+        await loaded.load()
+
+        let staleRepository = FakeQuizRepository(
+            submissionOutcome: .refreshedAfterStale(LoadedQuiz(response: passed))
+        )
+        let refreshed = recoveryModel(staleRepository)
+        await refreshed.submit()
+
+        #expect(loaded.serverRecordedAttempt == refreshed.serverRecordedAttempt)
+        #expect(loaded.serverConfirmedUnlockedNextChapter == refreshed.serverConfirmedUnlockedNextChapter)
+        #expect(stickyAction(loaded) == stickyAction(refreshed))
+    }
+
+    @Test("a cooling-down chapter is recorded but never claims an unlock")
+    @MainActor
+    func plainLoadOfCooldownClaimsNoUnlock() async {
+        let repository = FakeQuizRepository(
+            quiz: QuizResponse(
+                quiz: recoverySession(attempt: 3, next: 3, status: .cooldown),
+                progress: recoveryProgress(unlockedThrough: 1)
+            )
+        )
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+
+        await model.load()
+
+        #expect(model.serverRecordedAttempt == .recordedAwaitingRetry)
+        #expect(model.serverConfirmedUnlockedNextChapter == false)
+        #expect(stickyAction(model) == .refresh)
+        #expect(model.result == nil)
+    }
+
+    @Test("a cache-served passed session confirms no unlock")
+    @MainActor
+    func cachedLoadOfPassedChapterConfirmsNothing() async {
+        let repository = FakeQuizRepository(
+            quiz: QuizResponse(
+                quiz: recoverySession(attempt: 2, next: nil, status: .passed),
+                progress: recoveryProgress(unlockedThrough: 2)
+            )
+        )
+        await repository.setLoadIsServerConfirmed(false)
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+
+        await model.load()
+
+        // Cached bytes are not the server answering now, so nothing here may be
+        // presented as a confirmed unlock.
+        #expect(model.serverRecordedAttempt == nil)
+        #expect(model.serverConfirmedUnlockedNextChapter == false)
+        #expect(stickyAction(model) == .refresh)
+    }
+
+    @Test("a plain ready session stays submittable and claims nothing")
+    @MainActor
+    func plainLoadOfReadySessionClaimsNothing() async {
+        let repository = FakeQuizRepository(
+            quiz: QuizResponse(quiz: recoverySession(), progress: recoveryProgress(unlockedThrough: 1))
+        )
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+
+        await model.load()
+
+        #expect(model.serverRecordedAttempt == nil)
+        #expect(model.serverConfirmedUnlockedNextChapter == false)
+        #expect(model.requiresServerRefresh == false)
+        #expect(stickyAction(model) == .submit)
     }
 }
