@@ -32,6 +32,13 @@ public final class ReaderControlsModel {
     /// The ordered block array for the current depth and tone selection.
     public private(set) var blocks: [ReaderBlock]
 
+    /// How `blocks` divide into pages for paginated reading.
+    ///
+    /// Held next to `blocks` and rebuilt with them so the page a reader is on
+    /// and the block index the rest of the app measures positions in are the
+    /// same mapping, read from one place.
+    public private(set) var pagination: ReaderPagination
+
     /// The fully-resolved chapter for the current depth and tone selection.
     public private(set) var resolvedChapter: ResolvedChapter
 
@@ -72,10 +79,38 @@ public final class ReaderControlsModel {
 
     // MARK: - Scroll progress tracking
 
-    /// The index of the topmost visible block in the scroll view.
-    /// Updated by `ReaderControlSurface` on every scroll-position change.
-    /// Used to compute `readPercent` and detect chapter end.
-    public var currentTopBlockIndex: Int = 0
+    /// The index of the block the reader is currently at the top of.
+    ///
+    /// Written **only** by ``reportVisibleTopBlock(_:)``, which is the app's one
+    /// sink for a measured reader position. `ReaderView` observes it and calls
+    /// `ReaderModel.didScrollToBlock`, which banks reading time and schedules
+    /// the durable position write — so a second writer would be a second owner
+    /// of the reader's progress, which is what READTIME-01 exists to prevent.
+    public private(set) var currentTopBlockIndex: Int = 0
+
+    /// Records where the reader has been **measured** to be.
+    ///
+    /// Every way the reader moves ends here and nowhere else: a gesture scroll,
+    /// any of the four writers of ``pendingScrollAnchor`` (the chapter scrubber,
+    /// the saved-position restore, the highlights list's jump-to-note, and a
+    /// depth or tone switch), and a page turn in paginated reading.
+    ///
+    /// The value must come from the reader's **rendered position** — the block
+    /// that is actually at the top of the reading column, or the first block of
+    /// the page actually on screen. It is never the block a seek *asked* for:
+    /// a seek that is clamped, refused or overshot would otherwise publish a
+    /// position the reader is not at (AGENTS §3 — never display or store a value
+    /// the app has not measured).
+    ///
+    /// - Parameter index: The measured top block index. Clamped into the current
+    ///   block array; ignored entirely when there are no blocks, because
+    ///   "unknown" is not "block 0".
+    public func reportVisibleTopBlock(_ index: Int) {
+        guard !blocks.isEmpty else { return }
+        let clamped = max(0, min(index, blocks.count - 1))
+        guard clamped != currentTopBlockIndex else { return }
+        currentTopBlockIndex = clamped
+    }
 
     /// Fraction of the chapter read (0…1), derived from scroll position.
     /// Anchored on block indices so it survives font-size and theme changes.
@@ -156,7 +191,9 @@ public final class ReaderControlsModel {
         self.selectedVariant = initVariant
         self.selectedTone = initTone
         self.resolvedChapter = resolved
-        self.blocks = ReaderContentBuilder().build(from: resolved)
+        let initialBlocks = ReaderContentBuilder().build(from: resolved)
+        self.blocks = initialBlocks
+        self.pagination = ReaderPagination(blocks: initialBlocks)
     }
 
     // MARK: - Switching depth / tone
@@ -253,6 +290,12 @@ public final class ReaderControlsModel {
         let newBlocks = builder.build(from: resolved)
         resolvedChapter = resolved
         blocks = newBlocks
+        pagination = ReaderPagination(blocks: newBlocks)
+        // The rebuilt content can be shorter than what the reader was reading.
+        // Clamping is a correction to a position that already exists, not a new
+        // measurement — the anchor below is what re-measures it once the new
+        // blocks are on screen.
+        currentTopBlockIndex = max(0, min(currentTopBlockIndex, newBlocks.count - 1))
         pendingScrollAnchor = max(0, min(topIndex, newBlocks.count - 1))
     }
 

@@ -9,7 +9,17 @@ import DesignSystem
 /// aware scroll container for anchor-based position restoration).
 ///
 /// Each block is tagged `.id(index)` so callers can use `ScrollViewReader.scrollTo(_:anchor:)`
-/// and `scrollPosition(id:)` to preserve the reader's position across content switches.
+/// to move the reader across content switches, seeks and restores.
+///
+/// **Where the reader is, is measured here.** When `onBlockCrossedTop` is
+/// supplied, every block watches its own rendered frame inside
+/// ``ReaderTopBlockProbe/coordinateSpace`` and reports itself the moment it
+/// comes to occupy the column's top reading line. That is the only honest source for
+/// the position: `.scrollPosition(id:)` does not republish when a programmatic
+/// `scrollTo` moves the content, so every seek in the app used to move the
+/// reader while the product recorded that they had not moved (`READER-SEEK-DEAD`).
+/// A rendered frame cannot lie about that — it follows a gesture, a seek and a
+/// restore identically, because it *is* the result of them.
 struct ReaderBlockListView: View {
     let blocks: [ReaderBlock]
     let appearance: ReadingAppearance
@@ -17,6 +27,13 @@ struct ReaderBlockListView: View {
     var annotationModel: AnnotationModel?
     /// Called when the user taps a cross-variant badge to switch depth/tone.
     var switchToVariantTone: ((String, String) -> Void)?
+    /// Called with a block's index when that block comes to occupy the top
+    /// reading line of the scrolling column it is rendered in.
+    ///
+    /// `nil` for lists that are not the reader's own scrolling column (previews,
+    /// `ReaderContentView`, a paginated page), which have no position to report
+    /// and no named coordinate space to measure against.
+    var onBlockCrossedTop: ((Int) -> Void)?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -24,10 +41,10 @@ struct ReaderBlockListView: View {
                 blockRow(index: index, block: blocks[index])
                     .padding(.horizontal, .cfSpacing24)
                     .id(index)
+                    .reportsTopBlock(index: index, report: onBlockCrossedTop)
             }
         }
-        .scrollTargetLayout()
-        .padding(.vertical, .cfSpacing24)
+        .padding(.vertical, ReaderTopBlockProbe.columnTopInset)
         .frame(maxWidth: 680)
         .frame(maxWidth: .infinity)
     }

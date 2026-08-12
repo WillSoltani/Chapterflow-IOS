@@ -9,29 +9,48 @@ import DesignSystem
 /// right to advance through pages — same content as the scroll view, arranged
 /// for a focused, page-at-a-time reading experience.
 ///
-/// The page indicator at the bottom shows progress. When blocks are rebuilt
-/// (depth or tone change), the caller should reset `currentPage` to 0.
+/// **Paging is reading, so paging reports a position.** Every page change —
+/// a swipe, or a seek the control surface turns into a page — reports the first
+/// block index of the page now on screen through ``reportTopBlock``, the same
+/// sink the scrolling column reports through. Before that this view was handed a
+/// page binding and nothing else, and a reader could page through a whole
+/// chapter while the product recorded that they never left the first block
+/// (`READER-PAGEMODE-POSITION-DEAD`).
+///
+/// The reported block is the page's **first** block: it is the block at the top
+/// of what the page turn actually brought on screen. A page taller than the
+/// screen scrolls inside itself, and that further movement is not measured here —
+/// the reported position is a floor the reader has demonstrably reached, never
+/// an estimate of how much of the page they went on to read.
 public struct ReaderPaginatedView: View {
-    private let pages: [[ReaderBlock]]
+    private let blocks: [ReaderBlock]
+    private let pagination: ReaderPagination
     @Binding private var currentPage: Int
     private let appearance: ReadingAppearance
 
+    /// Called with the block index at the top of the page now on screen.
+    let reportTopBlock: (Int) -> Void
+
     public init(
         blocks: [ReaderBlock],
+        pagination: ReaderPagination,
         currentPage: Binding<Int>,
-        appearance: ReadingAppearance
+        appearance: ReadingAppearance,
+        reportTopBlock: @escaping (Int) -> Void
     ) {
-        self.pages = Self.buildPages(from: blocks)
+        self.blocks = blocks
+        self.pagination = pagination
         self._currentPage = currentPage
         self.appearance = appearance
+        self.reportTopBlock = reportTopBlock
     }
 
     public var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $currentPage) {
-                ForEach(pages.indices, id: \.self) { index in
+                ForEach(0..<pagination.pageCount, id: \.self) { index in
                     ScrollView {
-                        ReaderBlockListView(blocks: pages[index], appearance: appearance)
+                        ReaderBlockListView(blocks: pageBlocks(index), appearance: appearance)
                     }
                     .background(appearance.colors.pageBg)
                     .tag(index)
@@ -40,18 +59,30 @@ public struct ReaderPaginatedView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .background(appearance.colors.pageBg)
 
-            if pages.count > 1 {
+            if pagination.pageCount > 1 {
                 pageIndicator
             }
         }
         .readerAppearance(appearance)
+        // The reader has been carried somewhere: say so, whoever turned the page.
+        .onChange(of: currentPage) { _, page in
+            reportTopBlock(pagination.firstBlockIndex(ofPage: page))
+        }
+    }
+
+    // MARK: - Page content
+
+    private func pageBlocks(_ page: Int) -> [ReaderBlock] {
+        let range = pagination.blockIndices(onPage: page)
+        guard range.lowerBound >= 0, range.upperBound <= blocks.count else { return [] }
+        return Array(blocks[range])
     }
 
     // MARK: - Page indicator
 
     private var pageIndicator: some View {
         HStack(spacing: .cfSpacing4) {
-            ForEach(pages.indices, id: \.self) { index in
+            ForEach(0..<pagination.pageCount, id: \.self) { index in
                 Circle()
                     .fill(index == currentPage ? Color.cfAccent : Color.cfSeparator)
                     .frame(
@@ -65,32 +96,8 @@ public struct ReaderPaginatedView: View {
         .padding(.horizontal, .cfSpacing16)
         .background(.ultraThinMaterial, in: Capsule())
         .padding(.bottom, .cfSpacing32)
-        .accessibilityLabel("Page \(currentPage + 1) of \(pages.count)")
+        .accessibilityLabel("Page \(currentPage + 1) of \(pagination.pageCount)")
         .accessibilityValue("\(currentPage + 1)")
-    }
-
-    // MARK: - Page segmentation
-
-    /// Groups blocks into pages: each heading starts a new page.
-    private static func buildPages(from blocks: [ReaderBlock]) -> [[ReaderBlock]] {
-        guard !blocks.isEmpty else { return [[]] }
-
-        var pages: [[ReaderBlock]] = []
-        var current: [ReaderBlock] = []
-
-        for block in blocks {
-            if case .heading = block, !current.isEmpty {
-                pages.append(current)
-                current = []
-            }
-            current.append(block)
-        }
-
-        if !current.isEmpty {
-            pages.append(current)
-        }
-
-        return pages.isEmpty ? [[]] : pages
     }
 }
 #endif

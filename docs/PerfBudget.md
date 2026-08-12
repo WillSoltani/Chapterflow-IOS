@@ -449,13 +449,63 @@ that moves the reader is the one that wedges it. (Paging *does* carry the reader
 through the chapter without wedging anything — and banks nothing while it does;
 see `READER-PAGEMODE-POSITION-DEAD` below.)
 
-**Owner.** Unassigned — needs a reader-performance work package: capture an
+**Still open after WP-READER-SEEK-01, re-measured.** That package removed
+`.scrollTargetLayout()` and `.scrollPosition(id:)` from the reading column (the
+position is now measured from the blocks' own rendered frames), which takes the
+`ScrollViewLayoutComputer` work the sample above is full of out of the scroll
+path. It did **not** clear the stall. Measured on the fixed reader, iPhone 17
+Pro / iOS 26.5, `-parallel-testing-enabled NO`, clean install:
+
+- `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz` wedges
+  on the **second** drag, 2 runs of 2, with the same signature: `App event loop
+  idle notification not received` at t≈14 s, then three 30 s `Find the "Chapter
+  position" Slider` retries and a failed accessibility snapshot at t≈289 s.
+- `ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` is
+  intermittent on the same gesture: **1 run of 2 passed end to end** — three
+  drags, a banked mid-chapter position, and an exact resume across a relaunch —
+  and the other wedged inside a drag with `process main thread busy for 30.0s`.
+
+The passing run is worth recording: when the gesture does not stall, the drag
+path banks its position and resumes exactly, so nothing downstream of the
+gesture is broken. What remains is this layout stall alone.
+
+**Owner.** Unassigned — still needs a reader-performance work package: capture an
 Instruments SwiftUI/Hangs trace during a scroll-to-quiz-CTA run, then flatten the
-layout until the stall is gone and the journeys below are re-enabled.
+layout (start with the double `frame(maxWidth: 680)` / `frame(maxWidth:
+.infinity)` and the per-block `AnnotatedBlock` context menus) until the stall is
+gone and the two drag-driven journeys are re-enabled. It is now the **only**
+thing blocking them: flip
+`JourneyTestCase.runsJourneysBlockedByScrollStall` to `true` to reproduce.
 
 ---
 
-## Open defect — `READER-SEEK-DEAD` (found by WP-JOURNEY-01, second pass)
+## FIXED defect — `READER-SEEK-DEAD` (WP-JOURNEY-01 → WP-READER-SEEK-01)
+
+**Fix.** The reader no longer infers its position from `.scrollPosition(id:)`.
+Every block in the reading column watches its own rendered frame in the column's
+coordinate space (`ReaderTopBlockProbe`) and reports itself when it comes to
+occupy the column's top reading line; that report is the single input to
+`ReaderControlsModel.reportVisibleTopBlock(_:)`, now the only writer of
+`currentTopBlockIndex`. A rendered frame is the *result* of a scroll, so it
+follows a gesture, a programmatic `scrollTo` and a position restore identically,
+and all four writers of `pendingScrollAnchor` bank a position again. Seeking is
+still `ScrollViewReader.scrollTo` — the mechanism the measurements below proved
+moves the content — and it now runs from `.task(id:)` rather than `.onChange`,
+which also fixes the restore path: the saved anchor is set while the chapter is
+still loading, so an `onChange` observer never fired for it at all.
+
+**Proof, with no seam.** `ReaderPositionPathsJourneyTests` runs in the committed
+XCUITest lane instead of reporting as skipped, and both journeys pass on iPhone
+17 Pro / iOS 26.5: the highlights list's jump-to-note moves the read percentage
+off the chapter-opening value (26.4 s), and a page turn does the same (13.2 s).
+Full lane on the fixed reader: **41 tests, 4 skipped, 0 failures** — the four
+being the two real-API smokes and the two journeys `READER-SCROLL-STALL` still
+blocks. Unit-level pins that fail fast are in
+`Packages/ReaderFeature/Tests/ReaderFeatureTests/ReaderPositionSignalTests.swift`,
+including the exact geometry this defect turned on (a seek that leaves an 8 pt
+sliver of the previous block on screen must still report the block seeked to).
+
+The original finding follows, unedited.
 
 Not a budget violation; filed here because it closes off the routes around
 `READER-SCROLL-STALL` that go through a programmatic seek, and because it is a
@@ -537,22 +587,45 @@ value moves — 2 runs of 2, failure dumps show Book Detail with no slider on
 screen. Worth confirming a real finger cannot do the same thing to a reader
 mid-chapter.
 
-**Consequence for the suite.** `CentralLoopJourneyTests`'
+**Consequence for the suite** *(as filed)*. `CentralLoopJourneyTests`'
 `testDiscoverToDetailToReaderActionToGradedQuiz` and `ExactResumeJourneyTests`'
 `testTheExactReadPositionSurvivesRelaunch` cannot pass: between this defect,
 `READER-SCROLL-STALL` and `READER-PAGEMODE-POSITION-DEAD` there is no way —
-gesture or seam — to give the reader a position it has measured. Those journeys
-are kept whole and report as skipped with the defects named; flip
-`JourneyTestCase.runsJourneysBlockedByReaderPosition` to `true` to reproduce.
-The quiz half of the central loop therefore has **no running coverage at all**
-until one of them is fixed.
+gesture or seam — to give the reader a position it has measured.
 
-**Owner.** Unassigned. Fixing `READER-SEEK-DEAD` alone re-enables both journeys
-even if the scroll stall is still open, so it is the cheapest of the three.
+*Update after the fix.* Both journeys reach their mid-chapter position by
+**dragging**, so both are still blocked — by `READER-SCROLL-STALL` alone, which
+is what they now name (`JourneyTestCase.skipBlockedByScrollStall`). The
+expectation in the line below turned out to be wrong: fixing the position signal
+did not re-enable them, because the gesture they use is the one that wedges.
+What it did re-enable is `ReaderPositionPathsJourneyTests`, which drives the two
+product paths a UI test can reach without dragging, and those now run and pass.
+
+**Owner.** Fixed by WP-READER-SEEK-01. *(Filed as: "Fixing `READER-SEEK-DEAD`
+alone re-enables both journeys even if the scroll stall is still open, so it is
+the cheapest of the three." — half true: it was the cheapest, and it re-enabled
+the two journeys that do not drag.)*
 
 ---
 
-## Open defect — `READER-PAGEMODE-POSITION-DEAD` (found by WP-JOURNEY-01, third pass)
+## FIXED defect — `READER-PAGEMODE-POSITION-DEAD` (WP-JOURNEY-01 → WP-READER-SEEK-01)
+
+**Fix.** `ReaderPagination` is now the one mapping between blocks and pages, held
+next to `blocks` on `ReaderControlsModel` and rebuilt with them. Every page
+change — a swipe, or a seek the control surface turns into a page turn — reports
+the first block index of the page now on screen through the same sink the
+scrolling column reports through. The reported block is the page's first block:
+the top of what the page turn actually brought on screen, a floor the reader has
+demonstrably reached rather than an estimate of how much of a scrolling page they
+went on to read. A reader who switches presentation mid-chapter keeps their
+place, in both directions, because the mode switch seeks the new presentation to
+the block the old one last measured.
+
+**Proof.** `ReaderPositionPathsJourneyTests.testTurningPagesMovesTheReadersMeasuredPosition`
+passes with no seam (13.2 s, iPhone 17 Pro / iOS 26.5); the block/page mapping is
+pinned by `ReaderPositionSignalTests`.
+
+The original finding follows, unedited.
 
 The fourth product path, and the only one that carries the reader forward
 without failing visibly — which is what makes it the worst of them.
@@ -596,7 +669,7 @@ in hand) and write it to `currentTopBlockIndex`, the same value the scroll path
 publishes. That also gives the scrubber and the ToC something true to display in
 page mode.
 
-**Owner.** Unassigned.
+**Owner.** Fixed by WP-READER-SEEK-01, along the line above.
 
 ---
 

@@ -219,11 +219,15 @@ extension JourneyRobot {
     //   `Slider` at all; its drag only starts on the thumb.
     // - Driving `ReaderControlsModel.pendingScrollAnchor` (what the scrubber's
     //   own `onSeek` writes) through a temporary DEBUG control in `ReaderToolbar`
-    //   left the read percentage at the opening 4 % for 15 s. That is
+    //   left the read percentage at the opening 4 % for 15 s. That was
     //   `READER-SEEK-DEAD` in docs/PerfBudget.md: the seam worked, the product
-    //   did not, so it is a defect and not a missing test affordance. The
+    //   did not, so it was a defect and not a missing test affordance. The
     //   control was removed rather than shipped — a control that appears to do
-    //   something must actually do it.
+    //   something must actually do it. WP-READER-SEEK-01 fixed the defect; the
+    //   seam is still not re-added, because the product path that reaches the
+    //   same write with a finger — the highlights list's jump-to-note — is
+    //   driveable without one and is measured by
+    //   ``ReaderPositionPathsJourneyTests``.
     //
     // None is kept as code: a helper that cannot move the reader is exactly the
     // silent no-op this file exists to forbid.

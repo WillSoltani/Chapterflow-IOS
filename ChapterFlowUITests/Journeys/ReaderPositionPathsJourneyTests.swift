@@ -8,9 +8,9 @@ import XCTest
 /// exhaustiveness claim that is not exhaustive is the class of untruth this
 /// campaign exists to remove. The reader ships **four** ways forward, not three:
 ///
-/// | Path | Driven by | Result |
+/// | Path | Driven by | Result when this file was written |
 /// |---|---|---|
-/// | Scrolling the reading column | a real drag | wedges the main thread (`READER-SCROLL-STALL`) |
+/// | Scrolling the reading column | a real drag | wedges the main thread (`READER-SCROLL-STALL`, still open) |
 /// | The chapter scrubber | `adjust` / `onSeek` | dismisses the reader / never republishes the top block (`READER-SEEK-DEAD`) |
 /// | Jumping to a note from the highlights list | tapping the row | the reader IS carried; nothing is banked — measured here |
 /// | Turning pages in paginated mode | a swipe | pages really turn, nothing is banked (`READER-PAGEMODE-POSITION-DEAD`) |
@@ -20,16 +20,21 @@ import XCTest
 /// reader, which is what the product promises
 /// (`AnnotationsListView`: "Tapping a highlight scrolls the reader to its
 /// anchored block"; `ReaderPaginatedView`: "Swipe left or right to advance
-/// through pages"). Nothing here is written to pass against today's app, and
-/// nothing here asserts the bug — they are kept whole and report as
-/// skipped-with-the-defects-named, exactly like the other blocked journeys.
+/// through pages"). Nothing here was written to pass against the app of the
+/// day, and nothing here asserts the bug.
 ///
-/// ## How the two defects were measured
+/// **They now run unconditionally.** WP-READER-SEEK-01 replaced the dead
+/// `.scrollPosition(id:)` signal with a measurement of where the chapter's
+/// blocks actually came to rest, and gave paginated reading a page-to-block map
+/// to report through, so both of these are the proof rather than the skip. The
+/// assertions below are the ones this file shipped with, unweakened; only the
+/// skips are gone.
 ///
-/// Set `JourneyTestCase.runsJourneysBlockedByReaderPosition = true` and run
-/// this class. Measured on iPhone 17 Pro / iOS 26.5,
-/// `-parallel-testing-enabled NO`, clean install, reset account state — **2
-/// runs of 2**, each failing at the same assertion with the same value:
+/// ## How the two defects were measured, before they were fixed
+///
+/// Measured on iPhone 17 Pro / iOS 26.5, `-parallel-testing-enabled NO`, clean
+/// install, reset account state — **2 runs of 2**, each failing at the same
+/// assertion with the same value:
 ///
 /// - `testJumpingToANoteFromTheHighlightsListMovesTheReader` passes its content
 ///   assertion and fails at "the read percentage to follow the reader to the
@@ -71,9 +76,6 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
     /// nothing"; what is dead is only what the reader's position is worth
     /// afterwards.
     func testJumpingToANoteFromTheHighlightsListMovesTheReader() throws {
-        try skipBlockedByReaderPosition(
-            "jumping to a noted block from the reader's own highlights list"
-        )
         robot.waitForShell()
         robot.openBookFromCatalog()
         robot.startReading()
@@ -147,9 +149,6 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
     /// is not, so the product really did carry the reader forward through the
     /// chapter. Only then is the reading it reports required to follow.
     func testTurningPagesMovesTheReadersMeasuredPosition() throws {
-        try skipBlockedByReaderPosition(
-            "turning pages in the reader's own paginated reading mode"
-        )
         robot.waitForShell()
         robot.openBookFromCatalog()
         robot.startReading()

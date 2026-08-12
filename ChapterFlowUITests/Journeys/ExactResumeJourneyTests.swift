@@ -13,9 +13,11 @@ import XCTest
 /// there, and — in the second test — at the *same* read position.
 ///
 /// The two halves are separate tests on purpose. The note half runs; the
-/// position half cannot, because it needs a real mid-chapter position and
-/// nothing available to a UI test moves this reader's position (see
-/// ``JourneyTestCase/skipBlockedByReaderPosition(_:)``). Splitting keeps the
+/// position half still cannot, because it reaches its mid-chapter position by
+/// dragging the reading column and that gesture wedges the app
+/// (``JourneyTestCase/skipBlockedByScrollStall(_:)``). The reader's position
+/// signal itself is fixed — see ``ReaderPositionPathsJourneyTests`` — so what
+/// is left is one performance defect, not four dead paths. Splitting keeps the
 /// blocked assertion whole and unweakened instead of quietly dropping it from a
 /// journey that would otherwise still pass.
 ///
@@ -108,13 +110,11 @@ final class ExactResumeJourneyTests: JourneyTestCase {
     /// The half that cannot run: the same book, chapter **and read position**.
     ///
     /// The package's highest-value assertion, kept exactly as it would run. It
-    /// needs a real mid-chapter position, and no product path moves this
-    /// reader's position — see
-    /// ``JourneyTestCase/skipBlockedByReaderPosition(_:)`` for the four routes
-    /// that were measured and the three defects they landed on.
+    /// reaches its mid-chapter position by dragging, and dragging still wedges
+    /// the reader — see ``JourneyTestCase/skipBlockedByScrollStall(_:)``.
     func testTheExactReadPositionSurvivesRelaunch() throws {
-        try skipBlockedByReaderPosition(
-            "reading forward to a mid-chapter position before relaunching"
+        try skipBlockedByScrollStall(
+            "dragging the reading column to a mid-chapter position before relaunching"
         )
 
         robot.waitForShell()
