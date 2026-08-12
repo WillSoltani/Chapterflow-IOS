@@ -178,6 +178,100 @@ struct AudioRecoveryIntentTests {
         )
     }
 
+    // MARK: - A position asked for inside the window stands too
+
+    @Test("a seek made while reconnecting is where the recovery comes back")
+    func recoveryHonoursASeekMadeInsideTheWindow() async throws {
+        // A recovery restores the position it snapshotted before its refetch,
+        // and a seek or a 15 s skip made inside the window moved the playhead
+        // after that snapshot was taken. The restore then silently reverted it:
+        // the listener skipped back over the sentence they had missed, watched
+        // the time label move, and tens of seconds later the chapter resumed
+        // exactly where it had been — with nothing anywhere saying the
+        // instruction had been dropped. It is HONOURED, on the same rule as a
+        // play or a pause given in the window: the window is invisible to the
+        // person using the app, so the last instruction is the one answered.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
+        let repository = GatedRecoveryRepository(plan: fixture.plan)
+        let player = AudioPlayer(repository: repository)
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+
+        // The claim is about the position the recovery RESTORES TO, which is a
+        // decision it announces (`seekInternal` emits `.timeUpdated`, and the
+        // `.planLoaded` that follows it has no suspension in between). Reading
+        // `currentGlobalTime` afterwards asserts something else: the periodic
+        // time observer writes it too, and a queue just rebuilt reports the
+        // start of the segment it landed in — which under parallel load lands
+        // after the restore and hides it.
+        let updates = await player.updates()
+        let collected = Task { () -> [String] in
+            var seen: [String] = []
+            for await update in updates {
+                switch update {
+                case .timeUpdated(let globalTime, _): seen.append("time:\(Int(globalTime.rounded()))")
+                case .planLoaded: seen.append("loaded")
+                default: break
+                }
+            }
+            return seen
+        }
+        // Asserted, not merely awaited: without a subscriber the log below would
+        // be about a stream nobody was listening to.
+        #expect(await player.awaitSubscriberForTest())
+
+        // Paused, at 20 s: the position the recovery will snapshot.
+        await player.seek(to: 20)
+
+        await repository.armGate()
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let recovery = Task { await player.handleItemFailure(error: failure) }
+
+        // Hold inside the window. Bounded so a gate that never opens FAILS the
+        // run instead of hanging a parallel suite.
+        var turns = 0
+        while await repository.recoveryFetchStarted == false, turns < 10_000 {
+            turns += 1
+            await Task.yield()
+        }
+        #expect(await repository.recoveryFetchStarted, "the recovery refetch never started")
+
+        // The listener scrubs forward while "Reconnecting…" is on screen — the
+        // scrubber and the lock screen's position target both call straight
+        // through, exactly as they do outside a recovery. 70 s is in the SECOND
+        // segment, so this is a real cross-segment move, not a nudge.
+        await player.seek(to: 70)
+
+        await repository.openGate()
+        await recovery.value
+        #expect(await repository.gateTimedOut == false, "the gate timed out instead of opening")
+
+        // The guard is released on the way out, as it is from every other exit —
+        // which is also what clears the record of this seek, so a later recovery
+        // restores its own snapshot rather than a stale instruction.
+        #expect(await player.isRecoveringForTest == false, "the recovery kept its guard")
+
+        // Finishes every continuation so the collector terminates.
+        await player.stopForSessionBoundary()
+        let seen = await collected.value
+
+        // THE CLAIM. The recovery came back where the listener asked to be, not
+        // where they were before they asked. The restore is the last position
+        // announced before the recovery's own `.planLoaded`.
+        let loaded = try #require(
+            seen.firstIndex(of: "loaded"),
+            "the recovery never announced the plan it fetched"
+        )
+        let restored = try #require(
+            seen[..<loaded].last(where: { $0.hasPrefix("time:") }),
+            "the recovery restored no position at all"
+        )
+        #expect(
+            restored == "time:70",
+            "the recovery silently reverted the seek the listener made (restored \(restored))"
+        )
+    }
+
     // MARK: - A boundary must not strand the recovery flag
 
     @Test("a failure still answers after a session boundary interrupted a recovery")

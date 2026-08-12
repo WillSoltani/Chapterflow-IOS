@@ -97,6 +97,10 @@ extension AudioPlayer {
     /// a recovery that starts after this one.
     func discardRecoveryStrandedByBoundary() {
         activeRecoveryToken = nil
+        // Nothing may carry a stranded recovery's business into the resumed
+        // scope, the listener's in-window seek included: the recovery that
+        // recorded it is invalidated and will never restore it.
+        seekRequestedDuringRecovery = nil
     }
 
     /// Called when an `AVPlayerItem` fails — checks for expiry and recovers.
@@ -176,11 +180,17 @@ extension AudioPlayer {
             )
             // Abandoned: a newer plan load cancelled this task (`applyPlan`
             // restarts the observer group this recovery is a child of), or a
-            // session boundary invalidated the scope. Nothing is reconciled
-            // here on purpose — the transport is stopped and was ANNOUNCED
-            // stopped, so nothing believes otherwise, and the load that
-            // abandoned this one owns what plays next. The `defer` above still
-            // releases the guard, so the next failure is answered.
+            // session boundary invalidated the scope. Nothing is reconciled here
+            // on purpose, and the reason is ownership rather than a claim about
+            // the transport: the transport may well be RUNNING at this exit — a
+            // `play()` in the window starts the queue, and the load that
+            // cancelled this recovery starts the chapter it loaded — and it is
+            // the scope that abandoned this one that owns it. Reconciling to an
+            // intent this recovery is no longer answering for would stop a
+            // chapter it does not own. What this exit does guarantee is that the
+            // stop it made was ANNOUNCED when it was made, so nothing is left
+            // believing in playback this recovery silently ended. The `defer`
+            // above still releases the guard, so the next failure is answered.
             guard generation == lifecycleGeneration, !Task.isCancelled else { return }
             plan = freshPlan
             let hints = freshPlan.segments.map { $0.durationSeconds ?? 60.0 }
@@ -190,7 +200,14 @@ extension AudioPlayer {
             // is audible, and these are the items being thrown away.
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
-            await seekInternal(to: savedTime)
+            // The listener's own seek wins over the snapshot, on the same rule
+            // as their play or pause: the window is invisible to them, so the
+            // LAST instruction is the one answered. Without it a skip made while
+            // "Reconnecting…" was up was silently reverted here — the position
+            // label moved, and tens of seconds later the chapter resumed exactly
+            // where it had been, with nothing anywhere saying the instruction had
+            // been dropped.
+            await seekInternal(to: seekRequestedDuringRecovery ?? savedTime)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             emit(.planLoaded(freshPlan, timeline))
             // The window closes here, and the transport is brought back to what

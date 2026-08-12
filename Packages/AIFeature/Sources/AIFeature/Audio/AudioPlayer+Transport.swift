@@ -221,8 +221,18 @@ extension AudioPlayer {
     }
 
     /// Seeks to an exact global chapter time, crossing segment boundaries as needed.
+    ///
+    /// This is the LISTENER's entry point — the scrubber, the two 15 s skips, the
+    /// lock screen's `changePlaybackPosition` target — so a seek made while a
+    /// recovery window is open is recorded as the position that window owes them.
+    /// The recovery restores a position snapshotted before its refetch, and
+    /// without this it silently overwrote the one the listener had just chosen:
+    /// the label moved, and tens of seconds later the chapter came back at the
+    /// old place with nothing said. ``seekInternal(to:)`` is deliberately NOT
+    /// where this lives — the recovery itself restores through it.
     public func seek(to globalTime: Double) async {
         guard acceptsSessionWork else { return }
+        if isRecovering { seekRequestedDuringRecovery = globalTime }
         await seekInternal(to: globalTime)
     }
 

@@ -90,6 +90,24 @@ public actor AudioPlayer {
     var activeRecoveryToken: UInt64?
     private var recoveryTokenSeed: UInt64 = 0
 
+    /// Where the listener asked to be, said INSIDE a recovery window.
+    ///
+    /// The recovery restores the position it saved before its refetch. A seek or
+    /// a 15 s skip made while "Reconnecting…" is up moved the playhead after that
+    /// snapshot was taken, so restoring the snapshot silently undid it: the
+    /// listener skipped back over the sentence they missed, watched the time
+    /// label move, and the chapter resumed tens of seconds later exactly where it
+    /// had been. HONOURED rather than refused, for the same reason a play or a
+    /// pause given in the window is honoured — the window is invisible to the
+    /// person using the app, and the last instruction is the one that counts.
+    /// Refusing would need a way to say so, and there is nowhere to say it.
+    ///
+    /// Deliberately not `currentGlobalTime` read on the far side: the periodic
+    /// time observer also writes that, and a queue emptied by `removeAllItems()`
+    /// reports whatever `AVQueuePlayer` has left. This records only what the
+    /// LISTENER asked for, and is cleared with the guard it belongs to.
+    var seekRequestedDuringRecovery: Double?
+
     /// Whether an expiry-recovery cycle is in flight (prevents recursion).
     var isRecovering: Bool { activeRecoveryToken != nil }
 
@@ -97,12 +115,16 @@ public actor AudioPlayer {
     func beginRecovery() -> UInt64 {
         recoveryTokenSeed &+= 1
         activeRecoveryToken = recoveryTokenSeed
+        seekRequestedDuringRecovery = nil
         return recoveryTokenSeed
     }
 
     /// Releases the recovery guard, but only if `token` still holds it.
     func endRecovery(_ token: UInt64) {
-        if activeRecoveryToken == token { activeRecoveryToken = nil }
+        if activeRecoveryToken == token {
+            activeRecoveryToken = nil
+            seekRequestedDuringRecovery = nil
+        }
     }
 
     /// What the LISTENER wants: the one thing a recovery may not destroy.
@@ -335,6 +357,7 @@ public actor AudioPlayer {
         currentChapterNumber = 0
         nextChapterPlan = nil
         activeRecoveryToken = nil
+        seekRequestedDuringRecovery = nil
         chapterEndReported = false
 
         emit(.playingChanged(false))
