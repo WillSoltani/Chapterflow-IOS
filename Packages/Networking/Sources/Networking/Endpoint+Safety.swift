@@ -25,6 +25,20 @@ import Foundation
 // The App Store UGC obligation that a report reach a human is NOT met by the
 // client alone; it is met when these routes are deployed.
 //
+// PUSH FILTERING is the part the client cannot compensate for at all. A block is
+// enforced on this device (the pairs list filters, the detail screen withdraws
+// every partner-directed control), but notification fan-out is decided by the
+// server. `POST /book/me/pairs/{partnerId}/nudge` arrives as a `partnerNudge`
+// push, and a server that has never heard about the block keeps delivering them.
+// Nor can the client drop them on arrival: the APNs payload carries `type`,
+// `bookId`, `chapterNumber`, `targetId` and `deepLink` and NOTHING that
+// identifies the sender — and by the time the extension sees it the phone has
+// already buzzed, which is the harm. So once `POST /book/me/blocks` exists the
+// backend must also refuse directed actions between a blocked pair and exclude
+// blocked recipients from push fan-out. Routed as a backend package; see
+// `docs/API-CONTRACT-MISMATCH-AND-RECONCILIATION-PLAN.md` §"user safety has no
+// backend at all (WP-SAFE-02)".
+//
 // Expected request / response shapes are documented on each factory below.
 // `FakeSocialRepository` simulates them in-memory for tests and previews.
 

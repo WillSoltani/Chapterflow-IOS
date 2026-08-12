@@ -1285,3 +1285,74 @@ of one window is the smaller lie, and it is the only place measured time is deli
 - A requeue path for rows quarantined as `unrepresentable_on_deployed_contract`: quarantined rows
   are excluded from automatic drains and will not replay on their own.
 - `reading-sessions.post` server-side dedupe (ledger dimension `idempotency`).
+
+---
+
+## Addendum — user safety has no backend at all (WP-SAFE-02, 2026-08-12)
+
+**Status:** ROUTED TO A BACKEND PACKAGE. Nothing here is an iOS defect and nothing here blocks
+the iOS package; the client is complete and honest against a server that does not answer.
+Evidence class: static, from the deployed-revision backend source at `ef6f6a7ee` plus iOS source
+and package tests. No backend change was made or requested by WP-SAFE-02.
+
+### The finding
+
+None of the four routes the safety feature is built on exists on the deployed backend.
+`app/app/api/book/me/` contains no `blocks` directory, and there is no `book/moderation/reports`
+route — the only moderation routes present are `book/admin/moderation` and
+`admin/metrics/moderation`, and neither accepts a report from a user.
+
+### Routes and payloads the backend owes
+
+Defined client-side in `Packages/Networking/Sources/Networking/Endpoint+Safety.swift`. Each is
+sent by the shared mutation dispatcher with the journal row's stable id as `Idempotency-Key`, so
+a retry after an ambiguous failure must not place a second block or file a second report.
+
+| Route | Request | Success response |
+|---|---|---|
+| `POST /book/me/blocks` | `{ "userId": "<string>" }` | 200 `{ "success": true }` |
+| `DELETE /book/me/blocks/{userId}` | no body | 200 `{ "success": true }` |
+| `GET /book/me/blocks` | — | 200 `{ "blockedUsers": [{ "userId": "<string>", "blockedAt": "<iso8601>" }] }` |
+| `POST /book/moderation/reports` | `{ "targetUserId": <string\|null>, "contentId": <string\|null>, "contentType": <string\|null>, "reason": "<string>", "details": <string\|null> }` — at least one of `targetUserId` / `contentId` is always present; the client refuses a report naming nobody before transport | 201 `{ "reportId": "<string>", "status": "received" }`; 429 uses the standard `{ "error": { "code": "rate_limited", … } }` envelope |
+
+`reason` is one of the `ReportReason` cases; `contentType` is a client-supplied surface tag
+(`"public_profile"`, `"reading_pair"`).
+
+### Consequence today
+
+Every `safetyBlock` and `safetyReport` row 404s, is retried to
+`SyncStore.defaultTerminalRetryCeiling`, and quarantines. The client is built to survive exactly
+this and says so: the block holds locally and durably, `SafetyDeliveryBanner` reads
+"Block couldn't be sent" / "Report couldn't be sent", and **Try Again** genuinely re-arms the held
+row. What is unreachable in production is the `.confirmed` branch — "Our safety team has it and
+will review it" — because nothing can record a server answer that never comes. **No report reaches
+a moderator.** The App Store UGC obligation that a report reach a human is not met by the client
+alone; it is met when these routes are deployed.
+
+### The push-filtering consequence (backend-only; the client cannot do this)
+
+A block is enforced on the acting user's device: `PairsModel` filters blocked partners out of
+every fetch and `PairDetailView` withdraws every partner-directed control. Push notifications are
+not on that path and cannot be put on it.
+
+- The server decides who receives a notification. `POST /book/me/pairs/{partnerId}/nudge`
+  (`Endpoints.nudgePartner`) is delivered as a `partnerNudge` push, and a server that has never
+  been told about a block will keep delivering nudges from the person the user blocked.
+- The client cannot filter them on arrival. The APNs payload carries `type`, `bookId`,
+  `chapterNumber`, `targetId` and `deepLink` (`PushNotificationHandler`); **no field identifies
+  the sender**, so neither `NotificationServiceExtension` nor `PushNotificationHandler` can tell
+  that a `partnerNudge` came from a blocked user. Adding a sender id to the payload would only
+  move the failure — the notification has already been delivered by then, and a blocked person
+  being able to make the target's phone buzz is the harm.
+- Therefore the fan-out filter is a server obligation in both directions: once
+  `POST /book/me/blocks` exists, the backend must (a) refuse a nudge, pair invite or any other
+  directed action between a blocked pair, and (b) exclude blocked recipients from push fan-out.
+
+### Still routed
+
+- The four routes above, with idempotency honoured on `POST /book/me/blocks` and
+  `POST /book/moderation/reports`.
+- Server-side enforcement of a block on directed actions, and push-fan-out filtering.
+- A moderation queue a human actually reads, so `status: "received"` means something.
+- Two iOS user-content surfaces still have no report/block affordance — `GiftClaimView` and
+  `AcceptInviteView`. That is an iOS follow-up, not backend work, and is routed separately.
