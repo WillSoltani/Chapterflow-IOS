@@ -51,6 +51,6 @@ public enum AppGroupSnapshotContainer {
             let url = dir.appending(path: storeFileName)
             config = ModelConfiguration(schema: schema, url: url)
         }
-        return try ModelContainer(for: schema, configurations: config)
+        return try ModelStoreOpener.open(for: schema, configurations: config)
     }
 }

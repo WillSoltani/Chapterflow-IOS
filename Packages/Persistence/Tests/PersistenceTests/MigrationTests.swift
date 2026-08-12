@@ -98,7 +98,7 @@ struct SchemaMigrationTests {
                 schema: historicalSchema,
                 url: url
             )
-            let historicalContainer = try ModelContainer(
+            let historicalContainer = try ModelStoreOpener.open(
                 for: historicalSchema,
                 configurations: historicalConfiguration
             )
@@ -145,7 +145,7 @@ struct SchemaMigrationTests {
         do {
             let v1Schema = Schema(PersistenceSchemaV1.models)
             let v1Config = ModelConfiguration(schema: v1Schema, url: url)
-            let v1Container = try ModelContainer(for: v1Schema, configurations: v1Config)
+            let v1Container = try ModelStoreOpener.open(for: v1Schema, configurations: v1Config)
             let ctx = ModelContext(v1Container)
             ctx.insert(CachedKeyValue(key: "habit", value: "read-daily"))
             ctx.insert(CachedKeyValue(key: "streak", value: "7"))
@@ -156,7 +156,7 @@ struct SchemaMigrationTests {
         // Step 2 — reopen with V2 schema + migration plan.
         let v2Schema = Schema(PersistenceSchemaV2.models)
         let v2Config = ModelConfiguration(schema: v2Schema, url: url)
-        let v2Container = try ModelContainer(
+        let v2Container = try ModelStoreOpener.open(
             for: v2Schema,
             migrationPlan: PersistenceMigrationPlan.self,
             configurations: v2Config
@@ -218,7 +218,7 @@ struct SchemaMigrationTests {
         do {
             let minSchema = Schema([PendingMutation.self])
             let minConfig = ModelConfiguration(schema: minSchema, url: url)
-            let minContainer = try ModelContainer(for: minSchema, configurations: minConfig)
+            let minContainer = try ModelStoreOpener.open(for: minSchema, configurations: minConfig)
             let ctx = ModelContext(minContainer)
             ctx.insert(PendingMutation(
                 mutationId: "mut-alpha",
@@ -293,7 +293,7 @@ struct SchemaMigrationTests {
         do {
             let minSchema = Schema([PendingMutation.self])
             let minConfig = ModelConfiguration(schema: minSchema, url: url)
-            let container = try ModelContainer(for: minSchema, configurations: minConfig)
+            let container = try ModelStoreOpener.open(for: minSchema, configurations: minConfig)
             let ctx = ModelContext(container)
             ctx.insert(PendingMutation(
                 mutationId: "payload-test",
@@ -326,7 +326,7 @@ struct SchemaMigrationTests {
         do {
             let v7Schema = Schema(PersistenceSchemaV7.models)
             let v7Config = ModelConfiguration(schema: v7Schema, url: url)
-            let v7Container = try ModelContainer(for: v7Schema, configurations: v7Config)
+            let v7Container = try ModelStoreOpener.open(for: v7Schema, configurations: v7Config)
             let ctx = ModelContext(v7Container)
             ctx.insert(CachedKeyValue(key: "ask-test", value: "hello"))
             ctx.insert(PendingMutation(
@@ -341,7 +341,7 @@ struct SchemaMigrationTests {
         // Step 2 — reopen with V8 schema + full migration plan.
         let v8Schema = Schema(PersistenceSchemaV8.models)
         let v8Config = ModelConfiguration(schema: v8Schema, url: url)
-        let v8Container = try ModelContainer(
+        let v8Container = try ModelStoreOpener.open(
             for: v8Schema,
             migrationPlan: PersistenceMigrationPlan.self,
             configurations: v8Config

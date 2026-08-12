@@ -60,7 +60,7 @@ private func makeOrderingStore() throws -> URL {
 
 private func openOrderingContainer(at url: URL) throws -> ModelContainer {
     let schema = Schema(PersistenceSchemaV8.models)
-    return try ModelContainer(
+    return try ModelStoreOpener.open(
         for: schema,
         configurations: ModelConfiguration(schema: schema, url: url)
     )
