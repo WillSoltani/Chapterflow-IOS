@@ -18,6 +18,7 @@ import UniformTypeIdentifiers
 
 let perfArtworkURL = "https://covers.example.test/perf/cover.jpg"
 let perfMemoryArtworkURL = "https://covers.example.test/perf/memory-cover.jpg"
+let perfBackgroundArtworkURL = "https://covers.example.test/perf/background-cover.jpg"
 
 func makePerfLoader() -> BookArtworkLoader {
     let cache = URLCache(memoryCapacity: BookArtworkLoader.memoryCapacity, diskCapacity: 0)
@@ -47,6 +48,70 @@ func perfSolidImage(width: Int, height: Int) -> CGImage {
     )
     guard let image = context?.makeImage() else {
         preconditionFailure("perf fixture image could not be created")
+    }
+    return image
+}
+
+/// Records the moment a decoded image's pixel buffer is actually freed.
+///
+/// A byte counter falling to zero proves the cache stopped *counting* an image.
+/// It looks exactly the same whether the memory was released or is still
+/// resident behind another reference — and "still resident" is the whole
+/// failure this package is guarding against. This flag is flipped by the pixel
+/// buffer's own deallocation, so it can tell the two apart.
+final class PerfPixelReleaseFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+
+    var isReleased: Bool { lock.withLock { released } }
+
+    func markReleased() { lock.withLock { released = true } }
+}
+
+/// A `CGImage` backed by a real pixel buffer that reports its own release.
+///
+/// The image owns a `CGDataProvider` over freshly allocated memory; when the
+/// last reference to the image goes, Core Graphics releases the provider, the
+/// provider's release callback frees the buffer and flips `flag`. If anything
+/// anywhere still holds the image, the flag stays false — which is exactly the
+/// assertion an image cache's release path needs.
+func perfTrackedImage(width: Int, height: Int, flag: PerfPixelReleaseFlag) -> CGImage {
+    let bytesPerRow = width * 4
+    let byteCount = bytesPerRow * height
+    let buffer = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 8)
+    buffer.initializeMemory(as: UInt8.self, repeating: 0xFF, count: byteCount)
+
+    // Retained here, balanced by `takeRetainedValue()` in the release callback,
+    // which runs exactly once when the provider dies.
+    let info = Unmanaged.passRetained(flag).toOpaque()
+    guard let provider = CGDataProvider(
+        dataInfo: info,
+        data: buffer,
+        size: byteCount,
+        releaseData: { info, data, _ in
+            if let info {
+                Unmanaged<PerfPixelReleaseFlag>.fromOpaque(info).takeRetainedValue().markReleased()
+            }
+            UnsafeMutableRawPointer(mutating: data).deallocate()
+        }
+    ) else {
+        preconditionFailure("perf tracked image provider could not be created")
+    }
+
+    guard let image = CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: bytesPerRow,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: false,
+        intent: .defaultIntent
+    ) else {
+        preconditionFailure("perf tracked image could not be created")
     }
     return image
 }
