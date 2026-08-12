@@ -1,0 +1,174 @@
+import XCTest
+
+/// Drives the real central loop for the WP-JOURNEY-01 hermetic journeys.
+///
+/// This file is the robot's **core vocabulary**: the fixture strings, the
+/// bounded waiting primitive, the budget check, and the two interactions every
+/// surface is driven through. The surfaces themselves live next to it —
+/// `JourneyRobot+Catalog.swift` (Discover → Detail),
+/// `JourneyRobot+Reader.swift` (the reading surface and its position) and
+/// `JourneyRobot+Annotations.swift` (notes and the highlights list) — so that
+/// adding a surface adds a file rather than lengthening this one.
+///
+/// Every wait in these files is a **bounded expectation that fails on timeout**.
+/// There is no `sleep`, no unbounded gate, and — critically — no helper that
+/// silently does nothing when its target never appears. `AppRobot.tapBook` does
+/// exactly that (`Support/AppRobot.swift:63`: `if match.waitForExistence { tap }`),
+/// which is why a suite built on it can go green having tapped nothing; this
+/// robot fails instead.
+///
+/// It also never selects content by position. Books are reached by filtering the
+/// catalog to a known title, so a catalog re-ordering cannot change which book a
+/// journey opened.
+struct JourneyRobot {
+    let app: XCUIApplication
+    /// The journey's wall-clock bound. Checked before every wait and every
+    /// interaction so an unresponsive app fails here rather than inside XCTest's
+    /// own multi-minute interaction retries.
+    let budget: JourneyBudget
+    /// The note body for this run, unique per test — see
+    /// ``JourneyTestCase/noteBody``.
+    let noteBody: String
+
+    // MARK: - Fixture vocabulary
+    //
+    // Kept next to the flow that asserts on it. These strings come from
+    // `ChapterFlow/TestSupport/CFStubJourneyFixtures.swift`.
+
+    static let bookTitle = "Atomic Habits"
+    static let otherBookTitle = "Deep Work"
+    static let chapterTitle = "The Surprising Power of Atomic Habits"
+    static let readerParagraph =
+        "Atomic journey paragraph: small habits compound remarkably over time."
+    /// The first key-takeaway card. It sits after the "Key Takeaways" heading,
+    /// so in paginated mode it is the start of page two — i.e. it is on screen
+    /// only once the reader has really been moved off the chapter opening.
+    static let firstTakeaway =
+        "Atomic journey takeaway one: a 1% gain is invisible on the day it is made."
+
+    // MARK: - Bounded waiting
+
+    /// Waits until `condition` holds, failing the test when it does not.
+    ///
+    /// The only synchronisation primitive this file uses. It cannot hang: the
+    /// waiter returns `.timedOut` and the assertion fails.
+    @discardableResult
+    func waitUntil(
+        _ description: String,
+        timeout: TimeInterval = 20,
+        file: StaticString = #file,
+        line: UInt = #line,
+        _ condition: @escaping () -> Bool
+    ) -> Bool {
+        guard checkBudget(description, file: file, line: line) else { return false }
+        if condition() { return true }
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() },
+            object: nil
+        )
+        let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
+        if result != .completed {
+            // A journey that fails must say what was actually on screen, or the
+            // next reader has to reproduce it to learn anything.
+            XCTFail(
+                "Timed out after \(Int(timeout))s waiting for: \(description)\n"
+                    + "On screen was:\n\(String(app.debugDescription.prefix(6000)))",
+                file: file,
+                line: line
+            )
+        }
+        return result == .completed
+    }
+
+    /// Fails the journey when its wall-clock budget is spent.
+    ///
+    /// Called before every wait and every interaction. Returns `false` after
+    /// failing so the caller stops rather than entering another XCUI
+    /// interaction, each of which can cost minutes against a stalled app.
+    @discardableResult
+    func checkBudget(
+        _ step: String,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) -> Bool {
+        guard budget.isExhausted else { return true }
+        XCTFail(
+            "Journey exceeded its \(Int(budget.limit))s budget "
+                + "(\(Int(budget.elapsed))s elapsed) at: \(step)\n"
+                + "On screen was:\n\(String(app.debugDescription.prefix(6000)))",
+            file: file,
+            line: line
+        )
+        return false
+    }
+
+    // MARK: - Interactions
+
+    /// Waits for `element` to be hittable, then taps it. Fails if it never is —
+    /// a tap that did not happen must never be mistaken for a tap that did.
+    func tap(
+        _ element: XCUIElement,
+        _ description: String,
+        timeout: TimeInterval = 20,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) {
+        guard waitUntil(
+            "\(description) to be hittable",
+            timeout: timeout,
+            file: file,
+            line: line,
+            { element.exists && element.isHittable }
+        ) else { return }
+        guard checkBudget("tapping \(description)", file: file, line: line) else { return }
+        element.tap()
+    }
+
+    /// Waits for `element`, then delivers **two** taps as one gesture.
+    ///
+    /// Used where the point of the step is that a second interaction really
+    /// landed: `doubleTap()` cannot decay into a single tap the way a guarded
+    /// second `tap()` can, and the two touches fall inside the system double-tap
+    /// interval, so the second necessarily arrives while the first one's
+    /// presentation is still animating in.
+    func doubleTap(
+        _ element: XCUIElement,
+        _ description: String,
+        timeout: TimeInterval = 20,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) {
+        guard waitUntil(
+            "\(description) to be hittable",
+            timeout: timeout,
+            file: file,
+            line: line,
+            { element.exists && element.isHittable }
+        ) else { return }
+        guard checkBudget("double-tapping \(description)", file: file, line: line) else { return }
+        element.doubleTap()
+    }
+
+    // MARK: - Refresh
+
+    /// Pulls the current scrolling surface down far enough to trigger its
+    /// `refreshable` action.
+    ///
+    /// The reader-driven way to make a screen re-read its own state. Used where
+    /// a journey must assert on a value the screen recomputes on refresh rather
+    /// than on one it happened to publish mid-flight.
+    func pullToRefresh(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("pulling to refresh", file: file, line: line) else { return }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.1, thenDragTo: end)
+    }
+
+    // MARK: - Shell
+
+    func waitForShell(file: StaticString = #file, line: UInt = #line) {
+        waitUntil("the tab shell to appear", timeout: 60, file: file, line: line) {
+            self.app.tabBars.firstMatch.exists
+        }
+    }
+}

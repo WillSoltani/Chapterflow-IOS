@@ -659,6 +659,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/ChapterFlowUITests.xcresult" \
             -only-testing:ChapterFlowUITests \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \

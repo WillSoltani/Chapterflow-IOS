@@ -19,6 +19,9 @@ import Persistence
 /// - `CF_INVALID_TEST_CONFIGURATION=1` → selects committed-equivalent
 ///   placeholders so the fail-closed root can be exercised independently of a
 ///   developer's ignored `Secrets.xcconfig`.
+/// - `CF_UITEST_RESET_ACCOUNT_STATE=1` together with the hermetic bypass →
+///   deletes the hermetic account's on-disk state before anything opens it.
+///   **Declared testing seam** — see ``resetHermeticAccountStateIfRequested``.
 ///
 /// All flags are harmless when absent; this file is stripped from release builds.
 enum CFAppLaunchSupport {
@@ -29,6 +32,7 @@ enum CFAppLaunchSupport {
     private static let waitForProtectedDataKey = "CF_BOOTSTRAP_WAIT_PROTECTED_DATA"
     private static let failStorageOnceKey = "CF_BOOTSTRAP_FAIL_STORAGE_ONCE"
     private static let failSessionKey = "CF_BOOTSTRAP_FAIL_SESSION"
+    private static let resetAccountStateKey = "CF_UITEST_RESET_ACCOUNT_STATE"
 
     static func applyUITestOverrides() {
         let env = ProcessInfo.processInfo.environment
@@ -38,6 +42,70 @@ enum CFAppLaunchSupport {
             // configuration, intercepting all requests on URLSession.shared and
             // any session created from the default configuration (including Amplify).
             URLProtocol.registerClass(CFStubURLProtocol.self)
+        }
+
+        resetHermeticAccountStateIfRequested(environment: env)
+    }
+
+    /// Deletes the hermetic account's durable state before anything opens it.
+    ///
+    /// **This is the one app-side testing seam WP-JOURNEY-01 declares**, and it
+    /// exists because the simulator container is *not* reset between XCUITest
+    /// cases: `CFUITestCase.setUp` only calls `app.launch()`, and the hermetic
+    /// session resolves to one fixed storage namespace for every test in the
+    /// lane. Two consequences, both of which make a green journey mean nothing:
+    ///
+    /// 1. **A durability assertion can be satisfied by a previous run.** The
+    ///    exact-resume journey writes a note, kills the app and requires the
+    ///    note back. Without a reset, the note the *last* run wrote is already
+    ///    on disk, so the journey passes against an app that no longer persists
+    ///    anything at all — the exact vacuity the package exists to remove.
+    /// 2. **One journey's residue changes what another journey sees.** The
+    ///    review outbox is account-wide, so grades a refusal journey left
+    ///    queued are counted by the next journey's "nothing is still on this
+    ///    device" reading. That makes isolation depend on class-name ordering
+    ///    and on drain timing, which the WP rules out.
+    ///
+    /// The seam only removes state; it never fabricates any. It cannot report
+    /// success the app did not earn, and it is off unless a test asks for it —
+    /// so no existing test's behaviour changes. It is also gated on the full
+    /// hermetic bypass, so a normal Debug launch can never delete real data.
+    ///
+    /// Runs before `resolveConfiguration`/`seedHermeticAccountPreferencesIfNeeded`
+    /// and before the persistence stack is constructed, which is required: the
+    /// store files must not be open when they are removed.
+    static func resetHermeticAccountStateIfRequested(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        defaults: UserDefaults? = UserDefaults(suiteName: AppGroup.identifier)
+    ) {
+        guard environment[resetAccountStateKey] == "1",
+              environment[invalidConfigurationKey] != "1",
+              SessionManager.isHermeticUITestBypass(environment: environment) else {
+            return
+        }
+
+        // The account stores and the per-account download FileStore, keyed by
+        // storage namespace under the same root `DefaultAccountPersistenceLoader`
+        // uses. Removing the parent removes every namespace, so a test cannot be
+        // poisoned by an account it does not know the name of.
+        if let applicationSupport = try? FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: false
+        ) {
+            let accountsRoot = applicationSupport
+                .appending(path: "com.chapterflow", directoryHint: .isDirectory)
+                .appending(path: "accounts", directoryHint: .isDirectory)
+            try? FileManager.default.removeItem(at: accountsRoot)
+        }
+
+        // Account-scoped preferences live in the app-group defaults under an
+        // `account.<namespace>.` prefix (see `seedHermeticAccountPreferencesIfNeeded`),
+        // including the saved reading position an exact-resume journey asserts on.
+        guard let defaults else { return }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("account.") {
+            defaults.removeObject(forKey: key)
         }
     }
 

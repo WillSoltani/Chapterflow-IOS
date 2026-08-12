@@ -406,6 +406,200 @@ No schema migration needed: the index already exists; only the query predicates 
 
 ---
 
+## Open budget violation — `READER-SCROLL-STALL` (found by WP-JOURNEY-01)
+
+**Budget broken.** "Main-thread stall (any) — 0 stalls > 250 ms", and with it the
+reader scroll-hitch target.
+
+**Symptom.** A sustained upward drag over the reading column stops the app's main
+thread responding, and it does not come back. XCUI reports either
+`Failed to get matching snapshot: Timed out while evaluating UI query` or
+`process main thread busy for 30.0s`, and the driver was still waiting 4½ minutes
+later, when the harness tore the run down.
+
+**Where.** Reader, scroll reading mode, chapter of ~25 blocks
+(`CFStubJourneyFixtures.chapter`, whose size is a normal chapter, not an outlier).
+Reproduced 4 runs out of 4 on a clean install, iPhone 17 Pro / iOS 26.5,
+`-parallel-testing-enabled NO`, no concurrent build.
+
+**Evidence.** `sample` of the app process during the stall shows 100 % of main
+thread inside SwiftUI layout, in a deep repeating recursion:
+
+```
+GraphHost.flushTransactions → AG::Graph::UpdateStack::update
+  → RootGeometry.value.getter → _FlexFrameLayout.sizeThatFits
+    → StackLayout.…sizeChildrenGenerallyWithConcreteMajorProposal
+      → _ZStackLayout.sizeThatFits → ScrollViewLayoutComputer.Engine.sizeThatFits
+        → _FlexFrameLayout.sizeThatFits → … (repeats for the depth of the sample)
+```
+
+That shape — nested flexible frames re-proposing sizes through a scroll-view
+layout computer — is the signature of a layout that re-measures its children
+combinatorially, so cost explodes with block count rather than growing with it.
+First place to look: the double `frame(maxWidth: 680)` / `frame(maxWidth:
+.infinity)` on `ReaderBlockListView` inside `ReaderControlSurface`'s
+`ZStack` + `ScrollView`, and the per-block `AnnotatedBlock` wrapper.
+
+**Not a test artefact.** `swipeUp(velocity: .fast)` on the app and on the scroll
+view does not scroll this reader at all (the read percentage never leaves 4 %),
+and the slider workarounds are dead ends too: `adjust(toNormalizedSliderPosition:)`
+dismisses the reader outright (see `READER-SEEK-DEAD` below), and pressing the
+slider's track does not move a SwiftUI `Slider`. In scroll mode, the only gesture
+that moves the reader is the one that wedges it. (Paging *does* carry the reader
+through the chapter without wedging anything — and banks nothing while it does;
+see `READER-PAGEMODE-POSITION-DEAD` below.)
+
+**Owner.** Unassigned — needs a reader-performance work package: capture an
+Instruments SwiftUI/Hangs trace during a scroll-to-quiz-CTA run, then flatten the
+layout until the stall is gone and the journeys below are re-enabled.
+
+---
+
+## Open defect — `READER-SEEK-DEAD` (found by WP-JOURNEY-01, second pass)
+
+Not a budget violation; filed here because it closes off the routes around
+`READER-SCROLL-STALL` that go through a programmatic seek, and because it is a
+live product bug. (The one remaining route, paging, is dead for a different
+reason — `READER-PAGEMODE-POSITION-DEAD` below.)
+
+**Symptom.** Setting `ReaderControlsModel.pendingScrollAnchor` — the *only* thing
+the shipped chapter scrubber does (`ChapterScrubberView.onSeek` →
+`ReaderToolbar.scrubberRow` → `pendingScrollAnchor`) — does not change the read
+percentage. Measured directly: a temporary DEBUG control in `ReaderToolbar` set
+the anchor to the middle block and to the last block; the scrubber's own
+accessibility value stayed at the chapter-opening `4 percent read` for the full
+15 s bound, on two separate targets, in a reader that was still on screen and
+responsive.
+
+**Why that matters beyond the tests.** `currentTopBlockIndex` is only ever
+written from `.onChange(of: scrollPositionID)` in `ReaderControlSurface`, and
+`ReaderView` calls `ReaderModel.didScrollToBlock` only from
+`.onChange(of: controlsModel.currentTopBlockIndex)`. If a programmatic
+`proxy.scrollTo(anchor)` does not republish the `.scrollPosition(id:)` binding —
+which is what the measurement says — then **no** programmatic seek updates the
+read percentage, banks reading time, or schedules the durable position write.
+**Four** shipped paths go through it — every writer of `pendingScrollAnchor` in
+the app:
+
+- dragging the chapter scrubber (`ReaderToolbar.scrubberRow`): the reader moves
+  the control, the progress reading does not follow, and nothing is saved;
+- restoring a saved position on reopen (`ReaderModel` line ~465 sets
+  `pendingScrollAnchor` from `loadScrollPosition`), where the progress bar and
+  scrubber would report an unread chapter after resuming into the middle of one;
+- **jumping to an annotation from the highlights list**
+  (`ReaderControlSurface`'s `AnnotationsListView(onJumpToBlock:)`), which the
+  list's own documentation describes as "Tapping a highlight scrolls the reader
+  to its anchored block". Measured end to end with no seam at all, 2 runs of 2,
+  by `ReaderPositionPathsJourneyTests`
+  `testJumpingToANoteFromTheHighlightsListMovesTheReader`: a note is written on
+  the chapter's second block (the chapter opens on the first), the row is
+  tapped, the list dismisses itself — so the row's jump action ran — and the
+  scrubber stays at `4 percent read` for the full 15 s bound with the reader
+  still on screen. The jump *itself* works, and that was measured too rather
+  than assumed, because a percentage that does not move is equally consistent
+  with a seek that was swallowed: with the reading column's own frame unchanged
+  at `(0, 141.3, 402, 732.7)`, every chapter block moves up by the same 139.7 pt
+  as the list dismisses — the noted paragraph from 147.7 pt below the column's
+  top to 8.0 pt below it, the chapter-opening title heading up out of the column
+  altogether — and stays there. So the reader **is** taken to the note. That
+  makes this the clearest evidence of what the defect is: `proxy.scrollTo` runs
+  and moves the content, and `.scrollPosition(id:)` does not republish, so the
+  position, the reading time and the durable write are silently lost for a
+  reader who is demonstrably somewhere else in the chapter;
+- switching depth or tone (`ReaderControlsModel.rebuildContent(preservingTopIndex:)`),
+  whose whole purpose is to hold the reader's place across a content rebuild.
+  This one is read off the code, **not** measured end to end — it is listed
+  because it writes the same anchor, not because its outcome was observed.
+
+The first pass of WP-JOURNEY-01 listed the first two and called the enumeration
+complete. It was not; the list above is now bounded by the code (every
+`pendingScrollAnchor` write) rather than by what had been tried.
+
+Only the third bullet's *content* movement was measured. The others share the
+same writer, so they are likely to move the reading column too and lose only the
+banking — but that is an inference from the code, and none of the three has been
+watched by frame the way the highlights jump was. Do not read the earlier
+"the read percentage did not move" measurements as saying the content stayed
+put; they say nothing either way.
+
+**First place to look.** `ReaderControlSurface.scrollContent` mixes
+`.scrollPosition(id: $scrollPositionID)` with `ScrollViewReader.scrollTo`; those
+two are separate mechanisms and the binding is not documented to follow the
+proxy. The highlights-list measurement above is that split observed directly —
+the proxy moved the content 139.7 pt and the binding never republished — so
+driving the position by *writing* `scrollPositionID` instead of calling
+`proxy.scrollTo` is the candidate fix, and it would also give the journeys a
+real product path to a mid-chapter position.
+
+**Also seen while measuring.** `adjust(toNormalizedSliderPosition:)` on the
+"Chapter position" slider dismisses the reader back to Book Detail before the
+value moves — 2 runs of 2, failure dumps show Book Detail with no slider on
+screen. Worth confirming a real finger cannot do the same thing to a reader
+mid-chapter.
+
+**Consequence for the suite.** `CentralLoopJourneyTests`'
+`testDiscoverToDetailToReaderActionToGradedQuiz` and `ExactResumeJourneyTests`'
+`testTheExactReadPositionSurvivesRelaunch` cannot pass: between this defect,
+`READER-SCROLL-STALL` and `READER-PAGEMODE-POSITION-DEAD` there is no way —
+gesture or seam — to give the reader a position it has measured. Those journeys
+are kept whole and report as skipped with the defects named; flip
+`JourneyTestCase.runsJourneysBlockedByReaderPosition` to `true` to reproduce.
+The quiz half of the central loop therefore has **no running coverage at all**
+until one of them is fixed.
+
+**Owner.** Unassigned. Fixing `READER-SEEK-DEAD` alone re-enables both journeys
+even if the scroll stall is still open, so it is the cheapest of the three.
+
+---
+
+## Open defect — `READER-PAGEMODE-POSITION-DEAD` (found by WP-JOURNEY-01, third pass)
+
+The fourth product path, and the only one that carries the reader forward
+without failing visibly — which is what makes it the worst of them.
+
+**Symptom.** In paginated reading mode, turning pages advances the reader
+through the chapter and updates nothing else. The read percentage, the progress
+bar, the banked reading time and the durable scroll position all stay where the
+chapter opened, however far the reader pages.
+
+**Measured**, with no seam and no debug control, by
+`ReaderPositionPathsJourneyTests.testTurningPagesMovesTheReadersMeasuredPosition`
+— 2 runs of 2, iPhone 17 Pro / iOS 26.5, `-parallel-testing-enabled NO`, clean
+install, reset account state:
+
+1. the reader's own toggle switches it to paginated mode (the control flips to
+   offering "Switch to scroll reading", so the product agrees it changed mode);
+2. one swipe left turns the page: the first key-takeaway card is on screen and
+   the opening paragraph is gone, so the reader really has been carried into the
+   next section of the chapter;
+3. the "Chapter position" scrubber still reads `4 percent read` — the
+   chapter-opening value — for the full 15 s bound.
+
+**Why.** `ReaderPaginatedView` is handed `blocks`, a `currentPage` binding and an
+appearance, and nothing else. `currentPage` is `ReaderControlSurface`'s own
+`@State`; no code maps a page back to a block index, and
+`currentTopBlockIndex` — the single input to `readPercent` and the only trigger
+for `ReaderModel.didScrollToBlock` — is written in exactly one place in the app,
+`.onChange(of: scrollPositionID)` in the *scroll* content. So paginated mode
+cannot bank a position by construction: it is not a race, a debounce or a
+missing flush.
+
+**Consequence beyond the tests.** A reader who prefers pages reads a whole
+chapter and the product records that they read one block of it: no chapter
+completion, no quiz CTA (gated on `readPercent ≥ 0.85`), no reading time, and a
+resume that lands back at the top. Paginated mode is offered in the shipped
+toolbar with no warning that it does not count.
+
+**First place to look.** Publish the page's first block index from
+`ReaderPaginatedView` (it already segments blocks into pages, so the mapping is
+in hand) and write it to `currentTopBlockIndex`, the same value the scroll path
+publishes. That also gives the scrubber and the ToC something true to display in
+page mode.
+
+**Owner.** Unassigned.
+
+---
+
 ## How to re-measure
 
 ```bash
