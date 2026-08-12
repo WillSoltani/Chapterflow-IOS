@@ -244,6 +244,26 @@ struct SafetySheetOwnershipTests {
         #expect(source.contains("sheet(item: $model.blockTarget)"))
     }
 
+    /// The models expose `blockTarget` / `reportTarget`, and the tests above
+    /// prove what happens once one is set — but nothing proved the ROW gives the
+    /// user any way to set one. Deleting the swipe actions and the VoiceOver
+    /// actions left every model assertion green and the remedy unreachable on the
+    /// surface that renders another person's name.
+    @Test("the pairs row offers block and report by swipe, menu and VoiceOver")
+    func pairsRowExposesTheRemedy() throws {
+        let source = try socialSource("Views/Pairs/PairsView.swift")
+        for affordance in [".swipeActions(edge: .trailing)", ".contextMenu {",
+                           ".accessibilityActions {"] {
+            #expect(
+                source.contains(affordance),
+                "the pairs row lost \(affordance), so a remedy it offers is unreachable"
+            )
+        }
+        // Each affordance has to actually aim at the two safety flows.
+        #expect(source.contains("model.blockTarget = pair"))
+        #expect(source.contains("model.reportTarget = pair"))
+    }
+
     @Test("every block sheet in the app is handed the error to render")
     func everyBlockSheetIsHandedTheError() throws {
         for path in [

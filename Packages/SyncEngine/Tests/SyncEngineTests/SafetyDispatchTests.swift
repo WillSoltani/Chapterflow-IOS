@@ -228,6 +228,30 @@ struct SafetyDispatchTests {
         #expect(SyncMutationSnapshot(from: blockTwo).streamKey != key)
         // And nothing crosses an account boundary.
         #expect(SyncMutationSnapshot(from: otherAccount).streamKey == "acct-b|safety-block:u-1")
+
+        // Reports are independent of each other and of any block, so one report
+        // the server keeps refusing cannot stall the next one the user files.
+        let reportOne = try PendingMutation.make(
+            mutationId: "r-1", userId: "acct-a", kind: .safetyReport,
+            payload: SafetyReportPayload(
+                reportKey: "report.a.1", targetUserId: "u-1", contentId: nil,
+                contentType: "public_profile", reason: "harassment", details: nil
+            )
+        )
+        let reportTwo = try PendingMutation.make(
+            mutationId: "r-2", userId: "acct-a", kind: .safetyReport,
+            payload: SafetyReportPayload(
+                reportKey: "report.a.2", targetUserId: "u-1", contentId: nil,
+                contentType: "public_profile", reason: "spam", details: nil
+            )
+        )
+        let firstReportKey = SyncMutationSnapshot(from: reportOne).streamKey
+        #expect(firstReportKey == "acct-a|safety-report:report.a.1")
+        #expect(
+            SyncMutationSnapshot(from: reportTwo).streamKey != firstReportKey,
+            "a refused report would hold back every later report"
+        )
+        #expect(firstReportKey != key, "a report shares a stream with a block")
     }
 }
 

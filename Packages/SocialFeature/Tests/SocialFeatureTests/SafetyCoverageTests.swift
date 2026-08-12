@@ -212,6 +212,19 @@ struct SafetyDurabilityTests {
             "a refused block un-hid the person the user blocked"
         )
         #expect(await repo.blockDeliveryState(userId: "partner-1") == .failed)
+
+        // And durably, not only in the memory of the instance that asked. That
+        // instance still holds the block in `localBlockedUserIds`, so it would
+        // answer "blocked" even if the refused row were dropped from the durable
+        // set; a fresh repository has nothing but what reached disk.
+        let relaunched = try LiveSocialRepository(
+            client: SafetyStubClient(), storageNamespace: testNamespace(),
+            container: container, accountID: "acct-1"
+        )
+        #expect(
+            await relaunched.isBlocked(userId: "partner-1"),
+            "a refused block was un-hidden by a relaunch"
+        )
     }
 
     @Test("an unread server block list is not an empty one")
@@ -228,6 +241,17 @@ struct SafetyDurabilityTests {
         #expect(
             await repo.isBlocked(userId: "partner-1"),
             "a failed block-list read erased a block the user had made"
+        )
+
+        // Again through a fresh repository, so the answer comes from the durable
+        // set and not from this instance's own memory of having asked.
+        let relaunched = try LiveSocialRepository(
+            client: client, storageNamespace: testNamespace(),
+            container: container, accountID: "acct-1"
+        )
+        #expect(
+            await relaunched.isBlocked(userId: "partner-1"),
+            "an unread server list left the block resting on nothing durable"
         )
     }
 
