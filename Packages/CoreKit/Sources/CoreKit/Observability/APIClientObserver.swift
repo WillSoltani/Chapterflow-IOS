@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Opaque, ephemeral context captured when an API operation begins.
 ///
@@ -52,37 +53,122 @@ public extension APIClientObserver {
     }
 }
 
-/// Bridges typed API observations into privacy-safe crash breadcrumbs.
-public struct CrashBreadcrumbAPIObserver: APIClientObserver {
-    private let reporter: any CrashReporter
+/// Bridges typed API observations into privacy-safe crash breadcrumbs, under an
+/// explicit emission bound.
+///
+/// **Why the bound exists (WP-OBS-02).** This is the one observability path that
+/// leaves the device without asking: a breadcrumb is retained by the crash SDK
+/// and uploaded with the next report. `APIClient` calls it once per network
+/// attempt, so a retry storm, a poll loop, or a paginating repository that never
+/// terminates emits one breadcrumb per attempt with nothing in between. At base
+/// 10,000 attempts produced 10,000 breadcrumbs. Cost — memory in the SDK's
+/// buffer, bytes on the wire, and the reader's ability to find the signal — must
+/// not scale with the failure.
+///
+/// The budget is spendable in full, then closed for the rest of the window. When
+/// it closes, exactly one suppression breadcrumb is emitted, because a gap the
+/// reader cannot see is a lie by omission: the trail must say that it stopped.
+public final class CrashBreadcrumbAPIObserver: APIClientObserver, Sendable {
 
-    public init(reporter: any CrashReporter) {
+    /// Breadcrumbs admitted per ``budgetWindow``. Sized above any legitimate
+    /// burst (a cold launch fans out well under a hundred requests) and far
+    /// below a runaway loop, so the bound only ever bites on the pathology.
+    public static let maxBreadcrumbsPerWindow = 120
+
+    /// The rolling window the budget refills over.
+    public static let budgetWindow: Duration = .seconds(60)
+
+    private struct Budget {
+        var windowStart: ContinuousClock.Instant
+        var spent = 0
+        var suppressionAnnounced = false
+    }
+
+    private enum Admission {
+        case admit
+        case announceSuppression
+        case drop
+    }
+
+    private let reporter: any CrashReporter
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let budget: OSAllocatedUnfairLock<Budget>
+
+    /// - Parameters:
+    ///   - reporter: The crash sink breadcrumbs are handed to.
+    ///   - now: Monotonic clock seam. Injected so the window boundary is proved
+    ///     deterministically instead of by sleeping.
+    public init(
+        reporter: any CrashReporter,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
         self.reporter = reporter
+        self.now = now
+        self.budget = OSAllocatedUnfairLock(initialState: Budget(windowStart: now()))
     }
 
     public func record(_ event: APIRequestObservation) {
-        var metadata: [String: String] = [
-            "attempt": String(event.attempt),
-            "duration": Self.durationBucket(event.elapsed),
-            "method": event.method.rawValue,
-            "outcome": event.outcome.rawValue,
-            "retry": event.retryDisposition.rawValue,
-            "route": event.route,
-        ]
-        if let statusCode = event.statusCode {
-            metadata["status"] = String(statusCode)
-        }
-        if let requestId = event.requestId {
-            metadata["requestId"] = requestId
-        }
+        switch admit() {
+        case .drop:
+            return
+        case .announceSuppression:
+            reporter.addBreadcrumb(CrashBreadcrumb(
+                category: "network",
+                message: "api breadcrumb budget exhausted",
+                level: .warning,
+                metadata: [
+                    "outcome": "suppressed",
+                    "budget": String(Self.maxBreadcrumbsPerWindow),
+                    "window": Self.windowLabel
+                ]
+            ))
+        case .admit:
+            var metadata: [String: String] = [
+                "attempt": String(event.attempt),
+                "duration": Self.durationBucket(event.elapsed),
+                "method": event.method.rawValue,
+                "outcome": event.outcome.rawValue,
+                "retry": event.retryDisposition.rawValue,
+                "route": event.route,
+            ]
+            if let statusCode = event.statusCode {
+                metadata["status"] = String(statusCode)
+            }
+            if let requestId = event.requestId {
+                metadata["requestId"] = requestId
+            }
 
-        reporter.addBreadcrumb(CrashBreadcrumb(
-            category: "network",
-            message: "\(event.method.rawValue) \(event.route) \(event.outcome.rawValue)",
-            level: Self.level(for: event),
-            metadata: metadata
-        ))
+            reporter.addBreadcrumb(CrashBreadcrumb(
+                category: "network",
+                message: "\(event.method.rawValue) \(event.route) \(event.outcome.rawValue)",
+                level: Self.level(for: event),
+                metadata: metadata
+            ))
+        }
     }
+
+    /// Decides one emission and charges the budget atomically, so two concurrent
+    /// attempts cannot both read the last remaining token.
+    private func admit() -> Admission {
+        let instant = now()
+        return budget.withLock { budget in
+            if instant - budget.windowStart >= Self.budgetWindow {
+                budget = Budget(windowStart: instant)
+            }
+            guard budget.spent >= Self.maxBreadcrumbsPerWindow else {
+                budget.spent += 1
+                return .admit
+            }
+            guard !budget.suppressionAnnounced else { return .drop }
+            budget.suppressionAnnounced = true
+            return .announceSuppression
+        }
+    }
+
+    /// Whole seconds in the window, as a closed metadata value.
+    private static let windowLabel: String = {
+        "\(budgetWindow.components.seconds)s"
+    }()
 
     private static func level(for event: APIRequestObservation) -> CrashBreadcrumb.Level {
         switch event.outcome {

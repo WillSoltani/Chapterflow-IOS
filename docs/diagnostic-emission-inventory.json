@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "note": "WP-OBS-02. The committed census of every production diagnostic emission surface in the iOS packages. Reconciled against real source by CoreKitTests/DiagnosticEmissionInventoryTests: adding or removing an emitter fails that test until this file is updated, so a new unaudited emission site cannot land silently. Being listed here is not a claim of safety \u2014 it is the list a reviewer must look at. Disposition per surface is in docs/ios/OBSERVABILITY_EXECUTION_STATUS.md (WP-OBS-02).",
+  "surfaces": [
+    {
+      "kind": "app-log",
+      "redaction": "choke-point",
+      "files": [
+        "Packages/AppFeature/Sources/AppFeature/AppDelegate.swift",
+        "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsClient.swift",
+        "Packages/CoreKit/Sources/CoreKit/Analytics/DiskQueue.swift",
+        "Packages/CoreKit/Sources/CoreKit/Crash/MetricKitCrashSubscriber.swift",
+        "Packages/LibraryFeature/Sources/LibraryFeature/Spotlight/SpotlightIndexer.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/APNSRegistrationManager.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/DeviceRegistrationRepository.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/LocalNotificationScheduler.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationCoordinator.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationInboxRepository.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationPreferencesRepository.swift",
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsModel.swift",
+        "Packages/PaywallFeature/Sources/PaywallFeature/EntitlementService.swift",
+        "Packages/PaywallFeature/Sources/PaywallFeature/StoreKitService.swift",
+        "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementModel.swift"
+      ]
+    },
+    {
+      "kind": "os-logger",
+      "redaction": "os-log-default-private",
+      "files": [
+        "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift",
+        "Packages/AIFeature/Sources/AIFeature/Model/AskTheBookModel.swift",
+        "Packages/AIFeature/Sources/AIFeature/Store/AskThreadStore.swift",
+        "Packages/AppFeature/Sources/AppFeature/AppModel+Extensions.swift",
+        "Packages/CoreKit/Sources/CoreKit/BackgroundSync/BackgroundSyncCoordinator.swift",
+        "Packages/CoreKit/Sources/CoreKit/Review/ReviewPromptController.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentRepository.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysRepository.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookDiskCache.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookRepository.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/EngagementRepository.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewNotificationScheduler.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsRepository.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenarioRepository.swift",
+        "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventRepository.swift",
+        "Packages/LibraryFeature/Sources/LibraryFeature/Download/DownloadManager.swift",
+        "Packages/LibraryFeature/Sources/LibraryFeature/Repository/LiveBookPreferencesRepository.swift",
+        "Packages/Models/Sources/Models/Common/LossyDecodable.swift",
+        "Packages/Networking/Sources/Networking/RequestLogger.swift",
+        "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveAnnotationRepository.swift",
+        "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
+        "Packages/SettingsFeature/Sources/SettingsFeature/ReadingSettingsJournal.swift",
+        "Packages/SettingsFeature/Sources/SettingsFeature/WhatsNew/WhatsNewContentProvider.swift",
+        "Packages/SocialFeature/Sources/SocialFeature/Repository/LiveSocialRepository.swift",
+        "Packages/SocialFeature/Sources/SocialFeature/Repository/ReflectionOutbox.swift",
+        "Packages/SyncEngine/Sources/SyncEngine/SyncEngine.swift"
+      ]
+    },
+    {
+      "kind": "print",
+      "redaction": "none",
+      "files": []
+    }
+  ],
+  "howToUpdate": "If the reconciliation test fails because you added an emitter: add the file to the matching surface here, and say in your PR why that emission carries no reading content, highlight, note, quiz answer, search query, book title, token or account identifier. Prefer CoreKit's AppLog (redacted at the choke point) over constructing os.Logger directly.",
+  "surfaceMeaning": {
+    "app-log": "Routed through CoreKit AppLog, which stamps .public and therefore redacts every message via DiagnosticRedaction.",
+    "os-logger": "Constructs os.Logger directly. Not routed through the choke point; os.Logger's own default keeps interpolated Strings .private in release unless a call site writes privacy: .public explicitly. Enumerated, not closed.",
+    "print": "No level, no subsystem, no redaction. Must stay empty for production sources."
+  }
+}
