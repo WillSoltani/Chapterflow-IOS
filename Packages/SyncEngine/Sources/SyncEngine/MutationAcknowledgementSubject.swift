@@ -33,7 +33,7 @@ extension SyncMutationSnapshot {
             return cardId
         case .progressCursor, .quizSubmit, .notebookWrite, .highlightWrite,
              .notebookDelete, .commitment, .savedToggle, .readingSession,
-             .readingSettings:
+             .readingSettings, .listeningSession:
             return nil
         }
     }
