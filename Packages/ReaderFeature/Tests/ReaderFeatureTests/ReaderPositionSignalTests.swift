@@ -101,6 +101,52 @@ struct ReaderPositionSignalTests {
         }
     }
 
+    // MARK: - Which page the reader can see, measured from rendered frames
+
+    /// The pager at rest: the page filling the pager is the page being read.
+    /// Both frames are in the window, where the reader's chapter sits below the
+    /// progress bar rather than at the origin.
+    @Test("the page filling the pager is the page on screen")
+    func settledPageIsOnScreen() {
+        #expect(ReaderVisiblePageProbe.isPageOnScreen(Self.page(0), inPager: Self.pager))
+    }
+
+    /// The case the paginated half of this defect turns on. A seek writes the
+    /// pager's selection and `TabView` never writes it back — and is not obliged
+    /// to adopt it. If the pager stayed where it was, the page the seek asked for
+    /// is still off to the right, and nothing about it may be reported.
+    @Test("a page the pager has not brought on screen is not reported")
+    func unadoptedPageIsNotOnScreen() {
+        #expect(ReaderVisiblePageProbe.isPageOnScreen(Self.page(1), inPager: Self.pager) == false)
+        #expect(ReaderVisiblePageProbe.isPageOnScreen(Self.page(-1), inPager: Self.pager) == false)
+    }
+
+    /// Exactly one page covers the reading line at every point of a swipe — the
+    /// property that lets each page decide for itself, with no collector to go
+    /// stale and no moment where two pages both claim the reader.
+    @Test("contiguous pages name exactly one page on screen, at every point of a swipe")
+    func exactlyOnePageIsOnScreen() {
+        let width = Self.pager.width
+        for swipe in stride(from: 0.0 as CGFloat, through: 3 * width, by: 6.5) {
+            var onScreen = 0
+            for page in 0..<4 {
+                let frame = Self.page(CGFloat(page)).offsetBy(dx: -swipe, dy: 0)
+                if ReaderVisiblePageProbe.isPageOnScreen(frame, inPager: Self.pager) { onScreen += 1 }
+            }
+            #expect(onScreen == 1, "\(onScreen) pages claimed the reader at swipe offset \(swipe)")
+        }
+    }
+
+    /// A pager or a page with no width has not been laid out, so there is no
+    /// page on screen to report. "Not measured yet" is not "page one"
+    /// (AGENTS §15) — and this is the case that decides what happens when the
+    /// geometry cannot be resolved at all: nothing is claimed.
+    @Test("a pager that has not been laid out reports no page")
+    func unlaidOutPagerReportsNothing() {
+        #expect(ReaderVisiblePageProbe.isPageOnScreen(Self.page(0), inPager: .zero) == false)
+        #expect(ReaderVisiblePageProbe.isPageOnScreen(.zero, inPager: Self.pager) == false)
+    }
+
     // MARK: - Pages map back to blocks
 
     @Test("every page reports the block it starts on, and every block maps back to its page")
@@ -241,12 +287,20 @@ struct ReaderPositionSignalTests {
         #expect(model.readPercent > 0)
     }
 
-    /// A seek arrives in paginated reading as a page turn, and reports the page
-    /// it turned to — the four writers of `pendingScrollAnchor` bank in pages
-    /// exactly as they do in the scrolling column.
+    /// A seek arrives in paginated reading as a page turn — an *ask*, and only an
+    /// ask. The four writers of `pendingScrollAnchor` bank in pages exactly as
+    /// they do in the scrolling column, and by the same rule: the position
+    /// follows the page that renders, never the page the seek requested.
+    ///
+    /// Both halves are asserted here because either one alone is a defect. Drop
+    /// the ask and seeking in paginated mode is dead again; publish the ask and
+    /// the reader is moved to a page `TabView` may never have adopted — a
+    /// selection written in the same update the pager is built, or during a
+    /// swipe, can be ignored, and the app would then report a chapter position
+    /// off the back of a page turn that did not happen.
     @MainActor
-    @Test("a seek in paginated reading turns to the anchor's page and reports it")
-    func seekInPaginatedReadingReportsThePageItTurnsTo() throws {
+    @Test("a seek in paginated reading asks for the anchor's page and reports the page that renders")
+    func seekInPaginatedReadingAsksAndReportsOnlyWhatRenders() throws {
         let model = try Self.makeModel("pages.seek")
         model.readingMode = .paginate
         let surface = ReaderControlSurface(model: model)
@@ -254,18 +308,49 @@ struct ReaderPositionSignalTests {
         let anchor = model.blocks.count - 1
         let anchorPage = model.pagination.page(containingBlock: anchor)
         try #require(anchorPage > 0, "the anchor must be on a page the reader is not already on")
+        let openedAt = model.currentTopBlockIndex
 
         model.pendingScrollAnchor = anchor
         surface.seekPaginatedReadingToPendingAnchor()
 
         #expect(
-            model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: anchorPage),
-            "a seek turns the page without the reader's position following it"
+            model.selectedPage == anchorPage,
+            "a seek must still turn the pager to the anchor's page"
+        )
+        #expect(
+            model.currentTopBlockIndex == openedAt,
+            "a seek published its own intent as the reader's position, before any page rendered"
         )
         #expect(
             model.pendingScrollAnchor == nil,
             "a consumed anchor must be cleared, or the next seek to it is swallowed"
         )
+
+        // The pager renders the page it was asked for. *Now* the reader has
+        // moved, and the position follows.
+        surface.reportPageOnScreen(anchorPage)
+
+        #expect(
+            model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: anchorPage),
+            "a seek turns the page without the reader's position following it"
+        )
+    }
+
+    /// The page the reader can see is the page that is reported, whichever way
+    /// the pager got there — the signal that carries a seek, because `TabView`
+    /// never writes a programmatic selection back.
+    @MainActor
+    @Test("the page on screen reports the block it starts on")
+    func pageOnScreenReportsItsFirstBlock() throws {
+        let model = try Self.makeModel("pages.rendered")
+        model.readingMode = .paginate
+        let surface = ReaderControlSurface(model: model)
+        let lastPage = model.pagination.pageCount - 1
+        try #require(lastPage > 0, "the fixture must have a page to turn to")
+
+        surface.reportPageOnScreen(lastPage)
+
+        #expect(model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: lastPage))
     }
 
 #if os(iOS)
@@ -297,10 +382,95 @@ struct ReaderPositionSignalTests {
             model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: 1),
             "turning a page measures a position that never reaches the model"
         )
+
+        // And the report the *rendered* page makes — the one a seek depends on,
+        // because `TabView` never writes a programmatic selection back. Hand the
+        // pager a closure that goes nowhere and this is red while the swipe
+        // above stays green.
+        let lastPage = model.pagination.pageCount - 1
+        try #require(lastPage > 1, "the fixture must have a third page to render")
+        pages.reportPageOnScreen(lastPage)
+        #expect(
+            model.currentTopBlockIndex == model.pagination.firstBlockIndex(ofPage: lastPage),
+            "the page paginated reading renders never reaches the model"
+        )
     }
 #endif
 
+    // MARK: - What the reader screen observes
+
+    /// `ReaderView` drives the read percentage, the chapter-end flag and the
+    /// quiz CTA from the reader's **whole** position — the measured block *and*
+    /// how many blocks the chapter currently has.
+    ///
+    /// Narrow this back to `controlsModel.currentTopBlockIndex` and this is red:
+    /// a depth or tone switch rebuilds the chapter under a preserved index, so
+    /// the index-only observer never fires, and `ReaderModel.readPercent` —
+    /// which the progress bar, the ToC sidebar and the quiz CTA all read — keeps
+    /// a fraction of a chapter length that no longer exists, while the scrubber
+    /// beside it, derived live, shows the true one.
+    @MainActor
+    @Test("the reader screen observes the whole position, not just the block index")
+    func readerScreenObservesTheWholePosition() async throws {
+        let model = await Self.loadedReader("cf.test.position.whole")
+        guard case .loaded(let controls) = model.phase else {
+            Issue.record("the reader did not load a chapter to observe")
+            return
+        }
+
+        let observed = try #require(
+            Self.firstValue(ReaderPosition.self, in: ReaderView(readerModel: model).body),
+            "ReaderView observes no whole reading position — a rebuilt chapter cannot move its progress"
+        )
+        #expect(
+            observed == controls.measuredPosition,
+            "the reader screen is observing something other than the position it renders"
+        )
+    }
+
+    /// The other half: a depth switch really does move the whole position while
+    /// deliberately leaving the block index where it was. This is what the
+    /// observation above has to fire on, and what an index-only observer could
+    /// not see.
+    @MainActor
+    @Test("a rebuilt chapter moves the reader's position even when the block index does not")
+    func rebuildMovesTheWholePositionUnderAPreservedIndex() throws {
+        let model = try Self.makeModel("position.rebuild")
+
+        // `hard` is the fixture's largest variant and `easy` its smallest.
+        model.switchVariant(.hard, currentTopIndex: 0)
+        model.reportVisibleTopBlock(0)
+        let inTheLongVariant = model.measuredPosition
+
+        model.switchVariant(.easy, currentTopIndex: 0)
+        let inTheShortVariant = model.measuredPosition
+
+        #expect(
+            inTheLongVariant.blockCount != inTheShortVariant.blockCount,
+            "the two depths must differ in length or this proves nothing"
+        )
+        #expect(
+            inTheLongVariant.blockIndex == inTheShortVariant.blockIndex,
+            "the switch is supposed to preserve the reader's block"
+        )
+        #expect(
+            inTheLongVariant != inTheShortVariant,
+            "the same block in a chapter of a different length read as the same position"
+        )
+        #expect(model.readPercent > 0)
+    }
+
     // MARK: - Fixtures
+
+    /// The reader's pager on an iPhone 17 Pro, in the window: full width, below
+    /// the progress bar and the navigation bar.
+    private static let pager = CGRect(x: 0, y: 141.3, width: 402, height: 732.7)
+
+    /// The `n`th page of that pager, laid out contiguously beside it. `0` is the
+    /// page on screen, `1` the page still to the right, `-1` the page behind.
+    private static func page(_ index: CGFloat) -> CGRect {
+        pager.offsetBy(dx: index * pager.width, dy: 0)
+    }
 
     /// Three heading-delimited sections: 2, 3 and 3 blocks.
     private static var sectionedBlocks: [ReaderBlock] {
@@ -332,16 +502,50 @@ struct ReaderPositionSignalTests {
         return model
     }
 
+    /// A reader that has finished loading its chapter, for reading the view tree
+    /// the screen actually builds. Same construction as `ReaderViewMountingTests`.
+    @MainActor
+    private static func loadedReader(_ suite: String) async -> ReaderModel {
+        let model = ReaderModel(
+            bookId: "b-atomic-habits",
+            chapterNumber: 1,
+            variantFamily: .emh,
+            repository: FakeReaderRepository(),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)),
+            isConnected: { true }
+        )
+        model.load()
+        await waitUntil(timeout: .seconds(5)) {
+            if case .loading = model.phase { return false }
+            return true
+        }
+        // The model is being inspected, not lived in: stop the poll so nothing
+        // moves under the tree being read.
+        model.stopConnectivityWatch()
+        return model
+    }
+
     /// The first view of type `T` in `value`'s reflected tree, if any.
     ///
     /// Same walk as `ReaderViewMountingTests`: SwiftUI containers store the
     /// views they were built with, so a view that stops being mounted stops
     /// being findable.
     private static func firstView<T>(_ type: T.Type, in value: Any, depth: Int = 0) -> T? {
+        firstValue(type, in: value, depth: depth)
+    }
+
+    /// The first value of type `T` anywhere in `value`'s reflected tree.
+    ///
+    /// Not only views: a `.onChange(of:)` modifier stores the value it observes,
+    /// so a distinctly-typed observed value is findable exactly when the screen
+    /// is really observing it. The depth bound keeps a pathological structure
+    /// from turning a failed search into a hang — the reader's tree is wide but
+    /// shallow, and a modifier chain adds one level per modifier.
+    private static func firstValue<T>(_ type: T.Type, in value: Any, depth: Int = 0) -> T? {
         if let match = value as? T { return match }
-        guard depth < 24 else { return nil }
+        guard depth < 64 else { return nil }
         for child in Mirror(reflecting: value).children {
-            if let match = firstView(type, in: child.value, depth: depth + 1) { return match }
+            if let match = firstValue(type, in: child.value, depth: depth + 1) { return match }
         }
         return nil
     }

@@ -507,22 +507,22 @@ still loading, so an `onChange` observer never fired for it at all.
 **Proof, with no seam.** `ReaderPositionPathsJourneyTests` runs in the committed
 XCUITest lane instead of reporting as skipped, and both journeys pass on iPhone
 17 Pro / iOS 26.5: the highlights list's jump-to-note moves the read percentage
-off the chapter-opening value (26.4 s), and a page turn does the same (13.2 s).
-`ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` — the restore
-half, and the only lane that covers it — now runs too: re-routed off the drag
-that `READER-SCROLL-STALL` wedges and onto the jump-to-note path, it reaches a
-mid-chapter position, is killed, relaunched, and comes back to exactly that
-position (55.7 s). Full lane on the fixed reader: **41 tests, 3 skipped, 0
-failures** in 539.4 s — the three being the two real-API smokes and the one
+off the chapter-opening value (26.3 s), and paging moves it and brings it back
+(14.1 s). `ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` —
+the restore half, and the only lane that covers it — now runs too: re-routed off
+the drag that `READER-SCROLL-STALL` wedges and onto the jump-to-note path, it
+reaches a mid-chapter position, is killed, relaunched, and comes back to exactly
+that position (37.3 s). Full lane on the fixed reader: **41 tests, 3 skipped, 0
+failures** in 494.2 s — the three being the two real-API smokes and the one
 journey `READER-SCROLL-STALL` still blocks. Unit-level pins that fail fast are in
 `Packages/ReaderFeature/Tests/ReaderFeatureTests/ReaderPositionSignalTests.swift`,
 including the exact geometry this defect turned on (a seek that leaves an 8 pt
 sliver of the previous block on screen must still report the block seeked to).
 
-**Red-team: each mechanism reverted on its own, and what went red.** Reversions
-1–3 and 5 in the package tests (`swift test --package-path Packages/ReaderFeature
---parallel`, ~75 s), 4 on the simulator, all against the fixed tree with only the
-named line changed:
+**Red-team: each mechanism reverted on its own, and what went red.** Each row was
+run — package rows with `swift test --package-path Packages/ReaderFeature
+--parallel`, XCUITest rows on iPhone 17 Pro / iOS 26.5 — against the fixed tree
+with only the named line changed, and restored before the next:
 
 | Reverted | Lane that fails | Fails as |
 |---|---|---|
@@ -530,15 +530,22 @@ named line changed:
 | `ReaderTopBlockProbe.isAtTopReadingLine` → "topmost visible block" (`maxY > 0`) | package tests | 4 tests, including the 8 pt-sliver case this defect turned on, and "contiguous blocks name exactly one block at the reading line" (5 claim it) |
 | `ReaderPagination` publishes page indices as block indices | package tests | "every page reports the block it starts on…" (`[0, 1, 2]` ≠ `[0, 2, 5]`) and the clamp test |
 | `ReaderScrollColumn`'s `.task(id:)` seek → `.onChange` | XCUITest | `testTheExactReadPositionSurvivesRelaunch` fails at 86.5 s: `Timed out after 40s waiting for: the reader to resume at exactly 9 percent read` — the relaunched reader is back at the top of a chapter it was 9 % into, which is the restore the `onChange` observer never sees |
-| the report removed from `ReaderControlSurface.pageSelection` | package tests | "turning a page moves the reader's measured position" and "a seek in paginated reading turns to the anchor's page and reports it" |
+| `ReaderControlSurface.reportPageOnScreen` made a no-op (the sink both the swipe and the rendered page land in) | package tests | 3 tests: "turning a page moves the reader's measured position", "the page on screen reports the block it starts on", "a seek in paginated reading asks for the anchor's page and reports the page that renders" |
+| `seekPaginatedReadingToPendingAnchor()` publishes its own ask again (writes through `pageSelection`) | package tests | "a seek in paginated reading asks…" at "a seek published its own intent as the reader's position, before any page rendered" (`currentTopBlockIndex → 4` ≠ `openedAt → 0`) |
+| `.reportsVisiblePage(…)` deleted from `ReaderPaginatedView` | XCUITest | `testTurningPagesMovesTheReadersMeasuredPosition` fails at 33.4 s: `Timed out after 20s waiting for: the reader to report the page it has measured on screen` — the pager pages perfectly and measures nothing |
+| `ReaderVisiblePageProbe.isPageOnScreen` → every laid-out page claims the reader (`page.width > 0`) | package tests | 3 tests, including "contiguous pages name exactly one page on screen, at every point of a swipe" (4 claim it) |
+| `ReaderView` observes `currentTopBlockIndex` again instead of `measuredPosition` | package tests | "the reader screen observes the whole position, not just the block index" — no `ReaderPosition` anywhere in the view tree the reader builds |
 
-That red-team is why the last two rows exist at all. As first shipped, reverting
-either of those two turned **nothing** red: the paginated pin called the sink
+That red-team is why the paging and restore rows exist at all. As first shipped,
+reverting either turned **nothing** red: the paginated pin called the sink
 directly instead of writing the page, and the only test that could have caught
-the `.task(id:)` regression was skipped. Both are now covered — paging by two
-pins that go through the production write path and are not `#if os(iOS)` (the
-committed `swift test` lane runs the packages on macOS, so an iOS-gated test in a
-package is not a lane), and the restore path by the re-routed resume journey.
+the `.task(id:)` regression was skipped. Both are now covered — paging by pins
+that go through the production write path and are not `#if os(iOS)` (the
+committed `swift test` lane runs the packages on macOS, and the committed
+XCUITest lane runs only `ChapterFlowUITests`, so an iOS-gated test inside a
+package is not a lane at all), by the page-on-screen rule itself, and by a
+journey that pages **back** and requires the reader to keep naming the page in
+front of them; and the restore path by the re-routed resume journey.
 
 The original finding follows, unedited.
 
@@ -653,23 +660,51 @@ the two journeys that do not drag.)*
 ## FIXED defect — `READER-PAGEMODE-POSITION-DEAD` (WP-JOURNEY-01 → WP-READER-SEEK-01)
 
 **Fix.** `ReaderPagination` is now the one mapping between blocks and pages, held
-next to `blocks` on `ReaderControlsModel` and rebuilt with them. Every page
-change — a swipe, which is `TabView` writing its selection, or a seek, which
-`ReaderControlSurface.seekPaginatedReadingToPendingAnchor()` turns into a page
-turn — goes through one binding, `ReaderControlSurface.pageSelection`, and that
-setter reports the first block index of the page now on screen through the same
-sink the scrolling column reports through. One write site rather than each mover
-of the page remembering to report for itself. The reported block is the page's
-first block:
-the top of what the page turn actually brought on screen, a floor the reader has
-demonstrably reached rather than an estimate of how much of a scrolling page they
-went on to read. A reader who switches presentation mid-chapter keeps their
-place, in both directions, because the mode switch seeks the new presentation to
-the block the old one last measured.
+next to `blocks` on `ReaderControlsModel` and rebuilt with them, and the block a
+page reports is that page's **first** block: the top of what the page turn
+actually brought on screen, a floor the reader has demonstrably reached rather
+than an estimate of how much of a scrolling page they went on to read.
+
+Two things report a page, and both of them are pages that have already rendered:
+
+- **A swipe** is `TabView` writing its own selection *after* the turn, through
+  `ReaderControlSurface.pageSelection`.
+- **The page on screen**, however the pager got to it, measured from that page's
+  own rendered frame (`ReaderVisiblePageProbe`, the pager's axis of the same rule
+  `ReaderTopBlockProbe` applies to the scrolling column) and reported through
+  `ReaderControlSurface.reportPageOnScreen`.
+
+The second is what carries a **seek**.
+`seekPaginatedReadingToPendingAnchor()` writes the pager's selection and reports
+nothing: `TabView` does not write a programmatic selection back, and is not
+obliged to adopt one (a selection written in the same update the pager is first
+built — the saved-position restore — or written during a swipe can be ignored).
+Reporting it anyway would publish a position off a page turn that may not have
+happened, which is the one thing `reportVisibleTopBlock` documents it will not
+accept. So a reader who switches presentation mid-chapter keeps their place in
+both directions, and keeps it because the page they asked for is the page in
+front of them rather than because the app assumed it was.
+
+The reader's page indicator is driven by the same measurement, and is absent
+until a page has been measured — which is also what makes the mechanism visible
+to a lane with no debug seam.
+
+**Measured while building it:** `TabView(.page)` hosts each page separately, so
+a coordinate space *named on the pager* is not resolvable from inside a page.
+Written that way the probe reported nothing at all and the journey below failed
+at 20 s. The pager's own frame is therefore measured where the pager is built and
+compared against each page's frame in the **window**, the one space both can be
+measured in. The failure mode was chosen deliberately either way: a page that
+cannot tell where it is reports nothing rather than claiming the reader.
 
 **Proof.** `ReaderPositionPathsJourneyTests.testTurningPagesMovesTheReadersMeasuredPosition`
-passes with no seam (13.2 s, iPhone 17 Pro / iOS 26.5); the block/page mapping is
-pinned by `ReaderPositionSignalTests`.
+runs with no seam and now pages **back** as well as forward: the position has to
+follow the reader in both directions, and the page indicator has to name the page
+the reader is on at each step — a pager that renders perfectly and measures
+nothing cannot satisfy that, and neither can one that lets every laid-out page
+claim the reader. The block/page mapping, the page-on-screen rule and the
+"a seek asks, and reports only what renders" contract are pinned by
+`ReaderPositionSignalTests`.
 
 The original finding follows, unedited.
 
@@ -716,6 +751,50 @@ publishes. That also gives the scrubber and the ToC something true to display in
 page mode.
 
 **Owner.** Fixed by WP-READER-SEEK-01, along the line above.
+
+---
+
+## FIXED defect — `READER-PROGRESS-STALE-ON-SWITCH` (found reviewing WP-READER-SEEK-01)
+
+Not a budget violation. Filed here because it is the same defect class as the
+two above — a number on screen that stopped following the reader — and because
+it was found on a line the seek fix had already edited.
+
+**Symptom.** The reader carried **two** read percentages, on one screen, and a
+depth or tone switch made them disagree. `ReaderControlsModel.readPercent` is
+derived live (`currentTopBlockIndex / blocks.count`) and drives the chapter
+scrubber and the ToC sheet. `ReaderModel.readPercent` was a cached copy, and the
+only thing that refreshed it was `ReaderView`'s
+`.onChange(of: controlsModel.currentTopBlockIndex)`; it drives `ReadingProgressBar`,
+the iPad ToC sidebar, and the `showQuizCTA` / `isAtChapterEnd` gates.
+
+A depth or tone switch — one of the four writers of `pendingScrollAnchor` this
+package exists to make honest — rebuilds `blocks` while `rebuildContent`
+deliberately **preserves** `currentTopBlockIndex`. The index does not change, so
+the observer never fired, and the re-measurement could not rescue it either:
+`reportVisibleTopBlock` returns early when the measured block is the one it
+already holds.
+
+**Consequence.** A reader at block 34 of a 100-block `hard` variant (35 %) who
+switches to `easy` (40 blocks) is at 87 % of what they are now reading. The
+scrubber says 87 %, the progress bar keeps saying 35 %, and `showQuizCTA` —
+gated at 0.85 — stays false, so the chapter-end quiz CTA never appears for a
+reader who has effectively reached the end of the variant in front of them. The
+inverse switch strands the CTA on screen a third of the way through a chapter.
+
+**Fix.** A position is a block index *and* the chapter length it is an index
+into, so it travels as one value: `ReaderControlsModel.measuredPosition`
+(`ReaderPosition`). `ReaderView` observes that pair, and a rebuild that changes
+the denominator moves the reader's progress exactly as a scroll that changes the
+numerator does — through the same single call into
+`ReaderModel.didScrollToBlock`, so there is still one path and no second owner.
+
+**Proof.** `ReaderPositionSignalTests` — "the reader screen observes the whole
+position, not just the block index" reads the view tree the reader actually
+builds and requires the observed value to be the whole position (narrow it back
+to the index and the value is not in the tree at all), and "a rebuilt chapter
+moves the reader's position even when the block index does not" pins the model
+side.
 
 ---
 

@@ -21,7 +21,6 @@ import Persistence
 /// `.statusBar(hidden: model.isFocusModeActive)` from the hosting navigation view.
 public struct ReaderControlSurface: View {
     @State private var model: ReaderControlsModel
-    @State private var paginatedPage = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -172,7 +171,8 @@ public struct ReaderControlSurface: View {
                 blocks: model.blocks,
                 pagination: model.pagination,
                 currentPage: pageSelection,
-                appearance: appearance
+                appearance: appearance,
+                reportPageOnScreen: reportPageOnScreen
             )
             // A seek reaches paginated reading as a page turn. Same anchor, same
             // four writers; `.task(id:)` rather than `.onChange` so an anchor
@@ -202,15 +202,15 @@ public struct ReaderControlSurface: View {
 
     // MARK: - Paginated reading's position
 
-    /// The page paginated reading is on — and, because the page *is* what the
-    /// reader can see in that mode, the one write that moves the reader there.
+    /// The pager's selection, and `TabView`'s own report of a turn it performed.
     ///
-    /// Every page change goes through this setter: a swipe, which is `TabView`
-    /// writing its selection, and a seek, which is
-    /// ``seekPaginatedReadingToPendingAnchor()`` below. So paging reports the
-    /// block it landed on exactly once and from one place, rather than each
-    /// mover of the page remembering to report for itself —
-    /// `READER-PAGEMODE-POSITION-DEAD` was every one of them forgetting.
+    /// The only writer of this setter in production is `TabView`, which writes
+    /// its selection *after* a swipe has carried the reader — so the write is a
+    /// measurement of a page already on screen, and reporting from it is honest.
+    /// A seek deliberately does not come through here (see
+    /// ``seekPaginatedReadingToPendingAnchor()``): a selection the app writes
+    /// itself is a request the pager may not adopt, and publishing it would put
+    /// the reader somewhere they are not.
     ///
     /// The reported block is the page's **first** block: the block at the top of
     /// the page now on screen. A page taller than the screen scrolls inside
@@ -219,24 +219,42 @@ public struct ReaderControlSurface: View {
     /// estimate of how much of the page they went on to read.
     var pageSelection: Binding<Int> {
         Binding(
-            get: { paginatedPage },
+            get: { [model] in model.selectedPage },
             set: { page in
-                paginatedPage = page
-                positionSink(model.pagination.firstBlockIndex(ofPage: page))
+                model.selectedPage = page
+                reportPageOnScreen(page)
             }
         )
     }
 
-    /// Turns a pending seek into a page turn.
+    /// Records the page paginated reading has actually rendered.
+    ///
+    /// Handed to ``ReaderPaginatedView``, which calls it from each page's own
+    /// rendered frame (``ReaderVisiblePageProbe``), and used by ``pageSelection``
+    /// for the turn `TabView` reports itself. Both are measurements of a page in
+    /// front of the reader, both land in the one sink, and the sink ignores a
+    /// value it already holds — so the two can corroborate a swipe without
+    /// double-counting it, and a programmatic turn is still reported by the
+    /// first of them alone.
+    func reportPageOnScreen(_ page: Int) {
+        positionSink(model.pagination.firstBlockIndex(ofPage: page))
+    }
+
+    /// Turns a pending seek into a page turn — and reports nothing.
     ///
     /// The anchor is a block index — the one currency every seek in the app
     /// speaks — and ``ReaderPagination`` is the only thing that knows which page
-    /// holds it. Turning to that page reports through ``pageSelection`` like any
-    /// other page change, so a scrubber drag, a jump to a note, a depth switch
-    /// and a saved-position restore all bank in paginated mode too.
+    /// holds it. Asking for that page is all this does. `TabView` does not write
+    /// a programmatic selection back, and it is not guaranteed to adopt one
+    /// either (a selection written in the same update the pager is built, or
+    /// while a swipe is in flight, can be ignored), so the position that follows
+    /// comes from ``ReaderVisiblePageProbe`` measuring the page that ends up in
+    /// front of the reader. A scrubber drag, a jump to a note, a depth switch and
+    /// a saved-position restore therefore bank in paginated mode too — when, and
+    /// only when, the page they asked for is the page the reader is looking at.
     func seekPaginatedReadingToPendingAnchor() {
         guard let anchor = model.pendingScrollAnchor else { return }
-        pageSelection.wrappedValue = model.pagination.page(containingBlock: anchor)
+        model.selectedPage = model.pagination.page(containingBlock: anchor)
         model.clearPendingAnchor()
     }
 

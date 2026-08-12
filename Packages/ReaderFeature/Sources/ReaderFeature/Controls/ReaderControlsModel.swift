@@ -4,6 +4,29 @@ import Models
 import Persistence
 import CoreKit
 
+// MARK: - A measured reading position
+
+/// Where the reader is, in the content they are reading it in.
+///
+/// Both halves travel together on purpose. The percentage the product shows, the
+/// chapter-end flag and the quiz CTA are all `blockIndex / blockCount`, and a
+/// depth or tone switch changes the second half while deliberately preserving
+/// the first — so a consumer that watched only the index went stale silently and
+/// disagreed with the scrubber next to it.
+public struct ReaderPosition: Equatable, Sendable {
+
+    /// The block the reader has been measured to be at the top of.
+    public let blockIndex: Int
+
+    /// How many blocks the chapter has in its current depth and tone.
+    public let blockCount: Int
+
+    public init(blockIndex: Int, blockCount: Int) {
+        self.blockIndex = blockIndex
+        self.blockCount = blockCount
+    }
+}
+
 /// Manages the interactive state of the reader control surface.
 ///
 /// Owns the active depth variant and tone selection, re-resolves chapter
@@ -63,6 +86,18 @@ public final class ReaderControlsModel {
     /// The current reading mode (continuous scroll or paginated).
     public var readingMode: ReadingMode = .scroll
 
+    /// The page paginated reading is **selected** on.
+    ///
+    /// A request, never a position. It is what `TabView` last selected from a
+    /// swipe, or what a seek last asked for — and a seek's ask is not a promise
+    /// that the pager adopted it. Nothing derives the reader's progress from
+    /// this; ``currentTopBlockIndex`` is measured from the page that actually
+    /// renders (``ReaderVisiblePageProbe``). It lives here rather than in the
+    /// view's `@State` so that the ask is observable: a seek that stops asking is
+    /// a seek that has quietly died, which is exactly how
+    /// `READER-PAGEMODE-POSITION-DEAD` shipped.
+    public internal(set) var selectedPage = 0
+
     /// Whether the appearance panel sheet is currently presented.
     public var isAppearancePanelPresented = false
 
@@ -110,6 +145,20 @@ public final class ReaderControlsModel {
         let clamped = max(0, min(index, blocks.count - 1))
         guard clamped != currentTopBlockIndex else { return }
         currentTopBlockIndex = clamped
+    }
+
+    /// Where the reader has been measured to be, **and in how much chapter**.
+    ///
+    /// A block index on its own is not a position: the same index is a different
+    /// place in the chapter once a depth or tone switch has rebuilt the blocks
+    /// under it. `ReaderModel` derives the read percentage, the chapter-end flag
+    /// and the quiz CTA from this pair, so a switch that changes the denominator
+    /// moves them exactly as a scroll that changes the numerator does. Observing
+    /// only the index left the progress bar and the CTA reading a percentage of
+    /// a chapter length that no longer existed while the scrubber, derived live,
+    /// read the true one — two numbers for one position, on one screen.
+    public var measuredPosition: ReaderPosition {
+        ReaderPosition(blockIndex: currentTopBlockIndex, blockCount: blocks.count)
     }
 
     /// Fraction of the chapter read (0…1), derived from scroll position.

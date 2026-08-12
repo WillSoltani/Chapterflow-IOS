@@ -295,6 +295,31 @@ extension JourneyRobot {
         app.swipeLeft()
     }
 
+    /// The reader's page indicator, when it is reporting `page` (1-based).
+    ///
+    /// The indicator shows the page paginated reading has **measured** to be in
+    /// front of the reader, not the page the pager was last asked for, and is
+    /// absent until a page has been measured. So this is the product's own
+    /// statement of where the reader is in the chapter — and the only seam-free
+    /// way to tell a pager that reported a rendered page apart from one that
+    /// reported nothing at all.
+    func pageIndicator(reporting page: Int) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Page \(page) of"))
+            .firstMatch
+    }
+
+    /// Turns one page back in paginated mode.
+    ///
+    /// Reading backwards is reading, so the reader's measured position has to
+    /// follow it back. It is also the honest half of the paging proof: a page
+    /// that is no longer on screen must stop claiming the reader, which a
+    /// forward-only journey cannot tell apart from every page claiming them.
+    func turnPageBackward(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("turning a page back", file: file, line: line) else { return }
+        app.swipeRight()
+    }
+
     /// A chapter block, by the fixture text it renders. Used to prove which part
     /// of the chapter is actually on screen after a page turn.
     func chapterBlock(_ text: String) -> XCUIElement {

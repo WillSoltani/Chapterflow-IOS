@@ -163,11 +163,21 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
         robot.waitUntil("the first page to show the chapter opening") {
             self.robot.chapterBlock(JourneyRobot.readerParagraph).exists
         }
+        // The reader's own page indicator reports the page it has *measured* on
+        // screen, so its presence is the product saying it knows where the
+        // reader is — the half a pager that renders perfectly and measures
+        // nothing cannot fake.
+        robot.waitUntil("the reader to report the page it has measured on screen") {
+            self.robot.pageIndicator(reporting: 1).exists
+        }
 
         robot.turnPageForward()
         robot.waitUntil("the reader to have carried the reader onto the next page") {
             self.robot.chapterBlock(JourneyRobot.firstTakeaway).exists
                 && !self.robot.chapterBlock(JourneyRobot.readerParagraph).exists
+        }
+        robot.waitUntil("the reader to report the second page as the one on screen") {
+            self.robot.pageIndicator(reporting: 2).exists
         }
 
         robot.waitUntil(
@@ -176,6 +186,29 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
             timeout: 15
         ) {
             !self.robot.positionValue.isEmpty && self.robot.positionValue != openedAt
+        }
+
+        // And back. Reading backwards is reading, so the position has to follow
+        // the reader the other way too — but this is also what makes the
+        // assertion above non-vacuous. The reader's position in paginated mode
+        // is measured from the page in front of them; a measurement that named
+        // *every* laid-out page, rather than the one on screen, would move the
+        // percentage off the opening value exactly as a correct one does. It
+        // cannot bring it back.
+        robot.turnPageBackward()
+        robot.waitUntil("the reader to be carried back onto the first page") {
+            self.robot.chapterBlock(JourneyRobot.readerParagraph).exists
+                && !self.robot.chapterBlock(JourneyRobot.firstTakeaway).exists
+        }
+        robot.waitUntil("the reader to report the first page as the one on screen again") {
+            self.robot.pageIndicator(reporting: 1).exists
+        }
+        robot.waitUntil(
+            "the read percentage to follow the reader back to the first page, "
+                + "back to the chapter-opening \(openedAt)",
+            timeout: 15
+        ) {
+            self.robot.positionValue == openedAt
         }
 
         robot.closeReader()
