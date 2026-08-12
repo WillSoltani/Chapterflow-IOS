@@ -51,7 +51,7 @@ public actor LiveQuizRepository: QuizRepository {
 
         guard isConnected() else {
             guard let cached else { throw AppError.offline }
-            return cached
+            return cached  // already flagged `isServerConfirmed: false`
         }
 
         do {
@@ -86,7 +86,8 @@ public actor LiveQuizRepository: QuizRepository {
         )
         return LoadedQuiz(
             response: response,
-            selectedAnswers: document.answers(matching: document.session)
+            selectedAnswers: document.answers(matching: document.session),
+            isServerConfirmed: false
         )
     }
 

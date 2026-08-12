@@ -128,6 +128,10 @@ public final class QuizModel {
         draftRevision += 1
         draftSaveTask?.cancel()
         draftSaveTask = nil
+        // Only a load that genuinely reaches the server may settle what the
+        // server already knows about an attempt this device sent. A cache-served
+        // or failed load confirms nothing, so its markers are put back.
+        let pending = pendingServerConfirmation
         try? workPermit.commit(ticket) {
             phase = .loading
             selectedAnswers = [:]
@@ -148,16 +152,22 @@ public final class QuizModel {
                 selectedAnswers = loaded.selectedAnswers
                 draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
                 phase = .active
+                if !loaded.isServerConfirmed { restore(pending) }
             }
         } catch is CancellationError {
-            try? workPermit.commit(ticket) { phase = .idle }
+            try? workPermit.commit(ticket) {
+                phase = .idle
+                restore(pending)
+            }
         } catch let error as AppError {
             try? workPermit.commit(ticket) {
                 phase = .error(error.errorDescription ?? error.code)
+                restore(pending)
             }
         } catch {
             try? workPermit.commit(ticket) {
                 phase = .error(error.localizedDescription)
+                restore(pending)
             }
         }
     }
@@ -312,6 +322,33 @@ public final class QuizModel {
         serverConfirmedUnlockedNextChapter = false
     }
 
+    /// What the server has told us so far about an attempt this device sent.
+    private struct PendingServerConfirmation {
+        let recorded: ServerRecordedAttempt?
+        let unverified: Bool
+        let unlockedNextChapter: Bool
+        let message: String?
+
+        var isEmpty: Bool { recorded == nil && !unverified }
+    }
+
+    private var pendingServerConfirmation: PendingServerConfirmation {
+        PendingServerConfirmation(
+            recorded: serverRecordedAttempt,
+            unverified: submissionIsUnverified,
+            unlockedNextChapter: serverConfirmedUnlockedNextChapter,
+            message: submissionMessage
+        )
+    }
+
+    private func restore(_ pending: PendingServerConfirmation) {
+        guard !pending.isEmpty else { return }
+        serverRecordedAttempt = pending.recorded
+        submissionIsUnverified = pending.unverified
+        serverConfirmedUnlockedNextChapter = pending.unlockedNextChapter
+        submissionMessage = pending.message
+    }
+
     /// Applies a server session fetched because the submitted attempt was stale.
     ///
     /// When the refreshed session proves the server already consumed the attempt,
@@ -425,6 +462,17 @@ public final class QuizModel {
 
     public var requiresSessionRefresh: Bool {
         session != nil && !sessionCanSubmit
+    }
+
+    /// True when only fresh server truth can make the next action meaningful.
+    ///
+    /// Wider than ``requiresSessionRefresh``: a session can still be perfectly
+    /// submittable while the server's view of the attempt this device already
+    /// sent is unknown (``submissionIsUnverified``) or already recorded
+    /// (``serverRecordedAttempt``). Screens use this to keep the copy and the
+    /// offered control in agreement.
+    public var requiresServerRefresh: Bool {
+        requiresSessionRefresh || submissionIsUnverified || serverRecordedAttempt != nil
     }
 
     private var sessionCanSubmit: Bool {

@@ -25,6 +25,8 @@ public actor FakeQuizRepository: QuizRepository {
 
     /// When `true`, submit confirms the local draft and performs no transport.
     public var simulateOfflineSubmit: Bool = false
+    /// When `false`, `loadQuiz` reports a cache-served load that reached no server.
+    public var loadIsServerConfirmed: Bool = true
 
     public init(
         quiz: QuizResponse? = nil,
@@ -53,6 +55,16 @@ public actor FakeQuizRepository: QuizRepository {
         submitError = error
     }
 
+    /// Makes `loadQuiz` answer from "cache" — a load that confirms nothing.
+    public func setLoadIsServerConfirmed(_ confirmed: Bool) {
+        loadIsServerConfirmed = confirmed
+    }
+
+    /// Fails every call, including quiz loading.
+    public func setForcedError(_ error: AppError?) {
+        forcedError = error
+    }
+
     public func getQuiz(bookId: String, n: Int, tone: ToneKey?) async throws -> QuizResponse {
         if let e = forcedError { throw e }
         guard let stub = quizStub else { throw AppError.notFound }
@@ -62,7 +74,8 @@ public actor FakeQuizRepository: QuizRepository {
     public func loadQuiz(bookId: String, n: Int, tone: ToneKey?) async throws -> LoadedQuiz {
         LoadedQuiz(
             response: try await getQuiz(bookId: bookId, n: n, tone: tone),
-            selectedAnswers: restoredAnswers
+            selectedAnswers: restoredAnswers,
+            isServerConfirmed: loadIsServerConfirmed
         )
     }
 
