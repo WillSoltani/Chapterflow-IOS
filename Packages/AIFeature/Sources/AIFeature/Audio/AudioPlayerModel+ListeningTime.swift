@@ -96,6 +96,31 @@ extension AudioPlayerModel {
     /// much, and a gap longer than
     /// ``ReadingSessionContract/maxCountedGapSeconds`` (a suspended app) folds
     /// to nothing rather than being credited.
+    ///
+    /// **A pause deliberately does not stop this loop, and cannot bill anything.**
+    /// Only a session boundary and a terminal `.error` / `.chapterEnded` call
+    /// ``stopHeartbeat()``, so a tick can and does land while the listener is
+    /// paused. What such a tick can produce was read out of the accrual rather
+    /// than assumed:
+    ///
+    ///  • ``parkListening()`` clears the accrual's anchor, and
+    ///    ``ReadingSessionAccrual/beginPost(at:)`` folds elapsed time only
+    ///    `if anchor != nil` — so a paused tick measures NOTHING. The wall clock
+    ///    the listener is not spending cannot enter the bank at all.
+    ///  • What it can still offer is an interval that was really listened to and
+    ///    that nothing has accepted yet — the verbatim retry of a post the link
+    ///    refused (same token, same `deltaMs`, same `occurredAt`). That is the
+    ///    point of the loop, not a leak: the deployed route adds every delivery
+    ///    it receives (`app/app/api/book/_lib/book-metrics-repo.ts:111`), and
+    ///    single-flight plus `confirmPost`/`releasePost` is what keeps one
+    ///    interval to one delivery.
+    ///  • And it empties: the `pause` post banks and offers the tail, and a
+    ///    failure of it is made durable by ``postAccruedListening(_:)``, which
+    ///    claims the interval OUT of the accrual. Later ticks then find nothing
+    ///    and return at `beginPost`'s `bankedMs >= minDeltaMs` guard.
+    ///
+    /// So stopping the loop on pause would buy no honesty and would delay the
+    /// retry of time the listener genuinely spent. It is left running.
     func startHeartbeat() {
         stopHeartbeat()
         sessionHeartbeatTask = Task { @MainActor [weak self] in
