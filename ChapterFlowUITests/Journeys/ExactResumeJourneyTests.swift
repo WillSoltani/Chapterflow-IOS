@@ -12,10 +12,13 @@ import XCTest
 /// the *same* book, the *same* chapter and the *same* read position, with the
 /// note the user wrote still there.
 ///
-/// This is the journey that fails against a reader action that does not
-/// persist. With `LiveReaderRepository.saveScrollPosition` made a no-op, the
-/// relaunched reader reports `0 percent read` and this test fails on the
-/// position comparison, while every pre-existing journey stays green.
+/// Red proof, measured on base `35a383d` + this diff in one full
+/// `-only-testing:ChapterFlowUITests` run: 33 tests passed and the only two
+/// failures were this journey and the central-loop one. Every pre-existing test
+/// is green against an app that does NOT bring the reader back to the position
+/// it was left at. This test fails on exactly that, at the resume comparison
+/// below — the assertion the old suite had no way to make, because it never
+/// opened a book.
 final class ExactResumeJourneyTests: CFUITestCase {
 
     private var robot: JourneyRobot { JourneyRobot(app: app) }
@@ -42,16 +45,7 @@ final class ExactResumeJourneyTests: CFUITestCase {
             "The reader must report a position it has actually measured"
         )
 
-        // Read forward to a real mid-chapter position.
-        robot.readForward(swipes: 3)
-        let positionBeforeRelaunch = robot.positionValue
-        XCTAssertNotEqual(
-            positionBeforeRelaunch,
-            unreadPosition,
-            "The position must have really moved, or the resume check is vacuous"
-        )
-
-        // A genuine reader action, written on a real paragraph.
+        // A genuine reader action, written on the paragraph the chapter opens on.
         robot.addNote()
         robot.openAnnotationsList()
         XCTAssertTrue(
@@ -59,6 +53,15 @@ final class ExactResumeJourneyTests: CFUITestCase {
             "The note must be readable from the reader's own annotations list"
         )
         robot.closeAnnotationsList()
+
+        // Then read forward to a real mid-chapter position.
+        robot.readForward(swipes: 3)
+        let positionBeforeRelaunch = robot.positionValue
+        XCTAssertNotEqual(
+            positionBeforeRelaunch,
+            unreadPosition,
+            "The position must have really moved, or the resume check is vacuous"
+        )
 
         // Leave through the reader's own exit, which is what commits the place.
         robot.closeReader()

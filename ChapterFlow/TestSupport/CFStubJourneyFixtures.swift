@@ -23,10 +23,12 @@ nonisolated enum CFStubJourneyFixtures {
 
     /// Chapter 1 of the fixture book, sized for real scrolling.
     ///
-    /// Block plan (``ReaderContentBuilder`` order), 22 blocks:
-    /// title heading, breakdown paragraph, "Key Takeaways" heading + 8 takeaway
-    /// cards, "One-Minute Recap" heading + recap, activation callout,
-    /// "Self-Check" heading + 3 bullets, "Reflect" heading + 3 bullets.
+    /// Block plan (``ReaderContentBuilder`` order): title heading, breakdown
+    /// paragraph, "Key Takeaways" heading + 8 takeaway cards, "One-Minute Recap"
+    /// heading + recap, activation callout, "Self-Check" heading + 3 bullets,
+    /// "Reflect" heading + 3 bullets — around two dozen blocks, several screens
+    /// of real scrolling. (Measured: an unread chapter opens at 4 percent, so
+    /// the builder emits ~23 blocks from this body.)
     static let chapter: String = """
     {"chapter":{"chapterId":"ch-ah-1","number":1,"title":"The Surprising Power of Atomic Habits","readingTimeMinutes":20,"activeVariant":"medium","availableVariants":["easy","medium","hard"],"contentVariants":{"medium":{"chapterBreakdown":\(tone(breakdown)),"keyTakeaways":[\(takeaways)],"oneMinuteRecap":\(tone(recap)),"activationPrompt":\(tone(activation)),"selfCheckPrompts":[\(tone(selfCheck1)),\(tone(selfCheck2)),\(tone(selfCheck3))],"reflectionPrompts":[\(tone(reflect1)),\(tone(reflect2)),\(tone(reflect3))]}},"examples":[],"implementationPlan":null,"reviewCards":[{"cardId":"card-1","front":"What happens when you improve 1% every day for a year?","back":\(tone("You become 37 times better."))}],"keyTakeawayCard":{"cardId":"ktc-1","front":"The core insight of Atomic Habits","back":\(tone("Small habits compound into large outcomes."))},"v21Extras":null},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
     """
@@ -35,7 +37,8 @@ nonisolated enum CFStubJourneyFixtures {
     /// Unique in the chapter, so the XCUITest query cannot match two elements.
     static let breakdown = "Atomic journey paragraph: small habits compound remarkably over time."
 
-    /// The takeaway text at block index 10 (the eighth takeaway card).
+    /// The last of the eight takeaway cards — deep enough into the chapter that
+    /// it is only on screen after the reader has really scrolled.
     static let lastTakeaway = "Atomic journey takeaway eight: the eighth marginal gain."
 
     private static let recap = "Atomic journey recap: habits compound."

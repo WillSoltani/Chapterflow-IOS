@@ -25,7 +25,6 @@ struct JourneyRobot {
     static let chapterTitle = "The Surprising Power of Atomic Habits"
     static let readerParagraph =
         "Atomic journey paragraph: small habits compound remarkably over time."
-    static let lastTakeaway = "Atomic journey takeaway eight: the eighth marginal gain."
     static let noteBody = "Journey note kept across relaunch"
 
     // MARK: - Bounded waiting
@@ -195,8 +194,7 @@ struct JourneyRobot {
         }
         XCTAssertTrue(
             condition(),
-            "Read to the end of the chapter in \(maxSwipes) scrolls without reaching: "
-                + description,
+            "Exhausted \(maxSwipes) scrolls without ever reaching: " + description,
             file: file,
             line: line
         )
@@ -204,10 +202,11 @@ struct JourneyRobot {
 
     /// One controlled upward drag inside the reading column.
     ///
-    /// Deliberately not `XCUIElement.swipeUp()`: that flicks from the element's
-    /// centre, which on this layout starts under the reader's own control bar.
-    /// The drag is anchored in the text band between the progress bar and the
-    /// toolbar, which is where a reader's thumb actually goes.
+    /// Deliberately not `XCUIElement.swipeUp()`. That flicks from the scroll
+    /// view's centre, which on this layout sits at the reader's own control bar,
+    /// and was observed to leave the reader's position untouched. This drag is
+    /// anchored in the text band between the progress bar and the toolbar —
+    /// where a reader's thumb actually goes.
     private func dragContentUp() {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
@@ -243,6 +242,24 @@ struct JourneyRobot {
         paragraph.press(forDuration: 1.3)
     }
 
+    /// Long-presses whichever chapter block is currently under the reader's eye.
+    ///
+    /// Used after the reader has scrolled, where the specific opening paragraph
+    /// is no longer on screen — every fixture block shares the `Atomic journey`
+    /// prefix, and the block context menu is mounted on all of them.
+    func longPressVisibleReaderBlock(file: StaticString = #file, line: UInt = #line) {
+        let blocks = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Atomic journey")
+        )
+        waitUntil("a chapter block to be on screen", file: file, line: line) {
+            blocks.allElementsBoundByIndex.contains { $0.isHittable }
+        }
+        guard let block = blocks.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            return
+        }
+        block.press(forDuration: 1.3)
+    }
+
     /// Writes a durable note on a real paragraph — the reader action the exact
     /// resume journey later proves survived a relaunch.
     func addNote(
@@ -270,7 +287,7 @@ struct JourneyRobot {
 
     /// Opens the reader's own annotations list.
     func openAnnotationsList(file: StaticString = #file, line: UInt = #line) {
-        longPressReaderParagraph(file: file, line: line)
+        longPressVisibleReaderBlock(file: file, line: line)
         waitUntil("the block context menu to offer My Highlights", file: file, line: line) {
             self.contextAction("My Highlights").exists
                 && self.contextAction("My Highlights").isHittable

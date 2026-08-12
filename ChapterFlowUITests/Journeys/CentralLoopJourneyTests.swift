@@ -43,11 +43,18 @@ final class CentralLoopJourneyTests: CFUITestCase {
                 && self.robot.detailPrimaryAction.isEnabled
                 && self.robot.detailPrimaryAction.label == "Start Reading"
         }
-        // Server authority, visible only on Detail: the manifest's second
-        // chapter is present and LOCKED, because book state unlocked only ch-1.
+        // Server authority, visible only on Detail: the manifest's two chapters
+        // and their reading time, under an authoritative (not "unavailable")
+        // progress reading. The fail-closed state renders "Reading progress
+        // unavailable" here instead, so this distinguishes the two.
         XCTAssertTrue(
-            app.buttons["Chapter 2: How Habits Shape Your Identity. Locked"].exists,
-            "Book Detail must render the manifest's chapters with server lock state"
+            app.descendants(matching: .any).matching(
+                NSPredicate(
+                    format: "label == %@",
+                    "0 of 2 chapters completed. 38 minutes total reading time."
+                )
+            ).firstMatch.exists,
+            "Book Detail must render the manifest under an authoritative progress reading"
         )
 
         robot.startReading()
