@@ -26,7 +26,7 @@ revision; they are the intended targets, and the "current" column says so.
 |---|---|---|---|
 | Cold launch (process start → first interactive frame) | ≤ 1.5 s | `UNEVALUABLE` — needs a signed device lane; the fixed `OSSignposter` events from `WP-BOOT-01B` are in place to capture it | Instruments › Launch template, Time Profiler |
 | Reader scroll hitch rate | < 5 ms/s (no hitches at 120 Hz) | `UNEVALUABLE` on device. The largest known contributor was measured and removed off-device — see budget **P-1** | Instruments › Hangs & Hitches + SwiftUI profiler |
-| Memory — library + reader open (1 large book) | ≤ 120 MB | `UNEVALUABLE` on device. The one deliberate in-memory addition since is bounded and enforced — see budget **P-2** | Instruments › Leaks + Allocations |
+| Memory — library + reader open (1 large book) | ≤ 120 MB | `UNEVALUABLE` on device. The one deliberate in-memory addition since is bounded, sized from measured cover geometry, and released under memory pressure — see budgets **P-2** and **P-7** | Instruments › Leaks + Allocations |
 | Memory — 3 large books cached | ≤ 180 MB | `UNEVALUABLE` | same |
 | SwiftData chapter fetch (cache hit) | ≤ 2 ms | `UNEVALUABLE` on device | OSLog + `Date()` bracket |
 | Main-thread stall (any) | 0 stalls > 250 ms | `UNEVALUABLE` on device | Instruments › Hangs |
@@ -51,12 +51,13 @@ absolute numbers each was derived from are recorded here.
 
 | ID | Scenario | Budget (enforced) | Measured on the lane |
 |---|---|---|---|
-| P-1 | Library list scroll — repeat cover request | repeat request ≤ 25% of one decode of the same payload at the same size | **0.001×** (6.8 µs vs a 6 314 µs decode) |
-| P-2 | Decoded cover cache memory | never exceeds its declared byte ceiling; an oversized entry is skipped, not allowed to empty the cache | holds, ceiling 24 MB in production |
+| P-1 | Library list scroll — repeat cover request | repeat request ≤ 25% of one decode of the same payload at the same size | **0.001×** (6.3 µs vs a 5 955 µs decode) |
+| P-2 | Decoded cover cache memory | never exceeds its declared byte ceiling; an oversized entry is skipped, not allowed to empty the cache; the ceiling holds a full screen of shelf covers at the largest phone geometry | holds; ceiling **23.7 MB** = 12 × a measured 2 074 464-byte cover |
 | P-3 | Storage screen — inventory passes per load | exactly **1** pass per screen load; ≤ 1 further pass per delete | 1 (was 2) |
-| P-4 | Storage screen — one inventory pass | ≤ 40× the bare file-system probe floor it cannot go below | 1.86× |
+| P-4 | Storage screen — one inventory pass | ≤ 40× the bare file-system probe floor it cannot go below | 1.71–1.86× across runs |
 | P-5 | Reader open — main-actor pre-render work | ≤ 1× the chapter's JSON decode | 0.046× |
 | P-6 | Chapter turn / depth switch | ≤ 3× the open path's resolve+build | 1.011× |
+| P-7 | Decoded cover cache — release under memory pressure | a memory warning empties the decoded store, and the next request still returns a correctly sized image with **no** new network request | empties to 0 bytes; 1 request total |
 
 ### Measurement environment
 
@@ -94,12 +95,65 @@ are part of the key: serving a thumbnail decoded for another size would render
 an image the cover was never measured for, and one decoded for another URL would
 put a different book's artwork in the row (AGENTS §15).
 
-**What it costs.** Memory, deliberately: `decodedCacheCapacity` = 24 MB of
-decoded pixels, bounded in *decoded bytes* rather than entry count, because
-bytes are what actually occupy memory. Budget **P-2** enforces the ceiling and
-proves an entry too large to fit is skipped instead of emptying the cache. This
-is the one memory addition in this package and it is why the 120 MB device
-figure above is called out as still unmeasured.
+**What it costs.** Memory, deliberately: `decodedCacheCapacity` of decoded
+pixels, bounded in *decoded bytes* rather than entry count, because bytes are
+what actually occupy memory. Budget **P-2** enforces the ceiling and proves an
+entry too large to fit is skipped instead of emptying the cache. This is the one
+memory addition in this package and it is why the 120 MB device figure above is
+called out as still unmeasured.
+
+### P-2 — Where the 24 MB ceiling comes from, and how it is released
+
+Two things were wrong with the first version of this cache and are fixed here.
+
+**The number was not measured.** `decodedCacheCapacity` was `memoryCapacity`
+copied — 24 MB with nothing behind it, in a package whose own doctrine is that
+every change cites the measurement that motivated it. It is now *derived* from
+the geometry this package renders covers at (`DecodedCoverWorkingSet`):
+
+| Input | Value | Where it comes from |
+|---|---|---|
+| Widest phone shelf cover | 196 pt | `EditorialShelfGrid`: `LazyVGrid(.adaptive(minimum: 156))`, 16 pt gutters inside 16 pt padding, on a 440 pt iPhone → 2 columns of (440 − 32 − 16)/2 |
+| Aspect | 1.5 | `CFCoverMetrics.editorialAspect` |
+| Scale | 3× | largest supported display scale |
+| Decoded size | 588 × 882 px, RGBA | **2 074 464 bytes measured** from a real `CGImage` at that geometry, `bytesPerRow` padding included |
+| Working set | 8 visible + 4 scroll-ahead | 2 columns × 3 rows fit a 956 pt phone; one further screen so a flick back is not a re-decode |
+| **Ceiling** | **23.7 MB** (24 893 568 B) | 12 × 2 074 464 |
+
+The derived figure lands within 1% of the number that was copied, so the change
+in behaviour is nil — but the figure is now checkable against the code that
+produces the images, and it moves when the shelf geometry moves. The budget
+suite asserts the derivation against a real decoded image rather than against
+the arithmetic that produced it, and asserts that a full visible screen of
+covers actually fits (a cache that evicts inside one stationary screen would not
+serve P-1's repeat path at all).
+
+*Honest limit:* this sizes the phone shelf, which is the surface P-1 was
+measured on. A wide iPad layout puts more covers on screen than the ceiling
+holds, so there the LRU evicts within a screen and scrolling back re-decodes.
+That is a bounded, visible cost — a slower repeat, never a wrong image — and it
+is recorded here rather than papered over with a larger number nothing measured.
+
+**A bound is not a release path.** The decoded store sits *on top of*
+`URLCache`, not instead of it. `URLCache`'s memory portion is evicted by the
+system under pressure; a Swift `Dictionary` of `CGImage` is not — including
+while the app is backgrounded and jetsam is choosing a victim. Before this
+change the repository contained no `didReceiveMemoryWarning`, no `NSCache` and
+no purge API anywhere: this was the app's first image cache iOS could not
+reclaim, holding up to ~20% of the (still `UNEVALUABLE`) 120 MB figure above.
+
+`BookArtworkLoader.purge()` now empties the decoded store, and
+`BookArtworkLoader.shared` — the one instance whose lifetime is the app's —
+attaches itself to `UIApplication.didReceiveMemoryWarningNotification` at
+construction. The deterministic, byte-bounded LRU is kept rather than swapped
+for `NSCache`, because the ceiling stays testable and eviction stays
+predictable; the purge supplies the reclaim that `NSCache` would have given.
+Budget **P-7** posts the warning, proves the store empties, and proves the next
+request still returns a correctly sized image **without a new network request** —
+a purge must drop decoded pixels, never the encoded bytes already fetched. On
+the macOS package lane the notification name is a package-owned constant so the
+same test exercises the same code path there; the UIKit name is compiled and
+linked by the iOS app build.
 
 **Also observed, not fixed (routed finding).** The first measurement ran against
 a deliberately noise-dense 1 200×1 800 cover, and there the loader made **17
@@ -131,9 +185,34 @@ Both `DownloadsSettingsModel.load()` and `SettingsModel.loadDownloads()` called
 **The change.** The total is now summed from the rows the screen already
 listed. This is exact, not an approximation: a record is left out of the list
 only when it is not `downloaded` **and** owns zero bytes, so an omitted row
-contributes nothing to the total. `LibraryFeatureTests`'
-`listedDownloadsAccountForEveryStoredByte` pins that identity so it cannot
-drift.
+contributes nothing to the total.
+
+**The coupling this depends on, and what pins it.** That exactness is an
+*unstated coupling between two `DownloadInfoProviding` methods*:
+`storedDownloads` lists `status == .downloaded || totalBytes > 0` while
+`totalUsedBytes` sums every record. Narrow `storedDownloads` to
+`status == .downloaded` — a change its own doc-comment openly debates — and the
+storage screen silently stops reporting the bytes held by every partial and
+failed transfer. Before the one-pass change that drift would at least have
+surfaced as `total > sum(rows)`; summing the rows makes it invisible by
+construction, which is the opposite of AGENTS §15.
+
+`DownloadStorageTotalTests.listedDownloadsAccountForEveryStoredByte`
+(LibraryFeatureTests) pins it by calling **both live methods** on a real
+`DownloadManager` over a real store and file store, holding a finished
+download, a partial transfer that owns bytes, and a refusal that wrote none. A
+companion test repeats the identity for a library with *only* partial
+transfers, the sharpest form of the drift. Narrowing the predicate fails both
+(observed: listed 24 688 B against a 28 784 B total; the partial-only library
+lists nothing while the device holds 2 048 B).
+
+An earlier version of this document claimed the identity was pinned by
+`PerfBudgetTests.listedDownloadsAccountForEveryStoredByte`. It was not: that
+test re-implemented the list predicate locally and so asserted an expression
+equals itself, and the SettingsFeature test double answers both methods from
+one array. Both are still present — they pin the fixture shape and the pass
+count respectively — and both now say in their own doc-comments what they do
+*not* prove.
 
 **Correctness, not only speed.** Two passes also sampled the disk at two
 different moments, so a transfer that finished between them made the list and

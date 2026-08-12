@@ -32,9 +32,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}" || exit 2
 
-# package-path : swift-testing filter
+# package-path : swift-testing filter (a regex over test names)
+#
+# `DownloadStorageTotalTests` is in this lane even though it measures nothing:
+# it pins the invariant that makes budget P-3 (one inventory pass per storage
+# screen load) CORRECT rather than merely faster. A budget whose supporting
+# invariant is unguarded is a budget that can be "held" while the screen lies.
 BUDGET_SUITES=(
-    "Packages/LibraryFeature:PerfBudgetTests"
+    "Packages/LibraryFeature:PerfBudgetTests|PerfBudgetMemoryTests|DownloadStorageTotalTests"
     "Packages/SettingsFeature:SettingsPerfBudgetTests"
     "Packages/ReaderFeature:ReaderPerfBudgetTests"
 )

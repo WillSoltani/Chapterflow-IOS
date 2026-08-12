@@ -4,7 +4,6 @@ import ImageIO
 import Persistence
 import SwiftData
 import Testing
-import UniformTypeIdentifiers
 @testable import LibraryFeature
 
 // MARK: - Measured performance budgets (WP-PERF-01)
@@ -41,7 +40,7 @@ struct PerfBudgetTests {
     @Test("a repeated cover request costs a fraction of a decode")
     func repeatedCoverRequestDoesNotRedecode() async throws {
         let payload = makeCoverJPEG(width: 1_200, height: 1_800)
-        PerfArtworkURLProtocol.state.reset(data: payload)
+        PerfArtworkURLProtocol.state.reset(data: payload, for: perfArtworkURL)
         let loader = makePerfLoader()
         let pixelSize = CGSize(width: 156 * 3, height: 234 * 3)
 
@@ -80,7 +79,7 @@ struct PerfBudgetTests {
         )
         // The repeat must also still be served from bytes already held: no new
         // network request may be issued for a size already produced.
-        #expect(PerfArtworkURLProtocol.state.requestCount == 1)
+        #expect(PerfArtworkURLProtocol.state.requestCount(for: perfArtworkURL) == 1)
     }
 
     /// A different pixel size for the same URL is a genuine cache miss and must
@@ -89,7 +88,9 @@ struct PerfBudgetTests {
     /// wrong image.
     @Test("a differently sized request is not served from the fast path")
     func differentSizeIsNotServedStale() async throws {
-        PerfArtworkURLProtocol.state.reset(data: makeCoverJPEG(width: 600, height: 900))
+        PerfArtworkURLProtocol.state.reset(
+            data: makeCoverJPEG(width: 600, height: 900), for: perfArtworkURL
+        )
         let loader = makePerfLoader()
 
         let large = try #require(await loader.image(
@@ -108,7 +109,7 @@ struct PerfBudgetTests {
         #expect(large.width == 300)
         #expect(small.width == 60)
         #expect(largeAgain.width == 300)
-        #expect(PerfArtworkURLProtocol.state.requestCount == 1)
+        #expect(PerfArtworkURLProtocol.state.requestCount(for: perfArtworkURL) == 1)
     }
 
     /// The decoded-thumbnail cache that makes the budget above reachable buys
@@ -222,14 +223,20 @@ struct PerfBudgetTests {
         )
     }
 
-    /// The identity the storage screens rely on to read the inventory ONCE:
-    /// the total is exactly the sum of the listed rows, because a row is
-    /// omitted from the list only when it owns no bytes.
+    /// Pins the FIXTURE, not the production identity.
     ///
-    /// Without this, halving the storage screen's work would be a guess. With
-    /// it, the second pass is provably redundant.
-    @Test("listed downloads account for every stored byte")
-    func listedDownloadsAccountForEveryStoredByte() async throws {
+    /// It proves that `reconcileDownloads` really can return a record owning no
+    /// bytes — the case that makes "list the rows, sum the rows" safe — and it
+    /// restates the list predicate locally to do so. Restating the predicate is
+    /// precisely why it cannot detect the predicate changing: it asserts an
+    /// expression equals itself.
+    ///
+    /// The identity the storage screens actually depend on — that
+    /// `DownloadManager.storedDownloads` and `DownloadManager.totalUsedBytes`
+    /// agree — is pinned by `listedDownloadsAccountForEveryStoredByte` in
+    /// `DownloadStorageTotalTests`, which calls both real methods.
+    @Test("the reconciled inventory can contain a record that owns no bytes")
+    func reconciledInventoryCanContainARecordWithNoBytes() async throws {
         let fixture = try PerfDownloadFixture(books: 6, segmentsPerBook: 4, includeEmptyRecord: true)
         let store = BackgroundStore(modelContainer: fixture.controller.container)
 
@@ -322,149 +329,6 @@ enum PerfClock {
         let sorted = samples.sorted()
         return sorted[sorted.count / 2]
     }
-}
-
-// MARK: - Artwork fixtures
-
-private let perfArtworkURL = "https://covers.example.test/perf/cover.jpg"
-
-private func makePerfLoader() -> BookArtworkLoader {
-    let cache = URLCache(memoryCapacity: BookArtworkLoader.memoryCapacity, diskCapacity: 0)
-    let configuration = BookArtworkLoader.makeConfiguration(
-        cache: cache,
-        protocolClasses: [PerfArtworkURLProtocol.self]
-    )
-    return BookArtworkLoader(configuration: configuration)
-}
-
-private func perfURL(_ rawValue: String) -> BookArtworkURL {
-    guard let url = BookArtworkURL(rawValue) else {
-        preconditionFailure("perf fixture URL must be a valid artwork URL")
-    }
-    return url
-}
-
-private func perfSolidImage(width: Int, height: Int) -> CGImage {
-    let context = CGContext(
-        data: nil,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-    )
-    guard let image = context?.makeImage() else {
-        preconditionFailure("perf fixture image could not be created")
-    }
-    return image
-}
-
-private func perfDownsample(_ data: Data, to pixelSize: CGSize) -> CGImage? {
-    guard let source = CGImageSourceCreateWithData(
-        data as CFData,
-        [kCGImageSourceShouldCache: false] as CFDictionary
-    ) else { return nil }
-    let maximumPixelDimension = max(1, Int(ceil(max(pixelSize.width, pixelSize.height))))
-    let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension,
-        kCGImageSourceShouldCacheImmediately: true
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-}
-
-/// A book-cover-shaped JPEG: smooth gradients with typographic banding, so it
-/// compresses to the few hundred kilobytes a real cover occupies while still
-/// costing a real decode at full size. Pure noise would compress to megabytes
-/// and overstate both the payload and the work.
-private func makeCoverJPEG(width: Int, height: Int) -> Data {
-    let bytesPerRow = width * 4
-    var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
-    for y in 0..<height {
-        let bandRow = (y / max(1, height / 24)) % 2
-        for x in 0..<width {
-            let index = y * bytesPerRow + x * 4
-            let horizontal = UInt8(x * 200 / max(1, width))
-            let vertical = UInt8(y * 160 / max(1, height))
-            let band: UInt8 = bandRow == 0 ? 30 : 0
-            pixels[index] = horizontal &+ band
-            pixels[index + 1] = vertical &+ band
-            pixels[index + 2] = 200 &- vertical
-            pixels[index + 3] = 255
-        }
-    }
-    let context = pixels.withUnsafeMutableBytes { buffer -> CGContext? in
-        CGContext(
-            data: buffer.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        )
-    }
-    guard let image = context?.makeImage() else { return Data() }
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(
-        data, UTType.jpeg.identifier as CFString, 1, nil
-    ) else { return Data() }
-    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-    CGImageDestinationFinalize(destination)
-    return data as Data
-}
-
-private final class PerfArtworkURLProtocolState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var payload = Data()
-    private var count = 0
-
-    var requestCount: Int { lock.withLock { count } }
-
-    func reset(data: Data) {
-        lock.withLock {
-            payload = data
-            count = 0
-        }
-    }
-
-    func take() -> Data {
-        lock.withLock {
-            count += 1
-            return payload
-        }
-    }
-}
-
-private final class PerfArtworkURLProtocol: URLProtocol, @unchecked Sendable {
-    static let state = PerfArtworkURLProtocolState()
-
-    override class func canInit(with request: URLRequest) -> Bool {
-        request.url?.scheme == "https"
-    }
-
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let data = Self.state.take()
-        guard let url = request.url,
-              let response = HTTPURLResponse(
-                  url: url,
-                  statusCode: 200,
-                  httpVersion: "HTTP/1.1",
-                  headerFields: ["Content-Type": "image/jpeg"]
-              ) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
 }
 
 // MARK: - Download inventory fixture

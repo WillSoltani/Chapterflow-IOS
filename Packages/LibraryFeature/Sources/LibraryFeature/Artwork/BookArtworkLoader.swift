@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+#if canImport(UIKit)
+import UIKit
+#endif
 
 protocol BookArtworkLoading: Sendable {
     func image(for rawURL: String, pixelSize: CGSize) async -> CGImage?
@@ -39,9 +42,37 @@ actor BookArtworkLoader: BookArtworkLoading {
     static let memoryCapacity = 24 * 1_024 * 1_024
     static let diskCapacity = 128 * 1_024 * 1_024
     static let maximumEncodedResponseSize = 8 * 1_024 * 1_024
-    /// Ceiling on decoded thumbnails held in memory. See ``DecodedThumbnailCache``.
-    static let decodedCacheCapacity = 24 * 1_024 * 1_024
-    static let shared = BookArtworkLoader()
+
+    /// Ceiling on decoded thumbnails held in memory.
+    ///
+    /// Derived from the shelf geometry this package renders — see
+    /// ``DecodedCoverWorkingSet`` — rather than copied from `memoryCapacity`.
+    /// The ceiling is enforced by budget **P-2**; ``purge()`` is the release
+    /// path that a ceiling alone does not give.
+    static let decodedCacheCapacity = DecodedCoverWorkingSet.byteCapacity
+
+    /// The one process-wide loader. It is created with its release path already
+    /// attached: a decoded-image store that lives for the lifetime of the app
+    /// and cannot be reclaimed by the system is a leak, not a cache.
+    static let shared: BookArtworkLoader = {
+        let loader = BookArtworkLoader()
+        Task { await loader.startObservingMemoryPressure() }
+        return loader
+    }()
+
+    /// The notification that releases the decoded store.
+    ///
+    /// On UIKit platforms this is the system memory warning. Elsewhere — the
+    /// macOS lane the package suites run on — it is a package-owned name, so
+    /// the release path is exercised by the same test on every lane instead of
+    /// being compiled out and never run.
+    static let memoryPressureNotification: Notification.Name = {
+        #if canImport(UIKit)
+        return UIApplication.didReceiveMemoryWarningNotification
+        #else
+        return Notification.Name("ChapterFlow.BookArtworkLoader.memoryPressure")
+        #endif
+    }()
 
     private struct InFlight: Sendable {
         let id: UUID
@@ -52,6 +83,8 @@ actor BookArtworkLoader: BookArtworkLoading {
     private let transport: BookArtworkTransport
     private var inFlight: [BookArtworkURL: InFlight] = [:]
     private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
+    private var memoryPressureObserver: (any NSObjectProtocol)?
+    private var memoryPressureCenter: NotificationCenter?
 
     init(configuration: URLSessionConfiguration? = nil) {
         let resolvedConfiguration = configuration ?? Self.makeConfiguration()
@@ -136,6 +169,51 @@ actor BookArtworkLoader: BookArtworkLoading {
         }
     }
 
+    // MARK: - Release path
+
+    /// Releases every decoded thumbnail this loader is holding.
+    ///
+    /// The encoded bodies stay in `URLCache`, whose memory portion the system
+    /// evicts on its own; the decoded pixels are the part it cannot reach. A
+    /// purge therefore costs a re-decode of whatever is asked for next — the
+    /// work a cache miss always owed — and never a wrong or missing image.
+    func purge() {
+        decoded.removeAll()
+    }
+
+    /// Starts releasing the decoded store when the system reports memory
+    /// pressure. Idempotent: a second call keeps the first registration.
+    func startObservingMemoryPressure(center: NotificationCenter = .default) {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureCenter = center
+        memoryPressureObserver = center.addObserver(
+            forName: Self.memoryPressureNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { await self.purge() }
+        }
+    }
+
+    /// Stops observing. The shared loader never does; a loader owned by a test
+    /// or a preview does, so its registration does not outlive it.
+    func stopObservingMemoryPressure() {
+        if let memoryPressureObserver {
+            (memoryPressureCenter ?? .default).removeObserver(memoryPressureObserver)
+        }
+        memoryPressureObserver = nil
+        memoryPressureCenter = nil
+    }
+
+    /// Decoded bytes currently held. Read by the memory budget suite.
+    var decodedByteCount: Int { decoded.byteCount }
+
+    /// Decoded thumbnails currently held. Read by the memory budget suite.
+    var decodedCount: Int { decoded.count }
+
+    var isObservingMemoryPressure: Bool { memoryPressureObserver != nil }
+
     static func makeConfiguration(
         cache: URLCache? = nil,
         protocolClasses: [AnyClass]? = nil
@@ -197,89 +275,6 @@ actor BookArtworkLoader: BookArtworkLoading {
             kCGImageSourceShouldCacheImmediately: true
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    }
-}
-
-// MARK: - Decoded thumbnail cache
-
-/// Identity of one decoded thumbnail: the normalized artwork URL plus the exact
-/// pixel bounds it was produced for.
-///
-/// Both halves are part of the identity. Serving a thumbnail decoded for a
-/// different size would put a blurred or oversized image under a cover it was
-/// never measured for, and serving one decoded for a different URL would put
-/// another book's artwork in this row (AGENTS §15).
-struct DecodedThumbnailKey: Hashable {
-    let url: BookArtworkURL
-    let width: Int
-    let height: Int
-
-    init(url: BookArtworkURL, pixelSize: CGSize) {
-        self.url = url
-        width = max(1, Int(ceil(pixelSize.width)))
-        height = max(1, Int(ceil(pixelSize.height)))
-    }
-}
-
-/// A bounded least-recently-used store of decoded thumbnails.
-///
-/// The bound is in DECODED bytes, which is the number that actually occupies
-/// memory — an entry count would let a handful of large covers quietly exceed
-/// any figure the memory budget claims. When the ceiling is crossed the least
-/// recently used entries are dropped until the total fits again, so the cache
-/// can never grow without limit and a miss only ever costs the decode it
-/// already owed.
-struct DecodedThumbnailCache {
-    private let byteCapacity: Int
-    private var entries: [DecodedThumbnailKey: CGImage] = [:]
-    /// Keys ordered least-recently-used first.
-    private var recency: [DecodedThumbnailKey] = []
-    private(set) var byteCount = 0
-
-    init(byteCapacity: Int) {
-        self.byteCapacity = max(0, byteCapacity)
-    }
-
-    var count: Int { entries.count }
-
-    mutating func value(for key: DecodedThumbnailKey) -> CGImage? {
-        guard let image = entries[key] else { return nil }
-        touch(key)
-        return image
-    }
-
-    mutating func insert(_ image: CGImage, for key: DecodedThumbnailKey) {
-        let size = Self.decodedBytes(of: image)
-        // An image that cannot fit alone would evict the entire cache and then
-        // still not be retained; leave it out rather than emptying the cache.
-        guard size <= byteCapacity else { return }
-        if let existing = entries[key] {
-            byteCount -= Self.decodedBytes(of: existing)
-            recency.removeAll { $0 == key }
-        }
-        entries[key] = image
-        recency.append(key)
-        byteCount += size
-        evictUntilWithinCapacity()
-    }
-
-    private mutating func touch(_ key: DecodedThumbnailKey) {
-        guard let index = recency.firstIndex(of: key) else { return }
-        recency.remove(at: index)
-        recency.append(key)
-    }
-
-    private mutating func evictUntilWithinCapacity() {
-        while byteCount > byteCapacity, let oldest = recency.first {
-            recency.removeFirst()
-            if let evicted = entries.removeValue(forKey: oldest) {
-                byteCount -= Self.decodedBytes(of: evicted)
-            }
-        }
-    }
-
-    private static func decodedBytes(of image: CGImage) -> Int {
-        image.bytesPerRow * image.height
     }
 }
 

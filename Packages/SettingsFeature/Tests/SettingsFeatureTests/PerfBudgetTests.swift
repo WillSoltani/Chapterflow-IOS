@@ -16,10 +16,18 @@ import Testing
 // That cost is legitimate — the screen must not report bytes the device does
 // not hold. Paying it TWICE for one screen load is not: the total is exactly
 // the sum of the rows already listed, because a row is omitted only when it
-// owns no bytes (proved by
-// `PerfBudgetTests.listedDownloadsAccountForEveryStoredByte` in
-// LibraryFeatureTests). Two passes also let the list and the total describe two
+// owns no bytes. Two passes also let the list and the total describe two
 // different moments in time.
+//
+// Where that identity is actually PROVED
+// --------------------------------------
+// Not here. The double below answers both `storedDownloads` and
+// `totalUsedBytes` from one in-memory array, so it can count passes but can
+// never observe the two live methods disagreeing. The live pair
+// (`DownloadManager.storedDownloads` / `DownloadManager.totalUsedBytes`) is
+// pinned by `DownloadStorageTotalTests.listedDownloadsAccountForEveryStoredByte`
+// in LibraryFeatureTests, which runs both against a real store holding a
+// partial transfer and a byte-free failure.
 //
 // The budget below is a COUNT, not a duration, so it means the same thing on
 // every machine and cannot be flaked by load.
@@ -114,6 +122,9 @@ struct SettingsPerfBudgetTests {
 ///
 /// `storedDownloads` and `totalUsedBytes` each cost one complete on-disk
 /// re-derivation in the live provider, so both increment the same counter.
+///
+/// It answers both from one array and therefore cannot detect the live methods
+/// diverging — see the note at the top of this file for where that is proved.
 private actor CountingDownloadInfoProvider: DownloadInfoProviding {
     private var books: [DownloadedBookInfo]
     private(set) var inventoryPassCount = 0
