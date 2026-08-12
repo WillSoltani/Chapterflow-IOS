@@ -127,22 +127,56 @@ struct ReviewsHeroSnapshotTests {
 
     // MARK: - Accessibility text size
 
-    /// Measured, not assumed. A macOS host does not apply Dynamic Type, so the
-    /// harness reports that rather than returning a verdict it did not earn;
-    /// on a host that does, this fails a hero whose text is pinned to a point
-    /// size.
+    /// Measured, not assumed — and when the measurement is impossible, said out
+    /// loud instead of passing.
+    ///
+    /// This suite reaches the runner only through `swift test`, which runs it
+    /// on macOS, where text is laid out at the same size at `.large` and at
+    /// `.accessibility5` (`CFSnapshotRunner.hostAppliesDynamicType` measures
+    /// this rather than assuming it). No lane in this repository runs these
+    /// package tests anywhere else: `.github/workflows/pr.yml` and
+    /// `.github/workflows/pr-v2.yml` both shell out to `swift test` on a macOS
+    /// runner, and the simulator job is `-only-testing:ChapterFlowUITests`.
+    ///
+    /// So the honest result here is a **known issue naming four uncovered
+    /// states**, not a green tick. The earlier form of this test asserted
+    /// `!outcome.isDefect`, which is true both for a hero that grew and for a
+    /// host that measured nothing. On a host that scales text, the same call
+    /// now fails, by name, for any hero that refuses to grow.
     @Test("no deck answer refuses to grow at accessibility sizes")
     func heroesScaleWithDynamicType() async throws {
-        let subject = try runner()
-        let cases: [(String, ReviewsModel.LoadState)] = [
-            ("cards-due", .loaded(dueCount: 7, nextDue: nil)),
-            ("caught-up", .loaded(dueCount: 0, nextDue: nil)),
-            ("offline-unknown", .offline),
-            ("load-failed", .error(loadFailure)),
-        ]
-        for (name, state) in cases {
-            let outcome = await subject.dynamicTypeOutcome(for: hero(state), width: heroSize.width)
-            #expect(!outcome.isDefect, "\(name) does not grow at accessibility5")
+        let evidence = try await runner().dynamicTypeEvidence(
+            for: [
+                CFSnapshotCase("cards-due") { hero(.loaded(dueCount: 7, nextDue: nil)) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("offline-unknown") { hero(.offline) },
+                CFSnapshotCase("load-failed") { hero(.error(loadFailure)) },
+            ],
+            width: heroSize.width
+        )
+        report(evidence)
+    }
+
+    /// Turns a sweep verdict into the right kind of outcome: a failure when a
+    /// hero refuses to grow or when nothing was handed to the sweep, and a
+    /// *known issue* — visible in the run output, never a silent pass — when
+    /// this host cannot answer the question at all.
+    private func report(
+        _ evidence: CFSnapshotDynamicTypeEvidence,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        switch evidence {
+        case .scaledEverywhere:
+            return
+        case .refusedToScale, .nothingMeasured:
+            Issue.record(Comment(rawValue: evidence.report), sourceLocation: sourceLocation)
+        case .unmeasurableOnThisHost:
+            withKnownIssue(
+                "Dynamic Type coverage is not delivered on this host",
+                sourceLocation: sourceLocation
+            ) {
+                Issue.record(Comment(rawValue: evidence.report), sourceLocation: sourceLocation)
+            }
         }
     }
 }

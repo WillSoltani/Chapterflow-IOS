@@ -91,6 +91,14 @@ public struct CFSnapshotVariant: Sendable, Hashable {
 
     /// The largest accessibility text size. A state that is unreadable here is
     /// not a designed state.
+    ///
+    /// This is the environment ``CFSnapshotRunner/dynamicTypeOutcome(for:width:)``
+    /// measures against, and it is the only use it currently has: as a *render*
+    /// variant, both snapshot entry points refuse it on a host that does not
+    /// scale text with Dynamic Type, which is every host these package tests
+    /// run on today. It is not dead — it is the accessibility size the harness
+    /// lays views out at — but no committed reference or distinction assertion
+    /// can use it until this suite runs on an iOS host.
     public static let accessibilityXXXL = CFSnapshotVariant(
         name: "ax5",
         colorScheme: .light,
@@ -398,6 +406,30 @@ public struct CFSnapshotRunner {
         return accessibility > base
             ? .scaled(baseHeight: base, accessibilityHeight: accessibility)
             : .notScaled(baseHeight: base, accessibilityHeight: accessibility)
+    }
+
+    /// Measures every named state and classifies the sweep **as a whole**.
+    ///
+    /// Callers should prefer this to looping over ``dynamicTypeOutcome(for:width:)``
+    /// themselves. The per-state outcome is easy to reduce to `!isDefect`, which
+    /// is `true` both when a state grew and when the host never applied an
+    /// accessibility size at all — the shape that let two suites report an
+    /// accessibility pass while measuring nothing.
+    /// ``CFSnapshotDynamicTypeEvidence`` keeps those apart and names the states
+    /// involved, so a suite has to decide what to do about an unanswerable
+    /// question instead of inheriting a green tick.
+    public func dynamicTypeEvidence(
+        for cases: [CFSnapshotCase],
+        width: CGFloat
+    ) async -> CFSnapshotDynamicTypeEvidence {
+        var measurements: [CFSnapshotDynamicTypeMeasurement] = []
+        for snapshotCase in cases {
+            let outcome = await dynamicTypeOutcome(for: snapshotCase.content, width: width)
+            measurements.append(
+                CFSnapshotDynamicTypeMeasurement(name: snapshotCase.name, outcome: outcome)
+            )
+        }
+        return CFSnapshotDynamicTypeEvidence(measurements)
     }
 
     // MARK: Artifacts

@@ -55,10 +55,15 @@ public enum CFSnapshotFailure: Error, CustomStringConvertible {
         case .accessibilitySizeUnavailable(let name, let variant):
             return """
                 Snapshot '\(name)': variant '\(variant)' asks for an accessibility text size, \
-                but this renderer does not apply Dynamic Type — the image would be a \
+                but this renderer does not apply Dynamic Type to text — the environment value \
+                still reaches views that read it, but text is laid out at the same size at \
+                every setting, so the image would be a \
                 standard-size render wearing an accessibility name. Recording it would put a \
-                value nobody measured into the repository. Run this reference on a host that \
-                honours Dynamic Type (the iOS simulator lane) instead.
+                value nobody measured into the repository. This needs a host that honours \
+                Dynamic Type, and no lane in this repository runs these package tests on one \
+                today: `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both run \
+                them as `swift test` on macOS, and the simulator job is \
+                `-only-testing:ChapterFlowUITests`.
                 """
         case .recordModeForbiddenInCI:
             return """
@@ -120,6 +125,105 @@ public enum CFSnapshotDynamicTypeOutcome: Sendable, Equatable {
     public var isDefect: Bool {
         if case .notScaled = self { return true }
         return false
+    }
+}
+
+/// One named state's Dynamic Type measurement. The name travels with the
+/// outcome so a sweep can say *which* state is uncovered or broken rather than
+/// how many are.
+public struct CFSnapshotDynamicTypeMeasurement: Sendable, Equatable {
+    public let name: String
+    public let outcome: CFSnapshotDynamicTypeOutcome
+
+    public init(name: String, outcome: CFSnapshotDynamicTypeOutcome) {
+        self.name = name
+        self.outcome = outcome
+    }
+}
+
+/// What a whole Dynamic Type sweep proved — the verdict a *suite* reports, as
+/// opposed to the per-state ``CFSnapshotDynamicTypeOutcome``.
+///
+/// This type exists because `!outcome.isDefect` is a trap. It is `true` for
+/// `.scaled` (measured, and it grew) and equally `true` for
+/// `.hostDoesNotApplyDynamicType` (nothing was measured at all), so a suite
+/// asserting it reports an accessibility pass on a host that never applied an
+/// accessibility size. Two feature suites did exactly that. Only
+/// ``scaledEverywhere`` is coverage; every other case has to reach the run
+/// output as something other than a silent pass.
+public enum CFSnapshotDynamicTypeEvidence: Sendable, Equatable {
+    /// Every state was measured and every state grew. The only pass.
+    case scaledEverywhere
+    /// These states were measured and refused to grow — a defect in the view.
+    case refusedToScale(states: [String])
+    /// This renderer does not apply Dynamic Type, so these states were never
+    /// laid out at an accessibility size. Absence of evidence, never a pass.
+    case unmeasurableOnThisHost(states: [String])
+    /// The sweep was handed no states. A suite that measures nothing must not
+    /// report coverage for something.
+    case nothingMeasured
+
+    public init(_ measurements: [CFSnapshotDynamicTypeMeasurement]) {
+        guard !measurements.isEmpty else {
+            self = .nothingMeasured
+            return
+        }
+        // A measured defect outranks an unmeasured neighbour: it is positive
+        // evidence of a broken state, and filing it under "we could not
+        // measure" would turn a real finding into a lane limitation.
+        let refused = measurements.filter(\.outcome.isDefect).map(\.name)
+        guard refused.isEmpty else {
+            self = .refusedToScale(states: refused)
+            return
+        }
+        let unmeasured = measurements
+            .filter { $0.outcome == .hostDoesNotApplyDynamicType }
+            .map(\.name)
+        self = unmeasured.isEmpty
+            ? .scaledEverywhere
+            : .unmeasurableOnThisHost(states: unmeasured)
+    }
+
+    /// True only when the sweep actually proved something about accessibility
+    /// sizes. Deliberately not spelled as the absence of a failure, because
+    /// that spelling is what let an unanswerable question read as a pass.
+    public var isEvidence: Bool {
+        if case .scaledEverywhere = self { return true }
+        return false
+    }
+
+    /// What the run says out loud. Names the states, so nobody has to open the
+    /// test to learn which one is uncovered or broken.
+    public var report: String {
+        switch self {
+        case .scaledEverywhere:
+            return "Every state was laid out at accessibility5 and grew."
+        case .refusedToScale(let states):
+            return """
+                These states do not grow at accessibility5: \(states.joined(separator: ", ")). \
+                Text pinned to a point size, or content pinned to a fixed height, is not a \
+                designed state — it is a state that becomes unreadable for the people who need \
+                it most.
+                """
+        case .unmeasurableOnThisHost(let states):
+            return """
+                This renderer does not scale text with Dynamic Type, so there is no \
+                accessibility evidence for: \(states.joined(separator: ", ")). Dynamic Type is \
+                an iOS behaviour: on macOS `\\.dynamicTypeSize` still reaches views that read \
+                it, but text is laid out at the same size at `.large` and `.accessibility5` \
+                (measured by `CFSnapshotRunner.hostAppliesDynamicType`, not assumed). Every \
+                lane this repository runs for these package tests is that host — \
+                `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both reach them \
+                through `swift test` on macOS, and the simulator job is \
+                `-only-testing:ChapterFlowUITests`. These states are therefore UNCOVERED at \
+                accessibility text sizes until this suite runs on an iOS host.
+                """
+        case .nothingMeasured:
+            return """
+                No state was measured, so there is no accessibility evidence to report. A \
+                sweep over an empty list is not a pass.
+                """
+        }
     }
 }
 

@@ -67,6 +67,36 @@ Snapshot suites are deterministic by construction (fixed viewports, fixed fake
 data, animations frozen by `ImageRenderer`) and were verified green across 5
 consecutive local runs — see the PR body.
 
+### 3. What the `swift test` lane cannot prove: accessibility TEXT SIZES
+
+Dynamic Type is an iOS behaviour. Every package suite in this repository runs on
+macOS — `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both reach
+them through `swift test` on a macOS runner, and the simulator job is
+`-only-testing:ChapterFlowUITests` — and on macOS `\.dynamicTypeSize` still
+*reaches* views that read it (so a layout that branches on the size class, e.g.
+`CFEditorialSectionHeader.usesStackedLayout(for:)`, does respond), but **text is
+laid out at the same size at `.large` and at `.accessibility5`**. Measured, not
+assumed: `CFSnapshotRunner.hostAppliesDynamicType` lays a `.body` label out at
+both sizes and compares heights; on this host they are equal.
+
+Consequences, stated so nobody reads more into a green run than it earned:
+
+- An `ax5` *reference image* recorded here would be a standard-size render
+  wearing an accessibility name. Both snapshot entry points refuse
+  `CFSnapshotVariant.accessibilityXXXL` on such a host rather than mint one.
+- A sweep asking "does this state grow at accessibility5?" is **unanswerable**
+  here. `CFSnapshotDynamicTypeEvidence` returns `.unmeasurableOnThisHost`, and
+  the two suites that ask (`SafetyStateSnapshotTests`,
+  `ReviewsHeroSnapshotTests`) record a **known issue naming every uncovered
+  state** instead of passing. Earlier they asserted `!outcome.isDefect`, which
+  is true both for a state that grew and for a host that measured nothing — a
+  green tick over zero evidence.
+- Text growth at accessibility sizes is therefore covered by the AX5 `#Preview`s
+  and the simulator/device pass below, **not** by CI. Closing it in CI means
+  running these two suites on an iOS host (e.g. `xcodebuild test` against the
+  package scheme with an iOS Simulator destination); until that lane exists the
+  known issue is the honest status.
+
 ## Manual review (Xcode Previews / simulator)
 
 Two axes cannot be injected through public `EnvironmentValues` writable
@@ -88,7 +118,10 @@ view hierarchies were restructured.
 ## Checklist (Definition of Done)
 
 - [x] Light + dark verified on every top screen (render guards + DS pixel snapshots).
-- [x] Dynamic Type XS and AX5 exercised on every top screen.
+- [x] Dynamic Type XS and AX5 *injected* on every top screen (render guards
+      prove the layout survives the size class). Text **growth** at AX5 is not
+      provable on the macOS `swift test` lane — see "What the `swift test` lane
+      cannot prove" above; it is covered by previews and the manual pass.
 - [x] Device sizes SE → Pro Max → iPad covered per screen.
 - [x] RTL layout covered per screen.
 - [x] High-contrast + reduce-transparency: DS components honour the tokens;

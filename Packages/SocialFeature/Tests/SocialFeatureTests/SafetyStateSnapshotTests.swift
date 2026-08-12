@@ -175,24 +175,58 @@ struct SafetyStateSnapshotTests {
 
     // MARK: - Accessibility text size
 
-    /// Measured, not assumed. On a macOS host `\.dynamicTypeSize` is inert, so
-    /// the harness reports `hostDoesNotApplyDynamicType` and this asserts only
-    /// what it can honestly assert: the states are never *reported* as scaling
-    /// when they do not. On a host that honours Dynamic Type (the simulator
-    /// lane) the same call fails a state whose text is pinned to a point size.
+    /// Measured, not assumed — and when the measurement is impossible, said out
+    /// loud instead of passing.
+    ///
+    /// This suite reaches the runner only through `swift test`, which runs it
+    /// on macOS, where text is laid out at the same size at `.large` and at
+    /// `.accessibility5` (`CFSnapshotRunner.hostAppliesDynamicType` measures
+    /// this rather than assuming it). No lane in this repository runs these
+    /// package tests anywhere else: `.github/workflows/pr.yml` and
+    /// `.github/workflows/pr-v2.yml` both shell out to `swift test` on a macOS
+    /// runner, and the simulator job is `-only-testing:ChapterFlowUITests`.
+    ///
+    /// So the honest result here is a **known issue naming five uncovered
+    /// states**, not a green tick. The earlier form of this test asserted
+    /// `!outcome.isDefect`, which is true both for a state that grew and for a
+    /// host that measured nothing — it would have passed for a banner whose
+    /// every label was nailed to 11 pt. On a host that scales text, the same
+    /// call now fails, by name, for any state that refuses to grow.
     @Test("no safety or partner state refuses to grow at accessibility sizes")
     func statesScaleWithDynamicType() async throws {
-        let subject = try runner()
-        let cases: [(String, AnyView)] = [
-            ("queued", AnyView(banner(.queued))),
-            ("confirmed", AnyView(banner(.confirmed))),
-            ("failed", AnyView(banner(.failed))),
-            ("no-partners-yet", AnyView(emptyState(hiddenByBlockCount: 0))),
-            ("hidden-by-block", AnyView(emptyState(hiddenByBlockCount: 1))),
-        ]
-        for (name, view) in cases {
-            let outcome = await subject.dynamicTypeOutcome(for: view, width: bannerSize.width)
-            #expect(!outcome.isDefect, "\(name) does not grow at accessibility5")
+        let evidence = try await runner().dynamicTypeEvidence(
+            for: [
+                CFSnapshotCase("queued") { banner(.queued) },
+                CFSnapshotCase("confirmed") { banner(.confirmed) },
+                CFSnapshotCase("failed") { banner(.failed) },
+                CFSnapshotCase("no-partners-yet") { emptyState(hiddenByBlockCount: 0) },
+                CFSnapshotCase("hidden-by-block") { emptyState(hiddenByBlockCount: 1) },
+            ],
+            width: bannerSize.width
+        )
+        report(evidence)
+    }
+
+    /// Turns a sweep verdict into the right kind of outcome: a failure when a
+    /// state refuses to grow or when nothing was handed to the sweep, and a
+    /// *known issue* — visible in the run output, never a silent pass — when
+    /// this host cannot answer the question at all.
+    private func report(
+        _ evidence: CFSnapshotDynamicTypeEvidence,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        switch evidence {
+        case .scaledEverywhere:
+            return
+        case .refusedToScale, .nothingMeasured:
+            Issue.record(Comment(rawValue: evidence.report), sourceLocation: sourceLocation)
+        case .unmeasurableOnThisHost:
+            withKnownIssue(
+                "Dynamic Type coverage is not delivered on this host",
+                sourceLocation: sourceLocation
+            ) {
+                Issue.record(Comment(rawValue: evidence.report), sourceLocation: sourceLocation)
+            }
         }
     }
 }

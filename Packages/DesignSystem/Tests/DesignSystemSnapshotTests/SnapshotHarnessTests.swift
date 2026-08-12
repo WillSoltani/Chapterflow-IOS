@@ -9,6 +9,9 @@
 // - `recordModeIsRefusedInCI` closes the follow-on hole: record mode in CI
 //   would rewrite every reference and report green.
 // - `identicalStatesFailDistinctness` is the assertion no model test can make.
+// - `unmeasurableSweepIsNotEvidence` pins the trap that made two feature suites
+//   green while measuring nothing: `!outcome.isDefect` is true for a state that
+//   grew AND for a host that never applied an accessibility size.
 //
 // Every test runs against a throwaway reference directory, so nothing here can
 // create, overwrite, or depend on a committed reference.
@@ -251,6 +254,99 @@ struct SnapshotHarnessTests {
                 #expect(scalable == .hostDoesNotApplyDynamicType)
                 #expect(pinned == .hostDoesNotApplyDynamicType)
                 #expect(!scalable.isScaled, "an unanswerable question is not a pass")
+            }
+        }
+    }
+
+    // MARK: - A sweep that measured nothing is not accessibility coverage
+
+    @Test("A sweep on a host that cannot scale text reports no evidence, not a pass")
+    func unmeasurableSweepIsNotEvidence() {
+        let measurements = ["queued", "confirmed"].map {
+            CFSnapshotDynamicTypeMeasurement(name: $0, outcome: .hostDoesNotApplyDynamicType)
+        }
+        let evidence = CFSnapshotDynamicTypeEvidence(measurements)
+
+        #expect(evidence == .unmeasurableOnThisHost(states: ["queued", "confirmed"]))
+        #expect(!evidence.isEvidence, "an unanswerable question is not accessibility coverage")
+        #expect(evidence.report.contains("no accessibility evidence"))
+        #expect(evidence.report.contains("queued"), "the report must name the uncovered states")
+
+        // The predicate two feature suites asserted before this type existed.
+        // It is TRUE for every one of these measurements — which is precisely
+        // how they reported an accessibility pass having measured nothing.
+        #expect(measurements.allSatisfy { !$0.outcome.isDefect })
+    }
+
+    @Test("A state that refuses to grow is a defect, and is named")
+    func refusalToScaleIsADefect() {
+        let evidence = CFSnapshotDynamicTypeEvidence([
+            CFSnapshotDynamicTypeMeasurement(
+                name: "queued",
+                outcome: .scaled(baseHeight: 40, accessibilityHeight: 96)
+            ),
+            CFSnapshotDynamicTypeMeasurement(
+                name: "confirmed",
+                outcome: .notScaled(baseHeight: 40, accessibilityHeight: 40)
+            ),
+        ])
+
+        #expect(evidence == .refusedToScale(states: ["confirmed"]))
+        #expect(!evidence.isEvidence)
+        #expect(evidence.report.contains("confirmed"))
+    }
+
+    @Test("A measured defect outranks an unmeasured neighbour")
+    func defectIsNotHiddenBehindAnUnmeasuredState() {
+        let evidence = CFSnapshotDynamicTypeEvidence([
+            CFSnapshotDynamicTypeMeasurement(
+                name: "failed",
+                outcome: .notScaled(baseHeight: 40, accessibilityHeight: 40)
+            ),
+            CFSnapshotDynamicTypeMeasurement(
+                name: "offline",
+                outcome: .hostDoesNotApplyDynamicType
+            ),
+        ])
+        #expect(evidence == .refusedToScale(states: ["failed"]))
+    }
+
+    @Test("A sweep over no states is not a pass")
+    func emptySweepIsNotAPass() {
+        let evidence = CFSnapshotDynamicTypeEvidence([])
+        #expect(evidence == .nothingMeasured)
+        #expect(!evidence.isEvidence)
+    }
+
+    @Test("Every state growing is the only shape that counts as evidence")
+    func everyStateGrowingIsTheOnlyPass() {
+        let evidence = CFSnapshotDynamicTypeEvidence([
+            CFSnapshotDynamicTypeMeasurement(
+                name: "queued",
+                outcome: .scaled(baseHeight: 40, accessibilityHeight: 96)
+            ),
+        ])
+        #expect(evidence == .scaledEverywhere)
+        #expect(evidence.isEvidence)
+    }
+
+    @Test("A real sweep reports exactly what this host is able to measure")
+    func realSweepMatchesHostCapability() async throws {
+        try await withScratchRoot { root in
+            let subject = try runner(mode: .compare, root: root)
+            let evidence = await subject.dynamicTypeEvidence(
+                for: [
+                    CFSnapshotCase("relative-text") {
+                        Text(verbatim: "Report saved and waiting to send").font(.body)
+                    },
+                ],
+                width: 300
+            )
+            if CFSnapshotRunner.hostAppliesDynamicType {
+                #expect(evidence == .scaledEverywhere)
+            } else {
+                #expect(evidence == .unmeasurableOnThisHost(states: ["relative-text"]))
+                #expect(!evidence.isEvidence)
             }
         }
     }
