@@ -85,7 +85,14 @@ public struct PairsView: View {
                     displayName: pair.partnerDisplayName,
                     errorMessage: model.safetyError,
                     isLoading: model.isSubmittingBlock,
-                    onBlock: { Task { await model.block(partnerId: pair.partnerId) } },
+                    onBlock: {
+                        Task {
+                            await model.block(
+                                partnerId: pair.partnerId,
+                                displayName: pair.partnerDisplayName
+                            )
+                        }
+                    },
                     onCancel: { model.blockTarget = nil; model.dismissSafetyError() }
                 )
             }
@@ -286,6 +293,17 @@ public struct PairsView: View {
 
     // MARK: - Empty state
 
+    /// What an empty-because-blocked list says, and where it sends the user.
+    ///
+    /// A function so the sentence can be asserted without rendering: it named a
+    /// screen the user could no longer reach, which is exactly the kind of
+    /// mistake that reads as harmless and leaves a safety control one-way.
+    static func hiddenByBlockMessage(count: Int) -> String {
+        let who = count == 1 ? "One partner is" : "\(count) partners are"
+        return "\(who) hidden because you blocked them. "
+            + "You can unblock them below, or from Settings › Blocked People."
+    }
+
     /// An empty list that is empty BECAUSE of blocking is a different fact from
     /// having no partners, and saying "invite a friend" to someone who just
     /// blocked their only partner would be both wrong and unkind.
@@ -307,15 +325,23 @@ public struct PairsView: View {
                 Text("Nothing to show")
                     .font(.cfHeadline)
                     .foregroundStyle(Color.cfLabel)
-                Text(
-                    model.hiddenByBlockCount == 1
-                        ? "One partner is hidden because you blocked them. Unblock from their profile to see them again."
-                        : "\(model.hiddenByBlockCount) partners are hidden because you blocked them. Unblock from their profiles to see them again."
-                )
-                .font(.cfBody)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
+                Text(Self.hiddenByBlockMessage(count: model.hiddenByBlockCount))
+                    .font(.cfBody)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
             }
+            // The route out. This copy used to send the user to "their
+            // profile" — a screen reached only through the very list the block
+            // removed them from, which made blocking one-way.
+            NavigationLink {
+                BlockedPeopleView(repository: repository)
+            } label: {
+                Text("See Blocked People")
+                    .font(.cfSubheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("See who you've blocked")
+            .accessibilityHint("Opens your blocked list, where you can unblock someone.")
             Button("Invite a Partner") {
                 showInvite = true
             }

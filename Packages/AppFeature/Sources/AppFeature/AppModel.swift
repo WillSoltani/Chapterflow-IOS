@@ -301,6 +301,16 @@ public final class AppModel {
         set { router.showNotificationInbox = newValue }
     }
 
+    /// Whether the blocked-people list is presented.
+    ///
+    /// Settings is where it is reached from, because a blocked person is
+    /// filtered out of every surface that would otherwise lead to them —
+    /// including the partner screen that carries the app's only Unblock control.
+    public var showBlockedPeople: Bool {
+        get { router.showBlockedPeople }
+        set { router.showBlockedPeople = newValue }
+    }
+
     /// Presents the paywall with an exact context in one atomic mutation.
     public func presentPaywall(context: PaywallContext) {
         router.presentPaywall(context: context)

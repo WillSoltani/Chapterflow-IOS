@@ -533,7 +533,10 @@ private struct PartnerSafetySheets: ViewModifier {
                     isLoading: model.isSubmittingBlock,
                     onBlock: {
                         Task {
-                            let blocked = await model.block(partnerId: target.partnerId)
+                            let blocked = await model.block(
+                                partnerId: target.partnerId,
+                                displayName: target.partnerDisplayName
+                            )
                             if blocked { blockTarget = nil }
                             await onSafetyWorkFiled()
                         }

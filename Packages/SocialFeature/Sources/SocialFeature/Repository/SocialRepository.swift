@@ -189,6 +189,24 @@ public protocol SocialRepository: Sendable {
     /// dispatcher. Never inferred from the absence of a queued row.
     func blockDeliveryState(userId: String) async -> SafetyDeliveryState
 
+    /// Everybody the acting account has blocked, described well enough to be
+    /// recognised and undone, plus anybody whose UNBLOCK is still unsettled.
+    ///
+    /// This is the list behind the only screen where a block can be lifted, so
+    /// it is assembled from durable state and answers offline. It never omits
+    /// somebody merely because the server refused the block: the user asked for
+    /// it, it is in force here, and hiding it would hide the way to undo it.
+    func blockedPeople() async -> [BlockedPerson]
+
+    /// Remembers how this device should describe somebody the user is about to
+    /// block, so the blocked list shows a person rather than an opaque id.
+    ///
+    /// Call it BEFORE ``blockUser(userId:)``. A label with no block is inert; a
+    /// block with no label is a row the user cannot recognise. Never throws and
+    /// never gates the block — a lost label must not stop somebody being
+    /// blocked.
+    func rememberBlockedPerson(userId: String, displayName: String?) async
+
     /// Fetches the complete blocked-user list and refreshes the local cache.
     ///
     /// Maps to `GET /book/me/blocks`.

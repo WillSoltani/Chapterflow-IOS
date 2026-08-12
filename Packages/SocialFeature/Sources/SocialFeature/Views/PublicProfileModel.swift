@@ -113,6 +113,13 @@ public final class PublicProfileModel {
         isSubmittingBlock = true
         safetyError = nil
         do {
+            // Written first, and from the profile on screen: once the block
+            // lands this person is filtered out of every surface, so this is the
+            // last moment anything knows their name — and the blocked list is
+            // where the user has to recognise them to undo it.
+            await repository.rememberBlockedPerson(
+                userId: userId, displayName: profile?.displayName
+            )
             try await repository.blockUser(userId: userId)
             isBlocked = true
             blockState = await repository.blockDeliveryState(userId: userId)

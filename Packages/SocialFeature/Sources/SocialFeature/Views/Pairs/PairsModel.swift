@@ -141,7 +141,7 @@ public final class PairsModel {
             }
             hiddenByBlockCount += 1
             throw AppError.invalidInput(
-                "You blocked this person. Unblock them from their profile before pairing."
+                "You blocked this person. Unblock them in Settings › Blocked People before pairing."
             )
         }
         // Refresh the full list after accepting.
@@ -197,13 +197,22 @@ public final class PairsModel {
     /// Returns whether the block was actually written down, so the surface that
     /// asked for it can close its confirmation sheet on a write that happened
     /// and keep it open — showing ``safetyError`` — on one that did not.
+    ///
+    /// The partner's name is written down first. It is what
+    /// ``BlockedPeopleView`` uses to describe this person afterwards, and it has
+    /// to be captured now: the block removes them from `pairs`, and nothing that
+    /// runs later knows who "partner-7" was. Recording it never gates the block
+    /// — a lost label costs a name, a lost block costs the user's safety.
     @discardableResult
-    public func block(partnerId: String) async -> Bool {
+    public func block(partnerId: String, displayName: String? = nil) async -> Bool {
         guard !isSubmittingBlock else { return false }
         isSubmittingBlock = true
         safetyError = nil
         defer { isSubmittingBlock = false }
         do {
+            let name = displayName
+                ?? pairs.first { $0.partnerId == partnerId }?.partnerDisplayName
+            await repository.rememberBlockedPerson(userId: partnerId, displayName: name)
             try await repository.blockUser(userId: partnerId)
             blockedUserIds.insert(partnerId)
             if pairs.contains(where: { $0.partnerId == partnerId }) {

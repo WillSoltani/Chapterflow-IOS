@@ -19,6 +19,14 @@ public actor FakeSocialRepository: SocialRepository {
     private var pendingReflections: [PendingReflectionItem] = []
     private var reflectionIdCounter: Int = 0
     private var blockedUserIds: Set<String>
+    /// How the fake describes the people it has blocked, as the durable label
+    /// store does — written when the user blocks, absent for anyone blocked
+    /// elsewhere.
+    private var blockedPersonLabels: [String: BlockedPersonLabel] = [:]
+    /// People whose UNBLOCK the server has not confirmed. Listed by
+    /// ``blockedPeople()`` though they are no longer hidden, so a refused
+    /// unblock is visible and retryable rather than silently dropped.
+    private var unsettledUnblocks: Set<String> = []
     /// Delivery state the fake reports back for safety work, keyed by subject.
     private var reportStates: [String: SafetyDeliveryState] = [:]
     private var blockStates: [String: SafetyDeliveryState] = [:]
@@ -51,6 +59,7 @@ public actor FakeSocialRepository: SocialRepository {
         gifts: [String: Gift] = [:],
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
+        blockedPersonNames: [String: String] = [:],
         referralProfile: ReferralProfile = ReferralProfile.preview,
         error: AppError? = nil
     ) {
@@ -61,6 +70,9 @@ public actor FakeSocialRepository: SocialRepository {
         self.gifts = gifts
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
+        self.blockedPersonLabels = blockedPersonNames.mapValues {
+            BlockedPersonLabel(name: $0, blockedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        }
         self.referralProfile = referralProfile
         self.forcedError = error
     }
@@ -290,6 +302,7 @@ public actor FakeSocialRepository: SocialRepository {
     public func blockUser(userId: String) async throws {
         if let err = forcedError { throw err }
         blockedUserIds.insert(userId)
+        unsettledUnblocks.remove(userId)
         blockStates[userId] = simulatedServerAnswer
     }
 
@@ -297,6 +310,37 @@ public actor FakeSocialRepository: SocialRepository {
         if let err = forcedError { throw err }
         blockedUserIds.remove(userId)
         blockStates[userId] = simulatedServerAnswer
+        // Mirrors the live roster: an unblock the server has not confirmed keeps
+        // the person listed, so a refused one still has somewhere to be retried.
+        if simulatedServerAnswer == .confirmed {
+            unsettledUnblocks.remove(userId)
+            blockedPersonLabels[userId] = nil
+        } else {
+            unsettledUnblocks.insert(userId)
+        }
+    }
+
+    public func blockedPeople() async -> [BlockedPerson] {
+        // A confirmed unblock is settled: nothing is owed and nothing is
+        // refused, so the person leaves the list exactly as they do live.
+        let listed = blockedUserIds.union(unsettledUnblocks.filter { blockStates[$0] != .confirmed })
+        return listed.map { userId in
+            BlockedPerson(
+                userId: userId,
+                displayName: blockedPersonLabels[userId]?.name,
+                blockedAt: blockedPersonLabels[userId]?.blockedAt,
+                isBlocked: blockedUserIds.contains(userId),
+                delivery: blockStates[userId] ?? .unknown
+            )
+        }
+        .sorted { $0.userId < $1.userId }
+    }
+
+    public func rememberBlockedPerson(userId: String, displayName: String?) async {
+        guard !userId.isEmpty else { return }
+        blockedPersonLabels[userId] = BlockedPersonLabel(
+            name: displayName, blockedAt: Date()
+        )
     }
 
     public func isBlocked(userId: String) async -> Bool {

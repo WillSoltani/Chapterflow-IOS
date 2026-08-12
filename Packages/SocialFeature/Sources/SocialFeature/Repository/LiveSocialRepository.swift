@@ -293,6 +293,29 @@ public actor LiveSocialRepository: SocialRepository {
         journal.blockState(userID: userId)
     }
 
+    /// The blocked list, assembled from the same durable state the filter uses.
+    ///
+    /// `blockedUserIds()` decides who is hidden; this decides who is SHOWN on
+    /// the one screen that can undo it. They are deliberately the same answer
+    /// plus the unsettled unblocks, because a screen that disagreed with the
+    /// filter would either hide a block the user cannot then lift, or offer to
+    /// lift one that is not there.
+    public func blockedPeople() async -> [BlockedPerson] {
+        journal.blockRoster(inForce: await blockedUserIds())
+    }
+
+    /// Writes down how to describe somebody the user is blocking.
+    ///
+    /// Under the permit like every other durable write here — account A's label
+    /// must not land after B has taken the session — and silent on failure by
+    /// design: the block itself is the thing that must not be lost, and it is
+    /// recorded separately, by ``blockUser(userId:)``.
+    public func rememberBlockedPerson(userId: String, displayName: String?) async {
+        _ = underPermit {
+            journal.rememberBlockedPerson(userID: userId, displayName: displayName)
+        }
+    }
+
     public func refreshBlockedUsers() async throws -> [BlockedUser] {
         let ticket = try workPermit.begin()
         let response: BlockedUsersResponse = try await client.send(Endpoints.getBlockedUsers())

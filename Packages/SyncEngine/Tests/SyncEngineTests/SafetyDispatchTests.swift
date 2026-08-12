@@ -253,6 +253,46 @@ struct SafetyDispatchTests {
         )
         #expect(firstReportKey != key, "a report shares a stream with a block")
     }
+
+    /// Sharing a stream key is only half the guarantee; this is the half a user
+    /// feels. The blocked-people surface can lift a block while the block itself
+    /// is still owed, so the two rows genuinely coexist in the queue — and a
+    /// `DELETE /blocks/u-1` that reached the server before its `POST` would
+    /// leave the person blocked on the server forever, with nothing left on the
+    /// device that says so.
+    @Test("an unblock never overtakes the block it lifts")
+    @MainActor
+    func unblockNeverOvertakesItsBlock() async throws {
+        let context = try freshSafetyContext()
+        insertBlock(
+            id: "safety-block.acct-a.u-1.i.1", userID: "u-1", blocked: true,
+            createdAt: Date(timeIntervalSince1970: 1_000), in: context
+        )
+        insertBlock(
+            id: "safety-block.acct-a.u-1.i.2", userID: "u-1", blocked: false,
+            createdAt: Date(timeIntervalSince1970: 2_000), in: context
+        )
+        try context.save()
+
+        // Fails the first call it receives — the FIFO-earliest, which is the
+        // block. The drain is serial, so this is deterministic.
+        let client = FailFirstSafetyClient()
+        await SyncEngine(apiClient: client, container: safetyContainer)
+            .drainAndWait(userId: "acct-a")
+
+        #expect(
+            await client.callCount == 1,
+            "the unblock was dispatched while the block it lifts was still owed"
+        )
+        #expect(await client.lastEndpoint?.method == .post, "the DELETE went first")
+        let unblock = try #require(
+            fetchSafetyMutation("safety-block.acct-a.u-1.i.2", from: context)
+        )
+        #expect(unblock.status == .pending)
+        #expect(unblock.attemptCount == 0, "the unblock was attempted out of order")
+        let block = try #require(fetchSafetyMutation("safety-block.acct-a.u-1.i.1", from: context))
+        #expect(block.status == .failed, "the refused block was not retained")
+    }
 }
 
 // MARK: - Test doubles & helpers
@@ -298,6 +338,7 @@ private func insertBlock(
     userID: String,
     blocked: Bool,
     accountID: String = "acct-a",
+    createdAt: Date = Date(),
     in context: ModelContext
 ) {
     context.insert(
@@ -305,9 +346,24 @@ private func insertBlock(
             mutationId: id,
             userId: accountID,
             kindRaw: MutationKind.safetyBlock.rawValue,
-            payloadJSON: "{\"userId\":\"\(userID)\",\"blocked\":\(blocked)}"
+            payloadJSON: "{\"userId\":\"\(userID)\",\"blocked\":\(blocked)}",
+            createdAt: createdAt
         )
     )
+}
+
+/// Refuses only the first call of a drain, then succeeds — so a stream's
+/// earliest row fails and anything ordered behind it can be seen not to run.
+private actor FailFirstSafetyClient: APIClientProtocol {
+    private(set) var callCount = 0
+    private(set) var lastEndpoint: Endpoint?
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        callCount += 1
+        lastEndpoint = endpoint
+        if callCount == 1 { throw AppError.invalidInput("server rejected") }
+        return try JSONDecoder().decode(T.self, from: Data("{}".utf8))
+    }
 }
 
 @MainActor

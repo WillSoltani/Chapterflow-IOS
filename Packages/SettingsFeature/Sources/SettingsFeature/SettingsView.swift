@@ -7,7 +7,10 @@ import SyncEngine
 
 // MARK: - Legal URL constants (company website)
 
-private enum LegalURL {
+/// Internal rather than private: the Privacy & Safety section lives in
+/// `SettingsView+PrivacySafetySection.swift`, extracted to keep this file inside
+/// the 600-line budget.
+enum LegalURL {
     static let privacy   = URL(string: "https://chapterflow.ca/legal/privacy")!
     static let terms     = URL(string: "https://chapterflow.ca/legal/terms")!
     static let refund    = URL(string: "https://chapterflow.ca/legal/refund")!
@@ -52,6 +55,17 @@ public struct SettingsView: View {
     /// Called when the user taps "Privacy Settings" — navigate to
     /// ``PrivacySettingsView`` in your feature's navigation stack.
     let onShowPrivacySettings: (() -> Void)?
+
+    // MARK: Safety
+
+    /// Called when the user taps "Blocked People" — present the blocked list,
+    /// where a block can be seen and lifted.
+    ///
+    /// Optional, and the row is offered ONLY when it is wired: a blocked person
+    /// is filtered out of every other surface, so this row is the reachable way
+    /// back to them, and a row that did nothing would be worse than no row at
+    /// all (AGENTS §14).
+    let onShowBlockedPeople: (() -> Void)?
 
     // MARK: Notification preferences (P9.2)
 
@@ -104,6 +118,7 @@ public struct SettingsView: View {
         onManagePushSettings: (() -> Void)? = nil,
         onRetryPushRegistration: (() async -> Void)? = nil,
         onShowPrivacySettings: (() -> Void)? = nil,
+        onShowBlockedPeople: (() -> Void)? = nil,
         notificationSettingsModel: NotificationSettingsModel? = nil,
         settingsModel: SettingsModel? = nil,
         syncStatus: SyncStatus? = nil,
@@ -122,6 +137,7 @@ public struct SettingsView: View {
         self.onManagePushSettings = onManagePushSettings
         self.onRetryPushRegistration = onRetryPushRegistration
         self.onShowPrivacySettings = onShowPrivacySettings
+        self.onShowBlockedPeople = onShowBlockedPeople
         self.notificationSettingsModel = notificationSettingsModel
         self.settingsModel = settingsModel
         self.syncStatus = syncStatus
@@ -433,52 +449,6 @@ public struct SettingsView: View {
                 }
                 .accessibilityLabel("Downloads settings")
             }
-        }
-    }
-
-    // MARK: - Privacy & Legal section
-
-    private var privacyLegalSection: some View {
-        Section("Privacy & Legal") {
-            Link(destination: LegalURL.privacy) {
-                Label("Privacy Policy", systemImage: "lock.shield")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Privacy Policy in browser")
-
-            Link(destination: LegalURL.terms) {
-                Label("Terms of Service", systemImage: "doc.text")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Terms of Service in browser")
-
-            Link(destination: LegalURL.refund) {
-                Label("Refund Policy", systemImage: "arrow.uturn.backward.circle")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Refund Policy in browser")
-
-            Link(destination: LegalURL.dataRights) {
-                Label("Data Rights", systemImage: "person.badge.shield.checkmark")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Data Rights page in browser")
-
-            Button {
-                onShowPrivacySettings?()
-            } label: {
-                HStack {
-                    Label("Privacy Settings", systemImage: "hand.raised")
-                        .foregroundStyle(Color.cfLabel)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfTertiaryLabel)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Privacy Settings")
-            .accessibilityHint("Control what reading partners can see on your profile")
         }
     }
 

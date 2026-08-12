@@ -46,7 +46,12 @@ extension SafetyJournal {
         accountKey(named: "social.safety.latest-report.")
     }
 
-    private func accountKey(named name: String) -> String? {
+    /// The durable key one account-owned safety value lives under.
+    ///
+    /// Not private: ``SafetyJournal+Roster`` mints the blocked-person label key
+    /// through the same rule, so every safety row this feature writes is erased
+    /// with the account rather than left behind for the device's next user.
+    func accountKey(named name: String) -> String? {
         guard let accountID, !accountID.isEmpty else { return nil }
         return AccountScopedCache.key(userId: accountID, name: name)
     }
@@ -185,26 +190,10 @@ extension SafetyJournal {
     /// server holds, and the row it describes is still on disk saying the work is
     /// owed, so letting it speak here would let a rejection un-hide somebody.
     func appliedBlockAnswers() -> [String: Bool] {
-        guard let container, let accountID, !accountID.isEmpty else { return [:] }
-        let records = MutationOutcomeLedger.records(
-            userId: accountID, kind: .safetyBlock, in: ModelContext(container)
-        )
-        var latest: [String: LatestBlockAnswer] = [:]
-        for (subject, record) in records {
-            let parts = subject.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, !parts[1].isEmpty else { continue }
-            let userID = String(parts[1])
-            // Whichever direction it was about, the newest verdict is the one
-            // that speaks — including a refusal, which is why the filter below
-            // comes after the fold rather than inside it.
-            if let existing = latest[userID], existing.recordedAt >= record.recordedAt { continue }
-            latest[userID] = LatestBlockAnswer(
-                blocked: parts[0] == "block",
-                applied: record.wasApplied,
-                recordedAt: record.recordedAt
-            )
-        }
-        return latest.compactMapValues { $0.applied ? $0.blocked : nil }
+        // Whichever direction it was about, the newest verdict is the one that
+        // speaks — including a refusal, which is why the filter here comes after
+        // the fold in ``latestBlockAnswers()`` rather than inside it.
+        latestBlockAnswers().compactMapValues { $0.applied ? $0.blocked : nil }
     }
 
     // MARK: - Re-arming refused work
