@@ -1,0 +1,198 @@
+// Rendered evidence for the safety and partner states whose entire job is to
+// not be mistaken for each other.
+//
+// What is here, and why it is not a model test
+// --------------------------------------------
+// `SafetyDeliveryLifecycleTests` already proves the *model* reaches queued,
+// confirmed, and failed for the right reasons, and `BlockedPeopleSurfaceTests`
+// already proves the empty-because-blocked sentence says the right words.
+// Neither can prove the thing a user actually experiences: that "we'll send it"
+// and "the safety team has it" arrive as two different pictures. A person
+// deciding whether they are safe reads the shape of the banner before the
+// sentence. If queued ever renders as confirmed, every model assertion in this
+// package still passes.
+//
+// So these tests assert two things a model cannot:
+//
+// 1. **Distinctness** — every pair of states diverges by real pixels, in light
+//    and in dark. No committed image is involved, so this can never drift with
+//    an OS point release; the states are compared against each other in the
+//    same run.
+// 2. **Reference pinning** — the designed composition is fixed by a committed
+//    PNG, so a silent restyle of a safety banner has to be approved rather than
+//    noticed later.
+//
+// Determinism: fixed locale, calendar, time zone, layout direction, colour
+// scheme and render scale come from `CFSnapshotVariant`; the fixtures below use
+// no clock, no dates, no network, and no repository I/O.
+
+import DesignSystem
+import DesignSystemSnapshotSupport
+import SwiftUI
+import Testing
+@testable import SocialFeature
+
+@MainActor
+@Suite("Safety and partner states are visually distinct")
+struct SafetyStateSnapshotTests {
+
+    private let bannerSize = CGSize(width: 360, height: 200)
+    private let bannerStackSize = CGSize(width: 360, height: 460)
+    private let emptyStateSize = CGSize(width: 360, height: 380)
+    private let emptyStackSize = CGSize(width: 360, height: 720)
+
+    private func runner() throws -> CFSnapshotRunner {
+        try CFSnapshotRunner()
+    }
+
+    // MARK: - Fixtures
+
+    /// One safety banner on the surface it is shown on. No dates, no clock.
+    private func banner(_ state: SafetyDeliveryState) -> some View {
+        panel {
+            SafetyDeliveryBanner(state: state, subject: "Report", onRetry: {})
+        }
+    }
+
+    /// The empty state renders inside a `NavigationStack` because that is where
+    /// it lives in production: outside one, the "See Blocked People" link —
+    /// the whole route back out of a block — renders disabled, and a reference
+    /// image showing a dead control would pin the wrong picture.
+    private func emptyState(hiddenByBlockCount: Int) -> some View {
+        NavigationStack {
+            panel {
+                PairsEmptyStateView(
+                    hiddenByBlockCount: hiddenByBlockCount,
+                    repository: FakeSocialRepository(),
+                    onInvite: {}
+                )
+            }
+        }
+    }
+
+    private func panel(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .padding(.cfSpacing16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Color.cfGroupedBackground)
+    }
+
+    // MARK: - Delivery states must not look alike
+
+    @Test(
+        "queued, confirmed, failed and nothing-recorded render as four different pictures",
+        arguments: [CFSnapshotVariant.light, .dark]
+    )
+    func deliveryStatesAreDistinct(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("nothing-recorded") { banner(.unknown) },
+                CFSnapshotCase("queued") { banner(.queued) },
+                CFSnapshotCase("confirmed") { banner(.confirmed) },
+                CFSnapshotCase("failed") { banner(.failed) },
+            ],
+            variant: variant,
+            size: bannerSize,
+            // 1% of a 360x200 banner is ~720 pixels at @2x — far more than
+            // antialiasing noise, far less than any real difference in symbol,
+            // copy, or the presence of a retry button.
+            minimumDivergence: 0.01
+        )
+    }
+
+    @Test("the safety delivery stack matches its approved reference", arguments: [
+        CFSnapshotVariant.light, .dark,
+    ])
+    func deliveryStackMatchesReference(variant: CFSnapshotVariant) throws {
+        let stack = panel {
+            VStack(spacing: .cfSpacing16) {
+                SafetyDeliveryBanner(state: .queued, subject: "Report", onRetry: {})
+                SafetyDeliveryBanner(state: .confirmed, subject: "Report", onRetry: {})
+                SafetyDeliveryBanner(state: .failed, subject: "Report", onRetry: {})
+            }
+        }
+        try runner().assertMatchesReference(
+            stack,
+            named: "safety-delivery-stack",
+            variant: variant,
+            size: bannerStackSize,
+            // SF Symbols and multi-line text antialias slightly differently
+            // between render environments; 2% absorbs that. A changed symbol,
+            // a lost retry button, or a copy edit moves far more than 2%.
+            tolerance: 0.02
+        )
+    }
+
+    // MARK: - Empty-because-blocked is not "no partners yet"
+
+    @Test(
+        "an empty partner list looks different when it is empty because of a block",
+        arguments: [CFSnapshotVariant.light, .dark]
+    )
+    func emptyStatesAreDistinct(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            // Only the two *facts* belong here. One block vs three blocks is
+            // the same designed state with a different number in it, and its
+            // singular/plural copy is already asserted by
+            // `BlockedPeopleSurfaceTests` — a snapshot of it would be
+            // duplicated coverage that fails on a wording change twice.
+            [
+                CFSnapshotCase("no-partners-yet") { emptyState(hiddenByBlockCount: 0) },
+                CFSnapshotCase("hidden-by-block") { emptyState(hiddenByBlockCount: 1) },
+            ],
+            variant: variant,
+            size: emptyStateSize,
+            minimumDivergence: 0.01
+        )
+    }
+
+    @Test("the partner empty states match their approved reference")
+    func emptyStatesMatchReference() throws {
+        let stack = NavigationStack {
+            panel {
+                VStack(spacing: .cfSpacing24) {
+                    PairsEmptyStateView(
+                        hiddenByBlockCount: 0,
+                        repository: FakeSocialRepository(),
+                        onInvite: {}
+                    )
+                    PairsEmptyStateView(
+                        hiddenByBlockCount: 2,
+                        repository: FakeSocialRepository(),
+                        onInvite: {}
+                    )
+                }
+            }
+        }
+        try runner().assertMatchesReference(
+            stack,
+            named: "pairs-empty-states",
+            variant: .light,
+            size: emptyStackSize,
+            tolerance: 0.02
+        )
+    }
+
+    // MARK: - Accessibility text size
+
+    /// Measured, not assumed. On a macOS host `\.dynamicTypeSize` is inert, so
+    /// the harness reports `hostDoesNotApplyDynamicType` and this asserts only
+    /// what it can honestly assert: the states are never *reported* as scaling
+    /// when they do not. On a host that honours Dynamic Type (the simulator
+    /// lane) the same call fails a state whose text is pinned to a point size.
+    @Test("no safety or partner state refuses to grow at accessibility sizes")
+    func statesScaleWithDynamicType() async throws {
+        let subject = try runner()
+        let cases: [(String, AnyView)] = [
+            ("queued", AnyView(banner(.queued))),
+            ("confirmed", AnyView(banner(.confirmed))),
+            ("failed", AnyView(banner(.failed))),
+            ("no-partners-yet", AnyView(emptyState(hiddenByBlockCount: 0))),
+            ("hidden-by-block", AnyView(emptyState(hiddenByBlockCount: 1))),
+        ]
+        for (name, view) in cases {
+            let outcome = await subject.dynamicTypeOutcome(for: view, width: bannerSize.width)
+            #expect(!outcome.isDefect, "\(name) does not grow at accessibility5")
+        }
+    }
+}

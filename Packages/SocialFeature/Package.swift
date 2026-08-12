@@ -42,6 +42,9 @@ let package = Package(
                 // values they render, so a failure that only exists in a model
                 // cannot pass as a failure the user is shown.
                 "DesignSystem",
+                // ...and through rendered pixels, so two safety facts that must
+                // not look alike are proved to not look alike (WP-SNAPSHOT-01).
+                .product(name: "DesignSystemSnapshotSupport", package: "DesignSystem"),
             ]
         ),
     ]
