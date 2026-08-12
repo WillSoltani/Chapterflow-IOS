@@ -31,6 +31,15 @@ public final class NotificationInboxModel {
     /// True when the inbox is rendered from cache because the network is unavailable.
     public private(set) var isOffline: Bool = false
 
+    /// What the app still owes for mark-all-read, or the terminal outcome the
+    /// user has not been told about yet.
+    ///
+    /// The repository retains an unacknowledged mark-all-read and replays it, so
+    /// this screen must say so. Reporting a plain failure while the app plans to
+    /// deliver the mutation anyway would tell the user the opposite of what
+    /// happens.
+    public private(set) var markAllReadClaim: MarkAllReadClaimState = .none
+
     // MARK: - Private
 
     private let repository: any NotificationInboxRepository
@@ -56,6 +65,16 @@ public final class NotificationInboxModel {
             }
         }
 
+        await load(generation: generation)
+        // The fetch may have settled an owed mark-all-read (delivered, dropped
+        // as superseded, or given up on). Re-read it so the screen reports the
+        // same thing the repository decided.
+        let claim = await repository.markAllReadClaimState()
+        guard lifecycleGeneration == generation, !Task.isCancelled else { return }
+        markAllReadClaim = claim
+    }
+
+    private func load(generation: Int) async {
         do {
             let response = try await repository.fetchNotifications()
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
@@ -78,7 +97,7 @@ public final class NotificationInboxModel {
     }
 
     /// Optimistically marks all notifications as read, then confirms with the server.
-    /// Rolls back on failure.
+    /// Rolls back on failure — and says whether the mutation is still owed.
     public func markAllRead() async {
         guard unreadCount > 0 else { return }
         let generation = lifecycleGeneration
@@ -102,18 +121,48 @@ public final class NotificationInboxModel {
         do {
             try await repository.markAllRead()
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
+            markAllReadClaim = .none
         } catch let appError as AppError {
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
-            // Roll back on failure
-            notifications = previousNotifications
-            unreadCount = previousUnreadCount
-            error = appError
+            await reportFailedMarkAllRead(
+                appError,
+                previousNotifications: previousNotifications,
+                previousUnreadCount: previousUnreadCount,
+                generation: generation
+            )
         } catch {
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
-            notifications = previousNotifications
-            unreadCount = previousUnreadCount
-            self.error = .offline
+            await reportFailedMarkAllRead(
+                .offline,
+                previousNotifications: previousNotifications,
+                previousUnreadCount: previousUnreadCount,
+                generation: generation
+            )
         }
+    }
+
+    /// Replays a retained mark-all-read at the user's request, re-scoping it to
+    /// everything currently on screen.
+    public func retryMarkAllRead() async {
+        await markAllRead()
+    }
+
+    /// Cancels the owed mark-all-read, so a mutation the user has decided
+    /// against can never land later on an unrelated inbox open.
+    public func cancelMarkAllRead() async {
+        let generation = lifecycleGeneration
+        await repository.discardMarkAllReadClaim()
+        guard lifecycleGeneration == generation else { return }
+        markAllReadClaim = .none
+    }
+
+    /// Acknowledges a mark-all-read that ended without being delivered, once the
+    /// user has been shown it.
+    public func dismissMarkAllReadNotice() async {
+        let generation = lifecycleGeneration
+        await repository.acknowledgeMarkAllReadResolution()
+        guard lifecycleGeneration == generation else { return }
+        markAllReadClaim = .none
     }
 
     /// Invalidates in-flight results and clears every account-private value.
@@ -124,6 +173,29 @@ public final class NotificationInboxModel {
         isLoading = false
         error = nil
         isOffline = false
+        // The durable claim stays with its own account scope; only this screen's
+        // view of it is cleared.
+        markAllReadClaim = .none
+    }
+
+    // MARK: - Failure reporting
+
+    /// Restores server truth (the items are still unread) and reports the
+    /// mutation's real fate: retained work is announced as retained, and only a
+    /// dead end is reported as a plain failure.
+    private func reportFailedMarkAllRead(
+        _ appError: AppError,
+        previousNotifications: [AppNotification],
+        previousUnreadCount: Int,
+        generation: Int
+    ) async {
+        notifications = previousNotifications
+        unreadCount = previousUnreadCount
+
+        let claim = await repository.markAllReadClaimState()
+        guard lifecycleGeneration == generation, !Task.isCancelled else { return }
+        markAllReadClaim = claim
+        error = claim == .retained ? nil : appError
     }
 
     // MARK: - Deep-link routing

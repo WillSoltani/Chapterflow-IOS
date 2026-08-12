@@ -37,6 +37,12 @@ private actor SuspendedNotificationInboxRepository: NotificationInboxRepository 
 
     func markAllRead() async throws {}
 
+    func markAllReadClaimState() async -> MarkAllReadClaimState { .none }
+
+    func discardMarkAllReadClaim() async {}
+
+    func acknowledgeMarkAllReadResolution() async {}
+
     func waitUntilFetchStarts() async {
         if fetchContinuation != nil { return }
         await withCheckedContinuation { continuation in

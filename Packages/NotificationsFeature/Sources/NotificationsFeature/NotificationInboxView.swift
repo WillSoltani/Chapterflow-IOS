@@ -55,6 +55,14 @@ public struct NotificationInboxView: View {
 
     @ViewBuilder
     private var content: some View {
+        VStack(spacing: 0) {
+            markAllReadNotice
+            stateContent
+        }
+    }
+
+    @ViewBuilder
+    private var stateContent: some View {
         if model.isLoading && model.notifications.isEmpty {
             loadingView
         } else if let error = model.error, model.notifications.isEmpty {
@@ -146,6 +154,83 @@ public struct NotificationInboxView: View {
         .accessibilityLabel("No notifications yet")
     }
 
+    // MARK: - Owed mark-all-read
+
+    /// Says what the app owes for mark-all-read, because the repository retains
+    /// the mutation and replays it. Without this the screen would report a plain
+    /// failure while the app quietly went on to apply the change.
+    @ViewBuilder
+    private var markAllReadNotice: some View {
+        switch model.markAllReadClaim {
+        case .none:
+            EmptyView()
+        case .retained:
+            noticeBanner(
+                symbol: "clock.arrow.circlepath",
+                title: "Mark all read is saved",
+                message: "Nothing is marked read yet. We'll finish it the next time you're online.",
+                primary: ("Try Again", { await model.retryMarkAllRead() }),
+                secondary: ("Cancel", { await model.cancelMarkAllRead() })
+            )
+        case .supersededByNewerNotifications:
+            noticeBanner(
+                symbol: "bell.badge",
+                title: "Mark all read didn't run",
+                message: "New notifications arrived first, so we left everything unread rather than "
+                    + "clearing something you haven't seen.",
+                primary: ("Mark All Read", { await model.retryMarkAllRead() }),
+                secondary: ("Dismiss", { await model.dismissMarkAllReadNotice() })
+            )
+        case .abandoned:
+            noticeBanner(
+                symbol: "exclamationmark.triangle",
+                title: "Couldn't mark all read",
+                message: "Nothing was changed. You can try again.",
+                primary: ("Try Again", { await model.retryMarkAllRead() }),
+                secondary: ("Dismiss", { await model.dismissMarkAllReadNotice() })
+            )
+        }
+    }
+
+    private func noticeBanner(
+        symbol: String,
+        title: String,
+        message: String,
+        primary: (title: String, action: @Sendable () async -> Void),
+        secondary: (title: String, action: @Sendable () async -> Void)
+    ) -> some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+                Image(systemName: symbol)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: .cfSpacing4) {
+                    Text(title)
+                        .font(.cf(.subhead))
+                        .foregroundStyle(Color.cfLabel)
+                    Text(message)
+                        .font(.cf(.footnote))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(title). \(message)")
+
+            HStack(spacing: .cfSpacing16) {
+                Button(primary.title) { Task { await primary.action() } }
+                    .buttonStyle(.bordered)
+                Button(secondary.title) { Task { await secondary.action() } }
+                    .buttonStyle(.borderless)
+                Spacer(minLength: 0)
+            }
+            .font(.cf(.subhead))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.cfSpacing16)
+        .background(Color.cfSecondaryBackground)
+    }
+
     private var offlineBanner: some View {
         HStack(spacing: .cfSpacing8) {
             Image(systemName: "wifi.slash")
@@ -168,13 +253,15 @@ public struct NotificationInboxView: View {
 private func makeModel(
     notifications: [AppNotification] = sampleNotifications,
     unreadCount: Int = 2,
-    shouldThrow: Bool = false
+    shouldThrow: Bool = false,
+    claimState: MarkAllReadClaimState = .none
 ) -> NotificationInboxModel {
     let repo = FakeNotificationInboxRepository(
         notifications: notifications,
         unreadCount: unreadCount
     )
     repo.shouldThrow = shouldThrow
+    repo.stubbedClaimState = claimState
     return NotificationInboxModel(repository: repo)
 }
 
@@ -242,6 +329,23 @@ private let sampleNotifications: [AppNotification] = [
 
 #Preview("Inbox — empty") {
     NotificationInboxView(model: makeModel(notifications: [], unreadCount: 0), onOpenURL: { _ in })
+}
+
+#Preview("Inbox — mark all read saved") {
+    NotificationInboxView(model: makeModel(claimState: .retained), onOpenURL: { _ in })
+}
+
+#Preview("Inbox — mark all read superseded (XXL)") {
+    NotificationInboxView(
+        model: makeModel(claimState: .supersededByNewerNotifications),
+        onOpenURL: { _ in }
+    )
+    .dynamicTypeSize(.accessibility3)
+}
+
+#Preview("Inbox — mark all read gave up (dark)") {
+    NotificationInboxView(model: makeModel(claimState: .abandoned), onOpenURL: { _ in })
+        .preferredColorScheme(.dark)
 }
 
 #Preview("Inbox — offline cache") {
