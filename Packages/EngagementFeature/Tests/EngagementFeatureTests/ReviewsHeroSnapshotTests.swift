@@ -1,0 +1,148 @@
+// Rendered evidence that the Reviews hub's four answers are four pictures.
+//
+// What is here, and why it is not a model test
+// --------------------------------------------
+// `ReviewsModelStateTests` already proves the model reaches `.loaded(0, _)`,
+// `.offline`, and `.error` for the right reasons. None of that survives contact
+// with the screen: if "all caught up" and "we couldn't load your cards" ever
+// render as the same calm card, every one of those assertions still passes, and
+// the user is told their deck is empty when the truth is the app has no idea.
+// That confusion is the defect. It is visible only in pixels.
+//
+// No committed reference lives here, deliberately
+// -----------------------------------------------
+// Three of the four heroes are built on `CFEmptyState` / `CFErrorState`, which
+// wrap `ContentUnavailableView` — a system view whose exact layout moves
+// between OS point releases. A committed PNG of it would fail on an Xcode
+// bump with no regression behind it, and a lane that cries wolf gets disabled
+// and then rots. So the states are compared **against each other**, in the same
+// process, in the same environment: OS drift moves all four identically and
+// cancels out, while a state collapsing into another one does not. The
+// reference-pinning half of this package covers the solid-token surfaces, in
+// `DesignSystem` and `SocialFeature`, where a committed image is stable.
+//
+// Determinism: colour scheme, Dynamic Type, locale, calendar, time zone,
+// layout direction and render scale are pinned by `CFSnapshotVariant`; every
+// fixture below is a plain value with no clock, no network and no repository.
+
+import DesignSystem
+import DesignSystemSnapshotSupport
+import CoreKit
+import SwiftUI
+import Testing
+@testable import EngagementFeature
+
+@MainActor
+@Suite("Reviews deck answers are visually distinct")
+struct ReviewsHeroSnapshotTests {
+
+    private let heroSize = CGSize(width: 360, height: 380)
+
+    private func runner() throws -> CFSnapshotRunner {
+        try CFSnapshotRunner()
+    }
+
+    /// One hero on the surface it is shown on.
+    ///
+    /// `nextDue` is deliberately `nil` in the caught-up fixture: the populated
+    /// form renders `.relative(presentation: .named)`, which is derived from the
+    /// wall clock and would change what the picture says depending on the day
+    /// the suite runs. A snapshot that depends on today's date is a snapshot
+    /// that fails on a Tuesday.
+    private func hero(_ state: ReviewsModel.LoadState) -> some View {
+        ReviewsHeroView(loadState: state, onRetry: {})
+            .padding(.cfSpacing16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Color.cfGroupedBackground)
+    }
+
+    private var loadFailure: AppError {
+        .server(code: "reviews_unavailable", message: "", requestId: nil)
+    }
+
+    // MARK: - The four answers
+
+    @Test(
+        """
+        "cards due", "all caught up", "you're offline" and "we couldn't load \
+        your cards" render as four different pictures
+        """,
+        arguments: [CFSnapshotVariant.light, .dark]
+    )
+    func deckAnswersAreDistinct(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("cards-due") { hero(.loaded(dueCount: 7, nextDue: nil)) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("offline-unknown") { hero(.offline) },
+                CFSnapshotCase("load-failed") { hero(.error(loadFailure)) },
+                CFSnapshotCase("loading") { hero(.loading) },
+            ],
+            variant: variant,
+            size: heroSize,
+            minimumDivergence: 0.01
+        )
+    }
+
+    /// The single confusion this suite exists for, asserted on its own so a
+    /// failure names it directly instead of being one pair among ten.
+    ///
+    /// "Nothing is due" is a finished state. "We could not load your cards" is
+    /// an unknown one. Rendering them alike tells a user their work is done
+    /// when the app has no idea whether it is.
+    @Test("an empty deck never looks like a failed load", arguments: [
+        CFSnapshotVariant.light, .dark,
+    ])
+    func caughtUpIsNotAFailedLoad(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("load-failed") { hero(.error(loadFailure)) },
+            ],
+            variant: variant,
+            size: heroSize,
+            // A calm end state and a failure differ by symbol, colour, copy and
+            // a retry button. If they are within 2% of each other they are the
+            // same picture, whatever the code says.
+            minimumDivergence: 0.02
+        )
+    }
+
+    /// Offline is *unknown*, not empty. These two are the pair most likely to
+    /// collapse, because both are "there is nothing to show you right now".
+    @Test("an unknown deck never looks like an empty one", arguments: [
+        CFSnapshotVariant.light, .dark,
+    ])
+    func offlineIsNotEmpty(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("offline-unknown") { hero(.offline) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+            ],
+            variant: variant,
+            size: heroSize,
+            minimumDivergence: 0.02
+        )
+    }
+
+    // MARK: - Accessibility text size
+
+    /// Measured, not assumed. A macOS host does not apply Dynamic Type, so the
+    /// harness reports that rather than returning a verdict it did not earn;
+    /// on a host that does, this fails a hero whose text is pinned to a point
+    /// size.
+    @Test("no deck answer refuses to grow at accessibility sizes")
+    func heroesScaleWithDynamicType() async throws {
+        let subject = try runner()
+        let cases: [(String, ReviewsModel.LoadState)] = [
+            ("cards-due", .loaded(dueCount: 7, nextDue: nil)),
+            ("caught-up", .loaded(dueCount: 0, nextDue: nil)),
+            ("offline-unknown", .offline),
+            ("load-failed", .error(loadFailure)),
+        ]
+        for (name, state) in cases {
+            let outcome = await subject.dynamicTypeOutcome(for: hero(state), width: heroSize.width)
+            #expect(!outcome.isDefect, "\(name) does not grow at accessibility5")
+        }
+    }
+}

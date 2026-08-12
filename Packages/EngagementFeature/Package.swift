@@ -40,6 +40,10 @@ let package = Package(
                 .product(name: "Networking", package: "Networking"),
                 .product(name: "Persistence", package: "Persistence"),
                 .product(name: "SyncEngine", package: "SyncEngine"),
+                // Rendered evidence that the four deck answers ("cards due",
+                // "all caught up", "you're offline", "we couldn't load your
+                // cards") do not look alike (WP-SNAPSHOT-01).
+                .product(name: "DesignSystemSnapshotSupport", package: "DesignSystem"),
             ]
         ),
     ]
