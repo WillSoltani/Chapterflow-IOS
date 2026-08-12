@@ -236,6 +236,18 @@ public protocol SocialRepository: Sendable {
     @discardableResult
     func retryBlock(userId: String) async -> Bool
 
+    /// Retires the account-wide "your last report" pointer once the user has
+    /// seen what became of it, so the banner it drives is not permanent.
+    ///
+    /// Retires nothing else: a report the server has not applied keeps its
+    /// durable record and its per-person pointer, because its work is still owed
+    /// and the reported person's own screen must go on saying so.
+    ///
+    /// - Returns: whether the pointer is gone afterwards. `false` means the
+    ///   banner will be back and the caller must not imply it was dismissed.
+    @discardableResult
+    func retireLatestReport(reportKey: String) async -> Bool
+
     // MARK: - Referrals
 
     /// Fetches the authenticated user's referral programme profile.

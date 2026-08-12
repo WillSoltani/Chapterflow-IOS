@@ -214,6 +214,17 @@ public actor LiveSocialRepository: SocialRepository {
     /// it and post the same row twice. Recording it is what makes the block
     /// survive a kill — the failure the red proof for this package captured, where
     /// the block lived only in this actor's memory and was gone on relaunch.
+    ///
+    /// The enqueue happens INSIDE `commit`, not between `begin()` and it. The
+    /// permit's guarantee is that once `quiesce()`/`invalidate()` returns, no
+    /// prior-generation local commit is still running or can begin — and it can
+    /// only make that promise about work the commit is actually holding. A
+    /// durable write left outside it lands after the session was torn down, so
+    /// the commit then throws, the caller reports "Block not applied", and the
+    /// row drains anyway at the next sign-in; on the consented-erasure path it
+    /// lands after ``UserDataWipe/wipe(userId:context:)`` has already removed
+    /// this account's rows, and survives an erasure the user asked for. Inside,
+    /// the throw and the row are the same event: either both happen or neither.
     public func blockUser(userId: String) async throws {
         let ticket = try workPermit.begin()
         let mutationID = SafetyJournal.blockMutationID(
@@ -222,8 +233,8 @@ public actor LiveSocialRepository: SocialRepository {
             instanceID: instanceID,
             sequence: nextSequence()
         )
-        try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: true)
         try workPermit.commit(ticket) {
+            try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: true)
             localBlockedUserIds.insert(userId)
             localUnblockedUserIds.remove(userId)
         }
@@ -237,8 +248,8 @@ public actor LiveSocialRepository: SocialRepository {
             instanceID: instanceID,
             sequence: nextSequence()
         )
-        try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: false)
         try workPermit.commit(ticket) {
+            try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: false)
             localBlockedUserIds.remove(userId)
             localUnblockedUserIds.insert(userId)
         }
@@ -340,13 +351,17 @@ public actor LiveSocialRepository: SocialRepository {
             reason: reason.rawValue,
             details: details
         )
-        try journal.enqueueReport(
-            mutationID: SafetyJournal.reportMutationID(
-                accountID: journal.accountID ?? "", reportKey: key
-            ),
-            payload: payload
-        )
+        // Enqueued inside the permit for the same reason as a block: a report row
+        // written outside it lands after the session was quiesced, the commit then
+        // throws, and the user — told the report was not sent — files it again,
+        // leaving two reports queued for one complaint.
         try workPermit.commit(ticket) {
+            try journal.enqueueReport(
+                mutationID: SafetyJournal.reportMutationID(
+                    accountID: journal.accountID ?? "", reportKey: key
+                ),
+                payload: payload
+            )
             // Remembered on disk so the outcome stays answerable after this
             // screen — and this launch — is gone. Without it the only state a
             // report can ever be seen in is the one it starts in.
@@ -370,18 +385,27 @@ public actor LiveSocialRepository: SocialRepository {
     /// control that does nothing. Returns whether anything was actually re-armed.
     @discardableResult
     public func retryReport(reportKey: String) async -> Bool {
-        rearm { journal.rearmReport(reportKey: reportKey) }
+        underPermit { journal.rearmReport(reportKey: reportKey) }
     }
 
     /// The same for a refused block or unblock.
     @discardableResult
     public func retryBlock(userId: String) async -> Bool {
-        rearm { journal.rearmBlock(userID: userId) }
+        underPermit { journal.rearmBlock(userID: userId) }
     }
 
-    /// Re-arms under the session permit: retrying is a durable write, and account
-    /// A's held work must never be re-armed after B has taken the session.
-    private func rearm(_ operation: () -> Bool) -> Bool {
+    @discardableResult
+    public func retireLatestReport(reportKey: String) async -> Bool {
+        underPermit { journal.retireLatestReport(reportKey: reportKey) }
+    }
+
+    /// Runs one non-suspending durable local write under the session permit.
+    ///
+    /// Every durable write in this repository goes through the permit, not just
+    /// the ones that create work: retrying is a durable write, and account A's
+    /// held work must never be re-armed — or retired — after B has taken the
+    /// session.
+    private func underPermit(_ operation: () -> Bool) -> Bool {
         guard let ticket = try? workPermit.begin() else { return false }
         return (try? workPermit.commit(ticket, operation)) ?? false
     }

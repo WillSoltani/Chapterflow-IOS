@@ -359,6 +359,23 @@ public actor FakeSocialRepository: SocialRepository {
         return true
     }
 
+    /// Mirrors the live retirement: the account-wide pointer goes only while it
+    /// still names this report, and a report the server has not applied keeps its
+    /// per-person pointer and its state so its own screen goes on saying so.
+    @discardableResult
+    public func retireLatestReport(reportKey: String) async -> Bool {
+        guard let stored = storedLatestReportKey else { return true }
+        guard stored == reportKey else { return false }
+        storedLatestReportKey = nil
+        if reportStates[reportKey] == .confirmed {
+            reportStates[reportKey] = nil
+            for (target, key) in storedLatestReportKeyByTarget where key == reportKey {
+                storedLatestReportKeyByTarget[target] = nil
+            }
+        }
+        return true
+    }
+
     /// Drives what a later delivery-state read reports, so a test can exercise
     /// the queued, confirmed, and refused branches without a network.
     public func setSimulatedServerAnswer(_ state: SafetyDeliveryState) {

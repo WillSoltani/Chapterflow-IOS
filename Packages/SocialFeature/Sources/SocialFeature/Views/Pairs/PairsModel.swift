@@ -108,6 +108,20 @@ public final class PairsModel {
     // MARK: - Accept invite
 
     /// Returns the accepted pair on success so the caller can navigate to it.
+    ///
+    /// An invite is the sibling entry point into ``pairs``: it appends straight
+    /// to the list, so the filter `load()` applies to a fetched list never sees
+    /// it. A blocked person who sends an invite code or an invite deep link
+    /// would otherwise walk back onto this surface — name, avatar, streak, and,
+    /// being `.active`, a live Send-a-Nudge — until the next `load()`, which is
+    /// precisely the guarantee this package's red proof was built around.
+    ///
+    /// So an invite from someone the user has blocked is REFUSED and the reason
+    /// is said out loud, rather than silently swallowed: the user chose to keep
+    /// this person away, and a partnership that exists but is invisible is its
+    /// own kind of lie. The durable set is re-read here rather than trusted from
+    /// the last `load()`, because this screen is reachable by deep link before
+    /// any load has run.
     @discardableResult
     public func acceptInvite(code: String) async throws -> ReadingPair {
         isAccepting = true
@@ -118,6 +132,18 @@ public final class PairsModel {
             throw AppError.invalidInput("Please enter an invite code.")
         }
         let pair = try await repository.acceptInvite(code: trimmed)
+        blockedUserIds = await repository.blockedUserIds()
+        guard !blockedUserIds.contains(pair.partnerId) else {
+            // Never rendered, and counted as hidden so the empty state says it is
+            // empty BECAUSE of a block rather than for want of a partner.
+            if pairs.contains(where: { $0.partnerId == pair.partnerId }) {
+                pairs.removeAll { $0.partnerId == pair.partnerId }
+            }
+            hiddenByBlockCount += 1
+            throw AppError.invalidInput(
+                "You blocked this person. Unblock them from their profile before pairing."
+            )
+        }
         // Refresh the full list after accepting.
         if let idx = pairs.firstIndex(where: { $0.partnerId == pair.partnerId }) {
             pairs[idx] = pair
@@ -281,6 +307,28 @@ public final class PairsModel {
         guard let key = lastReportKey else { return }
         _ = await repository.retryReport(reportKey: key)
         lastReportState = await repository.reportDeliveryState(reportKey: key)
+    }
+
+    /// Retires the account-wide report banner.
+    ///
+    /// This surface's banner is sourced from the account's most recent report
+    /// WHOEVER it named, and nothing ever consumed that pointer, so the first
+    /// report a user ever files pinned a banner to the top of Reading Partners
+    /// for good — about a person who need not be a partner at all. Dismissing
+    /// retires the pointer durably; the report itself, its record and the
+    /// reported person's own banner are untouched unless the server applied it,
+    /// in which case nothing is owed and all three go together.
+    ///
+    /// The banner is cleared here only if the retirement actually landed. A
+    /// dismissal that will not survive the launch must not look like one that
+    /// will.
+    @discardableResult
+    public func dismissLastReport() async -> Bool {
+        guard let key = lastReportKey else { return false }
+        guard await repository.retireLatestReport(reportKey: key) else { return false }
+        lastReportKey = nil
+        lastReportState = .unknown
+        return true
     }
 
     /// What the server said about blocking one partner.

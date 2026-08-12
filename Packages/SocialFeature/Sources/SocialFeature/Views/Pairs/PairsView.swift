@@ -115,19 +115,52 @@ public struct PairsView: View {
         }
     }
 
+    // MARK: - The account-wide report banner
+
+    /// Whether the account-wide banner is on screen for a given delivery state.
+    ///
+    /// A function of the state rather than a property, so the rule can be
+    /// asserted without a rendered view: this banner had no way off the screen
+    /// at all, and a test has to be able to prove the answer moves.
+    static func showsReportBanner(_ state: SafetyDeliveryState) -> Bool {
+        state != .unknown
+    }
+
+    /// The banner, with the dismissal it lacked.
+    ///
+    /// It speaks for the account's most recent report whoever it named — which
+    /// is deliberate, so an outcome is reachable after the screen that filed it
+    /// is gone, and is exactly why it needs a way out: without one it is pinned
+    /// here from the first report a user ever files until the account ends,
+    /// possibly about somebody who is not a partner.
+    private var reportBanner: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            SafetyDeliveryBanner(
+                state: model.lastReportState,
+                subject: "Report",
+                onRetry: { Task { await model.retryLastReport() } }
+            )
+            Button("Dismiss") {
+                Task { await model.dismissLastReport() }
+            }
+            .buttonStyle(.plain)
+            .font(.cfSubheadline)
+            .foregroundStyle(Color.cfAccent)
+            .frame(minHeight: 44, alignment: .leading)
+            .accessibilityLabel("Dismiss this report update")
+            .accessibilityHint("Stops it from showing at the top of Reading Partners.")
+        }
+    }
+
     // MARK: - Loaded list
 
     private var loadedList: some View {
         List {
-            if model.lastReportState != .unknown {
+            if Self.showsReportBanner(model.lastReportState) {
                 Section {
-                    SafetyDeliveryBanner(
-                        state: model.lastReportState,
-                        subject: "Report",
-                        onRetry: { Task { await model.retryLastReport() } }
-                    )
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                    reportBanner
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
             }
 

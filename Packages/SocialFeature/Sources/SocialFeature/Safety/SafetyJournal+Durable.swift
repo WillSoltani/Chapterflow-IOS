@@ -39,6 +39,13 @@ extension SafetyJournal {
         return accountKey(named: "social.safety.latest-report.\(targetUserID)")
     }
 
+    /// Where every per-person report pointer for this account lives. The
+    /// account-wide key is this without the trailing dot, so the prefix selects
+    /// the per-person rows and only those.
+    private var latestReportTargetPointerPrefix: String? {
+        accountKey(named: "social.safety.latest-report.")
+    }
+
     private func accountKey(named name: String) -> String? {
         guard let accountID, !accountID.isEmpty else { return nil }
         return AccountScopedCache.key(userId: accountID, name: name)
@@ -108,6 +115,51 @@ extension SafetyJournal {
             return nil
         }
         return value
+    }
+
+    /// Retires the account-wide "your last report" pointer, so the banner it
+    /// drives stops being permanent.
+    ///
+    /// Blocks got a retirement discipline — an acknowledgement is consumed by the
+    /// authoritative list read that supersedes it — and reports had none. Nothing
+    /// ever consumed this pointer or the `.safetyReport` record behind it, so the
+    /// top of Reading Partners carried a banner about the account's first ever
+    /// report for the life of the account, on a surface the reported person need
+    /// not even appear on.
+    ///
+    /// Retiring is deliberately narrow. Only the ACCOUNT-WIDE pointer goes, and
+    /// only while it still names `reportKey` — a report filed since is a
+    /// different fact and must not be swallowed by a stale dismissal.
+    ///
+    /// The `.safetyReport` record and the per-person pointers go too, but only
+    /// for a report the server APPLIED: nothing about it is owed and nothing is
+    /// refused, so nothing is lost, and without that one ledger row would
+    /// accumulate per report forever. A queued or refused report keeps both — its
+    /// work is still owed, and the reported person's own screen has to go on
+    /// saying so, with its retry intact.
+    ///
+    /// - Returns: whether the pointer is gone afterwards. `false` means the
+    ///   banner will be back, and the caller must not pretend otherwise.
+    @discardableResult
+    func retireLatestReport(reportKey: String) -> Bool {
+        guard let container, let accountID, !accountID.isEmpty, !reportKey.isEmpty,
+              let accountWideKey = latestReportPointerKey(targetUserID: nil) else { return false }
+        let context = ModelContext(container)
+        guard let row = Self.cachedRow(key: accountWideKey, in: context) else { return true }
+        guard row.value == reportKey else { return false }
+        context.delete(row)
+        if reportState(reportKey: reportKey) == .confirmed {
+            MutationOutcomeLedger.stageConsume(
+                userId: accountID, kind: .safetyReport, subjectIds: [reportKey], in: context
+            )
+            if let prefix = latestReportTargetPointerPrefix {
+                for pointer in Self.cachedRows(prefix: prefix, in: context)
+                where pointer.value == reportKey {
+                    context.delete(pointer)
+                }
+            }
+        }
+        return (try? context.save()) != nil
     }
 
     /// Upserts one durable account-scoped value. `false` when it did not land —
@@ -227,5 +279,12 @@ extension SafetyJournal {
         )
         descriptor.fetchLimit = 1
         return (try? context.fetch(descriptor))?.first
+    }
+
+    static func cachedRows(prefix: String, in context: ModelContext) -> [CachedKeyValue] {
+        let descriptor = FetchDescriptor<CachedKeyValue>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        )
+        return (try? context.fetch(descriptor)) ?? []
     }
 }
