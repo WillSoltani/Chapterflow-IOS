@@ -1,0 +1,248 @@
+import XCTest
+
+/// The reading surface: entering it, reading the position it reports, and the
+/// four product paths that are supposed to move that position.
+///
+/// Split out of ``JourneyRobot`` (which keeps the waiting and budget vocabulary
+/// these helpers are built from) so the reader's own vocabulary can grow with
+/// the reader.
+extension JourneyRobot {
+
+    // MARK: - Detail → Reader
+
+    /// Taps the detail screen's primary action and waits for a *loaded* reader.
+    ///
+    /// The chapter title is a reader-only string: it is not on the detail screen
+    /// or in the catalog, so asserting it proves the reader opened and resolved
+    /// its chapter rather than proving a cover was pushed.
+    func startReading(file: StaticString = #file, line: UInt = #line) {
+        tap(detailPrimaryAction, "the detail primary action", file: file, line: line)
+        waitUntil("the reader to load its chapter", timeout: 40, file: file, line: line) {
+            self.app.staticTexts[JourneyRobot.chapterTitle].exists
+                && self.positionScrubber.exists
+        }
+    }
+
+    /// The reader's own position control (`ChapterScrubberView`), whose
+    /// accessibility value is the read percentage the model actually computed.
+    var positionScrubber: XCUIElement {
+        app.sliders["Chapter position"]
+    }
+
+    var positionValue: String {
+        (positionScrubber.value as? String) ?? ""
+    }
+
+    /// The read percentage the scrubber is currently reporting, as an integer.
+    ///
+    /// `ChapterScrubberView` publishes `"<n> percent read"`, computed by
+    /// `ReaderModel.didScrollToBlock` as `(topBlockIndex + 1) / blockCount` —
+    /// so this is the model's own measurement, not the test's.
+    var positionPercent: Int {
+        Int(positionValue.prefix { $0.isNumber }) ?? 0
+    }
+
+    // MARK: - Reading by scrolling
+
+    /// Reads forward by `swipes` real scrolls, then waits for the model to have
+    /// re-derived the read percentage from the block now on top.
+    ///
+    /// Scrolling, not a programmatic seek: this is the action a reader performs,
+    /// and it is what drives `ReaderModel.didScrollToBlock` — the same path that
+    /// banks reading time and schedules the durable position write.
+    ///
+    /// Currently blocked by `READER-SCROLL-STALL`; the journeys that call it are
+    /// skipped with the defect named. It is kept exactly as it would run so that
+    /// re-enabling them is one constant, not a rewrite.
+    func readForward(
+        swipes: Int = 3,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) {
+        let before = positionValue
+        let content = app.scrollViews.firstMatch
+        waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
+            content.exists && content.isHittable && self.positionScrubber.exists
+        }
+        for _ in 0..<swipes { dragContentUp(file: file, line: line) }
+        waitUntil(
+            "the reader's read percentage to move away from \(before)",
+            timeout: 8,
+            file: file,
+            line: line
+        ) {
+            !self.positionValue.isEmpty && self.positionValue != before
+        }
+    }
+
+    /// Keeps reading forward until `condition` holds or the reader stops moving.
+    ///
+    /// The loop terminates on the **product's own signal**, not on a constant:
+    /// it stops once the read percentage has failed to move across
+    /// ``stallTolerance`` consecutive drags, which is what "the reader is at the
+    /// end of what scrolling can reach" looks like from outside. So a regression
+    /// that stops the reader advancing fails here, and a chapter that simply
+    /// needs more scrolling gets it.
+    ///
+    /// The absolute ceiling is derived from the chapter actually loaded
+    /// (``measuredBlockCount()`` × ``dragsPerBlockCeiling``), not chosen: it
+    /// exists only so a pathological app cannot loop forever, and it sits far
+    /// above the ~1 drag per block this content needs.
+    ///
+    /// The terminal check is a **bounded expectation**, not an immediate read:
+    /// the last drag has to be committed by SwiftUI before its effect can be
+    /// asserted, and `waitUntil` also dumps the on-screen hierarchy on failure,
+    /// so an exhausted journey tells the next reader what it was looking at.
+    func readForward(
+        until description: String,
+        file: StaticString = #file,
+        line: UInt = #line,
+        condition: @escaping () -> Bool
+    ) {
+        let content = app.scrollViews.firstMatch
+        waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
+            content.exists && content.isHittable && self.positionScrubber.exists
+        }
+        let ceiling = (measuredBlockCount() ?? 40) * Self.dragsPerBlockCeiling
+        var lastPosition = positionValue
+        var stalledDrags = 0
+        var drags = 0
+
+        while drags < ceiling, stalledDrags < Self.stallTolerance {
+            if condition() { return }
+            guard checkBudget("reading forward towards \(description)", file: file, line: line) else {
+                return
+            }
+            dragContentUp(file: file, line: line)
+            drags += 1
+            let now = positionValue
+            if now == lastPosition {
+                stalledDrags += 1
+            } else {
+                stalledDrags = 0
+                lastPosition = now
+            }
+        }
+
+        waitUntil(
+            "\(description) — the reader stopped advancing at \(positionValue) "
+                + "after \(drags) scrolls (ceiling \(ceiling))",
+            timeout: 8,
+            file: file,
+            line: line,
+            condition
+        )
+    }
+
+    /// The number of blocks the loaded chapter actually produced.
+    ///
+    /// Derived from the product's own arithmetic rather than from the fixture:
+    /// a chapter opens with block 0 on top, so the first percentage the scrubber
+    /// reports is `1 / blockCount`. Reading it back gives every bound in this
+    /// file a real relationship to the content on screen instead of a constant.
+    /// Returns `nil` before the reader has measured anything.
+    func measuredBlockCount() -> Int? {
+        let percent = positionPercent
+        guard percent > 0 else { return nil }
+        return Int((100.0 / Double(percent)).rounded())
+    }
+
+    /// Consecutive drags with no position change that mean "this is as far as
+    /// scrolling goes". Three, so one dropped frame or one coalesced scroll
+    /// event cannot end the loop early.
+    static let stallTolerance = 3
+
+    /// Ceiling multiplier for ``readForward(until:)``: at most this many drags
+    /// per block of loaded content. One drag covers ~27 % of the screen, which
+    /// is more than a block's height in this content, so four is a ceiling
+    /// rather than an expectation — the stall detector normally ends the loop
+    /// long before it.
+    static let dragsPerBlockCeiling = 4
+
+    // Every other way to move this reader was tried and measured, and the
+    // results are recorded here because the next reader will try the same ones:
+    //
+    // - `positionScrubber.adjust(toNormalizedSliderPosition:)` DISMISSES the
+    //   reader — the failure dump shows Book Detail with no slider, 2 runs of 2.
+    // - Pressing and dragging the slider's TRACK does not move a SwiftUI
+    //   `Slider` at all; its drag only starts on the thumb.
+    // - Driving `ReaderControlsModel.pendingScrollAnchor` (what the scrubber's
+    //   own `onSeek` writes) through a temporary DEBUG control in `ReaderToolbar`
+    //   left the read percentage at the opening 4 % for 15 s. That is
+    //   `READER-SEEK-DEAD` in docs/PerfBudget.md: the seam worked, the product
+    //   did not, so it is a defect and not a missing test affordance. The
+    //   control was removed rather than shipped — a control that appears to do
+    //   something must actually do it.
+    //
+    // None is kept as code: a helper that cannot move the reader is exactly the
+    // silent no-op this file exists to forbid.
+    //
+    // The two product paths that ARE driveable from outside — paging through the
+    // chapter, and jumping to a note from the highlights list — are kept as real
+    // helpers below and in `JourneyRobot+Annotations.swift`, because a UI test
+    // can perform them without any seam at all. Both are measured by
+    // ``ReaderPositionPathsJourneyTests``.
+
+    /// One controlled upward drag inside the reading column.
+    ///
+    /// Deliberately not `XCUIElement.swipeUp()`. That flicks from the scroll
+    /// view's centre, which on this layout sits at the reader's own control bar,
+    /// and was observed to leave the reader's position untouched. This drag is
+    /// anchored in the text band between the progress bar and the toolbar —
+    /// where a reader's thumb actually goes.
+    private func dragContentUp(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("dragging the reading column up", file: file, line: line) else { return }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+        start.press(forDuration: 0.15, thenDragTo: end)
+    }
+
+    /// Dismisses the reader through its own Done affordance, which is the exit
+    /// path that commits the reader's position, reading time and cursor.
+    func closeReader(file: StaticString = #file, line: UInt = #line) {
+        tap(app.buttons["Close reader"], "the reader's Done button", file: file, line: line)
+        waitUntil("the reader to dismiss", file: file, line: line) {
+            !self.positionScrubber.exists
+        }
+    }
+
+    // MARK: - Reading by paging
+
+    /// The reader's own reading-mode toggle, labelled by the mode it switches
+    /// *to* (`ReaderToolbar.readingModeButton`).
+    var switchToPagesButton: XCUIElement {
+        app.buttons["Switch to paginated reading"]
+    }
+
+    var switchToScrollButton: XCUIElement {
+        app.buttons["Switch to scroll reading"]
+    }
+
+    /// Puts the reader into paginated mode through its own control.
+    ///
+    /// The wait is on the toggle having flipped to offering the *other* mode,
+    /// which is the product saying it changed mode — not on the tap having been
+    /// delivered.
+    func switchToPaginatedReading(file: StaticString = #file, line: UInt = #line) {
+        tap(switchToPagesButton, "the reader's reading-mode toggle", file: file, line: line)
+        waitUntil("the reader to be in paginated mode", file: file, line: line) {
+            self.switchToScrollButton.exists
+        }
+    }
+
+    /// Turns one page forward in paginated mode.
+    ///
+    /// A horizontal swipe is what a reader does to a `TabView(.page)`; unlike
+    /// the vertical drag it does not touch the scroll-view layout that
+    /// `READER-SCROLL-STALL` wedges.
+    func turnPageForward(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("turning a page forward", file: file, line: line) else { return }
+        app.swipeLeft()
+    }
+
+    /// A chapter block, by the fixture text it renders. Used to prove which part
+    /// of the chapter is actually on screen after a page turn.
+    func chapterBlock(_ text: String) -> XCUIElement {
+        app.staticTexts[text]
+    }
+}

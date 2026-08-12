@@ -108,10 +108,10 @@ final class ExactResumeJourneyTests: JourneyTestCase {
     /// The half that cannot run: the same book, chapter **and read position**.
     ///
     /// The package's highest-value assertion, kept exactly as it would run. It
-    /// needs a real mid-chapter position, and nothing available to a UI test
-    /// moves this reader's position — see
-    /// ``JourneyTestCase/skipBlockedByReaderPosition(_:)`` for the three routes
-    /// that were measured and the two defects they landed on.
+    /// needs a real mid-chapter position, and no product path moves this
+    /// reader's position — see
+    /// ``JourneyTestCase/skipBlockedByReaderPosition(_:)`` for the four routes
+    /// that were measured and the three defects they landed on.
     func testTheExactReadPositionSurvivesRelaunch() throws {
         try skipBlockedByReaderPosition(
             "reading forward to a mid-chapter position before relaunching"

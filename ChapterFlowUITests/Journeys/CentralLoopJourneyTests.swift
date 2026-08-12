@@ -21,12 +21,15 @@ import XCTest
 /// That test is left exactly as it is; this file adds the depth it never had.
 ///
 /// **Status: the read-to-quiz journey is blocked in the product.** Reaching the
-/// quiz CTA requires the read percentage to pass 0.85; nothing available to a UI
-/// test moves this reader's read percentage at all — scrolling wedges the app
+/// quiz CTA requires the read percentage to pass 0.85; no product path moves
+/// this reader's read percentage at all — scrolling wedges the app
 /// (`READER-SCROLL-STALL`), the scrubber's synthesised drag dismisses the
-/// reader, and the scrubber's own seek path never republishes the top block
-/// (`READER-SEEK-DEAD`). All three are measured; see
-/// `JourneyTestCase.skipBlockedByReaderPosition` and `docs/PerfBudget.md`. The
+/// reader, the scrubber's own seek path never republishes the top block
+/// (`READER-SEEK-DEAD`), the highlights list's jump lands on that same dead
+/// write, and paginated mode turns pages while banking nothing
+/// (`READER-PAGEMODE-POSITION-DEAD`). All four are measured; see
+/// `JourneyTestCase.skipBlockedByReaderPosition`,
+/// ``ReaderPositionPathsJourneyTests`` and `docs/PerfBudget.md`. The
 /// journey is kept whole and reports as skipped-with-the-defects-named rather
 /// than sitting red or being trimmed to the part that still passes.
 final class CentralLoopJourneyTests: JourneyTestCase {
@@ -132,7 +135,7 @@ final class CentralLoopJourneyTests: JourneyTestCase {
         // double-tap interval, so the second one necessarily arrives while the
         // cover is still presenting. The earlier shape here —
         // `if action.exists && action.isHittable { action.tap() }` — is the
-        // silent no-op this robot exists to forbid (`JourneyRobot` line 8): the
+        // silent no-op `JourneyRobot`'s own contract forbids: the
         // activity log for the passing run showed one tap, an existence check,
         // and then the reader being closed, so the test reported green having
         // performed the single tap it was written to rule out.
