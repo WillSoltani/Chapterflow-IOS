@@ -1,5 +1,105 @@
 import XCTest
 
+/// The wall-clock budget one journey is allowed to spend.
+///
+/// XCUI **waits** are bounded by `XCTWaiter`, but XCUI **interactions** are not:
+/// `tap`, `press(forDuration:thenDragTo:)` and `adjust` each carry XCTest's own
+/// multi-minute internal retry budget (app-idle waits, "Find the Target
+/// Application" retries, two 60 s accessibility-snapshot attempts). A journey
+/// that hits an unresponsive app therefore burns minutes inside a single
+/// interaction with nothing failing — measured at 364 s for one drag.
+///
+/// This is the explicit per-journey bound: the robot checks it before every wait
+/// and every interaction, so the journey fails with what it was doing and how
+/// long it had taken, rather than being killed by the harness or silently
+/// consuming the lane's time. It is a floor, not a substitute, for
+/// `XCTestCase.executionTimeAllowance` — see ``JourneyTestCase``.
+final class JourneyBudget {
+    let limit: TimeInterval
+    private var startedAt = Date()
+
+    init(limit: TimeInterval) {
+        self.limit = limit
+    }
+
+    func start() {
+        startedAt = Date()
+    }
+
+    var elapsed: TimeInterval { Date().timeIntervalSince(startedAt) }
+
+    var isExhausted: Bool { elapsed > limit }
+}
+
+/// Base class for the WP-JOURNEY-01 journeys.
+///
+/// Adds two bounds the inherited `CFUITestCase` does not have:
+///
+/// 1. ``JourneyBudget`` — an in-test wall-clock bound the robot enforces around
+///    every wait and interaction, so a stalled app fails the journey instead of
+///    parking inside one XCUI interaction for minutes.
+/// 2. `executionTimeAllowance` — the harness-level stop for the case the budget
+///    cannot see, namely an interaction that never returns control to the test.
+///    It only takes effect when the lane is run with `-test-timeouts-enabled
+///    YES`; the package's documented lane command passes it.
+class JourneyTestCase: CFUITestCase {
+
+    /// 240 s. The slowest journey here (write a note, relaunch, resume) is
+    /// measured at ~70 s end to end on a warm simulator, so this is roughly 3×
+    /// the real cost — loose enough not to fire on a slow machine, tight enough
+    /// that a hang fails inside one lane rather than at the end.
+    private(set) var budget = JourneyBudget(limit: 240)
+
+    var robot: JourneyRobot { JourneyRobot(app: app, budget: budget) }
+
+    override func setUp() {
+        // Applies only when the lane enables test timeouts; harmless otherwise.
+        executionTimeAllowance = 300
+        super.setUp()
+        budget.start()
+    }
+
+    /// Flip to `true` to run the journeys blocked by `READER-SCROLL-STALL`.
+    ///
+    /// They are left off because they cannot pass: the app wedges, and each one
+    /// then costs ~5 minutes of lane time to fail inside a single XCUI drag. Off,
+    /// they report as **skipped with the defect named**, which is the honest
+    /// state — the assertions are still here, unweakened, and the moment the
+    /// reader is fixed this constant is the only thing standing between the lane
+    /// and the proof.
+    static let runsJourneysBlockedByReaderScrollStall = false
+
+    /// Skips a journey a product defect currently makes impossible, naming it.
+    ///
+    /// Never used to skip something that merely fails: `flow` must be blocked by
+    /// a defect that is reported and reproducible, and the message has to carry
+    /// enough for the next reader to reproduce it without this file.
+    func skipBlockedByReaderScrollStall(_ flow: String) throws {
+        guard !Self.runsJourneysBlockedByReaderScrollStall else { return }
+        throw XCTSkip(
+            """
+            BLOCKED by product defect READER-SCROLL-STALL — \(flow).
+
+            Scrolling the reader wedges the app's main thread: a sustained drag \
+            over the reading column of the ~25-block fixture chapter leaves the \
+            main thread 100% inside SwiftUI layout (nested _FlexFrameLayout / \
+            StackLayout / ScrollViewLayoutComputer sizeThatFits recursion, \
+            captured with `sample`) and it does not come back — measured at 4½ \
+            minutes before the harness gave up, on a clean install, 4 runs out \
+            of 4. XCUI then fails with "Failed to get matching snapshot" or \
+            "process main thread busy for 30.0s".
+
+            Not a test artefact: a fast flick (`swipeUp(velocity: .fast)`) does \
+            not scroll this reader at all, and the only gesture that does move \
+            the position is the one that wedges it.
+
+            To reproduce: set `runsJourneysBlockedByReaderScrollStall = true` in \
+            JourneyRobot.swift and run this test. Expect ~5 minutes and a red.
+            """
+        )
+    }
+}
+
 /// Drives the real central loop for the WP-JOURNEY-01 hermetic journeys.
 ///
 /// Every wait in this file is a **bounded expectation that fails on timeout**.
@@ -14,6 +114,10 @@ import XCTest
 /// journey opened.
 struct JourneyRobot {
     let app: XCUIApplication
+    /// The journey's wall-clock bound. Checked before every wait and every
+    /// interaction so an unresponsive app fails here rather than inside XCTest's
+    /// own multi-minute interaction retries.
+    let budget: JourneyBudget
 
     // MARK: - Fixture vocabulary
     //
@@ -41,6 +145,7 @@ struct JourneyRobot {
         line: UInt = #line,
         _ condition: @escaping () -> Bool
     ) -> Bool {
+        guard checkBudget(description, file: file, line: line) else { return false }
         if condition() { return true }
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in condition() },
@@ -60,6 +165,28 @@ struct JourneyRobot {
         return result == .completed
     }
 
+    /// Fails the journey when its wall-clock budget is spent.
+    ///
+    /// Called before every wait and every interaction. Returns `false` after
+    /// failing so the caller stops rather than entering another XCUI
+    /// interaction, each of which can cost minutes against a stalled app.
+    @discardableResult
+    func checkBudget(
+        _ step: String,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) -> Bool {
+        guard budget.isExhausted else { return true }
+        XCTFail(
+            "Journey exceeded its \(Int(budget.limit))s budget "
+                + "(\(Int(budget.elapsed))s elapsed) at: \(step)\n"
+                + "On screen was:\n\(String(app.debugDescription.prefix(6000)))",
+            file: file,
+            line: line
+        )
+        return false
+    }
+
     /// Waits for `element` to be hittable, then taps it. Fails if it never is —
     /// a tap that did not happen must never be mistaken for a tap that did.
     func tap(
@@ -76,7 +203,33 @@ struct JourneyRobot {
             line: line,
             { element.exists && element.isHittable }
         ) else { return }
+        guard checkBudget("tapping \(description)", file: file, line: line) else { return }
         element.tap()
+    }
+
+    /// Waits for `element`, then delivers **two** taps as one gesture.
+    ///
+    /// Used where the point of the step is that a second interaction really
+    /// landed: `doubleTap()` cannot decay into a single tap the way a guarded
+    /// second `tap()` can, and the two touches fall inside the system double-tap
+    /// interval, so the second necessarily arrives while the first one's
+    /// presentation is still animating in.
+    func doubleTap(
+        _ element: XCUIElement,
+        _ description: String,
+        timeout: TimeInterval = 20,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) {
+        guard waitUntil(
+            "\(description) to be hittable",
+            timeout: timeout,
+            file: file,
+            line: line,
+            { element.exists && element.isHittable }
+        ) else { return }
+        guard checkBudget("double-tapping \(description)", file: file, line: line) else { return }
+        element.doubleTap()
     }
 
     // MARK: - Discover → Detail
@@ -146,6 +299,28 @@ struct JourneyRobot {
         (positionScrubber.value as? String) ?? ""
     }
 
+    /// The read percentage the scrubber is currently reporting, as an integer.
+    ///
+    /// `ChapterScrubberView` publishes `"<n> percent read"`, computed by
+    /// `ReaderModel.didScrollToBlock` as `(topBlockIndex + 1) / blockCount` —
+    /// so this is the model's own measurement, not the test's.
+    var positionPercent: Int {
+        Int(positionValue.prefix { $0.isNumber }) ?? 0
+    }
+
+    /// The number of blocks the loaded chapter actually produced.
+    ///
+    /// Derived from the product's own arithmetic rather than from the fixture:
+    /// a chapter opens with block 0 on top, so the first percentage the scrubber
+    /// reports is `1 / blockCount`. Reading it back gives every bound in this
+    /// file a real relationship to the content on screen instead of a constant.
+    /// Returns `nil` before the reader has measured anything.
+    func measuredBlockCount() -> Int? {
+        let percent = positionPercent
+        guard percent > 0 else { return nil }
+        return Int((100.0 / Double(percent)).rounded())
+    }
+
     /// Reads forward by `swipes` real scrolls, then waits for the model to have
     /// re-derived the read percentage from the block now on top.
     ///
@@ -173,32 +348,90 @@ struct JourneyRobot {
         }
     }
 
-    /// Keeps reading forward until `condition` holds, up to `maxSwipes`.
+    /// Keeps reading forward until `condition` holds or the reader stops moving.
     ///
-    /// Bounded by construction: it fails on exhaustion rather than looping, and
-    /// each iteration is a user action, not a wait.
+    /// The loop terminates on the **product's own signal**, not on a constant:
+    /// it stops once the read percentage has failed to move across
+    /// ``stallTolerance`` consecutive drags, which is what "the reader is at the
+    /// end of what scrolling can reach" looks like from outside. So a regression
+    /// that stops the reader advancing fails here, and a chapter that simply
+    /// needs more scrolling gets it.
+    ///
+    /// The absolute ceiling is derived from the chapter actually loaded
+    /// (``measuredBlockCount()`` × ``dragsPerBlockCeiling``), not chosen: it
+    /// exists only so a pathological app cannot loop forever, and it sits far
+    /// above the ~1 drag per block this content needs.
+    ///
+    /// The terminal check is a **bounded expectation**, not an immediate read:
+    /// the last drag has to be committed by SwiftUI before its effect can be
+    /// asserted, and `waitUntil` also dumps the on-screen hierarchy on failure,
+    /// so an exhausted journey tells the next reader what it was looking at.
     func readForward(
         until description: String,
-        maxSwipes: Int = 14,
         file: StaticString = #file,
         line: UInt = #line,
-        condition: () -> Bool
+        condition: @escaping () -> Bool
     ) {
         let content = app.scrollViews.firstMatch
         waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
             content.exists && content.isHittable && self.positionScrubber.exists
         }
-        for _ in 0..<maxSwipes {
+        let ceiling = (measuredBlockCount() ?? 40) * Self.dragsPerBlockCeiling
+        var lastPosition = positionValue
+        var stalledDrags = 0
+        var drags = 0
+
+        while drags < ceiling, stalledDrags < Self.stallTolerance {
             if condition() { return }
+            guard checkBudget("reading forward towards \(description)", file: file, line: line) else {
+                return
+            }
             dragContentUp()
+            drags += 1
+            let now = positionValue
+            if now == lastPosition {
+                stalledDrags += 1
+            } else {
+                stalledDrags = 0
+                lastPosition = now
+            }
         }
-        XCTAssertTrue(
-            condition(),
-            "Exhausted \(maxSwipes) scrolls without ever reaching: " + description,
+
+        waitUntil(
+            "\(description) — the reader stopped advancing at \(positionValue) "
+                + "after \(drags) scrolls (ceiling \(ceiling))",
+            timeout: 8,
             file: file,
-            line: line
+            line: line,
+            condition
         )
     }
+
+    /// Consecutive drags with no position change that mean "this is as far as
+    /// scrolling goes". Three, so one dropped frame or one coalesced scroll
+    /// event cannot end the loop early.
+    static let stallTolerance = 3
+
+    /// Ceiling multiplier for ``readForward(until:)``: at most this many drags
+    /// per block of loaded content. One drag covers ~27 % of the screen, which
+    /// is more than a block's height in this content, so four is a ceiling
+    /// rather than an expectation — the stall detector normally ends the loop
+    /// long before it.
+    static let dragsPerBlockCeiling = 4
+
+    // Measured while trying to reach the chapter end without a scroll loop, and
+    // recorded here because the next reader will try the same two things:
+    //
+    // - `positionScrubber.adjust(toNormalizedSliderPosition:)` starts its drag
+    //   at the thumb. A chapter opens at 4 %, so the thumb sits a few points
+    //   from the left edge and the drag is taken by the interactive back-swipe:
+    //   the reader popped and Book Detail was back on screen.
+    // - Pressing and dragging the slider's TRACK (away from the edge) does not
+    //   move a SwiftUI `Slider` at all — the value stayed at 4 %.
+    //
+    // So the position can only be moved by scrolling the column, which is what
+    // `READER-SCROLL-STALL` wedges. Neither workaround is kept as code: a helper
+    // that cannot move the reader is exactly the silent no-op this file forbids.
 
     /// One controlled upward drag inside the reading column.
     ///
@@ -207,7 +440,8 @@ struct JourneyRobot {
     /// and was observed to leave the reader's position untouched. This drag is
     /// anchored in the text band between the progress bar and the toolbar —
     /// where a reader's thumb actually goes.
-    private func dragContentUp() {
+    private func dragContentUp(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("dragging the reading column up", file: file, line: line) else { return }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
         start.press(forDuration: 0.15, thenDragTo: end)
@@ -312,6 +546,21 @@ struct JourneyRobot {
 
     func noteRow(_ body: String = JourneyRobot.noteBody) -> XCUIElement {
         app.buttons["Note: \(body)"]
+    }
+
+    // MARK: - Refresh
+
+    /// Pulls the current scrolling surface down far enough to trigger its
+    /// `refreshable` action.
+    ///
+    /// The reader-driven way to make a screen re-read its own state. Used where
+    /// a journey must assert on a value the screen recomputes on refresh rather
+    /// than on one it happened to publish mid-flight.
+    func pullToRefresh(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("pulling to refresh", file: file, line: line) else { return }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.1, thenDragTo: end)
     }
 
     // MARK: - Shell

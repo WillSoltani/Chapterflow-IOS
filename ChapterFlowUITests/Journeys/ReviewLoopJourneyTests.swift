@@ -10,13 +10,22 @@ import XCTest
 /// on screen until the card is revealed, and the session counter cannot advance
 /// unless a grade was recorded durably — `ReviewsModel.grade` advances only on a
 /// `confirmed` or `pendingSync` receipt, never on a dropped write.
-final class ReviewLoopJourneyTests: CFUITestCase {
+///
+/// **What the advance does and does not prove.** It proves durability, not
+/// acceptance: `pendingSync` advances the session exactly like `confirmed`, so
+/// a session that runs to completion says nothing about whether the server ever
+/// took the grade. The acceptance half is asserted separately and last — after
+/// the reader refreshes the hub, the app must be holding *no* grade of its own:
+/// `ReviewsModel.pendingGradeCount` is recomputed from the outbox, and a grade
+/// the server never acknowledged is still in it. That assertion is pinned by
+/// ``ReviewGradeRefusedJourneyTests``, which drives the identical flow against a
+/// route that refuses the POST and requires the surface to appear — so the
+/// absence asserted here cannot pass by the surface simply not existing.
+final class ReviewLoopJourneyTests: JourneyTestCase {
 
     override var extraLaunchEnvironment: [String: String] {
         ["CF_STUB_REVIEWS_DUE": "1"]
     }
-
-    private var robot: JourneyRobot { JourneyRobot(app: app) }
 
     func testReviewSessionGradesEveryDueCardToCompletion() {
         robot.waitForShell()
@@ -72,6 +81,15 @@ final class ReviewLoopJourneyTests: CFUITestCase {
             !self.app.navigationBars["Review"].exists
                 && self.app.navigationBars["Reviews"].exists
         }
+
+        // The acceptance half. The reader refreshes the hub, which recomputes
+        // both counts from the outbox; a grade the server did not acknowledge is
+        // still journaled and would be named here.
+        robot.pullToRefresh()
+        robot.waitUntil("the hub to report that no grade is still on this device", timeout: 40) {
+            !ReviewSyncSurfaces.waitingToSync(in: self.app).exists
+                && !ReviewSyncSurfaces.couldNotBeSent(in: self.app).exists
+        }
     }
 
     // MARK: - Helpers
@@ -100,5 +118,110 @@ final class ReviewLoopJourneyTests: CFUITestCase {
 
     private func progressLabel(done: Int, total: Int) -> XCUIElement {
         labelled("Review progress: \(done) of \(total) cards reviewed")
+    }
+}
+
+/// The app's own surfaces for "this grade has not left the device".
+///
+/// `ReviewsView` renders one badge for grades still queued and another for
+/// grades that stopped retrying; `ReviewSessionView` renders the queued line on
+/// the completion face. Both journeys below query them through here so the
+/// green journey's absence assertion and the refused journey's presence
+/// assertion are provably about the same elements.
+enum ReviewSyncSurfaces {
+
+    /// "N grades saved on this device, waiting to sync."
+    static func waitingToSync(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "waiting to sync"))
+            .firstMatch
+    }
+
+    /// "N grades could not be sent, still saved on this device." Matched on the
+    /// fragment both the visible copy and the accessibility label share.
+    static func couldNotBeSent(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "be sent"))
+            .firstMatch
+    }
+}
+
+/// WP-JOURNEY-01 — the same review loop against a server that refuses the grade.
+///
+/// This is what gives ``ReviewLoopJourneyTests``' closing assertion teeth. That
+/// journey asserts the app is holding no grade of its own once the deck has been
+/// worked; on its own, that assertion would also pass if the app never reported
+/// a held grade at all. Here the grade POST answers 503 for every attempt, and
+/// the app is required to say so — the surface exists, it is wired to the
+/// outbox, and it distinguishes a grade the server took from one it did not.
+///
+/// It also pins the honest-state rule for this screen: the session still
+/// advances (the grade IS durable), and the app must never present that as
+/// synchronised.
+final class ReviewGradeRefusedJourneyTests: JourneyTestCase {
+
+    override var extraLaunchEnvironment: [String: String] {
+        [
+            "CF_STUB_REVIEWS_DUE": "1",
+            "CF_STUB_REVIEW_GRADE_REFUSED": "1",
+        ]
+    }
+
+    func testAGradeTheServerRefusesIsReportedAsStillOnThisDevice() {
+        robot.waitForShell()
+        robot.tap(app.tabBars.buttons["Reviews"], "the Reviews tab")
+
+        robot.tap(
+            app.buttons["Start a review session with 2 cards"],
+            "the Start Review Session button",
+            timeout: 40
+        )
+        robot.waitUntil("the review session to present its first card") {
+            self.app.navigationBars["Review"].exists
+                && self.app.buttons["Show the card's answer"].exists
+        }
+
+        robot.tap(app.buttons["Show the card's answer"], "the Show Answer button")
+        robot.tap(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Good —")).firstMatch,
+            "the Good grade button"
+        )
+
+        // Durable, so the session moves on — that part is not the finding.
+        robot.waitUntil("the session to advance past the refused grade") {
+            self.app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "Review progress: 1 of 2 cards reviewed"))
+                .firstMatch.exists
+        }
+
+        // And the app says the grade is still here. Without this, a green
+        // "no grades waiting" assertion elsewhere would prove nothing.
+        robot.waitUntil("the session to report the grade as not yet synchronised", timeout: 40) {
+            ReviewSyncSurfaces.waitingToSync(in: self.app).exists
+        }
+
+        // Finish the deck and come back the same way the green journey does, so
+        // its closing assertion is pinned on this exact sequence — same screen,
+        // same refresh, opposite outcome.
+        robot.tap(app.buttons["Show the card's answer"], "the Show Answer button")
+        robot.tap(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Good —")).firstMatch,
+            "the Good grade button"
+        )
+        robot.tap(
+            app.buttons["Finish and close the review session"],
+            "the session's Done button",
+            timeout: 40
+        )
+        robot.waitUntil("the session to close back to the Reviews hub") {
+            !self.app.navigationBars["Review"].exists
+                && self.app.navigationBars["Reviews"].exists
+        }
+
+        robot.pullToRefresh()
+        robot.waitUntil("the hub to name the grades still on this device", timeout: 40) {
+            ReviewSyncSurfaces.waitingToSync(in: self.app).exists
+                || ReviewSyncSurfaces.couldNotBeSent(in: self.app).exists
+        }
     }
 }

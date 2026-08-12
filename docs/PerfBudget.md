@@ -99,6 +99,60 @@ No schema migration needed: the index already exists; only the query predicates 
 
 ---
 
+## Open budget violation — `READER-SCROLL-STALL` (found by WP-JOURNEY-01)
+
+**Budget broken.** "Main-thread stall (any) — 0 stalls > 250 ms", and with it the
+reader scroll-hitch target.
+
+**Symptom.** A sustained upward drag over the reading column stops the app's main
+thread responding, and it does not come back. XCUI reports either
+`Failed to get matching snapshot: Timed out while evaluating UI query` or
+`process main thread busy for 30.0s`, and the driver was still waiting 4½ minutes
+later, when the harness tore the run down.
+
+**Where.** Reader, scroll reading mode, chapter of ~25 blocks
+(`CFStubJourneyFixtures.chapter`, whose size is a normal chapter, not an outlier).
+Reproduced 4 runs out of 4 on a clean install, iPhone 17 Pro / iOS 26.5,
+`-parallel-testing-enabled NO`, no concurrent build.
+
+**Evidence.** `sample` of the app process during the stall shows 100 % of main
+thread inside SwiftUI layout, in a deep repeating recursion:
+
+```
+GraphHost.flushTransactions → AG::Graph::UpdateStack::update
+  → RootGeometry.value.getter → _FlexFrameLayout.sizeThatFits
+    → StackLayout.…sizeChildrenGenerallyWithConcreteMajorProposal
+      → _ZStackLayout.sizeThatFits → ScrollViewLayoutComputer.Engine.sizeThatFits
+        → _FlexFrameLayout.sizeThatFits → … (repeats for the depth of the sample)
+```
+
+That shape — nested flexible frames re-proposing sizes through a scroll-view
+layout computer — is the signature of a layout that re-measures its children
+combinatorially, so cost explodes with block count rather than growing with it.
+First place to look: the double `frame(maxWidth: 680)` / `frame(maxWidth:
+.infinity)` on `ReaderBlockListView` inside `ReaderControlSurface`'s
+`ZStack` + `ScrollView`, and the per-block `AnnotatedBlock` wrapper.
+
+**Not a test artefact.** `swipeUp(velocity: .fast)` on the app and on the scroll
+view does not scroll this reader at all (the read percentage never leaves 4 %),
+and the slider workarounds are dead ends too: `adjust(toNormalizedSliderPosition:)`
+starts its drag on the thumb, which at 4 % sits in the interactive-back-swipe
+region and pops the reader, and pressing the slider's track does not move a
+SwiftUI `Slider`. The only gesture that moves the reader is the one that wedges it.
+
+**Consequence for the suite.** `CentralLoopJourneyTests`'
+`testDiscoverToDetailToReaderActionToGradedQuiz` and `ExactResumeJourneyTests`'
+`testTheExactReadPositionSurvivesRelaunch` cannot pass. They are kept whole and
+report as skipped with this defect named; flip
+`JourneyTestCase.runsJourneysBlockedByReaderScrollStall` to `true` to reproduce
+(~5 minutes per journey, and they fail inside a drag).
+
+**Owner.** Unassigned — needs a reader-performance work package: capture an
+Instruments SwiftUI/Hangs trace during a scroll-to-quiz-CTA run, then flatten the
+layout until the stall is gone and the two journeys above are re-enabled.
+
+---
+
 ## How to re-measure
 
 ```bash

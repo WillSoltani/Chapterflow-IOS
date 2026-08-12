@@ -23,6 +23,10 @@ nonisolated enum CFStubRoutes {
     // MARK: - Lookup
 
     nonisolated static func response(for path: String, method: String) -> Response? {
+        if let refusal = reviewGradeRefusal(for: path, method: method) {
+            return refusal
+        }
+
         if path.hasPrefix(artworkPathPrefix), path.hasSuffix(".png"), method == "GET" {
             return Response(
                 statusCode: 200,
@@ -51,6 +55,29 @@ nonisolated enum CFStubRoutes {
     }
 
     static let artworkPathPrefix = "/covers/atomic-habits-"
+
+    /// `CF_STUB_REVIEW_GRADE_REFUSED=1` makes every review-grade POST answer 503.
+    ///
+    /// A grade is durable before it is sent, so "the session advanced" cannot
+    /// tell a reader whether the server took it. This flag is what a journey
+    /// uses to prove the app reports the difference rather than assuming it: the
+    /// grade stays in the outbox and the app must say so. Off by default, so no
+    /// other test's server changes.
+    private nonisolated static func reviewGradeRefusal(
+        for path: String,
+        method: String
+    ) -> Response? {
+        guard ProcessInfo.processInfo.environment["CF_STUB_REVIEW_GRADE_REFUSED"] == "1",
+              method == "POST",
+              path.hasPrefix("/book/me/reviews/") else { return nil }
+        let body = #"{"error":{"code":"service_unavailable","message":"Stub: grade refused"}}"#
+        return Response(
+            statusCode: 503,
+            body: body.data(using: .utf8) ?? Data(),
+            contentType: "application/json",
+            cachePolicy: .notAllowed
+        )
+    }
 
     // MARK: - Route table
 

@@ -27,8 +27,13 @@ nonisolated enum CFStubJourneyFixtures {
     /// paragraph, "Key Takeaways" heading + 8 takeaway cards, "One-Minute Recap"
     /// heading + recap, activation callout, "Self-Check" heading + 3 bullets,
     /// "Reflect" heading + 3 bullets — around two dozen blocks, several screens
-    /// of real scrolling. (Measured: an unread chapter opens at 4 percent, so
-    /// the builder emits ~23 blocks from this body.)
+    /// of real scrolling. (Measured, on the reader's own scrubber: an unread
+    /// chapter opens at 4 percent read, i.e. block 1 of ~25.)
+    ///
+    /// This size is also what exposes `READER-SCROLL-STALL`: scrolling a chapter
+    /// of this length wedges the reader's main thread inside SwiftUI layout. The
+    /// fixture is deliberately NOT shrunk to route around that — a fixture tuned
+    /// until the app stops failing is a fixture that hides the defect.
     static let chapter: String = """
     {"chapter":{"chapterId":"ch-ah-1","number":1,"title":"The Surprising Power of Atomic Habits","readingTimeMinutes":20,"activeVariant":"medium","availableVariants":["easy","medium","hard"],"contentVariants":{"medium":{"chapterBreakdown":\(tone(breakdown)),"keyTakeaways":[\(takeaways)],"oneMinuteRecap":\(tone(recap)),"activationPrompt":\(tone(activation)),"selfCheckPrompts":[\(tone(selfCheck1)),\(tone(selfCheck2)),\(tone(selfCheck3))],"reflectionPrompts":[\(tone(reflect1)),\(tone(reflect2)),\(tone(reflect3))]}},"examples":[],"implementationPlan":null,"reviewCards":[{"cardId":"card-1","front":"What happens when you improve 1% every day for a year?","back":\(tone("You become 37 times better."))}],"keyTakeawayCard":{"cardId":"ktc-1","front":"The core insight of Atomic Habits","back":\(tone("Small habits compound into large outcomes."))},"v21Extras":null},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
     """
@@ -107,9 +112,6 @@ nonisolated enum CFStubJourneyFixtures {
 
     // MARK: - Reviews
 
-    /// Card ids the grade route is expected to receive.
-    static let reviewCardIDs = ["card-journey-1", "card-journey-2"]
-
     /// A deck of exactly two cards whose due dates are fixed points in 2020, so
     /// they are due regardless of the machine clock or the hour of the run.
     ///
@@ -122,8 +124,15 @@ nonisolated enum CFStubJourneyFixtures {
     {"cards":[{"cardId":"card-journey-1","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review one: what compounds?","back":"Journey answer one: small habits compound.","dueAt":"2020-01-01T00:00:00.000Z","state":"due","stability":5.2,"difficulty":5,"elapsedDays":3,"scheduledDays":4,"retrievability":0.9,"lastReviewAt":"2019-12-28T00:00:00.000Z","reps":3,"lapses":0},{"cardId":"card-journey-2","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review two: what is the 1% rule?","back":"Journey answer two: one percent better every day.","dueAt":"2020-01-02T00:00:00.000Z","state":"due","stability":4.1,"difficulty":6,"elapsedDays":2,"scheduledDays":3,"retrievability":0.88,"lastReviewAt":"2019-12-30T00:00:00.000Z","reps":2,"lapses":1}],"count":2}
     """
 
-    /// `POST /book/me/reviews/{cardId}` — the server's authoritative card back.
-    /// Scheduled far enough ahead that a re-read of the deck cannot re-offer it.
+    /// `POST /book/me/reviews/{cardId}` — the server's authoritative card back,
+    /// scheduled far enough ahead that a re-read of the deck cannot re-offer it.
+    ///
+    /// Acceptance is what this body means, and the journeys prove they can tell:
+    /// `ReviewLoopJourneyTests` requires the app to be holding no grade of its
+    /// own once the deck has been worked, and `ReviewGradeRefusedJourneyTests`
+    /// runs the same flow with `CF_STUB_REVIEW_GRADE_REFUSED=1` (503 on every
+    /// attempt) and requires the app to say the grade is still on the device.
+    /// Without that second journey this fixture would be an unchecked claim.
     static let reviewGradeAccepted = """
     {"card":{"cardId":"card-journey-1","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review one: what compounds?","back":"Journey answer one: small habits compound.","dueAt":"2099-01-01T00:00:00.000Z","state":"due","reps":4,"lapses":0}}
     """

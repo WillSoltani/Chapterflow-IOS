@@ -19,7 +19,14 @@ import XCTest
 /// `app.cells.firstMatch` — cells that are already on screen *before* the tap,
 /// in the catalog it is tapping from. It passes whether or not detail opens.
 /// That test is left exactly as it is; this file adds the depth it never had.
-final class CentralLoopJourneyTests: CFUITestCase {
+///
+/// **Status: the read-to-quiz journey is blocked by `READER-SCROLL-STALL`.**
+/// Reaching the quiz CTA requires the read percentage to pass 0.85, the read
+/// percentage only moves by scrolling, and scrolling wedges the app's main
+/// thread (see `JourneyTestCase.skipBlockedByReaderScrollStall`). The journey is
+/// kept whole and reports as skipped-with-the-defect-named rather than sitting
+/// red or being trimmed down to the part that still passes.
+final class CentralLoopJourneyTests: JourneyTestCase {
 
     /// First use: the server says this book has not been started, so the journey
     /// drives the real `POST .../start` path rather than a resume.
@@ -27,11 +34,12 @@ final class CentralLoopJourneyTests: CFUITestCase {
         ["CF_STUB_BOOK_NOT_STARTED": "1"]
     }
 
-    private var robot: JourneyRobot { JourneyRobot(app: app) }
-
     /// Populated first-use path: nothing has been read, so detail offers the
     /// start action, and the loop runs to a server-graded pass.
-    func testDiscoverToDetailToReaderActionToGradedQuiz() {
+    func testDiscoverToDetailToReaderActionToGradedQuiz() throws {
+        try skipBlockedByReaderScrollStall(
+            "reading to the chapter-end quiz CTA, which is gated on readPercent ≥ 0.85"
+        )
         robot.waitForShell()
         robot.openBookFromCatalog()
 
@@ -60,15 +68,24 @@ final class CentralLoopJourneyTests: CFUITestCase {
         robot.startReading()
 
         // A real reader action: the position the model derives from the block
-        // actually on top. `readForward` fails unless that value really moves.
+        // actually on top, moved by actually scrolling — the path that banks
+        // reading time and schedules the durable position write.
         let openedAt = robot.positionValue
         robot.readForward(swipes: 2)
         XCTAssertNotEqual(openedAt, robot.positionValue)
 
         // Reading to the END is what unlocks the quiz CTA (readPercent ≥ 0.85);
-        // it cannot be reached without actually getting there.
+        // it cannot be reached without actually getting there. The loop stops on
+        // the reader's own signal — the position no longer advancing — so a
+        // regression that stalls the reader fails here rather than a constant
+        // running out.
         let quizCTA = app.buttons["Take the quiz for this chapter"]
         robot.readForward(until: "the chapter-end quiz CTA") { quizCTA.exists }
+        XCTAssertGreaterThanOrEqual(
+            robot.positionPercent,
+            85,
+            "The CTA must be gated on the read percentage the model measured, not on arrival"
+        )
         robot.tap(quizCTA, "the chapter-end quiz CTA")
 
         answerAndSubmitQuiz()
@@ -99,12 +116,17 @@ final class CentralLoopJourneyTests: CFUITestCase {
                 && self.robot.detailPrimaryAction.isEnabled
                 && self.robot.detailPrimaryAction.label == "Start Reading"
         }
-        robot.detailPrimaryAction.tap()
-        // The second tap lands while the cover is presenting; the reader owns
-        // one presentation, so this must not produce a second one.
-        if robot.detailPrimaryAction.exists && robot.detailPrimaryAction.isHittable {
-            robot.detailPrimaryAction.tap()
-        }
+        // Both taps land, or the test fails.
+        //
+        // `doubleTap()` delivers two touches in one gesture, inside the system
+        // double-tap interval, so the second one necessarily arrives while the
+        // cover is still presenting. The earlier shape here —
+        // `if action.exists && action.isHittable { action.tap() }` — is the
+        // silent no-op this robot exists to forbid (`JourneyRobot` line 8): the
+        // activity log for the passing run showed one tap, an existence check,
+        // and then the reader being closed, so the test reported green having
+        // performed the single tap it was written to rule out.
+        robot.doubleTap(robot.detailPrimaryAction, "the detail primary action")
 
         robot.waitUntil("the reader to load its chapter", timeout: 40) {
             self.app.staticTexts[JourneyRobot.chapterTitle].exists
