@@ -73,7 +73,7 @@ private func makeInMemoryContainer() -> ModelContainer {
     let schema = Schema(PersistenceSchemaV7.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
     // swiftlint:disable:next force_try
-    return try! ModelContainer(for: schema, configurations: config)
+    return try! ModelStoreOpener.open(for: schema, configurations: config)
 }
 
 /// Minimal API client mock for SyncStatus tests.

@@ -21,7 +21,7 @@ struct ModelStoreOpenerTests {
     func simultaneousOpensSucceed() throws {
         let outcome = OpenOutcome()
         for _ in 0..<4 {
-            releaseTogether(threads: 12) { _ in
+            try releaseTogether(threads: 12) { _ in
                 do {
                     let schema = Schema(PersistenceSchemaV8.models)
                     let container = try ModelStoreOpener.open(
@@ -48,7 +48,7 @@ struct ModelStoreOpenerTests {
     func simultaneousMixedSchemaOpensSucceed() throws {
         let outcome = OpenOutcome()
         for _ in 0..<4 {
-            releaseTogether(threads: 12) { index in
+            try releaseTogether(threads: 12) { index in
                 do {
                     let models: [any PersistentModel.Type] = switch index % 3 {
                     case 0: PersistenceSchemaV8.models
@@ -73,36 +73,62 @@ struct ModelStoreOpenerTests {
         #expect(outcome.successes == 48)
     }
 
-    /// A store opened outside the funnel can race one opened inside it, so the
-    /// funnel only holds while it stays the sole opener in the package.
-    @Test("no source file opens a store outside the funnel")
+    /// A store opened outside the funnel can race one opened inside it, and the
+    /// racing pair does not have to live in the same module: a test target links
+    /// its package *and* Persistence into one process, so an unguarded open in
+    /// any package's tests races the guarded opens in the same binary. The scan
+    /// therefore walks every package's `Sources` **and** `Tests`, not just this
+    /// package's product sources — the narrower scan this replaced was green
+    /// while an unguarded open sat in this very test binary.
+    @Test("no swift file in any package opens a store outside the funnel")
     func funnelIsTheOnlyOpener() throws {
-        let sources = URL(fileURLWithPath: #filePath)
+        let packages = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()   // PersistenceTests
             .deletingLastPathComponent()   // Tests
             .deletingLastPathComponent()   // Persistence (package)
-            .appending(path: "Sources", directoryHint: .isDirectory)
-            .appending(path: "Persistence", directoryHint: .isDirectory)
+            .deletingLastPathComponent()   // Packages
+        // Both of these are assembled at runtime so that this scanner is neither
+        // its own offender nor accidentally self-exempt: the literals never
+        // appear in this file.
+        let needle = "ModelContainer" + "("
+        let funnelMarker = "model-store-funnel:" + " declaring file"
 
-        let files = try #require(
-            FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
-        )
+        let roots = try #require(
+            try? FileManager.default.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)
+        ).flatMap { package in
+            ["Sources", "Tests"].map { package.appending(path: $0, directoryHint: .isDirectory) }
+        }
         var offenders: [String] = []
         var scanned = 0
-        for case let url as URL in files where url.pathExtension == "swift" {
-            scanned += 1
-            // Inside the funnel the direct call is the whole point.
-            guard url.lastPathComponent != "SwiftDataStack.swift" else { continue }
-            for (number, line) in try String(contentsOf: url, encoding: .utf8)
-                .components(separatedBy: .newlines).enumerated() {
-                let code = line.trimmingCharacters(in: .whitespaces)
-                // Comments may name the API while explaining the rule.
-                guard !code.hasPrefix("//"), !code.hasPrefix("*") else { continue }
-                guard code.contains("ModelContainer(") else { continue }
-                offenders.append("\(url.lastPathComponent):\(number + 1): \(code)")
+        var exempted: [String] = []
+        for root in roots {
+            guard let files = FileManager.default
+                .enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in files where url.pathExtension == "swift" {
+                let source = try String(contentsOf: url, encoding: .utf8)
+                // Inside the file that declares the funnel, the direct call is
+                // the whole point. Exempting the declaring *type* by marker
+                // rather than by filename keeps the guard honest if the funnel
+                // is ever extracted to a file of its own.
+                guard !source.contains(funnelMarker) else {
+                    exempted.append(url.lastPathComponent)
+                    continue
+                }
+                scanned += 1
+                for (number, line) in source.components(separatedBy: .newlines).enumerated() {
+                    let code = line.trimmingCharacters(in: .whitespaces)
+                    // Comments may name the API while explaining the rule.
+                    guard !code.hasPrefix("//"), !code.hasPrefix("*") else { continue }
+                    guard code.contains(needle) else { continue }
+                    offenders.append(
+                        "\(url.deletingLastPathComponent().lastPathComponent)/"
+                        + "\(url.lastPathComponent):\(number + 1): \(code)"
+                    )
+                }
             }
         }
-        #expect(scanned > 0, "found no Persistence sources to scan at \(sources.path)")
+        #expect(scanned > 100, "found only \(scanned) swift files under \(packages.path) — scan is broken")
+        #expect(exempted.count == 1, "exactly one file may declare the funnel; found \(exempted)")
         #expect(offenders.isEmpty, "open these through ModelStoreOpener: \(offenders)")
     }
 }
@@ -112,13 +138,27 @@ struct ModelStoreOpenerTests {
 /// Starts `threads` real threads, parks them on a gate, then releases all of
 /// them at once so the opens genuinely overlap. Returns once every thread has
 /// finished.
-private func releaseTogether(threads: Int, _ body: @escaping @Sendable (Int) -> Void) {
+///
+/// Every wait carries a deadline. The change under test holds a process-wide
+/// lock across a store open, so its worst-case failure is a deadlock — and an
+/// unbounded `DispatchSemaphore.wait()` in a synchronous test body cannot be
+/// rescued by `.timeLimit`, which cancels a task rather than interrupting a
+/// blocked thread. A bounded wait reports that failure instead of hanging the
+/// run forever.
+private func releaseTogether(
+    threads: Int,
+    deadline: TimeInterval = 20,
+    _ body: @escaping @Sendable (Int) -> Void
+) throws {
     let gate = DispatchSemaphore(value: 0)
     let finished = DispatchSemaphore(value: 0)
     for index in 0..<threads {
         let thread = Thread {
-            gate.wait()
-            body(index)
+            // A missed release skips the work rather than parking this thread
+            // forever; the success count below then fails the test.
+            if gate.wait(timeout: .now() + deadline) == .success {
+                body(index)
+            }
             finished.signal()
         }
         thread.stackSize = 1 << 20
@@ -127,7 +167,12 @@ private func releaseTogether(threads: Int, _ body: @escaping @Sendable (Int) -> 
     // Let every thread reach the gate before any of them is released.
     Thread.sleep(forTimeInterval: 0.02)
     for _ in 0..<threads { gate.signal() }
-    for _ in 0..<threads { finished.wait() }
+    for _ in 0..<threads {
+        try #require(
+            finished.wait(timeout: .now() + deadline) == .success,
+            "a storm thread did not finish within \(deadline)s — the store-open lock may be deadlocked"
+        )
+    }
 }
 
 /// Collects results from the storm threads.

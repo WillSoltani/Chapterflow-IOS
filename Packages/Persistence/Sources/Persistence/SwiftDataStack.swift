@@ -179,6 +179,10 @@ public enum PersistenceMigrationPlan: SchemaMigrationPlan {
 
 // MARK: - Store opening
 
+// model-store-funnel: declaring file — `funnelIsTheOnlyOpener` exempts whichever
+// file carries this marker, so extracting `ModelStoreOpener` into a file of its
+// own means moving this line with it rather than editing the guard.
+
 /// The single place in the process where a SwiftData store is opened.
 ///
 /// **Why this exists.** Building a `ModelContainer` does not just assemble
@@ -209,7 +213,10 @@ public enum PersistenceMigrationPlan: SchemaMigrationPlan {
 /// **Every SwiftData store in the app must be opened through here.** A
 /// container built by calling `ModelContainer.init` directly re-opens the
 /// window for everyone, because one unguarded opener is enough to race a
-/// guarded one.
+/// guarded one. That includes test fixtures: a test target links its package
+/// and Persistence into a single process, so an unguarded open in a test races
+/// the guarded opens beside it. `ModelStoreOpenerTests.funnelIsTheOnlyOpener`
+/// enforces this across every package's `Sources` and `Tests`.
 public enum ModelStoreOpener {
     /// Guards CoreData's shared store-creation state; see the type doc.
     ///

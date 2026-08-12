@@ -147,7 +147,7 @@ struct ReviewsModelStateTests {
     func startIsBlockedWhenEveryDueCardIsWaitingToSync() async throws {
         let schema = Schema(PersistenceSchemaV8.models)
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: schema, configurations: configuration)
+        let container = try ModelStoreOpener.open(for: schema, configurations: configuration)
         // The one due card has already been graded on this device and is waiting
         // to sync, so it is withheld from the session — while the server's due
         // count still counts it, because it is still owed.
@@ -211,7 +211,7 @@ struct ReviewsModelStateTests {
     func legacyHeldGradesReachTheModel() async throws {
         let schema = Schema(PersistenceSchemaV8.models)
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: schema, configurations: configuration)
+        let container = try ModelStoreOpener.open(for: schema, configurations: configuration)
         let context = ModelContext(container)
         context.insert(
             PendingReviewGrade(
@@ -269,7 +269,7 @@ private enum ReviewsStateDeck {
 private func makeRepository(deck: ReviewsStateDeck?, gradeSucceeds: Bool) -> ReviewsRepository {
     let schema = Schema(PersistenceSchemaV8.models)
     let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    let container = try? ModelContainer(for: schema, configurations: configuration)
+    let container = try? ModelStoreOpener.open(for: schema, configurations: configuration)
     return ReviewsRepository(
         apiClient: ReviewsStateClient(deck: deck, gradeSucceeds: gradeSucceeds),
         modelContainer: container,

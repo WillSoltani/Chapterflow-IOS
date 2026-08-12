@@ -20,7 +20,7 @@ struct LiveLibraryRepositoryProvenanceTests {
     private static func container() throws -> ModelContainer {
         let schema = Schema([CachedKeyValue.self])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        return try ModelContainer(for: schema, configurations: [configuration])
+        return try ModelStoreOpener.open(for: schema, configurations: [configuration])
     }
 
     private static let index = SearchIndexResponse(books: [

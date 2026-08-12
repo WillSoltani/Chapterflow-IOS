@@ -16,7 +16,7 @@ private let sharedContainer: ModelContainer = {
     let schema = Schema(PersistenceSchemaV7.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
     // swiftlint:disable:next force_try
-    return try! ModelContainer(for: schema, configurations: config)
+    return try! ModelStoreOpener.open(for: schema, configurations: config)
 }()
 
 // MARK: - Helpers
@@ -481,7 +481,7 @@ struct SyncEngineConflictTests {
         // shared container concurrently under `swift test --parallel`.
         let schema = Schema(PersistenceSchemaV7.models)
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: schema, configurations: configuration)
+        let container = try ModelStoreOpener.open(for: schema, configurations: configuration)
         let ctx = container.mainContext
         ctx.insert(PendingMutation(
             mutationId: "m-1",

@@ -148,7 +148,7 @@ struct CausalOrderingTests {
 private let causalContainer: ModelContainer = try! {
     let schema = Schema(PersistenceSchemaV7.models)
     let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: configuration)
+    return try ModelStoreOpener.open(for: schema, configurations: configuration)
 }()
 
 @MainActor

@@ -158,7 +158,7 @@ extension DurableReadingTimeTests {
 
     func makeContainer() throws -> ModelContainer {
         let schema = Schema(PersistenceSchemaV7.models)
-        return try ModelContainer(
+        return try ModelStoreOpener.open(
             for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         )
