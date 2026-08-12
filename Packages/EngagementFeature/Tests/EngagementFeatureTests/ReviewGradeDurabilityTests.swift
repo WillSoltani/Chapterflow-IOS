@@ -4,20 +4,26 @@ import Models
 import Networking
 import Persistence
 import SwiftData
+import SyncEngine
 import Testing
 @testable import EngagementFeature
 
 // MARK: - WP-REVIEW-01 durability suite
 //
-// A review grade is durable user work. Two things must hold the moment the user
-// taps a grade button:
+// A review grade is durable user work. Three things must hold the moment the
+// user taps a grade button:
 //
 // 1. it survives the write that failed — offline, 5xx, decode failure, kill;
-// 2. it does NOT move the card's schedule as though the server had agreed.
+// 2. it does NOT move the card's schedule as though the server had agreed;
+// 3. it is sent by exactly ONE dispatcher, so it is applied exactly once.
 //
 // The second is the quieter failure and the worse one: a card whose next-due
 // date advanced locally disappears from the due count, so the reader is told
 // "all caught up" about work the server never received.
+//
+// The third is why these tests drive the REAL `SyncEngine` rather than a
+// stand-in: `PendingMutation` rows are dispatched by that engine and by nothing
+// else, and a test double could drift from it silently.
 
 @Suite("Review grade durability", .serialized)
 struct ReviewGradeDurabilityTests {
@@ -30,11 +36,7 @@ struct ReviewGradeDurabilityTests {
         let client = ReviewsScriptedClient(
             gradeOutcome: .failure(.server(code: "boom", message: "", requestId: nil))
         )
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
         _ = try await repo.fetchDueCards()
 
         _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -51,11 +53,7 @@ struct ReviewGradeDurabilityTests {
     func unsyncedGradeDoesNotAdvanceDueCount() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
         let before = try await repo.fetchDueCards()
         #expect(before.dueCount == 1)
 
@@ -73,11 +71,7 @@ struct ReviewGradeDurabilityTests {
     func pendingIsDistinguishableFromConfirmed() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
         _ = try await repo.fetchDueCards()
 
         let pendingReceipt = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -99,10 +93,8 @@ struct ReviewGradeDurabilityTests {
         let container = try makeReviewsContainer()
         let offlineClient = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
         do {
-            let repo = ReviewsRepository(
-                apiClient: offlineClient,
-                modelContainer: container,
-                accountID: "account-a"
+            let repo = makeRepository(
+                client: offlineClient, container: container, accountID: "account-a"
             )
             _ = try await repo.fetchDueCards()
             _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -111,10 +103,8 @@ struct ReviewGradeDurabilityTests {
 
         // Relaunch: a brand-new repository over the same durable store.
         let onlineClient = ReviewsScriptedClient(gradeOutcome: .success)
-        let relaunched = ReviewsRepository(
-            apiClient: onlineClient,
-            modelContainer: container,
-            accountID: "account-a"
+        let relaunched = makeRepository(
+            client: onlineClient, container: container, accountID: "account-a"
         )
         #expect(await relaunched.pendingGradeCount() == 1)
         _ = try await relaunched.fetchDueCards()
@@ -128,10 +118,8 @@ struct ReviewGradeDurabilityTests {
     func accountBNeverDrainsAccountAsGrade() async throws {
         let container = try makeReviewsContainer()
         let offlineClient = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repoA = ReviewsRepository(
-            apiClient: offlineClient,
-            modelContainer: container,
-            accountID: "account-a"
+        let repoA = makeRepository(
+            client: offlineClient, container: container, accountID: "account-a"
         )
         _ = try await repoA.fetchDueCards()
         _ = try? await repoA.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -139,21 +127,23 @@ struct ReviewGradeDurabilityTests {
 
         // Account A signs out; account B signs in on the same device.
         let clientB = ReviewsScriptedClient(gradeOutcome: .success)
+        let engineB = SyncEngine(apiClient: clientB, container: container)
         let repoB = ReviewsRepository(
             apiClient: clientB,
             modelContainer: container,
-            accountID: "account-b"
+            accountID: "account-b",
+            dispatchGrades: { await engineB.drainPendingWork(userId: "account-b") }
         )
         #expect(await repoB.pendingGradeCount() == 0)
         _ = try await repoB.fetchDueCards()
+        // ...and the shared dispatcher, driven under B, leaves A's row alone.
+        await engineB.drainPendingWork(userId: "account-b")
         #expect(await clientB.gradedCardIDs.isEmpty)
 
         // ...and when A returns, her queue is still hers.
         let clientA2 = ReviewsScriptedClient(gradeOutcome: .success)
-        let repoA2 = ReviewsRepository(
-            apiClient: clientA2,
-            modelContainer: container,
-            accountID: "account-a"
+        let repoA2 = makeRepository(
+            client: clientA2, container: container, accountID: "account-a"
         )
         #expect(await repoA2.pendingGradeCount() == 1)
     }
@@ -165,11 +155,13 @@ struct ReviewGradeDurabilityTests {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
         let permit = SessionWorkPermit()
+        let engine = SyncEngine(apiClient: client, container: container)
         let repo = ReviewsRepository(
             apiClient: client,
             modelContainer: container,
             accountID: "account-a",
-            workPermit: permit
+            workPermit: permit,
+            dispatchGrades: { await engine.drainPendingWork(userId: "account-a") }
         )
         _ = try await repo.fetchDueCards()
         _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -186,11 +178,7 @@ struct ReviewGradeDurabilityTests {
     func repeatedGradingPostsOnce() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .success)
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
         _ = try await repo.fetchDueCards()
 
         _ = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
@@ -207,11 +195,7 @@ struct ReviewGradeDurabilityTests {
     func retriesReuseOneIdempotencyKey() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
         _ = try await repo.fetchDueCards()
         _ = try? await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
 
@@ -245,15 +229,13 @@ struct ReviewGradeDurabilityTests {
         try context.save()
 
         let client = ReviewsScriptedClient(gradeOutcome: .success)
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
-        _ = try await repo.fetchDueCards()
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
+        let deck = try await repo.fetchDueCards()
 
         #expect(await client.gradedCardIDs.isEmpty)
-        #expect(await repo.heldLegacyGradeCount() == 1)
+        // Held is not enough: the count has to reach a surface a person can see,
+        // so it travels with the deck to the model and the hub.
+        #expect(deck.legacyHeldGradeCount == 1)
         let remaining = try ModelContext(container)
             .fetchCount(FetchDescriptor<PendingReviewGrade>())
         #expect(remaining == 1)
@@ -265,11 +247,7 @@ struct ReviewGradeDurabilityTests {
     func journalRowMatchesSharedMutationContract() async throws {
         let container = try makeReviewsContainer()
         let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
-        let repo = ReviewsRepository(
-            apiClient: client,
-            modelContainer: container,
-            accountID: "account-a"
-        )
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
         _ = try await repo.fetchDueCards()
         _ = try? await repo.gradeCard(sampleDueCard, grade: .hard, now: fixedNow)
 
@@ -278,7 +256,12 @@ struct ReviewGradeDurabilityTests {
         let row = try #require(rows.first)
         #expect(row.userId == "account-a")
         #expect(row.kind == .reviewGrade)
-        #expect(row.status == .pending)
+        // The one dispatcher has already tried this row and could not reach the
+        // server, so it is `failed` rather than untouched. What must hold is that
+        // it is RETAINED and still drainable: `failed` rows are refetched by the
+        // next pass, and only quarantine stops the retrying.
+        #expect(row.status != .quarantined)
+        #expect(await repo.pendingGradeCount() == 1)
 
         // The stored blob must be exactly SyncEngine's `ReviewGradePayload`
         // shape, or the shared dispatcher quarantines it as malformed.
@@ -293,10 +276,8 @@ struct ReviewGradeDurabilityTests {
     func cachedDeckIsNotReadableByAnotherAccount() async throws {
         let container = try makeReviewsContainer()
         let onlineClient = ReviewsScriptedClient(gradeOutcome: .success)
-        let repoA = ReviewsRepository(
-            apiClient: onlineClient,
-            modelContainer: container,
-            accountID: "account-a"
+        let repoA = makeRepository(
+            client: onlineClient, container: container, accountID: "account-a"
         )
         #expect(try await repoA.fetchDueCards().cards.count == 1)
 
@@ -312,6 +293,103 @@ struct ReviewGradeDurabilityTests {
         } catch AppError.offline {
             // Expected: unknown, not another reader's deck.
         }
+    }
+
+    // MARK: 12 — the feature is not a second dispatcher
+
+    @Test("the reviews repository never dispatches a journaled grade itself")
+    func repositoryNeverDispatchesAJournaledGrade() async throws {
+        let container = try makeReviewsContainer()
+        // A row already in the shared journal, exactly as a relaunch finds one.
+        let context = ModelContext(container)
+        context.insert(
+            try PendingMutation.make(
+                mutationId: "review-grade.account-a.card-1.instance-a.1",
+                userId: "account-a",
+                kind: .reviewGrade,
+                payload: ReviewGradeJournalPayload(cardId: "card-1", rating: 3)
+            )
+        )
+        try context.save()
+
+        // No dispatcher composed. `PendingMutation` has exactly one — SyncEngine
+        // — and this repository must never be a second: a POST from here would
+        // race that engine and apply the grade twice.
+        let client = ReviewsScriptedClient(gradeOutcome: .success)
+        let repo = ReviewsRepository(
+            apiClient: client,
+            modelContainer: container,
+            accountID: "account-a"
+        )
+        _ = try await repo.fetchDueCards(forceRefresh: true)
+
+        #expect(await client.gradedCardIDs.isEmpty)
+        #expect(await repo.pendingGradeCount() == 1)
+    }
+
+    // MARK: 13 — exactly once with two callers racing the same row
+
+    @Test("one grade is posted once when a background drain and a refresh overlap")
+    func overlappingDrainAndRefreshPostOneGradeOnce() async throws {
+        let container = try makeReviewsContainer()
+        let context = ModelContext(container)
+        context.insert(
+            try PendingMutation.make(
+                mutationId: "review-grade.account-a.card-1.instance-a.1",
+                userId: "account-a",
+                kind: .reviewGrade,
+                payload: ReviewGradeJournalPayload(cardId: "card-1", rating: 3)
+            )
+        )
+        try context.save()
+
+        // The grade POST is deliberately slow so the second caller arrives while
+        // the first request is still on the wire — the exact window in which a
+        // second drainer would send the same row again.
+        let client = ReviewsScriptedClient(gradeOutcome: .success, gradeDelay: .milliseconds(150))
+        let engine = SyncEngine(apiClient: client, container: container)
+        let repo = ReviewsRepository(
+            apiClient: client,
+            modelContainer: container,
+            accountID: "account-a",
+            dispatchGrades: { await engine.drainPendingWork(userId: "account-a") }
+        )
+
+        // Background refresh and pull-to-refresh, overlapping.
+        async let background: Void = engine.drainPendingWork(userId: "account-a")
+        async let foreground = repo.fetchDueCards(forceRefresh: true)
+        _ = try await foreground
+        await background
+
+        #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
+        #expect(await repo.pendingGradeCount() == 0)
+    }
+
+    // MARK: 14 — an applied grade is not re-offered from a stale cached deck
+
+    @Test("a card the server already graded is not re-offered from the cached deck")
+    func appliedGradeIsNotReOfferedFromCachedDeck() async throws {
+        let container = try makeReviewsContainer()
+        let client = ReviewsScriptedClient(gradeOutcome: .success)
+        let repo = makeRepository(client: client, container: container, accountID: "account-a")
+        _ = try await repo.fetchDueCards()
+
+        let receipt = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        #expect(receipt.durability == .confirmed)
+        // The dispatcher discards the server's answer, so the new schedule is
+        // unknown here — nothing may be invented for it.
+        #expect(receipt.card == nil)
+
+        // Now the deck cannot be re-read. The cached copy still lists the card as
+        // due, but the server has already recorded an answer for it: asking it
+        // again would grade it twice.
+        await client.setDeckReachable(false)
+        let deck = try await repo.fetchDueCards()
+        #expect(deck.isFromCache)
+        #expect(deck.dueCards().isEmpty)
+        // ...and it is not claimed as owed to the server either.
+        #expect(deck.pendingCardIDs.isEmpty)
+        #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
     }
 }
 
@@ -336,6 +414,22 @@ private let sampleDueCard = FsrsCard(
     scheduledDays: 5,
     retrievability: 0.9
 )
+
+/// The production wiring: this repository journals a grade, and `SyncEngine` —
+/// the app's only `PendingMutation` dispatcher — sends it.
+private func makeRepository(
+    client: ReviewsScriptedClient,
+    container: ModelContainer,
+    accountID: String
+) -> ReviewsRepository {
+    let engine = SyncEngine(apiClient: client, container: container)
+    return ReviewsRepository(
+        apiClient: client,
+        modelContainer: container,
+        accountID: accountID,
+        dispatchGrades: { await engine.drainPendingWork(userId: accountID) }
+    )
+}
 
 private func makeReviewsContainer() throws -> ModelContainer {
     let schema = Schema(PersistenceSchemaV8.models)
@@ -408,28 +502,41 @@ enum ReviewGradeOutcome: Sendable {
 private actor ReviewsScriptedClient: APIClientProtocol {
 
     private var gradeOutcome: ReviewGradeOutcome
+    private var deckReachable = true
+    private let gradeDelay: Duration?
     private(set) var gradedCardIDs: [String] = []
     private(set) var idempotencyKeys: [String] = []
 
-    init(gradeOutcome: ReviewGradeOutcome) {
+    init(gradeOutcome: ReviewGradeOutcome, gradeDelay: Duration? = nil) {
         self.gradeOutcome = gradeOutcome
+        self.gradeDelay = gradeDelay
     }
 
     func setGradeOutcome(_ outcome: ReviewGradeOutcome) {
         gradeOutcome = outcome
     }
 
+    /// Whether `GET /book/me/reviews` can be served at all.
+    func setDeckReachable(_ reachable: Bool) {
+        deckReachable = reachable
+    }
+
     nonisolated func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
         try await handle(endpoint)
     }
 
-    private func handle<T: Decodable & Sendable>(_ endpoint: Endpoint) throws -> T {
+    private func handle<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
         if endpoint.path == "/book/me/reviews" {
+            guard deckReachable else { throw AppError.offline }
             return try JSONCoding.decoder.decode(T.self, from: Data(reviewsDeckJSON.utf8))
         }
         guard endpoint.path.hasPrefix("/book/me/reviews/") else { throw AppError.notFound }
         let cardID = String(endpoint.path.dropFirst("/book/me/reviews/".count))
         idempotencyKeys.append(endpoint.idempotencyKey ?? "")
+        // A bounded delay only — never a gate that could wedge the suite.
+        if let gradeDelay {
+            try? await Task.sleep(for: gradeDelay)
+        }
         switch gradeOutcome {
         case .failure(let error):
             throw error

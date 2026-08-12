@@ -16,6 +16,11 @@ import CoreKit
 /// DESIGN_LANGUAGE_SPEC §State treatments: cards are due; nothing is due;
 /// the deck is unknown because the device is offline; the load failed. "No
 /// cards due" and "we could not load your cards" never look alike.
+///
+/// A *fifth* case is deliberately not one of those four: a refresh that fails
+/// over a deck already on screen. That keeps the hero and adds an inline banner
+/// — the full-screen failure is reserved for a load with nothing behind it, so
+/// a transient 500 can never erase a deck the app still holds (AGENTS §15).
 public struct ReviewsView: View {
 
     @State private var model: ReviewsModel
@@ -35,12 +40,18 @@ public struct ReviewsView: View {
                             pendingCount: model.pendingGradeCount
                         )
                     }
+                    if let failure = model.refreshFailure, showsRefreshBanner(for: failure) {
+                        refreshFailureBanner(failure)
+                    }
                     heroSection
                     if model.pendingGradeCount > 0 {
                         pendingBadge
                     }
                     if model.heldGradeCount > 0 {
                         heldBadge
+                    }
+                    if model.legacyHeldGradeCount > 0 {
+                        legacyHeldBadge
                     }
                     actionSection
                 }
@@ -186,6 +197,38 @@ public struct ReviewsView: View {
         }
     }
 
+    // MARK: - Refresh failure
+
+    /// A refresh that failed over a deck that is still on screen.
+    ///
+    /// The count above stays exactly where it was and this says, inline, that it
+    /// may not be current. ``errorHero(_:)`` is reserved for a load with nothing
+    /// behind it: a transient failure must not erase a deck the app still holds
+    /// (AGENTS §15).
+    /// One banner per fact. ``OfflineBannerView`` above already says the deck is
+    /// the cached one and how much is waiting to sync, so an offline refresh
+    /// failure underneath it would be the same sentence twice.
+    private func showsRefreshBanner(for error: AppError) -> Bool {
+        if case .offline = error { return !model.isShowingCachedDeck }
+        return true
+    }
+
+    private func refreshFailureBanner(_ error: AppError) -> some View {
+        let isOffline: Bool = { if case .offline = error { return true }; return false }()
+        return CFInlineStateView(
+            state: CFInlineState(
+                kind: isOffline ? .offline : .error,
+                title: isOffline ? "Showing Your Saved Deck" : "Couldn't Refresh Your Cards",
+                message: isOffline
+                    ? "You're offline. This is the deck already on this device, so it may be out of date."
+                    : "\(error.reviewsMessage) The count below is the one already on this device."
+            ),
+            retryAction: CFInlineRetryAction("Try Again") {
+                Task { await model.refresh() }
+            }
+        )
+    }
+
     // MARK: - Pending / held grade badges
 
     /// Graded here, not yet acknowledged. Deliberately worded as work in
@@ -223,6 +266,30 @@ public struct ReviewsView: View {
         .accessibilityLabel("\(model.heldGradeCount) \(model.heldGradeCount == 1 ? "grade" : "grades") could not be sent, still saved on this device")
     }
 
+    /// Grades queued by an app version that predates account scoping.
+    ///
+    /// Worded as work held ON THIS DEVICE, never as "your grades": the legacy
+    /// table carries no account, so this number may belong to a reader who is not
+    /// the one signed in — which is exactly why the rows are held rather than
+    /// replayed. Saying "your N grades" would show account B the depth of account
+    /// A's old queue.
+    private var legacyHeldBadge: some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: "archivebox")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            Text("\(model.legacyHeldGradeCount) review grade\(model.legacyHeldGradeCount == 1 ? "" : "s") from an earlier version \(model.legacyHeldGradeCount == 1 ? "is" : "are") still on this device. \(model.legacyHeldGradeCount == 1 ? "It" : "They") can't be matched to an account, so \(model.legacyHeldGradeCount == 1 ? "it isn't" : "they aren't") sent.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.vertical, .cfSpacing8)
+        .background(Color.cfSecondaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: .cfRadius8))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(model.legacyHeldGradeCount) review \(model.legacyHeldGradeCount == 1 ? "grade" : "grades") from an earlier version are still on this device and cannot be matched to an account, so they are not sent")
+    }
+
     // MARK: - Action section
 
     @ViewBuilder
@@ -238,7 +305,7 @@ public struct ReviewsView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Color.cfAccent)
-            .disabled(model.isLoading)
+            .disabled(model.isLoading || model.isRefreshing)
             .accessibilityLabel("Start a review session with \(dueCount) due cards")
         }
     }
@@ -301,6 +368,26 @@ import Persistence
 #Preview("Offline — deck unknown") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
     model.loadState = .offline
+    return ReviewsView(model: model)
+}
+
+#Preview("Refresh failed over a loaded deck") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.seedForPreview(
+        loadState: .loaded(dueCount: 12, nextDue: nil),
+        refreshFailure: .server(code: "boom", message: "", requestId: nil)
+    )
+    return ReviewsView(model: model)
+}
+
+#Preview("Held work — pending, stuck, and legacy") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.seedForPreview(
+        loadState: .loaded(dueCount: 4, nextDue: nil),
+        pendingGradeCount: 2,
+        heldGradeCount: 1,
+        legacyHeldGradeCount: 3
+    )
     return ReviewsView(model: model)
 }
 

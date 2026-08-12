@@ -18,6 +18,13 @@ import CoreKit
 ///
 /// Those last three are deliberately separate: "no cards due" and "we could not
 /// load your cards" are opposite facts and must never render alike.
+///
+/// `offline` and `error` are reserved for a load with **nothing behind it**. Once
+/// a deck has loaded it is retained: a refresh that fails leaves the hero on
+/// screen and reports the failure in ``refreshFailure`` instead, and a refresh in
+/// flight never replaces a loaded deck with skeletons. A transient 500 must not
+/// turn "12 cards due today" into "we couldn't load your cards" (AGENTS §15) —
+/// the same rule ``NotebookModel`` already follows in this package.
 @Observable
 @MainActor
 public final class ReviewsModel {
@@ -43,6 +50,24 @@ public final class ReviewsModel {
     }
 
     public var loadState: LoadState = .idle
+
+    /// The last deck the server actually answered with, retained so a failed
+    /// refresh has something to keep showing. `nil` until one has loaded.
+    private var retainedDueCount: Int?
+    private var retainedNextDue: Date?
+
+    /// Whether a deck is on screen that a failure must not erase.
+    private var hasLoadedDeck: Bool { retainedDueCount != nil }
+
+    /// A refresh that failed over a deck that is still on screen. Rendered as an
+    /// inline banner above the retained hero; the hero stays. `nil` when there is
+    /// nothing to retain — that case is ``LoadState/offline``/``LoadState/error``
+    /// and owns the whole screen.
+    public private(set) var refreshFailure: AppError?
+
+    /// A refresh is in flight over content that is already on screen. Drives the
+    /// control's disabled state; it must never draw skeletons.
+    public private(set) var isRefreshing = false
 
     // MARK: Session state
 
@@ -89,6 +114,12 @@ public final class ReviewsModel {
     public private(set) var pendingGradeCount: Int = 0
     /// Grades held after the terminal retry ceiling: not draining, not lost.
     public private(set) var heldGradeCount: Int = 0
+    /// Review grades queued by a build that predated account scoping.
+    ///
+    /// DEVICE-GLOBAL: the legacy table carries no account, which is exactly why
+    /// the rows are held rather than replayed under whoever is signed in. Copy
+    /// derived from this number says "on this device" and never "your grades".
+    public private(set) var legacyHeldGradeCount: Int = 0
     /// The rendered deck came from the on-device cache, not a fresh read.
     public private(set) var isShowingCachedDeck = false
     public private(set) var isGrading = false
@@ -124,25 +155,53 @@ public final class ReviewsModel {
 
     private func fetch(forceRefresh: Bool = false, ticket: UInt64) async {
         try? workPermit.commit(ticket) {
-            loadState = .loading
+            // Skeletons are for a screen with nothing on it. A refresh over a
+            // loaded deck leaves the hero exactly where it is.
+            if hasLoadedDeck {
+                isRefreshing = true
+            } else {
+                loadState = .loading
+            }
         }
         do {
             let deck = try await repository.fetchDueCards(forceRefresh: forceRefresh)
             let nextDue = deck.nextDueDate()
             try workPermit.commit(ticket) {
+                isRefreshing = false
+                refreshFailure = nil
+                retainedDueCount = deck.dueCount
+                retainedNextDue = nextDue
                 loadState = .loaded(dueCount: deck.dueCount, nextDue: nextDue)
                 apply(deck)
             }
         } catch is CancellationError {
+            try? workPermit.commit(ticket) { isRefreshing = false }
             return
         } catch AppError.offline {
-            // No cached deck: say the deck is unknown, never that it is empty.
-            try? workPermit.commit(ticket) {
-                loadState = .offline
-            }
+            // Nothing cached anywhere: say the deck is unknown, never that it is
+            // empty — unless a deck is already on screen, which stays.
+            recordLoadFailure(.offline, fallback: .offline, ticket: ticket)
         } catch {
-            try? workPermit.commit(ticket) {
-                loadState = .error(AppError(from: error))
+            let appError = AppError(from: error)
+            recordLoadFailure(appError, fallback: .error(appError), ticket: ticket)
+        }
+    }
+
+    /// Applies a failed load without ever erasing a deck the reader can see.
+    ///
+    /// With a retained deck the failure becomes an inline banner and the hero is
+    /// left alone; the repository still holds the deck and could still render it,
+    /// so replacing it with a full-screen failure would discard valid content
+    /// (AGENTS §15). With nothing retained, the failure owns the screen.
+    private func recordLoadFailure(_ error: AppError, fallback: LoadState, ticket: UInt64) {
+        try? workPermit.commit(ticket) {
+            isRefreshing = false
+            if let dueCount = retainedDueCount {
+                refreshFailure = error
+                loadState = .loaded(dueCount: dueCount, nextDue: retainedNextDue)
+            } else {
+                refreshFailure = nil
+                loadState = fallback
             }
         }
     }
@@ -150,6 +209,7 @@ public final class ReviewsModel {
     private func apply(_ deck: ReviewsDeck) {
         pendingGradeCount = deck.pendingGradeCount
         heldGradeCount = deck.heldGradeCount
+        legacyHeldGradeCount = deck.legacyHeldGradeCount
         isShowingCachedDeck = deck.isFromCache
     }
 
@@ -182,13 +242,10 @@ public final class ReviewsModel {
             } catch is CancellationError {
                 return
             } catch AppError.offline {
-                try? workPermit.commit(ticket) {
-                    loadState = .offline
-                }
+                recordLoadFailure(.offline, fallback: .offline, ticket: ticket)
             } catch {
-                try? workPermit.commit(ticket) {
-                    loadState = .error(AppError(from: error))
-                }
+                let appError = AppError(from: error)
+                recordLoadFailure(appError, fallback: .error(appError), ticket: ticket)
             }
         }
     }
@@ -253,6 +310,28 @@ public final class ReviewsModel {
         } else {
             sessionState = .front
         }
+    }
+
+    // MARK: - Preview seeding (internal — same module only)
+
+    func seedForPreview(
+        loadState: LoadState,
+        refreshFailure: AppError? = nil,
+        pendingGradeCount: Int = 0,
+        heldGradeCount: Int = 0,
+        legacyHeldGradeCount: Int = 0,
+        isShowingCachedDeck: Bool = false
+    ) {
+        self.loadState = loadState
+        if case .loaded(let dueCount, let nextDue) = loadState {
+            retainedDueCount = dueCount
+            retainedNextDue = nextDue
+        }
+        self.refreshFailure = refreshFailure
+        self.pendingGradeCount = pendingGradeCount
+        self.heldGradeCount = heldGradeCount
+        self.legacyHeldGradeCount = legacyHeldGradeCount
+        self.isShowingCachedDeck = isShowingCachedDeck
     }
 
     /// Ends the session and returns to the hub.

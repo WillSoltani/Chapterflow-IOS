@@ -233,6 +233,29 @@ public actor SyncEngine {
         }
     }
 
+    /// Hands durable work to the engine and waits for the pass that carries it.
+    ///
+    /// For a feature that OWNS durable user work but must not dispatch it: it
+    /// journals the row, calls this, and reads the journal back to learn what
+    /// happened. ``PendingMutation`` has exactly one dispatcher — this engine —
+    /// so a feature that also POSTed its own rows would race this drain and
+    /// double-apply them.
+    ///
+    /// Unlike ``drainAndWait(userId:)`` this NEVER cancels a pass that is already
+    /// running: a request already on the wire is left to finish, so a row can
+    /// never be replayed after its POST may already have been applied. A pass
+    /// already in flight may have snapshotted the journal before the caller's row
+    /// was written, so that pass is joined first and a fresh one then started.
+    public func drainPendingWork(userId: String) async {
+        guard acceptsDrainTriggers else { return }
+        if drainTask != nil {
+            await waitForCurrentDrain()
+        }
+        guard acceptsDrainTriggers, !Task.isCancelled else { return }
+        triggerDrain(userId: userId, lifecycleID: lifecycleID)
+        await waitForCurrentDrain()
+    }
+
     private func triggerDrain(userId: String, lifecycleID: UUID) {
         guard acceptsDrainTriggers,
               self.lifecycleID == lifecycleID,

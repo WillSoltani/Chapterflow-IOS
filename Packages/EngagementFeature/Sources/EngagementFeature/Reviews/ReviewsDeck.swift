@@ -30,6 +30,25 @@ public struct ReviewsDeck: Sendable {
     /// recovery — counted and surfaced, never deleted, never retried silently.
     public let heldCardIDs: Set<String>
 
+    /// Cards graded on this device whose grade the server has **applied** but
+    /// whose new schedule has not been read back yet.
+    ///
+    /// The shared dispatcher discards the grade response, so the only way to
+    /// learn a confirmed card's next-due date is a fresh deck read. Until that
+    /// read lands, these cards are withheld from ``dueCards()`` — re-asking a
+    /// question the server has already recorded an answer for would double-grade
+    /// it — but they are NOT counted as pending: nothing is owed to the server.
+    public let awaitingScheduleCardIDs: Set<String>
+
+    /// Review grades queued by a build that predated account scoping.
+    ///
+    /// DEVICE-GLOBAL, not this account's: the legacy `PendingReviewGrade` table
+    /// carries no `userId`, which is precisely why the rows are held instead of
+    /// replayed. Any copy derived from this number must therefore say "on this
+    /// device" and must never say "your N grades" — that would show account B
+    /// the depth of account A's old queue.
+    public let legacyHeldGradeCount: Int
+
     /// `true` when the deck came from the on-device cache rather than a fresh
     /// server read, so the UI can label it instead of implying it is current.
     public let isFromCache: Bool
@@ -39,12 +58,16 @@ public struct ReviewsDeck: Sendable {
         dueCount: Int,
         pendingCardIDs: Set<String> = [],
         heldCardIDs: Set<String> = [],
+        awaitingScheduleCardIDs: Set<String> = [],
+        legacyHeldGradeCount: Int = 0,
         isFromCache: Bool = false
     ) {
         self.cards = cards
         self.dueCount = dueCount
         self.pendingCardIDs = pendingCardIDs
         self.heldCardIDs = heldCardIDs
+        self.awaitingScheduleCardIDs = awaitingScheduleCardIDs
+        self.legacyHeldGradeCount = legacyHeldGradeCount
         self.isFromCache = isFromCache
     }
 
@@ -60,12 +83,18 @@ public struct ReviewsDeck: Sendable {
     /// asked the same question twice while the server is answering — it stays
     /// counted in ``pendingGradeCount`` rather than dropped.
     ///
+    /// A card in ``awaitingScheduleCardIDs`` is withheld too, for the opposite
+    /// reason: the server already applied its grade, so this deck's copy of it
+    /// is simply out of date.
+    ///
     /// A card in ``heldCardIDs`` is NOT withheld: its grade stopped retrying,
     /// so hiding it would strand the card forever. It comes back around and a
     /// fresh grade queues a fresh attempt.
     public func dueCards(now: Date = Date()) -> [FsrsCard] {
         cards.filter { card in
-            card.isDue(now: now) && !pendingCardIDs.contains(card.cardId)
+            card.isDue(now: now)
+                && !pendingCardIDs.contains(card.cardId)
+                && !awaitingScheduleCardIDs.contains(card.cardId)
         }
     }
 
@@ -94,12 +123,17 @@ public struct ReviewGradeReceipt: Sendable {
         case notDurable
     }
 
-    /// Server-authoritative card when ``durability`` is ``Durability/confirmed``;
-    /// otherwise the local FSRS projection of what the grade would schedule.
-    public let card: FsrsCard
+    /// The server-authoritative card, when one was actually read back.
+    ///
+    /// `nil` for a grade the shared dispatcher applied: it discards the response
+    /// body, so the card's new schedule is genuinely unknown here until the next
+    /// deck read. A projection is NEVER substituted under a ``Durability/confirmed``
+    /// receipt — displaying a made-up next-due date as though the server had sent
+    /// it is exactly the dishonesty this type exists to prevent.
+    public let card: FsrsCard?
     public let durability: Durability
 
-    public init(card: FsrsCard, durability: Durability) {
+    public init(card: FsrsCard?, durability: Durability) {
         self.card = card
         self.durability = durability
     }

@@ -84,6 +84,95 @@ struct ReviewsModelStateTests {
             Issue.record("Expected the session to advance past the graded card")
         }
     }
+
+    // MARK: - A failed refresh never erases a deck that is already on screen
+
+    @Test("a refresh that fails leaves the loaded deck on screen")
+    func failedRefreshKeepsTheLoadedDeck() async throws {
+        let client = ReviewsFlakyDeckClient()
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
+        await model.refresh()
+        guard case .loaded(let dueCount, _) = model.loadState, dueCount == 1 else {
+            Issue.record("Expected a loaded deck, got \(model.loadState)")
+            return
+        }
+
+        await client.setDeckOutcome(.failure(.server(code: "boom", message: "", requestId: nil)))
+        await model.refresh()
+
+        // The hub said "1 card due today". A transient 500 must not turn that
+        // into "we couldn't load your cards" — the deck is still known.
+        guard case .loaded(let retained, _) = model.loadState else {
+            Issue.record("A failed refresh erased the loaded deck: \(model.loadState)")
+            return
+        }
+        #expect(retained == 1)
+        #expect(model.refreshFailure != nil)
+    }
+
+    @Test("a refresh in flight never replaces the deck with skeletons")
+    func refreshInFlightDoesNotShowSkeletons() async throws {
+        let client = ReviewsFlakyDeckClient(deckDelay: .milliseconds(200))
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
+        await model.refresh()
+        #expect(!model.isLoading)
+
+        let refreshing = Task { await model.refresh() }
+        try await waitUntil("the refresh to start") { model.isRefreshing }
+        #expect(!model.isLoading)
+        guard case .loaded = model.loadState else {
+            Issue.record("A refresh replaced the loaded deck: \(model.loadState)")
+            return
+        }
+        await refreshing.value
+    }
+
+    @Test("a failed first load with nothing behind it still owns the screen")
+    func failedFirstLoadIsAFullScreenError() async {
+        let client = ReviewsFlakyDeckClient()
+        await client.setDeckOutcome(.failure(.server(code: "boom", message: "", requestId: nil)))
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
+        await model.refresh()
+
+        guard case .error = model.loadState else {
+            Issue.record("Expected .error, got \(model.loadState)")
+            return
+        }
+        #expect(model.refreshFailure == nil)
+    }
+
+    // MARK: - Held legacy rows reach a surface a person can see
+
+    @Test("unattributable legacy grades are counted on the model, not only on disk")
+    func legacyHeldGradesReachTheModel() async throws {
+        let schema = Schema(PersistenceSchemaV8.models)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: configuration)
+        let context = ModelContext(container)
+        context.insert(
+            PendingReviewGrade(
+                cardId: "legacy-card",
+                rating: 3,
+                reviewedAt: "2001-01-01T00:00:00.000Z",
+                optimisticStability: 1,
+                optimisticDifficulty: 1,
+                optimisticDueAt: "2001-01-08T00:00:00.000Z"
+            )
+        )
+        try context.save()
+
+        let repository = ReviewsRepository(
+            apiClient: ReviewsStateClient(deck: .due, gradeSucceeds: true),
+            modelContainer: container,
+            accountID: "account-a"
+        )
+        let model = ReviewsModel(repository: repository)
+        await model.refresh()
+
+        // Held is not enough: a row nothing counts anywhere a person can see is
+        // work that has silently stopped draining.
+        #expect(model.legacyHeldGradeCount == 1)
+    }
 }
 
 // MARK: - Support
@@ -127,6 +216,44 @@ private func makeRepository(deck: ReviewsStateDeck?, gradeSucceeds: Bool) -> Rev
 @MainActor
 private func makeFailingRepository() -> ReviewsRepository {
     ReviewsRepository(apiClient: ReviewsFailingClient())
+}
+
+/// Serves the deck and lets a test change what the NEXT deck read does, so a
+/// refresh over a loaded screen can be made to fail.
+private actor ReviewsFlakyDeckClient: APIClientProtocol {
+    enum DeckOutcome: Sendable {
+        case success
+        case failure(AppError)
+    }
+
+    private var deckOutcome: DeckOutcome = .success
+    private let deckDelay: Duration?
+
+    init(deckDelay: Duration? = nil) {
+        self.deckDelay = deckDelay
+    }
+
+    func setDeckOutcome(_ outcome: DeckOutcome) {
+        deckOutcome = outcome
+    }
+
+    nonisolated func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        try await handle(endpoint)
+    }
+
+    private func handle<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        // A bounded delay only — never a gate that could wedge the suite.
+        if let deckDelay {
+            try? await Task.sleep(for: deckDelay)
+        }
+        guard endpoint.path == "/book/me/reviews" else { throw AppError.notFound }
+        switch deckOutcome {
+        case .failure(let error):
+            throw error
+        case .success:
+            return try JSONCoding.decoder.decode(T.self, from: Data(stateDueDeckJSON.utf8))
+        }
+    }
 }
 
 private struct ReviewsFailingClient: APIClientProtocol {

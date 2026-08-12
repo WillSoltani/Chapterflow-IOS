@@ -287,7 +287,13 @@ final class SessionPrivateGraph {
             apiClient: client,
             modelContainer: container,
             accountID: context.accountID,
-            workPermit: permit
+            workPermit: permit,
+            // Review grades are journaled by the repository and dispatched ONLY
+            // here. `PendingMutation` has one drainer; a second one in the
+            // feature would race this engine and apply a grade twice.
+            dispatchGrades: { [syncEngine, accountID = context.accountID] in
+                await syncEngine.drainPendingWork(userId: accountID)
+            }
         )
         notebookRepository = NotebookRepository(
             apiClient: client,

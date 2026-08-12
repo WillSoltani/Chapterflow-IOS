@@ -48,10 +48,12 @@
 /// - ``ReviewsView`` — hub: due-count hero, start session CTA, pending/held grade badges
 /// - ``ReviewSessionView`` — full-screen session: card front → back flip → Again/Hard/Good/Easy grades
 /// - ``ReviewsModel`` — `@Observable` view model; owns load and session state machines
-/// - ``ReviewsRepository`` — actor data layer: `GET /book/me/reviews`, `POST /book/me/reviews/{cardId}`,
+/// - ``ReviewsRepository`` — actor data layer: `GET /book/me/reviews`,
 ///   in-memory + SwiftData cache, and grades made durable **before** they are sent
 ///   in the shared account-scoped mutation journal (`PendingMutation`, kind
-///   `reviewGrade`) via ``ReviewGradeJournal``
+///   `reviewGrade`) via ``ReviewGradeJournal``. It does NOT send them:
+///   `POST /book/me/reviews/{cardId}` is dispatched by `SyncEngine`, the one
+///   drainer of that journal, reached through ``ReviewGradeDispatchTrigger``
 /// - ``ReviewsDeck`` / ``ReviewGradeReceipt`` — server scheduling truth kept separable
 ///   from grades this device has not had acknowledged
 /// - ``ReviewNotificationScheduler`` — actor; schedules one UNCalendarNotificationTrigger per due batch

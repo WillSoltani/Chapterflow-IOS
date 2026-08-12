@@ -1,5 +1,4 @@
 import Foundation
-import CoreKit
 import Persistence
 import SwiftData
 
@@ -22,11 +21,13 @@ struct ReviewGradeJournalPayload: Codable, Sendable, Equatable {
 
 /// A `Sendable` snapshot of one journaled grade. `PendingMutation` is a
 /// SwiftData `@Model` and must not cross an actor boundary.
+///
+/// It carries identity only — no rating. Nothing in this package dispatches a
+/// journaled grade, so nothing here needs the wire body: the row exists to be
+/// counted, attributed to a card, and handed to `SyncEngine`.
 struct ReviewGradeJournalRow: Sendable, Equatable {
     let mutationID: String
     let cardID: String
-    let rating: Int
-    let attemptCount: Int
 }
 
 // MARK: - ReviewGradeJournal
@@ -43,6 +44,17 @@ struct ReviewGradeJournalRow: Sendable, Equatable {
 /// Rows are addressed by a stable `mutationId`, which is also the request's
 /// `Idempotency-Key`: minted once when the grade is made and reused verbatim on
 /// every retry and relaunch.
+///
+/// ### This type writes and reads; it never dispatches
+///
+/// `PendingMutation` has exactly ONE dispatcher: `SyncEngine`, whose
+/// `reviewGrade` case has always POSTed `/book/me/reviews/{cardId}` and whose
+/// `SyncStore.fetchPendingMutations` claims every non-quarantined row for the
+/// account. A second drainer here would race it — both would POST the same row,
+/// and the deployed route dedupes only inside a 5 s window, so the grade would be
+/// applied twice and the card's FSRS schedule advanced twice. So this journal
+/// deliberately exposes no send, delete, or failure-recording API: rows are
+/// enqueued and observed, and the engine settles them.
 struct ReviewGradeJournal: Sendable {
 
     /// The shared store. `nil` in previews/tests with no durable persistence.
@@ -52,10 +64,6 @@ struct ReviewGradeJournal: Sendable {
 
     private static let kindRaw = MutationKind.reviewGrade.rawValue
     private static let quarantinedRaw = MutationStatus.quarantined.rawValue
-
-    /// Mirrors `SyncStore.defaultTerminalRetryCeiling` so a grade drained by
-    /// either dispatcher reaches quarantine after the same number of attempts.
-    static let terminalRetryCeiling = 8
 
     /// Whether a grade made now can be recorded durably.
     var isAvailable: Bool {
@@ -99,39 +107,23 @@ struct ReviewGradeJournal: Sendable {
         try context.save()
     }
 
-    /// Removes a grade the server has acknowledged. Only an applied grade is
-    /// ever removed; a failure holds the row.
-    func remove(mutationID: String) throws {
-        guard let container else { return }
-        let context = ModelContext(container)
-        guard let row = try fetchRow(mutationID: mutationID, in: context) else { return }
-        context.delete(row)
-        try context.save()
-    }
-
-    /// Records a failed attempt, quarantining the row once it crosses the
-    /// terminal ceiling. The row is never deleted either way.
-    /// - Returns: `true` when the row moved into quarantine.
-    @discardableResult
-    func recordFailure(mutationID: String, code: String) -> Bool {
-        guard let container else { return false }
-        let context = ModelContext(container)
-        let found: PendingMutation?? = try? fetchRow(mutationID: mutationID, in: context)
-        guard let row = found ?? nil else { return false }
-        let attempts = row.attemptCount + 1
-        row.attemptCount = attempts
-        if attempts >= Self.terminalRetryCeiling {
-            row.statusRaw = Self.quarantinedRaw
-            row.lastError = "sync.quarantine.terminal_retry_exhausted"
-        } else {
-            row.statusRaw = MutationStatus.failed.rawValue
-            row.lastError = code
-        }
-        try? context.save()
-        return attempts >= Self.terminalRetryCeiling
-    }
-
     // MARK: Reads
+
+    /// Whether this grade is still owed to the server.
+    ///
+    /// `false` means the one dispatcher removed the row, which it does only on an
+    /// acknowledgement — so the server has the grade. It does NOT mean the new
+    /// schedule is known here: the engine discards the response body.
+    func contains(mutationID: String) -> Bool {
+        guard let container, let accountID, !accountID.isEmpty else { return false }
+        let uid = accountID
+        let identifier = mutationID
+        let descriptor = FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.mutationId == identifier && $0.userId == uid }
+        )
+        let context = ModelContext(container)
+        return ((try? context.fetch(descriptor))?.isEmpty == false)
+    }
 
     /// This account's drainable grades, oldest first, quarantine excluded.
     func pendingRows() -> [ReviewGradeJournalRow] {
@@ -177,19 +169,9 @@ struct ReviewGradeJournal: Sendable {
             }
             return ReviewGradeJournalRow(
                 mutationID: mutation.mutationId,
-                cardID: payload.cardId,
-                rating: payload.rating,
-                attemptCount: mutation.attemptCount
+                cardID: payload.cardId
             )
         }
-    }
-
-    private func fetchRow(mutationID: String, in context: ModelContext) throws -> PendingMutation? {
-        let identifier = mutationID
-        let descriptor = FetchDescriptor<PendingMutation>(
-            predicate: #Predicate { $0.mutationId == identifier }
-        )
-        return try context.fetch(descriptor).first
     }
 }
 
@@ -197,24 +179,3 @@ struct ReviewGradeJournal: Sendable {
 
 /// There is no durable, account-scoped home for a grade right now.
 struct ReviewGradeJournalUnavailable: Error, Equatable {}
-
-// MARK: - Failure codes
-
-/// Closed, privacy-safe codes recorded against a retained grade. No tokens,
-/// identifiers, bodies or server messages ever enter these strings.
-enum ReviewGradeFailureCode {
-    static func code(for error: Error) -> String {
-        guard let appError = error as? AppError else { return "review.failure.unknown" }
-        switch appError {
-        case .offline:                       return "review.failure.offline"
-        case .unauthenticated, .reauthRequired: return "review.failure.authentication"
-        case .forbidden:                     return "review.failure.forbidden"
-        case .notFound:                      return "review.failure.not_found"
-        case .rateLimited:                   return "review.failure.rate_limited"
-        case .invalidInput:                  return "review.failure.invalid_input"
-        case .server:                        return "review.failure.server"
-        case .decoding:                      return "review.failure.response_decoding"
-        case .verifierUnavailable:           return "review.failure.verifier_unavailable"
-        }
-    }
-}
