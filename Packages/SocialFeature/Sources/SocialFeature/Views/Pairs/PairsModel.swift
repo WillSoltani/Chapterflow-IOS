@@ -34,6 +34,36 @@ public final class PairsModel {
     /// Error message surfaced by accept / nudge / unpair operations.
     public var operationError: String?
 
+    // MARK: - Safety state
+
+    /// Users blocked by the acting account. Every partner rendered on this
+    /// surface is filtered through it, so a blocked person cannot come back
+    /// through the pairs list after being blocked on their profile.
+    public private(set) var blockedUserIds: Set<String> = []
+
+    /// How many partners the server returned that are hidden by a block.
+    ///
+    /// Drives the empty state that is empty BECAUSE of blocking rather than
+    /// because the user has no partners — two different facts that must not be
+    /// shown with the same words.
+    public private(set) var hiddenByBlockCount: Int = 0
+
+    /// The partner a safety sheet is currently open for.
+    public var reportTarget: ReadingPair?
+    public var blockTarget: ReadingPair?
+
+    /// Set when a block or report could not be recorded durably.
+    public private(set) var safetyError: String?
+    /// The key of the most recent report, for reading its delivery state back.
+    private var lastReportKey: String?
+    /// What the server has said about the most recent report. Rendered by
+    /// ``SafetyDeliveryBanner`` on both partner surfaces.
+    public private(set) var lastReportState: SafetyDeliveryState = .unknown
+    /// Re-entrancy guard: a double tap files one report, not two.
+    private var isSubmittingReport: Bool = false
+    /// Drives the block confirmation sheet's loading state.
+    public private(set) var isSubmittingBlock: Bool = false
+
     // MARK: - Dependencies
 
     private let repository: any SocialRepository
@@ -48,14 +78,30 @@ public final class PairsModel {
 
     public func load() async {
         phase = .loading
+        // Give the server a chance to speak about the block list before the
+        // filter is applied. A failure here is tolerated on purpose: the durable
+        // block set below is still authoritative for this device, and a list we
+        // could not read must never be mistaken for a list with nobody on it.
+        _ = try? await repository.refreshBlockedUsers()
+        blockedUserIds = await repository.blockedUserIds()
         do {
-            pairs = try await repository.getPairs()
+            applyBlockFilter(to: try await repository.getPairs())
             phase = .loaded
+        } catch is CancellationError {
+            return
         } catch let appError as AppError {
             phase = .error(appError.errorDescription ?? appError.code)
         } catch {
             phase = .error(error.localizedDescription)
         }
+    }
+
+    /// Keeps only partners the acting user has not blocked, and remembers how
+    /// many were removed so the empty state can say why it is empty.
+    private func applyBlockFilter(to fetched: [ReadingPair]) {
+        let visible = fetched.filter { !blockedUserIds.contains($0.partnerId) }
+        hiddenByBlockCount = fetched.count - visible.count
+        pairs = visible
     }
 
     // MARK: - Accept invite
@@ -113,6 +159,84 @@ public final class PairsModel {
             operationError = error.localizedDescription
         }
     }
+
+    // MARK: - Safety
+
+    /// Blocks a partner. The row disappears from this list at once and stays
+    /// gone across relaunch, because the repository records the block durably
+    /// before this returns. If it could not be recorded, nothing is hidden and
+    /// the user is told — a hide the app cannot keep is worse than no hide.
+    public func block(partnerId: String) async {
+        guard !isSubmittingBlock else { return }
+        isSubmittingBlock = true
+        safetyError = nil
+        defer { isSubmittingBlock = false }
+        do {
+            try await repository.blockUser(userId: partnerId)
+            blockedUserIds.insert(partnerId)
+            if pairs.contains(where: { $0.partnerId == partnerId }) {
+                pairs.removeAll { $0.partnerId == partnerId }
+                hiddenByBlockCount += 1
+            }
+            blockTarget = nil
+        } catch let appError as AppError {
+            safetyError = appError.errorDescription ?? appError.code
+        } catch {
+            safetyError = error.localizedDescription
+        }
+    }
+
+    /// Lifts a block. The partner reappears only after the unblock is recorded
+    /// durably; a failed unblock leaves them hidden and says why.
+    public func unblock(partnerId: String) async {
+        guard !isSubmittingBlock else { return }
+        isSubmittingBlock = true
+        safetyError = nil
+        defer { isSubmittingBlock = false }
+        do {
+            try await repository.unblockUser(userId: partnerId)
+            blockedUserIds.remove(partnerId)
+        } catch let appError as AppError {
+            safetyError = appError.errorDescription ?? appError.code
+        } catch {
+            safetyError = error.localizedDescription
+        }
+    }
+
+    /// Files a report against a partner. Returns having recorded it durably —
+    /// never having claimed the server received it. ``lastReportState`` carries
+    /// what the server actually said, once it says anything.
+    public func report(partnerId: String, reason: ReportReason, details: String) async {
+        guard !isSubmittingReport else { return }
+        isSubmittingReport = true
+        safetyError = nil
+        defer { isSubmittingReport = false }
+        do {
+            let key = try await repository.submitReport(
+                targetUserId: partnerId,
+                contentId: nil,
+                contentType: "reading_pair",
+                reason: reason,
+                details: details.isEmpty ? nil : details
+            )
+            lastReportKey = key
+            lastReportState = await repository.reportDeliveryState(reportKey: key)
+            reportTarget = nil
+        } catch let appError as AppError {
+            safetyError = appError.errorDescription ?? appError.code
+        } catch {
+            safetyError = error.localizedDescription
+        }
+    }
+
+    /// Re-reads what the server said about the most recent report. Safe to call
+    /// on appear; does nothing when no report has been filed.
+    public func refreshReportState() async {
+        guard let key = lastReportKey else { return }
+        lastReportState = await repository.reportDeliveryState(reportKey: key)
+    }
+
+    public func dismissSafetyError() { safetyError = nil }
 
     // MARK: - Helpers
 

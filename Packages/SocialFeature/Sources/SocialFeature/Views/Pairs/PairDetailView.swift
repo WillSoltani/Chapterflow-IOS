@@ -41,6 +41,11 @@ public struct PairDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        // This screen renders another person's name, avatar and activity, so it
+        // owns the remedy for them too. Reaching the pairs list to block someone
+        // whose profile you are looking at is not a remedy.
+        .toolbar { safetyToolbar }
+        .modifier(PartnerSafetySheets(model: model))
         .alert(
             "End Partnership?",
             isPresented: $showUnpairConfirm,
@@ -73,6 +78,22 @@ public struct PairDetailView: View {
             Button("OK", role: .cancel) { model.operationError = nil }
         } message: {
             Text(model.operationError ?? "")
+        }
+    }
+
+    // MARK: - Safety
+
+    @ToolbarContentBuilder
+    private var safetyToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            SafetyMenuButton(
+                displayName: currentPair.partnerDisplayName,
+                isBlocked: model.blockedUserIds.contains(currentPair.partnerId),
+                isLoading: model.isSubmittingBlock,
+                onBlockTapped: { model.blockTarget = currentPair },
+                onUnblockTapped: { Task { await model.unblock(partnerId: currentPair.partnerId) } },
+                onReportTapped: { model.reportTarget = currentPair }
+            )
         }
     }
 
@@ -300,3 +321,50 @@ public struct PairDetailView: View {
     .dynamicTypeSize(.accessibility3)
 }
 #endif
+
+// MARK: - Partner safety sheets
+
+/// The report and block flows for a single partner, plus the honest delivery
+/// state of the last report.
+///
+/// A modifier rather than an inline chain so the detail screen's body stays
+/// inside the type checker's budget, and so the pairs list and the partner
+/// detail present the SAME two sheets driven by the SAME model state — a report
+/// filed from either place is one report.
+private struct PartnerSafetySheets: ViewModifier {
+
+    @Bindable var model: PairsModel
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $model.reportTarget) { target in
+                ReportView(
+                    displayName: target.partnerDisplayName,
+                    errorMessage: model.safetyError,
+                    onSubmit: { reason, details in
+                        await model.report(
+                            partnerId: target.partnerId, reason: reason, details: details
+                        )
+                    },
+                    onCancel: { model.reportTarget = nil; model.dismissSafetyError() }
+                )
+            }
+            .sheet(item: $model.blockTarget) { target in
+                BlockConfirmationView(
+                    displayName: target.partnerDisplayName,
+                    isLoading: model.isSubmittingBlock,
+                    onBlock: { Task { await model.block(partnerId: target.partnerId) } },
+                    onCancel: { model.blockTarget = nil; model.dismissSafetyError() }
+                )
+                .presentationDetents([.medium])
+            }
+            .safeAreaInset(edge: .bottom) {
+                SafetyDeliveryBanner(
+                    state: model.lastReportState,
+                    subject: "Report",
+                    onRetry: { Task { await model.refreshReportState() } }
+                )
+                .padding(.horizontal, .cfSpacing16)
+            }
+    }
+}

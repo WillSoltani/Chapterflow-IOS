@@ -14,6 +14,11 @@ let package = Package(
         .package(path: "../Models"),
         .package(path: "../Networking"),
         .package(path: "../DesignSystem"),
+        // Safety work is durable user work: blocks and reports are journaled into
+        // the shared PendingMutation outbox (WP-SYNC-03) so they survive a kill,
+        // and their server answers are read from MutationOutcomeLedger rather than
+        // inferred. Same arrangement EngagementFeature uses for review grades.
+        .package(path: "../Persistence"),
     ],
     targets: [
         .target(
@@ -23,6 +28,7 @@ let package = Package(
                 "Models",
                 "Networking",
                 "DesignSystem",
+                "Persistence",
             ]
         ),
         .testTarget(
@@ -31,6 +37,7 @@ let package = Package(
                 "SocialFeature",
                 "Networking",
                 "CoreKit",
+                "Persistence",
             ]
         ),
     ]

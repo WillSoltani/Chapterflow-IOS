@@ -79,6 +79,17 @@ extension SyncMutationSnapshot {
                 // account shares a single causal stream, so a stalled earlier PATCH
                 // blocks later ones and last-write-wins ordering is preserved.
                 return "settings"
+            case .safetyBlock:
+                // Per-PERSON, and deliberately not per-direction: block and unblock
+                // of the same person are causally dependent, so an unblock must
+                // never overtake the block it lifts. Blocks of DIFFERENT people are
+                // independent, so one target the server keeps refusing cannot stall
+                // the rest of the user's safety work.
+                return "safety-block:\(try decodePayload(as: SafetyBlockPayload.self).userId)"
+            case .safetyReport:
+                // Each report is independent: one refused report must never hold
+                // back the next one the user files.
+                return "safety-report:\(try decodePayload(as: SafetyReportPayload.self).reportKey)"
             }
         } catch {
             return singletonScope

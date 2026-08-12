@@ -54,6 +54,26 @@ public struct PairsView: View {
                         .onDisappear { pendingAcceptCode = "" }
                 }
             }
+            .sheet(item: $model.reportTarget) { pair in
+                ReportView(
+                    displayName: pair.partnerDisplayName,
+                    errorMessage: model.safetyError,
+                    onSubmit: { reason, details in
+                        await model.report(
+                            partnerId: pair.partnerId, reason: reason, details: details
+                        )
+                    },
+                    onCancel: { model.reportTarget = nil; model.dismissSafetyError() }
+                )
+            }
+            .sheet(item: $model.blockTarget) { pair in
+                BlockConfirmationView(
+                    displayName: pair.partnerDisplayName,
+                    isLoading: model.isSubmittingBlock,
+                    onBlock: { Task { await model.block(partnerId: pair.partnerId) } },
+                    onCancel: { model.blockTarget = nil; model.dismissSafetyError() }
+                )
+            }
     }
 
     // MARK: - Pending deep-link sheet binding
@@ -84,6 +104,18 @@ public struct PairsView: View {
 
     private var loadedList: some View {
         List {
+            if model.lastReportState != .unknown {
+                Section {
+                    SafetyDeliveryBanner(
+                        state: model.lastReportState,
+                        subject: "Report",
+                        onRetry: { Task { await model.refreshReportState() } }
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+
             if model.activePairs.isEmpty && model.pendingPairs.isEmpty && model.expiredPairs.isEmpty {
                 emptySection
             } else {
@@ -163,6 +195,30 @@ public struct PairsView: View {
         .accessibilityLabel(
             "\(pair.partnerDisplayName ?? "Partner"), streak \(pair.partnerCurrentStreak), \(pair.status.displayLabel)"
         )
+        // A surface that renders another person's name and activity must offer a
+        // remedy for it. Swipe reaches it one-handed; the context menu is the
+        // discoverable and VoiceOver-reachable path to the same two actions.
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { model.blockTarget = pair } label: {
+                Label("Block", systemImage: "hand.raised")
+            }
+            Button { model.reportTarget = pair } label: {
+                Label("Report", systemImage: "flag")
+            }
+            .tint(.orange)
+        }
+        .contextMenu {
+            Button(role: .destructive) { model.blockTarget = pair } label: {
+                Label("Block \(pair.partnerDisplayName ?? "Partner")", systemImage: "hand.raised")
+            }
+            Button { model.reportTarget = pair } label: {
+                Label("Report \(pair.partnerDisplayName ?? "Partner")", systemImage: "flag")
+            }
+        }
+        .accessibilityActions {
+            Button("Block") { model.blockTarget = pair }
+            Button("Report") { model.reportTarget = pair }
+        }
     }
 
     private func statusPill(_ status: PairStatus) -> some View {
@@ -182,7 +238,50 @@ public struct PairsView: View {
 
     // MARK: - Empty state
 
+    /// An empty list that is empty BECAUSE of blocking is a different fact from
+    /// having no partners, and saying "invite a friend" to someone who just
+    /// blocked their only partner would be both wrong and unkind.
+    @ViewBuilder
     private var emptySection: some View {
+        if model.hiddenByBlockCount > 0 {
+            blockedEmptySection
+        } else {
+            noPartnersSection
+        }
+    }
+
+    private var blockedEmptySection: some View {
+        VStack(spacing: .cfSpacing16) {
+            Image(systemName: "hand.raised")
+                .font(.system(size: 40))
+                .foregroundStyle(Color.cfSecondaryLabel)
+            VStack(spacing: .cfSpacing8) {
+                Text("Nothing to show")
+                    .font(.cfHeadline)
+                    .foregroundStyle(Color.cfLabel)
+                Text(
+                    model.hiddenByBlockCount == 1
+                        ? "One partner is hidden because you blocked them. Unblock from their profile to see them again."
+                        : "\(model.hiddenByBlockCount) partners are hidden because you blocked them. Unblock from their profiles to see them again."
+                )
+                .font(.cfBody)
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .multilineTextAlignment(.center)
+            }
+            Button("Invite a Partner") {
+                showInvite = true
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.cfAccent)
+        }
+        .padding(.vertical, .cfSpacing32)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var noPartnersSection: some View {
         VStack(spacing: .cfSpacing16) {
             Image(systemName: "person.2")
                 .font(.system(size: 40))

@@ -2,6 +2,8 @@ import Foundation
 import CoreKit
 import Models
 import Networking
+import Persistence
+import SwiftData
 import os
 
 /// Production ``SocialRepository`` that fetches from the ChapterFlow REST API.
@@ -14,15 +16,29 @@ public actor LiveSocialRepository: SocialRepository {
     private let outbox: ReflectionOutbox
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "LiveSocialRepo")
-    private var cachedBlockedUserIds: Set<String> = []
+    private let journal: SafetyJournal
+    private let instanceID = UUID().uuidString
+    private var sequence: UInt64 = 0
+
+    /// The server's own block list, or `nil` when it has never been read.
+    /// `nil` is not an empty list: an unread list must never un-hide anybody.
+    private var serverBlockedUserIds: Set<String>?
+    /// Blocks and unblocks this instance has journaled. Redundant with the
+    /// journal in production; the fallback when no durable container exists
+    /// (previews), so an in-session block still takes effect.
+    private var localBlockedUserIds: Set<String> = []
+    private var localUnblockedUserIds: Set<String> = []
 
     public init(
         client: any APIClientProtocol,
         storageNamespace: String,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        container: ModelContainer? = nil,
+        accountID: String? = nil
     ) throws {
         self.client = client
         self.workPermit = workPermit
+        self.journal = SafetyJournal(container: container, accountID: accountID)
         self.outbox = try ReflectionOutbox(
             storageNamespace: storageNamespace,
             workPermit: workPermit
@@ -187,50 +203,131 @@ public actor LiveSocialRepository: SocialRepository {
 
     // MARK: - Safety
 
+    /// Blocks `userId` for the acting account.
+    ///
+    /// Nothing is POSTed from here. The block is written into the shared durable
+    /// journal, which has exactly one dispatcher; a second sender here would race
+    /// it and post the same row twice. Recording it is what makes the block
+    /// survive a kill — the failure the red proof for this package captured, where
+    /// the block lived only in this actor's memory and was gone on relaunch.
     public func blockUser(userId: String) async throws {
         let ticket = try workPermit.begin()
-        let _: BlockActionResponse = try await client.send(try Endpoints.blockUser(userId: userId))
+        let mutationID = SafetyJournal.blockMutationID(
+            accountID: journal.accountID ?? "",
+            userID: userId,
+            instanceID: instanceID,
+            sequence: nextSequence()
+        )
+        try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: true)
         try workPermit.commit(ticket) {
-            cachedBlockedUserIds.insert(userId)
+            localBlockedUserIds.insert(userId)
+            localUnblockedUserIds.remove(userId)
         }
     }
 
     public func unblockUser(userId: String) async throws {
         let ticket = try workPermit.begin()
-        let _: BlockActionResponse = try await client.send(Endpoints.unblockUser(userId: userId))
+        let mutationID = SafetyJournal.blockMutationID(
+            accountID: journal.accountID ?? "",
+            userID: userId,
+            instanceID: instanceID,
+            sequence: nextSequence()
+        )
+        try journal.enqueueBlock(mutationID: mutationID, userID: userId, blocked: false)
         try workPermit.commit(ticket) {
-            cachedBlockedUserIds.remove(userId)
+            localBlockedUserIds.remove(userId)
+            localUnblockedUserIds.insert(userId)
         }
     }
 
     public func isBlocked(userId: String) async -> Bool {
-        cachedBlockedUserIds.contains(userId)
+        await blockedUserIds().contains(userId)
+    }
+
+    /// The acting account's blocked set, assembled from durable state only.
+    ///
+    /// Three sources, in order of authority:
+    /// 1. the server list, when it has been read (`nil` means unread, which is
+    ///    never treated as "nobody is blocked");
+    /// 2. what the dispatcher recorded the server as having applied;
+    /// 3. what the user has asked for and is still owed — including work the
+    ///    server refused, because a refused block is still a block the user
+    ///    asked for and un-hiding that person is the one direction this must
+    ///    never fail in.
+    public func blockedUserIds() async -> Set<String> {
+        var result = serverBlockedUserIds ?? []
+        result.formUnion(journal.serverConfirmedBlockedUserIDs())
+        // Durable intent, oldest first — the last word about a person wins.
+        for intent in journal.blockIntents() {
+            if intent.blocked { result.insert(intent.userID) } else { result.remove(intent.userID) }
+        }
+        // This instance's own actions, which are already journaled but may not be
+        // visible through a previews/tests container.
+        result.formUnion(localBlockedUserIds)
+        result.subtract(localUnblockedUserIds)
+        return result
+    }
+
+    public func blockDeliveryState(userId: String) async -> SafetyDeliveryState {
+        journal.blockState(userID: userId)
     }
 
     public func refreshBlockedUsers() async throws -> [BlockedUser] {
         let ticket = try workPermit.begin()
         let response: BlockedUsersResponse = try await client.send(Endpoints.getBlockedUsers())
+        let ids = Set(response.blockedUsers.map(\.userId))
         try workPermit.commit(ticket) {
-            cachedBlockedUserIds = Set(response.blockedUsers.map(\.userId))
+            serverBlockedUserIds = ids
+            // The authoritative read supersedes the dispatcher's per-person
+            // answers for everyone it can speak for, so a block lifted on another
+            // device does not stay in force here forever. People with work still
+            // queued are left alone: their answer has not been superseded yet.
+            let stillOwed = Set(journal.blockIntents().map(\.userID))
+            journal.consumeBlockAcknowledgements(
+                userIDs: ids.union(journal.serverConfirmedBlockedUserIDs())
+                    .subtracting(stillOwed)
+            )
         }
         return response.blockedUsers
     }
 
+    /// Records a moderation report durably and returns the key the reporting
+    /// screen asks about. No success is claimed here: the report has been written
+    /// down, not received.
     public func submitReport(
         targetUserId: String?,
         contentId: String?,
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse {
-        let endpoint = try Endpoints.submitReport(
+    ) async throws -> String {
+        let ticket = try workPermit.begin()
+        let key = SafetyJournal.reportKey(instanceID: instanceID, sequence: nextSequence())
+        let payload = SafetyReportJournalPayload(
+            reportKey: key,
             targetUserId: targetUserId,
             contentId: contentId,
             contentType: contentType,
             reason: reason.rawValue,
             details: details
         )
-        return try await client.send(endpoint)
+        try journal.enqueueReport(
+            mutationID: SafetyJournal.reportMutationID(
+                accountID: journal.accountID ?? "", reportKey: key
+            ),
+            payload: payload
+        )
+        try workPermit.commit(ticket) {}
+        return key
+    }
+
+    public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
+        journal.reportState(reportKey: reportKey)
+    }
+
+    private func nextSequence() -> UInt64 {
+        sequence &+= 1
+        return sequence
     }
 
     // MARK: - Referrals

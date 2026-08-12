@@ -19,6 +19,12 @@ public actor FakeSocialRepository: SocialRepository {
     private var pendingReflections: [PendingReflectionItem] = []
     private var reflectionIdCounter: Int = 0
     private var blockedUserIds: Set<String>
+    /// Delivery state the fake reports back for safety work, keyed by subject.
+    private var reportStates: [String: SafetyDeliveryState] = [:]
+    private var blockStates: [String: SafetyDeliveryState] = [:]
+    /// What a newly queued piece of safety work resolves to. `.queued` by
+    /// default: recorded durably, nothing claimed about the server.
+    private var simulatedServerAnswer: SafetyDeliveryState = .queued
     private let forcedError: AppError?
 
     /// Every `UpdateSettingsBody` that `updateSettings` has been called with, in order.
@@ -280,15 +286,25 @@ public actor FakeSocialRepository: SocialRepository {
     public func blockUser(userId: String) async throws {
         if let err = forcedError { throw err }
         blockedUserIds.insert(userId)
+        blockStates[userId] = simulatedServerAnswer
     }
 
     public func unblockUser(userId: String) async throws {
         if let err = forcedError { throw err }
         blockedUserIds.remove(userId)
+        blockStates[userId] = simulatedServerAnswer
     }
 
     public func isBlocked(userId: String) async -> Bool {
         blockedUserIds.contains(userId)
+    }
+
+    public func blockedUserIds() async -> Set<String> {
+        blockedUserIds
+    }
+
+    public func blockDeliveryState(userId: String) async -> SafetyDeliveryState {
+        blockStates[userId] ?? .unknown
     }
 
     public func refreshBlockedUsers() async throws -> [BlockedUser] {
@@ -302,10 +318,24 @@ public actor FakeSocialRepository: SocialRepository {
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse {
+    ) async throws -> String {
         if let err = forcedError { throw err }
         recordedReports.append((targetUserId: targetUserId, reason: reason))
-        return ReportResponse(reportId: "fake-report-\(recordedReports.count)", status: "received")
+        let key = "fake-report-\(recordedReports.count)"
+        reportStates[key] = simulatedServerAnswer
+        return key
+    }
+
+    public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
+        reportStates[reportKey] ?? .unknown
+    }
+
+    /// Drives what a later delivery-state read reports, so a test can exercise
+    /// the queued, confirmed, and refused branches without a network.
+    public func setSimulatedServerAnswer(_ state: SafetyDeliveryState) {
+        simulatedServerAnswer = state
+        for key in reportStates.keys { reportStates[key] = state }
+        for key in blockStates.keys { blockStates[key] = state }
     }
 
     // MARK: - Referrals

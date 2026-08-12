@@ -61,15 +61,16 @@ public struct PublicProfileView: View {
             .sheet(isPresented: $model.showReportSheet) {
                 ReportView(
                     displayName: model.profile?.displayName,
+                    errorMessage: model.safetyError,
                     onSubmit: { reason, details in
                         await model.submitReport(reason: reason, details: details)
                     },
-                    onCancel: { model.showReportSheet = false }
+                    onCancel: { model.showReportSheet = false; model.dismissSafetyError() }
                 )
             }
             .alert("Error", isPresented: Binding(
-                get: { model.safetyError != nil },
-                set: { if !$0 { /* model clears on next action */ } }
+                get: { model.safetyError != nil && !model.showReportSheet },
+                set: { if !$0 { model.dismissSafetyError() } }
             )) {
                 Button("OK") {}
             } message: {
@@ -86,15 +87,28 @@ public struct PublicProfileView: View {
         if model.isBlocked {
             blockedBanner
         } else {
-            switch model.phase {
-            case .idle where model.profile == nil,
-                 .loading where model.profile == nil:
-                loadingSkeleton
-            case .error(let message):
-                errorView(message)
-            default:
-                if let profile = model.profile {
-                    loadedScrollView(profile: profile)
+            VStack(spacing: .cfSpacing8) {
+                // Reporting someone does not hide them, so the outcome of the
+                // report has to be visible on the profile it was filed from.
+                SafetyDeliveryBanner(
+                    state: model.reportState,
+                    subject: "Report",
+                    onRetry: { Task { await model.refreshReportState() } }
+                )
+                .padding(.horizontal, .cfSpacing16)
+
+                Group {
+                    switch model.phase {
+                    case .idle where model.profile == nil,
+                         .loading where model.profile == nil:
+                        loadingSkeleton
+                    case .error(let message):
+                        errorView(message)
+                    default:
+                        if let profile = model.profile {
+                            loadedScrollView(profile: profile)
+                        }
+                    }
                 }
             }
         }
@@ -114,6 +128,11 @@ public struct PublicProfileView: View {
                 .font(.cfBody)
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .multilineTextAlignment(.center)
+
+            // The block is already in force here whatever the server says; this
+            // says what the SERVER has done with it, so "blocked everywhere" is
+            // never implied before it is true.
+            SafetyDeliveryBanner(state: model.blockState, subject: "Block")
         }
         .padding(.cfSpacing32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -92,6 +92,10 @@ extension SyncEngine {
                 return try await dispatchListeningSession(snapshot)
             case .readingSettings:
                 return try await dispatchReadingSettings(snapshot)
+            case .safetyBlock:
+                return try await dispatchSafetyBlock(snapshot)
+            case .safetyReport:
+                return try await dispatchSafetyReport(snapshot)
             }
         } catch is StoredPayloadDecodeFailure {
             return .quarantined(.malformedPayload)
@@ -516,7 +520,7 @@ extension SyncEngine {
         (try? snapshot.decodePayload(as: StoredChapterNumber.self))?.chapterNumber
     }
 
-    private func decodeStoredPayload<Payload: Decodable>(
+    func decodeStoredPayload<Payload: Decodable>(
         _ snapshot: SyncMutationSnapshot,
         as type: Payload.Type
     ) throws -> Payload {

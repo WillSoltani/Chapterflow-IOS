@@ -155,21 +155,39 @@ public protocol SocialRepository: Sendable {
 
     /// Blocks `userId`, preventing them from pairing, nudging, or viewing your profile.
     ///
+    /// Records the block durably (shared `PendingMutation` outbox, kind
+    /// `.safetyBlock`) and puts it in force on this device immediately. It is NOT
+    /// a claim the server has it — ask ``blockDeliveryState(userId:)`` for that.
+    /// Throws if the block could not be recorded durably, in which case the
+    /// caller must not report it as taken.
+    ///
     /// Maps to `POST /book/me/blocks`.
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func blockUser(userId: String) async throws
 
-    /// Removes a block previously placed on `userId`.
+    /// Removes a block previously placed on `userId`. Durable in the same way.
     ///
     /// Maps to `DELETE /book/me/blocks/{userId}`.
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func unblockUser(userId: String) async throws
 
-    /// Returns `true` if the current user has `userId` in their block list.
+    /// Returns `true` if `userId` is blocked for the acting account.
     ///
-    /// Uses the locally-cached block list for speed; call ``refreshBlockedUsers()``
-    /// to sync with the server first.
+    /// Answers from durable state, so it is true straight after the user asks and
+    /// still true after a relaunch with no network. Never answers `false` merely
+    /// because the server list has not been read: unknown is not empty.
     func isBlocked(userId: String) async -> Bool
+
+    /// Every user blocked for the acting account, from durable state.
+    ///
+    /// The filter every surface rendering another person's content must apply, so
+    /// a blocked author cannot come back through a different screen, a cached
+    /// list, or a notification.
+    func blockedUserIds() async -> Set<String>
+
+    /// What the SERVER said about blocking `userId`, as recorded by the
+    /// dispatcher. Never inferred from the absence of a queued row.
+    func blockDeliveryState(userId: String) async -> SafetyDeliveryState
 
     /// Fetches the complete blocked-user list and refreshes the local cache.
     ///
@@ -177,9 +195,11 @@ public protocol SocialRepository: Sendable {
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func refreshBlockedUsers() async throws -> [BlockedUser]
 
-    /// Submits a moderation report for a user or piece of content.
+    /// Records a moderation report for a user or piece of content durably and
+    /// returns the client-minted key the caller asks about afterwards.
     ///
-    /// At least one of `targetUserId` / `contentId` must be non-nil.
+    /// At least one of `targetUserId` / `contentId` must be non-nil. Returning
+    /// does not mean the report was received — ask ``reportDeliveryState(reportKey:)``.
     /// Maps to `POST /book/moderation/reports`.
     /// ⚠️ Backend TODO: endpoint not yet implemented — see `Endpoint+Safety.swift`.
     func submitReport(
@@ -188,7 +208,10 @@ public protocol SocialRepository: Sendable {
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse
+    ) async throws -> String
+
+    /// What the SERVER said about one report, as recorded by the dispatcher.
+    func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState
 
     // MARK: - Referrals
 
