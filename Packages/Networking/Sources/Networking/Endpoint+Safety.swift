@@ -1,16 +1,32 @@
 import Foundation
 
 // MARK: - Safety endpoints
-// ⚠️ Backend TODO: All endpoints below are client-contract definitions.
-// The production API does not yet implement them. Backend team must add:
+//
+// ⛔️ HARD BACKEND DEPENDENCY — NONE OF THESE ROUTES EXIST.
+//
+// Every endpoint below is a client-contract definition only. Verified against the
+// read-only backend reference at `ef6f6a7ee`: `app/app/api/book/me/` contains no
+// `blocks` directory, and there is no `book/moderation/reports` route — the only
+// moderation routes present are `book/admin/moderation` and
+// `admin/metrics/moderation`, neither of which accepts a user report. Backend
+// team must add:
 //   POST   /book/me/blocks              — block a user
 //   DELETE /book/me/blocks/{userId}     — unblock a user
 //   GET    /book/me/blocks              — list blocked users
 //   POST   /book/moderation/reports     — submit a moderation report
 //
+// Consequence in production until they ship: every `safetyBlock` and
+// `safetyReport` outbox row 404s, is retried to
+// `SyncStore.defaultTerminalRetryCeiling`, and quarantines. The client stays
+// honest about it — the block holds locally, `SafetyDeliveryBanner` says
+// "Block couldn't be sent" / "Report couldn't be sent", and `Try Again` re-arms
+// the row — but the `.confirmed` branch ("Our safety team has it and will review
+// it") is unreachable by any production path, and no report reaches moderation.
+// The App Store UGC obligation that a report reach a human is NOT met by the
+// client alone; it is met when these routes are deployed.
+//
 // Expected request / response shapes are documented on each factory below.
-// Until the backend is live, LiveSocialRepository will surface an AppError.server
-// for these calls; FakeSocialRepository simulates them in-memory.
+// `FakeSocialRepository` simulates them in-memory for tests and previews.
 
 extension Endpoints {
 

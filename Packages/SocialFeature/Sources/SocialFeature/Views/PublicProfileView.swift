@@ -53,12 +53,16 @@ public struct PublicProfileView: View {
                     )
                 }
             }
+            // A failed block leaves this sheet open on purpose, so the sheet is
+            // the thing that has to say why. The alert below cannot: it would be
+            // asked to present from a view already presenting this sheet.
             .sheet(isPresented: $model.showBlockConfirmation) {
                 BlockConfirmationView(
                     displayName: model.profile?.displayName,
+                    errorMessage: model.safetyError,
                     isLoading: model.isSubmittingBlock,
                     onBlock: { Task { await model.blockUser() } },
-                    onCancel: { model.showBlockConfirmation = false }
+                    onCancel: { model.showBlockConfirmation = false; model.dismissSafetyError() }
                 )
                 .presentationDetents([.medium])
             }
@@ -73,7 +77,7 @@ public struct PublicProfileView: View {
                 )
             }
             .alert("Error", isPresented: Binding(
-                get: { model.safetyError != nil && !model.showReportSheet },
+                get: { model.showsSafetyErrorAlert },
                 set: { if !$0 { model.dismissSafetyError() } }
             )) {
                 Button("OK") {}

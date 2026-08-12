@@ -45,6 +45,17 @@ public final class PublicProfileModel {
     /// Controls presentation of ``BlockConfirmationView`` sheet.
     public var showBlockConfirmation: Bool = false
 
+    /// Whether the profile screen's error alert may present.
+    ///
+    /// An alert asked to present from a view that is already presenting a sheet
+    /// is dropped by UIKit, so it is held back whenever a safety sheet is up —
+    /// each of those sheets renders ``safetyError`` itself and stays open. What
+    /// is left for the alert is the path with no sheet at all: a refused
+    /// unblock, which would otherwise leave the person hidden and say nothing.
+    public var showsSafetyErrorAlert: Bool {
+        safetyError != nil && !showReportSheet && !showBlockConfirmation
+    }
+
     private let userId: String
     private let repository: any SocialRepository
 

@@ -21,6 +21,19 @@ public struct PairDetailView: View {
     @State private var blockDelivery: SafetyDeliveryState = .unknown
     @State private var reportDelivery: SafetyDeliveryState = .unknown
 
+    /// Which safety sheet THIS screen is presenting.
+    ///
+    /// Deliberately local rather than `model.reportTarget` / `model.blockTarget`:
+    /// the pairs list is still in the hierarchy behind this screen with its own
+    /// sheets bound to those shared properties, so driving them from here asked
+    /// one window to present the same sheet twice. UIKit accepts one and drops
+    /// the other, and the loser's completion — the only thing that re-reads what
+    /// the server said about the work just filed — never runs. One authoritative
+    /// owner per flow (AGENTS §9): the list owns the model's targets, this screen
+    /// owns these.
+    @State private var reportTarget: ReadingPair?
+    @State private var blockTarget: ReadingPair?
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -82,7 +95,12 @@ public struct PairDetailView: View {
         // whose profile you are looking at is not a remedy.
         .toolbar { safetyToolbar }
         .modifier(
-            PartnerSafetySheets(model: model, onSafetyWorkFiled: { await refreshDelivery() })
+            PartnerSafetySheets(
+                model: model,
+                reportTarget: $reportTarget,
+                blockTarget: $blockTarget,
+                onSafetyWorkFiled: { await refreshDelivery() }
+            )
         )
         .safeAreaInset(edge: .bottom) { deliveryBanners }
         .task { await refreshDelivery() }
@@ -129,6 +147,15 @@ public struct PairDetailView: View {
         } message: {
             Text(model.operationError ?? "")
         }
+        // Unblock has no sheet of its own, so without this a refused unblock
+        // would leave the person hidden and say nothing at all. Held back while
+        // a safety sheet is up (that sheet shows the error itself) and while the
+        // operation alert is up, so this never fights another presentation.
+        .alert("Couldn't complete that", isPresented: safetyErrorBinding) {
+            Button("OK", role: .cancel) { model.dismissSafetyError() }
+        } message: {
+            Text(model.safetyError ?? "")
+        }
     }
 
     // MARK: - Safety
@@ -140,9 +167,9 @@ public struct PairDetailView: View {
                 displayName: currentPair.partnerDisplayName,
                 isBlocked: model.blockedUserIds.contains(currentPair.partnerId),
                 isLoading: model.isSubmittingBlock,
-                onBlockTapped: { model.blockTarget = currentPair },
+                onBlockTapped: { blockTarget = currentPair },
                 onUnblockTapped: { Task { await model.unblock(partnerId: currentPair.partnerId) } },
-                onReportTapped: { model.reportTarget = currentPair }
+                onReportTapped: { reportTarget = currentPair }
             )
         }
     }
@@ -381,6 +408,32 @@ public struct PairDetailView: View {
         )
     }
 
+    /// Whether the safety alert may present.
+    ///
+    /// A pure rule so it can be asserted directly: an alert asked to present
+    /// from a view that is already presenting a sheet is dropped by UIKit, which
+    /// is exactly how a failed block came to show the user nothing.
+    static func showsSafetyAlert(
+        safetyError: String?,
+        operationError: String?,
+        safetySheetPresented: Bool
+    ) -> Bool {
+        safetyError != nil && operationError == nil && !safetySheetPresented
+    }
+
+    private var safetyErrorBinding: Binding<Bool> {
+        Binding(
+            get: {
+                Self.showsSafetyAlert(
+                    safetyError: model.safetyError,
+                    operationError: model.operationError,
+                    safetySheetPresented: reportTarget != nil || blockTarget != nil
+                )
+            },
+            set: { if !$0 { model.dismissSafetyError() } }
+        )
+    }
+
     private func performUnpair() async {
         await model.unpair(partnerId: currentPair.partnerId)
         if model.operationError == nil {
@@ -437,42 +490,55 @@ public struct PairDetailView: View {
 /// state of the last report.
 ///
 /// A modifier rather than an inline chain so the detail screen's body stays
-/// inside the type checker's budget, and so the pairs list and the partner
-/// detail present the SAME two sheets driven by the SAME model state — a report
-/// filed from either place is one report.
+/// inside the type checker's budget.
+///
+/// Presentation is driven by the OWNING SCREEN's own state, passed in as
+/// bindings — never by `model.reportTarget` / `model.blockTarget`, which the
+/// pairs list behind this screen is already bound to. Two views in one hierarchy
+/// presenting the same sheet from the same window is a race UIKit settles by
+/// dropping one of them, taking `onSafetyWorkFiled` with it. The work itself
+/// still goes through the shared model, so a report filed from either place is
+/// one report against one durable outbox.
 private struct PartnerSafetySheets: ViewModifier {
 
-    @Bindable var model: PairsModel
+    let model: PairsModel
+    @Binding var reportTarget: ReadingPair?
+    @Binding var blockTarget: ReadingPair?
     /// Called once a report or block has been written down, so the screen can
     /// re-read what the server has said about it rather than assuming.
     let onSafetyWorkFiled: () async -> Void
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $model.reportTarget) { target in
+            .sheet(item: $reportTarget) { target in
                 ReportView(
                     displayName: target.partnerDisplayName,
                     errorMessage: model.safetyError,
                     onSubmit: { reason, details in
-                        await model.report(
+                        let filed = await model.report(
                             partnerId: target.partnerId, reason: reason, details: details
                         )
+                        // Closes on a report that was written down, stays open
+                        // with the error on one that was not.
+                        if filed { reportTarget = nil }
                         await onSafetyWorkFiled()
                     },
-                    onCancel: { model.reportTarget = nil; model.dismissSafetyError() }
+                    onCancel: { reportTarget = nil; model.dismissSafetyError() }
                 )
             }
-            .sheet(item: $model.blockTarget) { target in
+            .sheet(item: $blockTarget) { target in
                 BlockConfirmationView(
                     displayName: target.partnerDisplayName,
+                    errorMessage: model.safetyError,
                     isLoading: model.isSubmittingBlock,
                     onBlock: {
                         Task {
-                            await model.block(partnerId: target.partnerId)
+                            let blocked = await model.block(partnerId: target.partnerId)
+                            if blocked { blockTarget = nil }
                             await onSafetyWorkFiled()
                         }
                     },
-                    onCancel: { model.blockTarget = nil; model.dismissSafetyError() }
+                    onCancel: { blockTarget = nil; model.dismissSafetyError() }
                 )
                 .presentationDetents([.medium])
             }

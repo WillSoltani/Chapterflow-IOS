@@ -167,8 +167,13 @@ public final class PairsModel {
     /// gone across relaunch, because the repository records the block durably
     /// before this returns. If it could not be recorded, nothing is hidden and
     /// the user is told — a hide the app cannot keep is worse than no hide.
-    public func block(partnerId: String) async {
-        guard !isSubmittingBlock else { return }
+    ///
+    /// Returns whether the block was actually written down, so the surface that
+    /// asked for it can close its confirmation sheet on a write that happened
+    /// and keep it open — showing ``safetyError`` — on one that did not.
+    @discardableResult
+    public func block(partnerId: String) async -> Bool {
+        guard !isSubmittingBlock else { return false }
         isSubmittingBlock = true
         safetyError = nil
         defer { isSubmittingBlock = false }
@@ -180,35 +185,41 @@ public final class PairsModel {
                 hiddenByBlockCount += 1
             }
             blockTarget = nil
+            return true
         } catch let appError as AppError {
             safetyError = appError.errorDescription ?? appError.code
         } catch {
             safetyError = error.localizedDescription
         }
+        return false
     }
 
     /// Lifts a block. The partner reappears only after the unblock is recorded
     /// durably; a failed unblock leaves them hidden and says why.
-    public func unblock(partnerId: String) async {
-        guard !isSubmittingBlock else { return }
+    @discardableResult
+    public func unblock(partnerId: String) async -> Bool {
+        guard !isSubmittingBlock else { return false }
         isSubmittingBlock = true
         safetyError = nil
         defer { isSubmittingBlock = false }
         do {
             try await repository.unblockUser(userId: partnerId)
             blockedUserIds.remove(partnerId)
+            return true
         } catch let appError as AppError {
             safetyError = appError.errorDescription ?? appError.code
         } catch {
             safetyError = error.localizedDescription
         }
+        return false
     }
 
     /// Files a report against a partner. Returns having recorded it durably —
     /// never having claimed the server received it. ``lastReportState`` carries
     /// what the server actually said, once it says anything.
-    public func report(partnerId: String, reason: ReportReason, details: String) async {
-        guard !isSubmittingReport else { return }
+    @discardableResult
+    public func report(partnerId: String, reason: ReportReason, details: String) async -> Bool {
+        guard !isSubmittingReport else { return false }
         isSubmittingReport = true
         safetyError = nil
         defer { isSubmittingReport = false }
@@ -223,11 +234,13 @@ public final class PairsModel {
             lastReportKey = key
             lastReportState = await repository.reportDeliveryState(reportKey: key)
             reportTarget = nil
+            return true
         } catch let appError as AppError {
             safetyError = appError.errorDescription ?? appError.code
         } catch {
             safetyError = error.localizedDescription
         }
+        return false
     }
 
     /// Re-reads what the server said about the most recent report. Safe to call

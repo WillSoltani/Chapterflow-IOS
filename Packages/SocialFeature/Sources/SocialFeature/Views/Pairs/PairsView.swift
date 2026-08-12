@@ -76,9 +76,14 @@ public struct PairsView: View {
                     onCancel: { model.reportTarget = nil; model.dismissSafetyError() }
                 )
             }
+            // The block sheet is the surface that must answer for a failed block:
+            // it stays open and says so. Nothing else on this screen renders
+            // `safetyError`, so handing it to the sheet is what makes the error
+            // reachable at all.
             .sheet(item: $model.blockTarget) { pair in
                 BlockConfirmationView(
                     displayName: pair.partnerDisplayName,
+                    errorMessage: model.safetyError,
                     isLoading: model.isSubmittingBlock,
                     onBlock: { Task { await model.block(partnerId: pair.partnerId) } },
                     onCancel: { model.blockTarget = nil; model.dismissSafetyError() }

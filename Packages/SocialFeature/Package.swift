@@ -38,6 +38,10 @@ let package = Package(
                 "Networking",
                 "CoreKit",
                 "Persistence",
+                // The safety surfaces are asserted through the DesignSystem state
+                // values they render, so a failure that only exists in a model
+                // cannot pass as a failure the user is shown.
+                "DesignSystem",
             ]
         ),
     ]
