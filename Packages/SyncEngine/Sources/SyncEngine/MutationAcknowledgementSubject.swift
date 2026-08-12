@@ -33,7 +33,10 @@ extension SyncMutationSnapshot {
             return cardId
         case .progressCursor, .quizSubmit, .notebookWrite, .highlightWrite,
              .notebookDelete, .commitment, .savedToggle, .readingSession,
-             .readingSettings:
+             .listeningSession, .readingSettings:
+            // `listeningSession` is deliberately here rather than above: audio
+            // listening time is reconciled by its own authoritative read, so
+            // nothing keys on a settled outcome for it.
             return nil
         }
     }
