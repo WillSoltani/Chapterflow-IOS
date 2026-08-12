@@ -1,0 +1,151 @@
+import XCTest
+
+/// WP-JOURNEY-01 — the central loop, driven end to end.
+///
+/// Discover → Book Detail → Reader → a real reader action → Quiz → server-graded
+/// pass and unlock. Every assertion here names something that is **only**
+/// reachable by performing the step before it:
+///
+/// | Step | Assertion only reachable by doing it |
+/// |---|---|
+/// | Detail opened | `book-detail-primary-action` — exists on no other screen |
+/// | Reader opened | the chapter title, which is in no catalog or detail row |
+/// | Position moved | the scrubber's own read-percentage value |
+/// | Read to the end | the chapter-end quiz CTA, gated on read percent ≥ 0.85 |
+/// | Quiz submitted | the server's graded score and unlock banner |
+///
+/// Contrast with the suite this package was written against: the existing
+/// `ReadQuizUnlockFlowTests.testTappingBookOpensDetail` asserts
+/// `app.cells.firstMatch` — cells that are already on screen *before* the tap,
+/// in the catalog it is tapping from. It passes whether or not detail opens.
+/// That test is left exactly as it is; this file adds the depth it never had.
+final class CentralLoopJourneyTests: CFUITestCase {
+
+    /// First use: the server says this book has not been started, so the journey
+    /// drives the real `POST .../start` path rather than a resume.
+    override var extraLaunchEnvironment: [String: String] {
+        ["CF_STUB_BOOK_NOT_STARTED": "1"]
+    }
+
+    private var robot: JourneyRobot { JourneyRobot(app: app) }
+
+    /// Populated first-use path: nothing has been read, so detail offers the
+    /// start action, and the loop runs to a server-graded pass.
+    func testDiscoverToDetailToReaderActionToGradedQuiz() {
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+
+        // Detail: populated, and its primary action is a real, enabled control.
+        // Server authority: not-started, entitled, so the action is a real start
+        // — not the disabled "Reading Status Unavailable" fail-closed state.
+        robot.waitUntil("the detail primary action to offer a first-use start") {
+            self.robot.detailPrimaryAction.exists
+                && self.robot.detailPrimaryAction.isEnabled
+                && self.robot.detailPrimaryAction.label == "Start Reading"
+        }
+        // Server authority, visible only on Detail: the manifest's second
+        // chapter is present and LOCKED, because book state unlocked only ch-1.
+        XCTAssertTrue(
+            app.buttons["Chapter 2: How Habits Shape Your Identity. Locked"].exists,
+            "Book Detail must render the manifest's chapters with server lock state"
+        )
+
+        robot.startReading()
+
+        // A real reader action: the position the model derives from the block
+        // actually on top. `readForward` fails unless that value really moves.
+        let openedAt = robot.positionValue
+        robot.readForward(swipes: 2)
+        XCTAssertNotEqual(openedAt, robot.positionValue)
+
+        // Reading to the END is what unlocks the quiz CTA (readPercent ≥ 0.85);
+        // it cannot be reached without actually getting there.
+        let quizCTA = app.buttons["Take the quiz for this chapter"]
+        robot.readForward(until: "the chapter-end quiz CTA") { quizCTA.exists }
+        robot.tap(quizCTA, "the chapter-end quiz CTA")
+
+        answerAndSubmitQuiz()
+
+        // The end state: the *server's* grade. `QuizResultView` combines the
+        // whole score summary into one accessibility element, so this single
+        // label carries score, correct count and unlock together — all of them
+        // values only a completed submission can produce.
+        let summary = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label == %@",
+                "Quiz passed. Score: 100 percent. 2 of 2 correct. Next chapter unlocked"
+            )
+        ).firstMatch
+        robot.waitUntil("the server-graded quiz result", timeout: 40) { summary.exists }
+    }
+
+    /// Repeated action: tapping the primary action twice must not leave two
+    /// readers stacked, and the second entry must still be a working reader.
+    func testRepeatedStartTapsLandInOneWorkingReader() {
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+
+        // Server authority: not-started, entitled, so the action is a real start
+        // — not the disabled "Reading Status Unavailable" fail-closed state.
+        robot.waitUntil("the detail primary action to offer a first-use start") {
+            self.robot.detailPrimaryAction.exists
+                && self.robot.detailPrimaryAction.isEnabled
+                && self.robot.detailPrimaryAction.label == "Start Reading"
+        }
+        robot.detailPrimaryAction.tap()
+        // The second tap lands while the cover is presenting; the reader owns
+        // one presentation, so this must not produce a second one.
+        if robot.detailPrimaryAction.exists && robot.detailPrimaryAction.isHittable {
+            robot.detailPrimaryAction.tap()
+        }
+
+        robot.waitUntil("the reader to load its chapter", timeout: 40) {
+            self.app.staticTexts[JourneyRobot.chapterTitle].exists
+        }
+        XCTAssertEqual(
+            app.sliders.matching(identifier: "Chapter position").count,
+            1,
+            "Repeated start taps must not stack a second reader presentation"
+        )
+
+        robot.closeReader()
+        robot.waitUntil("Book Detail to be on screen again") {
+            self.app.navigationBars[JourneyRobot.bookTitle].exists
+        }
+    }
+
+    // MARK: - Quiz
+
+    /// Answers both fixture questions with their correct choices and submits.
+    private func answerAndSubmitQuiz() {
+        robot.waitUntil("the quiz to load its questions", timeout: 40) {
+            self.app.navigationBars["Chapter 1 Quiz"].exists
+                && self.app.buttons["You become approximately 37× better"].exists
+        }
+        // Nothing is answered yet, and the submit control says so rather than
+        // sitting there enabled over an empty attempt.
+        XCTAssertTrue(
+            app.buttons["Submit — 0 of 2 answered"].exists,
+            "An unanswered quiz must not offer a submittable action"
+        )
+
+        robot.tap(
+            app.buttons["You become approximately 37× better"],
+            "the correct choice for question one"
+        )
+        robot.waitUntil("the first answer to be recorded") {
+            self.app.buttons["Submit — 1 of 2 answered"].exists
+        }
+
+        robot.tap(
+            app.buttons["The aggregation of marginal gains"],
+            "the correct choice for question two"
+        )
+
+        let submit = app.buttons["Submit Quiz"]
+        robot.waitUntil("Submit Quiz to become enabled once both are answered") {
+            submit.exists && submit.isEnabled && submit.isHittable
+        }
+        submit.tap()
+    }
+}

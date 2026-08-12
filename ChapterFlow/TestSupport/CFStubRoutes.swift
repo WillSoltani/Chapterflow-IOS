@@ -69,13 +69,15 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/books", method: "GET"), { catalog }),
 
         // ── Book detail / state ───────────────────────────────────────────────
-        (Route(path: "/book/me/books/b-atomic-habits/start", method: "POST"), { emptyOK }),
-        (Route(path: "/book/me/books/b-atomic-habits/state", method: nil), { bookState }),
+        (Route(path: "/book/me/books/b-atomic-habits/start", method: "POST"),
+         { CFStubJourneyFixtures.bookStateStart }),
+        (Route(path: "/book/me/books/b-atomic-habits/state", method: nil),
+         { CFStubJourneyFixtures.bookStateGet }),
         (Route(path: "/book/me/books/b-atomic-habits/chapters/1/state", method: nil), { emptyOK }),
         (Route(path: "/book/books/b-atomic-habits", method: nil), { bookManifest }),
 
         // ── Chapter ───────────────────────────────────────────────────────────
-        (Route(path: "/book/books/b-atomic-habits/chapters/1", method: nil), { chapter }),
+        (Route(path: "/book/books/b-atomic-habits/chapters/1", method: nil), { CFStubJourneyFixtures.chapter }),
         (Route(path: "/book/books/b-atomic-habits/chapters/1/quiz", method: nil), { quiz }),
 
         // ── Quiz submission ───────────────────────────────────────────────────
@@ -91,7 +93,12 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/dashboard", method: nil), { dashboard }),
         (Route(path: "/book/me/streak", method: nil), { streak }),
         (Route(path: "/book/me/saved", method: nil), { savedBooks }),
-        (Route(path: "/book/me/reviews", method: nil), { emptyReviews }),
+        // The deck is empty unless a journey asks for one, so enabling the
+        // review journey cannot change what every other test sees.
+        (Route(path: "/book/me/reviews", method: nil), { dueReviewsIfRequested }),
+        // Longest-prefix wins, so the grade POST for a specific card beats the
+        // deck route above without depending on table order.
+        (Route(path: "/book/me/reviews/", method: "POST"), { CFStubJourneyFixtures.reviewGradeAccepted }),
         (Route(path: "/book/me/notifications", method: nil), { emptyNotifications }),
 
         // ── Reading session ───────────────────────────────────────────────────
@@ -130,10 +137,6 @@ nonisolated enum CFStubRoutes {
     {"books":[{"bookId":"b-atomic-habits","title":"Atomic Habits","author":"James Clear","categories":["Productivity"],"tags":["habits"],"cover":{"emoji":"⚛️","color":"#2D6A4F"},"coverImage":"\(artworkURL)","variantFamily":"EMH","status":"published","latestVersion":3,"currentPublishedVersion":3,"updatedAt":"2024-01-15T10:00:00.000Z"},{"bookId":"b-deep-work","title":"Deep Work","author":"Cal Newport","categories":["Productivity"],"tags":["focus"],"cover":{"emoji":"🎯","color":"#1B4332"},"variantFamily":"PBC","status":"published","latestVersion":2,"currentPublishedVersion":2,"updatedAt":"2024-02-01T09:00:00.000Z"}]}
     """
     }
-
-    private static let bookState = """
-    {"state":{"bookId":"b-atomic-habits","currentChapterNumber":1,"currentChapterId":"ch-ah-1","completedChapterIds":[],"unlockedChapterIds":["ch-ah-1"],"chapterScores":{},"lastReadChapterId":null},"applicationStates":{}}
-    """
 
     private static var bookManifest: String {
         """
@@ -187,10 +190,6 @@ nonisolated enum CFStubRoutes {
         return output as Data
     }()
 
-    private static let chapter = """
-    {"chapter":{"chapterId":"ch-ah-1","number":1,"title":"The Surprising Power of Atomic Habits","readingTimeMinutes":20,"activeVariant":"medium","availableVariants":["easy","medium","hard"],"contentVariants":{"medium":{"chapterBreakdown":{"gentle":"Small habits compound remarkably over time.","direct":"1% improvements compound to 37× gains over a year.","competitive":"Master the art of marginal gains to dominate your field."},"keyTakeaways":[{"point":{"gentle":"Small changes lead to big results.","direct":"1% daily improvement compounds to 37× gains.","competitive":"Marginally superior habits create exponentially better outcomes."}}],"oneMinuteRecap":{"gentle":"Habits matter more than you think.","direct":"1% improvements compound dramatically over time.","competitive":"Your habits are your competitive edge."},"activationPrompt":{"gentle":"What small habit could you improve today?","direct":"Identify one habit to improve by 1% this week.","competitive":"Which habit gives you the biggest competitive edge right now?"},"selfCheckPrompts":[{"gentle":"Can you name one habit you could improve by 1%?","direct":"Can you name one habit you could improve by 1%?","competitive":"Can you name one habit you could improve by 1%?"},{"gentle":"How do small improvements compound over time?","direct":"How do small improvements compound over time?","competitive":"How do small improvements compound over time?"}],"reflectionPrompts":[{"gentle":"What tiny change could transform your performance?","direct":"What tiny change could transform your performance?","competitive":"What tiny change could transform your performance?"},{"gentle":"Where are you accepting mediocrity in your daily habits?","direct":"Where are you accepting mediocrity in your daily habits?","competitive":"Where are you accepting mediocrity in your daily habits?"}]}},"examples":[],"implementationPlan":null,"reviewCards":[{"cardId":"card-1","front":"What happens when you improve 1% every day for a year?","back":{"gentle":"You become 37× better.","direct":"37× improvement through compounding.","competitive":"37× gains — the compound effect of marginal superiority."}}],"keyTakeawayCard":{"cardId":"ktc-1","front":"The core insight of Atomic Habits","back":{"gentle":"Small habits matter enormously over time.","direct":"1% better every day = 37× better in a year.","competitive":"Marginal daily gains compound into massive competitive advantages."}},"v21Extras":null},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
-    """
-
     private static let quiz = """
     {"quiz":{"sessionId":"session-uitest-1","bookId":"b-atomic-habits","chapterNumber":1,"questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}]},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}]}]},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
     """
@@ -230,6 +229,14 @@ nonisolated enum CFStubRoutes {
     private static let emptyReviews = """
     {"reviews":[],"nextDueAt":null}
     """
+
+    /// `CF_STUB_REVIEWS_DUE=1` serves the two-card journey deck; every other
+    /// launch keeps the empty deck the rest of the suite was written against.
+    private static var dueReviewsIfRequested: String {
+        ProcessInfo.processInfo.environment["CF_STUB_REVIEWS_DUE"] == "1"
+            ? CFStubJourneyFixtures.reviewsDeckDue
+            : emptyReviews
+    }
 
     private static let emptyNotifications = """
     {"notifications":[]}
