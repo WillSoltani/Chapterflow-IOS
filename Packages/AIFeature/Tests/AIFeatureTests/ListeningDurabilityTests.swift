@@ -28,80 +28,6 @@ import Testing
 //  • the account boundary records account A's time under account A, and posts
 //    nothing.
 
-// MARK: - Shared fixtures
-//
-// Kept here rather than in a file of their own so the listening suites assert on
-// ONE definition of "what the actor emits": a private copy per suite lets a
-// change to that sequence be silently satisfied by one of them.
-
-/// A controllable stand-in for the NET-02 wall-clock seam.
-///
-/// Locked rather than actor-isolated because ``AudioPlayerModel``'s clock is a
-/// synchronous `@Sendable () -> Date` read from the main actor and from the
-/// repository tasks that observe it.
-final class AudioListeningClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var instant: Date
-
-    init(start: Date = Date(timeIntervalSince1970: 1_700_000_000)) {
-        instant = start
-    }
-
-    var now: Date {
-        lock.lock()
-        defer { lock.unlock() }
-        return instant
-    }
-
-    func advance(_ seconds: TimeInterval) {
-        lock.lock()
-        instant = instant.addingTimeInterval(seconds)
-        lock.unlock()
-    }
-}
-
-@MainActor
-enum AudioListeningHarness {
-
-    /// A model on an isolated preferences suite, reading `clock`.
-    static func makeModel(
-        clock: AudioListeningClock,
-        repository: any AudioRepository = FakeAudioRepository(),
-        keyPrefix: String = "account-a."
-    ) -> AudioPlayerModel {
-        let suite = "AudioListeningHarness.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        return AudioPlayerModel(
-            player: AudioPlayer(repository: repository),
-            preferences: AppPreferences(defaults: defaults, keyPrefix: keyPrefix),
-            listeningClock: { clock.now }
-        )
-    }
-
-    /// A model whose player has a chapter loaded, so posts reach the repository
-    /// instead of being dropped for want of a listening context.
-    static func makeLoadedModel(
-        clock: AudioListeningClock,
-        repository: any AudioRepository,
-        bookId: String = "b-atomic-habits",
-        chapterNumber: Int = 1
-    ) async throws -> AudioPlayerModel {
-        let model = makeModel(clock: clock, repository: repository)
-        try await model.player.loadChapter(bookId: bookId, chapterNumber: chapterNumber)
-        model.handle(.planLoaded(
-            .makeFake(bookId: bookId, chapterNumber: chapterNumber),
-            AudioTimeline(durations: [10, 120, 185, 45])
-        ))
-        return model
-    }
-
-    /// Starts a measured session the way `play()` does, without transport.
-    static func beginSession(_ model: AudioPlayerModel) {
-        model.beginListening()
-        model.handle(.playingChanged(true))
-    }
-}
-
 @MainActor
 @Suite("Listening durability", .serialized)
 struct ListeningDurabilityTests {
@@ -110,8 +36,13 @@ struct ListeningDurabilityTests {
 
     @Test("listening measured but unaccepted becomes durable when the app backgrounds")
     func backgroundFlushMakesMeasuredListeningDurable() async throws {
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await AudioListeningHarness.makeLoadedModel(
             clock: clock, repository: repository
         )
@@ -144,8 +75,13 @@ struct ListeningDurabilityTests {
 
     @Test("a refused outbox keeps the time banked instead of reporting it recorded")
     func refusedEnqueueKeepsTimeBanked() async throws {
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         await repository.setRefusesDurableListening(true)
         let model = try await AudioListeningHarness.makeLoadedModel(
             clock: clock, repository: repository
@@ -164,8 +100,13 @@ struct ListeningDurabilityTests {
 
     @Test("a repeated flush of the same interval is one row, not two increments")
     func repeatedFlushIsIdempotent() async throws {
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await AudioListeningHarness.makeLoadedModel(
             clock: clock, repository: repository
         )
@@ -190,8 +131,10 @@ struct ListeningDurabilityTests {
         // killed while the app is in the foreground — jetsam, a crash, a
         // force-quit — delivers none of them, so an offline commute's minutes
         // sat in memory until one arrived, and recorded zero if none did.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = OfflinePostRepository()
+        let repository = OfflinePostRepository(plan: fixture.plan)
         let model = try await AudioListeningHarness.makeLoadedModel(
             clock: clock, repository: repository
         )
@@ -232,7 +175,9 @@ struct ListeningDurabilityTests {
         // (`"local"`, the book id, a per-chapter session id) would make these two
         // rows the SAME row: the second insert finds the first, reports durable,
         // and 30 s of real listening is dropped while being counted as recorded.
-        let repository = FakeAudioRepository()
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
+        let repository = FakeAudioRepository(plan: fixture.plan)
         for _ in 0..<2 {
             let clock = AudioListeningClock()
             let model = try await AudioListeningHarness.makeLoadedModel(
@@ -254,8 +199,10 @@ struct ListeningDurabilityTests {
 
     @Test("the interval on the wire is not claimed, and is recorded once when it fails")
     func inFlightIntervalIsNeitherStolenNorLost() async throws {
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = RefusingPostRepository()
+        let repository = RefusingPostRepository(plan: fixture.plan)
         let model = AudioListeningHarness.makeModel(clock: clock, repository: repository)
         try await model.player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
         model.handle(.planLoaded(
@@ -299,8 +246,13 @@ struct ListeningDurabilityTests {
 
     @Test("a finalized boundary records the leaving account's time without posting it")
     func boundaryPersistsWithoutTransmitting() async throws {
+        // Local assets: `makeLoadedModel` loads the chapter through the actor,
+        // which queues every segment into a real `AVQueuePlayer` (see
+        // `AudioTransportFixtures` — remote URLs make it do real DNS and HTTP).
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await AudioListeningHarness.makeLoadedModel(
             clock: clock, repository: repository
         )
@@ -470,8 +422,14 @@ private struct UnusedAPIClient: APIClientProtocol {
 /// Airplane mode for the transport only: every listening post fails outright,
 /// while the durable outbox works — which is exactly the state a commute is in.
 private actor OfflinePostRepository: AudioRepository {
-    private let base = FakeAudioRepository()
+    private let base: FakeAudioRepository
     private(set) var attempts: [ReadingSessionIncrement] = []
+
+    /// The plan is passed in so the assets it names are REAL local files: the
+    /// actor queues them into a live `AVQueuePlayer` (see `AudioTransportFixtures`).
+    init(plan: AudioNarrationPlan) {
+        base = FakeAudioRepository(plan: plan)
+    }
 
     var durableRows: [FakeAudioRepository.DurableListeningRow] {
         get async { await base.durableListeningRows }
@@ -510,11 +468,17 @@ private actor OfflinePostRepository: AudioRepository {
 /// which is what a dead link looks like: nothing reached the server, so the
 /// increment is provably unrecorded and must be answered for locally.
 private actor RefusingPostRepository: AudioRepository {
-    private let base = FakeAudioRepository()
+    private let base: FakeAudioRepository
     private(set) var acceptedSeconds: [Double] = []
     private var releaseWaiter: CheckedContinuation<Void, Never>?
     private var hasStarted = false
     private var isReleased = false
+
+    /// The plan is passed in so the assets it names are REAL local files: the
+    /// actor queues them into a live `AVQueuePlayer` (see `AudioTransportFixtures`).
+    init(plan: AudioNarrationPlan) {
+        base = FakeAudioRepository(plan: plan)
+    }
 
     var durableListeningRows: [FakeAudioRepository.DurableListeningRow] {
         get async { await base.durableListeningRows }

@@ -35,8 +35,10 @@ struct AudioTransportTruthTests {
         // player, the lock screen disagreed, listening stopped being credited,
         // and the failure bar (which offers dismiss once `!isPlaying`) let the
         // listener put away the only control that could have stopped the audio.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
         let clock = AudioListeningClock()
-        let repository = FakeAudioRepository()
+        let repository = FakeAudioRepository(plan: fixture.plan)
         let model = try await AudioListeningHarness.makeLoadedModel(
             clock: clock, repository: repository
         )
@@ -44,9 +46,13 @@ struct AudioTransportTruthTests {
 
         // Real playback, driven through the actor rather than described to the
         // model: `rate` is read straight off the `AVQueuePlayer`, so this is the
-        // baseline that makes the assertions below mean something.
+        // baseline that makes the assertions below mean something. Local audio,
+        // because this really does start the queue (see `AudioTransportFixtures`).
         await model.player.play()
-        #expect(await model.player.currentState.rate == 1)
+        #expect(
+            await AudioTransportFixtures.awaitRate(1, on: model.player),
+            "playback never started"
+        )
         #expect(await model.player.isPlaybackRequestedForTest)
 
         // 30 s heard, then a segment fails with no error of its own — the
@@ -55,8 +61,14 @@ struct AudioTransportTruthTests {
         await model.player.handleItemFailure(error: nil)
 
         // The transport is STOPPED, not merely described as stopped. Fails if
-        // the actor stops pausing, whatever it goes on announcing.
-        #expect(await model.player.currentState.rate == 0)
+        // the actor stops pausing, whatever it goes on announcing. Bounded
+        // rather than instantaneous because AVFoundation applies a rate change
+        // on its own queue; a gate that gave up quietly would pass a player that
+        // never stopped, and one that waited forever would hang a parallel run.
+        #expect(
+            await AudioTransportFixtures.awaitRate(0, on: model.player),
+            "the failure was announced over a running player"
+        )
         #expect(await model.player.isPlaybackRequestedForTest == false)
 
         // …and the model was told. Bounded so a lost announcement FAILS the run
@@ -344,30 +356,57 @@ struct AudioTransportTruthTests {
 
 /// A plan whose segments are REAL local audio.
 ///
-/// Not tidiness: `AVQueuePlayer` drops items it cannot load, so a plan of
-/// unreachable `https` URLs empties the queue a little while after the load, and
-/// `play()` — which refuses an empty queue by design — stops being callable.
-/// Under parallel suite load that window is easily wide enough to reach, which
-/// made the RESTART these recovery tests depend on vanish and the run fail for a
-/// reason that had nothing to do with the actor. Local files also keep the tests
-/// off the network, which the fake URLs quietly are not.
+/// **The rule for this whole suite, not just this file:** a real `AVQueuePlayer`
+/// is never pointed at a remote URL. `AudioNarrationPlan.makeFake` builds
+/// `https://audio.example.com/…` segments, and every successful `loadChapter`
+/// inserts those into the actor's live `AVQueuePlayer` — which then does real DNS
+/// and real HTTP from inside the test process, for as many items as the plan has,
+/// on whatever network the machine happens to have. That is slow when the network
+/// is up and a multi-second stall per item when it is not.
+///
+/// It also breaks the tests themselves: `AVQueuePlayer` drops items it cannot
+/// load, so a plan of unreachable `https` URLs empties the queue a little while
+/// after the load, and `play()` — which refuses an empty queue by design — stops
+/// being callable. Under parallel suite load that window is easily wide enough to
+/// reach, which made the RESTART the recovery tests depend on vanish and the run
+/// fail for a reason that had nothing to do with the actor.
 enum AudioTransportFixtures {
 
-    /// Writes one silent LPCM WAV and returns a plan whose segments play it.
+    /// Real local assets, and the directory holding them.
+    struct LocalAudio {
+        let plan: AudioNarrationPlan
+        let directory: URL
+
+        /// Deletes the assets. Every caller `defer`s this on the line after it
+        /// takes the fixture, so a failing assertion cannot leak the directory.
+        func cleanUp() {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    /// Writes silent LPCM WAVs and returns a plan whose segments play them.
+    ///
+    /// One file per distinct duration, and the file is as long as the segment
+    /// says it is: the timeline is built from those hints, so a seek that lands
+    /// inside a segment has to land inside real audio.
     ///
     /// - Returns: the plan and the directory holding it; the caller deletes the
     ///   directory when the test ends.
     static func silentPlan(
         bookId: String = "b-atomic-habits",
         chapterNumber: Int = 1,
-        segments: Int = 2,
-        seconds: Double = 60
-    ) throws -> (plan: AudioNarrationPlan, directory: URL) {
+        segmentDurations: [Double] = [60, 60]
+    ) throws -> LocalAudio {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "AudioTransportTruth-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appending(path: "silence.wav")
-        try writeSilence(to: file, seconds: seconds)
+
+        var filesByDuration: [Double: URL] = [:]
+        for seconds in segmentDurations where filesByDuration[seconds] == nil {
+            let file = directory.appending(path: "silence-\(Int(seconds * 1000)).wav")
+            try writeSilence(to: file, seconds: seconds)
+            filesByDuration[seconds] = file
+        }
 
         let plan = AudioNarrationPlan(
             bookId: bookId,
@@ -376,16 +415,16 @@ enum AudioTransportFixtures {
             bookTitle: "Atomic Habits",
             coverEmoji: "⚛️",
             coverColor: "#3B82F6",
-            segments: (0..<segments).map { index in
+            segments: segmentDurations.enumerated().map { index, seconds in
                 AudioSegment(
                     segmentId: "silence-\(index)",
                     kind: index == 0 ? .greeting : .body,
-                    url: file,
+                    url: filesByDuration[seconds] ?? directory.appending(path: "missing.wav"),
                     durationSeconds: seconds
                 )
             }
         )
-        return (plan, directory)
+        return LocalAudio(plan: plan, directory: directory)
     }
 
     /// Waits, bounded, for the actor's `AVQueuePlayer` to report `rate`.
