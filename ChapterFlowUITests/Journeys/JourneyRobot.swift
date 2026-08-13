@@ -166,9 +166,41 @@ struct JourneyRobot {
 
     // MARK: - Shell
 
+    /// The control that selects a primary tab, wherever this size class puts it.
+    ///
+    /// The shell is one `TabView(.sidebarAdaptable)`, and the *same* five tabs
+    /// are published by iOS as two different accessibility shapes: a `TabBar`
+    /// containing buttons on iPhone, and — measured on iPad Pro 11-inch (M5) /
+    /// iOS 26.5 — a plain row of buttons beside a `Toggle sidebar` control at
+    /// regular width, with **no `TabBar` element at all**.
+    ///
+    /// So a locator written as `app.tabBars.buttons[...]` is not a locator for
+    /// the app's tabs, it is a locator for the iPhone layout of them: every
+    /// journey built on it was silently iPhone-only, and on iPad it waited out
+    /// its full timeout against a shell that was on screen and working.
+    /// Resolving the tab bar first keeps the iPhone path exactly as it was.
+    /// It resolves to a control the user can actually hit, not merely to the
+    /// first element carrying the label: an app-wide key-command host, an
+    /// off-screen row or a decorative label can all share a tab's name, and
+    /// tapping one of those is a tap that goes nowhere.
+    func primaryTabControl(_ title: String) -> XCUIElement {
+        let inTabBar = app.tabBars.buttons[title]
+        if inTabBar.exists { return inTabBar }
+        let named = app.buttons.matching(NSPredicate(format: "label == %@", title))
+        return named.allElementsBoundByIndex.first { $0.isHittable } ?? named.firstMatch
+    }
+
+    /// Waits for the app to reach its tab shell, in whichever shape this device
+    /// publishes it.
+    ///
+    /// Still a real gate — it fails when the app never reaches the shell — and
+    /// still satisfied by the iPhone tab bar first. What it no longer does is
+    /// mistake "this device does not publish a `TabBar`" for "the app never
+    /// started".
     func waitForShell(file: StaticString = #file, line: UInt = #line) {
         waitUntil("the tab shell to appear", timeout: 60, file: file, line: line) {
             self.app.tabBars.firstMatch.exists
+                || self.primaryTabControl("Library").exists
         }
     }
 }

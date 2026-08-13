@@ -342,6 +342,14 @@ public struct AppRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.cfAccent)
+        // The hardware-keyboard shortcuts the app advertises. Mounted behind
+        // the shell because a `keyboardShortcut` that is not in the view
+        // hierarchy is not registered at all — which is exactly how ⌘1–⌘5 and
+        // ⌘F shipped inert (WP-IPAD-02).
+        .background(IPadKeyboardShortcutsView(
+            selectedTab: $model.selectedTab,
+            openSearch: { model.showGlobalSearch() }
+        ))
         .environment(model.sessionCoordinator.audioPlayerModel)
         .safeAreaInset(edge: .bottom) {
             MiniPlayerBar()

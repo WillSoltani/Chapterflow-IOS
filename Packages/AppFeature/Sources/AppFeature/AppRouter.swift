@@ -177,6 +177,26 @@ final class AppRouter {
         presentedModal = .paywall(context)
     }
 
+    // MARK: - Global search
+
+    /// Opens global search — the destination ⌘F is named for.
+    ///
+    /// It routes rather than merely selecting a tab: `⌘F` is the system's Find
+    /// shortcut, so the user who pressed it has to land somewhere they can type
+    /// a query, not on the Library index they were already looking at.
+    ///
+    /// Idempotent by construction. The Library stack is taken back to its root
+    /// before search is pushed, so pressing ⌘F twice — or pressing it from
+    /// inside a book — leaves exactly one search screen on the stack instead of
+    /// a pile of them the user has to unwind. This mirrors
+    /// ``consumeNavigationRequest(_:)``'s book route, which pops for the same
+    /// reason.
+    func showGlobalSearch() {
+        selectedTab = .library
+        libraryRouter.popToRoot()
+        libraryRouter.push(LibraryRoute.globalSearch)
+    }
+
     // MARK: - Guest mode
 
     func enterGuestMode() {

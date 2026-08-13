@@ -204,6 +204,47 @@ struct ChapterNavPrevNextTests {
     }
 }
 
+// MARK: - ToC presentation
+
+/// WP-IPAD-02 — the contents have to be closable by the control that opened
+/// them.
+///
+/// The reader's Contents control used to write `isToCPresented = true` and
+/// nothing else. On iPhone the contents are a sheet that dismisses itself, so
+/// the missing half was invisible; at regular width they are a sidebar with no
+/// Done button and no dismiss gesture, so the reader was stuck with a 300 pt
+/// narrower reading column for the rest of the session. Asserted here as well
+/// as in `IPadContextJourneyTests` because this is the state the control
+/// writes, and the journey is what proves the control is wired to it.
+@MainActor
+struct ChapterNavToCPresentationTests {
+
+    @Test("toggling opens the contents from closed")
+    func toggleOpens() {
+        let model = makeModel()
+        #expect(!model.isToCPresented)
+        model.toggleTableOfContents()
+        #expect(model.isToCPresented)
+    }
+
+    @Test("toggling closes the contents again — the way out an iPad reader has")
+    func toggleCloses() {
+        let model = makeModel()
+        model.toggleTableOfContents()
+        model.toggleTableOfContents()
+        #expect(!model.isToCPresented)
+    }
+
+    @Test("the control keeps toggling, rather than becoming an off switch")
+    func toggleRepeats() {
+        let model = makeModel()
+        for expected in [true, false, true, false] {
+            model.toggleTableOfContents()
+            #expect(model.isToCPresented == expected)
+        }
+    }
+}
+
 // MARK: - ToC navigation
 
 @MainActor

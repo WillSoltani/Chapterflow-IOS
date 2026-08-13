@@ -8,6 +8,23 @@
 	  the INFOPLIST_KEY_* build settings. Only the custom, xcconfig-injected
 	  configuration keys live here. Surfaced at runtime via CoreKit.AppConfig.
 	-->
+	<!--
+	  UIApplicationSceneManifest — declared here rather than generated, because
+	  the generated one says UIApplicationSupportsMultipleScenes = YES and the
+	  app does not support multiple scenes: `ChapterFlowApp` holds one
+	  `AppBootstrapCoordinator` in the App's `@State` (process scope), which
+	  publishes one `AppModel` and therefore one `AppRouter` — the single owner
+	  of the selected tab and every per-tab NavigationPath. A second window
+	  would render over the same router and mirror the first one's navigation.
+	  Declaring NO stops iPadOS offering "New Window"; it removes an offer, not
+	  a working feature. See docs/ios/IPAD-SUPPORT.md.
+	  Paired with INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO.
+	-->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
 	<key>APIBaseURL</key>
 	<string>$(API_BASE_URL)</string>
 	<key>CognitoRegion</key>

@@ -112,6 +112,19 @@ public final class ChapterNavModel {
         onNavigateToChapter?(currentChapterNumber + 1)
     }
 
+    /// Shows the table of contents, or puts it away again.
+    ///
+    /// The one place the reader's Contents control writes this flag, so the
+    /// control that opens the contents is the control that closes them. It has
+    /// to be a toggle rather than an opener because the two presentations are
+    /// not equally escapable: the compact sheet dismisses itself, while the
+    /// regular-width sidebar has no Done button and no dismiss gesture, so an
+    /// open-only control stranded an iPad reader with a permanently narrowed
+    /// reading column.
+    public func toggleTableOfContents() {
+        isToCPresented.toggle()
+    }
+
     /// Navigates to an unlocked chapter and dismisses the ToC.
     /// Locked chapters are silently ignored — gating is server-truth.
     public func navigate(to chapterNumber: Int) {

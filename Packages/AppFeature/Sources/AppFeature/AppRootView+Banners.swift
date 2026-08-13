@@ -108,29 +108,66 @@ struct ExtensionInboxBanner: View {
 
 // MARK: - iPad keyboard shortcuts
 
-/// Zero-size, fully transparent button group that registers ⌘1–5 and ⌘F
-/// keyboard shortcuts for primary tab navigation on iPad with a hardware
-/// keyboard. Hidden from the accessibility tree; purely a key-command hook.
+/// Fully transparent button group that registers ⌘1–5 and ⌘F keyboard
+/// shortcuts for primary navigation with a hardware keyboard. Hidden from the
+/// accessibility tree; purely a key-command hook.
+///
+/// **It has to be mounted to exist.** SwiftUI registers a `keyboardShortcut`
+/// from the view hierarchy, so until WP-IPAD-02 this type — which nothing in
+/// the app ever built — advertised six shortcuts that did nothing on a real
+/// iPad keyboard (AGENTS §3: an API nothing calls in production is a finding).
+/// It is now mounted behind both tab shells; `IPadContextJourneyTests` presses
+/// the keys on an iPad simulator and requires the destinations, so a future
+/// unmounting turns that lane red rather than going unnoticed again.
+///
+/// ⌘F **opens search** rather than selecting the Library tab. Its button has
+/// always been labelled "Search"; a Find shortcut that lands the user back on
+/// the index they were already looking at is a control that appears to do
+/// something without doing it.
 struct IPadKeyboardShortcutsView: View {
     @Binding var selectedTab: AppTab
+
+    /// Opens global search. Injected rather than reached through the shell so
+    /// this stays a key-command hook and the routing stays with the one
+    /// navigation owner.
+    let openSearch: () -> Void
 
     var body: some View {
         #if os(iOS)
         ZStack {
+            Button("Search", action: openSearch)
+                .keyboardShortcut("f", modifiers: .command)
+                .accessibilityHidden(true)
             Button("Home") { selectedTab = .home }
                 .keyboardShortcut("1", modifiers: .command)
+                .accessibilityHidden(true)
             Button("Library") { selectedTab = .library }
                 .keyboardShortcut("2", modifiers: .command)
+                .accessibilityHidden(true)
             Button("Reviews") { selectedTab = .reviews }
                 .keyboardShortcut("3", modifiers: .command)
+                .accessibilityHidden(true)
             Button("Profile") { selectedTab = .profile }
                 .keyboardShortcut("4", modifiers: .command)
+                .accessibilityHidden(true)
             Button("Settings") { selectedTab = .settings }
                 .keyboardShortcut("5", modifiers: .command)
-            Button("Search") { selectedTab = .library }
-                .keyboardShortcut("f", modifiers: .command)
+                .accessibilityHidden(true)
         }
         .opacity(0)
+        // Behind the shell and unhittable: these are key commands, which do not
+        // travel through hit testing, so nothing here can intercept a touch
+        // meant for the content in front of it.
+        .allowsHitTesting(false)
+        // Hidden on the group and on each button. Measured on iPad Pro 11-inch
+        // (M5) / iOS 26.5, and recorded because the next reader will try the
+        // stronger form: collapsing the group with
+        // `accessibilityElement(children: .ignore)` DOES take the buttons out
+        // of the accessibility tree — and takes the key commands with them, so
+        // ⌘F stopped working (measured: 15 s timeout, having passed 3 of 3
+        // immediately before). A shortcut that exists is worth more than a tree
+        // that is tidy; the residue is documented in docs/ios/IPAD-SUPPORT.md
+        // rather than traded for the feature.
         .accessibilityHidden(true)
         #else
         EmptyView()

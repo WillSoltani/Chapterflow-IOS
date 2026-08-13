@@ -48,6 +48,7 @@
 		AF02200867742D0E0B96D614 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF8CF3538352B95B12E9D393 /* UIKit.framework */; };
 		AFA0E2C970BC6887892A157A /* RichNotificationCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8EE91B935F78B8ABFC1C1B6A /* RichNotificationCore */; };
 		B0FCB71165CAF34395B941BF /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ABE2E83E08961F8564C1D840 /* PrivacyInfo.xcprivacy */; };
+		B2062F9FDA19502F53667C79 /* JourneyRobot+IPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */; };
 		BB3658E7AA5FE592823E62D4 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01BF66985E4B1ED2CC4984CF /* Foundation.framework */; };
 		BB55A3BC5FD538904A5971D2 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 18FF57D0D7433275E7686E57 /* Localizable.xcstrings */; };
 		BE9698F7FE270865500EFA3B /* ControlWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D21DA3CA4633BCC2AC43D204 /* ControlWidgetIntents.swift */; };
@@ -57,6 +58,7 @@
 		C3DD9A5F16B307EF5B683CA2 /* ActionExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C13F2B651927183CE1FEF2D5 /* ActionExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C6DC9B6DB31564A8AFB13902 /* ReadQuizUnlockFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46BE1F7DE8820FF56531C444 /* ReadQuizUnlockFlowTests.swift */; };
 		C9A45739BD57E65564E6C701 /* ShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B34E064E0875E6F8255A32B /* ShareView.swift */; };
+		CA91253A47A6DA70D826E829 /* IPadContextJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B53315D1A4CCACBEE3B06AB /* IPadContextJourneyTests.swift */; };
 		CF1F8E5654B29F2ED92C71E5 /* ExtensionOutboxWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016E977DC8E592B02DF6568A /* ExtensionOutboxWriter.swift */; };
 		D539C07F60A71E2FE655F4B6 /* JourneyRobot+Annotations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0968359DCFAC4B7FAD57B347 /* JourneyRobot+Annotations.swift */; };
 		D8B92907E306F24F23E60E49 /* ActionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4F5B3AC19F554637739F11 /* ActionViewController.swift */; };
@@ -185,7 +187,9 @@
 		62337D48E2C6D11D9DD20D70 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = SDKROOT; };
 		6B34E064E0875E6F8255A32B /* ShareView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareView.swift; sourceTree = "<group>"; };
 		6B3BA729B61E00BBCA98E5D2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "JourneyRobot+IPad.swift"; sourceTree = "<group>"; };
 		7661D6455EE1B64C3349CC10 /* WidgetDataReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetDataReader.swift; sourceTree = "<group>"; };
+		7B53315D1A4CCACBEE3B06AB /* IPadContextJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IPadContextJourneyTests.swift; sourceTree = "<group>"; };
 		81FE884A215CF6E3ADA31C64 /* ProgressRingWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressRingWidget.swift; sourceTree = "<group>"; };
 		82C8556826731B4C5B553BC9 /* PurchaseFlowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PurchaseFlowTests.swift; sourceTree = "<group>"; };
 		839682D8B19640C9DB1C505E /* ActionExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ActionExtension.entitlements; sourceTree = "<group>"; };
@@ -330,6 +334,8 @@
 				50201F458B59EA20905B6310 /* JourneyRobot+Reader.swift */,
 				0968359DCFAC4B7FAD57B347 /* JourneyRobot+Annotations.swift */,
 				C134C7537C25354A88E069E7 /* ReaderPositionPathsJourneyTests.swift */,
+				72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */,
+				7B53315D1A4CCACBEE3B06AB /* IPadContextJourneyTests.swift */,
 			);
 			name = Journeys;
 			path = Journeys;
@@ -794,6 +800,8 @@
 				E2271B764D6AD6703BC5D393 /* JourneyRobot+Reader.swift in Sources */,
 				D539C07F60A71E2FE655F4B6 /* JourneyRobot+Annotations.swift in Sources */,
 				FCC3AE28486F92162564D9E0 /* ReaderPositionPathsJourneyTests.swift in Sources */,
+				B2062F9FDA19502F53667C79 /* JourneyRobot+IPad.swift in Sources */,
+				CA91253A47A6DA70D826E829 /* IPadContextJourneyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1002,7 +1010,7 @@
 				GCC_TREAT_WARNINGS_AS_ERRORS = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -1040,7 +1048,7 @@
 				GCC_TREAT_WARNINGS_AS_ERRORS = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

@@ -162,9 +162,18 @@ public struct ReaderToolbar: View {
         .accessibilityHint(nav.canGoPrevious ? "" : "No previous chapter available")
     }
 
+    /// The reader's Contents control — a **toggle**, not an opener.
+    ///
+    /// On iPhone the contents are a sheet and the sheet's own Done button
+    /// writes the `false`, so an open-only control was survivable. At regular
+    /// width they are a sidebar with no Done button and no dismiss gesture
+    /// (`TableOfContentsView`, `isSheet: false`), so `isToCPresented = true`
+    /// left an iPad reader with no way to get the contents off the screen and
+    /// their reading column 300 pt narrower for the rest of the session.
+    /// Toggling is also what the control already looked like it did.
     private func tocButton(nav: ChapterNavModel) -> some View {
         Button {
-            nav.isToCPresented = true
+            nav.toggleTableOfContents()
         } label: {
             HStack(spacing: .cfSpacing4) {
                 Image(systemName: "list.bullet")
@@ -179,6 +188,9 @@ public struct ReaderToolbar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Table of Contents")
+        // The control's state, said out loud: VoiceOver announces the contents
+        // as selected while they are showing, so the toggle is not a silent one.
+        .accessibilityAddTraits(nav.isToCPresented ? .isSelected : [])
     }
 
     private func nextButton(nav: ChapterNavModel) -> some View {
