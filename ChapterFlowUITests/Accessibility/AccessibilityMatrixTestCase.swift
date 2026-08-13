@@ -366,31 +366,34 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
     /// reproduces is a false statement in a committed file, whether the defect
     /// was fixed or the row was speculative.
     private func assertEveryRoutedDefectIsStillReproduced(file: StaticString, line: UInt) {
-        for surface in certifiedSurfaces {
-            for routed in AccessibilityLedger.routed(for: surface)
-            where !reproducedLedgerKeys.contains(routed.ledgerKey) {
-                XCTFail(
-                    """
-                    Stale routing ledger row: \(routed.ledgerKey)
-                    owned by \(routed.owner)
+        let stale = AccessibilityLedger.staleRows(
+            certifiedSurfaces: certifiedSurfaces,
+            reproduced: reproducedLedgerKeys
+        )
+        for routed in stale {
+            XCTFail(
+                """
+                Stale routing ledger row: \(routed.ledgerKey)
+                owned by \(routed.owner)
 
-                    The matrix certified \(surface) and did not reproduce this \
-                    defect. Remove the row — a ledger that outlives its defect \
-                    makes the certificate claim damage the app no longer has.
-                    """,
-                    file: file,
-                    line: line
-                )
-            }
+                The matrix certified \(routed.surface) and did not reproduce this \
+                defect. Remove the row — a ledger that outlives its defect \
+                makes the certificate claim damage the app no longer has.
+                """,
+                file: file,
+                line: line
+            )
         }
     }
 
     /// Proves the AX5 pass was actually rendered at AX5.
     ///
-    /// The measurement is the product's own layout: at least one element that is
-    /// on the surface at both sizes has to be taller at AX5. An app that ignored
-    /// the launch argument lays out identically, and this fails — which is what
-    /// stops "certified through AX5" from meaning "asked for AX5".
+    /// The measurement is the product's own layout — at least one element that
+    /// is on the surface at both sizes has to be taller at AX5 — and it is made
+    /// by ``AccessibilityRules/largeTypeEffect(base:large:)``, a pure function
+    /// the self-tests prove FAILS on two identical captures. What lives here is
+    /// only the reporting, so this assertion is not the one thing in the matrix
+    /// that has never been seen red.
     private func assertLargeTypeTookEffect(
         surface: String,
         base: AXNode,
@@ -398,32 +401,18 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
         file: StaticString,
         line: UInt
     ) {
-        let baseHeights = heightsByKey(base)
-        let largeHeights = heightsByKey(large)
-        let grew = baseHeights.contains { key, height in
-            guard let largeHeight = largeHeights[key] else { return false }
-            return largeHeight > height + AccessibilityRules.epsilon
-        }
+        let effect = AccessibilityRules.largeTypeEffect(base: base, large: large)
         XCTAssertTrue(
-            grew,
+            effect.grew,
             """
             \(surface) laid out identically at AX5 and at the default type size, \
-            across \(baseHeights.count) shared elements. Either the surface uses \
+            across \(effect.sharedElements) shared elements. Either the surface uses \
             fixed sizes that do not scale, or the AX5 launch argument did not \
             take — and in both cases the matrix has NOT certified AX5.
             """,
             file: file,
             line: line
         )
-    }
-
-    private func heightsByKey(_ root: AXNode) -> [String: CGFloat] {
-        var heights: [String: CGFloat] = [:]
-        for node in root.flattened
-        where node.type == .staticText && !node.label.isEmpty && node.frame.height > 0 {
-            heights[node.key] = max(heights[node.key] ?? 0, node.frame.height)
-        }
-        return heights
     }
 
     private func checkBudget(for surface: String, file: StaticString, line: UInt) -> Bool {

@@ -6,9 +6,12 @@ import Foundation
 /// hands back. A row here is therefore a routing record, not a waiver, and it is
 /// held to two rules that a suppression list is not:
 ///
-/// 1. **It must be exact.** A row names one surface, one rule and one element.
-///    There is no wildcard, no per-rule mute and no per-surface mute, so a new
-///    defect of a kind already routed still fails the matrix.
+/// 1. **It must be exact.** A row names one surface, one rule and one element —
+///    and the element key it names is unique inside the capture it came from
+///    (``AXNode/disambiguatedKeys()``), so a row cannot quietly absorb a second
+///    control that merely shares an identifier. There is no wildcard, no
+///    per-rule mute and no per-surface mute, so a new defect of a kind already
+///    routed still fails the matrix.
 /// 2. **It must still be true.** ``AccessibilityMatrixTestCase`` fails when a
 ///    row for a certified surface is NOT reproduced. A ledger cannot rot into a
 ///    claim about an app that has since been fixed, and it cannot be padded
@@ -52,20 +55,28 @@ enum AccessibilityLedger {
     /// region is the glyph. Measured at 11.3×18.0 pt at the default type size
     /// and 35.0×55.7 pt at AX5 — under the minimum in both, and under it in the
     /// width axis even at the largest type size iOS offers.
+    ///
+    /// **One row per card, not one row per surface.** Every card's save control
+    /// carries the identifier `bookmark`, so before ``AXNode/key`` was made
+    /// unique inside a capture a single row absorbed both cards and a third card
+    /// with the same defect would have been routed in silence. Each row now
+    /// names the card that contains the control it is about.
     private static let bookCardSaveControl: [AXRoutedDefect] = [
         "Discover — Home", "Discover — Library catalog",
-    ].map { surface in
-        AXRoutedDefect(
-            surface: surface,
-            rule: .undersizedTarget,
-            element: "id:bookmark",
-            owner: "Packages/LibraryFeature — BookCardView save control",
-            expectation: """
-            A control a user taps measures at least 44×44 pt (AGENTS §14). The \
-            glyph may stay small; the button needs a frame or contentShape that \
-            does not.
-            """
-        )
+    ].flatMap { surface in
+        ["Atomic Habits, by James Clear", "Deep Work, by Cal Newport"].map { card in
+            AXRoutedDefect(
+                surface: surface,
+                rule: .undersizedTarget,
+                element: "id:bookmark in \"\(card)\"",
+                owner: "Packages/LibraryFeature — BookCardView save control",
+                expectation: """
+                A control a user taps measures at least 44×44 pt (AGENTS §14). The \
+                glyph may stay small; the button needs a frame or contentShape that \
+                does not.
+                """
+            )
+        }
     }
 
     // MARK: - Packages/LibraryFeature — the catalog filter chips
@@ -73,12 +84,21 @@ enum AccessibilityLedger {
     /// `LibraryView.swift:332-350`: a `.cfCaption` label with 8 pt vertical
     /// padding is 32.3 pt tall at the default type size. The chips do grow past
     /// the minimum at AX5, so this is a default-size defect specifically.
-    private static let libraryFilterChips: [AXRoutedDefect] = ["All", "Saved", "Productivity"]
-        .map { label in
+    ///
+    /// `Saved` and `Productivity` are named with the container they sit in
+    /// because the same words are announced elsewhere on the surface (the cards'
+    /// category line, the saved-books section), and a key that names one element
+    /// has to say which. Their nearest ancestor that announces itself at all is
+    /// the application element, hence `in "ChapterFlow"`; `All` is unique on the
+    /// surface and needs no qualifier.
+    private static let libraryFilterChips: [AXRoutedDefect] = [
+        "label:All", "label:Saved in \"ChapterFlow\"", "label:Productivity in \"ChapterFlow\"",
+    ]
+        .map { element in
             AXRoutedDefect(
                 surface: "Discover — Library catalog",
                 rule: .undersizedTarget,
-                element: "label:\(label)",
+                element: element,
                 owner: "Packages/LibraryFeature — LibraryView category/saved chips",
                 expectation: """
                 A filter chip is a control, so it measures at least 44 pt in the \
@@ -169,6 +189,27 @@ enum AccessibilityLedger {
 
     static func routed(for surface: String) -> [AXRoutedDefect] {
         routed.filter { $0.surface == surface }
+    }
+
+    /// Rows that claim a defect on a surface the run certified without
+    /// reproducing it.
+    ///
+    /// Pure, so the guard that stops the ledger becoming a suppression list is
+    /// itself provable in both directions by ``AccessibilityRuleSelfTests``,
+    /// instead of being an `XCTFail` nothing has been seen to reach.
+    static func staleRows(
+        certifiedSurfaces: [String],
+        reproduced: Set<String>
+    ) -> [AXRoutedDefect] {
+        certifiedSurfaces.flatMap { surface in
+            routed(for: surface).filter { !reproduced.contains($0.ledgerKey) }
+        }
+    }
+
+    /// The findings this ledger does not route — the ones that must fail the
+    /// lane, because WP-AX-02 certifies and routes and never absorbs.
+    static func unrouted(_ findings: [AXFinding]) -> [AXFinding] {
+        findings.filter { route($0) == nil }
     }
 
     private static let byKey: [String: AXRoutedDefect] = Dictionary(

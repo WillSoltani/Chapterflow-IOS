@@ -334,12 +334,17 @@ enum AccessibilityRules {
         large: AXNode,
         surface: String
     ) -> [AXFinding] {
-        let survivors = Set(large.flattened.filter(\.isInteractive).map(\.key))
+        // Matched on ``AXNode/scopedIdentity`` rather than on ``AXNode/key``:
+        // a key's qualifier depends on what else was in its own capture, so two
+        // captures cannot be compared by it. What this cannot see — and says so
+        // rather than implying otherwise — is one of two controls that share
+        // BOTH an identity and a container disappearing.
+        let survivors = Set(large.flattened.filter(\.isInteractive).map(\.scopedIdentity))
         return base.flattenedWithContext()
             .filter { !$0.context.inScrollable }
             .map(\.node)
             .filter { $0.isInteractive && $0.isEnabled && !announcedName(of: $0).isEmpty }
-            .filter { !survivors.contains($0.key) }
+            .filter { !survivors.contains($0.scopedIdentity) }
             .map { node in
                 AXFinding(
                     surface: surface,
@@ -349,6 +354,45 @@ enum AccessibilityRules {
                         + "type size and is not present at AX5"
                 )
             }
+    }
+
+    // MARK: - Did AX5 take effect
+
+    /// What the AX5 pass measured against the default pass.
+    struct LargeTypeEffect: Equatable {
+        /// Elements announced on the surface at both type sizes.
+        let sharedElements: Int
+        /// Whether at least one of them is taller at AX5.
+        let grew: Bool
+    }
+
+    /// Measures whether the AX5 pass was actually rendered at AX5.
+    ///
+    /// A pure function so the check that makes "certified through AX5" mean
+    /// something can itself be proved to FAIL — on two identical captures — by
+    /// ``AccessibilityRuleSelfTests``, rather than only ever being watched to
+    /// pass on a lane where the app happens to scale.
+    static func largeTypeEffect(base: AXNode, large: AXNode) -> LargeTypeEffect {
+        let baseHeights = announcedTextHeights(base)
+        let largeHeights = announcedTextHeights(large)
+        let grew = baseHeights.contains { key, height in
+            guard let largeHeight = largeHeights[key] else { return false }
+            return largeHeight > height + epsilon
+        }
+        return LargeTypeEffect(sharedElements: baseHeights.count, grew: grew)
+    }
+
+    /// Keyed on ``AXNode/scopedIdentity`` for the same reason
+    /// ``lostControls(base:large:surface:)`` is: this compares two captures, and
+    /// a key carries a qualifier only when its own capture needed one.
+    private static func announcedTextHeights(_ root: AXNode) -> [String: CGFloat] {
+        var heights: [String: CGFloat] = [:]
+        for node in root.flattened
+        where node.type == .staticText && !node.label.isEmpty && node.frame.height > 0 {
+            let identity = node.scopedIdentity
+            heights[identity] = max(heights[identity] ?? 0, node.frame.height)
+        }
+        return heights
     }
 
     // MARK: - Formatting

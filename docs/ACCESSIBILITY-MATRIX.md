@@ -29,7 +29,27 @@ The lane refuses to produce a certificate it cannot bind:
 | Revision | `scripts/accessibility-matrix.sh` stamps `CF_AX_MATRIX_REVISION` from `git rev-parse HEAD`, suffixed `-dirty` when the tree is not clean. Without it the matrix **skips**, so it never certifies an unnamed build — and the script fails a run that emitted fewer than one certificate per certifying class, so the skip cannot become a silent hole. | A certificate that survives into a build it never measured; a green lane that certified nothing. |
 | Environment | The script sets the accessibility settings and declares them; the test **reads the device** (`UIAccessibility`, `UITraitCollection`) and fails on any disagreement in either direction. | "Reduce Motion honoured" resting on a `simctl` command having been typed. |
 | Dynamic Type | Both sizes are pinned by launch argument, and the AX5 pass must prove it took effect by laying out taller than the default pass. | "Certified through AX5" meaning "AX5 was asked for". |
-| Routing | Every finding must match an exact `AccessibilityLedger` row (surface + rule + element). Rows that no longer reproduce fail the lane too. | A suppression list that grows into a green run over a broken app. |
+| Routing | Every finding must match an exact `AccessibilityLedger` row (surface + rule + element), and the element key is **unique inside the capture it came from**. Rows that no longer reproduce fail the lane too. | A suppression list that grows into a green run over a broken app; one row quietly absorbing a second control that merely shares an identifier. |
+
+### How an element is named
+
+A ledger row is only exact if the key in it names one element. Both book cards'
+save controls carry `accessibilityIdentifier("bookmark")`, so a key built from
+the identifier alone named a *class* of controls: one row absorbed both, and a
+third card with the same defect would have been routed in silence. Keys are
+therefore made unique inside each capture (`AXNode.disambiguatedKeys()`), in the
+order that keeps a row readable and stable for as long as it can be:
+
+1. an identity nothing else in the capture shares — `label:All`;
+2. otherwise the nearest ancestor that announces itself — `id:bookmark in
+   "Atomic Habits, by James Clear"`. Where nothing closer is announced, that is
+   the application element itself, hence `label:Saved in "ChapterFlow"`;
+3. and where even that is shared, the index path — `id:bookmark at 0.1.2` —
+   which is unique by construction.
+
+`AccessibilityExactnessSelfTests` proves all three steps, proves that every key
+in a capture is unique, and proves that a third control with an already-routed
+defect is a NEW finding rather than an absorbed one.
 
 ---
 
@@ -90,6 +110,12 @@ Stated because a claim of exhaustiveness has to be exhaustive.
   (`UIKeyboardLayoutStar`, zero-sized `Padding-Left` spacers) are Apple's UI
   presented inside the app's window; measuring them filled the certificate with
   findings no ChapterFlow package could act on.
+- **Two captures are compared by identity-plus-container, not by key.** A key
+  carries a qualifier only when its own capture needed one, so `base` and `AX5`
+  are matched on `AXNode.scopedIdentity`. The residual limit, stated rather than
+  papered over: two controls that share **both** an identity and a container
+  cannot be told apart across captures, so one of that pair disappearing at AX5
+  would not be reported. Nothing on the certified surfaces is such a pair.
 - **`control-lost-at-large-type` cannot see inside a scroller.** XCUITest reports
   the realized hierarchy, so a lazy row that has moved below the fold at AX5 is
   absent while remaining reachable by scrolling. The rule is therefore scoped to
@@ -111,7 +137,7 @@ Stated because a claim of exhaustiveness has to be exhaustive.
 | Reader — paginated mode | reader's own reading-mode toggle | populated, first page measured |
 | Reader — chapter end | paging to ≥ 85 % read | chapter-end CTA offered |
 | Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only — AX-02-F4) |
-| Quiz — server-graded result | submit | **NOT CERTIFIED on this lane — see "The graded quiz result"** |
+| Quiz — server-graded result | submit | **NOT CERTIFIED on this lane — see AX-02-F6** |
 | Review — hub / question face / revealed face | Reviews tab with a due deck | populated, pre-reveal, post-reveal |
 | **Audio controls** | — | **NOT CERTIFIED — see AX-02-F2** |
 
@@ -196,20 +222,29 @@ Source defects the qualification found. **None of them is fixed here.**
 - **Owner:** `Packages/ReaderFeature` — `ReaderPaginatedView` / `ReaderModel`.
 - **Failing expectation:** a horizontal swipe turns the page at every Dynamic
   Type size.
-- **Evidence (measured, every run):** in the same lane run, at the default type
-  size the reader pages from 4 % to the chapter-end CTA and the CTA appears; at
-  AX5 three consecutive swipes leave the reader reporting **page 1** and
-  **"4 percent read"**, and the loop stops on the reader's own stall signal.
-  Both signals are read — the pager's "Page n of m" and the model's percentage —
-  so this is "the page did not turn", not "the page turned and the percentage
-  did not follow".
+- **Evidence — stated as the bounded observation it is:** in the same lane run,
+  at the default type size the reader pages from 4 % to the chapter-end CTA and
+  the CTA appears. At AX5, **six consecutive forward swipes delivered to the
+  reading column** (its frame is recorded in the certificate; it existed and was
+  hittable each time), each given **8 s to commit**, leave the reader reporting
+  **"Page 1 of 5"** and **"4 percent read"**.
+- **What that does and does not establish.** It establishes that the pager does
+  not advance under six swipes on the reading column at AX5 metrics, and it
+  rules out the nearest alternative explanation: pagination did **not** collapse
+  to a single page — the pager itself says there are five — so this is not
+  "there was nowhere to turn to". It does **not** establish *why*. Whether the
+  gesture reaches `TabView(.page)`'s own scroller at AX5, and whether a longer
+  settle would eventually advance, are not observable from XCUITest and are the
+  owning package's to answer (an Instruments trace, as with
+  `READER-SCROLL-STALL`). The certificate states the measurement, not a cause.
 - **Consequence:** `ChapterEndCTA` is gated on `readPercent >= 0.85`
   (`ReaderModel.quizCTAThreshold`), so at AX5 a reader who pages through the
-  chapter never reaches the chapter-end actions or the quiz.
+  chapter does not reach the chapter-end actions or the quiz on this lane.
 - **Effect on this package:** `Reader — chapter end`, `Quiz — unanswered`,
   `Quiz — answered` and `Quiz — server-graded result` are certified at the
-  default type size and recorded as **not certified at AX5**, with this reason,
-  in every certificate.
+  default type size and recorded as **not certified at AX5**, with the full
+  measurement — turns, swipe target, settle, page **and page count**, percentage
+  — in every certificate.
 
 ### AX-02-F5 — Book Detail's Ask sheet can present empty
 
@@ -235,6 +270,37 @@ Source defects the qualification found. **None of them is fixed here.**
   the tap (which would hide it) or failing the lane (which would report a
   LibraryFeature race as an accessibility regression).
 
+### AX-02-F6 — the hermetic stub serves a quiz session no client can submit
+
+- **Surface:** Quiz — server-graded result.
+- **Owner:** `ChapterFlow/TestSupport` — `CFStubRoutes.quiz`
+  (`CFStubRoutes.swift:220`), with `Packages/QuizFeature` owning the behaviour
+  the fixture is measured against.
+- **Failing expectation:** on a lane that controls the server, an answered quiz
+  can be submitted, so the graded surface is reachable and certifiable.
+- **Evidence:** the stub's quiz payload carries `sessionId` and `questions` and
+  **no `attemptNumber`, no `status` and no `nextAttemptNumber`**. `QuizModel`
+  requires all three (`sessionCanSubmit`, `QuizModel.swift:468-476`), so
+  `requiresSessionRefresh` — and therefore `requiresServerRefresh` — is true,
+  and `QuizView.primaryAction` takes the `.refresh` branch
+  (`QuizView.swift:439`), which is chosen **before** `isOnline`
+  (`:440`). Measured: with both questions answered and confirmed selected, the
+  sticky control still announced `Refresh quiz from the server` after a **20 s
+  bounded wait** for an enabled `Submit Quiz`.
+- **Not an environment excuse.** The lane is hermetic (`CF_STUB_SERVER=1`), so
+  server truth here is the fixture's and is lane-controlled; and the branch that
+  was taken is chosen before connectivity is consulted, so reachability is not
+  what produced it. The earlier certificate blamed "server truth and
+  connectivity, which this lane does not control" — that was a cause that had
+  not been measured, and it was wrong on both halves.
+- **Also affects:** `ChapterFlowUITests/Journeys/CentralLoopJourneyTests.swift:181`
+  waits for an enabled `Submit Quiz` on this same fixture. That journey is
+  currently skipped under `READER-SCROLL-STALL`, so the expectation is
+  unmeasured rather than passing.
+- **Effect on this package:** the graded surface is recorded as not certified
+  with the measurement and this route, in every certificate. Fixing the fixture
+  is `ChapterFlow/TestSupport`'s change, not this package's.
+
 ### Routed rule findings
 
 Every row below is an exact `AccessibilityLedger` entry: the matrix reproduces
@@ -243,8 +309,8 @@ it on every run, and would fail if it stopped reproducing. All of them are
 
 | Surface(s) | Control | Measured | Owner |
 |---|---|---|---|
-| Discover — Home, Discover — Library catalog | book-card save control (`id:bookmark`) | 11.3×18.0 pt at default, 35.0×55.7 pt at AX5 | `Packages/LibraryFeature` — `BookCardView.swift:61-68` |
-| Discover — Library catalog | filter chips `All`, `Saved`, `Productivity` | 32.3 pt tall at default (they do pass at AX5) | `Packages/LibraryFeature` — `LibraryView.swift:332-350` |
+| Discover — Home, Discover — Library catalog | book-card save control, **one row per card**: `id:bookmark in "Atomic Habits, by James Clear"` and `id:bookmark in "Deep Work, by Cal Newport"` on each surface | 11.3×18.0 pt at default, 35.0×55.7 pt at AX5 | `Packages/LibraryFeature` — `BookCardView.swift:61-68` |
+| Discover — Library catalog | filter chips `label:All`, `label:Saved in "ChapterFlow"`, `label:Productivity in "ChapterFlow"` | 39.0×32.3, 88.3×32.3 and 94.3×32.3 pt at default (they do pass at AX5) | `Packages/LibraryFeature` — `LibraryView.swift:332-350` |
 | Book Detail | `Download book for offline reading` | 195.3×20.0 pt | `Packages/LibraryFeature` — `BookDownloadButton.swift` |
 | Reader — scroll / paginated / chapter end | depth chips (`Easy/Medium/Hard depth`), tone chips (`Gentle/Direct/Competitive tone`) | 110.0×36.0 pt | `Packages/ReaderFeature` — `ReaderToolbar.swift` |
 | Reader — scroll / paginated / chapter end | `Table of Contents` | 96.0×32.3 pt | `Packages/ReaderFeature` — `ReaderToolbar.swift:165-182` |
@@ -301,12 +367,14 @@ branches, and `OnboardingFlowView.stepAnimation`.
 
 ### The graded quiz result
 
-`QuizView`'s sticky control is one button with four identities chosen from
-server truth and connectivity (`QuizView.primaryAction`). On this lane it
-resolved to **`Refresh quiz from the server`** (`requiresServerRefresh`), so no
-submission could be requested and `Quiz — server-graded result` is recorded as
-not certified with that exact reason. It is not asserted away and it is not
-silently skipped.
+`QuizView`'s sticky control is one button with four identities
+(`QuizView.primaryAction`). The matrix waits **20 s for the only one that can
+produce a grade** — an enabled `Submit Quiz` — and records what it settled on
+instead when that never arrives. On this lane it settles on `Refresh quiz from
+the server`, for the reason measured and routed as **AX-02-F6**: the hermetic
+stub's session carries no `attemptNumber`, `status` or `nextAttemptNumber`. It
+is not asserted away, it is not silently skipped, and it is no longer blamed on
+connectivity the lane never measured.
 
 
 

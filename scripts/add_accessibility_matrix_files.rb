@@ -24,6 +24,7 @@ MATRIX_FILES = %w[
   AccessibilityMatrixTestCase.swift
   AccessibilityMatrixTests.swift
   AccessibilityRuleSelfTests.swift
+  AccessibilityExactnessSelfTests.swift
 ].freeze
 
 proj = Xcodeproj::Project.open(PROJECT_PATH)

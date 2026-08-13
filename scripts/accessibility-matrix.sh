@@ -125,6 +125,7 @@ fi
 DERIVED_DATA="${CF_AX_DERIVED_DATA:-${OUTPUT_DIR}/dd}"
 MATRIX_TESTS=(
   ChapterFlowUITests/AccessibilityRuleSelfTests
+  ChapterFlowUITests/AccessibilityExactnessSelfTests
   ChapterFlowUITests/AccessibilityCatalogMatrixTests
   ChapterFlowUITests/AccessibilityReadingMatrixTests
   ChapterFlowUITests/AccessibilityReviewMatrixTests

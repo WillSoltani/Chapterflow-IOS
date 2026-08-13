@@ -34,23 +34,112 @@ struct AXNode: Sendable {
     /// unlabelled, unidentified control has, and therefore the only way a
     /// routed defect about one can be pinned to a ledger row.
     let path: [Int]
+    /// The nearest ancestor VoiceOver announces by name, captured so that two
+    /// controls carrying the same identifier — the save control of two book
+    /// cards, both `id:bookmark` — can be told apart by the thing that contains
+    /// them. Empty when no ancestor is labelled.
+    let scope: String
+    /// Appended to ``identity`` to make ``key`` unique inside one capture. Set
+    /// by ``disambiguatedKeys()``, empty otherwise.
+    let qualifier: String
     let children: [AXNode]
 
     // MARK: - Identity
 
-    /// How this node is named in a finding and in the routing ledger.
+    /// What this node is called before any disambiguation.
     ///
     /// Identifier first because it survives a copy change; then the label; then
     /// the type and path, which is what is left for exactly the elements this
     /// matrix exists to find — the ones VoiceOver would announce as nothing.
-    var key: String {
+    var identity: String {
         if !identifier.isEmpty { return "id:\(identifier)" }
         if !label.isEmpty { return "label:\(label)" }
-        return "\(AXNode.name(for: type))@\(path.map(String.init).joined(separator: "."))"
+        return "\(AXNode.name(for: type))@\(AXNode.pathText(path))"
+    }
+
+    /// How this node is named in a finding and in the routing ledger.
+    ///
+    /// **Unique within a capture**, which is what lets a ledger row be a claim
+    /// about one element instead of about a class of them: before this existed,
+    /// both book cards' save controls keyed as `id:bookmark`, one row absorbed
+    /// both, and a third card with the same defect would have been routed
+    /// silently. See ``disambiguatedKeys()`` for how uniqueness is reached.
+    var key: String {
+        qualifier.isEmpty ? identity : "\(identity) \(qualifier)"
     }
 
     var describedForReport: String {
         "\(AXNode.name(for: type)) \(key)"
+    }
+
+    // MARK: - Making keys exact
+
+    /// Returns the same tree with every ``key`` made unique inside it.
+    ///
+    /// Applied to every capture. Uniqueness is reached in the order that keeps
+    /// a routed row readable and stable for as long as it can be:
+    ///
+    /// 1. an identity nothing else in the capture shares is left alone;
+    /// 2. otherwise the nearest labelled ancestor is named — `id:bookmark in
+    ///    "Atomic Habits, by James Clear"` — which survives layout changes,
+    ///    type-size changes and re-ordering, because it is about containment;
+    /// 3. and where even that is shared, the index path is named, which is
+    ///    unique by construction.
+    ///
+    /// Step 3 is what makes the exactness a guarantee rather than a hope, and
+    /// ``AccessibilityRuleSelfTests`` proves all three steps and the uniqueness
+    /// they produce.
+    func disambiguatedKeys() -> AXNode {
+        let all = flattened
+        let identities = AXNode.counts(all.map(\.identity))
+        let scoped = AXNode.counts(all.map(\.scopedIdentity))
+        return qualifying(identities: identities, scoped: scoped)
+    }
+
+    /// The identity a node keeps **across captures**: what it is, plus what
+    /// announces it.
+    ///
+    /// ``key`` cannot be used to match one capture against another, because
+    /// whether it carries a qualifier depends on what else was in *that*
+    /// capture: two book cards make both save controls `id:bookmark in "…"`,
+    /// while a capture containing one card leaves it plain `id:bookmark`. Every
+    /// base-vs-AX5 comparison therefore matches on this — a local property of
+    /// the node and its ancestors — and reports the key.
+    var scopedIdentity: String { "\(identity) \(AXNode.scopeQualifier(scope))" }
+
+    private func qualifying(identities: [String: Int], scoped: [String: Int]) -> AXNode {
+        let resolved: String
+        if identities[identity] == 1 {
+            resolved = ""
+        } else if !scope.isEmpty, scoped[scopedIdentity] == 1 {
+            resolved = AXNode.scopeQualifier(scope)
+        } else {
+            resolved = "at \(AXNode.pathText(path))"
+        }
+        return AXNode(
+            type: type,
+            identifier: identifier,
+            label: label,
+            value: value,
+            placeholder: placeholder,
+            frame: frame,
+            isEnabled: isEnabled,
+            isSelected: isSelected,
+            path: path,
+            scope: scope,
+            qualifier: resolved,
+            children: children.map { $0.qualifying(identities: identities, scoped: scoped) }
+        )
+    }
+
+    private static func scopeQualifier(_ scope: String) -> String { "in \"\(scope)\"" }
+
+    private static func counts(_ values: [String]) -> [String: Int] {
+        values.reduce(into: [:]) { counts, value in counts[value, default: 0] += 1 }
+    }
+
+    static func pathText(_ path: [Int]) -> String {
+        path.map(String.init).joined(separator: ".")
     }
 
     // MARK: - Classification
@@ -192,7 +281,7 @@ struct AXNode: Sendable {
     /// read, which is the race the single-capture design exists to remove.
     static func capture(_ element: XCUIElement) throws -> AXNode {
         try MainActor.assumeIsolated {
-            node(from: try element.snapshot(), path: [])
+            node(from: try element.snapshot(), path: [], scope: "").disambiguatedKeys()
         }
     }
 
@@ -207,10 +296,17 @@ struct AXNode: Sendable {
             || snapshot.identifier.hasPrefix("UIKeyboard")
     }
 
-    private static func node(from snapshot: XCUIElementSnapshot, path: [Int]) -> AXNode {
+    private static func node(
+        from snapshot: XCUIElementSnapshot,
+        path: [Int],
+        scope: String
+    ) -> AXNode {
+        // What this node's own children are contained by: this node when it is
+        // announced by name, otherwise whatever contains this one.
+        let childScope = snapshot.label.isEmpty ? scope : snapshot.label
         let children = snapshot.children.enumerated()
             .filter { !isSystemKeyboard($1) }
-            .map { index, child in node(from: child, path: path + [index]) }
+            .map { index, child in node(from: child, path: path + [index], scope: childScope) }
         return AXNode(
             type: snapshot.elementType,
             identifier: snapshot.identifier,
@@ -221,6 +317,8 @@ struct AXNode: Sendable {
             isEnabled: snapshot.isEnabled,
             isSelected: snapshot.isSelected,
             path: path,
+            scope: scope,
+            qualifier: "",
             children: children
         )
     }
@@ -299,7 +397,39 @@ extension AXNode {
             isEnabled: isEnabled,
             isSelected: isSelected,
             path: path,
+            scope: "",
+            qualifier: "",
             children: children
+        )
+    }
+
+    /// Builds a subtree the way ``capture(_:)`` does — scopes derived from the
+    /// labels above each node, then keys disambiguated — from nodes made by
+    /// ``make(type:identifier:label:value:placeholder:frame:isEnabled:isSelected:path:children:)``.
+    ///
+    /// The self-tests need the real derivation, not a hand-written `scope`, or
+    /// they would prove the disambiguation works on trees only they can build.
+    static func capturedLike(_ root: AXNode) -> AXNode {
+        scoping(root, path: [], scope: "").disambiguatedKeys()
+    }
+
+    private static func scoping(_ node: AXNode, path: [Int], scope: String) -> AXNode {
+        let childScope = node.label.isEmpty ? scope : node.label
+        return AXNode(
+            type: node.type,
+            identifier: node.identifier,
+            label: node.label,
+            value: node.value,
+            placeholder: node.placeholder,
+            frame: node.frame,
+            isEnabled: node.isEnabled,
+            isSelected: node.isSelected,
+            path: path,
+            scope: scope,
+            qualifier: "",
+            children: node.children.enumerated().map { index, child in
+                scoping(child, path: path + [index], scope: childScope)
+            }
         )
     }
 }

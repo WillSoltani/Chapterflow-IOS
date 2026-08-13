@@ -220,30 +220,31 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
     private func pageToChapterEnd() -> Bool {
         let ceiling = (robot.measuredBlockCount() ?? 40) * 2
         var lastPosition = robot.positionValue
-        var lastPage = reportedPage()
+        var lastPagination = reportedPagination()
+        var swipeTarget = "no swipe was delivered"
         var stalled = 0
         var turns = 0
 
-        while turns < ceiling, stalled < JourneyRobot.stallTolerance, !quizCTA.exists {
+        while turns < ceiling, stalled < Self.pageStallTolerance, !quizCTA.exists {
             guard robot.checkBudget("paging towards the chapter end") else { return false }
-            robot.turnPageForward()
+            swipeTarget = turnPageInReadingColumn()
             turns += 1
             // Each turn is given time to be committed before it is judged.
             // Without this the loop read the reader mid-transition and counted a
             // page that HAD turned as a stall.
-            settle(for: 4) {
+            settle(for: Self.pageSettle) {
                 self.quizCTA.exists
                     || self.robot.positionValue != lastPosition
-                    || self.reportedPage() != lastPage
+                    || self.reportedPagination()?.page != lastPagination?.page
             }
             let position = robot.positionValue
-            let page = reportedPage()
-            if position == lastPosition && page == lastPage {
+            let pagination = reportedPagination()
+            if position == lastPosition && pagination?.page == lastPagination?.page {
                 stalled += 1
             } else {
                 stalled = 0
                 lastPosition = position
-                lastPage = page
+                lastPagination = pagination
             }
         }
 
@@ -256,11 +257,13 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
             return true
         }
 
-        let reason = "paging stopped advancing after \(turns) turns (ceiling \(ceiling)): "
-            + "the reader reports page \(lastPage.map(String.init) ?? "unknown") and "
-            + "\"\(lastPosition)\". ChapterEndCTA is gated on readPercent ≥ 0.85 "
-            + "(ReaderModel.quizCTAThreshold), so the chapter-end surface and every "
-            + "surface behind it were not reachable on this pass"
+        let reason = "the chapter end was not reached by paging: \(turns) forward turns "
+            + "(ceiling \(ceiling), stopped after \(stalled) with no change), each swiped on "
+            + "\(swipeTarget) and given \(Int(Self.pageSettle)) s to commit. The reader "
+            + "reports \(describe(lastPagination)) and \"\(lastPosition)\". ChapterEndCTA is "
+            + "gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end "
+            + "surface and every surface behind it were not reachable on this pass. This is "
+            + "the bounded observation, not a diagnosis — see AX-02-F4"
         recordNotCertified("Reader — chapter end", reason: reason)
         for surface in ["Quiz — unanswered", "Quiz — answered", "Quiz — server-graded result"] {
             recordNotCertified(surface, reason: "reached only through the chapter-end CTA — \(reason)")
@@ -268,15 +271,63 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
         return false
     }
 
-    /// The page the reader says is on screen, from `ReaderPaginatedView`'s own
-    /// "Page n of m" announcement, or `nil` before it has measured one.
-    private func reportedPage() -> Int? {
+    /// Consecutive turns with no movement before paging is declared to have
+    /// stopped. Six, not ``JourneyRobot/stallTolerance``'s three, because this
+    /// loop's record is the evidence behind a routed **product** defect: the
+    /// difference between "did not advance in three tries" and "did not advance
+    /// in six, each given ``pageSettle`` seconds" is the difference between a
+    /// guess and a measurement.
+    private static let pageStallTolerance = 6
+
+    /// Seconds each page turn is given to be committed before it is judged.
+    private static let pageSettle: TimeInterval = 8
+
+    /// Turns one page by swiping **the reading column**, and says what it swiped.
+    ///
+    /// `JourneyRobot.turnPageForward` swipes the application element, whose
+    /// centre is not necessarily inside the pager once AX5 metrics have moved
+    /// the layout — so a page that did not turn could always have been a swipe
+    /// that did not land. Swiping the column removes that reading, and the
+    /// returned description puts what was actually swiped into the record.
+    private func turnPageInReadingColumn() -> String {
+        guard robot.checkBudget("turning a page forward in the reading column") else {
+            return "no swipe: the journey budget was spent"
+        }
+        let column = robot.readingColumn
+        guard column.exists, column.isHittable else {
+            robot.turnPageForward()
+            return "the application element — the reading column was "
+                + (column.exists ? "not hittable" : "absent")
+        }
+        let frame = column.frame
+        column.swipeLeft()
+        return "the reading column at \(AccessibilityRules.rect(frame))"
+    }
+
+    /// What the reader's pager reports: the page on screen **and how many pages
+    /// it has laid the chapter out into**.
+    ///
+    /// The count is not decoration. "Page 1 of 12 and it will not turn" and
+    /// "Page 1 of 1" are two different defects in two different places, and a
+    /// record that keeps only `n` cannot tell them apart. Both come from
+    /// `ReaderPaginatedView`'s own "Page n of m" announcement; `nil` before the
+    /// pager has measured anything.
+    private func reportedPagination() -> (page: Int, pageCount: Int?)? {
         guard let root = try? AXNode.capture(app) else { return nil }
         for node in root.flattened where node.label.hasPrefix("Page ") {
-            let digits = node.label.dropFirst("Page ".count).prefix { $0.isNumber }
-            if let page = Int(digits) { return page }
+            let rest = node.label.dropFirst("Page ".count)
+            let digits = rest.prefix { $0.isNumber }
+            guard let page = Int(digits) else { continue }
+            let afterOf = rest.dropFirst(digits.count).drop { !$0.isNumber }
+            return (page, Int(afterOf.prefix { $0.isNumber }))
         }
         return nil
+    }
+
+    private func describe(_ pagination: (page: Int, pageCount: Int?)?) -> String {
+        guard let pagination else { return "no page at all" }
+        return "page \(pagination.page) of "
+            + (pagination.pageCount.map(String.init) ?? "an unreported page count")
     }
 
     /// Answers both fixture questions correctly, so the answered state the
@@ -285,8 +336,8 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
     /// Each answer is confirmed by the choice's **own** announcement changing to
     /// `"…, selected"` (`QuizChoiceButton.accessibilityLabel`). That is both the
     /// state a VoiceOver user hears and the only confirmation that does not
-    /// depend on the sticky primary action, whose label resolves from server
-    /// truth and connectivity — see
+    /// depend on the sticky primary action, whose label resolves from the
+    /// server's view of the attempt — see
     /// ``certifyGradedResultIfTheQuizOffersSubmission()``.
     private func answerBothQuestions() {
         for choice in ["You become approximately 37× better", "The aggregation of marginal gains"] {
@@ -297,50 +348,28 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
         }
     }
 
-    /// Submits and certifies the graded surface **when the quiz is offering a
-    /// submission**, and records why it did not when it is not.
+    /// Submits and certifies the graded surface **when the quiz reaches a
+    /// submittable state**, and records what it reached instead when it does not.
     ///
-    /// `QuizView`'s sticky control is one button with four identities, chosen
-    /// from server truth and connectivity (`QuizView.primaryAction`): submit,
-    /// save-draft, refresh, or continue. The hermetic lane controls the server's
-    /// answers but not the device's reachability, so which identity is on screen
-    /// is not the matrix's to assume. Asserting "Submit Quiz" would make this
-    /// journey fail on an environment fact rather than on an accessibility one —
-    /// and silently skipping would leave a certificate that is quiet about a
-    /// surface it did not check. It does neither: it reads what the app is
-    /// offering, and records the outcome either way.
+    /// `QuizView`'s sticky control is one button with four identities
+    /// (`QuizView.primaryAction`): submit, save-draft, refresh, or continue.
+    /// Only one of them — an enabled `Submit Quiz` — can produce a graded
+    /// result, so that is what is waited for, with a bound.
+    ///
+    /// The bound matters more than it looks. A wait whose predicate accepts all
+    /// four identities is true the instant the quiz is on screen and cannot
+    /// wait for anything; what it then reads is whichever identity happened to
+    /// be resolved on the first evaluation, reported as if it were terminal.
+    /// This waits for the identity that would let the journey continue, and
+    /// only calls the state terminal after ``quizPrimaryActionSettle`` seconds
+    /// of it not arriving.
     private func certifyGradedResultIfTheQuizOffersSubmission() {
-        // `QuizView.submitAccessibilityLabel` produces one of four announcements.
-        // The wait accepts any of them, so the journey settles on what the app
-        // is offering instead of on what the test hoped for — and names the
-        // buttons it did find when none of the four appears, because "timed out"
-        // with a truncated hierarchy dump is not a diagnosis.
-        let identities = [
-            "Submit Quiz", "Submit — ", "Save quiz draft", "Refresh quiz", "Continue.",
-        ]
-        let settled = robot.waitUntil("the quiz to settle on a primary action") {
-            self.buttonLabelsOnScreen().contains { label in
-                identities.contains { label.hasPrefix($0) }
-            }
-        }
-        guard settled else {
-            XCTFail(
-                "The quiz offered none of QuizView's four primary actions. "
-                    + "Buttons on screen: \(buttonLabelsOnScreen())"
-            )
-            return
-        }
-
         let submit = app.buttons["Submit Quiz"]
-        guard submit.exists, submit.isEnabled else {
-            recordNotCertified(
-                "Quiz — server-graded result",
-                reason: "the quiz's sticky control offered "
-                    + "\(buttonLabelsOnScreen().filter { label in identities.contains { label.hasPrefix($0) } }) "
-                    + "rather than an enabled Submit Quiz, so no grade could be "
-                    + "requested on this run (QuizView.primaryAction resolves from "
-                    + "server truth and connectivity, which this lane does not control)"
-            )
+        let offersSubmission = settle(for: Self.quizPrimaryActionSettle) {
+            submit.exists && submit.isEnabled
+        }
+        guard offersSubmission else {
+            recordGradedResultNotReached()
             return
         }
         robot.tap(submit, "the quiz submit button")
@@ -348,6 +377,49 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
             self.gradedSummary.exists
         }
         certify("Quiz — server-graded result")
+    }
+
+    /// Seconds the answered quiz is given to reach a submittable state before
+    /// the state it is in is called terminal.
+    private static let quizPrimaryActionSettle: TimeInterval = 20
+
+    /// The announcements `QuizView.submitAccessibilityLabel` can produce.
+    private static let primaryActionIdentities = [
+        "Submit Quiz", "Submit — ", "Save quiz draft", "Refresh quiz", "Continue.",
+    ]
+
+    /// Records the graded surface as not certified, naming what the sticky
+    /// control settled on and routing it — rather than blaming the lane.
+    ///
+    /// The distinction is the whole point of the record. `.refresh` is chosen by
+    /// `requiresServerRefresh` (`QuizView.swift:439`) **before** `isOnline` is
+    /// consulted (`:440`), so reaching it says nothing about connectivity; and
+    /// this lane is hermetic (`CF_STUB_SERVER=1`), so server truth here is the
+    /// fixture's, which makes it lane-controlled and therefore a defect with an
+    /// owner. Routed as AX-02-F6 in `docs/ACCESSIBILITY-MATRIX.md`.
+    private func recordGradedResultNotReached() {
+        let offered = buttonLabelsOnScreen().filter { label in
+            Self.primaryActionIdentities.contains { label.hasPrefix($0) }
+        }
+        guard !offered.isEmpty else {
+            XCTFail(
+                "The quiz offered none of QuizView's four primary actions after "
+                    + "\(Int(Self.quizPrimaryActionSettle)) s. Buttons on screen: "
+                    + "\(buttonLabelsOnScreen())"
+            )
+            return
+        }
+        recordNotCertified(
+            "Quiz — server-graded result",
+            reason: "the answered quiz never offered an enabled \"Submit Quiz\": its sticky "
+                + "control still offered \(offered) after "
+                + "\(Int(Self.quizPrimaryActionSettle)) s, so no grade could be requested. "
+                + "AX-02-F6 — the hermetic stub's quiz session carries no attemptNumber, "
+                + "status or nextAttemptNumber, so QuizModel.sessionCanSubmit is false and "
+                + "QuizView.primaryAction takes the .refresh branch, which is chosen before "
+                + "connectivity is consulted. Owner: ChapterFlow/TestSupport "
+                + "(CFStubRoutes.quiz)"
+        )
     }
 }
 
