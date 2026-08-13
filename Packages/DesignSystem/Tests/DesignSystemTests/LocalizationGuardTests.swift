@@ -99,7 +99,7 @@ struct LocalizationGuardTests {
     /// the real morphology of the rendering locale.
     @Test("no new manual plural branch (n == 1 ? … : …)")
     func manualPluralBranchesDoNotGrow() throws {
-        try assertPerFile(
+        try Self.assertPerFile(
             counts: LocalizationScan.count(rule: LocalizationScan.manualPluralRule),
             register: Self.manualPluralRegister,
             rule: "manual plural branch",
@@ -190,7 +190,7 @@ struct LocalizationGuardTests {
     /// `.formatted(.number.notation(.compactName))`, `.formatted(.percent)`.
     @Test("no hardcoded unit letter glued onto a String(format:) specifier")
     func formatStringsCarryNoHardcodedUnit() throws {
-        try assertPerFile(
+        try Self.assertPerFile(
             counts: LocalizationScan.count(rule: LocalizationScan.formatUnitRule),
             register: Self.formatUnitRegister,
             rule: "hardcoded unit in String(format:)",
@@ -216,7 +216,7 @@ struct LocalizationGuardTests {
     /// site is to return `LocalizedStringKey` (or `Text`) instead of `String`.
     @Test("no new prose returned as String and rendered verbatim by Text")
     func verbatimProseDoesNotGrow() throws {
-        try assertPerFile(
+        try Self.assertPerFile(
             counts: LocalizationScan.verbatimProseHelpers(),
             register: Self.verbatimProseRegister,
             rule: "String-returning helper rendered verbatim",
@@ -230,7 +230,7 @@ struct LocalizationGuardTests {
     /// SHRINKS means the register no longer describes what is actually left,
     /// and this package's honest "what I did not convert and why" would be a
     /// lie the next reader believes. Both fail.
-    private func assertPerFile(
+    static func assertPerFile(
         counts: [String: [LocalizationScan.Site]],
         register: [String: Int],
         rule: String,
