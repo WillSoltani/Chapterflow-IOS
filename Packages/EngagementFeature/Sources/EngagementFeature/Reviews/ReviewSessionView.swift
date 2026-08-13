@@ -240,7 +240,7 @@ public struct ReviewSessionView: View {
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
                 if model.pendingGradeCount > 0 {
-                    Text("This device still holds ^[\(model.pendingGradeCount) grade](inflect: true) waiting to sync")
+                    Text("^[\(model.pendingGradeCount) grade](inflect: true) still waiting to sync")
                         .font(.cfFootnote)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }

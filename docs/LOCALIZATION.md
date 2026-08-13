@@ -17,8 +17,18 @@ longer string in either direction.
 > bootstrap-recovery and re-auth surfaces. The extraction pipeline was correct;
 > nothing ran it, because the only gate (`scripts/l10n-verify.sh`) costs a full
 > app build and never entered CI (`CF2-011`). WP-L10N-02 re-extracted the
-> catalogs and added a **static lane that runs in the ordinary package shard**
-> (§7A) so the same drift fails a pull request in about a second.
+> catalogs and added a **static lane** (§7A) that fails a pull request in about
+> a second.
+>
+> **Being in a package shard was not enough, and the first version of this
+> sentence was wrong.** The lane lives in `DesignSystem`'s tests, and
+> `pr-v2.yml` selects packages by *reverse* closure — the changed package plus
+> its dependents. `DesignSystem` is a dependency of every UI package and never a
+> dependent, so a pull request touching only `LibraryFeature` selected
+> `['AppFeature', 'LibraryFeature']` and the lane did not run on exactly the
+> change class it exists to catch. `scripts/ci/plan.py` now selects
+> `DesignSystem` explicitly whenever a Swift file under a localization scan root
+> changes (§7A).
 
 ---
 
@@ -248,7 +258,9 @@ there is no single string for the number to agree with. Fixing those is a
 - Directional SF Symbols (`chevron.right`, `arrow.up.right`, …) **auto-mirror**
   in RTL — SwiftUI flips them for you; no manual `.flipsForRightToLeftLayoutDirection`
   needed.
-- Verified with the RTL pseudolanguage (`ar-XB`, see §7).
+- ⛔ **Not** verified by running `ar-XB`: that run is a no-op today (§7). What is
+  verified is the static assertion above, plus `.bidi` worst-case width in §7B.
+  A real mirrored render remains unmeasured.
 
 ---
 
@@ -332,6 +344,12 @@ there is no single string for the number to agree with. Fixing those is a
 > be executed as written, and the day a locale is added it would ship
 > untranslated regardless of how good the catalog is.
 >
+> **The length half of deliverable 3 does not depend on this defect** and is no
+> longer outstanding: §7B measures every surface this package changed under the
+> same ±40 %/+100 % expansion at an accessibility text size, using the in-repo
+> `PseudoLocalization` transform, which needs no bundle. What stays blocked here
+> is the *whole-app* sweep across surfaces this package did not touch.
+>
 > **Successor instruction (re-scoped).** Do **not** start by adding a
 > `PBXFileReference` + build file for the app catalog. It already lives in a
 > synchronized root group; a second membership is at best a no-op and at worst a
@@ -392,8 +410,7 @@ accented, bidi-wrapped text so truncation is visible in the canvas).
 `scripts/l10n-verify.sh` is authoritative but costs a 15–30 minute app build, so
 it is not in `pr-v2.yml` and is not going to be. That is exactly how the
 catalogs went stale. The cheap half of the same gate now lives in the
-`DesignSystem` package tests — no build, no simulator, ~1.5 s for both suites,
-and it runs in the CI package shard like any other test:
+`DesignSystem` package tests — no build, no simulator, ~1.5 s for both suites:
 
 ```sh
 swift test --package-path Packages/DesignSystem \
@@ -403,6 +420,54 @@ swift test --package-path Packages/DesignSystem \
 `LocalizationGuardTests.swift` asserts seven things and
 `LocalizationComponentGuardTests.swift` three more. Each failure names the file,
 the line and the remedy.
+
+### How it reaches the pull requests it exists to catch
+
+Being a package test is **not** sufficient here, and assuming it was is how this
+document told a reader they were protected when they were not:
+
+- `.github/workflows/pr.yml` — the workflow that runs *every* package — is
+  `on: workflow_dispatch` only, and is titled "Legacy CI — Manual Fallback". It
+  does not run on pull requests.
+- `pr-v2.yml` is authoritative and selects packages through
+  `scripts/ci/plan.py`: `impacted = reverse_closure(directly_changed, graph)`,
+  the changed package plus its **dependents**. `DesignSystem` is a dependency of
+  every UI package and never a dependent, and no UI-bearing feature package is
+  in `FOUNDATION_PACKAGES`, so nothing about a `LibraryFeature` or
+  `ChapterflowWidgets` change selected it.
+- `ChapterFlow.xctestplan` contains only `ChapterFlowUITests`, so there is no
+  second path that runs `DesignSystemTests`.
+
+Measured consequence before the fix: a pull request adding
+`CFEmptyState(title: "Hardcoded")` to `DiscoverView.swift` — the exact shape the
+lane was written for, and how the 35-package integration drift arrived — left
+the pull-request check green and was caught only at or after merge
+(`merge_group`, push to `main`, the nightly schedule, or a `ci-full` label).
+
+`plan.py` therefore selects the guard package directly:
+
+```python
+LOCALIZATION_GUARD_PACKAGE = "DesignSystem"
+# .swift under Packages/, ChapterFlow/, ChapterflowWidgets/, ShareExtension/,
+# ActionExtension/, NotificationContent/, SharedExtensionKit/ — the same roots
+# LocalizationScan walks.
+if not force_full and any(path_needs_localization_guard(p) for p in normalised):
+    selected.add(LOCALIZATION_GUARD_PACKAGE)
+```
+
+`scripts/tests/test_ci_plan.py::test_swift_ui_change_selects_the_localization_guard`
+pins that for a feature package, an extension and a widget, so the reach itself
+cannot rot. The cost is one extra package shard entry on Swift pull requests.
+
+> **A second thing was in the way.** `plan.py` verifies every
+> `Packages/*/Package.swift` digest against `scripts/ci/package-graph.json` and
+> raises on a mismatch, and four manifests had changed during the 35-package
+> integration without the graph being regenerated (`EngagementFeature` and
+> `ReaderFeature` took `SyncEngine`, `LibraryFeature` took `EngagementFeature`,
+> `SocialFeature` took `Persistence`). The planner — and therefore `pr-v2.yml`'s
+> `Plan` job, and every job that depends on it — could not run at all.
+> Regenerated here with the repository's own
+> `scripts/ci/generate_package_graph.py`, verified with `--check`.
 
 | Test | Fails when | Fix |
 | --- | --- | --- |
@@ -469,6 +534,84 @@ through a `let` binding rather than directly is invisible to both R7 and R1.
 `scripts/l10n-verify.sh` remains the authority before a release — with the
 caveat in §7 that today it can only be as complete as the compiler's extraction,
 which excludes everything in §2's `String`-parameter section.
+
+---
+
+## 7B. Pseudo-locale **length** under a large type size — measured
+
+The OS pseudolanguage run produced no signal (§7), so the length half of the
+brief's deliverable 3 was, for one revision of this document, simply not done.
+It is done now, without a strings table, by measuring instead of launching:
+
+```sh
+swift test --package-path Packages/DesignSystem --filter "LocalizationLayoutGuardTests"
+```
+
+`Packages/DesignSystem/Tests/DesignSystemSnapshotTests/LocalizationLayout*.swift`
+registers **every surface whose visible copy WP-L10N-02 changed**, quoting the
+literal it ships and the literal it replaced at `d9f92d0`, then:
+
+- expands both with `PseudoLocalization.transform` — `.accented` (+40 %, mirrors
+  `en-XA`) and `.bidi` (+100 % with RTL isolates, mirrors `ar-XB`);
+- renders each through SwiftUI's own layout engine (`ImageRenderer` at ideal
+  size) at the surface's shipped width on the **narrowest iPhone this app
+  supports** (375 pt), with the leading icon's width *measured* rather than
+  assumed, since an SF Symbol at an accessibility size is several times its
+  default width;
+- and requires the shipped copy to stay within a recorded allowance relative to
+  the copy it replaced.
+
+**Two things this harness had to learn the hard way, both now executable.**
+`DynamicTypeSize` is **inert on macOS**, so an environment-based check would
+have measured nothing and passed — the same failure mode as `en-XA`. The size is
+therefore stated as the point size iOS gives that text style at `accessibility5`
+(footnote 13 → 44 pt, body 17 → 53 pt, from Apple's Dynamic Type table), and
+`dynamicTypeSizeIsInertOnThisHost` fails the day this host starts honouring the
+environment, so the suite gets switched rather than quietly diverging. Every
+assertion is a *ratio* between two strings measured at the same point size, so
+the platform constant cannot manufacture a pass. `probeRespondsToLengthAndTextSize`
+runs first and fails unless more text and a larger size both cost more height.
+
+**Measured at this revision** (`L10N-LAYOUT` lines in the test log are the
+evidence; ratio = shipped ÷ replaced):
+
+| Surface | 13 pt accented | 44 pt accented | 44 pt bidi | Allowance |
+| --- | --- | --- | --- | --- |
+| `reviews.heldBadge` | 1.00 | 1.00 | 1.00 | 1.00 |
+| `reviews.legacyHeldBadge` | 1.00 | 0.93 | 0.90 | 1.00 |
+| `reviews.startBlockedMessage` | 1.00 | 1.00 | 0.93 | 1.00 |
+| `session.doneWaitingToSync` | 1.00 | 1.00 | 1.00 | 1.00 |
+| `widget.streakAccessoryInline` | 1.047 | — (fixed 13 pt) | 1.082 @13 pt | 1.09 |
+
+**It found something.** The done state's pending line was first reworded to
+`This device still holds ^[N grade](inflect: true) waiting to sync`, which
+measured **2.0×** the height at 13 pt and **1.5×** at 44 pt bidi — two extra
+lines on a screen that is a `Spacer`-balanced `VStack`, not a `ScrollView`. It
+was shortened to `^[N grade](inflect: true) still waiting to sync`, which keeps
+the plural rule, removes the verb agreement the base had, and is *shorter* than
+what shipped. The register records that rather than granting an allowance.
+
+The one allowance above 1.00 is `widget.streakAccessoryInline`: both branches of
+the base ternary were `"day"`, so that accessory read "12 day streak" forever.
+The corrected plural costs one grapheme (1.047× accented, 1.082× bidi).
+
+**Not truncation, by construction.** `wrappingSurfacesDoNotClip` asserts that no
+registered wrapping surface carries `.lineLimit`, `.minimumScaleFactor` or
+`.truncationMode` on the changed `Text`, so expansion can only cost height —
+which these surfaces have, being inside a `ScrollView`.
+
+**What is still UNEVALUABLE here** (D2-RUNTIME-ENVIRONMENT — measure on lanes
+that exist):
+
+- absolute fit inside a Lock Screen widget accessory family: WidgetKit decides
+  those container sizes on a device, so the widget claims are bounded to
+  non-regression against what already shipped;
+- a real RTL *render* (mirrored layout with a right-to-left system language).
+  `.bidi` supplies worst-case width and RTL isolates; mirroring itself is
+  covered statically by §6's zero-tolerance assertion, not by a screenshot;
+- everything the OS pseudolanguages would have shown across surfaces this
+  package did **not** change. That remains blocked on §7's catalog defect and is
+  not claimed here.
 
 ---
 

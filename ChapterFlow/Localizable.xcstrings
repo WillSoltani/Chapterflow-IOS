@@ -3292,9 +3292,6 @@
     "This device still holds ^[%lld grade](inflect: true) that couldn't be sent." : {
 
     },
-    "This device still holds ^[%lld grade](inflect: true) waiting to sync" : {
-
-    },
     "This device still holds ^[%lld review grade](inflect: true) from an earlier version. Without an account to match, none of it is sent." : {
 
     },
@@ -3696,6 +3693,9 @@
 
     },
     "^[%lld grade](inflect: true) saved on this device, waiting to sync" : {
+
+    },
+    "^[%lld grade](inflect: true) still waiting to sync" : {
 
     },
     "^[%lld highlight](inflect: true) in %@ · %@" : {
