@@ -30,16 +30,6 @@
         }
       }
     },
-    "%@ by %@, saved" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ by %2$@, saved"
-          }
-        }
-      }
-    },
     "%@ depth%@" : {
       "localizations" : {
         "en" : {
@@ -54,6 +44,12 @@
 
     },
     "%@ line spacing" : {
+
+    },
+    "%@ received" : {
+
+    },
+    "%@ received. Our safety team has it and will review it." : {
 
     },
     "%@ reward" : {
@@ -131,6 +127,16 @@
         }
       }
     },
+    "%@, %@, partial download, not available offline" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@, partial download, not available offline"
+          }
+        }
+      }
+    },
     "%@, chapter %lld of %@" : {
       "localizations" : {
         "en" : {
@@ -170,6 +176,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@. %2$@"
+          }
+        }
+      }
+    },
+    "%@. Version %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@. Version %2$@"
           }
         }
       }
@@ -234,6 +250,29 @@
         }
       }
     },
+    "%@: ^[%lld minute](inflect: true), ^[%lld minute](inflect: true) to go" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: ^[%2$lld minute](inflect: true), ^[%3$lld minute](inflect: true) to go"
+          }
+        }
+      }
+    },
+    "%@: ^[%lld minute](inflect: true), goal met" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: ^[%2$lld minute](inflect: true), goal met"
+          }
+        }
+      }
+    },
+    "%@: no reading" : {
+
+    },
     "%lld" : {
 
     },
@@ -243,26 +282,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld %2$@"
-          }
-        }
-      }
-    },
-    "%lld %@ due today" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ due today"
-          }
-        }
-      }
-    },
-    "%lld %@ held" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ held"
           }
         }
       }
@@ -326,39 +345,6 @@
       }
     },
     "%lld free book starts remaining" : {
-
-    },
-    "%lld grade%@ pending upload" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld grade%2$@ pending upload"
-          }
-        }
-      }
-    },
-    "%lld highlight%@ in %@, %@. Tap to switch." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld highlight%2$@ in %3$@, %4$@. Tap to switch."
-          }
-        }
-      }
-    },
-    "%lld item%@ failed to sync" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld item%2$@ failed to sync"
-          }
-        }
-      }
-    },
-    "%lld items saved to Notebook" : {
 
     },
     "%lld min" : {
@@ -435,16 +421,6 @@
     },
     "%lld of 100" : {
 
-    },
-    "%lld offline %@ pending upload" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld offline %2$@ pending upload"
-          }
-        }
-      }
     },
     "%lld percent of %lld minutes" : {
       "localizations" : {
@@ -524,9 +500,6 @@
     "1 free book start remaining" : {
 
     },
-    "1 item saved to Notebook" : {
-
-    },
     "1 question remaining today" : {
 
     },
@@ -549,9 +522,6 @@
 
     },
     "???" : {
-
-    },
-    "A daily nudge helps you build a reading habit\nthat actually sticks." : {
 
     },
     "A gift for you 🎁" : {
@@ -644,10 +614,10 @@
     "AirPlay" : {
 
     },
-    "All caught up!" : {
+    "All caught up" : {
 
     },
-    "All caught up. %@" : {
+    "All synced" : {
 
     },
     "Answer" : {
@@ -663,6 +633,9 @@
 
     },
     "App version: %@" : {
+
+    },
+    "Applies to your ChapterFlow web reader today." : {
 
     },
     "Apply Code" : {
@@ -704,19 +677,19 @@
     "Asking the book requires a connection.\nCheck your network and try again." : {
 
     },
+    "Asks you to confirm first." : {
+
+    },
     "Atomic Habits" : {
 
     },
     "Audio Speed" : {
 
     },
-    "Audio player — %@. Tap to open." : {
+    "Audio can’t be controlled from this activity. Open ChapterFlow." : {
 
     },
     "Audio speed: %@ times" : {
-
-    },
-    "Authenticate with Face ID or Touch ID" : {
 
     },
     "Auto-Renew" : {
@@ -732,9 +705,6 @@
 
     },
     "Avatar for %@" : {
-
-    },
-    "Awaiting Grading" : {
 
     },
     "Badge and tier alerts %@" : {
@@ -755,10 +725,22 @@
     "Block" : {
 
     },
+    "Block %@" : {
+
+    },
     "Block %@?" : {
 
     },
     "Block User" : {
+
+    },
+    "Blocked" : {
+
+    },
+    "Blocked %@" : {
+
+    },
+    "Blocked People" : {
 
     },
     "Book" : {
@@ -785,7 +767,10 @@
     "Books in This Journey" : {
 
     },
-    "Books you save will appear here for quick access." : {
+    "Books on Device" : {
+
+    },
+    "Books you save are kept here for later." : {
 
     },
     "Books, chapters, authors…" : {
@@ -797,7 +782,10 @@
     "Browse %@ books" : {
 
     },
-    "Browse by Category" : {
+    "Browse Audio" : {
+
+    },
+    "Browse audio in ChapterFlow" : {
 
     },
     "Buy" : {
@@ -831,9 +819,6 @@
     "Cancel and enter a different gift code" : {
 
     },
-    "Cancel and sign out" : {
-
-    },
     "Cancel creating commitment" : {
 
     },
@@ -859,6 +844,9 @@
 
     },
     "Change colour" : {
+
+    },
+    "Changes are saved on this device but need recovery before they can sync." : {
 
     },
     "Chapter %lld" : {
@@ -910,6 +898,9 @@
     "ChapterFlow is Locked" : {
 
     },
+    "ChapterFlow is waiting for iOS to make your protected local data available. Startup will continue automatically." : {
+
+    },
     "ChapterFlow turns non-fiction into a personal\nlearning experience — at your depth, your pace." : {
 
     },
@@ -943,6 +934,12 @@
     "Close" : {
 
     },
+    "Close What's New" : {
+
+    },
+    "Close blocked people" : {
+
+    },
     "Close gift redemption sheet" : {
 
     },
@@ -964,6 +961,9 @@
     "Coming Soon" : {
 
     },
+    "Commitment Follow-ups" : {
+
+    },
     "Commitment check-in" : {
 
     },
@@ -979,6 +979,9 @@
     "Complete all fields to enable" : {
 
     },
+    "Complete hermetic sign-in" : {
+
+    },
     "Completed" : {
 
     },
@@ -991,16 +994,13 @@
     "Concept graph with %lld concepts" : {
 
     },
-    "Confirm" : {
+    "Configuration issues" : {
 
     },
     "Confirm Purchase" : {
 
     },
     "Confirm block" : {
-
-    },
-    "Confirm identity with password" : {
 
     },
     "Confirmation phrase" : {
@@ -1046,7 +1046,7 @@
     "Continue to the next chapter" : {
 
     },
-    "Continue with Apple" : {
+    "Continue — Finish Setup Later" : {
 
     },
     "Continue: %@" : {
@@ -1091,13 +1091,10 @@
     "Couldn't Load" : {
 
     },
-    "Couldn't Load Notebook" : {
-
-    },
     "Couldn't Load Quiz" : {
 
     },
-    "Couldn't load chapter" : {
+    "Couldn't complete that" : {
 
     },
     "Couldn't load commitments" : {
@@ -1109,16 +1106,10 @@
     "Couldn't load reflections" : {
 
     },
-    "Couldn't load reviews" : {
-
-    },
-    "Couldn't load saved books" : {
-
-    },
     "Couldn't load the shop." : {
 
     },
-    "Couldn't save preferences. Changes will retry when you're back online." : {
+    "Couldn't unblock" : {
 
     },
     "Counterintuition. %@" : {
@@ -1160,12 +1151,12 @@
     "Current" : {
 
     },
-    "Current streak: %lld days. Best: %lld days." : {
+    "Current streak: ^[%lld day](inflect: true). Best: ^[%lld day](inflect: true)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Current streak: %1$lld days. Best: %2$lld days."
+            "value" : "Current streak: ^[%1$lld day](inflect: true). Best: ^[%2$lld day](inflect: true)."
           }
         }
       }
@@ -1179,6 +1170,9 @@
     "Daily goal complete!" : {
 
     },
+    "Daily goal complete. Great reading today!" : {
+
+    },
     "Daily reading goal" : {
 
     },
@@ -1189,6 +1183,9 @@
 
     },
     "Daily reminder time" : {
+
+    },
+    "Daily reminders aren't sending yet — your time is saved and ready for them." : {
 
     },
     "Danger Zone" : {
@@ -1287,6 +1284,9 @@
     "Dismiss and return to the app" : {
 
     },
+    "Dismiss audio message" : {
+
+    },
     "Dismiss highlight suggestions" : {
 
     },
@@ -1294,6 +1294,15 @@
 
     },
     "Dismiss subscription management" : {
+
+    },
+    "Dismiss this report update" : {
+
+    },
+    "Dismiss update notice" : {
+
+    },
+    "Dismisses What's New" : {
 
     },
     "Display Name" : {
@@ -1308,10 +1317,13 @@
     "Done" : {
 
     },
-    "Double tap to open book" : {
+    "Double tap Try Again to reload just this section." : {
 
     },
-    "Double tap to open chapter" : {
+    "Double tap Try Again to reload just your saved books." : {
+
+    },
+    "Double tap to open book" : {
 
     },
     "Double tap to open the book" : {
@@ -1335,10 +1347,7 @@
     "Download book for offline reading" : {
 
     },
-    "Download failed — tap to retry" : {
-
-    },
-    "Download failed. Tap to retry." : {
+    "Download failed. %@ Tap to retry." : {
 
     },
     "Download for offline use" : {
@@ -1347,10 +1356,13 @@
     "Download over Wi-Fi only" : {
 
     },
-    "Download this book to read, take quizzes, and review it offline." : {
+    "Download paused at %lld percent. Tap to resume." : {
 
     },
-    "Downloaded Books" : {
+    "Download queued" : {
+
+    },
+    "Download this book to read, take quizzes, and review it offline." : {
 
     },
     "Downloading %lld%%" : {
@@ -1363,6 +1375,12 @@
 
     },
     "Downloads settings" : {
+
+    },
+    "Draft not saved. Keep this screen open and try again." : {
+
+    },
+    "Draft saved on this device. Connect and tap Submit Quiz for grading." : {
 
     },
     "Due" : {
@@ -1398,7 +1416,7 @@
     "Enable Reminders" : {
 
     },
-    "Enable Reminders — allow ChapterFlow to send daily notifications" : {
+    "Enable Reminders — allow notifications and save your daily reading time" : {
 
     },
     "Enable in Settings" : {
@@ -1423,6 +1441,9 @@
 
     },
     "End reading partnership" : {
+
+    },
+    "Ends this session and opens the secure sign-in flow" : {
 
     },
     "Enter Invite Code" : {
@@ -1557,9 +1578,6 @@
     "Font scale: %lld percent" : {
 
     },
-    "For your security, confirm your identity to continue." : {
-
-    },
     "Forgot Password?" : {
 
     },
@@ -1653,21 +1671,14 @@
     "Got a friend's code?" : {
 
     },
-    "Got it! I've noted %lld %@ of reading for today." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Got it! I've noted %1$lld %2$@ of reading for today."
-          }
-        }
-      }
-    },
     "Grading…" : {
 
     },
     "HOOK" : {
       "comment" : "Reader block-type banner label for a narrative 'hook' section. Displayed in all caps."
+    },
+    "Halfway there — ^[%lld more minute](inflect: true) to go." : {
+
     },
     "Here's your ChapterFlow gift code: %@\n\nRedeem at app.chapterflow.ca or in the app." : {
 
@@ -1682,9 +1693,6 @@
 
     },
     "Highlights" : {
-
-    },
-    "Highlights, notes, and bookmarks you make while reading will appear here." : {
 
     },
     "Home" : {
@@ -1865,13 +1873,13 @@
     "License management: visit chapterflow.ca/account to renew or transfer." : {
 
     },
-    "Listen to Chapter" : {
-
-    },
     "Loading" : {
 
     },
     "Loading AI feedback" : {
+
+    },
+    "Loading book" : {
 
     },
     "Loading chapter" : {
@@ -1898,19 +1906,16 @@
     "Loading reflections…" : {
 
     },
-    "Loading search index…" : {
+    "Loading your notebook" : {
+
+    },
+    "Local Notifications" : {
 
     },
     "Locked. Tap for requirements." : {
 
     },
     "Log In" : {
-
-    },
-    "Log Reading" : {
-
-    },
-    "Log today's reading" : {
 
     },
     "Long-press any paragraph to highlight it." : {
@@ -1946,12 +1951,6 @@
     "Mark all notifications as read" : {
 
     },
-    "Maybe Later" : {
-
-    },
-    "Maybe Later — skip notifications and finish setup" : {
-
-    },
     "Milestones" : {
 
     },
@@ -1968,9 +1967,6 @@
 
     },
     "My Highlights" : {
-
-    },
-    "My Library" : {
 
     },
     "My Scenarios" : {
@@ -1997,22 +1993,13 @@
     "Next chapter unlocked!" : {
 
     },
-    "Next review %@" : {
-
-    },
     "No %@ badges yet" : {
 
     },
     "No Active Event" : {
 
     },
-    "No Notes Yet" : {
-
-    },
     "No Reading Partners" : {
-
-    },
-    "No Results" : {
 
     },
     "No Saved Books" : {
@@ -2031,6 +2018,9 @@
 
     },
     "No highlights yet" : {
+
+    },
+    "No local data was reset or deleted." : {
 
     },
     "No notifications will be scheduled to fire between %@ and %@. Reminders that fall in this window are moved to just after it ends." : {
@@ -2070,19 +2060,28 @@
     "No tags" : {
 
     },
-    "No upcoming reviews" : {
-
-    },
     "Not Now" : {
 
     },
+    "Not Now — No Daily Reminder" : {
+
+    },
     "Not Quite" : {
+
+    },
+    "Not confirmed by the server yet" : {
 
     },
     "Not enough Flow Points" : {
 
     },
     "Not enough Flow Points to buy %@" : {
+
+    },
+    "Not now. Finish setup without a daily reminder." : {
+
+    },
+    "Not saved" : {
 
     },
     "Not yet earned" : {
@@ -2097,7 +2096,16 @@
     "Note: %@" : {
 
     },
+    "Notebook" : {
+
+    },
+    "Notebook: your notes, highlights and bookmarks" : {
+
+    },
     "Notes" : {
+
+    },
+    "Nothing to show" : {
 
     },
     "Notification Preferences" : {
@@ -2130,7 +2138,7 @@
     "Offline answer · Runs on your device" : {
 
     },
-    "Offline — answers will be graded when you reconnect." : {
+    "Offline. Save this draft on this device; grading requires a connection." : {
 
     },
     "On" : {
@@ -2140,6 +2148,9 @@
 
     },
     "Open Data Rights page in browser" : {
+
+    },
+    "Open Library" : {
 
     },
     "Open Privacy Policy in browser" : {
@@ -2160,10 +2171,16 @@
     "Open Terms of Service in browser" : {
 
     },
+    "Open a chapter to start your reading habit for today." : {
+
+    },
     "Open iOS Settings to enable notifications" : {
 
     },
     "Open iOS Settings to enable push notifications" : {
+
+    },
+    "Open my ChapterFlow library" : {
 
     },
     "Open notification inbox" : {
@@ -2175,7 +2192,7 @@
     "Open reading preferences" : {
 
     },
-    "Opening %@." : {
+    "Opening your library." : {
 
     },
     "Opening your library. Select a book to listen to." : {
@@ -2185,9 +2202,6 @@
 
     },
     "Opens App Store subscription management" : {
-
-    },
-    "Opens ChapterFlow at the chapter you left off." : {
 
     },
     "Opens a confirmation screen before deleting" : {
@@ -2217,10 +2231,22 @@
     "Opens this chapter in the reader" : {
 
     },
+    "Opens your ChapterFlow library without using an unverified reading position." : {
+
+    },
+    "Opens your blocked list, where you can unblock someone." : {
+
+    },
+    "Opens your library so you can choose a book to listen to." : {
+
+    },
     "Opting out removes you from leaderboards and search results immediately. Your existing reading partners are not affected." : {
 
     },
     "Or share the code" : {
+
+    },
+    "Our safety team has it and will review it." : {
 
     },
     "Over limit" : {
@@ -2261,9 +2287,6 @@
     "Partners since %@" : {
 
     },
-    "Password" : {
-
-    },
     "Password strength: %@" : {
 
     },
@@ -2279,6 +2302,9 @@
     "Pause audio" : {
 
     },
+    "Paused at %lld%% — tap to resume" : {
+
+    },
     "Pending" : {
 
     },
@@ -2292,6 +2318,9 @@
 
     },
     "Personal" : {
+
+    },
+    "Pick the time you want to read each day\nand we'll save it as your reminder." : {
 
     },
     "Pinnacle Achieved" : {
@@ -2316,6 +2345,12 @@
 
     },
     "Preferences" : {
+
+    },
+    "Preparing ChapterFlow" : {
+
+    },
+    "Preparing your library" : {
 
     },
     "Prerequisites" : {
@@ -2369,9 +2404,6 @@
     "Push Notifications" : {
 
     },
-    "Push notification status: %@" : {
-
-    },
     "Push notifications %@" : {
 
     },
@@ -2406,6 +2438,9 @@
     "Quiet hours %@" : {
 
     },
+    "Quiet hours active" : {
+
+    },
     "Quiet hours end time" : {
 
     },
@@ -2415,13 +2450,13 @@
     "Quiz Passed!" : {
 
     },
+    "Quiz notice" : {
+
+    },
     "Quiz streak threshold" : {
 
     },
     "Read something today to keep your %lld-day streak." : {
-
-    },
-    "Read with ChapterFlow" : {
 
     },
     "Reader Theme" : {
@@ -2457,10 +2492,22 @@
     "Reading Preferences" : {
 
     },
+    "Reading Reminders" : {
+
+    },
     "Reading appearance" : {
 
     },
     "Reading streak" : {
+
+    },
+    "Reading time can’t be logged from Siri yet." : {
+
+    },
+    "Reading time logging from Siri is temporarily unavailable." : {
+
+    },
+    "Reading time logging unavailable" : {
 
     },
     "Ready for reflection" : {
@@ -2484,7 +2531,7 @@
     "Reconnecting…" : {
 
     },
-    "Records how many minutes you've read today." : {
+    "Recorded by the server" : {
 
     },
     "Redeem Gift" : {
@@ -2518,6 +2565,24 @@
 
     },
     "Reflection text" : {
+
+    },
+    "Refresh Quiz" : {
+
+    },
+    "Refresh quiz from the server" : {
+
+    },
+    "Refresh quiz from the server. Unavailable while offline" : {
+
+    },
+    "Refresh this quiz to get a valid server attempt before submitting." : {
+
+    },
+    "Refresh to find out whether the server recorded that attempt." : {
+
+    },
+    "Refresh to see where this chapter stands." : {
 
     },
     "Refund Policy" : {
@@ -2572,6 +2637,9 @@
     "Report" : {
 
     },
+    "Report %@" : {
+
+    },
     "Report User" : {
 
     },
@@ -2585,6 +2653,9 @@
 
     },
     "Request a refund for your subscription" : {
+
+    },
+    "Request reference: %@" : {
 
     },
     "Require Face ID or Touch ID when opening the app" : {
@@ -2626,6 +2697,9 @@
     "Resume audio" : {
 
     },
+    "Retries ChapterFlow startup" : {
+
+    },
     "Retry" : {
 
     },
@@ -2636,9 +2710,6 @@
 
     },
     "Retry loading notifications" : {
-
-    },
-    "Retry loading the chapter" : {
 
     },
     "Retrying" : {
@@ -2656,6 +2727,9 @@
     "Review Now" : {
 
     },
+    "Review not saved" : {
+
+    },
     "Review now" : {
 
     },
@@ -2669,15 +2743,8 @@
         }
       }
     },
-    "Reviewed %lld %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Reviewed %1$lld %2$@"
-          }
-        }
-      }
+    "Reviewed ^[%lld card](inflect: true)" : {
+
     },
     "Reviews" : {
 
@@ -2697,6 +2764,9 @@
     "Save %lld%%" : {
 
     },
+    "Save Draft" : {
+
+    },
     "Save book" : {
 
     },
@@ -2706,7 +2776,7 @@
     "Save error: %@" : {
 
     },
-    "Save for Later" : {
+    "Save for later" : {
 
     },
     "Save reflection" : {
@@ -2718,10 +2788,22 @@
     "Saved" : {
 
     },
+    "Saved on this device · waiting to sync" : {
+
+    },
     "Saved to Notebook" : {
 
     },
     "Saves your reflection and attempts to sync it" : {
+
+    },
+    "Saving review" : {
+
+    },
+    "Saving this draft. Grading requires a connection." : {
+
+    },
+    "Saving your setup" : {
 
     },
     "School" : {
@@ -2739,9 +2821,6 @@
     "Search" : {
 
     },
-    "Search Unavailable" : {
-
-    },
     "Search books" : {
 
     },
@@ -2754,9 +2833,6 @@
     "Search notes, highlights, tags…" : {
 
     },
-    "Section" : {
-
-    },
     "Security" : {
 
     },
@@ -2766,7 +2842,16 @@
     "See All" : {
 
     },
+    "See Blocked People" : {
+
+    },
     "See all %@ books" : {
+
+    },
+    "See who you've blocked" : {
+
+    },
+    "See who you've blocked and unblock them" : {
 
     },
     "Send a Nudge" : {
@@ -2776,6 +2861,9 @@
 
     },
     "Send question" : {
+
+    },
+    "Send this again for %@" : {
 
     },
     "Separate tags with commas" : {
@@ -2844,6 +2932,15 @@
     "Showing cached results." : {
 
     },
+    "Showing the last confirmed value" : {
+
+    },
+    "Shows the latest features in this release" : {
+
+    },
+    "Sign In Again" : {
+
+    },
     "Sign Out" : {
 
     },
@@ -2904,22 +3001,16 @@
     "Start a book to see progress" : {
 
     },
-    "Start a review session with %lld due cards" : {
+    "Start a review session" : {
 
     },
-    "Start my daily reading" : {
+    "Start a review session with %lld cards" : {
 
     },
     "Start the %@ journey" : {
 
     },
     "Start with Audio" : {
-
-    },
-    "Starting narration of %@." : {
-
-    },
-    "Starts audio narration of your current chapter." : {
 
     },
     "Status" : {
@@ -2948,6 +3039,9 @@
       }
     },
     "Stop Editing" : {
+
+    },
+    "Stops it from showing at the top of Reading Partners." : {
 
     },
     "Storage" : {
@@ -3025,6 +3119,9 @@
     "Summarising…" : {
 
     },
+    "Support code: %@" : {
+
+    },
     "Suppress Social Features" : {
 
     },
@@ -3046,15 +3143,43 @@
     "Sync" : {
 
     },
-    "Syncing %lld item%@" : {
+    "Sync failed" : {
+
+    },
+    "Sync failed: %@" : {
+
+    },
+    "Sync failed: %@. Last synced %@." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Syncing %1$lld item%2$@"
+            "value" : "Sync failed: %1$@. Last synced %2$@."
           }
         }
       }
+    },
+    "Sync is up to date" : {
+
+    },
+    "Sync is up to date. Last synced %@." : {
+
+    },
+    "Syncing ^[%lld item](inflect: true)" : {
+
+    },
+    "Syncing ^[%lld item](inflect: true). Last synced %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Syncing ^[%1$lld item](inflect: true). Last synced %2$@."
+          }
+        }
+      }
+    },
+    "Syncing…" : {
+
     },
     "TRY THIS NOW" : {
 
@@ -3080,7 +3205,7 @@
     "Tap the pattern that sounds most like you." : {
 
     },
-    "Tap to open, hold for options" : {
+    "Tap to retry" : {
 
     },
     "Tap to see details" : {
@@ -3107,10 +3232,28 @@
     "Tests your understanding of %@" : {
 
     },
+    "That grade couldn't be saved. Try again." : {
+
+    },
+    "That grade was not saved. Try again." : {
+
+    },
     "The Tiers" : {
 
     },
+    "The quiz changed on the server. Review it before submitting again." : {
+
+    },
     "The reader for this book is on its way." : {
+
+    },
+    "The server already recorded that attempt. Refresh to see where this chapter stands." : {
+
+    },
+    "The server has already recorded a passing attempt for this chapter." : {
+
+    },
+    "The server says this quiz is cooling down. Refresh before retrying." : {
 
     },
     "The system still governs the final display, capping prompts to three per year." : {
@@ -3146,6 +3289,15 @@
     "This book has custom settings. Resetting will apply your global defaults from Settings." : {
 
     },
+    "This device still holds ^[%lld grade](inflect: true) that couldn't be sent." : {
+
+    },
+    "This device still holds ^[%lld grade](inflect: true) waiting to sync" : {
+
+    },
+    "This device still holds ^[%lld review grade](inflect: true) from an earlier version. Without an account to match, none of it is sent." : {
+
+    },
     "This entry will be removed from your notebook." : {
 
     },
@@ -3153,6 +3305,9 @@
 
     },
     "This is how your name appears to reading partners." : {
+
+    },
+    "This quiz is complete on the server." : {
 
     },
     "This week" : {
@@ -3212,6 +3367,9 @@
     "Try entering the gift code again" : {
 
     },
+    "Try setting up notifications for this device again" : {
+
+    },
     "Try this now. %@" : {
 
     },
@@ -3224,6 +3382,12 @@
     "Unblock" : {
 
     },
+    "Unblock %@" : {
+
+    },
+    "Unblock %@?" : {
+
+    },
     "Unlimited" : {
 
     },
@@ -3233,10 +3397,25 @@
     "Unlock app with Face ID or Touch ID" : {
 
     },
+    "Unlock to Continue" : {
+
+    },
     "Unread" : {
 
     },
+    "Update" : {
+
+    },
+    "Update ChapterFlow on the App Store" : {
+
+    },
+    "Update Now" : {
+
+    },
     "Update Payment Method" : {
+
+    },
+    "Update available" : {
 
     },
     "Update payment method in the App Store" : {
@@ -3249,9 +3428,6 @@
 
     },
     "Upgrade to Pro to continue" : {
-
-    },
-    "Use Face ID / Touch ID" : {
 
     },
     "Use my invite code %@ to sign up: %@" : {
@@ -3279,10 +3455,10 @@
     "Verify Email" : {
 
     },
-    "Verify It's You" : {
+    "Version" : {
 
     },
-    "Version" : {
+    "Version %@" : {
 
     },
     "View" : {
@@ -3292,6 +3468,18 @@
 
     },
     "WHICH PATTERN FITS YOU?" : {
+
+    },
+    "Waiting for protected data" : {
+
+    },
+    "Waiting to download" : {
+
+    },
+    "We couldn't confirm whether your answers reached the server. Refresh this quiz before submitting again." : {
+
+    },
+    "We couldn't load your saved books." : {
 
     },
     "We sent a 6-digit code to\n**%@**" : {
@@ -3339,10 +3527,16 @@
     "What stayed with you?" : {
 
     },
+    "What's New" : {
+
+    },
     "When enabled, the audio player opens automatically with each chapter." : {
 
     },
     "Work" : {
+
+    },
+    "Working" : {
 
     },
     "Working toward %@" : {
@@ -3384,10 +3578,13 @@
     "You are here" : {
 
     },
-    "You are offline. Your answers will be saved and graded when you reconnect." : {
+    "You can turn reminders on later in Settings." : {
 
     },
     "You earned the \"%@\" badge." : {
+
+    },
+    "You haven't blocked anyone" : {
 
     },
     "You need %lld%% to pass." : {
@@ -3408,10 +3605,22 @@
     "You're offline" : {
 
     },
+    "You're offline. Nothing here is lost — reconnect to refresh this quiz from the server." : {
+
+    },
     "You're offline. Showing cached notifications." : {
 
     },
     "You've Got a Gift!" : {
+
+    },
+    "You've answered every card due today. The count above updates once we can reach the server again." : {
+
+    },
+    "You've answered every card due today. ^[%lld grade](inflect: true) still waiting to sync — the count above updates once the server has them." : {
+
+    },
+    "You've blocked this partner" : {
 
     },
     "You've blocked this user" : {
@@ -3438,9 +3647,6 @@
     "Your account will be paused. Sign in again to reactivate it." : {
 
     },
-    "Your answers have been saved. We'll grade them automatically when you're back online." : {
-
-    },
     "Your commitment" : {
 
     },
@@ -3465,19 +3671,70 @@
     "Your question: %@" : {
 
     },
-    "Your quiz answers are saved and waiting to be graded." : {
-
-    },
     "Your reading achievements and reminders will appear here." : {
 
     },
     "Your reflections" : {
 
     },
+    "Your saved books couldn't load." : {
+
+    },
+    "Your session needs fresh verification. Sign in again to continue securely." : {
+
+    },
     "Your subscription is active. Enjoy unlimited access." : {
 
     },
     "Your tier reflects depth and breadth of learning. Three metrics are tracked:" : {
+
+    },
+    "^[%lld card](inflect: true) due today" : {
+
+    },
+    "^[%lld grade](inflect: true) could not be sent, still saved on this device" : {
+
+    },
+    "^[%lld grade](inflect: true) saved on this device, waiting to sync" : {
+
+    },
+    "^[%lld highlight](inflect: true) in %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "^[%1$lld highlight](inflect: true) in %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "^[%lld highlight](inflect: true) in %@, %@. Tap to switch." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "^[%1$lld highlight](inflect: true) in %2$@, %3$@. Tap to switch."
+          }
+        }
+      }
+    },
+    "^[%lld item](inflect: true) failed to sync" : {
+
+    },
+    "^[%lld item](inflect: true) saved to Notebook" : {
+
+    },
+    "^[%lld minute](inflect: true) to your %lld-minute goal." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "^[%1$lld minute](inflect: true) to your %2$lld-minute goal."
+          }
+        }
+      }
+    },
+    "^[%lld streak shield](inflect: true) held" : {
 
     },
     "app.chapterflow.ca" : {
@@ -3549,8 +3806,8 @@
     "of %lld min" : {
 
     },
-    "or" : {
-      "comment" : "Separator between two alternatives, e.g. 'Sign in or create an account'. Lowercase, standalone."
+    "reading progress" : {
+
     },
     "reading time" : {
 
@@ -3562,6 +3819,9 @@
 
     },
     "then %@" : {
+
+    },
+    "unknown error" : {
 
     },
     "·" : {

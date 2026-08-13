@@ -88,7 +88,7 @@ struct ExtensionInboxBanner: View {
             Image(systemName: "square.and.arrow.down")
                 .font(.cfCaption.weight(.semibold))
                 .foregroundStyle(Color.cfAccent)
-            Text(count == 1 ? "1 item saved to Notebook" : "\(count) items saved to Notebook")
+            Text("^[\(count) item](inflect: true) saved to Notebook")
                 .font(.cfFootnote)
         }
         .foregroundStyle(.primary)
@@ -96,7 +96,7 @@ struct ExtensionInboxBanner: View {
         .padding(.vertical, .cfSpacing8)
         .background(bannerBackground, in: Capsule())
         .padding(.top, .cfSpacing8)
-        .accessibilityLabel(count == 1 ? "1 item saved to Notebook" : "\(count) items saved to Notebook")
+        .accessibilityLabel("^[\(count) item](inflect: true) saved to Notebook")
     }
 
     private var bannerBackground: some ShapeStyle {

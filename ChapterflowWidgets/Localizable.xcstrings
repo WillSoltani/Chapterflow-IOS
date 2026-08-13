@@ -4,36 +4,6 @@
     "%lld" : {
 
     },
-    "%lld %@ due" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ due"
-          }
-        }
-      }
-    },
-    "%lld %@ streak" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ streak"
-          }
-        }
-      }
-    },
-    "%lld %@ streak%@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ streak%3$@"
-          }
-        }
-      }
-    },
     "%lld / %lld min" : {
       "localizations" : {
         "en" : {
@@ -46,16 +16,6 @@
     },
     "%lld days and counting" : {
 
-    },
-    "%lld review%@ due" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld review%2$@ due"
-          }
-        }
-      }
     },
     "%lld%%" : {
 
@@ -93,10 +53,28 @@
         }
       }
     },
+    "Account data is unavailable here." : {
+
+    },
+    "Account data unavailable" : {
+
+    },
+    "All caught up!" : {
+
+    },
     "All reviews done" : {
 
     },
     "Audio Narration" : {
+
+    },
+    "Audio can’t be controlled from this activity. Open ChapterFlow." : {
+
+    },
+    "Audio can’t be controlled here yet. Open ChapterFlow to continue." : {
+
+    },
+    "Audio controls are unavailable until ChapterFlow can verify the active account." : {
 
     },
     "Ch. %lld · %lld%%" : {
@@ -142,6 +120,9 @@
     "No reviews due" : {
 
     },
+    "Open ChapterFlow" : {
+
+    },
     "Open ChapterFlow and read to keep your streak." : {
 
     },
@@ -154,16 +135,16 @@
     "Open a spaced-repetition review session." : {
 
     },
-    "Opening your reading session." : {
+    "Opening ChapterFlow. Choose Reviews to continue." : {
 
     },
-    "Opening your review session." : {
+    "Opening ChapterFlow. Choose a book to continue." : {
 
     },
-    "Opens ChapterFlow at your current chapter." : {
+    "Opens ChapterFlow so you can choose Reviews." : {
 
     },
-    "Opens a spaced-repetition review session in ChapterFlow." : {
+    "Opens ChapterFlow so you can choose a book." : {
 
     },
     "Pause audio" : {
@@ -236,6 +217,18 @@
 
     },
     "Your current reading streak and at-risk indicator." : {
+
+    },
+    "^[%lld card](inflect: true) due" : {
+
+    },
+    "^[%lld day](inflect: true) streak" : {
+
+    },
+    "^[%lld day](inflect: true) streak ⚠️" : {
+
+    },
+    "^[%lld review](inflect: true) due" : {
 
     },
     "day streak" : {

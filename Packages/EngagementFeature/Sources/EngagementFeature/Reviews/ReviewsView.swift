@@ -146,7 +146,7 @@ public struct ReviewsView: View {
             .padding(.vertical, .cfSpacing24)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(dueCount) \(dueCount == 1 ? "card" : "cards") due today")
+        .accessibilityLabel("^[\(dueCount) card](inflect: true) due today")
     }
 
     /// Nothing is due — a designed, calm end state, not an apology and not the
@@ -238,7 +238,7 @@ public struct ReviewsView: View {
             Image(systemName: "arrow.up.circle")
                 .foregroundStyle(Color.cfAccent)
                 .accessibilityHidden(true)
-            Text("\(model.pendingGradeCount) grade\(model.pendingGradeCount == 1 ? "" : "s") saved on this device, waiting to sync")
+            Text("^[\(model.pendingGradeCount) grade](inflect: true) saved on this device, waiting to sync")
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
             Spacer()
@@ -246,7 +246,7 @@ public struct ReviewsView: View {
         .padding(.horizontal, .cfSpacing12)
         .padding(.vertical, .cfSpacing8)
         .background(Color.cfAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: .cfRadius8))
-        .accessibilityLabel("\(model.pendingGradeCount) \(model.pendingGradeCount == 1 ? "grade" : "grades") saved on this device, waiting to sync")
+        .accessibilityLabel("^[\(model.pendingGradeCount) grade](inflect: true) saved on this device, waiting to sync")
     }
 
     /// Held after repeated failures. Surfaced rather than allowed to vanish.
@@ -255,7 +255,10 @@ public struct ReviewsView: View {
             Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .accessibilityHidden(true)
-            Text("\(model.heldGradeCount) grade\(model.heldGradeCount == 1 ? "" : "s") couldn't be sent. \(model.heldGradeCount == 1 ? "It's" : "They're") still saved here.")
+            // Phrased so nothing but the counted noun has to agree: pronoun and
+            // verb agreement ("It's"/"They're") cannot be expressed in a
+            // catalog at all, so it was a permanent English-only branch.
+            Text("This device still holds ^[\(model.heldGradeCount) grade](inflect: true) that couldn't be sent.")
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
             Spacer()
@@ -263,7 +266,7 @@ public struct ReviewsView: View {
         .padding(.horizontal, .cfSpacing12)
         .padding(.vertical, .cfSpacing8)
         .background(Color.cfSecondaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: .cfRadius8))
-        .accessibilityLabel("\(model.heldGradeCount) \(model.heldGradeCount == 1 ? "grade" : "grades") could not be sent, still saved on this device")
+        .accessibilityLabel("^[\(model.heldGradeCount) grade](inflect: true) could not be sent, still saved on this device")
     }
 
     /// Grades queued by an app version that predates account scoping.
@@ -278,7 +281,10 @@ public struct ReviewsView: View {
             Image(systemName: "archivebox")
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .accessibilityHidden(true)
-            Text("\(model.legacyHeldGradeCount) review grade\(model.legacyHeldGradeCount == 1 ? "" : "s") from an earlier version \(model.legacyHeldGradeCount == 1 ? "is" : "are") still on this device. \(model.legacyHeldGradeCount == 1 ? "It" : "They") can't be matched to an account, so \(model.legacyHeldGradeCount == 1 ? "it isn't" : "they aren't") sent.")
+            // Four separate agreements in one sentence became one counted noun.
+            // The wording is deliberately number-agnostic after that noun so it
+            // stays true for one grade and for many, in any language.
+            Text("This device still holds ^[\(model.legacyHeldGradeCount) review grade](inflect: true) from an earlier version. Without an account to match, none of it is sent.")
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
             Spacer()
@@ -287,7 +293,7 @@ public struct ReviewsView: View {
         .padding(.vertical, .cfSpacing8)
         .background(Color.cfSecondaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: .cfRadius8))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(model.legacyHeldGradeCount) review \(model.legacyHeldGradeCount == 1 ? "grade" : "grades") from an earlier version are still on this device and cannot be matched to an account, so they are not sent")
+        .accessibilityLabel("This device still holds ^[\(model.legacyHeldGradeCount) review grade](inflect: true) from an earlier version. Without an account to match, none of it is sent.")
     }
 
     // MARK: - Action section
@@ -352,15 +358,22 @@ public struct ReviewsView: View {
         )
     }
 
+    /// These reach the reader through `Text(message)`, which renders a `String`
+    /// verbatim — so before this they were user-facing copy that no catalog
+    /// ever saw. `AttributedString(localized:)` is the `String`-returning form
+    /// that still applies grammar agreement (`String(localized:)` does not),
+    /// and each case is one whole sentence rather than two concatenated halves.
     private static func copy(for unavailable: ReviewsModel.SessionUnavailable) -> String {
         switch unavailable {
         case .gradesWaitingToSync(let count):
-            let grades = count == 1 ? "1 grade is" : "\(count) grades are"
-            return "You've answered every card due today. \(grades) still waiting to sync — "
-                + "the count above updates once the server has them."
+            let sentence = AttributedString(
+                localized: "You've answered every card due today. ^[\(count) grade](inflect: true) still waiting to sync — the count above updates once the server has them."
+            )
+            return String(sentence.characters)
         case .nothingToAnswer:
-            return "You've answered every card due today. The count above updates once we can "
-                + "reach the server again."
+            return String(
+                localized: "You've answered every card due today. The count above updates once we can reach the server again."
+            )
         }
     }
 }

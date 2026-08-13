@@ -98,14 +98,34 @@ reset_catalog() {
   printf '{\n  "sourceLanguage" : "en",\n  "strings" : {\n\n  },\n  "version" : "1.0"\n}\n' > "$1"
 }
 
+# `xcstringstool` lives in the Xcode toolchain, which is NOT on a normal PATH —
+# only `xcrun` finds it. The bare invocation used to abort the script AFTER
+# reset_catalog had already emptied the file, so a failed run silently replaced
+# a 1,000-key catalog with an empty one. Both halves are fixed: `xcrun`, and a
+# temporary file so the committed catalog is only replaced by a sync that
+# actually succeeded.
 sync_catalog() {
   local catalog="$1"; shift
-  reset_catalog "$catalog"
   if [[ "$#" -eq 0 ]]; then
     echo "  (no strings extracted) — leaving $catalog empty"
+    reset_catalog "$catalog"
     return
   fi
-  xcstringstool sync "$catalog" --stringsdata "$@"
+  # Staged in its own directory under the SAME basename: xcstringstool matches a
+  # .stringsdata table ("Localizable") to the catalog by file name, and exits 0
+  # having written nothing when they differ. Renaming the staging file is
+  # therefore a silent way to empty every catalog.
+  local staging
+  staging="$(mktemp -d)"
+  local staged="$staging/$(basename "$catalog")"
+  reset_catalog "$staged"
+  if ! xcrun xcstringstool sync "$staged" --stringsdata "$@"; then
+    rm -rf "$staging"
+    echo "✗ xcstringstool sync failed for ${catalog#"$REPO"/} — catalog left unchanged"
+    return 1
+  fi
+  mv "$staged" "$catalog"
+  rm -rf "$staging"
   echo "  synced $(xcrun xcstringstool print "$catalog" 2>/dev/null | grep -c . || true) keys → ${catalog#"$REPO"/}"
 }
 

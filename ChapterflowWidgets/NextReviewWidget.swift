@@ -33,10 +33,12 @@ struct ReviewProvider: TimelineProvider {
 struct ReviewSmallView: View {
     let snapshot: WidgetSnapshot
 
-    private var dueLabel: String {
+    /// A `LocalizedStringKey`: the previous `String` reached `Text` verbatim,
+    /// so this widget's headline was never in the extension's catalog.
+    private var dueLabel: LocalizedStringKey {
         let n = snapshot.dueReviewCount
         if n == 0 { return "All caught up!" }
-        return n == 1 ? "1 card due" : "\(n) cards due"
+        return "^[\(n) card](inflect: true) due"
     }
 
     var body: some View {
@@ -122,7 +124,7 @@ struct ReviewAccessoryRectangularView: View {
                 Text("All reviews done")
                     .font(.system(size: 13, weight: .semibold))
             } else {
-                Text("\(snapshot.dueReviewCount) \(snapshot.dueReviewCount == 1 ? "card" : "cards") due")
+                Text("^[\(snapshot.dueReviewCount) card](inflect: true) due")
                     .font(.system(size: 13, weight: .semibold))
             }
             Spacer()
@@ -135,10 +137,11 @@ struct ReviewAccessoryInlineView: View {
 
     var body: some View {
         let count = snapshot.dueReviewCount
-        Label(
-            count == 0 ? "No reviews due" : "\(count) review\(count == 1 ? "" : "s") due",
-            systemImage: "brain.fill"
-        )
+        if count == 0 {
+            Label("No reviews due", systemImage: "brain.fill")
+        } else {
+            Label("^[\(count) review](inflect: true) due", systemImage: "brain.fill")
+        }
     }
 }
 

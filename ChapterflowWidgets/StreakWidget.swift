@@ -165,7 +165,7 @@ struct StreakAccessoryRectangularView: View {
         HStack(spacing: .wS4) {
             Image(systemName: snapshot.streakAtRisk ? "flame" : "flame.fill")
                 .font(.system(size: 14, weight: .semibold))
-            Text("\(snapshot.streakDays) \(snapshot.streakDays == 1 ? "day" : "days") streak")
+            Text("^[\(snapshot.streakDays) day](inflect: true) streak")
                 .font(.system(size: 13, weight: .semibold))
                 .minimumScaleFactor(0.7)
                 .lineLimit(1)
@@ -183,10 +183,14 @@ struct StreakAccessoryInlineView: View {
     let snapshot: WidgetSnapshot
 
     var body: some View {
-        Label(
-            "\(snapshot.streakDays) \(snapshot.streakDays == 1 ? "day" : "day") streak\(snapshot.streakAtRisk ? " ⚠️" : "")",
-            systemImage: "flame.fill"
-        )
+        // Both branches of the old ternary were "day", so this accessory read
+        // "12 day streak" forever. The at-risk marker was also glued on after
+        // the fact; each state is now its own whole, translatable string.
+        if snapshot.streakAtRisk {
+            Label("^[\(snapshot.streakDays) day](inflect: true) streak ⚠️", systemImage: "flame.fill")
+        } else {
+            Label("^[\(snapshot.streakDays) day](inflect: true) streak", systemImage: "flame.fill")
+        }
     }
 }
 

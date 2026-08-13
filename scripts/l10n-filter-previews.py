@@ -28,7 +28,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-PREVIEW_RE = re.compile(r"#Preview\b")
+# Anchored to the start of a line. An unanchored `#Preview` also matches the
+# token inside a doc comment ("Intended for Settings and `#Preview` usage"),
+# and split_previews then brace-matches from there to the end of the file —
+# classifying the whole view as preview-only and silently deleting its keys
+# from the catalog. That is how LocalSchedulerStatusView's four Section titles
+# stopped being localizable.
+PREVIEW_RE = re.compile(r"^[ \t]*#Preview\b", re.MULTILINE)
 
 # Developer-only files whose strings never ship — must match the denylist in
 # l10n-extract.sh so they count as neither "real" nor "preview" code here.
@@ -130,6 +136,12 @@ def main() -> int:
     preview_text, nonpreview_text = [], []
     for root in args.source:
         for f in Path(root).rglob("*.swift"):
+            # SwiftPM checkouts under Packages/*/.build are not our source, and
+            # at least one dependency ships a DIRECTORY named *.swift — walking
+            # them made this script's success depend on whether anyone had run
+            # `swift test` locally.
+            if ".build" in f.parts or not f.is_file():
+                continue
             if DENY_FILE_RE.search(f.name):
                 continue  # denylisted dev-only file — ignore entirely
             a, b = split_previews(f.read_text(errors="ignore"))

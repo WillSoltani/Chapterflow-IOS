@@ -1,9 +1,24 @@
-# Localization (P10.11)
+# Localization (P10.11, enforced by WP-L10N-02)
 
-ChapterFlow is **localization-ready**: every user-facing literal is routed
-through a String Catalog, formatters are locale-aware, and layouts mirror
-correctly for right-to-left languages. **Launch locale is English only**; this
-document is also the pipeline for adding more locales later.
+ChapterFlow is **localization-ready**: user-facing literals are routed through a
+String Catalog, formatters are locale-aware, and layouts mirror correctly for
+right-to-left languages. **Launch locale is English only**; this document is
+also the pipeline for adding more locales later.
+
+**Scope (D2-L10N-SCOPE).** `knownRegions = (en, Base)` and there are zero
+`.lproj` bundles, so nothing here is about translations. It is about
+*infrastructure* correctness: strings are extractable, plurals use real plural
+rules, numbers and durations go through formatters, and layout survives a
+longer string in either direction.
+
+> **P10.11's claim did not hold on its own.** By the 35-package integration at
+> `d9f92d0`, **136 user-facing literals across 51 files were in no catalog at
+> all** — `Update Now`, `Sign In Again`, `Preparing ChapterFlow`, the whole
+> bootstrap-recovery and re-auth surfaces. The extraction pipeline was correct;
+> nothing ran it, because the only gate (`scripts/l10n-verify.sh`) costs a full
+> app build and never entered CI (`CF2-011`). WP-L10N-02 re-extracted the
+> catalogs and added a **static lane that runs in the ordinary package shard**
+> (§7A) so the same drift fails a pull request in under a second.
 
 ---
 
@@ -67,7 +82,7 @@ this is a non-issue today; revisit if shared UI moves into an extension.
 
 | Target | Catalog | Notes |
 | --- | --- | --- |
-| `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package**. Auto-included via the target's synchronized root group. |
+| `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package**. ⛔ **Not actually a member of the app target** — see the box in §7. The synchronized root group indexes it; it does not add it to the Resources build phase. |
 | `ChapterflowWidgets` | `ChapterflowWidgets/Localizable.xcstrings` | Widgets + Live Activities + Controls. |
 | `NotificationContent` | `NotificationContent/Localizable.xcstrings` | Badge-celebration content extension. |
 | `ShareExtension` | `ShareExtension/Localizable.xcstrings` | Save-to-Notebook share sheet. |
@@ -76,7 +91,8 @@ this is a non-issue today; revisit if shared UI moves into an extension.
 
 Extension catalogs are registered in the project by
 `scripts/l10n-add-catalogs.rb` (via the `xcodeproj` gem — the pbxproj is never
-hand-edited). The app catalog needs no registration.
+hand-edited). The app catalog was assumed to need no registration — it does;
+that assumption is the defect described in §7 and it is still open.
 
 ---
 
@@ -147,12 +163,56 @@ axis marks, `AudioPlayer.durationLabel`). These are not `LocalizedStringKey`, so
 their unit word isn't translated. They are low-visibility chart axes; converting
 them to `Measurement`/`LocalizedStringResource` is a follow-up.
 
+### 5A. Plurals — automatic grammar agreement, never a hand-written branch
+
+`"\(n) item\(n == 1 ? "" : "s")"` is not a plural rule. It is right in English
+and wrong in every language with a dual, paucal or zero category, and the
+extractor turns it into `%lld item%@` — a fragment no translator can act on.
+The repository had **60 such branches**; WP-L10N-02 converted 29 of them.
+
+Write instead:
+
+```swift
+Text("^[\(count) card](inflect: true) due today")
+```
+
+Foundation inflects from the rendering locale's morphology. Two rules follow
+from how agreement works:
+
+- **The number must be inside the marked span.** `"\(n) minute^[s](inflect:)"`
+  renders "1 minutes" — the span has nothing to agree with. Mark the whole
+  noun phrase: `"^[\(n) minute](inflect: true)"`.
+- **`String(localized:)` does not inflect; `AttributedString(localized:)` does.**
+  For a helper that must return a `String` (a model property rendered by
+  `Text(value)`, a widget snapshot), use
+  `String(AttributedString(localized: "…").characters)`.
+
+Agreement outside the counted noun — "It's"/"They're", "is"/"are" — cannot be
+expressed in a catalog at all. Reword so only the noun agrees.
+
+**Hand-authored plural variations in the `.xcstrings` are not an option here:**
+`scripts/l10n-extract.sh` regenerates each catalog from an empty template every
+run (see its header for why), so anything typed into the catalog editor is
+erased on the next extraction. Agreement has to live at the call site.
+
+**Still hand-branched, on purpose.** ~31 sites remain, itemised with a reason in
+`LocalizationGuardTests.manualPluralRegister`. Almost all are *split-count
+layouts*: a 52-point number in one `Text` and the noun in a caption below it, so
+there is no single string for the number to agree with. Fixing those is a
+`DESIGN_LANGUAGE_SPEC.md` layout decision, not a string change.
+
 ---
 
-## 6. Right-to-left (RTL) — correct ✅
+## 6. Right-to-left (RTL) — correct ✅ and now asserted
 
-- Layout uses `.leading`/`.trailing` throughout (**362** uses); there are **no**
-  `.left`/`.right` alignments or edges. Padding/alignment mirror automatically.
+- Layout uses `.leading`/`.trailing` throughout; there are **no** `.left`/
+  `.right` alignments or edges. Padding/alignment mirror automatically. This is
+  no longer a counted observation that decays: it is a **zero-tolerance
+  assertion** (§7A, `layoutHasNoAbsoluteHorizontalEdge`) with no allowlist,
+  because the count is 0 and there is nothing to grandfather.
+- SF Symbol *names* legitimately contain `left`/`right` (`chevron.right`), so
+  the check strips string literals before matching — the symbol auto-mirrors;
+  it is the layout that must not be absolute.
 - Directional SF Symbols (`chevron.right`, `arrow.up.right`, …) **auto-mirror**
   in RTL — SwiftUI flips them for you; no manual `.flipsForRightToLeftLayoutDirection`
   needed.
@@ -161,6 +221,50 @@ them to `Measurement`/`LocalizedStringResource` is a follow-up.
 ---
 
 ## 7. Pseudo-locale QA
+
+> ### ⛔ Pseudo-locale QA does not currently work, and this is why
+>
+> WP-L10N-02 ran the app on a simulator under `en-XA` at
+> `accessibility-extra-extra-extra-large`. **Nothing was accented.** The reason
+> is not a missing key — it is that the app has no strings table at all:
+>
+> ```sh
+> $ find ChapterFlow.app -name '*.lproj' -o -name '*.strings'   # → nothing
+> ```
+>
+> Two independent causes, both confirmed on the built product at this revision:
+>
+> 1. **`ChapterFlow/Localizable.xcstrings` is not a member of the app target.**
+>    `project.pbxproj` carries exactly four `Localizable.xcstrings in Resources`
+>    build files — the four *extension* catalogs registered by
+>    `scripts/l10n-add-catalogs.rb`. The app catalog has no build-file entry.
+>    §3's claim that it is "auto-included via the target's synchronized root
+>    group" is **false**; the synchronized group indexes the file, it does not
+>    add it to the Resources phase.
+> 2. **The catalogs carry no `en` localization to compile.** `l10n-extract.sh`
+>    regenerates from an empty template, so entries arrive extracted-but-
+>    untranslated: 1,098 of 1,153 app keys have no `localizations` object at all.
+>    There is nothing for `xcstringstool compile` to emit even once (1) is fixed.
+>
+> **Impact.** English is unaffected — a `LocalizedStringKey` falls back to its
+> own key, which is the English text, so the app looks correct and always has.
+> But no string in this app is resolved through a bundle today, which means the
+> pseudolanguages below are a no-op, `docs/LOCALIZATION-QA-CHECKLIST.md` cannot
+> be executed as written, and the day a locale is added it would ship
+> untranslated regardless of how good the catalog is.
+>
+> **Not fixed here.** `ChapterFlow.xcodeproj/project.pbxproj` is outside this
+> package's declared write roots and is a different mutation authority (and
+> AGENTS forbids hand-editing it — it needs the `xcodeproj` gem, i.e. an
+> extension of `scripts/l10n-add-catalogs.rb`). Verifying it also requires a
+> full app rebuild plus a re-run of the UI lanes. This is a successor package:
+> register the app catalog, confirm `en.lproj/Localizable.strings` appears in
+> the built product, then re-run `scripts/l10n-pseudo-run.sh en-XA` and treat
+> its output as meaningful for the first time.
+>
+> Everything else in this document is unaffected: the catalogs are correct and
+> complete, and §7A enforces that they stay that way. What is missing is the
+> last link between the catalog and the binary.
 
 Two OS pseudolanguages exercise the app without any translations:
 
@@ -184,6 +288,59 @@ Preview-based checks live alongside the design system
 accented, bidi-wrapped text so truncation is visible in the canvas).
 
 ### QA checklist — see `docs/LOCALIZATION-QA-CHECKLIST.md`.
+
+---
+
+## 7A. Enforcement lane (WP-L10N-02) — the part that outlives the sweep
+
+`scripts/l10n-verify.sh` is authoritative but costs a 15–30 minute app build, so
+it is not in `pr-v2.yml` and is not going to be. That is exactly how the
+catalogs went stale. The cheap half of the same gate now lives in the
+`DesignSystem` package tests — no build, no simulator, well under a second, and
+it runs in the CI package shard like any other test:
+
+```sh
+swift test --package-path Packages/DesignSystem --filter LocalizationGuardTests
+```
+
+`Packages/DesignSystem/Tests/DesignSystemTests/LocalizationGuardTests.swift`
+asserts seven things. Each failure names the file, the line and the remedy.
+
+| Test | Fails when | Fix |
+| --- | --- | --- |
+| `scanIsNotEmpty` | the walk reached fewer than 600 sources / 900 keys / 1000 literals | the guard's own path resolution broke — fix it, never lower the floor |
+| `literalsAreCatalogBacked` | a `Text`/`Label`/`Button`/`.accessibilityLabel`/`String(localized:)` literal is in no catalog | run `scripts/l10n-extract.sh`, commit the `.xcstrings` diff |
+| `manualPluralBranchesDoNotGrow` | a new `n == 1 ? … : …` string branch lands | use `^[\(n) noun](inflect: true)` (§5A) |
+| `catalogsCarryNoPluralArtifact` | a catalog key glues a specifier to a word (`%lld item%@`) or contains `(s)` | same — fix the call site, re-extract |
+| `layoutHasNoAbsoluteHorizontalEdge` | `.left`/`.right`/`.topLeft`… appears in layout | use `.leading`/`.trailing` |
+| `formatStringsCarryNoHardcodedUnit` | `String(format:)` glues a unit letter onto a specifier (`%dd`, `%.1fk`) | use a `FormatStyle` — `Duration.units`, `.number.notation(.compactName)`, `.percent` |
+| `verbatimProseDoesNotGrow` | a `String`-returning view helper carrying prose is rendered by `Text(value)` | return `LocalizedStringKey` or `Text` instead of `String` |
+
+The last one is the app's **largest open localization gap**: 106 sites in 30
+files, including the release-build failure screens (`ConfiguredAppRootView`,
+`BootstrapRecoveryViews`). `Text(String)` renders verbatim, so none of that copy
+has ever reached a catalog, and no amount of re-extraction will change that —
+the literal is inside a `return`, not a `Text("…")`. WP-L10N-02 converted none
+of it: it is a second, independently shippable outcome that does not fit a
+20-file package. The register in `verbatimProseRegister` is the exact inventory
+a successor starts from, and it blocks the gap from growing meanwhile.
+
+Three properties make it hard to rot:
+
+1. **`scanIsNotEmpty` runs first.** Every other check reports success by finding
+   nothing, so without it a broken path would turn the whole suite green having
+   measured nothing.
+2. **The registers are exact in both directions.** A count that grows is new
+   debt; a count that *shrinks* means the written "what we did not convert and
+   why" has stopped being true, and that fails too.
+3. **Scope mirrors the extractor.** The same deny-lists (`+Previews`,
+   `Gallery`, `DebugMenu`, `Diagnostics`, `Inspector`, `Fixtures`, `Tests`), plus
+   `#if DEBUG` regions and `#Preview` bodies. A string the extractor will never
+   route to a catalog is not reported as missing from one.
+
+It is a **floor, not a ceiling**: regex, not SwiftSyntax. It can miss a
+violation; what it reports is real. `scripts/l10n-verify.sh` remains the
+authority before a release.
 
 ---
 

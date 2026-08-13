@@ -16,7 +16,7 @@ extension SettingsView {
                         .foregroundStyle(syncPhaseColor(status.phase))
                         .frame(width: .cfIconSmall, alignment: .center)
                     VStack(alignment: .leading, spacing: .cfSpacing2) {
-                        Text(syncPhaseLabel(status))
+                        syncPhaseLabel(status)
                             .font(.cfSubheadline)
                             .foregroundStyle(Color.cfLabel)
                         if let date = status.lastSyncedDate {
@@ -65,31 +65,40 @@ extension SettingsView {
         }
     }
 
-    func syncPhaseLabel(_ status: SyncStatus) -> String {
+    /// Returns `Text`, not `String`: `Text(String)` renders verbatim, so the
+    /// previous `String` form put this label on screen without ever passing
+    /// through a catalog. The server's own failure message stays `verbatim` —
+    /// it is data, and data must never be handed to a translator.
+    func syncPhaseLabel(_ status: SyncStatus) -> Text {
         switch status.phase {
         case .idle:
-            return "All synced"
+            return Text("All synced")
         case .syncing:
-            return "Syncing\u{2026}"
+            return Text("Syncing\u{2026}")
         case .error:
-            return status.lastError ?? "Sync failed"
+            if let error = status.lastError { return Text(verbatim: error) }
+            return Text("Sync failed")
         }
     }
 
-    func syncAccessibilityLabel(_ status: SyncStatus) -> String {
-        let base: String
+    /// One complete sentence per state rather than a base clause with a second
+    /// clause glued on: a translator can reorder "last synced" relative to the
+    /// status, which fragment assembly would have made impossible.
+    func syncAccessibilityLabel(_ status: SyncStatus) -> Text {
+        let relative = status.lastSyncedDate.map { RelativeDate.string(for: $0) }
         switch status.phase {
         case .idle:
-            base = "Sync is up to date"
+            guard let relative else { return Text("Sync is up to date") }
+            return Text("Sync is up to date. Last synced \(relative).")
         case .syncing:
-            base = "Syncing \(status.pendingCount) item\(status.pendingCount == 1 ? "" : "s")"
+            let pending = status.pendingCount
+            guard let relative else { return Text("Syncing ^[\(pending) item](inflect: true)") }
+            return Text("Syncing ^[\(pending) item](inflect: true). Last synced \(relative).")
         case .error:
-            base = "Sync failed: \(status.lastError ?? "unknown error")"
+            let reason = status.lastError ?? String(localized: "unknown error")
+            guard let relative else { return Text("Sync failed: \(reason)") }
+            return Text("Sync failed: \(reason). Last synced \(relative).")
         }
-        if let date = status.lastSyncedDate {
-            return "\(base). Last synced \(RelativeDate.string(for: date))."
-        }
-        return base
     }
 }
 

@@ -60,7 +60,7 @@ private struct SyncingView: View {
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
-        .accessibilityLabel("Syncing \(pendingCount) item\(pendingCount == 1 ? "" : "s")")
+        .accessibilityLabel("Syncing ^[\(pendingCount) item](inflect: true)")
         .onAppear { isAnimating = true }
     }
 }
@@ -81,7 +81,7 @@ private struct ErrorDotView: View {
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
-        .accessibilityLabel("\(pendingCount) item\(pendingCount == 1 ? "" : "s") failed to sync")
+        .accessibilityLabel("^[\(pendingCount) item](inflect: true) failed to sync")
     }
 }
 

@@ -213,7 +213,7 @@ public struct ReviewSessionView: View {
                 Text("Saved on this device · waiting to sync")
                     .font(.cfCaption)
                     .foregroundStyle(Color.cfSecondaryLabel)
-                    .accessibilityLabel("\(model.pendingGradeCount) \(model.pendingGradeCount == 1 ? "grade" : "grades") saved on this device, waiting to sync")
+                    .accessibilityLabel("^[\(model.pendingGradeCount) grade](inflect: true) saved on this device, waiting to sync")
             }
         }
     }
@@ -235,12 +235,12 @@ public struct ReviewSessionView: View {
                     .foregroundStyle(Color.cfLabel)
 
                 if reviewed > 0 {
-                    Text("Reviewed \(reviewed) \(reviewed == 1 ? "card" : "cards")")
+                    Text("Reviewed ^[\(reviewed) card](inflect: true)")
                         .font(.cfBody)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
                 if model.pendingGradeCount > 0 {
-                    Text("\(model.pendingGradeCount) \(model.pendingGradeCount == 1 ? "grade is" : "grades are") still waiting to sync")
+                    Text("This device still holds ^[\(model.pendingGradeCount) grade](inflect: true) waiting to sync")
                         .font(.cfFootnote)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
