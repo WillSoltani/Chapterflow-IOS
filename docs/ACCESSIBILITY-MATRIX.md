@@ -257,12 +257,12 @@ Source defects the qualification found. **None of them is fixed here.**
   and `presentAskSheet` (`:500-501`) writes `askModel` and `showAskSheet` in the
   same tick. When SwiftUI evaluates the sheet body before it has observed the
   model write, the sheet presents with no content — no navigation bar, no input
-  field — and does not recover. Intermittent, and measured as such at the
-  certified revision: it reproduced in **1 of the 3** `--repeat 3` runs and in
-  the `--reduced` run — 2 of 4 runs — from a tap XCUITest confirms landed each
-  time.
-  Earlier runs of the same code presented the sheet correctly, so this is a race,
-  not a dead control.
+  field — and does not recover. Intermittent, and reported as each revision
+  measured it rather than carried forward: **2 of 4 runs** at `da494cf`
+  (1 of the 3 `--repeat 3` runs plus the `--reduced` run), and **0 of 4** at the
+  currently certified revision. A race that did not fire is not a race that was
+  fixed — nothing in `BookDetailView` changed between the two — so the row stays
+  and the count says which revision it came from.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
   which cannot present without its model.
 - **Effect on this package:** the matrix bounds the wait and records
@@ -327,7 +327,7 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`da494cf63bc90fcf11540d884e5fa65642a034e3`** — the revision the
+Certified at **`8b706caf08eba865fbbef5b98b1548305e3420ac`** — the revision the
 certificates name. Everything below comes from four lane runs on that exact
 revision with a clean tree (`--repeat 3`, then `--reduced`); the only change
 after it is this results section.
@@ -337,16 +337,24 @@ Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
 
 | Test | Surfaces | Verdict | Routed | Not certified |
 |---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | Ask (AX-02-F5) in 1 of the 3 default runs and in the `--reduced` run; 0 in the other two |
-| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 0 — Ask presented in all four runs at this revision |
+| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — |
-| `AccessibilityRuleSelfTests` | the rules themselves | 24 tests, all passing | — | — |
+| `AccessibilityRuleSelfTests` | the eight rules | 25 tests, all passing | — | — |
+| `AccessibilityExactnessSelfTests` | keys, the AX5 check, the ledger guards | 11 tests, all passing | — | — |
 
 `scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
-consecutive runs, each emitting all 3 certificates, with identical verdicts and
-identical routed-defect counts. The only variation across runs is AX-02-F5,
-which is intermittent by nature and is recorded rather than smoothed over.
+consecutive runs, each emitting all 3 certificates and executing 40 tests with
+1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures,
+with identical verdicts, identical routed-defect counts and identical
+not-certified reasons.
+
+**AX-02-F5 did not reproduce at this revision:** the Ask sheet presented within
+the bounded wait in all three default runs and in the `--reduced` run — 0 of 4,
+against 2 of 4 at `da494cf`. It is kept as a routed finding because it is a
+race that was measured, not a defect that was fixed; the count above is what
+this revision measured, not an estimate.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
@@ -364,6 +372,66 @@ one layer down and is already enforced: `Motion.resolved(_:reduceMotion:)` and
 its `SpecTokenConformanceTests`, `CFInlineStateView.animatesStateChanges`,
 `CFSkeleton`, `CFProgressRing`, `CFCard`/`CFToast`'s `accessibilityReduceTransparency`
 branches, and `OnboardingFlowView.stepAnimation`.
+
+### Red proof — the matrix seen failing, then passing
+
+The rules have a permanent red proof in `AccessibilityRuleSelfTests` (25 tests,
+each rule against a tree that violates it), and the machinery around them has
+one in `AccessibilityExactnessSelfTests` (11 tests: keys, the AX5-took-effect
+check on two identical captures, the stale-row guard in both directions). What
+those cannot show is the **lane** going red, so both lane-level enforcement paths
+were deliberately broken and run. The certified surfaces are not clean, so no
+defect had to be invented: an existing routed row was removed for the first, and
+a row for a defect the app does not have was added for the second.
+
+**1. An unrouted defect fails the lane.** Removed the ledger row for the Deep
+Work card's save control (`AccessibilityLedger.bookCardSaveControl`), rebuilt,
+ran `AccessibilityCatalogMatrixTests`:
+
+```
+AccessibilityMatrixTests.swift:53: error: … testDiscoveryDetailAndAskAreCertified :
+failed - 4 accessibility defect(s) on certified surfaces, none of them routed:
+
+  - [Discover — Home] undersized-target — id:bookmark in "Deep Work, by Cal Newport": a button measures 11.3×18.0 pt, below the 44×44 minimum [at standard type size]
+  - [Discover — Library catalog] undersized-target — id:bookmark in "Deep Work, by Cal Newport": … [at standard type size]
+  - [Discover — Home] undersized-target — id:bookmark in "Deep Work, by Cal Newport": a button measures 35.0×55.7 pt … [at ax5 type size]
+  - [Discover — Library catalog] undersized-target — id:bookmark in "Deep Work, by Cal Newport": … [at ax5 type size]
+
+  revision: 8b706caf08eba865fbbef5b98b1548305e3420ac-dirty
+  verdict: NOT_CERTIFIED
+```
+
+Note what this also proves: **before** the keys were made unique, one row
+covered both cards, so removing "the Deep Work row" would not have been possible
+— there was no such row, and a second defective card was invisible.
+
+**2. A row that no longer reproduces fails the lane.** Restored that row, added
+a fabricated one (`Book Detail | undersized-target | label:A control this app
+does not have`), rebuilt, ran the same class:
+
+```
+AccessibilityMatrixTests.swift:53: error: … testDiscoveryDetailAndAskAreCertified :
+failed - Stale routing ledger row: Book Detail|undersized-target|label:A control this app does not have
+owned by RED PROOF — a fabricated row, reverted immediately after
+
+The matrix certified Book Detail and did not reproduce this defect. Remove the row —
+a ledger that outlives its defect makes the certificate claim damage the app no longer has.
+
+  revision: 8b706caf08eba865fbbef5b98b1548305e3420ac-dirty
+```
+
+**3. Green again.** Both perturbations reverted, rebuilt, same class run twice:
+`status=0`, `revision: 8b706caf08eba865fbbef5b98b1548305e3420ac` (clean, no
+`-dirty`), `verdict: CERTIFIED_WITH_ROUTED_DEFECTS`, `routedDefects: 20`.
+
+> **Trap, recorded because it cost a wrong result once.** In this derived-data
+> tree a `test-without-building` run immediately after a `build-for-testing` was
+> observed executing the *previous* test bundle: the first two runs with the row
+> removed passed, and the same source rebuilt failed. Every red/green result
+> above was therefore taken from a run whose bundle was verified to contain the
+> perturbation (`strings …/ChapterFlowUITests | grep <marker>`) and confirmed by
+> a second consecutive run with the same outcome. Read a single post-build run
+> with suspicion.
 
 ### The graded quiz result
 
