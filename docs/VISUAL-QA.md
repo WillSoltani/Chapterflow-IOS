@@ -29,12 +29,43 @@ drifting. This document is the **checklist** the Definition of Done refers to.
 
 ## How the matrix is enforced in CI
 
-Two complementary, **flake-free** layers. CI runs every package's `swift test`
-on `macos-26`; the author's dev machine is the same OS, so references and
-renders match. They match *each other* — read §3 before reading any rendered
-evidence here as the appearance of the shipped app: the lane cannot show
-accessibility text sizes, and it draws the AppKit substitutions of the semantic
-colour tokens rather than the iOS ones.
+Two complementary, **flake-free** layers.
+
+Which lanes run these suites — the whole list, because a partial one is what
+made the paragraph this replaces wrong:
+
+| Workflow | Job | Runner | Runs |
+|----------|-----|--------|------|
+| `pr.yml` | Build & Test | `macos-26` | `swift test` for every package, then the app build |
+| `pr.yml` | UI Tests | `macos-26` | `xcodebuild test -only-testing:ChapterFlowUITests` |
+| `pr-v2.yml` | Packages (sharded) | `macos-26` | `swift test` per package, via `scripts/ci/run_package_shard.py` |
+| `pr-v2.yml` | App & UI | `macos-26` | `xcodebuild test -only-testing:ChapterFlowUITests` |
+| `contract-drift.yml` | Generate, compare, and consume backend contract | **`macos-15`** | `swift test` for `Models`, `Networking` and **`SocialFeature`** — unfiltered |
+| `pr.yml` / `pr-v2.yml` | Lint, Plan, Contract semantics, Aggregate | `macos-15` / `ubuntu-latest` | no Swift tests |
+| `release.yml` | prepare / testflight | `ubuntu-latest` / `macos-26` | `xcodebuild archive`; no tests |
+
+So it is **not** true that every reference is only ever compared on `macos-26`.
+`contract-drift.yml` (contract-path PRs, a weekly `cron`, and
+`workflow_dispatch`) has no *Select Xcode 26* step and reaches
+`SafetyStateSnapshotTests` — committed references included — on a second macOS
+major. What that host resolves the AppKit system colours to is **not stated
+here**: nothing in this checkout can measure a macOS 15 palette, and a repository
+that polices unmeasured numbers must not print one. What is stated is the
+consequence, which does not need the number: those colours *are* what the
+references are made of (§3b), so a reference committed here is pinned to the
+palette that drew it. `SNAPSHOT_RECORD=1` writes
+`__Snapshots__/recording-host.json` — the measured sRGB resolution of every
+system colour the tokens alias, under both appearances — and any comparison that
+finds a pixel difference re-measures the current host first and is **refused by
+name** if the two palettes disagree, rather than reported as a design change.
+Two measurements, no expected-value table, nothing to go stale when the next
+major ships. That guard is what makes committing pixels safe across two runner
+images; raising the tolerance would not be — a tolerance wide enough to swallow
+a repainted background cannot catch the lost control the reference exists for.
+
+Read §3 before reading any rendered evidence here as the appearance of the
+shipped app: the lane cannot show accessibility text sizes, and it draws the
+AppKit substitutions of the semantic colour tokens rather than the iOS ones.
 
 ### 1. Pixel snapshots — design system only
 
@@ -66,9 +97,17 @@ snapshot is worse than none.* Render guards give regression protection with zero
 flake risk; the design-system layer provides the pixel-diff safety net for the
 shared visual vocabulary every screen is built from.
 
-Snapshot suites are deterministic by construction (fixed viewports, fixed fake
-data, animations frozen by `ImageRenderer`) and were verified green across 5
-consecutive local runs — see the PR body.
+Snapshot suites pin every ambient input (fixed viewports, fixed fake data,
+fixed locale/calendar/time zone/direction, animations frozen by
+`ImageRenderer`) and were verified green across 5 consecutive local runs — see
+the PR body. "Deterministic" here means *within tolerance*, not byte-identical:
+two consecutive `SNAPSHOT_RECORD=1` runs of `SafetyStateSnapshotTests` on one
+host produced renders differing by 384 of 662,400 px (0.058 %) for
+`safety-delivery-stack-light` and 350 of 1,036,800 px (0.034 %) for
+`pairs-empty-states-light` — anti-aliasing-scale noise, two orders of magnitude
+inside the 2 % tolerance, but real. Measured with
+`scripts/sample-reference-pixel.py`'s decoder over the two recordings; do not
+read a committed PNG as a byte-stable artifact.
 
 ### 3. What the `swift test` lane cannot prove
 
@@ -78,9 +117,13 @@ runs on macOS — and the same close: running these suites on an iOS host.
 #### 3a. Accessibility TEXT SIZES
 
 Dynamic Type is an iOS behaviour. Every package suite in this repository runs on
-macOS — `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both reach
-them through `swift test` on a macOS runner, and the simulator job is
-`-only-testing:ChapterFlowUITests` — and on macOS `\.dynamicTypeSize` still
+macOS — three workflows reach them and all three are macOS hosts:
+`.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` run every package's
+`swift test` on `macos-26`, and `.github/workflows/contract-drift.yml` runs
+`Models`, `Networking` and `SocialFeature` on `macos-15`; the only simulator job
+in the repository is `-only-testing:ChapterFlowUITests`, and `release.yml` runs
+no tests (the full table is under "How the matrix is enforced in CI" above) —
+and on macOS `\.dynamicTypeSize` still
 *reaches* views that read it (so a layout that branches on the size class, e.g.
 `CFEditorialSectionHeader.usesStackedLayout(for:)`, does respond), but **text is
 laid out at the same size at `.large` and at `.accessibility5`**. Measured, not
@@ -171,6 +214,18 @@ Consequences, stated as plainly as the Dynamic Type ones:
   which is the 161 in the file. Under `.darkAqua` the same colour is alpha 1.0,
   so 40,40,40 lands unmixed and `windowBackgroundColor` (255 / 30) is opaque in
   both. One more reason to read the file rather than the token name.
+- Because the reference *is* that palette, the palette is committed next to it.
+  `__Snapshots__/recording-host.json` records the sRGB resolution of every
+  system colour the tokens alias, under both `.aqua` and `.darkAqua`, measured
+  at record time — the same file the numbers in the table above can be read off.
+  `CFSnapshotRunner` re-measures on every comparison that finds a pixel
+  difference and refuses to attribute that difference to the design unless the
+  two palettes agree; a `macos-15` lane meets
+  `CFSnapshotFailure.recordingHostMismatch` naming the moved colour, not a
+  "does not match its committed reference" that reads as a regression. Platform
+  is part of the record, so an iOS host cannot silently compare against these
+  macOS-drawn references either — that refusal is this whole section, enforced
+  rather than declared.
 - A regression confined to the `canImport(UIKit)` branch moves **zero pixels** in
   `deliveryStackMatchesReference` and `emptyStatesMatchReference`; both stay
   green. Approving a recorded reference in review is approving a picture the

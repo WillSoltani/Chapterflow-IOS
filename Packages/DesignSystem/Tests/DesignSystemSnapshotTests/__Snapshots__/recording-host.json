@@ -1,0 +1,24 @@
+{
+  "osVersion" : "Version 26.5 (Build 25F71)",
+  "palette" : {
+    "NSAppearanceNameAqua\/controlBackgroundColor" : "255,255,255,1.000",
+    "NSAppearanceNameAqua\/controlColor" : "255,255,255,1.000",
+    "NSAppearanceNameAqua\/labelColor" : "0,0,0,0.847",
+    "NSAppearanceNameAqua\/quaternaryLabelColor" : "0,0,0,0.098",
+    "NSAppearanceNameAqua\/secondaryLabelColor" : "0,0,0,0.498",
+    "NSAppearanceNameAqua\/separatorColor" : "0,0,0,0.098",
+    "NSAppearanceNameAqua\/tertiaryLabelColor" : "0,0,0,0.259",
+    "NSAppearanceNameAqua\/underPageBackgroundColor" : "150,150,150,0.898",
+    "NSAppearanceNameAqua\/windowBackgroundColor" : "255,255,255,1.000",
+    "NSAppearanceNameDarkAqua\/controlBackgroundColor" : "30,30,30,1.000",
+    "NSAppearanceNameDarkAqua\/controlColor" : "255,255,255,0.247",
+    "NSAppearanceNameDarkAqua\/labelColor" : "255,255,255,0.847",
+    "NSAppearanceNameDarkAqua\/quaternaryLabelColor" : "255,255,255,0.098",
+    "NSAppearanceNameDarkAqua\/secondaryLabelColor" : "255,255,255,0.549",
+    "NSAppearanceNameDarkAqua\/separatorColor" : "255,255,255,0.098",
+    "NSAppearanceNameDarkAqua\/tertiaryLabelColor" : "255,255,255,0.247",
+    "NSAppearanceNameDarkAqua\/underPageBackgroundColor" : "40,40,40,1.000",
+    "NSAppearanceNameDarkAqua\/windowBackgroundColor" : "30,30,30,1.000"
+  },
+  "platform" : "macOS"
+}

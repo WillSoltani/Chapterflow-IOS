@@ -25,8 +25,12 @@
 // layout direction and render scale are pinned by `CFSnapshotVariant`; every
 // fixture below is a plain value with no clock, no network and no repository.
 //
-// One limit worth naming: `swift test` runs this on macOS, so the semantic
-// colour tokens resolve through the non-UIKit branch of `Color+CF.swift`. These
+// One limit worth naming: every lane that reaches this suite runs it on macOS
+// through `swift test` — `pr.yml` and `pr-v2.yml`, both on macos-26; the third
+// `swift test` workflow, `contract-drift.yml`, runs on macos-15 but only for
+// `Models`, `Networking` and `SocialFeature`, so it does not reach this
+// package. So the semantic colour tokens resolve through the non-UIKit branch
+// of `Color+CF.swift` here. These
 // heroes are told apart by symbol, copy, composition and the presence of a retry
 // button, all of which are identical on both platforms — but a difference that
 // existed only in colour would be proved under the macOS palette, not the
@@ -141,9 +145,13 @@ struct ReviewsHeroSnapshotTests {
     /// on macOS, where text is laid out at the same size at `.large` and at
     /// `.accessibility5` (`CFSnapshotRunner.hostAppliesDynamicType` measures
     /// this rather than assuming it). No lane in this repository runs these
-    /// package tests anywhere else: `.github/workflows/pr.yml` and
-    /// `.github/workflows/pr-v2.yml` both shell out to `swift test` on a macOS
-    /// runner, and the simulator job is `-only-testing:ChapterFlowUITests`.
+    /// package tests anywhere else — the whole list:
+    /// `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` shell out to
+    /// `swift test` for every package on macos-26,
+    /// `.github/workflows/contract-drift.yml` shells out to `swift test` on
+    /// macos-15 for `Models`, `Networking` and `SocialFeature` only (not this
+    /// package), the only simulator job is `-only-testing:ChapterFlowUITests`,
+    /// and `release.yml` runs no tests.
     ///
     /// So the honest result here is a **known issue naming four uncovered
     /// states**, not a green tick. The earlier form of this test asserted

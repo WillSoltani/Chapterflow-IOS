@@ -29,6 +29,14 @@ public enum CFSnapshotFailure: Error, CustomStringConvertible {
     case accessibilitySizeUnavailable(name: String, variant: String)
     case tooFewCasesToCompare(names: [String])
     case recordModeForbiddenInCI
+    case recordingHostUnrecorded(name: String, expectedPath: String)
+    case recordingHostMismatch(
+        name: String,
+        path: String,
+        recorded: CFSnapshotHostFingerprint,
+        measured: CFSnapshotHostFingerprint,
+        differences: [String]
+    )
 
     public var description: String {
         switch self {
@@ -61,10 +69,12 @@ public enum CFSnapshotFailure: Error, CustomStringConvertible {
                 every setting, so the image would be a \
                 standard-size render wearing an accessibility name. Recording it would put a \
                 value nobody measured into the repository. This needs a host that honours \
-                Dynamic Type, and no lane in this repository runs these package tests on one \
-                today: `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both run \
-                them as `swift test` on macOS, and the simulator job is \
-                `-only-testing:ChapterFlowUITests`.
+                Dynamic Type, and every lane in this repository that runs these package tests \
+                runs them on macOS: `.github/workflows/pr.yml` and \
+                `.github/workflows/pr-v2.yml` run every package's `swift test` on macos-26, \
+                `.github/workflows/contract-drift.yml` runs Models, Networking and \
+                SocialFeature on macos-15, the only simulator job is \
+                `-only-testing:ChapterFlowUITests`, and `release.yml` runs no tests.
                 """
         case .tooFewCasesToCompare(let names):
             let listed = names.isEmpty ? "none" : names.joined(separator: ", ")
@@ -77,6 +87,29 @@ public enum CFSnapshotFailure: Error, CustomStringConvertible {
             return """
                 SNAPSHOT_RECORD=1 is set while CI is set. Recording in CI would rewrite every \
                 reference and report green. Record locally and commit the result instead.
+                """
+        case .recordingHostUnrecorded(let name, let path):
+            return """
+                Snapshot '\(name)': the committed references here do not say which host drew \
+                them. A reference in this repository is a picture of the *host's* resolution of \
+                the semantic colour tokens (docs/VISUAL-QA.md §3b), so without \
+                \(CFSnapshotHostFingerprint.fileName) a pixel difference cannot be told apart \
+                from a different macOS painting the same design. Re-record this directory with \
+                SNAPSHOT_RECORD=1 and commit \(path) alongside the PNGs.
+                """
+        case .recordingHostMismatch(let name, let path, let recorded, let measured, let differences):
+            return """
+                Snapshot '\(name)': this host does not paint from the palette the committed \
+                references were recorded with, so a pixel comparison here would measure the OS, \
+                not the design.
+                  recorded on: \(recorded.platform) \(recorded.osVersion)
+                  this host:   \(measured.platform) \(measured.osVersion)
+                  differences: \(differences.joined(separator: "\n               "))
+                  record:      \(path)
+                Raising the tolerance is not the fix — a tolerance wide enough to swallow a \
+                repainted background cannot catch the lost control this reference exists for. \
+                Run this suite on the recording host, or re-record deliberately with \
+                SNAPSHOT_RECORD=1 and commit both the PNGs and the record above.
                 """
         }
     }
@@ -221,9 +254,11 @@ public enum CFSnapshotDynamicTypeEvidence: Sendable, Equatable {
                 it, but text is laid out at the same size at `.large` and `.accessibility5` \
                 (measured by `CFSnapshotRunner.hostAppliesDynamicType`, not assumed). Every \
                 lane this repository runs for these package tests is that host — \
-                `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` both reach them \
-                through `swift test` on macOS, and the simulator job is \
-                `-only-testing:ChapterFlowUITests`. These states are therefore UNCOVERED at \
+                `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` reach them \
+                through `swift test` on macos-26, `.github/workflows/contract-drift.yml` \
+                reaches Models, Networking and SocialFeature through `swift test` on \
+                macos-15, the only simulator job is `-only-testing:ChapterFlowUITests`, and \
+                `release.yml` runs no tests. These states are therefore UNCOVERED at \
                 accessibility text sizes until this suite runs on an iOS host.
                 """
         case .nothingMeasured:

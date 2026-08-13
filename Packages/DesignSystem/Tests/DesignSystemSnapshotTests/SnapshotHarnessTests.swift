@@ -92,6 +92,17 @@ struct SnapshotHarnessTests {
                 .appendingPathComponent("__Snapshots__")
                 .appendingPathComponent("recorded-light.png")
             #expect(FileManager.default.fileExists(atPath: reference.path))
+            // ...and the palette that drew it, so a later run can tell a
+            // repainted OS apart from a redesigned view.
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: root
+                        .appendingPathComponent("__Snapshots__")
+                        .appendingPathComponent(CFSnapshotHostFingerprint.fileName)
+                        .path
+                ),
+                "a recorded reference must say which host drew it"
+            )
 
             // Same view, compare mode: green, and no artifacts written.
             try runner(mode: .compare, root: root).assertMatchesReference(

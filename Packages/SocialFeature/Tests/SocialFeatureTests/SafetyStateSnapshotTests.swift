@@ -24,9 +24,11 @@
 //
 // What the committed PNGs are NOT
 // -------------------------------
-// They are not the shipped appearance. These suites run on macOS (`swift test`
-// is the only lane that reaches them), and every semantic colour token resolves
-// through the non-UIKit branch of `Color+CF.swift` there:
+// They are not the shipped appearance. Every lane that reaches this suite runs
+// it on macOS through `swift test` — `pr.yml` and `pr-v2.yml` on macos-26,
+// `contract-drift.yml` on macos-15 (it runs this package unfiltered) — and
+// every semantic colour token resolves through the non-UIKit branch of
+// `Color+CF.swift` there:
 // `cfSecondaryBackground` is `.underPageBackgroundColor` in these images and
 // `.secondarySystemBackground` on the phone, and the same substitution applies
 // to `cfLabel`, `cfSecondaryLabel`, `cfGroupedBackground`, `cfFill` and
@@ -34,6 +36,18 @@
 // layout — **not** colour, and not contrast. A regression confined to the
 // `canImport(UIKit)` branch moves zero pixels in either reference test. The full
 // statement, and what closing it would take, is docs/VISUAL-QA.md §3b.
+//
+// Two macOS majors run this package, and they do not paint from the same
+// colours: `contract-drift.yml` has no *Select Xcode 26* step, so it reaches
+// these two reference tests on macos-15. `NSColor.windowBackgroundColor` under
+// `.aqua` is a measured 255,255,255 on the host that drew these files; what it
+// is on macos-15 is not something this checkout can measure, and the guard does
+// not guess — it compares that host's palette against the one recorded here.
+// Two backgrounds are ~96% of `safety-delivery-stack-light.png`, so any move
+// there is a hard failure, not noise inside the 2% tolerance. The palette is
+// therefore committed beside them in `__Snapshots__/recording-host.json`, and a
+// host that paints differently is refused by name rather than told it changed
+// the design.
 //
 // Determinism: fixed locale, calendar, time zone, layout direction, colour
 // scheme and render scale come from `CFSnapshotVariant`; the fixtures below use
@@ -204,9 +218,13 @@ struct SafetyStateSnapshotTests {
     /// on macOS, where text is laid out at the same size at `.large` and at
     /// `.accessibility5` (`CFSnapshotRunner.hostAppliesDynamicType` measures
     /// this rather than assuming it). No lane in this repository runs these
-    /// package tests anywhere else: `.github/workflows/pr.yml` and
-    /// `.github/workflows/pr-v2.yml` both shell out to `swift test` on a macOS
-    /// runner, and the simulator job is `-only-testing:ChapterFlowUITests`.
+    /// package tests anywhere else — the whole list:
+    /// `.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` shell out to
+    /// `swift test` for every package on macos-26,
+    /// `.github/workflows/contract-drift.yml` shells out to `swift test` for
+    /// `Models`, `Networking` and this package on macos-15, the only simulator
+    /// job is `-only-testing:ChapterFlowUITests`, and `release.yml` runs no
+    /// tests.
     ///
     /// So the honest result here is a **known issue naming five uncovered
     /// states**, not a green tick. The earlier form of this test asserted

@@ -238,7 +238,12 @@ public struct CFSnapshotRunner {
                 withIntermediateDirectories: true
             )
             try png.write(to: referenceURL)
+            // The palette that drew it travels with it. A PNG whose host is not
+            // written down cannot later be told apart from a different macOS
+            // drawing the same design.
+            try Self.hostFingerprint.encoded().write(to: recordingHostURL)
             print("[snapshot] recorded \(referenceURL.path) — commit this file")
+            print("[snapshot] recorded \(recordingHostURL.path) — commit this file too")
             return
         }
 
@@ -268,6 +273,11 @@ public struct CFSnapshotRunner {
                 path: referenceURL.path
             )
         }
+
+        // The pixels differ. Before that is reported as a change in the design,
+        // establish that both pictures were painted from the same palette —
+        // otherwise the number in the report is a property of the OS.
+        try verifyRecordingHost(referenceName: fileName)
 
         let comparison = CFSnapshotRaster.compare(raster, referenceRaster)
         guard comparison.ratio > tolerance else { return }
