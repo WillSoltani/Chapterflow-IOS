@@ -38,7 +38,18 @@ __pycache__/
 # the references when a snapshot test fails. They exist to be looked at, never
 # to be committed — a committed one would sit beside a reference and read like
 # an approved image.
-__Snapshots__/__Failures__/
+#
+# The leading `**/` is load-bearing and must not be "simplified" away: a
+# gitignore pattern containing a separator anywhere but the end is anchored to
+# the directory holding the .gitignore, so the bare `__Snapshots__/__Failures__/`
+# only ever matched a repo-ROOT folder that nothing writes to. The artifacts are
+# written to `<referenceDirectory>/__Failures__` and referenceDirectory is
+# resolved next to the calling test file (CFSnapshotRunner.init, `#filePath`),
+# i.e. Packages/<Feature>/Tests/<FeatureTests>/__Snapshots__/__Failures__/.
+# Re-verify with a PACKAGE path, never a root-relative one:
+#   git check-ignore -v \
+#     Packages/SocialFeature/Tests/SocialFeatureTests/__Snapshots__/__Failures__/x-ACTUAL.png
+**/__Snapshots__/__Failures__/
 
 # Secrets — never commit real credentials. See Secrets.example.xcconfig.
 Secrets.xcconfig
