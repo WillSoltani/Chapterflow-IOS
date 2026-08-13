@@ -222,9 +222,11 @@ Source defects the qualification found. **None of them is fixed here.**
   and `presentAskSheet` (`:500-501`) writes `askModel` and `showAskSheet` in the
   same tick. When SwiftUI evaluates the sheet body before it has observed the
   model write, the sheet presents with no content — no navigation bar, no input
-  field — and does not recover. Reproduced intermittently on this lane
-  (2 occurrences across 9 passes at the time of writing), including once in the
-  `--reduced` run, from a tap XCUITest confirms landed.
+  field — and does not recover. Intermittent, and measured as such at the
+  certified revision: it reproduced in **3 of the 3** `--repeat 3` runs and in
+  **0 of 1** `--reduced` run, from a tap XCUITest confirms landed each time.
+  Earlier runs of the same code presented the sheet correctly, so this is a race,
+  not a dead control.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
   which cannot present without its model.
 - **Effect on this package:** the matrix bounds the wait and records
@@ -258,18 +260,23 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
+Certified at **`993f01f3dc274077d59cf3b440419d51005f9460`** — the revision the
+committed certificates name. Everything below comes from lane runs on that exact
+revision with a clean tree; the only change after it is this results section.
+
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
 `-test-timeouts-enabled YES`.
 
 | Test | Surfaces | Verdict | Routed | Not certified |
 |---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 0 (1 in the `--reduced` run: AX-02-F5) |
-| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 4 (AX-02-F4, and the graded result) |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 — Ask (AX-02-F5) in all three default runs, 0 in the `--reduced` run |
+| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — |
-| `AccessibilityRuleSelfTests` | the rules themselves | 22 tests, all passing | — | — |
+| `AccessibilityRuleSelfTests` | the rules themselves | 24 tests, all passing | — | — |
 
-Three consecutive `--repeat 3` runs produced **identical** verdicts and counts.
+`scripts/accessibility-matrix.sh --repeat 3` produced **identical** verdicts and
+counts on all three consecutive runs, and the lane exited `PASSED` on each.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
