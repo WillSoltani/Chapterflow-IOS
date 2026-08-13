@@ -136,9 +136,9 @@ Stated because a claim of exhaustiveness has to be exhaustive.
   three groups above — seven declarations, because the reader's two are measured
   on each of the three reader surfaces — are on certified surfaces and have
   exactly one current choice in the state the matrix captures. Not covered, and
-  each for a stated
-  reason: the **quiz choices**, because unanswered none of them is chosen (so
-  "exactly one" is false of the certified state) and answered the choice's own
+  each for a stated reason: the **quiz choices**, because unanswered none of them
+  is chosen (so "exactly one" is false of the certified state) and answered the
+  choice's own
   label carries the state — `QuizChoiceButton.accessibilityLabel` appends
   `", selected"`, which changes the element's key, so one key cannot name it in
   both states. What holds the quiz to it instead is
@@ -324,10 +324,11 @@ Source defects the qualification found. **None of them is fixed here.**
   model write, the sheet presents with no content — no navigation bar, no input
   field — and does not recover. Intermittent, and reported as each revision
   measured it rather than carried forward: **2 of 4 runs** at `da494cf`
-  (1 of the 3 `--repeat 3` runs plus the `--reduced` run), and **0 of 4** at the
-  currently certified revision. A race that did not fire is not a race that was
-  fixed — nothing in `BookDetailView` changed between the two — so the row stays
-  and the count says which revision it came from.
+  (1 of the 3 `--repeat 3` runs plus the `--reduced` run), **0 of 4** at
+  `8b706ca`, and **0 of 4** again at the revision certified here. A race that
+  did not fire is not a race that was fixed — nothing in `BookDetailView` has
+  changed across the three — so the row stays and each count says which revision
+  it came from.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
   which cannot present without its model.
 - **Effect on this package:** the matrix bounds the wait and records
@@ -392,7 +393,7 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`8b706caf08eba865fbbef5b98b1548305e3420ac`** — the revision the
+Certified at **`a55642a2f271defcb5b2c567c9e253e69bb2aa00`** — the revision the
 certificates name. Everything below comes from four lane runs on that exact
 revision with a clean tree (`--repeat 3`, then `--reduced`); the only change
 after it is this results section.
@@ -400,26 +401,26 @@ after it is this results section.
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
 `-test-timeouts-enabled YES`.
 
-| Test | Surfaces | Verdict | Routed | Not certified |
-|---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 0 — Ask presented in all four runs at this revision |
-| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
-| `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 |
-| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — |
-| `AccessibilityRuleSelfTests` | the eight rules | 25 tests, all passing | — | — |
-| `AccessibilityExactnessSelfTests` | keys, the AX5 check, the ledger guards | 11 tests, all passing | — | — |
+| Test | Surfaces | Verdict | Routed | Selection groups | Not certified |
+|---|---|---|---|---|---|
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 — Ask presented in all four runs at this revision |
+| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
+| `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
+| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
+| `AccessibilityRuleSelfTests` | the ten rules | 32 tests, all passing | — | — | — |
+| `AccessibilityExactnessSelfTests` | keys, the AX5 check, the ledger guards | 11 tests, all passing | — | — | — |
 
 `scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
-consecutive runs, each emitting all 3 certificates and executing 40 tests with
+consecutive runs, each emitting all 3 certificates and executing 47 tests with
 1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures,
-with identical verdicts, identical routed-defect counts and identical
-not-certified reasons.
+with identical verdicts, identical routed-defect counts, identical
+`selectionGroups` lines and identical not-certified reasons.
 
-**AX-02-F5 did not reproduce at this revision:** the Ask sheet presented within
-the bounded wait in all three default runs and in the `--reduced` run — 0 of 4,
-against 2 of 4 at `da494cf`. It is kept as a routed finding because it is a
-race that was measured, not a defect that was fixed; the count above is what
-this revision measured, not an estimate.
+**AX-02-F5 did not reproduce at this revision either:** the Ask sheet presented
+within the bounded wait in all three default runs and in the `--reduced` run —
+0 of 4, as at `8b706ca`, against 2 of 4 at `da494cf`. It is kept as a routed
+finding because it is a race that was measured, not a defect that was fixed;
+the count above is what this revision measured, not an estimate.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
@@ -440,16 +441,55 @@ branches, and `OnboardingFlowView.stepAnimation`.
 
 ### Red proof — the matrix seen failing, then passing
 
-The rules have a permanent red proof in `AccessibilityRuleSelfTests` (25 tests,
+The rules have a permanent red proof in `AccessibilityRuleSelfTests` (32 tests,
 each rule against a tree that violates it), and the machinery around them has
 one in `AccessibilityExactnessSelfTests` (11 tests: keys, the AX5-took-effect
 check on two identical captures, the stale-row guard in both directions). What
-those cannot show is the **lane** going red, so both lane-level enforcement paths
-were deliberately broken and run. The certified surfaces are not clean, so no
-defect had to be invented: an existing routed row was removed for the first, and
-a row for a defect the app does not have was added for the second.
+those cannot show is the **lane** going red, so all three lane-level enforcement
+paths were deliberately broken and run **at the revision above**. The certified
+surfaces are not clean, so only one perturbation had to invent anything: a
+routed row was removed for the second, a row for a defect the app does not have
+was added for the third, and the first deleted two real lines of shipping source.
 
-**1. An unrouted defect fails the lane.** Removed the ledger row for the Deep
+Each perturbation's build is recorded relinking
+`ChapterFlowUITests.xctest`/`ChapterFlow.app`, and each result is the one the
+rebuilt bundle produced — see the trap below.
+
+**1. A control that stops announcing its state fails the lane.** This is the
+one the matrix could not see before `unannounced-selection` existed. Deleted the
+two real lines that make the catalog's filter chips announce the current filter
+— `.accessibilityAddTraits(isSelected ? .isSelected : [])` in
+`LibraryView.categoryChip` and `.accessibilityAddTraits(model.showSavedOnly ? …)`
+in `LibraryView.savedChip` — rebuilt, ran `AccessibilityCatalogMatrixTests`:
+
+```
+AccessibilityMatrixTests.swift:53: error: … testDiscoveryDetailAndAskAreCertified :
+failed - 2 accessibility defect(s) on certified surfaces, none of them routed:
+
+  - [Discover — Library catalog] unannounced-selection — group:the catalog filter chips: the catalog
+    filter chips is 3 mutually exclusive controls (label:All, label:Saved in "ChapterFlow",
+    label:Productivity in "ChapterFlow") and not one of them announces itself as selected, so
+    VoiceOver reads the current choice exactly as it reads the ones the user did not choose.
+    Owner: Packages/LibraryFeature — LibraryView category/saved chips [at standard type size]
+  - [Discover — Library catalog] unannounced-selection — group:the catalog filter chips: … [at ax5 type size]
+
+  revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00-dirty
+  selectionGroups: 1 (the catalog filter chips)
+  verdict: NOT_CERTIFIED
+  routedDefects: 22
+```
+
+**What that run also shows about the matrix before this rule**, stated as the
+arithmetic it is rather than as a run that was made: `routedDefects: 22` is the
+20 findings of the green catalog run plus exactly these two. Every other rule
+produced, on the perturbed source, precisely what it produces on the clean tree
+— because none of them reads the selected trait, and a chip that lost it is
+identical in the tree to a chip that is merely not the current choice. Without
+`unannounced-selection` this run would have had 20 routed findings and nothing
+unrouted, which is `CERTIFIED_WITH_ROUTED_DEFECTS`: green, over a catalog whose
+filter no longer tells a VoiceOver user what it is set to.
+
+**2. An unrouted defect fails the lane.** Removed the ledger row for the Deep
 Work card's save control (`AccessibilityLedger.bookCardSaveControl`), rebuilt,
 ran `AccessibilityCatalogMatrixTests`:
 
@@ -462,7 +502,8 @@ failed - 4 accessibility defect(s) on certified surfaces, none of them routed:
   - [Discover — Home] undersized-target — id:bookmark in "Deep Work, by Cal Newport": a button measures 35.0×55.7 pt … [at ax5 type size]
   - [Discover — Library catalog] undersized-target — id:bookmark in "Deep Work, by Cal Newport": … [at ax5 type size]
 
-  revision: 8b706caf08eba865fbbef5b98b1548305e3420ac-dirty
+  revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00-dirty
+  selectionGroups: 1 (the catalog filter chips)
   verdict: NOT_CERTIFIED
 ```
 
@@ -470,7 +511,7 @@ Note what this also proves: **before** the keys were made unique, one row
 covered both cards, so removing "the Deep Work row" would not have been possible
 — there was no such row, and a second defective card was invisible.
 
-**2. A row that no longer reproduces fails the lane.** Restored that row, added
+**3. A row that no longer reproduces fails the lane.** Restored that row, added
 a fabricated one (`Book Detail | undersized-target | label:A control this app
 does not have`), rebuilt, ran the same class:
 
@@ -482,21 +523,22 @@ owned by RED PROOF — a fabricated row, reverted immediately after
 The matrix certified Book Detail and did not reproduce this defect. Remove the row —
 a ledger that outlives its defect makes the certificate claim damage the app no longer has.
 
-  revision: 8b706caf08eba865fbbef5b98b1548305e3420ac-dirty
+  revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00-dirty
 ```
 
-**3. Green again.** Both perturbations reverted, rebuilt, same class run twice:
-`status=0`, `revision: 8b706caf08eba865fbbef5b98b1548305e3420ac` (clean, no
-`-dirty`), `verdict: CERTIFIED_WITH_ROUTED_DEFECTS`, `routedDefects: 20`.
+**4. Green again.** All three perturbations reverted and the tree clean, the
+four lane runs reported at the top of this section are that green: `PASSED`,
+`revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00` with no `-dirty` suffix,
+`CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`, `routedDefects: 20 / 21 / 0`.
 
 > **Trap, recorded because it cost a wrong result once.** In this derived-data
 > tree a `test-without-building` run immediately after a `build-for-testing` was
-> observed executing the *previous* test bundle: the first two runs with the row
-> removed passed, and the same source rebuilt failed. Every red/green result
-> above was therefore taken from a run whose bundle was verified to contain the
-> perturbation (`strings …/ChapterFlowUITests | grep <marker>`) and confirmed by
-> a second consecutive run with the same outcome. Read a single post-build run
-> with suspicion.
+> observed executing the *previous* test bundle: the first two runs with a row
+> removed passed, and the same source rebuilt failed. Every red result above is
+> therefore from a run whose build log shows the perturbed target relinked
+> (`Ld …/ChapterFlowUITests.xctest/ChapterFlowUITests`, and `…/ChapterFlow.app`
+> for the source perturbation in **1**) and whose failure text names the exact
+> perturbation. Read a single post-build run with suspicion.
 
 ### The graded quiz result
 
