@@ -128,14 +128,49 @@ distinctness comparison in this repository.
 Consequences, stated as plainly as the Dynamic Type ones:
 
 - A committed reference pins **composition, symbols, spacing and copy layout —
-  not shipped colour.** Sampled from the committed file:
-  `safety-delivery-stack-light.png` is mid-grey cards (sRGB 177,177,177 —
-  `underPageBackgroundColor`) on a white panel (255,255,255 —
-  `windowBackgroundColor`); the dark one is 53,53,53 on 40,40,40. On the phone
-  those two tokens are `secondarySystemBackground` and `systemGroupedBackground`
-  instead, and what *that* pair looks like is something this lane has never
-  rendered. So the contrast question the image most invites — "is that
-  grey-on-grey readable?" — is **unanswerable from it**, in either direction.
+  not shipped colour.** Two backgrounds make up ~96 % of
+  `safety-delivery-stack-{light,dark}.png`; re-sampled from the committed files
+  by the method in the next bullet, they are:
+
+  | Region | Sample point | Token → AppKit colour | light | dark |
+  |--------|--------------|-----------------------|-------|------|
+  | panel behind the stack | `2,2` | `cfGroupedBackground` → `.windowBackgroundColor` | 255,255,255 | 30,30,30 |
+  | banner card | `360,300` | `cfSecondaryBackground` → `.underPageBackgroundColor` | 161,161,161 | 40,40,40 |
+
+  (`pairs-empty-states-light.png` has no card layer over that panel: 92.72 % of
+  it is the same 255,255,255, and its largest other colour covers 2.42 %.) On
+  the phone those two tokens are
+  `systemGroupedBackground` and `secondarySystemBackground` instead, and what
+  *that* pair looks like is something this lane has never rendered. So the
+  contrast question the image most invites — "is that grey-on-grey readable?" —
+  is **unanswerable from it**, in either direction.
+- **How those numbers were sampled**, so the next reader re-derives them rather
+  than trusting this table: `scripts/sample-reference-pixel.py` (stdlib Python,
+  no Pillow, no toolchain) decodes the PNG and prints the stored RGBA at a pixel
+  —
+
+  ```
+  scripts/sample-reference-pixel.py \
+    Packages/SocialFeature/Tests/SocialFeatureTests/__Snapshots__/safety-delivery-stack-light.png \
+    2,2 360,300
+  ```
+
+  Coordinates are **pixels, not points**: the references record at 2x, so the
+  360x460 pt stack is a 720x920 px file. Walking column x=360 top to bottom, the
+  card band of the middle (confirmed) banner runs y 228–343, so `360,300` lands
+  inside it; y 0–31 is the panel above the first banner, which is what `2,2`
+  samples. Run it with no coordinates for the area-ranked colour histogram the
+  "~96 %" and "92.72 %" above come from. The files carry an sRGB IEC61966-2.1
+  profile (`sips -g profile <file>`) and the script converts nothing, so the
+  bytes it prints are sRGB components.
+- The light card is a **composite, not the token's own value**, and any future
+  correction of this table should not "fix" it back: under `.aqua`,
+  `NSColor.underPageBackgroundColor.usingColorSpace(.sRGB)` (evaluated inside
+  `NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance`) is
+  150,150,150 at **alpha 0.898** — 150 at 89.8 % over the 255 panel is 160.7,
+  which is the 161 in the file. Under `.darkAqua` the same colour is alpha 1.0,
+  so 40,40,40 lands unmixed and `windowBackgroundColor` (255 / 30) is opaque in
+  both. One more reason to read the file rather than the token name.
 - A regression confined to the `canImport(UIKit)` branch moves **zero pixels** in
   `deliveryStackMatchesReference` and `emptyStatesMatchReference`; both stay
   green. Approving a recorded reference in review is approving a picture the
