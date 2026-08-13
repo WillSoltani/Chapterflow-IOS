@@ -135,6 +135,11 @@ for test in "${MATRIX_TESTS[@]}"; do
   ONLY_TESTING+=("-only-testing:$test")
 done
 
+# One certificate per certifying test class: catalog, reading, review. The audio
+# class certifies nothing (its surfaces have no in-app entry point — AX-02-F2)
+# and the rule self-tests certify the rules rather than a surface.
+EXPECTED_CERTIFICATES=3
+
 # Build once, then run the lane from the built products. Repeats are then
 # measuring the app's accessibility rather than re-measuring the compiler, and a
 # stability check of N runs costs one build instead of N.
@@ -199,7 +204,21 @@ for run in $(seq 1 "$REPEAT"); do
     grep -E "^Test (Case|Suite) .*(passed|failed|skipped)" "$log" | tail -40
   } >"$certificate"
 
-  echo "   certificate ${certificate}"
+  # A green lane that certified nothing is the failure mode this whole package
+  # exists to prevent. The matrix skips itself when it is not told which revision
+  # it is certifying (so the generic UI-test lane stays green), which means a
+  # binding that failed to propagate HERE would otherwise look like success.
+  emitted="$(grep -c '^CF-AX-CERTIFICATE$' "$log")"
+  if [ "$emitted" -lt "$EXPECTED_CERTIFICATES" ]; then
+    echo "   FATAL: expected ${EXPECTED_CERTIFICATES} certificates, got ${emitted}." >&2
+    echo "   The matrix did not certify. Check that TEST_RUNNER_CF_AX_MATRIX_REVISION" >&2
+    echo "   reached the test runner; see ${log}." >&2
+    printf '\nLANE ERROR: %s of %s certificates emitted — nothing was certified.\n' \
+      "$emitted" "$EXPECTED_CERTIFICATES" >>"$certificate"
+    overall=1
+  fi
+
+  echo "   certificate ${certificate} (${emitted}/${EXPECTED_CERTIFICATES} certificates)"
   [ $status -eq 0 ] || overall=$status
 done
 

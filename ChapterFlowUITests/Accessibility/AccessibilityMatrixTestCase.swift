@@ -102,7 +102,36 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
         // budget. This is the harness-level stop for the case the budget cannot
         // see, and it is a bound that fails rather than hangs.
         executionTimeAllowance = 900
-        assertLaneIsBound()
+    }
+
+    /// Refuses to run unless the lane said what it is certifying.
+    ///
+    /// A **skip**, not a failure, and the distinction is deliberate. The generic
+    /// `-only-testing:ChapterFlowUITests` lane in CI is not the matrix lane: it
+    /// does not stamp a revision, and a matrix run there would be a certificate
+    /// about an unnamed build. Failing would turn every generic UI-test run red
+    /// for a reason that has nothing to do with the app.
+    ///
+    /// This cannot become a silent hole. `scripts/accessibility-matrix.sh`
+    /// verifies that each of its runs actually emitted the expected number of
+    /// certificates and fails the lane when it did not — so a matrix lane whose
+    /// binding failed to propagate is red, not green-and-empty.
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        guard !Self.certifiedRevision.isEmpty else {
+            throw XCTSkip(
+                """
+                The accessibility matrix will not certify an unnamed revision, so \
+                it does not run outside its own lane.
+
+                Run it with scripts/accessibility-matrix.sh, which stamps \
+                CF_AX_MATRIX_REVISION with the exact commit (suffixed -dirty when \
+                the tree is not clean), sets and declares the accessibility \
+                settings, and checks that certificates were actually produced.
+                """
+            )
+        }
+        assertDeclaredEnvironmentIsTheObservedOne()
     }
 
     override func tearDown() {
@@ -117,23 +146,6 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
     }
 
     // MARK: - Binding assertions
-
-    /// Fails the lane when it cannot say what it is certifying.
-    ///
-    /// Deliberately a failure and not a default: "unknown revision" is exactly
-    /// the value an accessibility certificate must never be allowed to carry.
-    private func assertLaneIsBound() {
-        XCTAssertFalse(
-            Self.certifiedRevision.isEmpty,
-            """
-            The accessibility matrix will not certify an unnamed revision. \
-            Run it through scripts/accessibility-matrix.sh, which stamps \
-            CF_AX_MATRIX_REVISION with the exact commit (and marks a dirty \
-            tree as such) before starting the lane.
-            """
-        )
-        assertDeclaredEnvironmentIsTheObservedOne()
-    }
 
     /// Compares the settings the lane declared with the settings the device
     /// reports, and fails on any disagreement in either direction.
