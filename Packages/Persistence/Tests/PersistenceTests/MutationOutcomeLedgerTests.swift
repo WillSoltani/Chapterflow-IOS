@@ -16,7 +16,7 @@ struct MutationOutcomeLedgerTests {
 
     private func freshContext() throws -> ModelContext {
         let schema = Schema([CachedKeyValue.self])
-        let container = try ModelContainer(
+        let container = try ModelStoreOpener.open(
             for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         )
@@ -213,7 +213,7 @@ struct MutationOutcomeLedgerTests {
     @MainActor
     func erasureRemovesOutcomeRecords() throws {
         let schema = Schema(PersistenceSchemaV8.models)
-        let container = try ModelContainer(
+        let container = try ModelStoreOpener.open(
             for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         )
@@ -247,7 +247,7 @@ struct MutationOutcomeLedgerTests {
     @MainActor
     func signOutRetainsOutcomeRecords() throws {
         let schema = Schema(PersistenceSchemaV8.models)
-        let container = try ModelContainer(
+        let container = try ModelStoreOpener.open(
             for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         )

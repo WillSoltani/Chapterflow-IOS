@@ -177,6 +177,86 @@ public enum PersistenceMigrationPlan: SchemaMigrationPlan {
     }
 }
 
+// MARK: - Store opening
+
+// model-store-funnel: declaring file — `funnelIsTheOnlyOpener` exempts whichever
+// file carries this marker, so extracting `ModelStoreOpener` into a file of its
+// own means moving this line with it rather than editing the guard.
+
+/// The single place in the process where a SwiftData store is opened.
+///
+/// **Why this exists.** Building a `ModelContainer` does not just assemble
+/// metadata — it opens the persistent store. Doing that on several threads at
+/// once killed whole test binaries with `SIGSEGV`, never a single failing
+/// test. The crash report has five threads inside CoreData store setup
+/// simultaneously, two of them in `-[NSSQLiteConnection connect]`, and the
+/// faulting thread in `createTablesForEntities:` → `createTriggersForEntities:`
+/// → `-[NSSQLEntity_DerivedAttributesExtension _generateTriggerSQL]`, writing
+/// into a `__NSDictionaryM` that had been left in an inconsistent state. Store
+/// setup mutates state that simultaneous setups share; CoreData does not
+/// guard it, so we do.
+///
+/// Note what is *not* claimed: a bare storm of concurrent opens, on its own,
+/// does not reproduce the crash — it needs the surrounding suite. The funnel
+/// is therefore justified by measurement, not by a first-principles model of
+/// the shared state: LibraryFeature's suite died in 3 of 39 runs before it and
+/// 0 of 58 runs after, with no measurable change in suite wall time.
+///
+/// **What is serialized.** Only the store *open* (including the migration a
+/// plan-carrying open performs). Everything afterwards — every `ModelContext`
+/// read and write, every ``BackgroundStore`` — stays fully parallel, so
+/// parallel test suites and background work keep their concurrency. Opening an
+/// in-memory store costs single-digit milliseconds, so the lock is uncontended
+/// in production (the app opens one store) and only briefly contended in test
+/// suites that open many.
+///
+/// **Every SwiftData store in the app must be opened through here.** A
+/// container built by calling `ModelContainer.init` directly re-opens the
+/// window for everyone, because one unguarded opener is enough to race a
+/// guarded one. That includes test fixtures: a test target links its package
+/// and Persistence into a single process, so an unguarded open in a test races
+/// the guarded opens beside it. `ModelStoreOpenerTests.funnelIsTheOnlyOpener`
+/// enforces this across every package's `Sources` and `Tests`.
+public enum ModelStoreOpener {
+    /// Guards CoreData's shared store-creation state; see the type doc.
+    ///
+    /// Recursive so that a future opener nested inside another opener on the
+    /// same thread cannot self-deadlock.
+    private static let storeOpenLock = NSRecursiveLock()
+
+    /// Opens a store for `schema` with the given configurations.
+    /// - Parameters:
+    ///   - schema: The schema whose entities back the store.
+    ///   - migrationPlan: Optional migration plan; pass `nil` to open without one.
+    ///   - configurations: The store configurations to attach.
+    /// - Returns: The opened container.
+    public static func open(
+        for schema: Schema,
+        migrationPlan: (any SchemaMigrationPlan.Type)? = nil,
+        configurations: [ModelConfiguration]
+    ) throws -> ModelContainer {
+        storeOpenLock.lock()
+        defer { storeOpenLock.unlock() }
+        if let migrationPlan {
+            return try ModelContainer(
+                for: schema,
+                migrationPlan: migrationPlan,
+                configurations: configurations
+            )
+        }
+        return try ModelContainer(for: schema, configurations: configurations)
+    }
+
+    /// Opens a store for `schema` with a single configuration.
+    public static func open(
+        for schema: Schema,
+        migrationPlan: (any SchemaMigrationPlan.Type)? = nil,
+        configurations configuration: ModelConfiguration
+    ) throws -> ModelContainer {
+        try open(for: schema, migrationPlan: migrationPlan, configurations: [configuration])
+    }
+}
+
 // MARK: - Controller
 
 /// Where the SwiftData store is physically located.
@@ -247,15 +327,11 @@ public struct PersistenceController: Sendable {
             configuration = ModelConfiguration(schema: schema, url: url)
         }
 
-        if let migrationPlan {
-            container = try ModelContainer(
-                for: schema,
-                migrationPlan: migrationPlan,
-                configurations: configuration
-            )
-        } else {
-            container = try ModelContainer(for: schema, configurations: configuration)
-        }
+        container = try ModelStoreOpener.open(
+            for: schema,
+            migrationPlan: migrationPlan,
+            configurations: configuration
+        )
     }
 
     /// Wraps an existing container (e.g. one built elsewhere or for previews).

@@ -17,7 +17,7 @@ import Models
 private let sharedV7Container: ModelContainer = try! {
     let schema = Schema(PersistenceSchemaV7.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: config)
+    return try ModelStoreOpener.open(for: schema, configurations: config)
 }()
 
 // MARK: - Offline Schema Tests

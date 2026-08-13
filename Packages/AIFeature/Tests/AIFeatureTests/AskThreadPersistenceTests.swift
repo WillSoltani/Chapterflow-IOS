@@ -19,7 +19,7 @@ enum SharedAITestStore {
     static let container: ModelContainer = {
         let schema = Schema(PersistenceSchemaV8.models)
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        return try! ModelContainer(for: schema, configurations: config)
+        return try! ModelStoreOpener.open(for: schema, configurations: config)
     }()
 
     /// A fresh context on the shared container with all P6.7-touched tables cleared,

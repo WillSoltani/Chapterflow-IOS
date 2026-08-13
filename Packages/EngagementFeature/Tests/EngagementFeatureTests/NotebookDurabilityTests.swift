@@ -421,7 +421,7 @@ private var highlightEntry: NotebookEntry {
 private func makeNotebookContainer() throws -> ModelContainer {
     let schema = Schema(PersistenceSchemaV8.models)
     let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: configuration)
+    return try ModelStoreOpener.open(for: schema, configurations: configuration)
 }
 
 // MARK: - Clients

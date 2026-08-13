@@ -32,7 +32,7 @@ import Testing
 private let sharedSafetyWipeContainer: ModelContainer = try! {
     let schema = Schema(PersistenceSchemaV8.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: config)
+    return try ModelStoreOpener.open(for: schema, configurations: config)
 }()
 
 /// The three safety-owned rows, by the exact durable keys production writes.

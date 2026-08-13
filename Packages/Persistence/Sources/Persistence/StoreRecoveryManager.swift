@@ -179,7 +179,7 @@ public enum StoreRecoveryManager {
             // file itself is unreadable this throws and we return empty.
             let schema = Schema([PendingMutation.self])
             let config = ModelConfiguration(schema: schema, url: url)
-            let container = try ModelContainer(for: schema, configurations: config)
+            let container = try ModelStoreOpener.open(for: schema, configurations: config)
             let context = ModelContext(container)
             let mutations = try context.fetch(FetchDescriptor<PendingMutation>())
             return mutations.map { m in
