@@ -1,0 +1,457 @@
+import UIKit
+import XCTest
+
+/// Reads the accessibility settings the device is actually in.
+///
+/// The XCUITest runner is an app on the same simulator as the app under test, so
+/// a system-wide accessibility setting read here is the setting the app is
+/// rendering under. That makes it a measurement rather than a restatement of the
+/// command the lane script ran — the difference between "Reduce Motion was
+/// requested" and "Reduce Motion is on".
+enum AXEnvironmentProbe {
+
+    /// Setting name (as the lane declares it) → whether the device is in it.
+    static var observedSettings: [(name: String, isOn: Bool)] {
+        [
+            ("reduce_motion", UIAccessibility.isReduceMotionEnabled),
+            ("reduce_transparency", UIAccessibility.isReduceTransparencyEnabled),
+            ("increase_contrast", UIAccessibility.isDarkerSystemColorsEnabled),
+            ("dark", UITraitCollection.current.userInterfaceStyle == .dark),
+        ]
+    }
+
+    static var description: String {
+        observedSettings.map { "\($0.name)=\($0.isOn)" }.joined(separator: " ")
+    }
+}
+
+/// The Dynamic Type sizes every certified surface is measured at.
+///
+/// Both are **pinned by launch argument** rather than inherited from whatever
+/// the simulator happens to be set to, so a certificate cannot silently be a
+/// certificate about the default size twice.
+enum AXTypeSize: String, CaseIterable {
+    /// `UICTContentSizeCategoryL` — the shipping default.
+    case standard
+    /// `UICTContentSizeCategoryAccessibilityXXXL` — AX5, the largest size iOS
+    /// offers and the one WP-AX-02 certifies through.
+    case ax5
+
+    var contentSizeCategoryName: String {
+        switch self {
+        case .standard: return "UICTContentSizeCategoryL"
+        case .ax5: return "UICTContentSizeCategoryAccessibilityXXXL"
+        }
+    }
+
+    var launchArguments: [String] {
+        ["-UIPreferredContentSizeCategoryName", contentSizeCategoryName]
+    }
+}
+
+/// Base class for the WP-AX-02 accessibility matrix.
+///
+/// It adds four things to ``JourneyTestCase``, and each one exists to stop a
+/// specific way an accessibility certificate can be a lie:
+///
+/// 1. **Revision binding.** The matrix refuses to certify unless it is told the
+///    exact revision it is running against (`CF_AX_MATRIX_REVISION`, supplied by
+///    `scripts/accessibility-matrix.sh`). A certificate that does not name a
+///    commit rots into a claim about an app nobody can identify.
+/// 2. **Environment binding.** The lane declares which accessibility settings it
+///    turned on; this class **measures** them on the device and fails when the
+///    device disagrees. Nothing is reported as honoured that was not observed.
+/// 3. **Two type sizes, pinned and verified.** Every surface is captured at the
+///    default size and at AX5, and the AX5 pass has to prove it took effect by
+///    changing the measured layout — not by having been asked for.
+/// 4. **A routing ledger with no wildcards.** Findings that are not routed fail
+///    the lane; routed rows that are no longer reproduced fail it too.
+class AccessibilityMatrixTestCase: JourneyTestCase {
+
+    // MARK: - Lane binding
+
+    /// The exact revision this run certifies.
+    static var certifiedRevision: String {
+        ProcessInfo.processInfo.environment["CF_AX_MATRIX_REVISION"] ?? ""
+    }
+
+    /// The accessibility settings the lane says it enabled, comma separated.
+    /// Empty means "the device defaults", which is itself a declaration.
+    static var declaredEnvironment: String {
+        ProcessInfo.processInfo.environment["CF_AX_MATRIX_ENVIRONMENT"] ?? ""
+    }
+
+    // MARK: - State
+
+    private(set) var typeSize: AXTypeSize = .standard
+    private var captures: [String: [AXTypeSize: AXNode]] = [:]
+    private var findings: [AXFinding] = []
+    private var unrouted: [AXFinding] = []
+    private var reproducedLedgerKeys: Set<String> = []
+    private var certifiedSurfaces: [String] = []
+    private var notCertified: [(surface: String, reason: String)] = []
+    private var didFinish = false
+
+    override var journeyLaunchEnvironment: [String: String] { [:] }
+
+    override var extraLaunchArguments: [String] { typeSize.launchArguments }
+
+    override func setUp() {
+        super.setUp()
+        // Two full passes over a surface group, each with its own 240 s journey
+        // budget. This is the harness-level stop for the case the budget cannot
+        // see, and it is a bound that fails rather than hangs.
+        executionTimeAllowance = 900
+        assertLaneIsBound()
+    }
+
+    override func tearDown() {
+        if !captures.isEmpty && !didFinish {
+            XCTFail(
+                "A matrix test captured surfaces and never called "
+                    + "certifyAcrossTypeSizes() — the cross-size rules and the "
+                    + "certificate would both have been skipped."
+            )
+        }
+        super.tearDown()
+    }
+
+    // MARK: - Binding assertions
+
+    /// Fails the lane when it cannot say what it is certifying.
+    ///
+    /// Deliberately a failure and not a default: "unknown revision" is exactly
+    /// the value an accessibility certificate must never be allowed to carry.
+    private func assertLaneIsBound() {
+        XCTAssertFalse(
+            Self.certifiedRevision.isEmpty,
+            """
+            The accessibility matrix will not certify an unnamed revision. \
+            Run it through scripts/accessibility-matrix.sh, which stamps \
+            CF_AX_MATRIX_REVISION with the exact commit (and marks a dirty \
+            tree as such) before starting the lane.
+            """
+        )
+        assertDeclaredEnvironmentIsTheObservedOne()
+    }
+
+    /// Compares the settings the lane declared with the settings the device
+    /// reports, and fails on any disagreement in either direction.
+    ///
+    /// The runner and the app under test are the same device, so a system
+    /// accessibility setting read here is the one the app is rendering under.
+    /// This is the whole reason the certificate is allowed to mention Reduce
+    /// Motion at all: without it, "reduce motion honoured" would rest on a
+    /// `simctl` command having been typed, not on the setting being on.
+    private func assertDeclaredEnvironmentIsTheObservedOne() {
+        let declared = Set(
+            Self.declaredEnvironment
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        )
+        for (name, observed) in AXEnvironmentProbe.observedSettings {
+            let wasDeclared = declared.contains(name)
+            XCTAssertEqual(
+                wasDeclared,
+                observed,
+                """
+                The lane declared CF_AX_MATRIX_ENVIRONMENT=\
+                "\(Self.declaredEnvironment)" but the device reports \
+                \(name) = \(observed). A certificate may not claim an \
+                accessibility setting the device is not in, or omit one it is.
+                """
+            )
+        }
+    }
+
+    // MARK: - Passes
+
+    /// Runs `body` with the app freshly launched at `size`.
+    ///
+    /// The relaunch is what pins the type size: `UIPreferredContentSizeCategoryName`
+    /// is read at launch, so changing it in place would leave the app at the
+    /// size it started with while the test believed otherwise.
+    func pass(
+        _ size: AXTypeSize,
+        file: StaticString = #file,
+        line: UInt = #line,
+        _ body: () throws -> Void
+    ) rethrows {
+        typeSize = size
+        app.launchArguments = size.launchArguments
+        app.terminate()
+        robot.waitUntil("the app to terminate before the \(size) pass", timeout: 30, file: file, line: line) {
+            self.app.state == .notRunning
+        }
+        app.launch()
+        budget.start()
+        try body()
+    }
+
+    /// Waits up to `seconds` for `condition`, and reports whether it held.
+    ///
+    /// Bounded and **non-asserting**, which is the point: the matrix has steps
+    /// whose outcome is information rather than a verdict — did the sheet
+    /// present, did the pager advance, did the quiz offer submission — and each
+    /// of those is recorded by ``recordNotCertified(_:reason:)`` instead of
+    /// ending the journey. It cannot hang: `XCTWaiter`'s timeout is the bound.
+    @discardableResult
+    func settle(for seconds: TimeInterval, until condition: @escaping () -> Bool) -> Bool {
+        if condition() { return true }
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() },
+            object: nil
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: seconds) == .completed
+    }
+
+    // MARK: - Certification
+
+    /// Captures `element` as `surface`, evaluates every rule, and records the
+    /// result for the certificate.
+    ///
+    /// Capturing the application element rather than a subtree is deliberate:
+    /// the frame the rules measure "on screen" against is then the device's, and
+    /// chrome that overlays the surface (the tab bar, the mini player) is part
+    /// of what a user meets there.
+    func certify(
+        _ surface: String,
+        of element: XCUIElement? = nil,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) {
+        guard checkBudget(for: surface, file: file, line: line) else { return }
+        let root: AXNode
+        do {
+            root = try AXNode.capture(element ?? app)
+        } catch {
+            XCTFail(
+                "Could not read the accessibility tree for \(surface): \(error). "
+                    + "A surface that cannot be read is not a surface that passes.",
+                file: file,
+                line: line
+            )
+            return
+        }
+        captures[surface, default: [:]][typeSize] = root
+        if !certifiedSurfaces.contains(surface) { certifiedSurfaces.append(surface) }
+        record(
+            AccessibilityRules.evaluate(root, surface: surface),
+            at: typeSize,
+            file: file,
+            line: line
+        )
+    }
+
+    /// Records that a surface exists and was NOT certified, with the reason.
+    ///
+    /// The alternative — quietly not certifying it — is the failure mode this
+    /// whole package is against: a certificate that lists what it managed to
+    /// check and is silent about what it could not. Every call here appears in
+    /// the certificate under `notCertified`.
+    func recordNotCertified(_ surface: String, reason: String) {
+        guard !notCertified.contains(where: { $0.surface == surface }) else { return }
+        notCertified.append((surface, reason))
+    }
+
+    /// Runs the rules that need both type sizes, then emits the certificate.
+    ///
+    /// Must be called by every matrix test; ``tearDown()`` fails the test when it
+    /// was not, so a surface cannot be captured and then quietly not certified.
+    func certifyAcrossTypeSizes(file: StaticString = #file, line: UInt = #line) {
+        didFinish = true
+        // Navigation is over, so every remaining assertion is a report rather
+        // than a step: they all run, and the certificate names all of them.
+        continueAfterFailure = true
+        for surface in certifiedSurfaces {
+            guard let base = captures[surface]?[.standard],
+                  let large = captures[surface]?[.ax5]
+            else {
+                // A surface reached in one pass and not the other is only
+                // acceptable when the run said why it was not reached; that
+                // record is already in the certificate.
+                if notCertified.contains(where: { $0.surface == surface }) { continue }
+                XCTFail(
+                    "\(surface) was certified at one type size only, with no recorded "
+                        + "reason. WP-AX-02 certifies every surface at the default size "
+                        + "and at AX5, or records why it could not.",
+                    file: file,
+                    line: line
+                )
+                continue
+            }
+            assertLargeTypeTookEffect(surface: surface, base: base, large: large, file: file, line: line)
+            record(
+                AccessibilityRules.lostControls(base: base, large: large, surface: surface),
+                at: .ax5,
+                file: file,
+                line: line
+            )
+        }
+        assertEveryRoutedDefectIsStillReproduced(file: file, line: line)
+        reportUnroutedDefects(file: file, line: line)
+        emitCertificate()
+    }
+
+    // MARK: - Recording
+
+    /// Records findings without failing yet.
+    ///
+    /// Deliberately not one `XCTFail` per finding: `continueAfterFailure` is
+    /// false for these journeys (a failed navigation step must stop rather than
+    /// drive an app that is not where the test thinks it is), so failing on the
+    /// first defect would abort the journey and report ONE defect per run. A
+    /// matrix that can only ever show you its first finding is a matrix you have
+    /// to run N times to read. Everything is collected and reported together by
+    /// ``certifyAcrossTypeSizes(file:line:)``.
+    private func record(
+        _ newFindings: [AXFinding],
+        at size: AXTypeSize,
+        file: StaticString,
+        line: UInt
+    ) {
+        for finding in newFindings {
+            findings.append(finding)
+            guard let routed = AccessibilityLedger.route(finding) else {
+                unrouted.append(
+                    AXFinding(
+                        surface: finding.surface,
+                        rule: finding.rule,
+                        element: finding.element,
+                        detail: "\(finding.detail) [at \(size.rawValue) type size]"
+                    )
+                )
+                continue
+            }
+            reproducedLedgerKeys.insert(routed.ledgerKey)
+        }
+    }
+
+    private func reportUnroutedDefects(file: StaticString, line: UInt) {
+        guard !unrouted.isEmpty else { return }
+        let listed = unrouted.map { "  - \($0)" }.joined(separator: "\n")
+        XCTFail(
+            """
+            \(unrouted.count) accessibility defect(s) on certified surfaces, none of \
+            them routed:
+
+            \(listed)
+
+            WP-AX-02 certifies; it does not fix source. Either the owning package \
+            fixes it, or it is added to AccessibilityLedger.routed with its exact \
+            surface, rule, element, owner and the expectation it fails — after which \
+            this matrix reports CERTIFIED_WITH_ROUTED_DEFECTS, never CERTIFIED.
+            """,
+            file: file,
+            line: line
+        )
+    }
+
+    /// Fails when a routed row for a certified surface was not reproduced.
+    ///
+    /// The ledger is a set of claims about live defects, so a row that no longer
+    /// reproduces is a false statement in a committed file, whether the defect
+    /// was fixed or the row was speculative.
+    private func assertEveryRoutedDefectIsStillReproduced(file: StaticString, line: UInt) {
+        for surface in certifiedSurfaces {
+            for routed in AccessibilityLedger.routed(for: surface)
+            where !reproducedLedgerKeys.contains(routed.ledgerKey) {
+                XCTFail(
+                    """
+                    Stale routing ledger row: \(routed.ledgerKey)
+                    owned by \(routed.owner)
+
+                    The matrix certified \(surface) and did not reproduce this \
+                    defect. Remove the row — a ledger that outlives its defect \
+                    makes the certificate claim damage the app no longer has.
+                    """,
+                    file: file,
+                    line: line
+                )
+            }
+        }
+    }
+
+    /// Proves the AX5 pass was actually rendered at AX5.
+    ///
+    /// The measurement is the product's own layout: at least one element that is
+    /// on the surface at both sizes has to be taller at AX5. An app that ignored
+    /// the launch argument lays out identically, and this fails — which is what
+    /// stops "certified through AX5" from meaning "asked for AX5".
+    private func assertLargeTypeTookEffect(
+        surface: String,
+        base: AXNode,
+        large: AXNode,
+        file: StaticString,
+        line: UInt
+    ) {
+        let baseHeights = heightsByKey(base)
+        let largeHeights = heightsByKey(large)
+        let grew = baseHeights.contains { key, height in
+            guard let largeHeight = largeHeights[key] else { return false }
+            return largeHeight > height + AccessibilityRules.epsilon
+        }
+        XCTAssertTrue(
+            grew,
+            """
+            \(surface) laid out identically at AX5 and at the default type size, \
+            across \(baseHeights.count) shared elements. Either the surface uses \
+            fixed sizes that do not scale, or the AX5 launch argument did not \
+            take — and in both cases the matrix has NOT certified AX5.
+            """,
+            file: file,
+            line: line
+        )
+    }
+
+    private func heightsByKey(_ root: AXNode) -> [String: CGFloat] {
+        var heights: [String: CGFloat] = [:]
+        for node in root.flattened
+        where node.type == .staticText && !node.label.isEmpty && node.frame.height > 0 {
+            heights[node.key] = max(heights[node.key] ?? 0, node.frame.height)
+        }
+        return heights
+    }
+
+    private func checkBudget(for surface: String, file: StaticString, line: UInt) -> Bool {
+        robot.checkBudget("certifying \(surface)", file: file, line: line)
+    }
+
+    // MARK: - Certificate
+
+    /// Prints the machine-readable certificate line the lane script collects.
+    ///
+    /// Printed rather than written to disk on purpose: the certificate belongs
+    /// to the *run*, and a file inside the checkout would be a certificate that
+    /// survives the revision it was made for.
+    private func emitCertificate() {
+        let verdict: String
+        if !unrouted.isEmpty {
+            verdict = "NOT_CERTIFIED"
+        } else if findings.isEmpty {
+            verdict = "CERTIFIED"
+        } else {
+            verdict = "CERTIFIED_WITH_ROUTED_DEFECTS"
+        }
+        let routedLines = findings.map { finding -> String in
+            let owner = AccessibilityLedger.route(finding)?.owner ?? "UNROUTED"
+            return "      - \(finding) [owner: \(owner)]"
+        }
+        let body = ([
+            "CF-AX-CERTIFICATE",
+            "  test: \(name)",
+            "  revision: \(Self.certifiedRevision)",
+            "  environment: \(Self.declaredEnvironment.isEmpty ? "device-defaults" : Self.declaredEnvironment)",
+            "  observed: \(AXEnvironmentProbe.description)",
+            "  typeSizes: \(AXTypeSize.allCases.map(\.contentSizeCategoryName).joined(separator: ", "))",
+            "  surfaces: \(certifiedSurfaces.joined(separator: ", "))",
+            "  verdict: \(verdict)",
+            "  routedDefects: \(findings.count)",
+            "  notCertified: \(notCertified.count)",
+        ]
+            + notCertified.map { "      - \($0.surface): \($0.reason)" }
+            + routedLines).joined(separator: "\n")
+        print(body)
+    }
+}

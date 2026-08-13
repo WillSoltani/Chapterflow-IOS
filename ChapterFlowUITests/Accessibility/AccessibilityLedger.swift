@@ -1,0 +1,182 @@
+import Foundation
+
+/// A defect the matrix found in SOURCE, routed to the package that owns it.
+///
+/// WP-AX-02 is a **qualification** package: it certifies, and what it finds it
+/// hands back. A row here is therefore a routing record, not a waiver, and it is
+/// held to two rules that a suppression list is not:
+///
+/// 1. **It must be exact.** A row names one surface, one rule and one element.
+///    There is no wildcard, no per-rule mute and no per-surface mute, so a new
+///    defect of a kind already routed still fails the matrix.
+/// 2. **It must still be true.** ``AccessibilityMatrixTestCase`` fails when a
+///    row for a certified surface is NOT reproduced. A ledger cannot rot into a
+///    claim about an app that has since been fixed, and it cannot be padded
+///    with rows "just in case" — every row is an assertion that the defect is
+///    live at the certified revision.
+///
+/// A certificate with any rows in it reads `CERTIFIED_WITH_ROUTED_DEFECTS`, not
+/// `CERTIFIED`. The distinction is the point.
+struct AXRoutedDefect {
+    /// The surface the defect is on, exactly as the matrix names it.
+    let surface: String
+    /// The rule it fails.
+    let rule: AXRule
+    /// The element key, as ``AXNode/key`` computes it.
+    let element: String
+    /// The package that owns the source, and therefore the fix.
+    let owner: String
+    /// What the surface is expected to do instead.
+    let expectation: String
+
+    var ledgerKey: String { "\(surface)|\(rule.rawValue)|\(element)" }
+}
+
+enum AccessibilityLedger {
+
+    /// Defects found by this matrix and routed to their owning packages.
+    ///
+    /// Empty means the certified surfaces are clean at the certified revision —
+    /// which is a claim the lane has to earn on every run, because the matrix
+    /// fails on any finding that is not listed here.
+    static let routed: [AXRoutedDefect] = bookCardSaveControl
+        + libraryFilterChips
+        + bookDetailDownload
+        + bookCardFocusOrder
+        + readerControlChips
+
+    // MARK: - Packages/LibraryFeature — BookCardView's save control
+
+    /// `BookCardView.swift:61-68`: the save affordance is a bare
+    /// `Image(systemName:).font(.body)` inside a `.plain` button, so its hit
+    /// region is the glyph. Measured at 11.3×18.0 pt at the default type size
+    /// and 35.0×55.7 pt at AX5 — under the minimum in both, and under it in the
+    /// width axis even at the largest type size iOS offers.
+    private static let bookCardSaveControl: [AXRoutedDefect] = [
+        "Discover — Home", "Discover — Library catalog",
+    ].map { surface in
+        AXRoutedDefect(
+            surface: surface,
+            rule: .undersizedTarget,
+            element: "id:bookmark",
+            owner: "Packages/LibraryFeature — BookCardView save control",
+            expectation: """
+            A control a user taps measures at least 44×44 pt (AGENTS §14). The \
+            glyph may stay small; the button needs a frame or contentShape that \
+            does not.
+            """
+        )
+    }
+
+    // MARK: - Packages/LibraryFeature — the catalog filter chips
+
+    /// `LibraryView.swift:332-350`: a `.cfCaption` label with 8 pt vertical
+    /// padding is 32.3 pt tall at the default type size. The chips do grow past
+    /// the minimum at AX5, so this is a default-size defect specifically.
+    private static let libraryFilterChips: [AXRoutedDefect] = ["All", "Saved", "Productivity"]
+        .map { label in
+            AXRoutedDefect(
+                surface: "Discover — Library catalog",
+                rule: .undersizedTarget,
+                element: "label:\(label)",
+                owner: "Packages/LibraryFeature — LibraryView category/saved chips",
+                expectation: """
+                A filter chip is a control, so it measures at least 44 pt in the \
+                axis a finger has to hit. Measured 32.3 pt tall at the default \
+                type size.
+                """
+            )
+        }
+
+    // MARK: - Packages/LibraryFeature — the download control
+
+    /// `BookDownloadButton.swift`: measured 195.3×20.0 pt on Book Detail.
+    private static let bookDetailDownload: [AXRoutedDefect] = [
+        AXRoutedDefect(
+            surface: "Book Detail",
+            rule: .undersizedTarget,
+            element: "label:Download book for offline reading",
+            owner: "Packages/LibraryFeature — BookDownloadButton",
+            expectation: """
+            The download control measures at least 44 pt tall. Measured 20.0 pt, \
+            which is a row of text with a tap handler rather than a button.
+            """
+        ),
+    ]
+
+    // MARK: - Packages/LibraryFeature — reading order inside a book card
+
+    /// The save control is laid out at the card's top-right, above the title,
+    /// author and category, and is handed to VoiceOver last. So a VoiceOver user
+    /// swiping through the card is carried back UP the card to reach it.
+    ///
+    /// Recorded rather than judged: whether the fix is an explicit
+    /// `accessibilitySortPriority`, a different layout, or an accepted
+    /// convention is the owning package's call. What the matrix states is only
+    /// what it measured — the order VoiceOver uses is not the order the card is
+    /// read in.
+    private static let bookCardFocusOrder: [AXRoutedDefect] = [
+        ("Discover — Home", "Atomic Habits, by James Clear"),
+        ("Discover — Home", "Deep Work, by Cal Newport"),
+        ("Discover — Library catalog", "Atomic Habits, by James Clear"),
+        ("Discover — Library catalog", "Deep Work, by Cal Newport"),
+    ].map { surface, card in
+        AXRoutedDefect(
+            surface: surface,
+            rule: .focusOrderInversion,
+            element: "label:\(card)",
+            owner: "Packages/LibraryFeature — BookCardView layout order",
+            expectation: """
+            VoiceOver's order matches the card's reading order. The save control \
+            sits above the metadata it is announced after, at both the default \
+            type size and AX5.
+            """
+        )
+    }
+
+    // MARK: - Packages/ReaderFeature — the reader's control surface
+
+    /// `ReaderToolbar.swift`: the depth and tone chips are `.cfCaption` labels
+    /// with 8 pt vertical padding (110.0×36.0 pt measured) and the Contents chip
+    /// is the same shape (96.0×32.3 pt). They are the reader's own controls, in
+    /// content, not system bar items — and they are the controls a reader uses
+    /// mid-chapter, which is when precision is worst.
+    ///
+    /// Present on every reader surface because the control surface is, so the
+    /// rows are generated across the three rather than written out: a row per
+    /// (surface, control) is still one exact row per measured defect.
+    private static let readerControlChips: [AXRoutedDefect] = [
+        "Reader — scroll mode", "Reader — paginated mode", "Reader — chapter end",
+    ].flatMap { surface in
+        [
+            "Easy depth", "Medium depth", "Hard depth",
+            "Gentle tone", "Direct tone", "Competitive tone",
+            "Table of Contents",
+        ].map { control in
+            AXRoutedDefect(
+                surface: surface,
+                rule: .undersizedTarget,
+                element: "label:\(control)",
+                owner: "Packages/ReaderFeature — ReaderToolbar depth/tone/contents chips",
+                expectation: """
+                A reader control measures at least 44 pt in the axis a finger \
+                has to hit. Measured 36.0 pt (depth/tone) and 32.3 pt (contents) \
+                tall at the default type size.
+                """
+            )
+        }
+    }
+
+    static func routed(for surface: String) -> [AXRoutedDefect] {
+        routed.filter { $0.surface == surface }
+    }
+
+    private static let byKey: [String: AXRoutedDefect] = Dictionary(
+        routed.map { ($0.ledgerKey, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
+
+    static func route(_ finding: AXFinding) -> AXRoutedDefect? {
+        byKey[finding.ledgerKey]
+    }
+}
