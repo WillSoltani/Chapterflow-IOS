@@ -421,6 +421,23 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
 
     // MARK: - Certificate
 
+    /// The mutually-exclusive control groups whose selected state this run
+    /// measured, as the certificate reports them.
+    ///
+    /// Reported because a passing selection claim is otherwise invisible: a
+    /// certificate with no `unannounced-selection` finding reads identically
+    /// whether the groups were measured and correct or no group was declared
+    /// for these surfaces at all. The count is the declarations this run
+    /// actually evaluated — groups on surfaces it certified — not the size of
+    /// the table.
+    private var measuredSelectionGroups: String {
+        let groups = certifiedSurfaces.flatMap { AccessibilitySelectionGroups.groups(for: $0) }
+        guard !groups.isEmpty else { return "0 — none declared for these surfaces" }
+        var names: [String] = []
+        for name in groups.map(\.name) where !names.contains(name) { names.append(name) }
+        return "\(groups.count) (\(names.joined(separator: ", ")))"
+    }
+
     /// Prints the machine-readable certificate line the lane script collects.
     ///
     /// Printed rather than written to disk on purpose: the certificate belongs
@@ -447,6 +464,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
             "  observed: \(AXEnvironmentProbe.description)",
             "  typeSizes: \(AXTypeSize.allCases.map(\.contentSizeCategoryName).joined(separator: ", "))",
             "  surfaces: \(certifiedSurfaces.joined(separator: ", "))",
+            "  selectionGroups: \(measuredSelectionGroups)",
             "  verdict: \(verdict)",
             "  routedDefects: \(findings.count)",
             "  notCertified: \(notCertified.count)",

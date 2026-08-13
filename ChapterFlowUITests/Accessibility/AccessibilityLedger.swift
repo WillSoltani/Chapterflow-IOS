@@ -91,9 +91,8 @@ enum AccessibilityLedger {
     /// has to say which. Their nearest ancestor that announces itself at all is
     /// the application element, hence `in "ChapterFlow"`; `All` is unique on the
     /// surface and needs no qualifier.
-    private static let libraryFilterChips: [AXRoutedDefect] = [
-        "label:All", "label:Saved in \"ChapterFlow\"", "label:Productivity in \"ChapterFlow\"",
-    ]
+    private static let libraryFilterChips: [AXRoutedDefect] = AccessibilitySelectionGroups
+        .libraryFilterChipKeys
         .map { element in
             AXRoutedDefect(
                 surface: "Discover — Library catalog",
@@ -165,27 +164,27 @@ enum AccessibilityLedger {
     /// Present on every reader surface because the control surface is, so the
     /// rows are generated across the three rather than written out: a row per
     /// (surface, control) is still one exact row per measured defect.
-    private static let readerControlChips: [AXRoutedDefect] = [
-        "Reader — scroll mode", "Reader — paginated mode", "Reader — chapter end",
-    ].flatMap { surface in
-        [
-            "Easy depth", "Medium depth", "Hard depth",
-            "Gentle tone", "Direct tone", "Competitive tone",
-            "Table of Contents",
-        ].map { control in
-            AXRoutedDefect(
-                surface: surface,
-                rule: .undersizedTarget,
-                element: "label:\(control)",
-                owner: "Packages/ReaderFeature — ReaderToolbar depth/tone/contents chips",
-                expectation: """
-                A reader control measures at least 44 pt in the axis a finger \
-                has to hit. Measured 36.0 pt (depth/tone) and 32.3 pt (contents) \
-                tall at the default type size.
-                """
-            )
+    private static let readerControlChipKeys = AccessibilitySelectionGroups.readerDepthChipKeys
+        + AccessibilitySelectionGroups.readerToneChipKeys
+        + ["label:Table of Contents"]
+
+    private static let readerControlChips: [AXRoutedDefect] = AccessibilitySelectionGroups
+        .readerSurfaces
+        .flatMap { surface in
+            readerControlChipKeys.map { control in
+                AXRoutedDefect(
+                    surface: surface,
+                    rule: .undersizedTarget,
+                    element: control,
+                    owner: "Packages/ReaderFeature — ReaderToolbar depth/tone/contents chips",
+                    expectation: """
+                    A reader control measures at least 44 pt in the axis a finger \
+                    has to hit. Measured 36.0 pt (depth/tone) and 32.3 pt (contents) \
+                    tall at the default type size.
+                    """
+                )
+            }
         }
-    }
 
     static func routed(for surface: String) -> [AXRoutedDefect] {
         routed.filter { $0.surface == surface }
@@ -219,5 +218,102 @@ enum AccessibilityLedger {
 
     static func route(_ finding: AXFinding) -> AXRoutedDefect? {
         byKey[finding.ledgerKey]
+    }
+}
+
+// MARK: - Selection groups
+
+/// A set of controls on a certified surface only one of which can be the
+/// current choice: a filter row, a depth picker, a tone picker.
+///
+/// **Declared rather than derived, and the tree forces that.** A chip that is
+/// simply not the current choice and a chip whose
+/// `.accessibilityAddTraits(.isSelected)` was never written produce the
+/// identical node — same type, same label, same frame, `isSelected == false`.
+/// A rule that inferred the group from the capture would therefore go silent
+/// in exactly the case worth catching: the trait removed from every member.
+/// Naming the members in a committed table makes the claim falsifiable in both
+/// directions — strip the traits and no member is selected, so the lane goes
+/// red; rename a control and the member is not found, so the lane goes red
+/// instead of certifying an empty claim.
+///
+/// A group is only declared where "exactly one member is the current choice" is
+/// true of the state the matrix certifies. That is why the quiz's choices are
+/// not here: unanswered, none of them is chosen, and answered, the choice's own
+/// label carries the state (`QuizChoiceButton.accessibilityLabel` appends
+/// `", selected"`), which changes its key. `docs/ACCESSIBILITY-MATRIX.md` states
+/// that limit rather than implying the coverage.
+struct AXSelectionGroup {
+    /// The surface the group is on, exactly as the matrix names it.
+    let surface: String
+    /// What the group is, as a finding and the certificate name it.
+    let name: String
+    /// The exact ``AXNode/key`` of every member, named the way the routing
+    /// ledger names an element.
+    let members: [String]
+    /// The package that owns the controls, so a failure routes without a hunt.
+    let owner: String
+
+    /// How the group is named in a finding.
+    var element: String { "group:\(name)" }
+}
+
+/// The mutually-exclusive control groups the matrix certifies the selected
+/// state of, per surface.
+///
+/// The member keys are shared with ``AccessibilityLedger``'s rows for the same
+/// controls rather than written twice, so the two tables cannot drift into
+/// naming different elements.
+enum AccessibilitySelectionGroups {
+
+    /// `LibraryView.swift:332-368` — the category chips and the Saved chip are
+    /// one selection: choosing a category clears `showSavedOnly` and choosing
+    /// Saved clears the category, so exactly one of them is the current filter.
+    /// `All` is the one the catalog opens on.
+    static let libraryFilterChipKeys = [
+        "label:All", "label:Saved in \"ChapterFlow\"", "label:Productivity in \"ChapterFlow\"",
+    ]
+
+    /// `ReaderToolbar.swift:220-253` — the depth chips. `model.selectedVariant`
+    /// is one variant, so one chip carries the trait.
+    static let readerDepthChipKeys = ["label:Easy depth", "label:Medium depth", "label:Hard depth"]
+
+    /// `ReaderToolbar.swift:271-289` — the tone chips, on `model.selectedTone`.
+    static let readerToneChipKeys = [
+        "label:Gentle tone", "label:Direct tone", "label:Competitive tone",
+    ]
+
+    /// The reader surfaces the toolbar is present on, and therefore the ones
+    /// both its routed rows and its selection groups are generated across.
+    static let readerSurfaces = [
+        "Reader — scroll mode", "Reader — paginated mode", "Reader — chapter end",
+    ]
+
+    static let all: [AXSelectionGroup] = [
+        AXSelectionGroup(
+            surface: "Discover — Library catalog",
+            name: "the catalog filter chips",
+            members: libraryFilterChipKeys,
+            owner: "Packages/LibraryFeature — LibraryView category/saved chips"
+        ),
+    ] + readerSurfaces.flatMap { surface in
+        [
+            AXSelectionGroup(
+                surface: surface,
+                name: "the reader's depth chips",
+                members: readerDepthChipKeys,
+                owner: "Packages/ReaderFeature — ReaderToolbar depth chips"
+            ),
+            AXSelectionGroup(
+                surface: surface,
+                name: "the reader's tone chips",
+                members: readerToneChipKeys,
+                owner: "Packages/ReaderFeature — ReaderToolbar tone chips"
+            ),
+        ]
+    }
+
+    static func groups(for surface: String) -> [AXSelectionGroup] {
+        all.filter { $0.surface == surface }
     }
 }

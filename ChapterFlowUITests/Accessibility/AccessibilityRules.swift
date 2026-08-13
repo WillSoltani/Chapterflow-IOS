@@ -32,6 +32,16 @@ enum AXRule: String, CaseIterable {
     /// value to report. A toggle that does not announce its state, or a progress
     /// control that does not announce where it is.
     case statelessValue = "stateless-value"
+    /// A mutually-exclusive group of controls whose current choice is not
+    /// announced: no member reports itself selected, or more than one does.
+    /// The `stateless-value` rule cannot see this — every one of these controls
+    /// is a `Button`, and it announces its state through the selected trait.
+    case unannouncedSelection = "unannounced-selection"
+    /// A declared selection group the capture could not measure, because a
+    /// member it names is not on the surface. Reported rather than skipped: a
+    /// declaration that quietly stopped matching would certify nothing while
+    /// looking exactly like a group that passed.
+    case unmeasurableSelectionGroup = "unmeasurable-selection-group"
     /// A touch target below the 44×44-point minimum.
     case undersizedTarget = "undersized-target"
     /// An element clipped off the side of the screen — the Dynamic Type failure
@@ -74,6 +84,7 @@ enum AccessibilityRules {
         findings += unlabelledControls(all, surface: surface)
         findings += machineLabels(all, surface: surface)
         findings += statelessValues(all, surface: surface)
+        findings += selectionGroups(root, surface: surface)
         findings += undersizedTargets(root, surface: surface)
         findings += clipped(root, surface: surface)
         findings += collapsed(all, surface: surface)
@@ -171,6 +182,83 @@ enum AccessibilityRules {
                     + "that the control exists and nothing about what it is set to"
             )
         }
+    }
+
+    // MARK: - The current choice in a group is announced
+
+    /// Certifies the selected state of the mutually-exclusive control groups
+    /// declared for `surface` (``AccessibilitySelectionGroups``).
+    ///
+    /// This is the other half of "a toggle must announce its state", and it has
+    /// to be asserted **positively**, about a group. ``statelessValues(_:surface:)``
+    /// covers the controls iOS resolves as a slider, switch, toggle, progress or
+    /// page indicator — on the certified surfaces that is exactly one element,
+    /// the reader's `Chapter position` slider. Every *other* state-carrying
+    /// control this app ships on those surfaces is a `Button` that announces its
+    /// state through the selected trait: `LibraryView`'s category and Saved
+    /// chips, `ReaderToolbar`'s depth and tone chips, `QuizChoiceButton`.
+    ///
+    /// No rule that looks at one node can certify those. A chip that is simply
+    /// not the current choice and a chip whose `.accessibilityAddTraits(.isSelected)`
+    /// was deleted produce the identical node — same type, label, frame, and
+    /// `isSelected == false`. Strip the trait from every chip in the app and
+    /// every other rule here stays green. What a capture CAN show is that,
+    /// across a group of controls only one of which can be the current choice,
+    /// exactly one says so.
+    ///
+    /// - Parameter declared: the groups to measure. Defaults to the committed
+    ///   table; the self-tests pass their own so that the rule's four outcomes
+    ///   are provable without depending on how this app happens to be labelled
+    ///   today — while `testStrippingTheSelectedTraitFromEveryChipIsFound`
+    ///   still exercises the committed table through ``evaluate(_:surface:)``.
+    static func selectionGroups(
+        _ root: AXNode,
+        surface: String,
+        declared: [AXSelectionGroup] = AccessibilitySelectionGroups.all
+    ) -> [AXFinding] {
+        let byKey = Dictionary(
+            root.flattened.map { ($0.key, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return declared.filter { $0.surface == surface }.compactMap { group in
+            finding(for: group, byKey: byKey)
+        }
+    }
+
+    private static func finding(
+        for group: AXSelectionGroup,
+        byKey: [String: AXNode]
+    ) -> AXFinding? {
+        let missing = group.members.filter { byKey[$0] == nil }
+        guard missing.isEmpty else {
+            return AXFinding(
+                surface: group.surface,
+                rule: .unmeasurableSelectionGroup,
+                element: group.element,
+                detail: "\(group.name) is declared as \(group.members.count) mutually "
+                    + "exclusive controls, and \(missing.count) of them "
+                    + "(\(missing.joined(separator: ", "))) are not on the surface — so "
+                    + "which one is the current choice was not measured. Either a control "
+                    + "was renamed, and the declaration is what must change, or it is gone, "
+                    + "which is \(group.owner)'s defect"
+            )
+        }
+        let selected = group.members.filter { byKey[$0]?.isSelected == true }
+        guard selected.count != 1 else { return nil }
+        let measured = selected.isEmpty
+            ? "not one of them announces itself as selected, so VoiceOver reads the "
+                + "current choice exactly as it reads the ones the user did not choose"
+            : "\(selected.count) of them announce themselves as selected "
+                + "(\(selected.joined(separator: ", "))), so VoiceOver reports more than "
+                + "one current choice"
+        return AXFinding(
+            surface: group.surface,
+            rule: .unannouncedSelection,
+            element: group.element,
+            detail: "\(group.name) is \(group.members.count) mutually exclusive controls "
+                + "(\(group.members.joined(separator: ", "))) and \(measured). Owner: "
+                + group.owner
+        )
     }
 
     // MARK: - Targets a finger can land on

@@ -69,11 +69,57 @@ simulator or a lane.
 | `unlabelled-control` | No enabled control is announced as nothing: it has a label, a value, a placeholder, or labelled content underneath it. |
 | `machine-label` | No control announces an SF Symbol name (`chevron.right`) or a test identifier (`book-detail-primary-action`) in place of what it does. |
 | `stateless-value` | Sliders, switches, toggles, progress and page indicators announce a **value**, not only a name. A toggle must say what it is set to; a progress control must say where it is. |
+| `unannounced-selection` | In a declared group of mutually exclusive controls, **exactly one** member reports itself selected — the other half of "a toggle must say what it is set to", for the controls that are `Button`s carrying the selected trait rather than switches carrying a value. |
+| `unmeasurable-selection-group` | Every member of a declared selection group is on the surface. A declaration that stopped matching is reported, never skipped. |
 | `undersized-target` | Buttons, switches, toggles, check boxes, radio buttons and menu items measure at least 44×44 pt. |
 | `horizontally-clipped` | Nothing extends past the side of the screen, **outside a horizontal rail** — content past the right edge of a chip row or a shelf is content the user scrolls to; anywhere else it is content they cannot reach. |
 | `collapsed-element` | Nothing is still announced while measuring zero in either axis. |
 | `focus-order-inversion` | VoiceOver's order matches reading order: inside a stack-like container, no element is read before one that is entirely above it or entirely to its left. |
 | `control-lost-at-large-type` | Every control offered at the default type size **outside a scrolling container** is still present at AX5. |
+
+### Selection state, and why it is a claim about a group
+
+`stateless-value` reaches the controls iOS resolves as a slider, switch, toggle,
+progress or page indicator. On the certified surfaces that is **one element** —
+the reader's `Chapter position` slider. Every other state-carrying control the
+app ships on those surfaces is a `Button` that announces its state through the
+selected trait: `LibraryView`'s category and Saved chips (`LibraryView.swift:349`,
+`:368`), `ReaderToolbar`'s depth and tone chips (`ReaderToolbar.swift:252`,
+`:288`), `QuizChoiceButton` (`:55`).
+
+No rule that looks at one node can certify those, and the reason is worth
+stating plainly: a chip that is simply *not* the current choice and a chip whose
+`.accessibilityAddTraits(.isSelected)` was deleted produce the **identical**
+node — same type, same label, same frame, `isSelected == false`. Strip the trait
+from every chip in the app and every other rule on this page still passes. That
+was true of this matrix until `unannounced-selection` existed: `AXNode` captured
+`snapshot.isSelected` and no rule read it, so the brief's "a toggle must
+announce its state" was unenforced for the app's actual toggles.
+
+What a capture *can* prove is a claim about the group: across controls only one
+of which can be the current choice, exactly one says so. That is the `traits`
+half of AGENTS §14 ("VoiceOver names, values, hints, traits, order, focus"),
+made falsifiable. The groups are named in
+`AccessibilitySelectionGroups`, sharing their element keys with the routing
+ledger's rows for the same controls so the two tables cannot drift:
+
+| Surface(s) | Group | Members | Owner |
+|---|---|---|---|
+| Discover — Library catalog | the catalog filter chips | `label:All`, `label:Saved in "ChapterFlow"`, `label:Productivity in "ChapterFlow"` | `Packages/LibraryFeature` — `LibraryView.swift:332-368` |
+| Reader — scroll / paginated / chapter end | the reader's depth chips | `label:Easy depth`, `label:Medium depth`, `label:Hard depth` | `Packages/ReaderFeature` — `ReaderToolbar.swift:220-253` |
+| Reader — scroll / paginated / chapter end | the reader's tone chips | `label:Gentle tone`, `label:Direct tone`, `label:Competitive tone` | `Packages/ReaderFeature` — `ReaderToolbar.swift:271-289` |
+
+Every certificate carries a `selectionGroups:` line naming the declarations that
+run evaluated, because a passing selection claim is otherwise invisible: a
+certificate with no `unannounced-selection` finding reads identically whether
+the groups were measured and correct or no group was declared at all.
+
+Declared rather than derived, because a rule that inferred the group from the
+capture would go silent in exactly the case worth catching — the trait removed
+from *every* member leaves nothing to infer a group from. A declaration is
+falsifiable in both directions instead: no member selected fails the lane, and a
+member that is no longer on the surface fails it too
+(`unmeasurable-selection-group`) rather than certifying an empty claim.
 
 ### Deliberate scope limits
 
@@ -82,7 +128,26 @@ Stated because a claim of exhaustiveness has to be exhaustive.
 - **Traits are certified through the element type XCUI resolves**, which iOS
   derives from the accessibility traits. The raw `UIAccessibilityTraits` bitmask
   is not exposed to XCUITest, so "has the header trait" is not directly
-  assertable; "is announced as a button / slider / switch" is.
+  assertable; "is announced as a button / slider / switch" is. The one trait
+  that *is* exposed independently of the type is **selected**
+  (`XCUIElementSnapshot.isSelected`), and it is certified — see "Selection
+  state" above.
+- **Selection is certified where a group can be named, and nowhere else.** The
+  three groups above — seven declarations, because the reader's two are measured
+  on each of the three reader surfaces — are on certified surfaces and have
+  exactly one current choice in the state the matrix captures. Not covered, and
+  each for a stated
+  reason: the **quiz choices**, because unanswered none of them is chosen (so
+  "exactly one" is false of the certified state) and answered the choice's own
+  label carries the state — `QuizChoiceButton.accessibilityLabel` appends
+  `", selected"`, which changes the element's key, so one key cannot name it in
+  both states. What holds the quiz to it instead is
+  `AccessibilityReadingMatrixTests.answerBothQuestions`, which advances only
+  when the tapped choice announces `", selected"` — a navigation step, not a
+  certification, and named here as such. Also not covered: the selected chips in
+  `BookPreferencesSheet`, `ReadingAppearancePanel` and `BehaviorLoopView`, which
+  are not on a certified surface — no journey in this matrix brings them on
+  screen.
 - **Custom accessibility actions and the rotor are not visible to XCUITest.**
   What the matrix enforces instead is that every interactive element is reachable
   by a plain tap, i.e. no action requires a gesture a Switch Control or VoiceOver
