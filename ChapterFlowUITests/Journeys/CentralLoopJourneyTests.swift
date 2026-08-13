@@ -20,19 +20,15 @@ import XCTest
 /// in the catalog it is tapping from. It passes whether or not detail opens.
 /// That test is left exactly as it is; this file adds the depth it never had.
 ///
-/// **Status: the read-to-quiz journey is blocked in the product.** Reaching the
-/// quiz CTA requires the read percentage to pass 0.85; no product path moves
-/// this reader's read percentage at all — scrolling wedges the app
-/// (`READER-SCROLL-STALL`), the scrubber's synthesised drag dismisses the
-/// reader, the scrubber's own seek path never republishes the top block
-/// (`READER-SEEK-DEAD`), the highlights list's jump carries the reader to the
-/// note but banks nothing on that same dead write, and paginated mode turns
-/// pages while banking nothing
-/// (`READER-PAGEMODE-POSITION-DEAD`). All four are measured; see
-/// `JourneyTestCase.skipBlockedByReaderPosition`,
-/// ``ReaderPositionPathsJourneyTests`` and `docs/PerfBudget.md`. The
-/// journey is kept whole and reports as skipped-with-the-defects-named rather
-/// than sitting red or being trimmed to the part that still passes.
+/// **Status: the read-to-quiz journey is still blocked, by one defect now.**
+/// It reaches the chapter-end CTA by *dragging* the reading column, and a
+/// sustained drag wedges the app's main thread inside SwiftUI layout
+/// (`READER-SCROLL-STALL`, docs/PerfBudget.md). The position defects it was
+/// also blocked by are fixed: the reader's measured position now follows every
+/// seek and every page turn, proved with no seam by
+/// ``ReaderPositionPathsJourneyTests``, which runs in this lane. The journey is
+/// kept whole and reports as skipped-with-the-defect-named rather than sitting
+/// red or being trimmed to the part that still passes.
 final class CentralLoopJourneyTests: JourneyTestCase {
 
     /// First use: the server says this book has not been started, so the journey
@@ -44,8 +40,8 @@ final class CentralLoopJourneyTests: JourneyTestCase {
     /// Populated first-use path: nothing has been read, so detail offers the
     /// start action, and the loop runs to a server-graded pass.
     func testDiscoverToDetailToReaderActionToGradedQuiz() throws {
-        try skipBlockedByReaderPosition(
-            "reading to the chapter-end quiz CTA, which is gated on readPercent ≥ 0.85"
+        try skipBlockedByScrollStall(
+            "reading to the chapter-end quiz CTA by dragging the reading column"
         )
         robot.waitForShell()
         robot.openBookFromCatalog()

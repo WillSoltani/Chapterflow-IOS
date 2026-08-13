@@ -4,6 +4,29 @@ import Models
 import Persistence
 import CoreKit
 
+// MARK: - A measured reading position
+
+/// Where the reader is, in the content they are reading it in.
+///
+/// Both halves travel together on purpose. The percentage the product shows, the
+/// chapter-end flag and the quiz CTA are all `blockIndex / blockCount`, and a
+/// depth or tone switch changes the second half while deliberately preserving
+/// the first — so a consumer that watched only the index went stale silently and
+/// disagreed with the scrubber next to it.
+public struct ReaderPosition: Equatable, Sendable {
+
+    /// The block the reader has been measured to be at the top of.
+    public let blockIndex: Int
+
+    /// How many blocks the chapter has in its current depth and tone.
+    public let blockCount: Int
+
+    public init(blockIndex: Int, blockCount: Int) {
+        self.blockIndex = blockIndex
+        self.blockCount = blockCount
+    }
+}
+
 /// Manages the interactive state of the reader control surface.
 ///
 /// Owns the active depth variant and tone selection, re-resolves chapter
@@ -32,6 +55,13 @@ public final class ReaderControlsModel {
     /// The ordered block array for the current depth and tone selection.
     public private(set) var blocks: [ReaderBlock]
 
+    /// How `blocks` divide into pages for paginated reading.
+    ///
+    /// Held next to `blocks` and rebuilt with them so the page a reader is on
+    /// and the block index the rest of the app measures positions in are the
+    /// same mapping, read from one place.
+    public private(set) var pagination: ReaderPagination
+
     /// The fully-resolved chapter for the current depth and tone selection.
     public private(set) var resolvedChapter: ResolvedChapter
 
@@ -56,6 +86,18 @@ public final class ReaderControlsModel {
     /// The current reading mode (continuous scroll or paginated).
     public var readingMode: ReadingMode = .scroll
 
+    /// The page paginated reading is **selected** on.
+    ///
+    /// A request, never a position. It is what `TabView` last selected from a
+    /// swipe, or what a seek last asked for — and a seek's ask is not a promise
+    /// that the pager adopted it. Nothing derives the reader's progress from
+    /// this; ``currentTopBlockIndex`` is measured from the page that actually
+    /// renders (``ReaderVisiblePageProbe``). It lives here rather than in the
+    /// view's `@State` so that the ask is observable: a seek that stops asking is
+    /// a seek that has quietly died, which is exactly how
+    /// `READER-PAGEMODE-POSITION-DEAD` shipped.
+    public internal(set) var selectedPage = 0
+
     /// Whether the appearance panel sheet is currently presented.
     public var isAppearancePanelPresented = false
 
@@ -72,10 +114,52 @@ public final class ReaderControlsModel {
 
     // MARK: - Scroll progress tracking
 
-    /// The index of the topmost visible block in the scroll view.
-    /// Updated by `ReaderControlSurface` on every scroll-position change.
-    /// Used to compute `readPercent` and detect chapter end.
-    public var currentTopBlockIndex: Int = 0
+    /// The index of the block the reader is currently at the top of.
+    ///
+    /// Written **only** by ``reportVisibleTopBlock(_:)``, which is the app's one
+    /// sink for a measured reader position. `ReaderView` observes it and calls
+    /// `ReaderModel.didScrollToBlock`, which banks reading time and schedules
+    /// the durable position write — so a second writer would be a second owner
+    /// of the reader's progress, which is what READTIME-01 exists to prevent.
+    public private(set) var currentTopBlockIndex: Int = 0
+
+    /// Records where the reader has been **measured** to be.
+    ///
+    /// Every way the reader moves ends here and nowhere else: a gesture scroll,
+    /// any of the four writers of ``pendingScrollAnchor`` (the chapter scrubber,
+    /// the saved-position restore, the highlights list's jump-to-note, and a
+    /// depth or tone switch), and a page turn in paginated reading.
+    ///
+    /// The value must come from the reader's **rendered position** — the block
+    /// that is actually at the top of the reading column, or the first block of
+    /// the page actually on screen. It is never the block a seek *asked* for:
+    /// a seek that is clamped, refused or overshot would otherwise publish a
+    /// position the reader is not at (AGENTS §3 — never display or store a value
+    /// the app has not measured).
+    ///
+    /// - Parameter index: The measured top block index. Clamped into the current
+    ///   block array; ignored entirely when there are no blocks, because
+    ///   "unknown" is not "block 0".
+    public func reportVisibleTopBlock(_ index: Int) {
+        guard !blocks.isEmpty else { return }
+        let clamped = max(0, min(index, blocks.count - 1))
+        guard clamped != currentTopBlockIndex else { return }
+        currentTopBlockIndex = clamped
+    }
+
+    /// Where the reader has been measured to be, **and in how much chapter**.
+    ///
+    /// A block index on its own is not a position: the same index is a different
+    /// place in the chapter once a depth or tone switch has rebuilt the blocks
+    /// under it. `ReaderModel` derives the read percentage, the chapter-end flag
+    /// and the quiz CTA from this pair, so a switch that changes the denominator
+    /// moves them exactly as a scroll that changes the numerator does. Observing
+    /// only the index left the progress bar and the CTA reading a percentage of
+    /// a chapter length that no longer existed while the scrubber, derived live,
+    /// read the true one — two numbers for one position, on one screen.
+    public var measuredPosition: ReaderPosition {
+        ReaderPosition(blockIndex: currentTopBlockIndex, blockCount: blocks.count)
+    }
 
     /// Fraction of the chapter read (0…1), derived from scroll position.
     /// Anchored on block indices so it survives font-size and theme changes.
@@ -156,7 +240,9 @@ public final class ReaderControlsModel {
         self.selectedVariant = initVariant
         self.selectedTone = initTone
         self.resolvedChapter = resolved
-        self.blocks = ReaderContentBuilder().build(from: resolved)
+        let initialBlocks = ReaderContentBuilder().build(from: resolved)
+        self.blocks = initialBlocks
+        self.pagination = ReaderPagination(blocks: initialBlocks)
     }
 
     // MARK: - Switching depth / tone
@@ -253,6 +339,12 @@ public final class ReaderControlsModel {
         let newBlocks = builder.build(from: resolved)
         resolvedChapter = resolved
         blocks = newBlocks
+        pagination = ReaderPagination(blocks: newBlocks)
+        // The rebuilt content can be shorter than what the reader was reading.
+        // Clamping is a correction to a position that already exists, not a new
+        // measurement — the anchor below is what re-measures it once the new
+        // blocks are on screen.
+        currentTopBlockIndex = max(0, min(currentTopBlockIndex, newBlocks.count - 1))
         pendingScrollAnchor = max(0, min(topIndex, newBlocks.count - 1))
     }
 

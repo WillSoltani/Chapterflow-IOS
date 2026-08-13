@@ -91,71 +91,49 @@ class JourneyTestCase: CFUITestCase {
         budget.start()
     }
 
-    /// Flip to `true` to run the journeys blocked by the reader position defects.
+    /// Flip to `true` to run the journeys blocked by `READER-SCROLL-STALL`.
     ///
-    /// They are left off because they cannot pass: nothing available to a UI
-    /// test can move this reader's measured read position, so every assertion
-    /// downstream of "the reader has read some of the chapter" is unreachable.
-    /// Off, they report as **skipped with the defects named**, which is the
-    /// honest state — the assertions are here, whole and unweakened, and this
-    /// constant is the only thing between the lane and the proof once the reader
-    /// is fixed.
-    static let runsJourneysBlockedByReaderPosition = false
+    /// The reader's *position* defects are fixed (WP-READER-SEEK-01): every
+    /// product path that moves the reader — a seek, a jump to a note, a page
+    /// turn — now reports the block it actually landed on, and
+    /// ``ReaderPositionPathsJourneyTests`` runs unconditionally to prove it, and
+    /// ``ExactResumeJourneyTests/testTheExactReadPositionSurvivesRelaunch()`` —
+    /// re-routed onto the jump-to-note path — proves the restore half.
+    ///
+    /// What is still open is the **gesture** path: a sustained drag over the
+    /// reading column wedges the app's main thread inside SwiftUI layout. What
+    /// is left blocked is what genuinely needs that gesture — reading to the
+    /// chapter-end quiz CTA — so this constant now gates one journey, by one
+    /// named defect, and by nothing to do with the position signal.
+    static let runsJourneysBlockedByScrollStall = false
 
     /// Skips a journey a product defect currently makes impossible, naming it.
     ///
     /// Never used to skip something that merely fails: `flow` must be blocked by
     /// a defect that is reported and reproducible, and the message has to carry
     /// enough for the next reader to reproduce it without this file.
-    ///
-    /// The enumeration below is bounded by the product's own structure, not by
-    /// the list of things that happened to be tried. The read percentage is
-    /// `(currentTopBlockIndex + 1) / blocks.count`, and `currentTopBlockIndex`
-    /// has exactly **one** writer in the shipped app —
-    /// `ReaderControlSurface`'s `.onChange(of: scrollPositionID)`. So a product
-    /// path can only move the measured position by republishing that
-    /// `.scrollPosition(id:)` binding, and each shipped path below was measured
-    /// against that.
-    func skipBlockedByReaderPosition(_ flow: String) throws {
-        guard !Self.runsJourneysBlockedByReaderPosition else { return }
+    func skipBlockedByScrollStall(_ flow: String) throws {
+        guard !Self.runsJourneysBlockedByScrollStall else { return }
         throw XCTSkip(
             """
-            BLOCKED by product defects READER-SCROLL-STALL, READER-SEEK-DEAD and \
-            READER-PAGEMODE-POSITION-DEAD (docs/PerfBudget.md) — \(flow).
+            BLOCKED by product defect READER-SCROLL-STALL (docs/PerfBudget.md) \
+            — \(flow).
 
-            Four product paths move this reader through a chapter. Every one of \
-            them is broken, measured, not assumed:
+            A sustained upward drag over the reading column stops the app's main \
+            thread responding and it does not come back: XCUI reports "process \
+            main thread busy for 30.0s" and the driver was still waiting 4½ \
+            minutes later, 4 runs of 4. A `sample` during the stall shows 100 % \
+            of the main thread inside SwiftUI layout, re-measuring the block \
+            list combinatorially. That is a reader-performance work package, not \
+            a position one.
 
-            1. Dragging the reading column wedges the app's main thread inside \
-            SwiftUI layout and it does not come back — 4½ minutes before the \
-            harness gave up, 4 runs of 4 (READER-SCROLL-STALL).
-            2. `positionScrubber.adjust(toNormalizedSliderPosition:)` dismisses \
-            the reader: the failure dump shows Book Detail with no reader on \
-            screen, 2 runs of 2.
-            3. The scrubber's own seek path does nothing to the position. \
-            Driving `ReaderControlsModel.pendingScrollAnchor` directly — the \
-            exact value `ChapterScrubberView.onSeek` writes — leaves the read \
-            percentage at the chapter-opening 4 % for 15 s, so \
-            `didScrollToBlock` is never called and no position is banked \
-            (READER-SEEK-DEAD). Measured with a temporary DEBUG control in \
-            `ReaderToolbar`, which is why it is a product finding and not a \
-            missing test seam: the seam worked and the product did not. The \
-            annotations list's "jump to this note" is the same write reached \
-            with no seam at all, and it banks nothing either — but there the \
-            reader IS carried to the note: measured by frame, the chapter's \
-            blocks move up 139.7 pt inside an unmoved reading column and the \
-            noted block comes to rest 8 pt below its top, while the scrubber \
-            holds 4 % for the full 15 s (2 runs of 2). A depth or tone switch \
-            writes that anchor as well; that one is read off the code, not \
-            measured here, so it is named and not counted.
-            4. Paginated reading mode turns pages without banking anything: \
-            `ReaderPaginatedView` is handed a page binding only, and nothing \
-            maps a page back to a block, so `currentTopBlockIndex` is never \
-            written while the reader pages through the chapter \
-            (READER-PAGEMODE-POSITION-DEAD). See \
-            ``ReaderPositionPathsJourneyTests`` for both measurements.
+            The position defects these journeys were also blocked by — \
+            READER-SEEK-DEAD and READER-PAGEMODE-POSITION-DEAD — are FIXED. \
+            Every seek and every page turn now reports the block the reader \
+            actually landed on, proved end to end and with no seam by \
+            ``ReaderPositionPathsJourneyTests``, which runs in this lane.
 
-            To reproduce: set `runsJourneysBlockedByReaderPosition = true` in \
+            To reproduce: set `runsJourneysBlockedByScrollStall = true` in \
             JourneyTestCase.swift and run this test.
             """
         )

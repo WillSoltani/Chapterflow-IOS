@@ -21,8 +21,6 @@ import Persistence
 /// `.statusBar(hidden: model.isFocusModeActive)` from the hosting navigation view.
 public struct ReaderControlSurface: View {
     @State private var model: ReaderControlsModel
-    @State private var scrollPositionID: Int?
-    @State private var paginatedPage = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -101,11 +99,14 @@ public struct ReaderControlSurface: View {
             toolbarLayer
         }
         .ignoresSafeArea(edges: .bottom)
-        .onChange(of: model.selectedVariant) { _, _ in
-            if model.readingMode == .paginate { paginatedPage = 0 }
-        }
-        .onChange(of: model.selectedTone) { _, _ in
-            if model.readingMode == .paginate { paginatedPage = 0 }
+        // Changing how the chapter is presented must not change where in it the
+        // reader is. The new presentation is seeked to the block the old one
+        // last measured and re-measures from there, so a reader who switches to
+        // pages half way down a chapter keeps the half they read. (A depth or
+        // tone switch needs nothing here: `rebuildContent` already writes the
+        // anchor, and both presentations consume the same one.)
+        .onChange(of: model.readingMode) { _, _ in
+            model.pendingScrollAnchor = model.currentTopBlockIndex
         }
         .sheet(isPresented: $m.isAppearancePanelPresented) {
             ReadingAppearancePanel(preferences: model.preferences)
@@ -168,9 +169,16 @@ public struct ReaderControlSurface: View {
 #if os(iOS)
             ReaderPaginatedView(
                 blocks: model.blocks,
-                currentPage: $paginatedPage,
-                appearance: appearance
+                pagination: model.pagination,
+                currentPage: pageSelection,
+                appearance: appearance,
+                reportPageOnScreen: reportPageOnScreen
             )
+            // A seek reaches paginated reading as a page turn. Same anchor, same
+            // four writers; `.task(id:)` rather than `.onChange` so an anchor
+            // that is already set when this view is built — the saved-position
+            // restore — is honoured instead of being missed.
+            .task(id: model.pendingScrollAnchor) { seekPaginatedReadingToPendingAnchor() }
 #else
             scrollContent(appearance: appearance)
 #endif
@@ -178,43 +186,76 @@ public struct ReaderControlSurface: View {
     }
 
     private func scrollContent(appearance: ReadingAppearance) -> some View {
-        let currentVariant = model.selectedVariant.rawValue
-        let currentTone = model.selectedTone.rawValue
+        ReaderScrollColumn(
+            model: model,
+            appearance: appearance,
+            annotationModel: annotationModel,
+            reportTopBlock: positionSink
+        )
+    }
 
-        return ScrollViewReader { proxy in
-            ScrollView {
-                ReaderBlockListView(
-                    blocks: model.blocks,
-                    appearance: appearance,
-                    annotationModel: annotationModel,
-                    switchToVariantTone: { [model] vk, tk in
-                        model.switchVariant(VariantKey(rawValue: vk), currentTopIndex: model.currentTopBlockIndex)
-                        model.switchTone(ToneKey(rawValue: tk), currentTopIndex: model.currentTopBlockIndex)
-                    }
-                )
+    /// The reader's one position sink, handed to whichever presentation is on
+    /// screen. Both of them measure a position; neither of them owns one.
+    private var positionSink: (Int) -> Void {
+        { [model] index in model.reportVisibleTopBlock(index) }
+    }
+
+    // MARK: - Paginated reading's position
+
+    /// The pager's selection, and `TabView`'s own report of a turn it performed.
+    ///
+    /// The only writer of this setter in production is `TabView`, which writes
+    /// its selection *after* a swipe has carried the reader — so the write is a
+    /// measurement of a page already on screen, and reporting from it is honest.
+    /// A seek deliberately does not come through here (see
+    /// ``seekPaginatedReadingToPendingAnchor()``): a selection the app writes
+    /// itself is a request the pager may not adopt, and publishing it would put
+    /// the reader somewhere they are not.
+    ///
+    /// The reported block is the page's **first** block: the block at the top of
+    /// the page now on screen. A page taller than the screen scrolls inside
+    /// itself and that further movement is not measured here, so the reported
+    /// position is a floor the reader has demonstrably reached and never an
+    /// estimate of how much of the page they went on to read.
+    var pageSelection: Binding<Int> {
+        Binding(
+            get: { [model] in model.selectedPage },
+            set: { page in
+                model.selectedPage = page
+                reportPageOnScreen(page)
             }
-            .scrollPosition(id: $scrollPositionID)
-            .background(appearance.colors.pageBg)
-            .readerAppearance(appearance)
-            .onChange(of: scrollPositionID) { _, newID in
-                if let idx = newID {
-                    model.currentTopBlockIndex = idx
-                }
-            }
-            .onChange(of: model.pendingScrollAnchor) { _, newAnchor in
-                guard let newAnchor else { return }
-                withAnimation(.none) {
-                    proxy.scrollTo(newAnchor, anchor: .top)
-                }
-                model.clearPendingAnchor()
-            }
-            .onChange(of: currentVariant) { _, vk in
-                annotationModel?.updateVariantTone(variant: vk, tone: currentTone)
-            }
-            .onChange(of: currentTone) { _, tk in
-                annotationModel?.updateVariantTone(variant: currentVariant, tone: tk)
-            }
-        }
+        )
+    }
+
+    /// Records the page paginated reading has actually rendered.
+    ///
+    /// Handed to ``ReaderPaginatedView``, which calls it from each page's own
+    /// rendered frame (``ReaderVisiblePageProbe``), and used by ``pageSelection``
+    /// for the turn `TabView` reports itself. Both are measurements of a page in
+    /// front of the reader, both land in the one sink, and the sink ignores a
+    /// value it already holds — so the two can corroborate a swipe without
+    /// double-counting it, and a programmatic turn is still reported by the
+    /// first of them alone.
+    func reportPageOnScreen(_ page: Int) {
+        positionSink(model.pagination.firstBlockIndex(ofPage: page))
+    }
+
+    /// Turns a pending seek into a page turn — and reports nothing.
+    ///
+    /// The anchor is a block index — the one currency every seek in the app
+    /// speaks — and ``ReaderPagination`` is the only thing that knows which page
+    /// holds it. Asking for that page is all this does. `TabView` does not write
+    /// a programmatic selection back, and it is not guaranteed to adopt one
+    /// either (a selection written in the same update the pager is built, or
+    /// while a swipe is in flight, can be ignored), so the position that follows
+    /// comes from ``ReaderVisiblePageProbe`` measuring the page that ends up in
+    /// front of the reader. A scrubber drag, a jump to a note, a depth switch and
+    /// a saved-position restore therefore bank in paginated mode too — when, and
+    /// only when, the page they asked for is the page the reader is looking at.
+    func seekPaginatedReadingToPendingAnchor() {
+        guard let anchor = model.pendingScrollAnchor else { return }
+        model.selectedPage = model.pagination.page(containingBlock: anchor)
+        model.clearPendingAnchor()
     }
 
     // MARK: - Toolbar layer
@@ -227,7 +268,7 @@ public struct ReaderControlSurface: View {
             if model.isToolbarVisible {
                 ReaderToolbar(
                     model: model,
-                    currentTopIndex: scrollPositionID ?? 0,
+                    currentTopIndex: model.currentTopBlockIndex,
                     navModel: navModel
                 )
                 .transition(

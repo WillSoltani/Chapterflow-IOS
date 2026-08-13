@@ -219,11 +219,15 @@ extension JourneyRobot {
     //   `Slider` at all; its drag only starts on the thumb.
     // - Driving `ReaderControlsModel.pendingScrollAnchor` (what the scrubber's
     //   own `onSeek` writes) through a temporary DEBUG control in `ReaderToolbar`
-    //   left the read percentage at the opening 4 % for 15 s. That is
+    //   left the read percentage at the opening 4 % for 15 s. That was
     //   `READER-SEEK-DEAD` in docs/PerfBudget.md: the seam worked, the product
-    //   did not, so it is a defect and not a missing test affordance. The
+    //   did not, so it was a defect and not a missing test affordance. The
     //   control was removed rather than shipped — a control that appears to do
-    //   something must actually do it.
+    //   something must actually do it. WP-READER-SEEK-01 fixed the defect; the
+    //   seam is still not re-added, because the product path that reaches the
+    //   same write with a finger — the highlights list's jump-to-note — is
+    //   driveable without one and is measured by
+    //   ``ReaderPositionPathsJourneyTests``.
     //
     // None is kept as code: a helper that cannot move the reader is exactly the
     // silent no-op this file exists to forbid.
@@ -289,6 +293,31 @@ extension JourneyRobot {
     func turnPageForward(file: StaticString = #file, line: UInt = #line) {
         guard checkBudget("turning a page forward", file: file, line: line) else { return }
         app.swipeLeft()
+    }
+
+    /// The reader's page indicator, when it is reporting `page` (1-based).
+    ///
+    /// The indicator shows the page paginated reading has **measured** to be in
+    /// front of the reader, not the page the pager was last asked for, and is
+    /// absent until a page has been measured. So this is the product's own
+    /// statement of where the reader is in the chapter — and the only seam-free
+    /// way to tell a pager that reported a rendered page apart from one that
+    /// reported nothing at all.
+    func pageIndicator(reporting page: Int) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Page \(page) of"))
+            .firstMatch
+    }
+
+    /// Turns one page back in paginated mode.
+    ///
+    /// Reading backwards is reading, so the reader's measured position has to
+    /// follow it back. It is also the honest half of the paging proof: a page
+    /// that is no longer on screen must stop claiming the reader, which a
+    /// forward-only journey cannot tell apart from every page claiming them.
+    func turnPageBackward(file: StaticString = #file, line: UInt = #line) {
+        guard checkBudget("turning a page back", file: file, line: line) else { return }
+        app.swipeRight()
     }
 
     /// A chapter block, by the fixture text it renders. Used to prove which part

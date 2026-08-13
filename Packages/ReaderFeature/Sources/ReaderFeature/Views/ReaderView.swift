@@ -132,10 +132,16 @@ public struct ReaderView: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
             }
         }
-        .onChange(of: controlsModel.currentTopBlockIndex) { _, newIndex in
+        // The whole position, not just the block index. A depth or tone switch
+        // rebuilds the chapter under a preserved index, so the same block is a
+        // different fraction of the chapter afterwards — an observer of the index
+        // alone never fired, and the progress bar and the quiz CTA went on
+        // showing a percentage of a chapter length that no longer existed while
+        // the scrubber, derived live from the same model, showed the true one.
+        .onChange(of: controlsModel.measuredPosition) { _, position in
             readerModel.didScrollToBlock(
-                newIndex,
-                blockCount: controlsModel.blocks.count,
+                position.blockIndex,
+                blockCount: position.blockCount,
                 chapterId: controlsModel.resolvedChapter.chapterId
             )
         }

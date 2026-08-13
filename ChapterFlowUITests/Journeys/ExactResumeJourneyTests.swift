@@ -12,12 +12,15 @@ import XCTest
 /// the *same* book and the *same* chapter with the work the user did still
 /// there, and — in the second test — at the *same* read position.
 ///
-/// The two halves are separate tests on purpose. The note half runs; the
-/// position half cannot, because it needs a real mid-chapter position and
-/// nothing available to a UI test moves this reader's position (see
-/// ``JourneyTestCase/skipBlockedByReaderPosition(_:)``). Splitting keeps the
-/// blocked assertion whole and unweakened instead of quietly dropping it from a
-/// journey that would otherwise still pass.
+/// The two halves are separate tests on purpose, and **both now run**. The
+/// position half used to be skipped: it reached its mid-chapter position by
+/// dragging the reading column, and that gesture wedges the app
+/// (``JourneyTestCase/skipBlockedByScrollStall(_:)``). It now gets there by
+/// jumping to a note from the highlights list — a product path a finger can
+/// drive, proved end to end by ``ReaderPositionPathsJourneyTests`` — so the
+/// assertion runs against the fixed position signal instead of waiting on a
+/// performance defect it was never about. Splitting kept it whole and
+/// unweakened while it was blocked; running it is what it was kept for.
 ///
 /// Both start from **reset account state** (`TestEnv.resetAccountState`) and the
 /// note half writes a body unique to the run. Without those two things the
@@ -105,18 +108,26 @@ final class ExactResumeJourneyTests: JourneyTestCase {
         robot.closeReader()
     }
 
-    /// The half that cannot run: the same book, chapter **and read position**.
+    /// The same book, chapter **and read position**.
     ///
-    /// The package's highest-value assertion, kept exactly as it would run. It
-    /// needs a real mid-chapter position, and no product path moves this
-    /// reader's position — see
-    /// ``JourneyTestCase/skipBlockedByReaderPosition(_:)`` for the four routes
-    /// that were measured and the three defects they landed on.
+    /// The package's highest-value assertion, and the only lane that covers the
+    /// *restore* half of the position signal: the saved anchor is written while
+    /// the chapter is still loading, before the reading column exists, so it is
+    /// honoured by the column's `.task(id:)` seek and would be missed entirely
+    /// by an `onChange` observer — which is what WP-READER-SEEK-01 replaced.
+    ///
+    /// It reaches its mid-chapter position by **jumping to a note from the
+    /// highlights list**, not by dragging. Both are real product paths and both
+    /// move the reader; only one of them can be driven today, because a
+    /// sustained drag over the reading column still wedges the app
+    /// (`READER-SCROLL-STALL`, ``JourneyTestCase/skipBlockedByScrollStall(_:)``).
+    /// Every assertion below is the one this journey shipped with — where the
+    /// reader is taken, that it really moved, that the relaunch comes back to
+    /// exactly there, and that it is not where an unread chapter opens. Only the
+    /// gesture that gets it mid-chapter changed, so the journey now runs instead
+    /// of being skipped, and the drag path stays recorded against the
+    /// performance defect that owns it rather than against this one.
     func testTheExactReadPositionSurvivesRelaunch() throws {
-        try skipBlockedByReaderPosition(
-            "reading forward to a mid-chapter position before relaunching"
-        )
-
         robot.waitForShell()
         robot.openBookFromCatalog()
         robot.startReading()
@@ -130,7 +141,26 @@ final class ExactResumeJourneyTests: JourneyTestCase {
             "The reader must report a position it has actually measured"
         )
 
-        robot.readForward(swipes: 3)
+        // Read on to a block the chapter did not open on, through a path a
+        // finger can drive: write a note, then jump to it from the reader's own
+        // highlights list. `ReaderContentBuilder` puts the noted paragraph at
+        // block 1 and the chapter title at block 0, so a jump that works must
+        // move the percentage.
+        robot.addNote()
+        robot.openAnnotationsList()
+        XCTAssertTrue(
+            robot.noteRow().exists,
+            "The note must be readable from the reader's own annotations list"
+        )
+        robot.jumpToNoteFromAnnotationsList()
+        robot.waitUntil(
+            "the read percentage to follow the reader to the noted block, "
+                + "instead of staying at the chapter-opening \(unreadPosition)",
+            timeout: 15
+        ) {
+            !self.robot.positionValue.isEmpty && self.robot.positionValue != unreadPosition
+        }
+
         let positionBeforeRelaunch = robot.positionValue
         XCTAssertNotEqual(
             positionBeforeRelaunch,
