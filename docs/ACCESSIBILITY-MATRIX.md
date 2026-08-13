@@ -26,7 +26,7 @@ The lane refuses to produce a certificate it cannot bind:
 
 | Binding | Mechanism | Failure mode it removes |
 |---|---|---|
-| Revision | `scripts/accessibility-matrix.sh` stamps `CF_AX_MATRIX_REVISION` from `git rev-parse HEAD`, suffixed `-dirty` when the tree is not clean. `AccessibilityMatrixTestCase` fails if it is missing. | A certificate that survives into a build it never measured. |
+| Revision | `scripts/accessibility-matrix.sh` stamps `CF_AX_MATRIX_REVISION` from `git rev-parse HEAD`, suffixed `-dirty` when the tree is not clean. Without it the matrix **skips**, so it never certifies an unnamed build — and the script fails a run that emitted fewer than one certificate per certifying class, so the skip cannot become a silent hole. | A certificate that survives into a build it never measured; a green lane that certified nothing. |
 | Environment | The script sets the accessibility settings and declares them; the test **reads the device** (`UIAccessibility`, `UITraitCollection`) and fails on any disagreement in either direction. | "Reduce Motion honoured" resting on a `simctl` command having been typed. |
 | Dynamic Type | Both sizes are pinned by launch argument, and the AX5 pass must prove it took effect by laying out taller than the default pass. | "Certified through AX5" meaning "AX5 was asked for". |
 | Routing | Every finding must match an exact `AccessibilityLedger` row (surface + rule + element). Rows that no longer reproduce fail the lane too. | A suppression list that grows into a green run over a broken app. |
@@ -223,8 +223,9 @@ Source defects the qualification found. **None of them is fixed here.**
   same tick. When SwiftUI evaluates the sheet body before it has observed the
   model write, the sheet presents with no content — no navigation bar, no input
   field — and does not recover. Intermittent, and measured as such at the
-  certified revision: it reproduced in **3 of the 3** `--repeat 3` runs and in
-  **0 of 1** `--reduced` run, from a tap XCUITest confirms landed each time.
+  certified revision: it reproduced in **1 of the 3** `--repeat 3` runs and in
+  the `--reduced` run — 2 of 4 runs — from a tap XCUITest confirms landed each
+  time.
   Earlier runs of the same code presented the sheet correctly, so this is a race,
   not a dead control.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
@@ -260,23 +261,26 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`993f01f3dc274077d59cf3b440419d51005f9460`** — the revision the
-committed certificates name. Everything below comes from lane runs on that exact
-revision with a clean tree; the only change after it is this results section.
+Certified at **`da494cf63bc90fcf11540d884e5fa65642a034e3`** — the revision the
+certificates name. Everything below comes from four lane runs on that exact
+revision with a clean tree (`--repeat 3`, then `--reduced`); the only change
+after it is this results section.
 
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
 `-test-timeouts-enabled YES`.
 
 | Test | Surfaces | Verdict | Routed | Not certified |
 |---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 — Ask (AX-02-F5) in all three default runs, 0 in the `--reduced` run |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | Ask (AX-02-F5) in 1 of the 3 default runs and in the `--reduced` run; 0 in the other two |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — |
 | `AccessibilityRuleSelfTests` | the rules themselves | 24 tests, all passing | — | — |
 
-`scripts/accessibility-matrix.sh --repeat 3` produced **identical** verdicts and
-counts on all three consecutive runs, and the lane exited `PASSED` on each.
+`scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
+consecutive runs, each emitting all 3 certificates, with identical verdicts and
+identical routed-defect counts. The only variation across runs is AX-02-F5,
+which is intermittent by nature and is recorded rather than smoothed over.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
