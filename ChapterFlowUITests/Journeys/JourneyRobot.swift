@@ -166,9 +166,83 @@ struct JourneyRobot {
 
     // MARK: - Shell
 
+    /// The five names the shell publishes for its primary tabs.
+    ///
+    /// One list, shared with `IPadContextJourneyTests`, so a renamed tab cannot
+    /// leave one file asserting on a name the other has stopped using.
+    static let primaryTabTitles = ["Home", "Library", "Reviews", "Profile", "Settings"]
+
+    /// The control that selects a primary tab, wherever this size class puts it.
+    ///
+    /// The shell is one `TabView(.sidebarAdaptable)`, and the *same* five tabs
+    /// are published by iOS as two different accessibility shapes: a `TabBar`
+    /// containing buttons on iPhone, and — measured on iPad Pro 11-inch (M5) /
+    /// iOS 26.5 — a plain row of buttons beside a `Toggle sidebar` control at
+    /// regular width, with **no `TabBar` element at all**.
+    ///
+    /// So a locator written as `app.tabBars.buttons[...]` is not a locator for
+    /// the app's tabs, it is a locator for the iPhone layout of them: every
+    /// journey built on it was silently iPhone-only, and on iPad it waited out
+    /// its full timeout against a shell that was on screen and working.
+    /// Resolving the tab bar first keeps the iPhone path exactly as it was.
+    /// It resolves to a control the user can actually hit, not merely to the
+    /// first element carrying the label: an app-wide key-command host, an
+    /// off-screen row or a decorative label can all share a tab's name, and
+    /// tapping one of those is a tap that goes nowhere.
+    func primaryTabControl(_ title: String) -> XCUIElement {
+        let inTabBar = app.tabBars.buttons[title]
+        if inTabBar.exists { return inTabBar }
+        let named = app.buttons.matching(NSPredicate(format: "label == %@", title))
+        return named.allElementsBoundByIndex.first { $0.isHittable } ?? named.firstMatch
+    }
+
+    /// Waits for the app to reach its tab shell, in whichever shape this device
+    /// publishes it.
+    ///
+    /// The tab bar is still tried first, so on a device that publishes one this
+    /// is the gate it always was. The second disjunct exists because at regular
+    /// width there is **no `TabBar` element at all** — waiting for one there is
+    /// waiting for something the shell will never publish.
+    ///
+    /// It asks for **two** hittable primary tabs rather than one, and that is
+    /// the difference between a shell signature and a label. A single button
+    /// carrying a tab's name is not evidence of the shell: this app has been
+    /// measured publishing six of them from a zero-opacity key-command host
+    /// (see `IPadContextJourneyTests.testTheKeyboardShortcutHostIsNotInThe`
+    /// `AccessibilityTree`), and any screen may carry one "Library" call to
+    /// action. Requiring two distinct tab names, each resolving to a control a
+    /// user could hit, makes the set of screens that can satisfy this gate by
+    /// accident strictly smaller — it does not make it provably empty, and no
+    /// lane here proves that.
+    ///
+    /// The earlier form of this fallback accepted `primaryTabControl("Library")`
+    /// `.exists`, which is weaker than the tab-bar gate it was added beside:
+    /// `primaryTabControl` falls back to `firstMatch` when nothing is hittable,
+    /// so an **untouchable** phantom satisfied it. Measured on iPhone 17 Pro,
+    /// 2026-08-14: it returned at t = 3.5 s against a "Library" button while
+    /// `TabBar` did not yet exist, i.e. it changed iPhone behaviour in a file
+    /// every committed journey suite shares.
     func waitForShell(file: StaticString = #file, line: UInt = #line) {
         waitUntil("the tab shell to appear", timeout: 60, file: file, line: line) {
-            self.app.tabBars.firstMatch.exists
+            self.app.tabBars.firstMatch.exists || self.publishesPrimaryTabRow()
         }
+    }
+
+    /// Whether at least two distinct primary tabs are on screen as controls the
+    /// user could hit — the regular-width shell's signature.
+    ///
+    /// Short-circuits at two so the poll costs at most two element queries once
+    /// the shell is up.
+    private func publishesPrimaryTabRow() -> Bool {
+        var found = 0
+        for title in Self.primaryTabTitles {
+            let named = app.buttons.matching(NSPredicate(format: "label == %@", title))
+            guard named.allElementsBoundByIndex.contains(where: { $0.isHittable }) else {
+                continue
+            }
+            found += 1
+            if found >= 2 { return true }
+        }
+        return false
     }
 }

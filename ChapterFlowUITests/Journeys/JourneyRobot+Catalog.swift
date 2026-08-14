@@ -18,12 +18,12 @@ extension JourneyRobot {
         file: StaticString = #file,
         line: UInt = #line
     ) {
-        tap(app.tabBars.buttons["Library"], "the Library tab", file: file, line: line)
+        tap(primaryTabControl("Library"), "the Library tab", file: file, line: line)
         waitUntil("the Library catalog to populate", file: file, line: line) {
             self.bookCard(titled: title).exists
         }
 
-        let search = app.searchFields.firstMatch
+        let search = activatedCatalogSearchField(file: file, line: line)
         tap(search, "the catalog search field", file: file, line: line)
         search.typeText(String(title.prefix(6)))
 
@@ -35,6 +35,32 @@ extension JourneyRobot {
         waitUntil("Book Detail for \(title) to appear", file: file, line: line) {
             self.app.navigationBars[title].exists
         }
+    }
+
+    /// The catalog's search field, opening it first where this size class keeps
+    /// it closed.
+    ///
+    /// `.searchable` is not one control: on iPhone the field is inline and
+    /// already typeable, while at regular width — measured on iPad Pro 11-inch
+    /// (M5) / iOS 26.5 — it is a **Search button in the navigation bar** and no
+    /// field exists until that button is tapped. A journey that typed straight
+    /// into `app.searchFields.firstMatch` was therefore waiting on a field the
+    /// iPad had not been asked to show.
+    ///
+    /// The collapsed control is looked up inside the navigation bar rather than
+    /// app-wide, so it cannot resolve to some other element that happens to be
+    /// called Search.
+    private func activatedCatalogSearchField(
+        file: StaticString = #file,
+        line: UInt = #line
+    ) -> XCUIElement {
+        let field = app.searchFields.firstMatch
+        if field.exists, field.isHittable { return field }
+        let collapsed = app.navigationBars.buttons["Search"]
+        if collapsed.exists {
+            tap(collapsed, "the catalog's collapsed search control", file: file, line: line)
+        }
+        return app.searchFields.firstMatch
     }
 
     func bookCard(titled title: String) -> XCUIElement {

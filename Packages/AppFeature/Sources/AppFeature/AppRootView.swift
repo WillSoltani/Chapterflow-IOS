@@ -342,6 +342,14 @@ public struct AppRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.cfAccent)
+        // `IPadKeyboardShortcutsView` is deliberately NOT mounted here. It was,
+        // briefly; mounting it is what registers ⌘1–⌘5 and ⌘F, and it is also
+        // what puts six activatable duplicates of these five tabs into the
+        // accessibility tree on every iOS idiom. See the type's own
+        // documentation and docs/ios/IPAD-SUPPORT.md for the three removal
+        // techniques that were measured NOT to work, and
+        // `IPadContextJourneyTests.testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
+        // for the check that fails if it is mounted again.
         .environment(model.sessionCoordinator.audioPlayerModel)
         .safeAreaInset(edge: .bottom) {
             MiniPlayerBar()

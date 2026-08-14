@@ -204,6 +204,53 @@ struct ChapterNavPrevNextTests {
     }
 }
 
+// MARK: - ToC presentation
+
+/// WP-IPAD-02 — the contents have to be closable by the control that opened
+/// them.
+///
+/// The reader's Contents control used to write `isToCPresented = true` and
+/// nothing else. On iPhone the contents are a sheet that dismisses itself, so
+/// the missing half was invisible; at regular width they are a sidebar with no
+/// Done button and no dismiss gesture, so the reader was stuck with a 300 pt
+/// narrower reading column for the rest of the session.
+///
+/// **Scope.** These are a proof of the state `toggleTableOfContents()` writes
+/// and nothing more. That `ReaderToolbar`'s Contents control calls it is
+/// enforced by no test: reverting `tocButton` to `isToCPresented = true` leaves
+/// this whole suite green. The journey written to close that gap
+/// (`IPadContextJourneyTests`) cannot reach the reader at all — see
+/// `IPAD-JOURNEY-DETAIL-ENTRY` in docs/ios/IPAD-SUPPORT.md — so the wiring is
+/// listed there as unenforced rather than implied here.
+@MainActor
+struct ChapterNavToCPresentationTests {
+
+    @Test("toggling opens the contents from closed")
+    func toggleOpens() {
+        let model = makeModel()
+        #expect(!model.isToCPresented)
+        model.toggleTableOfContents()
+        #expect(model.isToCPresented)
+    }
+
+    @Test("toggling closes the contents again — the way out an iPad reader has")
+    func toggleCloses() {
+        let model = makeModel()
+        model.toggleTableOfContents()
+        model.toggleTableOfContents()
+        #expect(!model.isToCPresented)
+    }
+
+    @Test("the control keeps toggling, rather than becoming an off switch")
+    func toggleRepeats() {
+        let model = makeModel()
+        for expected in [true, false, true, false] {
+            model.toggleTableOfContents()
+            #expect(model.isToCPresented == expected)
+        }
+    }
+}
+
 // MARK: - ToC navigation
 
 @MainActor

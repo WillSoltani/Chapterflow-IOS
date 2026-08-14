@@ -275,6 +275,9 @@ public final class AppModel {
         set { router.pendingPairAcceptCode = newValue }
     }
 
+    /// Opens global search. The hardware-keyboard ⌘F shortcut's one action.
+    public func showGlobalSearch() { router.showGlobalSearch() }
+
     public var homeRouter: Router { router.homeRouter }
     public var libraryRouter: Router { router.libraryRouter }
     public var reviewsRouter: Router { router.reviewsRouter }
