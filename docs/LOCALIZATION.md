@@ -76,11 +76,28 @@ LocalizedStringKey string across all ~16 packages with **zero call-site edits**.
 | `String(localized: "…")`, `AttributedString(localized: "…")` | preview / gallery / debug / diagnostics strings (denylisted) |
 | `.searchable(…, prompt: "…")` | ⛔ `Text("first half " + "second half")` — `+` exists only on `String`, so the call takes the *verbatim* overload. Not by design; `R9` blocks new ones (§7A) |
 
-Every row of the left column is asserted by `R1`, and each has a positive
-control in `LocalizationPatternControlTests` that fails if the pattern stops
-matching. Before round 3 the `.alert`, `.confirmationDialog` and
-`.searchable(prompt:)` rows were a documentation claim with nothing behind
-them — nine live sites, unguarded.
+Every row of the left column is asserted by `R1`, and **every sink name in
+`R1`'s pattern list** — all 26, which is a superset of this table — has a
+positive control in `LocalizationPatternControlTests` that plants one hardcoded
+literal and requires it back. The control list is not maintained by hand beside
+the pattern list: `controlsCoverEverySinkInThePatterns` reads the sink names
+back out of the regexes and asserts the two are the same set in both directions,
+so a sink added without a control fails the lane.
+
+That machinery exists because the failure mode is silent. Before round 3 the
+`.alert`, `.confirmationDialog` and `.searchable(prompt:)` rows were a
+documentation claim with nothing behind them — nine live sites, unguarded — and
+`scanIsNotEmpty`'s "at least 1,000 literals" floor could not have caught it.
+Measured over the scan roots at this revision, `R1` reports **1,345** literals,
+of which `Text` alone contributes 549 and `.accessibilityLabel` 351. Deleting
+any alternative *other than* those two leaves the total above 1,000 — `Label`
+137, `Button` 115, `.navigationTitle` 70, `Section` 37, `.accessibilityHint` 36,
+`String(localized:)` 27, `TextField` 14, `.alert` 8, `.searchable(prompt:)` 7 —
+so the floor stays green while a whole sink family goes dark. Seven sinks
+(`Toggle`, `SecureField`, `Stepper`, `Menu`, `NavigationLink`, `.help`,
+`.navigationBarTitle`) have **zero** live sites today and three more have
+exactly one, so for those the control is the only thing that ever runs the
+pattern.
 
 Server- and user-generated content must **never** be localized. The extractor is
 literal-only (it never pulls a `String` variable), and dev-only strings are
@@ -270,7 +287,11 @@ there is no single string for the number to agree with. Fixing those is a
   `.right` alignments or edges. Padding/alignment mirror automatically. This is
   no longer a counted observation that decays: it is a **zero-tolerance
   assertion** (§7A, `layoutHasNoAbsoluteHorizontalEdge`) with no allowlist,
-  because the count is 0 and there is nothing to grandfather.
+  because the count is 0 and there is nothing to grandfather. A zero-tolerance
+  rule is exactly the kind that can rot silently — with no register, nothing
+  settles when its pattern breaks — so the rule *itself* has a positive control
+  (`absoluteEdgeRuleSeesEveryEdge`) that plants each of the eight absolute edges
+  and requires them back.
 - SF Symbol *names* legitimately contain `left`/`right` (`chevron.right`), so
   the check strips string literals before matching — the symbol auto-mirrors;
   it is the layout that must not be absolute.
@@ -386,7 +407,8 @@ accented, bidi-wrapped text so truncation is visible in the canvas).
 `scripts/l10n-verify.sh` is authoritative but costs a 15–30 minute app build, so
 it is not in `pr-v2.yml` and is not going to be. That is exactly how the
 catalogs went stale. The cheap half of the same gate now lives in the
-`DesignSystem` package tests — no build, no simulator, ~1.5 s for both suites:
+`DesignSystem` package tests — no build, no simulator, ~1.7 s for all four
+suites:
 
 ```sh
 swift test --package-path Packages/DesignSystem \
@@ -395,10 +417,9 @@ swift test --package-path Packages/DesignSystem \
 
 `LocalizationGuardTests.swift` asserts eight things,
 `LocalizationCatalogGuardTests.swift` five and
-`LocalizationComponentGuardTests.swift` four more, with eleven positive controls
-in `LocalizationPatternControlTests.swift` behind them — 28 tests in four
-suites. Each failure names the
-file, the line and the remedy.
+`LocalizationComponentGuardTests.swift` four more, with eighteen controls in
+`LocalizationPatternControlTests.swift` behind them — **35 tests in four
+suites**. Each failure names the file, the line and the remedy.
 
 **Matching is over the whole file, not per line.** The first version matched
 each source line independently, so a call the formatter had split across lines
@@ -448,21 +469,34 @@ if not force_full and any(path_needs_localization_guard(p) for p in normalised):
 `scripts/tests/test_ci_plan.py::test_swift_ui_change_selects_the_localization_guard`
 pins that for a feature package, an extension and a widget, and
 `::test_catalog_and_pipeline_changes_select_the_localization_guard` for the
-catalogs and the scripts, so the reach itself cannot rot. The catalog half was
+catalogs and the scripts — subject to the box below, which is why they are
+described as pinned rather than as passing. The catalog half was
 not rhetorical: before it, a pull request editing only
 `ChapterflowWidgets/Localizable.xcstrings` selected **no package at all**, so
 `R8` — the check that the catalog still compiles — would not have run on a
 catalog-only change. The cost is one extra package shard entry.
 
-> **A second thing was in the way.** `plan.py` verifies every
-> `Packages/*/Package.swift` digest against `scripts/ci/package-graph.json` and
-> raises on a mismatch, and four manifests had changed during the 35-package
-> integration without the graph being regenerated (`EngagementFeature` and
-> `ReaderFeature` took `SyncEngine`, `LibraryFeature` took `EngagementFeature`,
-> `SocialFeature` took `Persistence`). The planner — and therefore `pr-v2.yml`'s
-> `Plan` job, and every job that depends on it — could not run at all.
-> Regenerated here with the repository's own
-> `scripts/ci/generate_package_graph.py`, verified with `--check`.
+> **⛔ A second thing is in the way, and WP-L10N-02 did not fix it.** `plan.py`
+> verifies every `Packages/*/Package.swift` digest against
+> `scripts/ci/package-graph.json` and raises on a mismatch, and four manifests
+> changed during the 35-package integration without the graph being regenerated
+> (`EngagementFeature` and `ReaderFeature` took `SyncEngine`, `LibraryFeature`
+> took `EngagementFeature`, `SocialFeature` took `Persistence`). So at this
+> revision the planner cannot run at all — `plan.load_graph` raises
+> `stale or malformed manifest digest for EngagementFeature`, which errors
+> `scripts/tests/test_ci_plan.py`'s `setUpClass` and takes every test in that
+> file, including the two selection tests below, down with it.
+>
+> That drift is **root-owned**: `package-graph.json` is a machine-generated
+> artifact regenerated once at integration, and regenerating it here would have
+> written four other packages' dependency edges into this branch and guaranteed
+> a conflict on a file neither side reviews by hand. It is therefore left
+> exactly as it is on `main`. **Until it is regenerated, the guard-selection
+> tests below are pinned but not running, and the selection itself is unproven
+> in CI** — `plan.py`'s `LOCALIZATION_GUARD_PACKAGE` block is present and the
+> tests are written against it, and both start being enforced the moment the
+> graph is current. Nothing else in this lane depends on it: the `DesignSystem`
+> guard suites are Swift package tests and run today.
 
 | Test | Fails when | Fix |
 | --- | --- | --- |
@@ -482,7 +516,10 @@ catalog-only change. The cost is one extra package shard entry.
 | `catalogsCompileToAStringsTable` / `appCatalogCompilesEveryKey` (R8b) | `xcstringstool compile` emits no `en.lproj/Localizable.strings`, or drops keys | same — a partial table is worse than none, because English hides it |
 | `unsealedEntriesCompileToNothing` (R8b control) | a `state: new` catalog starts emitting, or a `translated` one stops | re-measure: R8a's premise about the toolchain has changed |
 | `compiledTableResolvesAtRuntime` (R8c) | `Bundle.localizedString(forKey:value:table:)` falls back to the key instead of hitting the compiled table | the table exists but is not loadable — check what `compile` wrote |
-| the eleven `LocalizationPatternControlTests` | a sink pattern (`.alert`, `.confirmationDialog`, `.searchable(prompt:)`, multi-line, `+`) stops catching a deliberately hardcoded string, or starts flagging `prompt:` server content | fix the pattern — never the control |
+| `everySinkCatchesAHardcodedLiteral` / `controlsCoverEverySinkInThePatterns` | any of R1's 26 sinks stops catching a deliberately hardcoded string, or a sink is added to the pattern list with no control | fix the pattern — never the control |
+| `absoluteEdgeRuleSeesEveryEdge` (R4 control) | R4's pattern stops seeing one of the eight absolute edges — the only thing that can notice, since R4 has no register | fix the pattern; §6's zero-tolerance claim rests on it |
+| `gluedSubstitutionIsDetected` (R3 control), `manualPluralRuleIsSensitive` (R2), `formatUnitRuleIsSensitive` (R5) | the rule stops matching its artifact, or starts matching a legitimate key/format (`%lld%@`, `%02x`, a ternary with no string branch) | fix the rule — never the control |
+| the multi-line, `+`, `#if DEBUG`/`#Preview` and `Text(verbatim:)` controls | the whole-file matcher regresses to line-anchored, or an exclusion stops excluding | fix the scanner — never the control |
 
 ### Why R7 exists
 
@@ -524,14 +561,38 @@ Five properties make it hard to rot:
 4. **The sink inventory is derived, not typed in.** R1's list of localizing
    initialisers is fixed by SwiftUI, but the app's own component layer is not —
    so R7a discovers it and fails when it changes.
-5. **Every hand-written pattern has a positive control.** R1's sink list *is*
-   typed in, and a typo in it scans 700 files, matches nothing and leaves the
-   suite green — which is precisely how `.alert` went unguarded while §2 said it
-   was covered. `LocalizationPatternControlTests` feeds the shipping scanner a
-   snippet with one deliberate violation per pattern, so a pattern that stops
-   working fails loudly instead of going quiet. R8b's control does the same for
-   the catalog rule: it proves a `state: new` entry compiles to nothing, so R8a
-   is asserting the condition that actually governs emission.
+5. **Every hand-written pattern is backed by something that fails when it stops
+   matching** — but by two different things, and the difference matters.
+
+   - **R2, R5, R6, R7 and R9** are backed by their own registers. Each register
+     is non-empty and asserted exact in *both* directions, so a pattern that
+     stopped matching would report `settled: <file> has 0 …, register says N`
+     and fail. This is a real control, with one stated limit: it proves the
+     pattern still sees the shapes already in the register, not that it sees a
+     new shape.
+   - **R1, R3 and R4** have no such backstop, so each has an explicit positive
+     control in `LocalizationPatternControlTests` that drives the *shipping*
+     matcher (`userFacingLiterals(inContents:)`, `count(rule:inContents:)`) over
+     a snippet with one deliberate violation. R1 has no register at all and its
+     only other floor is `scanIsNotEmpty`'s literal count, which survives losing
+     a whole sink family (§2) — so all 26 sinks are controlled individually, and
+     the inventory is checked against the pattern list. R4's expected count is
+     **0**, so it has no register that could ever settle: without its control,
+     §6's promotion of "no absolute `.left`/`.right`" from an observation to a
+     zero-tolerance assertion would be enforced by nothing the moment its regex
+     broke. R3's register is checked for the *presence* of its keys in a
+     catalog, which stays true whether or not the key still reads as an artifact
+     — round 3 both added a direct control for `carriesGluedSubstitution` and
+     tightened the register check to re-assert the shape.
+
+   R8b's control is the same idea on the catalog side: it proves a `state: new`
+   entry compiles to nothing, so R8a is asserting the condition that actually
+   governs emission.
+
+   Negative controls matter as much here. R4 must not fire on `chevron.right`,
+   R5 must not fire on `%02x`, R2 must not fire on a ternary with no string
+   branch, and R1 must not fire on `prompt:` where it labels *server* content —
+   a pattern that cries wolf is a pattern the next reader disables.
 
 It is a **floor, not a ceiling**: regex, not SwiftSyntax. It can miss a
 violation; what it reports is real. Known misses, stated so nobody reads silence

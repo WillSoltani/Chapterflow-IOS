@@ -79,6 +79,34 @@ extension LocalizationScan {
         "\\.searchable\\([^{}]{0,240}?prompt:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"",
     ]
 
+    /// The sink names spelled out inside ``literalPatterns``, read back out of
+    /// the patterns themselves rather than typed out a second time.
+    ///
+    /// `LocalizationPatternControlTests` requires a positive control for every
+    /// name this returns, so adding a sink without a control fails the lane.
+    /// That is the rot mode that let §2 of `docs/LOCALIZATION.md` list `.alert`
+    /// as extracted for two rounds while nothing checked it: the `≥ 1000`
+    /// literal floor in `scanIsNotEmpty` stays green when any one alternative
+    /// stops matching, because `Text` alone contributes half the total.
+    static func sinkAlternatives() throws -> Set<String> {
+        // Only alternations that are a bare list of names — `(?:Text|Label|…)`.
+        // The character-class groups (`(?:[^"\\]|\\.)*`) carry punctuation, so
+        // they cannot match this.
+        let group = try NSRegularExpression(pattern: "\\(\\?:([A-Za-z]+(?:\\|[A-Za-z]+)+)\\)")
+        var names: Set<String> = []
+        for pattern in literalPatterns {
+            let range = NSRange(pattern.startIndex..., in: pattern)
+            for match in group.matches(in: pattern, range: range) {
+                guard let captured = Range(match.range(at: 1), in: pattern) else { continue }
+                names.formUnion(pattern[captured].split(separator: "|").map(String.init))
+            }
+        }
+        // `.searchable(…, prompt:)` is a pattern of its own with no alternation
+        // — the prompt is not the first argument — so it is named here.
+        names.insert("searchable")
+        return names
+    }
+
     static func userFacingLiterals() throws -> [Literal] {
         let regexes = try literalPatterns.map { try NSRegularExpression(pattern: $0) }
         var results: [Literal] = []

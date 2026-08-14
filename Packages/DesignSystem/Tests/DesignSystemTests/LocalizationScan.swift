@@ -193,18 +193,46 @@ enum LocalizationScan {
         let regex = try NSRegularExpression(pattern: rule.pattern)
         var hits: [String: [Site]] = [:]
         for file in try swiftSources() {
-            for site in try liveLines(of: file) {
-                // Comments are stripped first, always: a doc comment that quotes
-                // the very pattern it explains must not read as a violation.
-                let code = stripLineComment(site.text)
-                let subject = rule.stripsStringLiterals ? stripStringLiterals(code) : code
-                let range = NSRange(subject.startIndex..., in: subject)
-                guard regex.firstMatch(in: subject, range: range) != nil else { continue }
-                let shown = site.text.trimmingCharacters(in: .whitespaces)
-                hits[file, default: []].append(Site(line: site.line, text: String(shown.prefix(140))))
-            }
+            let found = matches(of: rule, regex: regex, in: try liveLines(of: file))
+            if !found.isEmpty { hits[file] = found }
         }
         return hits
+    }
+
+    /// The same rule evaluation over source held in memory, so a rule's
+    /// positive control drives the shipping matcher rather than a
+    /// reimplementation of it.
+    ///
+    /// `R4` (``absoluteEdgeRule``) is why this exists. Its expected count is 0,
+    /// so it has no register, so `assertPerFile`'s "settled" branch — the thing
+    /// that fails when any other rule's pattern stops matching — can never fire
+    /// for it. Without a control, a future edit that breaks the pattern leaves
+    /// §6's zero-tolerance claim enforced by nothing, silently and permanently.
+    static func count(rule: Rule, inContents contents: String) throws -> [Site] {
+        matches(
+            of: rule,
+            regex: try NSRegularExpression(pattern: rule.pattern),
+            in: liveLines(inContents: contents)
+        )
+    }
+
+    private static func matches(
+        of rule: Rule,
+        regex: NSRegularExpression,
+        in sites: [Site]
+    ) -> [Site] {
+        var found: [Site] = []
+        for site in sites {
+            // Comments are stripped first, always: a doc comment that quotes
+            // the very pattern it explains must not read as a violation.
+            let code = stripLineComment(site.text)
+            let subject = rule.stripsStringLiterals ? stripStringLiterals(code) : code
+            let range = NSRange(subject.startIndex..., in: subject)
+            guard regex.firstMatch(in: subject, range: range) != nil else { continue }
+            let shown = site.text.trimmingCharacters(in: .whitespaces)
+            found.append(Site(line: site.line, text: String(shown.prefix(140))))
+        }
+        return found
     }
 
     /// Drops everything from an unquoted `//` to end of line.

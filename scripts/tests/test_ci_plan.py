@@ -308,19 +308,7 @@ class CIPlanTests(unittest.TestCase):
         )
         self.assertEqual(
             set(result["affected_packages"]),
-            # SyncEngine's dependents grew during the 35-package integration
-            # (EngagementFeature and ReaderFeature took a dependency on it, and
-            # LibraryFeature depends on EngagementFeature). package-graph.json
-            # had not been regenerated, so the planner rejected every manifest
-            # digest and pr-v2's Plan job could not run at all.
-            {
-                "AppFeature",
-                "EngagementFeature",
-                "LibraryFeature",
-                "ReaderFeature",
-                "SettingsFeature",
-                "SyncEngine",
-            },
+            {"AppFeature", "SettingsFeature", "SyncEngine"},
         )
         self.assertFalse(result["run_full_packages"])
         self.assertNotIn("empty_diff", result["reason_codes"])

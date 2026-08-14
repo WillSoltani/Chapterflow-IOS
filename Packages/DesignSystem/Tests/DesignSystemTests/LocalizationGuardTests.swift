@@ -25,10 +25,18 @@ import Testing
 /// - copy is assembled with `+`, which also takes the verbatim overload and is
 ///   extracted by nothing (`R9`).
 ///
-/// Two sibling suites carry the rest: `LocalizationCatalogGuardTests` (`R8` —
+/// Three sibling suites carry the rest: `LocalizationCatalogGuardTests` (`R8` —
 /// the committed catalogs must compile to a strings table that Foundation can
-/// resolve) and `LocalizationPatternControlTests` (each pattern above must
-/// still catch a deliberately hardcoded string).
+/// resolve), `LocalizationComponentGuardTests` (`R7`) and
+/// `LocalizationPatternControlTests`.
+///
+/// That last one is not decoration. `R2`, `R5`, `R6`, `R7` and `R9` are backed
+/// by their own registers — non-empty, exact in both directions, so a pattern
+/// that stopped matching settles every row and fails. `R1`, `R3` and `R4` have
+/// no such backstop (`R1` is measured only against a literal floor a whole sink
+/// family can vanish under, `R4`'s expected count is 0 so it has no register at
+/// all, and `R3`'s register is checked for its keys' presence in a catalog),
+/// so each of those three is controlled sink by sink over the shipping matcher.
 ///
 /// Scope (D2-L10N-SCOPE): English is the only shipped language and there are
 /// zero `.lproj` bundles. Nothing here checks translations; it checks that the
@@ -149,14 +157,25 @@ struct LocalizationGuardTests {
             """
         )
 
-        // The register must not outlive the debt it records.
+        // The register must not outlive the debt it records — and a registered
+        // key that no longer READS as an artifact settles the same way, because
+        // from here that is indistinguishable from the rule having broken. The
+        // shape check is what makes this register a backstop for the pattern and
+        // not merely for the keys; the direct control lives in
+        // `LocalizationPatternControlTests.gluedSubstitutionIsDetected`.
         let live = try LocalizationScan.catalogKeys()
-        let settled = Self.pluralArtifactRegister.filter { !live.contains($0) }.sorted()
+        let settled = Self.pluralArtifactRegister.filter { key in
+            guard live.contains(key) else { return true }
+            let range = NSRange(key.startIndex..., in: key)
+            return !LocalizationScan.carriesGluedSubstitution(key)
+                && parenthesised.firstMatch(in: key, range: range) == nil
+        }.sorted()
         #expect(
             settled.isEmpty,
             """
-            \(settled.count) grandfathered plural artifact(s) no longer exist. \
-            Delete them from pluralArtifactRegister.
+            \(settled.count) grandfathered plural artifact(s) no longer exist, or no longer \
+            read as artifacts. Delete them from pluralArtifactRegister — or, if they are all \
+            listed, fix carriesGluedSubstitution.
             \(settled.joined(separator: "\n"))
             """
         )
