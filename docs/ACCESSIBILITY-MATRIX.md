@@ -342,7 +342,7 @@ to VoiceOver.
 
 The qualifier in that sentence is not throat-clearing, and the previous revision
 of this page did not carry it — it said "a complete and current list of the
-places that need one", full stop. Widening the derivation at this revision added
+places that need one", full stop. Widening the derivation at `bb6a9ec` added
 **sixteen** places that "complete" list had never named: sixteen of the
 thirty-three it now holds, three of them on certified surfaces. Nothing about
 the app changed to produce them; only the derivation did. That is what an
@@ -432,7 +432,7 @@ reader has to find them by hand.**
 
 And one thing that is inside the guarantee but not inside the record: the
 `:305`-style line numbers in the table below are a courtesy to the reader, not
-part of it and not enforced. They were read off the source at this revision and
+part of it and not enforced. They were read off the source at `bb6a9ec` and
 a site that only moves within its file leaves them stale with the gate green.
 What cannot go stale unnoticed is which file offers how many of which mechanism.
 
@@ -444,9 +444,9 @@ count it enforces, not a tally kept by hand alongside it. "Reaches a certified
 surface" is read from the composition, not measured, except where a routed
 ledger row proves the view was captured on that surface.
 
-**Sixteen of these rows are new at this revision** — every `pull_to_refresh`
+**Sixteen of these rows were added at `bb6a9ec`** — every `pull_to_refresh`
 row. They were not added by a change to the app; they were added by widening the
-derivation, and until this revision a page claiming a complete list did not name
+derivation, and until that revision a page claiming a complete list did not name
 one of them. None has been hand-verified. They are listed with the rest rather
 than in a footnote, because a worklist that separates "the ones we knew about"
 from "the ones we just found" is a worklist that invites finishing the first
@@ -496,7 +496,7 @@ is on any lane; the revision it was last done at belongs in this section.
    refresh must be reachable — as an action on the scroll view or by an
    equivalent control — and under Switch Control it must be performable without
    holding a drag. **None of the sixteen has been checked**; they entered this
-   list at this revision, when the derivation widened enough to see them.
+   list at `bb6a9ec`, when the derivation widened enough to see them.
 6. **Inside each mechanism, not just at it.** The gate records that
    `LibraryView.swift:305` declares a context menu; it says nothing about how
    many items that menu holds or what they do. Re-read the items at each site
@@ -744,11 +744,17 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`bb6a9ec8a792be2a923c85d2c87754f3a08e830b`** — the revision the
-certificates name. Everything below comes from lane runs on that exact revision
-with a clean tree (`--repeat 3`, then `--reduced`); the only change after it is
-this results section. The lane itself changed at this revision, so nothing here
-is carried forward from `38e1709`: every number was re-measured.
+Certified at **`10fa4bfce79a71727a00b36e0bd7a853d361ee0f`** — the revision the
+certificates name. The `--repeat 3` stability pass ran on that exact revision
+with a clean tree and its certificates carry the bare sha. The `--reduced` pass
+ran minutes later on the same code with this document mid-edit, so its
+certificate reads `10fa4bfce79a71727a00b36e0bd7a853d361ee0f-dirty`; the dirt is
+**this file and nothing else** — `scripts/accessibility-matrix.sh`,
+`scripts/lib/lane-guards.sh`, the inventory, the app and the tests are byte-
+identical to `10fa4bf` in both passes. It is written here rather than tidied
+away, because a `-dirty` suffix a reader has to discover is worse than one the
+page names. The lane itself changed at this revision, so nothing here is carried
+forward from `109dcb9`: every number was re-measured.
 
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
 `-test-timeouts-enabled YES`, on a machine also running other packages' builds.
@@ -762,12 +768,15 @@ leaving a reader to infer that "in sync" means "for every action the app
 offers". Both numbers, because they are two different things and one word for
 both is how a certificate once came to say "12 sites" over a source holding 17
 of them: 28 is the length of the record, `(file, mechanism)` pairs, and 33 is
-how many places the hand-verifier below has to visit. **Sixteen of those 33 are
-new at this revision** and none of them has been verified — see "The worklist,
-at the certified revision".
+how many places the hand-verifier below has to visit. **Sixteen of those 33 were
+added at `109dcb9`** by widening the derivation, and none of them has been
+verified — see "The worklist, at the certified revision". This revision adds no
+row and removes none; it changes what the lane bounds, not what the gate sees.
 
-Every certificate also carries `bounds: boot 300s, build 2400s, run 3600s`, and
-the run and certificate tally the lane prints at the end —
+Every certificate also carries the whole bounded set —
+`bounds: worklist 300s, simctl 120s (every call), boot 300s, build 2400s,
+run 3600s`, followed by the sentence naming what is deliberately not bounded —
+and the run and certificate tally the lane prints at the end —
 `3/3 run(s), 9 certificate(s), exit 0` for the stability pass and
 `1/1 run(s), 3 certificate(s), exit 0` for the reduced one. Those two lines are
 the assertion, not a summary: a lane that ran fewer times than it was asked, or
@@ -775,7 +784,7 @@ emitted fewer certificates than runs × certifying classes, fails there.
 
 | Test | Surfaces | Verdict | Routed | Selection groups | Not certified |
 |---|---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in three of the four runs, 1 in the second default run — Ask did not present there (AX-02-F5) |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in two of the four runs, 1 in the second default run and 1 in the `--reduced` run — Ask did not present there (AX-02-F5) |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
@@ -785,19 +794,32 @@ emitted fewer certificates than runs × certifying classes, fails there.
 `scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
 consecutive runs, each emitting all 3 certificates and executing 47 tests with
 1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures
-(200.2 s, 216.8 s, 196.6 s), with identical verdicts, identical routed-defect
+(205.5 s, 226.2 s, 203.1 s; 15 min 08 s wall including one cold build with a
+full package-graph resolve), with identical verdicts, identical routed-defect
 counts, identical `selectionGroups` lines, identical `worklist` lines and
-identical `bounds` lines. The `--reduced` run then made four (187.1 s), also 47
-tests with 1 skipped and 0 failures. Both invocations ended on their own
-post-condition line: `3/3 run(s), 9 certificate(s), exit 0` and
+identical `bounds` lines. The `--reduced` run then made four (213.0 s; 5 min 04 s
+wall), also 47 tests with 1 skipped and 0 failures. Both invocations ended on
+their own post-condition line: `3/3 run(s), 9 certificate(s), exit 0` and
 `1/1 run(s), 3 certificate(s), exit 0`.
 
-**AX-02-F5 reproduced at this revision, in 1 of the 4 runs:** the Ask sheet did
-not present its content within the bounded 20 s in the second default run, and
-did present in the other two default runs and in the `--reduced` run. Against 0
-of 4 at `a55642a`, 0 of 4 at `8b706ca`, 2 of 4 at `da494cf`, 3 of 4 at `e1126c6`
-and 3 of 4 at `38e1709` — on source that has not changed in `BookDetailView`
-across any of them, and which this revision does not touch either. That is what
+The two abuse cases, re-run at this revision, still refuse before anything is
+built: `--repeat` → exit 2 in 0 s, `--repeat --reduced` → exit 2 in 0 s,
+`--repeat 0` → exit 2, and `CF_AX_SIMCTL_TIMEOUT=0` → exit 2, which is the new
+bound refusing to be made unfireable.
+
+The lanes around it, on the same revision:
+`scripts/tests/test_ci_accessibility_lane.py` 40 tests OK;
+`swiftlint lint --strict --no-cache` 0 violations, 0 serious in **1027 files**
+(the count is here because a lint over zero files is a vacuous pass);
+`scripts/design-lint.sh` exit 0; `git diff --check` clean; working tree clean.
+
+**AX-02-F5 reproduced at this revision, in 2 of the 4 runs:** the Ask sheet did
+not present its content within the bounded 20 s in the second default run or in
+the `--reduced` run, and did present in the first and third default runs.
+Against 0 of 4 at `a55642a`, 0 of 4 at `8b706ca`, 2 of 4 at `da494cf`, 3 of 4 at
+`e1126c6`, 3 of 4 at `38e1709` and 1 of 4 at `bb6a9ec` — on source that has not
+changed in `BookDetailView` across any of them, and which this revision does not
+touch either. That is what
 a race looks like measured six times, and it is why the row is kept when it
 barely fires: each count says which revision it came from, and none of them is
 an estimate.
@@ -812,12 +834,12 @@ the script failed the run for the right reason: `expected 3 certificates, got 1`
 (exit 65). It is a load abort, not a result, and it is not counted in any run
 tally here.
 
-Between `38e1709` and this revision the diff is this document, both scripts, the
-inventory, `scripts/lib/lane-guards.sh` and
-`scripts/tests/test_ci_accessibility_lane.py`. **No app or test source changed**,
-which is why the verdicts and routed-defect counts reproduce exactly and why the
-sixteen new worklist rows are a change in what the gate can see rather than a
-change in what the app offers.
+Between `109dcb9` and this revision the diff is this document,
+`scripts/accessibility-matrix.sh`, `scripts/lib/lane-guards.sh` and
+`scripts/tests/test_ci_accessibility_lane.py`. **No app source, no test source
+and no inventory row changed**, which is why the verdicts, routed-defect counts,
+`selectionGroups` lines and `worklist` lines reproduce exactly, and why the only
+thing that moved in a certificate is the `bounds` line.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
@@ -827,9 +849,10 @@ the matrix **measured them on the device** before certifying:
 Every certified surface certifies identically under them, with the same routed
 defects (20 / 21 / 0) and the same `selectionGroups` lines — so nothing is lost,
 hidden, unlabelled or pushed off screen when a user turns them on. At this
-revision there is no difference at all between the reduced run and two of the
-three default runs; the third differed only in AX-02-F5 firing, which is a race
-behaving like a race and not a property of the settings.
+revision the reduced run differs from the first and third default runs only in
+AX-02-F5 firing, and is identical to the second default run, which fired it with
+the settings off. A defect that appears with the settings on **and** with them
+off is a race behaving like a race, not a property of the settings.
 
 What that does and does not prove, exactly: it proves the surfaces survive the
 settings. It does **not** prove that a particular spring collapses to a
@@ -859,10 +882,13 @@ touches either — the diff is this document, the two scripts, the inventory, th
 guards library and its tests. Perturbation **5**, the worklist gate, was
 measured in full at `38e1709660a9271db78de0d8c08dd5efe24b2391`, the revision at
 which that gate's counting changed. Perturbations **6-10** are new here and were
-measured at this revision, `bb6a9ec8a792be2a923c85d2c87754f3a08e830b` — the
-lane's own two failure modes, the tests that pin them, and the bound on the
-worklist claim. None of 5-10 needs a build, which is the point of running the
-cheap enforcement first.
+measured at `bb6a9ec8a792be2a923c85d2c87754f3a08e830b` — the lane's first two
+failure modes, the tests that pin them, and the bound on the worklist claim.
+Perturbations **11-13** are new at this revision and were measured here: the
+lane's third failure mode (a liveness guarantee wider than its enforcement),
+the tests that pin it against `109dcb9`, and the reason bounded output is
+captured through a file. None of 5-13 needs a build, which is the point of
+running the cheap enforcement first.
 
 Each of 1-3's build is recorded relinking
 `ChapterFlowUITests.xctest`/`ChapterFlow.app`, and each result is the one the
@@ -939,12 +965,14 @@ a ledger that outlives its defect makes the certificate claim damage the app no 
   revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00-dirty
 ```
 
-**4. Green again.** All perturbations reverted and the tree clean, the four lane
-runs reported at the top of this section are that green: `PASSED`,
-`revision: bb6a9ec8a792be2a923c85d2c87754f3a08e830b` with no `-dirty` suffix,
-`CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`, `routedDefects: 20 / 21 / 0`,
-`worklist: … in sync (28 rows, 33 sites; …)`, and the post-condition lines
-`3/3 run(s), 9 certificate(s), exit 0` and `1/1 run(s), 3 certificate(s), exit 0`.
+**4. Green again.** All perturbations reverted, the four lane runs reported at
+the top of this section are that green: `PASSED`,
+`revision: 10fa4bfce79a71727a00b36e0bd7a853d361ee0f` with no `-dirty` suffix on
+the three stability runs (the `--reduced` run carries `-dirty` for this file
+alone, as stated there), `CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`,
+`routedDefects: 20 / 21 / 0`, `worklist: … in sync (28 rows, 33 sites; …)`, and
+the post-condition lines `3/3 run(s), 9 certificate(s), exit 0` and
+`1/1 run(s), 3 certificate(s), exit 0`.
 
 **5. A worklist that stopped describing the source fails the lane.** Measured at
 `38e1709`. This is the enforcement that replaced the compensating control
@@ -974,13 +1002,20 @@ FAILED: the custom-action inventory no longer describes the source.
 
 The green one is the finding: a `Button("Delete", role: .destructive)` reachable
 only by long press, on a surface this matrix certifies, added with the worklist
-unchanged and every certificate still reading `worklist: … in sync`. The same
-perturbation now stops `scripts/accessibility-matrix.sh` before it boots a
-simulator or builds anything:
+unchanged and every certificate still reading `worklist: … in sync`. Drift of
+either kind now stops `scripts/accessibility-matrix.sh` before it boots a
+simulator or builds anything — re-measured at this revision by deleting the
+sixteen `pull_to_refresh` rows from the committed inventory (exit 1, no
+simulator, no build, inventory restored immediately):
 
 ```
-FATAL: the custom-action worklist does not describe the source.
+FAILED: the custom-action inventory no longer describes the source.
+  in source, not committed:  …/EngagementFeature/Badges/BadgesView.swift pull_to_refresh 1
+  … 15 more
+FATAL: the custom-action worklist does not describe the source, or its
+       scan exceeded its 300s bound and was killed.
        The matrix will not certify against a stale hand-verification list.
+       See <output-dir>/worklist.txt.                                   # exit 1
 ```
 
 *The same, across two different mechanisms of one family.* Chained an extra
@@ -1025,7 +1060,7 @@ where every root is intact and the scan still matches nothing:
 report a vacuous 'in sync'`, proved on a synthetic tree by
 `test_a_tree_with_no_site_at_all_is_refused_not_reported_in_sync`.
 
-**6. The lane seen hanging, then failing.** Measured at this revision, both
+**6. The lane seen hanging, then failing.** Measured at `bb6a9ec`, both
 halves. Against the parser as it stood at `5f1e9ab`:
 
 ```
@@ -1106,8 +1141,8 @@ bound, demonstrated rather than asserted, and it is why the guarantee is worded
 the way it is and why hand-check step 6 exists. Probe reverted immediately.
 
 **10. The old derivation, seen missing sixteen places.** Widening the pattern
-list at this revision and re-running the gate against the inventory the previous
-revision committed:
+list at `bb6a9ec` and re-running the gate against the inventory the revision
+before it committed:
 
 ```
 $ scripts/accessibility-custom-actions.sh
