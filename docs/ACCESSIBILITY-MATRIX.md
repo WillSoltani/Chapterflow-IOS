@@ -709,32 +709,42 @@ measured at.
 | `bb6a9ec` | 1 of 4 runs | `--repeat 3` then `--reduced` |
 | `10fa4bf` | 2 of 4 runs | `--repeat 3` then `--reduced` |
 | `6a9d644` | 1 of 1 run | `--reduced` only — the clean-tree confirmation |
+| `cceb4f2` | 0 of 4 runs | `--repeat 3` then `--reduced` |
 <!-- END AX-02-F5 INCIDENCE LEDGER -->
 
 Rows are in commit order, and each is the number that revision's own results
 section measured — not the number the finding carried, which is the copy that
-went stale. **The revision this commit creates has no row yet**: a results
-section can only be committed after the runs it reports, so its incidence is
-added by the documentation commit that follows, in this table and nowhere else.
+went stale. The last row is the certified revision; the commit that added it to
+this table is a documentation commit and has no row, because a results section
+can only be committed after the runs it reports.
 
 **How a row is produced**, because a count with no command behind it is a
 recollection:
 
 ```sh
-scripts/accessibility-matrix.sh --repeat 3   # runs 1-3, default settings
-scripts/accessibility-matrix.sh --reduced    # run 4
-# Both must have ended on their own post-condition line — 3/3 and 1/1, exit 0 —
-# leaving 12 certificates (4 runs x 3 certifying classes) in the output
-# directory. Only the catalog class certifies Ask, so the number of
-# certificates naming the miss IS the number of runs that missed:
-grep -l 'the Ask sheet did not present its content' \
-  "$OUT"/certificate-*.txt | wc -l     # $OUT is the lane's output directory,
-                                       # printed on every run line
+OUT=…                                        # a directory holding only this
+                                             # protocol's runs; the lane prints
+                                             # it on every run line and
+                                             # CF_AX_OUTPUT_DIR overrides it
+CF_AX_OUTPUT_DIR="$OUT" scripts/accessibility-matrix.sh --repeat 3
+CF_AX_OUTPUT_DIR="$OUT" scripts/accessibility-matrix.sh --reduced
+# Both must have ended on their own post-condition line — 3/3 and 1/1, exit 0.
+# That leaves FOUR certificate files, one per run, each holding the three
+# certifying classes' blocks:
+ls "$OUT"/certificate-*.txt | wc -l                       # 4
+grep -c '^CF-AX-CERTIFICATE$' "$OUT"/certificate-*.txt    # 3 in each
+# Only the catalog class certifies Ask, so one file can name the miss at most
+# once and the number of files naming it IS the number of runs that missed:
+grep -l 'the Ask sheet did not present its content' "$OUT"/certificate-*.txt \
+  | wc -l
 ```
 
-An aborted protocol produces no row. A run whose certificates are missing
-because the runner restarted has not measured Ask either way, and counting the
-files it did emit would silently read as "the race did not fire".
+Two ways to get a wrong row out of that, both of which have to be checked by
+hand: an **aborted** protocol produces no row at all — a run whose certificates
+are missing because the runner restarted has not measured Ask either way, and
+counting only the files it did emit reads as "the race did not fire" — and an
+output directory holding an **earlier** protocol's certificates counts those
+too, which is why the commands above pin one directory to one protocol.
 
 ### AX-02-F6 — the hermetic stub serves a quiz session no client can submit
 
@@ -829,20 +839,29 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`10fa4bfce79a71727a00b36e0bd7a853d361ee0f`** — the revision the
-certificates name. The `--repeat 3` stability pass ran on that exact revision
-with a clean tree and its certificates carry the bare sha. The `--reduced` pass
-ran minutes later on the same code with this document mid-edit, so its
-certificate reads `10fa4bfce79a71727a00b36e0bd7a853d361ee0f-dirty`; the dirt is
-**this file and nothing else** — `scripts/accessibility-matrix.sh`,
-`scripts/lib/lane-guards.sh`, the inventory, the app and the tests are byte-
-identical to `10fa4bf` in both passes. It is written here rather than tidied
-away, because a `-dirty` suffix a reader has to discover is worse than one the
-page names. The lane itself changed at this revision, so nothing here is carried
-forward from `109dcb9`: every number was re-measured.
+Certified at **`cceb4f21ccdc0373f6794f88a7ab26c30ba86111`** — the revision all
+four certificates name, with no `-dirty` suffix on any of them. Both passes ran
+on a clean tree after that commit existed; nothing below is carried forward from
+an earlier revision, and nothing below was measured with this file mid-edit.
+
+**What this section does not claim.** The commit that carries this section is a
+later one, because a results section can only be committed after the runs it
+reports, and a documentation commit cannot certify itself without a further
+commit to report that — which does not terminate. So the certified revision is
+`cceb4f2` and the page says so instead of implying its own sha was certified.
+What connects them is checkable in one command: `git diff cceb4f2..HEAD --stat`
+touches `docs/ACCESSIBILITY-MATRIX.md` and nothing else, and **the matrix lane
+reads no documentation** — not the app, not the test bundle, not
+`scripts/accessibility-matrix.sh`, not `scripts/lib/lane-guards.sh`, not the
+inventory. The lanes that *do* read this file —
+`scripts/tests/test_ci_accessibility_lane.py`, `scripts/design-lint.sh` and
+`git diff --check` — were re-run after this commit existed, on a clean tree, and
+that is stated with them below.
 
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
-`-test-timeouts-enabled YES`, on a machine also running other packages' builds.
+`-test-timeouts-enabled YES`, on a machine also running other packages' builds
+(see the aborted protocol below, which is what that contention looks like when
+it wins).
 
 Every certificate at this revision carries
 `worklist: accessibility custom-action inventory: in sync (28 rows, 33 sites;
@@ -860,8 +879,9 @@ one that has touched the inventory since
 which this page named until now, is the documentation commit that reported it
 and changed no row. **None of the sixteen has been hand-verified**, three of
 them sit on certified surfaces, and that is unchanged by this revision — see
-"The worklist, at the certified revision". This revision adds no row and removes
-none; it changes what the page says about the gate, not what the gate sees.
+"The worklist, at the certified revision". The certified revision adds no row
+and removes none; it changes what the page says about the gate, not what the
+gate sees.
 
 Every certificate also carries the whole bounded set —
 `bounds: worklist 300s, simctl 120s (every call), boot 300s, build 2400s,
@@ -874,7 +894,7 @@ emitted fewer certificates than runs × certifying classes, fails there.
 
 | Test | Surfaces | Verdict | Routed | Selection groups | Not certified |
 |---|---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 1 in the second default run and 1 in the `--reduced` run, 0 in the other two — Ask did not present there (AX-02-F5, whose ledger is where the count for this revision is stated) |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in all four runs — Ask presented every time here (AX-02-F5, whose ledger is where the count for this revision is stated, did not fire) |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
@@ -884,67 +904,69 @@ emitted fewer certificates than runs × certifying classes, fails there.
 `scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
 consecutive runs, each emitting all 3 certificates and executing 47 tests with
 1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures
-(205.5 s, 226.2 s, 203.1 s; 15 min 08 s wall including one cold build with a
-full package-graph resolve), with identical verdicts, identical routed-defect
-counts, identical `selectionGroups` lines, identical `worklist` lines and
-identical `bounds` lines. The `--reduced` run then made four (213.0 s; 5 min 04 s
-wall), also 47 tests with 1 skipped and 0 failures. Both invocations ended on
-their own post-condition line: `3/3 run(s), 9 certificate(s), exit 0` and
-`1/1 run(s), 3 certificate(s), exit 0`.
+(196.7 s, 199.3 s, 195.9 s; 12 min 16 s wall including one cold build), with
+identical verdicts, identical routed-defect counts, identical `selectionGroups`
+lines, identical `worklist` lines and identical `bounds` lines. The `--reduced`
+run then made four (187.5 s; 4 min 50 s wall), also 47 tests with 1 skipped and
+0 failures. Both invocations ended on their own post-condition line:
+`3/3 run(s), 9 certificate(s), exit 0` and `1/1 run(s), 3 certificate(s),
+exit 0`. No run restarted its test runner.
 
 The two abuse cases, re-run at this revision, still refuse before anything is
 built: `--repeat` → exit 2 in 0 s, `--repeat --reduced` → exit 2 in 0 s,
 `--repeat 0` → exit 2, and `CF_AX_SIMCTL_TIMEOUT=0` → exit 2, which is the new
 bound refusing to be made unfireable.
 
-The lanes around it, on the same revision:
-`scripts/tests/test_ci_accessibility_lane.py` 40 tests OK;
+The lanes around it, at `cceb4f2`:
+`scripts/accessibility-custom-actions.sh` exit 0 (and `--updat` exit 2, the
+typo that used to read as a regenerated inventory);
+`scripts/tests/test_ci_accessibility_lane.py` 45 tests OK;
 `swiftlint lint --strict --no-cache` 0 violations, 0 serious in **1027 files**
 (the count is here because a lint over zero files is a vacuous pass);
-`scripts/design-lint.sh` exit 0; `git diff --check` clean; working tree clean.
-`swift test` on an annotated package is **not reported**, because this revision
-annotates no Swift package: a lane run over nothing is a vacuous pass and is
-refused here rather than counted.
+`scripts/design-lint.sh` exit 0; `xcodebuild build` `** BUILD SUCCEEDED **`,
+exit 0 (45 s against warm derived data); `git diff --check` clean; working tree
+clean. `swift test` on an annotated package is **not reported**, because this
+revision annotates no Swift package: a lane run over nothing is a vacuous pass
+and is refused here rather than counted.
 
-**Confirmed again on the commit that carries this section.** Because a results
-section can only ever be committed after the runs it reports, the numbers above
-come from `10fa4bf`. The `--reduced` pass was therefore re-run once the previous
-commit existed, on a clean tree, and its certificate names
-`revision: 6a9d644767ef58522f054654fe73def5dcfef74a` with no `-dirty` suffix:
-`1/1 run(s), 3 certificate(s), exit 0`, 47 tests with 1 skipped and 0 failures
-(214.0 s), the same `CERTIFIED_WITH_ROUTED_DEFECTS / CERTIFIED`, the same
-`routedDefects: 20 / 21 / 0`, the same measured environment
-(`reduce_motion=true reduce_transparency=true increase_contrast=true dark=true`)
-and the same one AX-02-F5 miss. `xcodebuild build` on that revision: `** BUILD
-SUCCEEDED **`, exit 0 (39 s against warm derived data). Only this paragraph and
-the sentence above it were added afterwards; everything the lane executes is
-byte-identical across `10fa4bf`, `6a9d644` and this commit.
+**The three lanes that read this file were re-run after the commit that carries
+this section**, on a clean tree, because a documentation change is a real input
+to them even though it is not one to the matrix:
+`scripts/tests/test_ci_accessibility_lane.py` 45 tests OK,
+`scripts/design-lint.sh` exit 0, `git diff --check` clean, `git status` empty.
+Those three are the whole set of lanes whose result this commit could change.
 
-**AX-02-F5 reproduced at this revision:** the Ask sheet did not present its
-content within the bounded 20 s in the second default run or in the `--reduced`
-run, and did present in the first and third default runs. **The count is that
-list's length, and it is stated in the AX-02-F5 ledger and nowhere else** —
-including not here, because this is the section that used to restate it and the
-two copies disagreed. The ledger also carries every earlier revision's count,
-which is what makes "a race measured repeatedly on unchanged source" a claim a
-reader can check rather than a characterisation.
+**AX-02-F5 did not reproduce at this revision:** the Ask sheet presented its
+content within the bounded 20 s in all three default runs and in the `--reduced`
+run, and every catalog certificate reads `notCertified: 0`. **The count is
+stated in the AX-02-F5 ledger and nowhere else** — including not here, because
+this is the section that used to restate it and the two copies disagreed. A race
+that did not fire is not a race that was fixed: `BookDetailView.swift:126-129`
+is untouched, and the finding keeps its row.
 
-**No aborted run at this revision.** The last one is kept here rather than
-dropped, because a lane that reports its aborts only when it has none is not
-reporting them. At `e1126c6` the first `--reduced` attempt
-(`matrix-reduced-run1-20260814T003726Z.log`) ended with the test runner
-restarting mid-test — `Restarting after unexpected exit, crash, or test
-timeout`, no assertion failure — during `AccessibilityReadingMatrixTests`, and
-the script failed the run for the right reason: `expected 3 certificates, got 1`
-(exit 65). It is a load abort, not a result, and it is not counted in any run
-tally here.
+**One aborted protocol, at `affcfe7`, kept here because a lane that reports its
+aborts only when it has none is not reporting them.** Before the runs above, the
+same two invocations were run on `affcfe7` and the `--repeat 3` pass failed:
+each of the three runs restarted its test runner three times — `Restarting after
+unexpected exit, crash, or test timeout`, no assertion failure — and each
+emitted 1 certificate instead of 3, so the script failed each run with `expected
+3 certificates, got 1` and the pass with `FATAL: 3 certificates emitted, 9
+expected`, exit 65. Load average on that machine was **49** with another
+package's `xcodebuild` running. The `--reduced` attempt minutes later completed
+(`1/1 run(s), 3 certificate(s), exit 0`) but by then this file was mid-edit, so
+its certificate reads `affcfe73d3b2c4b15bd2cf0d54213f956a2bd45b-dirty`.
 
-Between `109dcb9` and this revision the diff is this document,
+Neither of those is a result, and neither is in the ledger: an aborted protocol
+produces no row, and a `-dirty` certificate certifies no revision. They are
+reported because the alternative — running until a protocol comes out clean and
+publishing only that one — is how a flaky number becomes a certified one. The
+logs are kept under the lane output directory alongside the runs that did count.
+
+Between `109dcb9` and the certified revision the diff is this document,
 `scripts/accessibility-matrix.sh`, `scripts/lib/lane-guards.sh` and
 `scripts/tests/test_ci_accessibility_lane.py`. **No app source, no test source
 and no inventory row changed**, which is why the verdicts, routed-defect counts,
-`selectionGroups` lines and `worklist` lines reproduce exactly, and why the only
-thing that moved in a certificate is the `bounds` line.
+`selectionGroups` lines and `worklist` lines reproduce exactly.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
@@ -953,11 +975,13 @@ the matrix **measured them on the device** before certifying:
 `reduce_motion=true reduce_transparency=true increase_contrast=true dark=true`.
 Every certified surface certifies identically under them, with the same routed
 defects (20 / 21 / 0) and the same `selectionGroups` lines — so nothing is lost,
-hidden, unlabelled or pushed off screen when a user turns them on. At this
-revision the reduced run differs from the first and third default runs only in
-AX-02-F5 firing, and is identical to the second default run, which fired it with
-the settings off. A defect that appears with the settings on **and** with them
-off is a race behaving like a race, not a property of the settings.
+hidden, unlabelled or pushed off screen when a user turns them on. At the
+certified revision the reduced run is identical to all three default runs on
+every line a certificate carries, including `notCertified`. That is a weaker
+observation than it looks and is stated as such: AX-02-F5 fired in neither mode
+here, so this run distinguishes nothing about it. What separates the race from a
+property of the settings is the ledger across revisions — it has fired with the
+settings on and with them off, on unchanged source.
 
 What that does and does not prove, exactly: it proves the surfaces survive the
 settings. It does **not** prove that a particular spring collapses to a
@@ -1072,9 +1096,8 @@ a ledger that outlives its defect makes the certificate claim damage the app no 
 
 **4. Green again.** All perturbations reverted, the four lane runs reported at
 the top of this section are that green: `PASSED`,
-`revision: 10fa4bfce79a71727a00b36e0bd7a853d361ee0f` with no `-dirty` suffix on
-the three stability runs (the `--reduced` run carries `-dirty` for this file
-alone, as stated there), `CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`,
+`revision: cceb4f21ccdc0373f6794f88a7ab26c30ba86111` with no `-dirty` suffix on
+any of the four, `CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`,
 `routedDefects: 20 / 21 / 0`, `worklist: … in sync (28 rows, 33 sites; …)`, and
 the post-condition lines `3/3 run(s), 9 certificate(s), exit 0` and
 `1/1 run(s), 3 certificate(s), exit 0`.
