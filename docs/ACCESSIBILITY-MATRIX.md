@@ -253,6 +253,13 @@ human words, or that a plain tap reaches them. Nothing on this lane checks any
 of that, and the gate would be green on an app whose every context menu was
 silent to VoiceOver.
 
+"Places" means files and mechanisms, at the granularity the gate records. The
+`:305`-style line numbers in the table below are a courtesy to the reader, not
+part of the record and not enforced: they were read off the source at this
+revision and a site that only moves within its file leaves them stale with the
+gate green. What cannot go stale unnoticed is which file offers how many of
+which mechanism.
+
 Scope, stated because a claim of exhaustiveness has to be exhaustive: the scan
 roots are `LibraryFeature`, `ReaderFeature`, `QuizFeature`, `AIFeature`,
 `EngagementFeature`, `AppFeature`, `DesignSystem` and the `ChapterFlow` app
@@ -439,12 +446,13 @@ Source defects the qualification found. **None of them is fixed here.**
   same tick. When SwiftUI evaluates the sheet body before it has observed the
   model write, the sheet presents with no content — no navigation bar, no input
   field — and does not recover. Intermittent, and reported as each revision
-  measured it rather than carried forward: **2 of 4 runs** at `da494cf`
-  (1 of the 3 `--repeat 3` runs plus the `--reduced` run), **0 of 4** at
-  `8b706ca`, and **0 of 4** again at the revision certified here. A race that
-  did not fire is not a race that was fixed — nothing in `BookDetailView` has
-  changed across the three — so the row stays and each count says which revision
-  it came from.
+  measured it rather than carried forward: **0 of 4** at `a55642a`, **0 of 4**
+  at `8b706ca`, **2 of 4 runs** at `da494cf` (1 of the 3 `--repeat 3` runs plus
+  the `--reduced` run), **3 of 4** at `e1126c6`, and **3 of 4** again at the
+  revision certified here — all three default runs, presenting only under
+  `--reduced`. A race that did not fire is not a race that was fixed, and one
+  that fired is not a regression: nothing in `BookDetailView` has changed across
+  the five. The row stays and each count says which revision it came from.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
   which cannot present without its model.
 - **Effect on this package:** the matrix bounds the wait and records
@@ -545,15 +553,13 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`e1126c67131abd32fe3f49f9affc74b0ffa41955`** — the revision the
+Certified at **`38e1709660a9271db78de0d8c08dd5efe24b2391`** — the revision the
 certificates name. Everything below comes from lane runs on that exact revision
 with a clean tree (`--repeat 3`, then `--reduced`); the only change after it is
 this results section.
 
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
-`-test-timeouts-enabled YES`, on a machine also running another package's UI
-tests on a second simulator — which is where the one aborted run below came
-from, and it is reported rather than dropped.
+`-test-timeouts-enabled YES`, on a machine also running other packages' builds.
 
 Every certificate at this revision carries
 `worklist: accessibility custom-action inventory: in sync (12 rows, 17 sites)`:
@@ -575,30 +581,28 @@ places the hand-verifier below has to visit.
 `scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
 consecutive runs, each emitting all 3 certificates and executing 47 tests with
 1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures
-(249.7 s, 226.4 s, 234.7 s), with identical verdicts, identical routed-defect
+(259.6 s, 248.8 s, 267.9 s), with identical verdicts, identical routed-defect
 counts, identical `selectionGroups` lines, identical `worklist` lines and
-identical not-certified reasons.
+identical not-certified reasons. The `--reduced` run then made four (191.2 s).
 
 **AX-02-F5 reproduced at this revision, in 3 of the 4 runs:** the Ask sheet did
 not present its content within the bounded 20 s in any of the three default
 runs, and did present in the `--reduced` run. Against 0 of 4 at `a55642a`, 0 of
-4 at `8b706ca` and 2 of 4 at `da494cf` — on source that has not changed in
-`BookDetailView` across any of them. That is what a race looks like measured
-four times, and it is why the row was kept when it did not fire: each count says
-which revision it came from, and none of them is an estimate.
+4 at `8b706ca`, 2 of 4 at `da494cf` and 3 of 4 at `e1126c6` — on source that has
+not changed in `BookDetailView` across any of them. That is what a race looks
+like measured five times, and it is why the row was kept when it did not fire:
+each count says which revision it came from, and none of them is an estimate.
 
-**One aborted run, reported because a lane that hides its aborts is not a
-lane.** The first `--reduced` attempt at this revision
+**No aborted run at this revision**, and the last one is kept below rather than
+dropped, because a lane that reports its aborts only when it has none is not
+reporting them. At `e1126c6` the first `--reduced` attempt
 (`matrix-reduced-run1-20260814T003726Z.log`) ended with the test runner
 restarting mid-test — `Restarting after unexpected exit, crash, or test
 timeout`, no assertion failure — during `AccessibilityReadingMatrixTests`, and
 the script failed the run for the right reason: `expected 3 certificates, got 1`
-(exit 65). The rerun 4 minutes later emitted all three. Nothing at this revision
-touches app or test source (the diff from `40b8a2f` is this document, the
-worklist gate and its inventory), the same class passed three times over in the
-default runs, and the machine was under a second UI-test load — so this is
-recorded as a load abort, not as a result. It is not counted in the four runs
-above.
+(exit 65). It is a load abort, not a result, and it is not counted in any run
+tally here. Nothing between that revision and this one touches app or test
+source: the diff is this document, the worklist gate and its inventory.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
@@ -636,10 +640,13 @@ the first deleted two real lines of shipping source.
 evidence has a provenance.** Perturbations **1-3** were measured at
 `a55642a2f271defcb5b2c567c9e253e69bb2aa00` and are NOT re-run here: they need a
 rebuilt app or test bundle, and nothing between that revision and this one
-touches either — the diff is this document, `scripts/accessibility-matrix.sh`
-and the worklist gate. Perturbation **5**, the worklist gate, was measured at
-this revision, `e1126c67131abd32fe3f49f9affc74b0ffa41955`; it needs no build at
-all, which is the point of running it first.
+touches either — the diff is this document, `scripts/accessibility-matrix.sh`,
+the worklist gate and its inventory. Perturbation **5**, the worklist gate, was
+measured in full at this revision, `38e1709660a9271db78de0d8c08dd5efe24b2391`
+— every case of it, not the cases that happened to be cheap — because the gate
+changed at this revision and a red proof carried over from the old one would be
+proving the old gate. It needs no build at all, which is the point of running it
+first.
 
 Each of 1-3's build is recorded relinking
 `ChapterFlowUITests.xctest`/`ChapterFlow.app`, and each result is the one the
@@ -718,32 +725,65 @@ a ledger that outlives its defect makes the certificate claim damage the app no 
 
 **4. Green again.** All perturbations reverted and the tree clean, the four lane
 runs reported at the top of this section are that green: `PASSED`,
-`revision: e1126c67131abd32fe3f49f9affc74b0ffa41955` with no `-dirty` suffix,
+`revision: 38e1709660a9271db78de0d8c08dd5efe24b2391` with no `-dirty` suffix,
 `CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`, `routedDefects: 20 / 21 / 0`,
-`worklist: … in sync (12 sites)`.
+`worklist: … in sync (12 rows, 17 sites)`.
 
 **5. A worklist that stopped describing the source fails the lane.** Measured at
 this revision. This is the enforcement that replaced the compensating control
 this matrix used to claim for custom actions and never had — and note what it
 does *not* do: it does not measure an action, because no rule over a capture
-can. Three perturbations, each reverted immediately after.
+can. Five perturbations, each reverted immediately after.
 
-*A site appears in the source that nobody has hand-verified.* Added a second
-`.contextMenu` to `LibraryView`'s catalog row:
+*A second site on a line that already had one.* This is the case the gate was
+counting wrong until this revision, so it is shown twice: once against the
+line-counting gate as it stood at `a103671` and once against the gate as it
+stands now. Chained a destructive second `.contextMenu` onto
+`LibraryView.swift:305`, the line that already carries one:
+
+The old gate has to be run from `scripts/` — it derives the repo root from its
+own path — so it was restored as `scripts/.probe-old-gate.sh` and deleted after:
 
 ```
+$ git show a103671:scripts/accessibility-custom-actions.sh > scripts/.probe-old-gate.sh
+$ bash scripts/.probe-old-gate.sh
+accessibility custom-action inventory: in sync (12 sites)          # exit 0
+
+$ scripts/accessibility-custom-actions.sh
 FAILED: the custom-action inventory no longer describes the source.
   committed, not in source:  …/LibraryView.swift context_menu 1
-  in source, not committed:  …/LibraryView.swift context_menu 2
+  in source, not committed:  …/LibraryView.swift context_menu 2    # exit 1
 ```
 
-and `scripts/accessibility-matrix.sh` with the same perturbation refused before
-booting a simulator or building anything:
+The green one is the finding: a `Button("Delete", role: .destructive)` reachable
+only by long press, on a surface this matrix certifies, added with the worklist
+unchanged and every certificate still reading `worklist: … in sync`. The same
+perturbation now stops `scripts/accessibility-matrix.sh` before it boots a
+simulator or builds anything:
 
 ```
 FATAL: the custom-action worklist does not describe the source.
        The matrix will not certify against a stale hand-verification list.
 ```
+
+*The same, across two different mechanisms of one family.* Chained an extra
+`.dropDestination(` onto `BookCardView.swift:81`'s `.draggable(` line — a
+mechanism whose regex is an alternation, so this also proves the count is of
+matches and not of alternatives:
+
+```
+$ bash scripts/.probe-old-gate.sh
+accessibility custom-action inventory: in sync (12 sites)          # exit 0
+
+$ scripts/accessibility-custom-actions.sh
+  committed, not in source:  …/BookCardView.swift drag_and_drop 2
+  in source, not committed:  …/BookCardView.swift drag_and_drop 3  # exit 1
+```
+
+*A site appears on its own line.* The case the old gate did catch, re-measured
+against the new one so the whole of proof 5 comes from this revision: a second
+`.contextMenu` added below `LibraryView.swift:305`, `context_menu 1` → `2`,
+exit 1.
 
 *A site the worklist names is gone.* Source reverted; added
 `…/BookDetailView.swift context_menu 1` to the inventory:
