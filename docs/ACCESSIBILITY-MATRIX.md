@@ -263,12 +263,12 @@ proves the view was captured on that surface.
 | `LibraryFeature` — `LibraryView.swift:305` | `contextMenu` | Save/Remove, Start Reading, **Share** | Yes — it wraps the catalog's card rows |
 | `LibraryFeature` — `HomeView.swift:409, :446` | `contextMenu` (×2) | Save/Remove, Open Book | Yes — it wraps Home's card rows |
 | `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
-| `LibraryFeature` — `CategoryDetailView.swift:207` | `contextMenu` | category-row actions | No — category detail is not a certified surface |
+| `LibraryFeature` — `CategoryDetailView.swift:207` | `contextMenu` | Save/Remove, Open Book | No — category detail is not a certified surface |
 | `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
-| `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | annotation row actions | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
-| `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | message actions | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
+| `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | **Delete** — destructive, and swipe-only | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
+| `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Save to Notebook, Copy Answer | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
 | `AIFeature` — `ConceptGraphView.swift:107-108` | `gesture` (×2) | pan, zoom | No — `ConceptGraphView` is referenced nowhere outside its own file's previews and one doc comment |
-| `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | notebook row actions | No — the notebook is not a certified surface |
+| `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | **Delete** — destructive, full-swipe, and swipe-only | No — the notebook is not a certified surface |
 
 ### What a reader must verify by hand
 
@@ -486,8 +486,10 @@ Source defects the qualification found. **None of them is fixed here.**
   Share (`ShareLink`, `:130`) / Copy Title, `LibraryView`'s are Save / Start Reading /
   Share (`UIActivityViewController`). The surface's plain-tap controls are the
   card itself (opens the book) and the save control — the matrix captured and
-  routed both, on both Discover surfaces. Neither a share control nor a copy
-  control is on the surface in any capture this matrix has taken.
+  routed both, on both Discover surfaces. `ShareLink` and `UIPasteboard` occur in
+  `LibraryFeature` **only inside these menus** (`BookCardView.swift:130`, `:136`,
+  `ShelfCoverCard.swift:74`, `LibraryView.swift:455-466`), so no plain-tap
+  control in the package performs either action.
 - **Conditionally on Home:** `HomeView` wraps its rows with its own
   `savedContextMenu` (`:409`, `:446`), whose two items — Save/Remove, Open Book
   — both have plain-tap equivalents on the card. Which of the two nested menus
@@ -529,17 +531,23 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Result at the certified revision
 
-Certified at **`a55642a2f271defcb5b2c567c9e253e69bb2aa00`** — the revision the
-certificates name. Everything below comes from four lane runs on that exact
-revision with a clean tree (`--repeat 3`, then `--reduced`); the only change
-after it is this results section.
+Certified at **`e1126c67131abd32fe3f49f9affc74b0ffa41955`** — the revision the
+certificates name. Everything below comes from lane runs on that exact revision
+with a clean tree (`--repeat 3`, then `--reduced`); the only change after it is
+this results section.
 
 Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
-`-test-timeouts-enabled YES`.
+`-test-timeouts-enabled YES`, on a machine also running another package's UI
+tests on a second simulator — which is where the one aborted run below came
+from, and it is reported rather than dropped.
+
+Every certificate at this revision carries
+`worklist: accessibility custom-action inventory: in sync (12 sites)`: the gate
+over the actions no rule can see ran, on this revision, before the build.
 
 | Test | Surfaces | Verdict | Routed | Selection groups | Not certified |
 |---|---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 — Ask presented in all four runs at this revision |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 1 — Ask did not present in any of the three default runs at this revision (AX-02-F5); it did present in the `--reduced` run |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
@@ -548,15 +556,31 @@ Measured on `iPhone 17 Pro / iOS 26.5`, `-parallel-testing-enabled NO`,
 
 `scripts/accessibility-matrix.sh --repeat 3` exited `PASSED` on all three
 consecutive runs, each emitting all 3 certificates and executing 47 tests with
-1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures,
-with identical verdicts, identical routed-defect counts, identical
-`selectionGroups` lines and identical not-certified reasons.
+1 skipped (`AccessibilityAudioMatrixTests`, naming AX-02-F2) and 0 failures
+(249.7 s, 226.4 s, 234.7 s), with identical verdicts, identical routed-defect
+counts, identical `selectionGroups` lines, identical `worklist` lines and
+identical not-certified reasons.
 
-**AX-02-F5 did not reproduce at this revision either:** the Ask sheet presented
-within the bounded wait in all three default runs and in the `--reduced` run —
-0 of 4, as at `8b706ca`, against 2 of 4 at `da494cf`. It is kept as a routed
-finding because it is a race that was measured, not a defect that was fixed;
-the count above is what this revision measured, not an estimate.
+**AX-02-F5 reproduced at this revision, in 3 of the 4 runs:** the Ask sheet did
+not present its content within the bounded 20 s in any of the three default
+runs, and did present in the `--reduced` run. Against 0 of 4 at `a55642a`, 0 of
+4 at `8b706ca` and 2 of 4 at `da494cf` — on source that has not changed in
+`BookDetailView` across any of them. That is what a race looks like measured
+four times, and it is why the row was kept when it did not fire: each count says
+which revision it came from, and none of them is an estimate.
+
+**One aborted run, reported because a lane that hides its aborts is not a
+lane.** The first `--reduced` attempt at this revision
+(`matrix-reduced-run1-20260814T003726Z.log`) ended with the test runner
+restarting mid-test — `Restarting after unexpected exit, crash, or test
+timeout`, no assertion failure — during `AccessibilityReadingMatrixTests`, and
+the script failed the run for the right reason: `expected 3 certificates, got 1`
+(exit 65). The rerun 4 minutes later emitted all three. Nothing at this revision
+touches app or test source (the diff from `40b8a2f` is this document, the
+worklist gate and its inventory), the same class passed three times over in the
+default runs, and the machine was under a second UI-test load — so this is
+recorded as a load abort, not as a result. It is not counted in the four runs
+above.
 
 ### Reduce Motion, Reduce Transparency, Increase Contrast, Dark
 
@@ -564,8 +588,11 @@ the count above is what this revision measured, not an estimate.
 the matrix **measured them on the device** before certifying:
 `reduce_motion=true reduce_transparency=true increase_contrast=true dark=true`.
 Every certified surface certifies identically under them, with the same routed
-defects — so nothing is lost, hidden, unlabelled or pushed off screen when a
-user turns them on.
+defects (20 / 21 / 0) and the same `selectionGroups` lines — so nothing is lost,
+hidden, unlabelled or pushed off screen when a user turns them on. The one
+difference at this revision is in the other direction: Ask **did** present under
+the reduced settings and did not in the three default runs (AX-02-F5), which is
+a race behaving like a race, not a property of the settings.
 
 What that does and does not prove, exactly: it proves the surfaces survive the
 settings. It does **not** prove that a particular spring collapses to a
@@ -581,13 +608,22 @@ The rules have a permanent red proof in `AccessibilityRuleSelfTests` (32 tests,
 each rule against a tree that violates it), and the machinery around them has
 one in `AccessibilityExactnessSelfTests` (11 tests: keys, the AX5-took-effect
 check on two identical captures, the stale-row guard in both directions). What
-those cannot show is the **lane** going red, so all three lane-level enforcement
-paths were deliberately broken and run **at the revision above**. The certified
-surfaces are not clean, so only one perturbation had to invent anything: a
-routed row was removed for the second, a row for a defect the app does not have
-was added for the third, and the first deleted two real lines of shipping source.
+those cannot show is the **lane** going red, so every lane-level enforcement path
+has been deliberately broken and run. The certified surfaces are not clean, so
+only one perturbation had to invent anything: a routed row was removed for the
+second, a row for a defect the app does not have was added for the third, and
+the first deleted two real lines of shipping source.
 
-Each perturbation's build is recorded relinking
+**Which revision each was measured at, because a red proof is evidence and
+evidence has a provenance.** Perturbations **1-3** were measured at
+`a55642a2f271defcb5b2c567c9e253e69bb2aa00` and are NOT re-run here: they need a
+rebuilt app or test bundle, and nothing between that revision and this one
+touches either — the diff is this document, `scripts/accessibility-matrix.sh`
+and the worklist gate. Perturbation **5**, the worklist gate, was measured at
+this revision, `e1126c67131abd32fe3f49f9affc74b0ffa41955`; it needs no build at
+all, which is the point of running it first.
+
+Each of 1-3's build is recorded relinking
 `ChapterFlowUITests.xctest`/`ChapterFlow.app`, and each result is the one the
 rebuilt bundle produced — see the trap below.
 
@@ -662,10 +698,53 @@ a ledger that outlives its defect makes the certificate claim damage the app no 
   revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00-dirty
 ```
 
-**4. Green again.** All three perturbations reverted and the tree clean, the
-four lane runs reported at the top of this section are that green: `PASSED`,
-`revision: a55642a2f271defcb5b2c567c9e253e69bb2aa00` with no `-dirty` suffix,
-`CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`, `routedDefects: 20 / 21 / 0`.
+**4. Green again.** All perturbations reverted and the tree clean, the four lane
+runs reported at the top of this section are that green: `PASSED`,
+`revision: e1126c67131abd32fe3f49f9affc74b0ffa41955` with no `-dirty` suffix,
+`CERTIFIED_WITH_ROUTED_DEFECTS` / `CERTIFIED`, `routedDefects: 20 / 21 / 0`,
+`worklist: … in sync (12 sites)`.
+
+**5. A worklist that stopped describing the source fails the lane.** Measured at
+this revision. This is the enforcement that replaced the compensating control
+this matrix used to claim for custom actions and never had — and note what it
+does *not* do: it does not measure an action, because no rule over a capture
+can. Three perturbations, each reverted immediately after.
+
+*A site appears in the source that nobody has hand-verified.* Added a second
+`.contextMenu` to `LibraryView`'s catalog row:
+
+```
+FAILED: the custom-action inventory no longer describes the source.
+  committed, not in source:  …/LibraryView.swift context_menu 1
+  in source, not committed:  …/LibraryView.swift context_menu 2
+```
+
+and `scripts/accessibility-matrix.sh` with the same perturbation refused before
+booting a simulator or building anything:
+
+```
+FATAL: the custom-action worklist does not describe the source.
+       The matrix will not certify against a stale hand-verification list.
+```
+
+*A site the worklist names is gone.* Source reverted; added
+`…/BookDetailView.swift context_menu 1` to the inventory:
+
+```
+  committed, not in source:  …/BookDetailView.swift context_menu 1
+```
+
+A site MOVED between files is those two failures at once, which is why the
+record is keyed on the path and not only on a count.
+
+*The scan stops measuring.* Pointed one scan root at a path that does not exist:
+
+```
+FATAL: scan root Packages/QuizFeature/SourcesMoved does not exist — the gate cannot measure.
+```
+
+exit 2 — not the vacuous "in sync" that a scan matching nothing against an
+inventory of nothing would otherwise report.
 
 > **Trap, recorded because it cost a wrong result once.** In this derived-data
 > tree a `test-without-building` run immediately after a `build-for-testing` was
