@@ -130,6 +130,48 @@ run_bounded() {
   return "${status}"
 }
 
+# --- Phase 0: which revision is this run about -------------------------------
+#
+# A lane result is a statement about a REVISION, and this package has already
+# published one that was not: measurements taken hours before the commit that
+# changed the sources they were cited for. A log that does not name the revision
+# it ran on cannot be checked against a commit time by the next reader, so it
+# can be re-cited forever.
+#
+# So the log says it, at the start and again at the end, and the two have to
+# match: a lane whose sources moved under it (a checkout, an edit, another
+# session's commit) measured neither revision cleanly and says so instead of
+# reporting the later one. A dirty tree is reported too — that run certifies no
+# commit at all, because what it measured is not in one.
+#
+# What this does NOT do: it cannot tell whether the BUILD it ran came from those
+# sources. That is the freshness problem, and phase 3 is what addresses it.
+revision_fingerprint() {
+  printf '%s %s\n' \
+    "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+    "$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+}
+
+REVISION_STATUS=0
+run_bounded 60 "revision fingerprint" revision_fingerprint \
+  > "${WORK_DIR}/revision-start.txt" || REVISION_STATUS=$?
+REVISION_START="$(sed -n 1p "${WORK_DIR}/revision-start.txt" 2>/dev/null || true)"
+if [ "${REVISION_STATUS}" -ne 0 ] || [ -z "${REVISION_START}" ]; then
+  echo "FAIL: could not read the revision this run is about (exit ${REVISION_STATUS})." >&2
+  echo "      A result that cannot name its revision cannot certify one." >&2
+  exit 1
+fi
+REVISION_HEAD="${REVISION_START% *}"
+REVISION_DIRTY="${REVISION_START##* }"
+
+echo "Revision under test: ${REVISION_HEAD}"
+echo "  committed:         $(git show -s --format=%cI "${REVISION_HEAD}" 2>/dev/null || echo unknown)"
+echo "  lane started:      $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [ "${REVISION_DIRTY}" != "0" ]; then
+  echo "  WARNING: ${REVISION_DIRTY} modified path(s) in the working tree. This run"
+  echo "           measures those modifications, so it certifies NO commit."
+fi
+
 # --- Phase 1: which simulator, and is it even an iPad ------------------------
 
 lookup_device() {
@@ -537,6 +579,36 @@ fi
 # reading the failure, not a reward for passing.
 run_bounded "${SETTINGS_TIMEOUT}" "certification check" \
   assert_the_run_certified_something "${LOG}" || FAILURES=1
+
+# --- Phase 6: the revision this run is allowed to be cited for ---------------
+#
+# Read again, and required to be what it was at the start. A checkout, an edit
+# or another session committing mid-run means the build, the test phase and the
+# plist read did not all come from one revision, and a number that cannot be
+# attributed to a revision is not evidence about one.
+REVISION_END_STATUS=0
+run_bounded 60 "revision fingerprint (end)" revision_fingerprint \
+  > "${WORK_DIR}/revision-end.txt" || REVISION_END_STATUS=$?
+REVISION_END="$(sed -n 1p "${WORK_DIR}/revision-end.txt" 2>/dev/null || true)"
+
+echo "  lane finished:     $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [ "${REVISION_END_STATUS}" -ne 0 ] || [ -z "${REVISION_END}" ]; then
+  echo "FAIL: could not re-read the revision at the end of the run (exit" >&2
+  echo "      ${REVISION_END_STATUS}) — this result cannot be attributed." >&2
+  FAILURES=1
+elif [ "${REVISION_END}" != "${REVISION_START}" ]; then
+  echo "FAIL: the working tree moved during this run." >&2
+  echo "      start: ${REVISION_START}" >&2
+  echo "      end:   ${REVISION_END}" >&2
+  echo "      (each line is 'HEAD modified-path-count'.) The phases of this run" >&2
+  echo "      did not all measure one revision, so it certifies none of them." >&2
+  FAILURES=1
+elif [ "${REVISION_DIRTY}" != "0" ]; then
+  echo "This run measured ${REVISION_HEAD} PLUS ${REVISION_DIRTY} uncommitted path(s):"
+  echo "  it certifies no commit. Commit, then re-run, before citing it."
+else
+  echo "This run certifies ${REVISION_HEAD} (clean tree, unchanged for the whole run)."
+fi
 
 if [ "${LANE_STATUS}" -ne 0 ]; then exit "${LANE_STATUS}"; fi
 exit "${FAILURES}"

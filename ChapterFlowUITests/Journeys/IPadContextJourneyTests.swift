@@ -252,7 +252,11 @@ final class IPadContextJourneyTests: JourneyTestCase {
     }
 
     /// The names the shell publishes for its five primary tabs.
-    static let primaryTabs = ["Home", "Library", "Reviews", "Profile", "Settings"]
+    ///
+    /// The robot's list, not a second copy of it: `waitForShell` gates on the
+    /// same five, and two lists that can drift are two chances to assert on a
+    /// name the app no longer uses.
+    static let primaryTabs = JourneyRobot.primaryTabTitles
 
     /// The labels `IPadKeyboardShortcutsView` puts on its zero-opacity buttons.
     static let shortcutHostLabels = primaryTabs + ["Search"]
