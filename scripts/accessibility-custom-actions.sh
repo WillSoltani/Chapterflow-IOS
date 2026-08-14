@@ -28,9 +28,29 @@
 # composes them. Other packages are out of scope and named as such in the doc,
 # rather than being silently unscanned.
 #
+# WHAT IT CANNOT SEE, STATED HERE BECAUSE THE DOC STATES IT TOO.
+#
+# The set of sites is DERIVED by matching a closed list of literal patterns
+# (`--patterns` prints it) against `*.swift` under a closed list of roots. It is
+# therefore complete only with respect to that derivation, and three things are
+# outside it by construction:
+#
+#   * GRANULARITY. The record is (file, mechanism, occurrences). A second
+#     destructive item added INSIDE an existing `.contextMenu` is not a new
+#     occurrence, and a component whose menu is already recorded gaining a new
+#     call site on a new surface is not a new occurrence either. The gate counts
+#     PLACES THAT DECLARE A MECHANISM, not actions and not surfaces.
+#   * FORM. The patterns match text. A mechanism spelled some way they do not
+#     match — split over lines, reached through a local wrapper whose name is
+#     the wrapper's, or an API added to SwiftUI/UIKit after this revision — is
+#     invisible. (They also match text in comments and string literals, which
+#     shows up as drift and is resolved by hand.)
+#   * SCOPE. Only the roots below are scanned.
+#
 # Usage:
 #   scripts/accessibility-custom-actions.sh            # check (exit 1 on drift)
 #   scripts/accessibility-custom-actions.sh --update   # rewrite the inventory
+#   scripts/accessibility-custom-actions.sh --patterns # print the derivation
 #
 # Exit codes: 0 in sync · 1 drift · 2 the gate could not measure.
 #
@@ -41,7 +61,21 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 2
 
 INVENTORY_FILE="scripts/accessibility-custom-actions-inventory.txt"
+
+# Strict, because `--updat` used to fall through to a check that exited 0: a
+# typo that reads as "the inventory was regenerated and is in sync".
+if [ $# -gt 1 ]; then
+  echo "FATAL: one argument at most; got $#." >&2
+  exit 2
+fi
 MODE="${1:-check}"
+case "$MODE" in
+  check | --check | --update | --patterns) ;;
+  *)
+    echo "FATAL: unknown argument '${MODE}' — expected --update, --patterns or nothing." >&2
+    exit 2
+    ;;
+esac
 
 # Roots that back a certified surface (docs/ACCESSIBILITY-MATRIX.md → "Certified
 # surfaces"), plus the app host that composes them.
@@ -57,19 +91,53 @@ SCAN_ROOTS=(
 )
 
 # Mechanism id -> extended regex. Ids key the inventory file, so keep them
-# stable. Every one of these creates a user action that a plain tap on the
-# element does not perform.
-MECHANISM_IDS=(context_menu swipe_actions accessibility_action long_press drag_and_drop raw_gesture)
+# stable. Every one of these creates a user affordance that a plain tap on the
+# element does not reach.
+#
+# This list is CLOSED and finite, and that is the bound on everything this gate
+# claims — `--patterns` prints it verbatim so the doc's statement of the bound
+# can be checked against the code rather than trusted
+# (scripts/tests/test_ci_accessibility_lane.py).
+#
+# Several of these currently match nothing in the scanned roots. They are
+# guards against a mechanism arriving, not evidence that one is there; the count
+# that is evidence is the row/site total the gate prints, and the doc says which
+# families contribute to it.
+MECHANISM_IDS=(
+  context_menu
+  long_press_menu
+  swipe_actions
+  list_edit_action
+  accessibility_action
+  long_press
+  drag_and_drop
+  raw_gesture
+  multi_tap
+  pull_to_refresh
+  uikit_interaction
+)
 mechanism_regex() {
   case "$1" in
     context_menu)         printf '%s' '\.contextMenu[ ({]' ;;
+    long_press_menu)      printf '%s' 'primaryAction: *\{' ;;
     swipe_actions)        printf '%s' '\.swipeActions[ ({]' ;;
-    accessibility_action) printf '%s' '\.accessibilityActions?\(|\.accessibilityActions? *\{|accessibilityAdjustableAction' ;;
+    list_edit_action)     printf '%s' '\.onDelete\(|\.onMove\(' ;;
+    accessibility_action) printf '%s' '\.accessibilityActions?\(|\.accessibilityActions? *\{|accessibilityAdjustableAction|accessibilityCustomActions' ;;
     long_press)           printf '%s' 'onLongPressGesture|LongPressGesture\(' ;;
-    drag_and_drop)        printf '%s' '\.draggable\(|\.dropDestination\(|\.onDrag[ ({]' ;;
+    drag_and_drop)        printf '%s' '\.draggable\(|\.dropDestination\(|\.onDrag[ ({]|\.onDrop\(' ;;
     raw_gesture)          printf '%s' '\.gesture\(|\.simultaneousGesture\(|\.highPriorityGesture\(' ;;
+    multi_tap)            printf '%s' '\.onTapGesture\(count:' ;;
+    pull_to_refresh)      printf '%s' '\.refreshable[ ({]' ;;
+    uikit_interaction)    printf '%s' 'UIContextMenuInteraction|addGestureRecognizer\(' ;;
   esac
 }
+
+if [ "$MODE" = "--patterns" ]; then
+  for mechanism_id in "${MECHANISM_IDS[@]}"; do
+    printf '%s %s\n' "$mechanism_id" "$(mechanism_regex "$mechanism_id")"
+  done
+  exit 0
+fi
 
 # ── Refuse to measure nothing ────────────────────────────────────────────────
 # A scan whose roots have moved would match zero sites and read as "in sync"
@@ -120,6 +188,18 @@ CURRENT="$(current_sites)"
 # the counts, which is how many places a hand-verifier has to visit.
 ROW_COUNT="$(printf '%s\n' "$CURRENT" | grep -c . | tr -d ' ')"
 SITE_COUNT="$(printf '%s\n' "$CURRENT" | awk '{ total += $3 } END { print total + 0 }')"
+PATTERN_COUNT="${#MECHANISM_IDS[@]}"
+ROOT_COUNT="${#SCAN_ROOTS[@]}"
+
+# A scan that matched nothing is a vacuous pass, and it would be the loudest
+# possible one: it compares equal to an inventory that is also empty and prints
+# "in sync". The roots were checked above; this checks the result.
+if [ "$ROW_COUNT" -eq 0 ] || [ "$SITE_COUNT" -eq 0 ]; then
+  echo "FATAL: the scan matched no custom-action site anywhere in ${ROOT_COUNT} roots." >&2
+  echo "       The app has always had some, so this is the gate breaking, not the" >&2
+  echo "       app losing them. Refusing to report a vacuous 'in sync'." >&2
+  exit 2
+fi
 
 write_inventory() {
   {
@@ -151,7 +231,10 @@ fi
 COMMITTED="$(grep -v '^#' "$INVENTORY_FILE" | grep -v '^[[:space:]]*$' | LC_ALL=C sort)"
 
 if [ "$CURRENT" = "$COMMITTED" ]; then
-  echo "accessibility custom-action inventory: in sync (${ROW_COUNT} rows, ${SITE_COUNT} sites)"
+  # The line that lands in every certificate, so it states its own bound: a
+  # reader must not have to open this script to learn that "in sync" means "for
+  # the places these patterns can see", not "for every action the app offers".
+  echo "accessibility custom-action inventory: in sync (${ROW_COUNT} rows, ${SITE_COUNT} sites; derived by ${PATTERN_COUNT} patterns over ${ROOT_COUNT} roots — places that declare a mechanism, not actions and not surfaces)"
   exit 0
 fi
 

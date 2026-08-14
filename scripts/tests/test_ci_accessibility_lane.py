@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""Guard tests for the WP-AX-02 accessibility lane.
+
+A lane is a claim, and these are the tests that stop it lying about itself.
+Three failure modes, each pinned here so removing the guard turns a test red
+rather than turning the lane quietly green:
+
+  (a) THE LANE HANGS.  ``scripts/accessibility-matrix.sh --repeat`` with the
+      value omitted used to `shift 2` a one-element list, fail to shift, and
+      spin on the same argument forever: no output, no exit, 100 % of a core.
+      Every abuse case below runs under a wall clock, and a timeout here is a
+      test failure with that name on it.
+  (b) THE LANE EXITS 0 HAVING CERTIFIED NOTHING.  ``--repeat --reduced`` used
+      to swallow ``--reduced`` as the count, hand it to ``seq``, iterate zero
+      times and exit 0 after a full build.
+  (c) THE LANE CLAIMS A WIDER SCOPE THAN IT MEASURES.  The custom-action gate
+      derives its worklist from a closed list of patterns over a closed list of
+      roots; ``docs/ACCESSIBILITY-MATRIX.md`` must state that derivation
+      verbatim, so the bound cannot drift away from the code.
+
+Discovered by the CI unit-test step (`test_ci_*.py`), so these run on every PR.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX = ROOT / "scripts/accessibility-matrix.sh"
+GATE = ROOT / "scripts/accessibility-custom-actions.sh"
+GUARDS = ROOT / "scripts/lib/lane-guards.sh"
+INVENTORY = ROOT / "scripts/accessibility-custom-actions-inventory.txt"
+DOC = ROOT / "docs/ACCESSIBILITY-MATRIX.md"
+
+DOC_PATTERN_BLOCK = re.compile(
+    r"<!-- BEGIN GENERATED: scripts/accessibility-custom-actions\.sh --patterns -->\n"
+    r"```text\n(?P<body>.*?)```\n"
+    r"<!-- END GENERATED -->",
+    re.DOTALL,
+)
+
+DOC_YIELD_BLOCK = re.compile(
+    r"<!-- BEGIN GENERATED: inventory yield by mechanism -->\n"
+    r"```text\n(?P<body>.*?)```\n"
+    r"<!-- END GENERATED -->",
+    re.DOTALL,
+)
+
+# The bound every abuse case runs under. Generous, because a machine under
+# build contention is slow; far below "forever", because the point is that the
+# lane fails instead of waiting.
+ABUSE_TIMEOUT_SECONDS = 90
+
+
+def run(command: list[str], timeout: int = ABUSE_TIMEOUT_SECONDS, cwd: Path = ROOT):
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def source_guards(snippet: str, timeout: int = 60):
+    """Run one bash snippet with scripts/lib/lane-guards.sh sourced."""
+    return run(
+        ["bash", "-c", f'. "{GUARDS}"\n{snippet}'],
+        timeout=timeout,
+    )
+
+
+class LaneGuardUnitTests(unittest.TestCase):
+    """scripts/lib/lane-guards.sh, each guard on its own."""
+
+    def test_require_whole_number_accepts_a_count(self):
+        for value in ("1", "3", "42", "007"):
+            with self.subTest(value=value):
+                result = source_guards(f'require_whole_number "--repeat" "{value}" 1')
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_require_whole_number_refuses_everything_that_is_not_a_count(self):
+        for value in ("", "0", "-1", "3.5", "--reduced", "abc", "3 4", "+3"):
+            with self.subTest(value=value):
+                result = source_guards(f'require_whole_number "--repeat" "{value}" 1')
+                self.assertEqual(
+                    result.returncode,
+                    2,
+                    f"{value!r} was accepted as a count: {result.stdout}{result.stderr}",
+                )
+                self.assertIn("FATAL", result.stderr)
+
+    def test_require_repeat_count_says_what_zero_runs_would_mean(self):
+        result = source_guards('require_repeat_count "0"')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("certifies nothing", result.stderr)
+
+    def test_assert_lane_certified_passes_a_lane_that_did_what_it_claims(self):
+        result = source_guards("assert_lane_certified 3 3 9 3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_assert_lane_certified_fails_a_lane_that_certified_nothing(self):
+        result = source_guards("assert_lane_certified 0 0 0 3")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no certificate at all", result.stderr)
+
+    def test_assert_lane_certified_fails_a_short_lane(self):
+        result = source_guards("assert_lane_certified 2 3 6 3")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("2 of 3 runs completed", result.stderr)
+
+    def test_assert_lane_certified_fails_a_run_that_certified_partially(self):
+        result = source_guards("assert_lane_certified 3 3 8 3")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("certified less than it claims", result.stderr)
+
+    def test_assert_lane_certified_refuses_an_expectation_of_nothing(self):
+        result = source_guards("assert_lane_certified 3 3 0 0")
+        self.assertEqual(result.returncode, 2)
+
+    def test_assert_lane_certified_refuses_counts_that_are_not_counts(self):
+        for call in ("assert_lane_certified a 3 9 3", "assert_lane_certified 3 3 9"):
+            with self.subTest(call=call):
+                result = source_guards(call)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+    def test_bounded_run_returns_the_commands_own_status(self):
+        self.assertEqual(source_guards("bounded_run 30 probe true").returncode, 0)
+        self.assertEqual(source_guards("bounded_run 30 probe false").returncode, 1)
+
+    def test_bounded_run_does_not_call_a_self_inflicted_143_a_timeout(self):
+        """The kill is recorded, not inferred from the exit status."""
+        result = source_guards("""bounded_run 30 probe bash -c 'exit 143'""")
+        self.assertEqual(result.returncode, 143)
+        self.assertNotIn("exceeded its", result.stderr)
+
+    def test_bounded_run_kills_a_command_that_outlives_its_bound(self):
+        started = time.monotonic()
+        result = source_guards("bounded_run 2 probe sleep 600", timeout=60)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
+        self.assertIn("exceeded its 2s bound", result.stderr)
+        self.assertLess(elapsed, 45, "the bound fired, but far too late to be a bound")
+
+    def test_bounded_run_refuses_a_bound_that_would_never_fire(self):
+        for call in ("bounded_run 0 probe true", "bounded_run abc probe true",
+                     'bounded_run "" probe true', "bounded_run 30 probe"):
+            with self.subTest(call=call):
+                result = source_guards(call)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
+class MatrixArgumentTests(unittest.TestCase):
+    """scripts/accessibility-matrix.sh, at the call sites.
+
+    Every case here must be refused BEFORE the lane boots a simulator or builds
+    anything, which is also what keeps these tests cheap enough to run in CI.
+    """
+
+    def refuse(self, arguments: list[str], expected_message: str):
+        try:
+            result = run(["bash", str(MATRIX), *arguments])
+        except subprocess.TimeoutExpired:
+            self.fail(
+                f"`accessibility-matrix.sh {' '.join(arguments)}` did not terminate "
+                f"within {ABUSE_TIMEOUT_SECONDS}s. A gate that hangs reports nothing; "
+                "it must fail instead."
+            )
+        self.assertEqual(
+            result.returncode,
+            2,
+            f"expected exit 2, got {result.returncode}\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+        self.assertIn(expected_message, result.stderr)
+        # Nothing expensive may have started: a lane that builds and then
+        # refuses has already spent the twenty minutes.
+        self.assertNotIn("building for testing", result.stdout)
+        self.assertNotIn("accessibility matrix:", result.stdout)
+
+    def test_repeat_with_no_value_fails_instead_of_spinning_forever(self):
+        self.refuse(["--repeat"], "--repeat needs a count")
+
+    def test_repeat_does_not_swallow_the_following_option(self):
+        self.refuse(["--repeat", "--reduced"], "--repeat needs a whole number")
+
+    def test_repeat_zero_is_a_lane_that_would_certify_nothing(self):
+        self.refuse(["--repeat", "0"], "--repeat must be at least 1")
+
+    def test_repeat_refuses_every_count_that_is_not_one(self):
+        for value in ("-3", "abc", "1.5", "", " "):
+            with self.subTest(value=value):
+                self.refuse(["--repeat", value], "--repeat needs a whole number")
+
+    def test_repeat_equals_form_is_validated_too(self):
+        self.refuse(["--repeat=0"], "--repeat must be at least 1")
+        self.refuse(["--repeat=x"], "--repeat needs a whole number")
+
+    def test_an_unfireable_wall_clock_is_refused(self):
+        for variable in ("CF_AX_BOOT_TIMEOUT", "CF_AX_BUILD_TIMEOUT", "CF_AX_RUN_TIMEOUT"):
+            with self.subTest(variable=variable):
+                result = run(
+                    ["bash", "-c", f'{variable}=0 bash "{MATRIX}" --repeat 1']
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(variable, result.stderr)
+
+    def test_an_unknown_argument_is_refused(self):
+        result = run(["bash", str(MATRIX), "--reduce"])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown argument", result.stderr)
+
+    def test_help_describes_the_bounds_it_actually_applies(self):
+        result = run(["bash", str(MATRIX), "--help"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in ("--repeat", "CF_AX_BUILD_TIMEOUT", "CF_AX_RUN_TIMEOUT",
+                         "CF_AX_BOOT_TIMEOUT"):
+            self.assertIn(expected, result.stdout)
+
+    def test_the_lane_asserts_its_own_post_condition(self):
+        """The call site, not only the guard: a zero-run loop must not reach exit 0."""
+        source = MATRIX.read_text(encoding="utf-8")
+        self.assertIn("assert_lane_certified", source)
+        self.assertNotIn(
+            'seq 1 "$REPEAT"',
+            source,
+            "seq counts DOWN on BSD when the end is below the start, and errors to "
+            "an empty list otherwise — the run count must not come from it",
+        )
+
+
+class CustomActionGateTests(unittest.TestCase):
+    """scripts/accessibility-custom-actions.sh — the worklist derivation."""
+
+    SCAN_ROOTS = (
+        "Packages/LibraryFeature/Sources",
+        "Packages/ReaderFeature/Sources",
+        "Packages/QuizFeature/Sources",
+        "Packages/AIFeature/Sources",
+        "Packages/EngagementFeature/Sources",
+        "Packages/AppFeature/Sources",
+        "Packages/DesignSystem/Sources",
+        "ChapterFlow",
+    )
+
+    def patterns(self) -> list[tuple[str, str]]:
+        result = run(["bash", str(GATE), "--patterns"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = []
+        for line in result.stdout.splitlines():
+            if not line.strip():
+                continue
+            mechanism, _, regex = line.partition(" ")
+            rows.append((mechanism, regex))
+        return rows
+
+    def test_the_scan_roots_this_test_knows_are_the_scan_roots_the_gate_uses(self):
+        source = GATE.read_text(encoding="utf-8")
+        declared = re.search(r"SCAN_ROOTS=\((.*?)\n\)", source, re.DOTALL)
+        self.assertIsNotNone(declared)
+        found = [
+            line.split("#")[0].strip()
+            for line in declared.group(1).splitlines()
+            if line.split("#")[0].strip()
+        ]
+        self.assertEqual(list(self.SCAN_ROOTS), found)
+
+    def test_the_derivation_is_a_closed_non_empty_list(self):
+        rows = self.patterns()
+        self.assertGreaterEqual(len(rows), 6)
+        self.assertEqual(len({mechanism for mechanism, _ in rows}), len(rows))
+        for mechanism, regex in rows:
+            self.assertTrue(regex.strip(), f"{mechanism} has no pattern")
+
+    def test_the_document_states_the_derivation_verbatim(self):
+        """The bound a reader is given must be the bound the code applies."""
+        block = DOC_PATTERN_BLOCK.search(DOC.read_text(encoding="utf-8"))
+        self.assertIsNotNone(
+            block,
+            "docs/ACCESSIBILITY-MATRIX.md no longer carries the generated "
+            "`--patterns` block, so its statement of the bound is unchecked",
+        )
+        printed = run(["bash", str(GATE), "--patterns"]).stdout
+        self.assertEqual(block.group("body"), printed)
+
+    def test_the_gate_is_in_sync_and_the_pass_is_not_vacuous(self):
+        result = run(["bash", str(GATE)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        counted = re.search(r"in sync \((\d+) rows, (\d+) sites", result.stdout)
+        self.assertIsNotNone(counted, result.stdout)
+        rows, sites = int(counted.group(1)), int(counted.group(2))
+        self.assertGreater(rows, 0, "a scan matching nothing is a vacuous pass")
+        self.assertGreaterEqual(sites, rows)
+
+    def test_the_document_reports_what_each_pattern_actually_finds(self):
+        """A pattern that finds nothing is a guard, not evidence — and the page
+        must say which is which, from the file rather than from memory."""
+        records = [
+            line.split()
+            for line in INVENTORY.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        yields = {mechanism: [0, 0] for mechanism, _ in self.patterns()}
+        for record in records:
+            self.assertIn(record[1], yields, f"{record[1]} is not a declared mechanism")
+            yields[record[1]][0] += 1
+            yields[record[1]][1] += int(record[2])
+        expected = "".join(
+            f"{mechanism} rows={counts[0]} sites={counts[1]}\n"
+            for mechanism, counts in sorted(yields.items())
+        )
+        expected += f"TOTAL rows={len(records)} sites={sum(int(r[2]) for r in records)}\n"
+        block = DOC_YIELD_BLOCK.search(DOC.read_text(encoding="utf-8"))
+        self.assertIsNotNone(block, "the doc no longer states each pattern's yield")
+        self.assertEqual(block.group("body"), expected)
+
+    def test_the_gate_agrees_with_the_inventory_it_is_checked_against(self):
+        """The totals the lane prints are the totals the committed record holds."""
+        records = [
+            line.split()
+            for line in INVENTORY.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        printed = run(["bash", str(GATE)]).stdout
+        counted = re.search(r"in sync \((\d+) rows, (\d+) sites", printed)
+        self.assertIsNotNone(counted, printed)
+        self.assertEqual(
+            (int(counted.group(1)), int(counted.group(2))),
+            (len(records), sum(int(record[2]) for record in records)),
+        )
+
+    def test_arguments_are_refused_rather_than_treated_as_a_check(self):
+        for arguments in (["--updat"], ["--update", "extra"], ["nonsense"]):
+            with self.subTest(arguments=arguments):
+                result = run(["bash", str(GATE), *arguments])
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
+class CustomActionGateFixtureTests(unittest.TestCase):
+    """The gate against synthetic trees, so red is proved rather than asserted."""
+
+    def build_fixture(self, root: Path, sources: dict[str, str]) -> None:
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts/accessibility-custom-actions.sh").write_text(
+            GATE.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        for scan_root in CustomActionGateTests.SCAN_ROOTS:
+            directory = root / scan_root
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "Placeholder.swift").write_text(
+                "// no custom action here\n", encoding="utf-8"
+            )
+        for relative, body in sources.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+    def gate(self, root: Path, *arguments: str):
+        return run(
+            ["bash", str(root / "scripts/accessibility-custom-actions.sh"), *arguments],
+            cwd=root,
+        )
+
+    def test_every_pattern_in_the_derivation_produces_a_row(self):
+        """A pattern nobody can make fire is a pattern that guards nothing."""
+        samples = {
+            "context_menu": ".contextMenu { Button(\"x\") {} }",
+            "long_press_menu": "Menu(\"x\") {} primaryAction: { tap() }",
+            "swipe_actions": ".swipeActions { Button(\"Delete\") {} }",
+            "list_edit_action": ".onDelete(perform: remove)",
+            "accessibility_action": ".accessibilityAction(named: \"Share\") {}",
+            "long_press": ".onLongPressGesture { reveal() }",
+            "drag_and_drop": ".draggable(url)",
+            "raw_gesture": ".gesture(DragGesture())",
+            "multi_tap": ".onTapGesture(count: 2) { zoom() }",
+            "pull_to_refresh": ".refreshable { await reload() }",
+            "uikit_interaction": "view.addGestureRecognizer(recognizer)",
+        }
+        declared = [mechanism for mechanism, _ in CustomActionGateTests().patterns()]
+        self.assertEqual(
+            sorted(samples), sorted(declared),
+            "a mechanism was added or removed without a sample that makes it fire",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for mechanism, snippet in samples.items():
+                with self.subTest(mechanism=mechanism):
+                    self.build_fixture(
+                        root,
+                        {
+                            "Packages/LibraryFeature/Sources/Probe.swift":
+                                f"// probe\nfunc body() {{ Text(\"x\")\n    {snippet}\n}}\n"
+                        },
+                    )
+                    self.gate(root, "--update")
+                    recorded = (
+                        root / "scripts/accessibility-custom-actions-inventory.txt"
+                    ).read_text(encoding="utf-8")
+                    self.assertIn(
+                        f"Packages/LibraryFeature/Sources/Probe.swift {mechanism} 1",
+                        recorded,
+                    )
+
+    def test_a_second_occurrence_on_one_line_is_a_second_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.build_fixture(
+                root,
+                {"Packages/LibraryFeature/Sources/Probe.swift":
+                 "Text(\"x\").contextMenu { a() }.contextMenu { b() }\n"},
+            )
+            self.gate(root, "--update")
+            recorded = (
+                root / "scripts/accessibility-custom-actions-inventory.txt"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Probe.swift context_menu 2", recorded)
+
+    def test_drift_fails_in_both_directions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.build_fixture(
+                root,
+                {"Packages/LibraryFeature/Sources/Probe.swift":
+                 "Text(\"x\").contextMenu { a() }\n"},
+            )
+            self.gate(root, "--update")
+            self.assertEqual(self.gate(root).returncode, 0)
+
+            # A site appears.
+            (root / "Packages/LibraryFeature/Sources/Probe.swift").write_text(
+                "Text(\"x\").contextMenu { a() }\nText(\"y\").swipeActions { b() }\n",
+                encoding="utf-8",
+            )
+            added = self.gate(root)
+            self.assertEqual(added.returncode, 1)
+            self.assertIn("in source, not committed", added.stderr)
+
+            # A site the worklist names is gone.
+            self.gate(root, "--update")
+            (root / "Packages/LibraryFeature/Sources/Probe.swift").write_text(
+                "Text(\"x\").contextMenu { a() }\n", encoding="utf-8"
+            )
+            removed = self.gate(root)
+            self.assertEqual(removed.returncode, 1)
+            self.assertIn("committed, not in source", removed.stderr)
+
+    def test_a_scan_that_can_measure_nothing_fails_rather_than_matching_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.build_fixture(
+                root,
+                {"Packages/LibraryFeature/Sources/Probe.swift":
+                 "Text(\"x\").contextMenu { a() }\n"},
+            )
+            self.gate(root, "--update")
+
+            # A root that moved.
+            moved = root / "Packages/QuizFeature/Sources"
+            moved.rename(root / "Packages/QuizFeature/SourcesMoved")
+            gone = self.gate(root)
+            self.assertEqual(gone.returncode, 2)
+            self.assertIn("cannot measure", gone.stderr)
+            (root / "Packages/QuizFeature/SourcesMoved").rename(moved)
+
+            # A root that holds no Swift.
+            for swift in (root / "Packages/QuizFeature/Sources").glob("*.swift"):
+                swift.unlink()
+            empty = self.gate(root)
+            self.assertEqual(empty.returncode, 2)
+            self.assertIn("holds no Swift source", empty.stderr)
+
+    def test_a_tree_with_no_site_at_all_is_refused_not_reported_in_sync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.build_fixture(root, {})
+            (root / "scripts/accessibility-custom-actions-inventory.txt").write_text(
+                "# empty\n", encoding="utf-8"
+            )
+            vacuous = self.gate(root)
+            self.assertEqual(vacuous.returncode, 2, vacuous.stdout + vacuous.stderr)
+            self.assertIn("vacuous", vacuous.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

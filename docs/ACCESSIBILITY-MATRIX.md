@@ -19,11 +19,19 @@ scripts/accessibility-matrix.sh --repeat 3     # stability: three consecutive ru
 
 scripts/accessibility-custom-actions.sh        # the worklist gate, run first by
                                                # the matrix and standalone in a second
+scripts/accessibility-custom-actions.sh --patterns   # print the derivation it uses
 ```
 
 Certificates, logs and derived data are written **outside the checkout** (default
 `../<checkout>-lane/accessibility-matrix`), so running the matrix never dirties
 the working tree.
+
+`--repeat` takes a whole number of at least 1 and refuses anything else at parse
+time, before a simulator or a build. Every long step runs under a wall clock —
+`CF_AX_BOOT_TIMEOUT` (300 s), `CF_AX_BUILD_TIMEOUT` (2400 s), `CF_AX_RUN_TIMEOUT`
+(3600 s) — and a step that exceeds its bound is killed and fails the lane. The
+bounds are printed in every certificate. Why both of those are enforcement and
+not hygiene is in "The lane's own two failure modes" below.
 
 The lane refuses to produce a certificate it cannot bind:
 
@@ -33,7 +41,44 @@ The lane refuses to produce a certificate it cannot bind:
 | Environment | The script sets the accessibility settings and declares them; the test **reads the device** (`UIAccessibility`, `UITraitCollection`) and fails on any disagreement in either direction. | "Reduce Motion honoured" resting on a `simctl` command having been typed. |
 | Dynamic Type | Both sizes are pinned by launch argument, and the AX5 pass must prove it took effect by laying out taller than the default pass. | "Certified through AX5" meaning "AX5 was asked for". |
 | Routing | Every finding must match an exact `AccessibilityLedger` row (surface + rule + element), and the element key is **unique inside the capture it came from**. Rows that no longer reproduce fail the lane too. | A suppression list that grows into a green run over a broken app; one row quietly absorbing a second control that merely shares an identifier. |
-| Worklist | `scripts/accessibility-custom-actions.sh` runs **before** the build, fails the lane when the source's custom-action sites drift from the committed inventory in either direction, and its result is stamped into every certificate as `worklist:`. It is the *only* thing enforced about the actions a capture cannot see — see "Actions the matrix cannot see". | A hand-verification list that silently stops describing the app, so a certificate reads as covering what nobody has looked at. |
+| Worklist | `scripts/accessibility-custom-actions.sh` runs **before** the build, fails the lane when the source's custom-action sites drift from the committed inventory in either direction, and its result is stamped into every certificate as `worklist:`. It is the *only* thing enforced about the actions a capture cannot see — see "Actions the matrix cannot see". | A hand-verification list that silently stops describing the app **for the mechanisms its patterns match, in the roots it scans, at the granularity of a declaration site**. Explicitly NOT removed: an action added inside a mechanism already recorded, a recorded component gaining a new surface, or a mechanism spelled in a form no pattern matches — see "What the gate derives, and what it cannot". |
+| Liveness | Every argument is validated before any expensive work; every long step (boot, build, each test run) runs under a wall clock that kills it and fails; and after the loop the lane asserts that it completed every run it was asked for and that each one certified (`scripts/lib/lane-guards.sh`). | A lane that hangs instead of failing, and a lane that exits 0 having certified nothing. Both were real: see red proofs **6** and **7**. |
+
+### The lane's own two failure modes
+
+A lane is a claim, and a claim can fail in ways that are not "it went red". Both
+of these were reachable in `scripts/accessibility-matrix.sh` until this
+revision, and both came from one line of argument parsing
+(`--repeat) REPEAT="${2:-1}"; shift 2`):
+
+- **It could hang instead of failing.** `scripts/accessibility-matrix.sh --repeat`
+  with the value omitted left one argument on the list; `shift 2` fails on a
+  one-element list and does **not** shift, so the loop spun on the same argument
+  forever — no output, no exit code, 100 % of a core. A hang is worse than a
+  failure, because on a shared machine it reads as "still running" for as long
+  as anyone will wait.
+- **It could exit 0 having certified nothing.** `--repeat --reduced` consumed
+  `--reduced` as the count. The count then reached `seq 1 --reduced`, which
+  errors to an empty list, so the run loop executed **zero** times — after
+  running the worklist gate, booting a simulator and building the whole app and
+  test bundle. Exit status 0, no test executed, no certificate emitted, tree
+  clean. That is the failure mode this entire package exists to prevent,
+  present in the lane that enforces it.
+
+What is enforced now, in `scripts/lib/lane-guards.sh` and pinned by
+`scripts/tests/test_ci_accessibility_lane.py` (33 tests, run in CI by the
+existing `test_ci_*.py` step):
+
+| Guard | What it makes impossible |
+|---|---|
+| `require_repeat_count` at the parse site, and again after parsing | A run count that is not a whole number ≥ 1. Empty, `0`, `-3`, `1.5`, `abc` and a following option are all exit 2, before a simulator or a build. |
+| `bounded_run` around simulator boot, `build-for-testing` and each test run | An unbounded wait. The step is killed at its bound and the lane fails with 124. The bounds are named in every certificate, and a bound that could never fire (`0`, empty, non-numeric) is itself refused. |
+| `assert_lane_certified` after the loop | Exit 0 over fewer runs than were asked for, fewer certificates than runs × certifying classes, or no certificate at all — however a future edit reintroduces it. |
+| The loop counts with shell arithmetic, not `seq` | A run count decided by BSD `seq`, which counts DOWN when the end is below the start and errors to an empty list otherwise. |
+
+The positive case is not asserted from a unit test, because a unit test cannot
+run the lane: it is the `--repeat 3` run reported under "Result at the certified
+revision", which is the same parser accepting a real count.
 
 ### How an element is named
 
@@ -169,8 +214,10 @@ Stated because a claim of exhaustiveness has to be exhaustive.
   taken. The gap is uncompensated at runtime, it is not hypothetical
   (**AX-02-F7** is an action on a certified surface with no plain-tap control at
   all), and what covers it is a **hand check**. See "Actions the matrix cannot
-  see" below for the worklist, the procedure, and the one thing about it that a
-  lane does enforce.
+  see" below for the worklist, the procedure, the one thing about it that a lane
+  does enforce — and, under "What the gate derives, and what it cannot", the
+  exact bound on that one thing, which is narrower than the worklist's own
+  heading suggests.
 - **Truncation is not observable.** A truncated `Text` reports its full label, so
   "truncated to meaninglessness" cannot be measured from the accessibility tree.
   What IS measured at AX5: nothing clipped off the side, nothing collapsed to
@@ -247,35 +294,124 @@ mention the worklist reads identically whether the gate ran and passed or was
 never run at all.
 
 So the guarantee is precisely: **the hand-verification worklist below is a
-complete and current list of the places that need one.** It is not a claim that
-any of them was verified, that the actions are announced, that they are named in
-human words, or that a plain tap reaches them. Nothing on this lane checks any
-of that, and the gate would be green on an app whose every context menu was
-silent to VoiceOver.
+complete and current list of the places that declare one of the mechanisms in
+the derivation below, in the roots it scans.** It is not a claim that any of
+them was verified, that the actions are announced, that they are named in human
+words, or that a plain tap reaches them. Nothing on this lane checks any of
+that, and the gate would be green on an app whose every context menu was silent
+to VoiceOver.
 
-"Places" means files and mechanisms, at the granularity the gate records. The
+The qualifier in that sentence is not throat-clearing, and the previous revision
+of this page did not carry it — it said "a complete and current list of the
+places that need one", full stop, over a derivation that could not see three
+quarters of what it now lists. Widening the derivation at this revision added
+**sixteen** places the "complete" list had never named, three of them on
+certified surfaces. That is what an unstated bound costs, so the bound is stated
+next, exactly.
+
+### What the gate derives, and what it cannot
+
+The gate does not read Swift. It matches a **closed list of literal patterns**
+against `*.swift` under a **closed list of roots**, excluding `/Tests/` and
+`/.build/`, and records one row per (file, mechanism) with a count of
+occurrences. The patterns are printed by the gate itself
+(`scripts/accessibility-custom-actions.sh --patterns`) and reproduced here
+verbatim — `scripts/tests/test_ci_accessibility_lane.py` fails if these two ever
+disagree, so this block cannot become a description of a derivation that is no
+longer the one running:
+
+<!-- BEGIN GENERATED: scripts/accessibility-custom-actions.sh --patterns -->
+```text
+context_menu \.contextMenu[ ({]
+long_press_menu primaryAction: *\{
+swipe_actions \.swipeActions[ ({]
+list_edit_action \.onDelete\(|\.onMove\(
+accessibility_action \.accessibilityActions?\(|\.accessibilityActions? *\{|accessibilityAdjustableAction|accessibilityCustomActions
+long_press onLongPressGesture|LongPressGesture\(
+drag_and_drop \.draggable\(|\.dropDestination\(|\.onDrag[ ({]|\.onDrop\(
+raw_gesture \.gesture\(|\.simultaneousGesture\(|\.highPriorityGesture\(
+multi_tap \.onTapGesture\(count:
+pull_to_refresh \.refreshable[ ({]
+uikit_interaction UIContextMenuInteraction|addGestureRecognizer\(
+```
+<!-- END GENERATED -->
+
+What each pattern actually finds, because a pattern matching zero items is a
+guard against a mechanism arriving and **not evidence that one is there** — the
+distinction the rest of this page depends on. Checked against the committed
+inventory by `test_ci_accessibility_lane.py`, so these numbers cannot drift from
+the file they describe:
+
+<!-- BEGIN GENERATED: inventory yield by mechanism -->
+```text
+accessibility_action rows=0 sites=0
+context_menu rows=7 sites=8
+drag_and_drop rows=2 sites=3
+list_edit_action rows=0 sites=0
+long_press rows=0 sites=0
+long_press_menu rows=0 sites=0
+multi_tap rows=0 sites=0
+pull_to_refresh rows=16 sites=16
+raw_gesture rows=1 sites=2
+swipe_actions rows=2 sites=4
+uikit_interaction rows=0 sites=0
+TOTAL rows=28 sites=33
+```
+<!-- END GENERATED -->
+
+Six of the eleven find nothing. The worklist is carried by five.
+
+**Therefore, three things are outside the guarantee by construction, and a
+reader has to find them by hand.**
+
+1. **Granularity — the gate counts places that declare a mechanism, not actions
+   and not surfaces.** A second `Button("Delete", role: .destructive)` added
+   *inside* the `.contextMenu` already recorded at `LibraryView.swift:305` is
+   not a new occurrence: the gate stays green and every certificate still reads
+   `in sync`, over a destructive action nobody has verified on a certified
+   surface. The same is true in the other direction: `BookCardView`'s menu is
+   recorded once, and if the card were composed onto a third surface tomorrow
+   the record would not change, though a hand-verifier would have a third place
+   to visit. **This is the sharpest limit on the page**, sharper than any regex
+   gap, because it is not a matter of writing a better pattern.
+2. **Form — the patterns match text, so a mechanism spelled a way they do not
+   match is invisible.** Split across lines, reached through a local wrapper
+   whose name is the wrapper's rather than the mechanism's, expressed through a
+   UIKit API not named above, or introduced to SwiftUI after this revision. The
+   list is closed; nothing widens it automatically. (Matching text also means
+   the patterns match inside comments and string literals — that direction
+   shows up as drift and gets resolved by hand, so it costs attention rather
+   than coverage.)
+3. **Scope — five packages are not scanned.** `SocialFeature` (whose `PairsView`
+   carries the app's only `.accessibilityActions` block, at
+   `PairsView.swift:273`), `SettingsFeature`, `OnboardingFeature`,
+   `PaywallFeature` and `NotificationsFeature`, because no surface in this
+   matrix is theirs. A custom action added there is neither certified nor listed
+   here. The eight roots that ARE scanned: `LibraryFeature`, `ReaderFeature`,
+   `QuizFeature`, `AIFeature`, `EngagementFeature`, `AppFeature`, `DesignSystem`
+   and the `ChapterFlow` app host.
+
+And one thing that is inside the guarantee but not inside the record: the
 `:305`-style line numbers in the table below are a courtesy to the reader, not
-part of the record and not enforced: they were read off the source at this
-revision and a site that only moves within its file leaves them stale with the
-gate green. What cannot go stale unnoticed is which file offers how many of
-which mechanism.
-
-Scope, stated because a claim of exhaustiveness has to be exhaustive: the scan
-roots are `LibraryFeature`, `ReaderFeature`, `QuizFeature`, `AIFeature`,
-`EngagementFeature`, `AppFeature`, `DesignSystem` and the `ChapterFlow` app
-host. `SocialFeature` — whose `PairsView` carries the app's only
-`.accessibilityActions` block, at `PairsView.swift:273` — `SettingsFeature`,
-`OnboardingFeature`, `PaywallFeature` and `NotificationsFeature` are **not**
-scanned, because no surface in this matrix is theirs. A custom action added
-there is neither certified nor listed here.
+part of it and not enforced. They were read off the source at this revision and
+a site that only moves within its file leaves them stale with the gate green.
+What cannot go stale unnoticed is which file offers how many of which mechanism.
 
 ### The worklist, at the certified revision
 
-Twelve (file, mechanism) rows, seventeen sites — the two numbers the gate itself
-prints, and since it counts occurrences the seventeen is the count it enforces,
-not a tally kept by hand alongside it. "Reaches a certified surface"
-is read from the composition, not measured, except where a routed ledger row
-proves the view was captured on that surface.
+Twenty-eight (file, mechanism) rows, thirty-three sites — the two numbers the
+gate itself prints, and since it counts occurrences the thirty-three is the
+count it enforces, not a tally kept by hand alongside it. "Reaches a certified
+surface" is read from the composition, not measured, except where a routed
+ledger row proves the view was captured on that surface.
+
+**Sixteen of these rows are new at this revision** — every `pull_to_refresh`
+row. They were not added by a change to the app; they were added by widening the
+derivation, and until this revision a page claiming a complete list did not name
+one of them. None has been hand-verified. They are listed with the rest rather
+than in a footnote, because a worklist that separates "the ones we knew about"
+from "the ones we just found" is a worklist that invites finishing the first
+half.
 
 | Site | Mechanism | Offers | Reaches a certified surface |
 |---|---|---|---|
@@ -290,6 +426,12 @@ proves the view was captured on that surface.
 | `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Save to Notebook, Copy Answer | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
 | `AIFeature` — `ConceptGraphView.swift:107-108` | `gesture` (×2) | pan, zoom | No — `ConceptGraphView` is referenced nowhere outside its own file's previews and one doc comment |
 | `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | **Delete** — destructive, full-swipe, and swipe-only | No — the notebook is not a certified surface |
+| `LibraryFeature` — `HomeView.swift:142` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Home is certified |
+| `LibraryFeature` — `LibraryView.swift:204` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Library catalog is certified |
+| `EngagementFeature` — `ReviewsView.swift` | `refreshable` | pull to re-fetch the review deck | **Yes** — `AppRootView.swift:535` builds it for the Reviews tab, which is the certified Review — hub |
+| `LibraryFeature` — `DiscoverView.swift:114` | `refreshable` | pull to re-fetch | No — `DiscoverView` is never presented (AX-02-F1) |
+| `EngagementFeature` — `NotebookView.swift` | `refreshable` | pull to re-fetch the notebook | No — not a certified surface |
+| `EngagementFeature` — `BadgesView`, `CommitmentsView`, `DailyGoalView`, `DashboardView`, `FlowPointsView`, `JourneyDetailView`, `JourneysListView`, `ScenariosView`, `SeasonalEventView`, `StreakView`, `TierView` | `refreshable` (one each, 11 rows) | pull to re-fetch that screen | No — none is a certified surface. Listed because the gate records them and the worklist must equal the record |
 
 ### What a reader must verify by hand
 
@@ -310,6 +452,16 @@ is on any lane; the revision it was last done at belongs in this section.
    performable by many of the users this matrix is for, so whatever it does must
    also be doable another way. Save-by-drop is; sharing-by-drag is the same
    question as 3.
+5. **Pull to refresh** (the sixteen `refreshable` rows, three of them on
+   certified surfaces): a pull is a gesture, not a tap. Under VoiceOver the
+   refresh must be reachable — as an action on the scroll view or by an
+   equivalent control — and under Switch Control it must be performable without
+   holding a drag. **None of the sixteen has been checked**; they entered this
+   list at this revision, when the derivation widened enough to see them.
+6. **Inside each mechanism, not just at it.** The gate records that
+   `LibraryView.swift:305` declares a context menu; it says nothing about how
+   many items that menu holds or what they do. Re-read the items at each site
+   above, because adding one is invisible to every lane on this page.
 
 ---
 
@@ -552,6 +704,13 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 ---
 
 ## Result at the certified revision
+
+> **Being re-measured.** This revision changes the lane itself — argument
+> handling, wall clocks, the post-condition assertion and the worklist
+> derivation — so nothing below has been measured on it. The numbers are
+> `38e1709`'s and are labelled as such until the commit that follows this one
+> replaces them with runs on this revision. A results section carried forward
+> across a change to the lane is a certificate for a build that never ran.
 
 Certified at **`38e1709660a9271db78de0d8c08dd5efe24b2391`** — the revision the
 certificates name. Everything below comes from lane runs on that exact revision
