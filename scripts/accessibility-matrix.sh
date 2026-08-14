@@ -52,6 +52,23 @@ done
 OUTPUT_DIR="${CF_AX_OUTPUT_DIR:-${REPO_ROOT}-lane/accessibility-matrix}"
 mkdir -p "$OUTPUT_DIR" || exit 2
 
+# ── 0. The worklist for what the matrix cannot measure ───────────────────────
+# Actions offered only through a context menu, a swipe action, an
+# `.accessibilityActions` block or a raw gesture contribute no node to any
+# capture, so no rule below can fail on one. The doc says so plainly and lists
+# them for hand-verification; this gate is what stops that list from drifting
+# away from the source. Run first because it costs a second and a stale worklist
+# invalidates a claim the certificate makes.
+# Its result goes INTO every certificate, for the reason the selectionGroups
+# line exists: a certificate that does not mention the worklist reads identically
+# whether the gate ran and passed or was never run at all.
+if ! WORKLIST="$("${REPO_ROOT}/scripts/accessibility-custom-actions.sh")"; then
+  echo "FATAL: the custom-action worklist does not describe the source." >&2
+  echo "       The matrix will not certify against a stale hand-verification list." >&2
+  exit 1
+fi
+echo "── ${WORKLIST}"
+
 # ── 1. Revision binding ───────────────────────────────────────────────────────
 REVISION="$(git rev-parse HEAD 2>/dev/null)" || {
   echo "FATAL: not a git checkout — the matrix cannot name what it certifies." >&2
@@ -196,6 +213,9 @@ for run in $(seq 1 "$REPEAT"); do
     echo "mode:        ${MODE}"
     echo "declared:    ${DECLARED:-device-defaults}"
     echo "simulator:   ${SIMULATOR}"
+    echo "worklist:    ${WORKLIST} — the actions no rule below can see are"
+    echo "             hand-verified; this line says only that the list of them"
+    echo "             still describes the source (docs/ACCESSIBILITY-MATRIX.md)"
     echo "run:         ${run}/${REPEAT} at ${stamp}"
     echo "lane status: $([ $status -eq 0 ] && echo PASSED || echo FAILED)"
     echo

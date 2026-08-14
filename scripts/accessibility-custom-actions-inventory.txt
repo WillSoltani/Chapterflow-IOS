@@ -1,0 +1,20 @@
+# WP-AX-02 — custom-action inventory: the sites the accessibility
+# matrix CANNOT see, and a reader therefore verifies by hand.
+#
+# One line per (file, mechanism): <path> <mechanism> <count>.
+# scripts/accessibility-custom-actions.sh fails when this drifts in
+# EITHER direction. Regenerate with --update, and when you do, update
+# the worklist in docs/ACCESSIBILITY-MATRIX.md in the same commit:
+# a site added here is a site nobody has hand-verified yet.
+Packages/AIFeature/Sources/AIFeature/Views/Components/AskMessageView.swift context_menu 1
+Packages/AIFeature/Sources/AIFeature/Views/ConceptGraph/ConceptGraphView.swift raw_gesture 2
+Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift swipe_actions 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/CategoryDetailView.swift context_menu 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift context_menu 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift drag_and_drop 2
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift context_menu 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift drag_and_drop 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift context_menu 2
+Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift context_menu 1
+Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotatedBlock.swift context_menu 1
+Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotationsListView.swift swipe_actions 3

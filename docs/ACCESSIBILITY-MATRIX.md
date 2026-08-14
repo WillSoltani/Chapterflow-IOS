@@ -16,6 +16,9 @@ scripts/accessibility-matrix.sh                # default settings
 scripts/accessibility-matrix.sh --reduced      # reduce motion/transparency,
                                                # increase contrast, dark appearance
 scripts/accessibility-matrix.sh --repeat 3     # stability: three consecutive runs
+
+scripts/accessibility-custom-actions.sh        # the worklist gate, run first by
+                                               # the matrix and standalone in a second
 ```
 
 Certificates, logs and derived data are written **outside the checkout** (default
@@ -30,6 +33,7 @@ The lane refuses to produce a certificate it cannot bind:
 | Environment | The script sets the accessibility settings and declares them; the test **reads the device** (`UIAccessibility`, `UITraitCollection`) and fails on any disagreement in either direction. | "Reduce Motion honoured" resting on a `simctl` command having been typed. |
 | Dynamic Type | Both sizes are pinned by launch argument, and the AX5 pass must prove it took effect by laying out taller than the default pass. | "Certified through AX5" meaning "AX5 was asked for". |
 | Routing | Every finding must match an exact `AccessibilityLedger` row (surface + rule + element), and the element key is **unique inside the capture it came from**. Rows that no longer reproduce fail the lane too. | A suppression list that grows into a green run over a broken app; one row quietly absorbing a second control that merely shares an identifier. |
+| Worklist | `scripts/accessibility-custom-actions.sh` runs **before** the build, fails the lane when the source's custom-action sites drift from the committed inventory in either direction, and its result is stamped into every certificate as `worklist:`. It is the *only* thing enforced about the actions a capture cannot see — see "Actions the matrix cannot see". | A hand-verification list that silently stops describing the app, so a certificate reads as covering what nobody has looked at. |
 
 ### How an element is named
 
@@ -148,10 +152,25 @@ Stated because a claim of exhaustiveness has to be exhaustive.
   `BookPreferencesSheet`, `ReadingAppearancePanel` and `BehaviorLoopView`, which
   are not on a certified surface — no journey in this matrix brings them on
   screen.
-- **Custom accessibility actions and the rotor are not visible to XCUITest.**
-  What the matrix enforces instead is that every interactive element is reachable
-  by a plain tap, i.e. no action requires a gesture a Switch Control or VoiceOver
-  user cannot perform.
+- **Custom accessibility actions, context menus and the rotor are not visible to
+  XCUITest, and this matrix does not compensate for that.** The previous wording
+  here claimed one — "what the matrix enforces instead is that every interactive
+  element is reachable by a plain tap" — and no rule on this page measured
+  anything of the sort. A blind spot with a fake compensation is worse than an
+  admitted one, because it reads as covered.
+
+  No rule *could* have measured it. An action offered only through
+  `.contextMenu`, `.swipeActions`, `.accessibilityActions` or a raw gesture
+  contributes **no node** to a capture: it is not an element until a long press,
+  a swipe or the VoiceOver rotor brings it up. Every rule here is a pure
+  function of a captured tree, so a control reachable only by a custom action is
+  not a control any of them can fail on, however the rule is written — which is
+  also why "add a rule that measures plain-tap reachability" was not the fix
+  taken. The gap is uncompensated at runtime, it is not hypothetical
+  (**AX-02-F7** is an action on a certified surface with no plain-tap control at
+  all), and what covers it is a **hand check**. See "Actions the matrix cannot
+  see" below for the worklist, the procedure, and the one thing about it that a
+  lane does enforce.
 - **Truncation is not observable.** A truncated `Text` reports its full label, so
   "truncated to meaninglessness" cannot be measured from the accessibility tree.
   What IS measured at AX5: nothing clipped off the side, nothing collapsed to
@@ -187,6 +206,89 @@ Stated because a claim of exhaustiveness has to be exhaustive.
   controls in fixed chrome, where there is nowhere to scroll to.
 - **Physical-device VoiceOver is `UNEVALUABLE`** on every lane that exists here:
   it needs a signed device (D2-RUNTIME-ENVIRONMENT). No estimate is offered.
+
+---
+
+## Actions the matrix cannot see
+
+The uncompensated blind spot, written out: what is not measured, what a reader
+must do instead, and the single narrow thing a lane keeps true about it.
+
+### What is enforced — and it is only the worklist
+
+`scripts/accessibility-custom-actions.sh` (run **first** by
+`scripts/accessibility-matrix.sh`, so the matrix will not certify past it) scans
+the packages that own a certified surface, plus the app host, for the six
+mechanism families that create an action a plain tap does not perform —
+`.contextMenu`, `.swipeActions`, `.accessibilityActions` /
+`accessibilityAdjustableAction`, a long press, drag-and-drop
+(`.draggable` / `.dropDestination` / `.onDrag`) and a raw `.gesture` — and
+requires the set of sites to equal `scripts/accessibility-custom-actions-inventory.txt`
+exactly. It fails in **both** directions: a site added, removed, moved between
+files or multiplied inside one file all fail, and a scan root that no longer
+exists or holds no Swift fails as `could not measure` (exit 2) rather than
+matching nothing and reading as in sync.
+
+Its result is written into **every certificate** as a `worklist:` line, for the
+same reason the `selectionGroups:` line exists: a certificate that does not
+mention the worklist reads identically whether the gate ran and passed or was
+never run at all.
+
+So the guarantee is precisely: **the hand-verification worklist below is a
+complete and current list of the places that need one.** It is not a claim that
+any of them was verified, that the actions are announced, that they are named in
+human words, or that a plain tap reaches them. Nothing on this lane checks any
+of that, and the gate would be green on an app whose every context menu was
+silent to VoiceOver.
+
+Scope, stated because a claim of exhaustiveness has to be exhaustive: the scan
+roots are `LibraryFeature`, `ReaderFeature`, `QuizFeature`, `AIFeature`,
+`EngagementFeature`, `AppFeature`, `DesignSystem` and the `ChapterFlow` app
+host. `SocialFeature` — whose `PairsView` carries the app's only
+`.accessibilityActions` block, at `PairsView.swift:273` — `SettingsFeature`,
+`OnboardingFeature`, `PaywallFeature` and `NotificationsFeature` are **not**
+scanned, because no surface in this matrix is theirs. A custom action added
+there is neither certified nor listed here.
+
+### The worklist, at the certified revision
+
+Twelve (file, mechanism) rows, seventeen sites. "Reaches a certified surface"
+is read from the composition, not measured, except where a routed ledger row
+proves the view was captured on that surface.
+
+| Site | Mechanism | Offers | Reaches a certified surface |
+|---|---|---|---|
+| `LibraryFeature` — `BookCardView.swift:76` | `contextMenu` | Open Book, Save/Remove, **Share**, **Copy Title** | Yes — measured: the card's save control is routed on both Discover surfaces |
+| `LibraryFeature` — `BookCardView.swift:81-82` | `draggable`, `dropDestination` | drag the book URL out; drop a book URL to save | Yes, same card |
+| `LibraryFeature` — `LibraryView.swift:305` | `contextMenu` | Save/Remove, Start Reading, **Share** | Yes — it wraps the catalog's card rows |
+| `LibraryFeature` — `HomeView.swift:409, :446` | `contextMenu` (×2) | Save/Remove, Open Book | Yes — it wraps Home's card rows |
+| `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
+| `LibraryFeature` — `CategoryDetailView.swift:207` | `contextMenu` | category-row actions | No — category detail is not a certified surface |
+| `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
+| `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | annotation row actions | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
+| `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | message actions | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
+| `AIFeature` — `ConceptGraphView.swift:107-108` | `gesture` (×2) | pan, zoom | No — `ConceptGraphView` is referenced nowhere outside its own file's previews and one doc comment |
+| `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | notebook row actions | No — the notebook is not a certified surface |
+
+### What a reader must verify by hand
+
+Per site above, on a device or simulator with the feature on screen. None of it
+is on any lane; the revision it was last done at belongs in this section.
+
+1. **VoiceOver, Actions rotor.** Focus the element, swipe up/down. Every action
+   the site declares must be announced, and announced in words that say what it
+   does — the rotor is where `.contextMenu` items surface, and it is the exact
+   thing `machine-label` and `unlabelled-control` cannot reach.
+2. **Switch Control.** The element must be selectable, and its actions reachable
+   from the scanner's action menu without a long press held by hand.
+3. **Plain-tap equivalence, decided rather than assumed.** For each action, is
+   the same outcome reachable by a plain tap somewhere on the same surface? Where
+   it is not, that is a product decision to take deliberately. Reading the source
+   found one that was not: **AX-02-F7**.
+4. **Drag and drop** (`BookCardView`, `ShelfCoverCard`): a drag is not
+   performable by many of the users this matrix is for, so whatever it does must
+   also be doable another way. Save-by-drop is; sharing-by-drag is the same
+   question as 3.
 
 ---
 
@@ -366,6 +468,40 @@ Source defects the qualification found. **None of them is fixed here.**
 - **Effect on this package:** the graded surface is recorded as not certified
   with the measurement and this route, in every certificate. Fixing the fixture
   is `ChapterFlow/TestSupport`'s change, not this package's.
+
+### AX-02-F7 — sharing a book is offered only inside a context menu
+
+- **Surface:** Discover — Library catalog (and, conditionally, Discover — Home).
+- **Owner:** `Packages/LibraryFeature` — `LibraryView.bookContextMenu`
+  (`LibraryView.swift:437-467`) and `BookCardView.contextMenuItems`
+  (`BookCardView.swift:115-141`).
+- **Failing expectation:** an action a certified surface offers is reachable by
+  a plain tap, or it is offered as a long-press extra deliberately and said so.
+  A user who cannot long-press cannot share a book from the catalog at all.
+- **Evidence — read from source, and named as such.** The matrix cannot measure
+  this: a context-menu item is not an element until the menu is up (see "Actions
+  the matrix cannot see"). Each catalog row is a `BookCardView` wrapped by a
+  second `.contextMenu` at `LibraryView.swift:305`. Whichever of the two iOS
+  presents, it offers **Share** — `BookCardView`'s items are Open Book / Save /
+  Share (`ShareLink`, `:130`) / Copy Title, `LibraryView`'s are Save / Start Reading /
+  Share (`UIActivityViewController`). The surface's plain-tap controls are the
+  card itself (opens the book) and the save control — the matrix captured and
+  routed both, on both Discover surfaces. Neither a share control nor a copy
+  control is on the surface in any capture this matrix has taken.
+- **Conditionally on Home:** `HomeView` wraps its rows with its own
+  `savedContextMenu` (`:409`, `:446`), whose two items — Save/Remove, Open Book
+  — both have plain-tap equivalents on the card. Which of the two nested menus
+  iOS presents is not established here, so Home is stated as conditional rather
+  than guessed at either way.
+- **Not asserted:** that VoiceOver users cannot reach Share. `.contextMenu`
+  items surface in the rotor's Actions, which is exactly the thing no lane here
+  can see — whether they are announced, and how they are named, is hand-check
+  step 1. What IS established is that no plain tap on this surface performs
+  them.
+- **Effect on this package:** none of the rules changes; this is a routed
+  source finding. It is also the reason the old "the matrix enforces plain-tap
+  reachability instead" line had to go: it was not merely unmeasured, it was
+  false at the revision that shipped it.
 
 ### Routed rule findings
 
