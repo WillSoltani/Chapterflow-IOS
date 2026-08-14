@@ -5,6 +5,11 @@
 included:
   - ChapterFlow
   - Packages
+  # The WP-AX-02 accessibility matrix. Scoped to this directory rather than to
+  # ChapterFlowUITests as a whole: the rest of the UI-test suite pre-dates strict
+  # enforcement and is a separate burn-down, but the matrix is new code and is
+  # held to the same bar as the app.
+  - ChapterFlowUITests/Accessibility
 
 excluded:
   - "**/.build"

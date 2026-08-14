@@ -152,6 +152,15 @@ class CFUITestCase: XCTestCase {
     /// Additional launch-environment entries applied before ``app.launch()``.
     var extraLaunchEnvironment: [String: String] { [:] }
 
+    /// Additional launch **arguments** applied before ``app.launch()``.
+    ///
+    /// Separate from ``extraLaunchEnvironment`` because the settings that have
+    /// to be pinned per launch — `-UIPreferredContentSizeCategoryName` for the
+    /// WP-AX-02 accessibility matrix — are read by UIKit from the argument
+    /// domain, not from the environment. Empty for every existing subclass, so
+    /// nothing that ran before this existed launches differently.
+    var extraLaunchArguments: [String] { [] }
+
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
@@ -164,6 +173,7 @@ class CFUITestCase: XCTestCase {
         for (key, value) in extraLaunchEnvironment {
             app.launchEnvironment[key] = value
         }
+        app.launchArguments += extraLaunchArguments
         app.launch()
     }
 
