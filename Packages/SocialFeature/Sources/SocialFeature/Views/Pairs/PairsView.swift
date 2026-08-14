@@ -304,81 +304,15 @@ public struct PairsView: View {
             + "You can unblock them below, or from Settings › Blocked People."
     }
 
-    /// An empty list that is empty BECAUSE of blocking is a different fact from
-    /// having no partners, and saying "invite a friend" to someone who just
-    /// blocked their only partner would be both wrong and unkind.
-    @ViewBuilder
+    /// The two empty states live in ``PairsEmptyStateView`` so they can be
+    /// rendered side by side and proved to not look alike (WP-SNAPSHOT-01).
     private var emptySection: some View {
-        if model.hiddenByBlockCount > 0 {
-            blockedEmptySection
-        } else {
-            noPartnersSection
+        PairsEmptyStateView(
+            hiddenByBlockCount: model.hiddenByBlockCount,
+            repository: repository
+        ) {
+            showInvite = true
         }
-    }
-
-    private var blockedEmptySection: some View {
-        VStack(spacing: .cfSpacing16) {
-            Image(systemName: "hand.raised")
-                .font(.system(size: 40))
-                .foregroundStyle(Color.cfSecondaryLabel)
-            VStack(spacing: .cfSpacing8) {
-                Text("Nothing to show")
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfLabel)
-                Text(Self.hiddenByBlockMessage(count: model.hiddenByBlockCount))
-                    .font(.cfBody)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .multilineTextAlignment(.center)
-            }
-            // The route out. This copy used to send the user to "their
-            // profile" — a screen reached only through the very list the block
-            // removed them from, which made blocking one-way.
-            NavigationLink {
-                BlockedPeopleView(repository: repository)
-            } label: {
-                Text("See Blocked People")
-                    .font(.cfSubheadline.weight(.medium))
-                    .frame(minHeight: 44)
-            }
-            .accessibilityLabel("See who you've blocked")
-            .accessibilityHint("Opens your blocked list, where you can unblock someone.")
-            Button("Invite a Partner") {
-                showInvite = true
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.cfAccent)
-        }
-        .padding(.vertical, .cfSpacing32)
-        .frame(maxWidth: .infinity)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var noPartnersSection: some View {
-        VStack(spacing: .cfSpacing16) {
-            Image(systemName: "person.2")
-                .font(.system(size: 40))
-                .foregroundStyle(Color.cfSecondaryLabel)
-            VStack(spacing: .cfSpacing8) {
-                Text("No Reading Partners")
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfLabel)
-                Text("Invite a friend to stay accountable and see each other's progress.")
-                    .font(.cfBody)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .multilineTextAlignment(.center)
-            }
-            Button("Invite a Partner") {
-                showInvite = true
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.cfAccent)
-        }
-        .padding(.vertical, .cfSpacing32)
-        .frame(maxWidth: .infinity)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     // MARK: - Toolbar
