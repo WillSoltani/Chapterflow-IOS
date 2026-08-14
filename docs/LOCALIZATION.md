@@ -123,7 +123,7 @@ sentence, `Browse by Category`, `Search Unavailable`, `Password`). Removing them
 was right — a catalog key nothing resolves is a false claim of coverage — but the
 copy is still hardcoded.
 
-**74 literals in 18 files** reach a component parameter, plus **25** reaching a
+**74 literals in 19 files** reach a component parameter, plus **25** reaching a
 file-local `func sectionHeader(_ title: String) -> some View`. `CFEmptyState`
 alone is every primary empty state in the product. WP-L10N-02 did **not** convert
 these: the fix is `LocalizedStringKey` on a public API used by every feature
@@ -520,6 +520,38 @@ catalog-only change. The cost is one extra package shard entry.
 | `absoluteEdgeRuleSeesEveryEdge` (R4 control) | R4's pattern stops seeing one of the eight absolute edges — the only thing that can notice, since R4 has no register | fix the pattern; §6's zero-tolerance claim rests on it |
 | `gluedSubstitutionIsDetected` (R3 control), `manualPluralRuleIsSensitive` (R2), `formatUnitRuleIsSensitive` (R5) | the rule stops matching its artifact, or starts matching a legitimate key/format (`%lld%@`, `%02x`, a ternary with no string branch) | fix the rule — never the control |
 | the multi-line, `+`, `#if DEBUG`/`#Preview` and `Text(verbatim:)` controls | the whole-file matcher regresses to line-anchored, or an exclusion stops excluding | fix the scanner — never the control |
+
+### What it caught first — a merge, not a commit
+
+The lane's first real catch was not a hand-written literal. WP-SNAPSHOT-01
+extracted the Reviews deck hero into `ReviewsHeroView.swift` so the four states
+could be rendered side by side; WP-L10N-02 localized `ReviewsView.swift` from a
+branch cut *before* that file existed. Both diffs are correct and the union
+merge is correct — and the merged tree had an un-inflected
+`"\(dueCount) \(dueCount == 1 ? "card" : "cards") due today"` back on screen, in
+a file no register mentioned. Nothing in a per-diff review sees this: neither
+side changed a line the other side touched.
+
+R2 and R7b reported it in about a second, in the shape that made it obvious a
+file had moved rather than a string regressed — a `NEW` row for the new file and
+a `settled` row for the old one, with counts that add up:
+
+```
+NEW:     …/Reviews/ReviewsHeroView.swift has 2 manual plural branch(s), register says 0
+settled: …/Reviews/ReviewsView.swift    has 0 manual plural branch(s), register says 1 — delete the row
+NEW:     …/Reviews/ReviewsHeroView.swift has 7 literal passed to a String-typed component parameter(s), register says 0
+settled: …/Reviews/ReviewsView.swift    has 4 literal passed to a String-typed component parameter(s), register says 11
+```
+
+That symmetry is the point of asserting registers in **both** directions: a
+one-directional "must not grow" ratchet would have accepted the new file's two
+branches as a settled row's debt moving around and stayed green. The resolution
+was one call site (the spoken label went back to
+`^[\(dueCount) card](inflect: true) due today`, whose key was already in the
+catalog) and two register rows moved file. The visible caption stayed branched
+and stayed registered — its count is a large-title figure in a separate `Text`,
+which is the split-count layout §5A describes, not something a string change can
+fix.
 
 ### Why R7 exists
 

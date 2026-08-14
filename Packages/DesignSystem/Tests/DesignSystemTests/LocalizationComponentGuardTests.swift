@@ -173,7 +173,7 @@ extension LocalizationComponentGuardTests {
     ]
 
     /// String literals currently passed to those parameters, by file: 74 sites
-    /// in 18 files, none of them catalog-backed and none of them convertible
+    /// in 19 files, none of them catalog-backed and none of them convertible
     /// without changing the components' public signatures first.
     ///
     /// This is the honest scope statement WP-L10N-02 owes: the sweep converted
@@ -186,7 +186,13 @@ extension LocalizationComponentGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysListView.swift": 3,
         "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookEntryDetailSheet.swift": 2,
         "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookStateViews.swift": 9,
-        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift": 11,
+        // 11 sites split across two files when WP-SNAPSHOT-01 extracted the deck
+        // hero: the four `CFEmptyState`/`CFErrorState` heroes (7) went to
+        // `ReviewsHeroView`, the refresh-failure `CFInlineState` (4) stayed. No
+        // literal was added or removed — the total is still 11, and both halves
+        // are still `String` parameters this package has no authority to retype.
+        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsHeroView.swift": 7,
+        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift": 4,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView+Support.swift": 7,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift": 4,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/GlobalSearchView.swift": 8,

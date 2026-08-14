@@ -341,7 +341,12 @@ extension LocalizationGuardTests {
         "ChapterflowWidgets/StreakAtRiskLiveActivity.swift": 1,
         "ChapterflowWidgets/StreakWidget.swift": 2,
         "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/DashboardView.swift": 1,
-        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift": 1,
+        // WP-SNAPSHOT-01 moved the Reviews hero out of `ReviewsView` into
+        // `ReviewsHeroView`, so this row moved file with the code. It is the
+        // same site and the same reason: the due count is a large-title figure
+        // in its own `Text` above the noun. The label VoiceOver speaks is not
+        // split, and is inflected.
+        "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsHeroView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift": 2,
 
         // asserted output: PaywallModel.periodLabel / offerPeriodText are pinned

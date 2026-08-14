@@ -81,6 +81,13 @@ struct ReviewsHeroView: View {
                     Text("\(dueCount)")
                         .font(.cfLargeTitle)
                         .foregroundStyle(Color.cfLabel)
+                    // Split-count layout: the number is a large-title figure in
+                    // its own `Text` above, so `inflect` has nothing to agree with
+                    // here — the count would have to move into this string, and
+                    // that is a DESIGN_LANGUAGE_SPEC layout decision, not a
+                    // string fix. Registered as such in
+                    // `LocalizationGuardTests.manualPluralRegister` rather than
+                    // hidden; the spoken label below carries the real rule.
                     Text(dueCount == 1 ? "card due today" : "cards due today")
                         .font(.cfSubheadline)
                         .foregroundStyle(Color.cfSecondaryLabel)
@@ -90,7 +97,11 @@ struct ReviewsHeroView: View {
             .padding(.vertical, .cfSpacing24)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(dueCount) \(dueCount == 1 ? "card" : "cards") due today")
+        // VoiceOver reads one sentence, so the number and the noun are in the
+        // same string and agreement is Foundation's, not a hand-written `== 1`
+        // branch (docs/LOCALIZATION.md §5A). The visible caption above cannot do
+        // this — its number lives in a different `Text` at a different type role.
+        .accessibilityLabel("^[\(dueCount) card](inflect: true) due today")
     }
 
     /// Nothing is due — a designed, calm end state, not an apology and not the
