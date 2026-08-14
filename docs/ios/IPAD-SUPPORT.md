@@ -62,29 +62,29 @@ lands, `NO` is the honest declaration.
 
 ## Hardware keyboard
 
-`IPadKeyboardShortcutsView` registers ⌘1–⌘5 (primary tabs) and ⌘F (global
-search). It is mounted behind both tab shells — the signed-in one in
-`AppRootView.mainTabView` and the guest one in `AppRootView+TabContent.guestTabShell`.
+**The app ships no ⌘ shortcuts.** `IPadKeyboardShortcutsView` defines ⌘1–⌘5
+(primary tabs) and ⌘F (global search), and a `keyboardShortcut` only exists
+while its view is in the hierarchy — so a view mounted nowhere registers
+nothing. WP-IPAD-02 mounted it behind both tab shells; this re-gate **unmounted
+it again**, because mounting it publishes six activatable duplicates of the tabs
+to VoiceOver on every iOS idiom and no removal technique tried takes. The
+measurements and the decision are in
+[The ⌘ shortcuts: the host is unmounted](#the--shortcuts-the-host-is-unmounted-and-the-app-ships-none)
+below. Do not cite the keyboard as working; there is nothing to press.
 
-A `keyboardShortcut` only exists while its view is in the hierarchy, and this
-view was mounted nowhere until WP-IPAD-02: all six shortcuts were inert by
-construction on a real iPad keyboard.
-
-**No lane presses these keys today.** `IPadContextJourneyTests` contains the two
-journeys that would, and both are gated off by `IPAD-KEYCOMMAND-UNPROVEN` below,
-so the mounting is held by review rather than by a check — and unmounting it
-again would not turn anything red. Do not cite the keyboard as working.
-
-⌘F opens `LibraryRoute.globalSearch` through `AppRouter.showGlobalSearch()`,
-which pops the Library stack first: pressing a keyboard shortcut twice is one
-keypress twice, not two destinations. That routing is pinned by
-`GlobalSearchShortcutTests` in AppFeature, which is a unit-level proof of the
-route and not a proof that the key reaches it.
+⌘F's *routing* is finished and kept: `AppRouter.showGlobalSearch()` opens
+`LibraryRoute.globalSearch` and pops the Library stack first, so pressing a
+shortcut twice would be one keypress twice, not two destinations. That is pinned
+by `GlobalSearchShortcutTests` in AppFeature — a unit-level proof of the route,
+not a proof that anything invokes it. Nothing in production does, while the host
+is unmounted.
 
 ### `IPAD-KEYCOMMAND-UNPROVEN` — open, routed
 
-The host is mounted; the shortcuts are **not proven to work**. Measured on iPad
-Pro 11-inch (M5) / iOS 26.5, `-parallel-testing-enabled NO`:
+Measured **while the host was mounted**, on iPad Pro 11-inch (M5) / iOS 26.5,
+`-parallel-testing-enabled NO`. These are the numbers that made the shortcuts an
+unproven benefit rather than a working feature — and so the numbers that lost
+them the trade against a measured accessibility defect:
 
 | Observation | Runs |
 |---|---|
@@ -108,10 +108,12 @@ Two candidate causes, **not separated** by this package:
 Treat (2) as a lead, not a diagnosis. Routed to the WP-NAV-02 / WP-ARCH-02 line
 with that caveat attached.
 
-What *is* certain is the starting point: the view was mounted nowhere, so every
-one of the six shortcuts was inert by construction. Mounting it is strictly
-better than dead code, and the journeys are preserved verbatim behind
-`IPadContextJourneyTests.runsJourneyBlockedByIntermittentTabSelection`.
+What *is* certain is that the six shortcuts are inert by construction, before
+WP-IPAD-02 and again now: the view is mounted nowhere. The journeys are
+preserved verbatim behind
+`IPadContextJourneyTests.runsJourneyBlockedByIntermittentTabSelection`, so
+whoever hosts key commands without publishing controls inherits the assertions
+rather than a rewrite.
 
 > **Evidence hygiene.** An earlier round of measurements here was taken against
 > a stale test bundle: `xcodebuild` recompiled the test file without
@@ -163,32 +165,69 @@ the gate lifted, `testEveryPrimaryTabIsStillReachableAfterRotation` failed in
 37.1 s with `the app to re-lay out in landscape — its window was 834 pt wide and
 has not changed`. The blocker is real on the revision it is reported for.
 
-### Accessibility of the shortcut host — a measured trade, not an oversight
+### The ⌘ shortcuts: the host is unmounted, and the app ships none
 
-The host's buttons carry the tabs' own names, and `accessibilityHidden` —
-applied to the group *or* to each button — does **not** take them out of the
-tree: XCUI still lists six zero-opacity buttons labelled Home/Library/Reviews/
-Profile/Settings/Search.
+**Decision: `IPadKeyboardShortcutsView` is mounted nowhere.** WP-IPAD-02 mounted
+it — that was the fix for six shortcuts the app advertised and did not register
+— and this re-gate reversed the mounting. The reasoning, in the order it was
+measured:
 
-`accessibilityElement(children: .ignore)` does remove them, and ⌘F failed on the
-run immediately after that change. Given `IPAD-KEYCOMMAND-UNPROVEN`, one run is
-not enough to attribute the failure to the collapse, so the change was reverted
-rather than kept on a coin-flip: the group is left hidden but uncollapsed, and
-the residue is documented instead of traded away silently.
+Mounting the host puts its six buttons into the accessibility tree carrying the
+five tab names plus "Search". `allowsHitTesting(false)` keeps a finger out, but
+VoiceOver activation does not travel through hit testing, so they are reachable,
+activatable duplicates of the tabs. The host is `#if os(iOS)` and sat behind
+**both** tab shells, so this landed on iPhone users too.
+
+Three removal techniques were tried on iPad Pro 11-inch (M5) / iOS 26.5 and
+**none worked** — all six buttons stayed in the tree, laid out at ~(390, 600):
+
+| Technique | Result |
+|---|---|
+| `.accessibilityHidden(true)` on each button | 6 still listed |
+| `.accessibilityHidden(true)` on the group as well | 6 still listed |
+| `.accessibilityElement(children: .ignore)` on the group, per-button hiding kept | 6 still listed |
+
+An earlier revision of this file said the collapse *did* remove them. **That did
+not reproduce and has been discarded** — it is the same shape as the stale-test-
+bundle measurement already recorded in `IPadContextJourneyTests`.
+
+A fourth attempt is worth recording because it is a trap: putting an
+`accessibilityIdentifier` on the host's buttons so the lane could count them
+exactly **puts them back into the tree** even under the collapse. A probe that
+changes what it measures is not a probe; the check below uses touchability
+instead.
+
+So the trade is a **measured** accessibility defect on every idiom against
+shortcuts **no lane presses** and whose delivery was never established
+(`IPAD-KEYCOMMAND-UNPROVEN`; ⌘F passed 2 of 5 runs while mounted). An unproven
+benefit does not buy a measured harm, so the host is off. It is kept in the
+source, not deleted, because ⌘F's routing is finished and correct
+(`GlobalSearchShortcutTests`); what is missing is a way to host key commands
+without publishing controls.
 
 Consequences, stated rather than hoped:
 
-- UI tests must not locate a tab by label alone; `JourneyRobot.primaryTabControl(_:)`
-  filters to a control that is actually hittable, which the phantoms are not
-  (`allowsHitTesting(false)`).
-- Whether VoiceOver announces them on a physical device is **UNEVALUABLE** here
-  — it needs a signed device with VoiceOver, which the lanes that exist cannot
-  provide. It is a real risk, not a dismissed one, and is routed with the
-  keyboard-shortcut work.
-- The risk is **not iPad-only**, and this file is the wrong place to imply it
-  is: `IPadKeyboardShortcutsView` is `#if os(iOS)` and is mounted behind both tab
-  shells, so an iPhone VoiceOver user carries the same six phantoms. The name of
-  the type is about who the shortcuts are *for*, not about where it is mounted.
+- **The app registers no ⌘ shortcuts.** ⌘1–⌘5 and ⌘F do nothing on an iPad
+  keyboard. That is the same behaviour as before WP-IPAD-02, now deliberate and
+  written down rather than accidental.
+- `AppModel.showGlobalSearch()` has **no production caller** while the host is
+  unmounted. Stated because an API nothing calls is a finding, not a detail.
+- The state is covered rather than left `UNEVALUABLE`:
+  `IPadContextJourneyTests.testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
+  fails if any button carrying one of those six names is in the tree and not
+  hittable. It first requires a real tab to be hittable, so a query that
+  returned nothing because the tree could not be read cannot pass as an absence.
+  **It has been seen red**: with the host mounted and all three removal
+  techniques applied, it failed on all six.
+- That check runs on the **iPad** destination only, because that is the lane
+  that exists (`requireIPad()`). The risk is not iPad-only; on iPhone it rests
+  on the two shells sharing the same code.
+- Whether VoiceOver on a **physical device** announces anything is still outside
+  these lanes: that needs a signed device. The tree is what is asserted, and the
+  tree is what a VoiceOver cursor walks.
+- UI tests should still not locate a tab by label alone;
+  `JourneyRobot.primaryTabControl(_:)` filters to a control that is actually
+  hittable.
 
 ## Search at regular width
 
@@ -212,6 +251,9 @@ reader's Contents control in the toolbar is a toggle
 WP-IPAD-02 it only ever wrote `true`, which on iPad meant the contents could not
 be put away at all.
 
+Both of those are **code facts read off the source, not lane results**: no test
+lays this view out. What is enforced is the model method; see the ledger below.
+
 Prose measure is capped by `ReaderBlockListView` at 680 pt
 (`.frame(maxWidth: 680)`), so the reading column does not stretch to the full
 1210 pt of a landscape iPad. The inference usually drawn from that — that
@@ -234,39 +276,62 @@ wall-clock deadline (`CF_IPAD_LANE_TIMEOUT`, default 3600 s) rather than relying
 on `timeout(1)`, which macOS does not ship.
 
 The journeys skip with the idiom named when the destination is not an iPad.
-That is applicability — on iPhone there is no sidebar, no regular width and no
-⌘-shortcut host to assert against — and not a defect waiver.
+That is applicability — on iPhone there is no sidebar and no regular width to
+assert against — and not a defect waiver. One of them,
+`testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`, covers a risk that
+exists on both idioms and is still iPad-gated; that gap is listed as not
+enforced below rather than glossed.
 
 ## What the lane enforces today — the whole list
 
 Every claim above is either in this table or is not enforced. Measured on the
 revision this file ships with, `scripts/ipad-ui-lane.sh` against iPad Pro
-11-inch (M5) / iOS 26.5:
+11-inch (M5) / iOS 26.5, both bundles uninstalled first: **9 tests, 3 passed, 6
+skipped, 0 failures, `** TEST SUCCEEDED **`, exit 0**, plus the multiwindow
+assertion on the built app.
+
+Two of these rows were watched fire during this re-gate, on this revision: the
+accessibility row failed on all six phantoms with the host mounted, and the
+`showGlobalSearch()` row failed on three of its four tests when the pushed route
+was changed to `LibraryRoute.notebook`. The other rows are reported as passing,
+not as proven to be capable of failing.
 
 | Enforced | By |
 |---|---|
-| The five primary tabs are present **and hittable** at regular width — which is also what keeps the ⌘-host's six zero-opacity phantoms from ever satisfying a tab locator | `testEveryPrimaryTabIsReachableAtRegularWidth` |
+| The five primary tabs are present **and hittable** at regular width — asserted on `isHittable`, so a present-but-untouchable control fails | `testEveryPrimaryTabIsReachableAtRegularWidth` |
 | The iPad shell comes back at regular width after the app is killed, with all five tabs reachable again | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` |
 | The built app declares `UIApplicationSupportsMultipleScenes = false` | `scripts/ipad-ui-lane.sh`, `assert_single_scene_declaration` |
-| The reader's Contents control toggles rather than only opening | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
-| ⌘F routes to `LibraryRoute.globalSearch`, idempotently | `GlobalSearchShortcutTests` (AppFeature package test — not an iPad lane) |
+| No button carrying a primary tab's name is in the accessibility tree without being hittable — the check that keeps `IPadKeyboardShortcutsView` unmounted, on the iPad destination | `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree` |
+| `ChapterNavModel.toggleTableOfContents()` flips `isToCPresented` both ways and keeps flipping — **that the reader's Contents control calls it is NOT enforced** | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
+| Calling `AppModel.showGlobalSearch()` selects the Library tab and leaves a stack holding exactly `LibraryRoute.globalSearch` — **not** that anything invokes it; nothing in production does | `GlobalSearchShortcutTests` (AppFeature package test — not an iPad lane) |
 
 **NOT enforced by anything.** Stated here because a claim nobody checks is worth
 less than an admission:
 
-- That ⌘1–⌘5 or ⌘F reach anything **when pressed on an iPad** — the journeys are
-  gated by `IPAD-KEYCOMMAND-UNPROVEN`, and unmounting `IPadKeyboardShortcutsView`
-  would not turn a lane red.
-- That the Contents control is **wired** to the sidebar on iPad, or that the
-  sidebar can be closed on a real screen — gated by `IPAD-JOURNEY-DETAIL-ENTRY`.
+- That ⌘1–⌘5 or ⌘F do anything at all. They do not: the host is unmounted, and
+  the journeys that press the keys are gated by `IPAD-KEYCOMMAND-UNPROVEN`.
+  `GlobalSearchShortcutTests` calls the action directly; it does not press a key,
+  and nothing in production calls it either.
+- That `ReaderToolbar`'s Contents control is **wired** to
+  `toggleTableOfContents()` at all. Nothing renders that toolbar: reverting
+  `tocButton` to `nav.isToCPresented = true` — the exact regression that strands
+  an iPad reader behind a sidebar with no Done button — leaves all 293
+  ReaderFeature tests green, and the end-to-end journey that would catch it is
+  blocked by `IPAD-JOURNEY-DETAIL-ENTRY`. There is no button-driving view
+  harness in this repo (the render guards in other packages assert only that a
+  bitmap comes out), so this is narrowed rather than fixed, and it is the
+  strongest single reason to close `IPAD-JOURNEY-DETAIL-ENTRY`.
+- That the sidebar can be closed on a real screen, or that its 44×44 **Hide
+  Contents** button exists in a laid-out view — gated by
+  `IPAD-JOURNEY-DETAIL-ENTRY`.
 - That the reader keeps its measured position across **any** layout change on
   iPad — gated by `IPAD-JOURNEY-DETAIL-ENTRY` (opening the contents beside the
   chapter) and additionally by `IPAD-ROTATION-UNDRIVEABLE` (turning the device).
-- That VoiceOver does not announce the ⌘-host's six phantom buttons. They are in
-  the accessibility tree on **every iOS idiom**, iPhone included — the host is
-  `#if os(iOS)` and mounted behind both tab shells — and the tree dumps above
-  show all six. This is a live accessibility risk on the shipped app, not an
-  iPad-only one.
+- That the ⌘-host stays out of the accessibility tree on **iPhone**. The check
+  above runs on the iPad destination only (`requireIPad()`); iPhone rests on the
+  fact that it is the same `#if os(iOS)` view behind both shells.
+- What VoiceOver on a **physical device** actually announces anywhere in the
+  app. The lanes read the accessibility tree; they do not run VoiceOver.
 
 ## Known gaps (measured, not estimated)
 

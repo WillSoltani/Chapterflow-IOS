@@ -1,19 +1,42 @@
 import Foundation
 import LibraryFeature
+import SwiftUI
 import Testing
 @testable import AppFeature
 
 /// WP-IPAD-02 — what ⌘F does.
 ///
 /// The shortcut's button has always been labelled "Search" and has always done
-/// nothing but select the Library tab. The XCUI journey
-/// (`IPadContextJourneyTests.testCommandFOpensTheSearchItIsNamedFor`) proves
-/// the key reaches the search screen on a real iPad; these tests pin the
-/// routing itself, including the repeat-press behaviour a hardware-keyboard
-/// user produces trivially and a finger does not.
+/// nothing but select the Library tab; `showGlobalSearch()` now routes to
+/// search. These tests pin that routing — the tab, the destination on the
+/// stack, and the repeat-press behaviour a hardware-keyboard user produces
+/// trivially and a finger does not.
+///
+/// **They do not prove the key press, and right now there is no key.**
+/// `IPadKeyboardShortcutsView` — the only thing that would bind ⌘F to this
+/// action — is deliberately mounted nowhere, because mounting it publishes six
+/// activatable duplicates of the tabs to VoiceOver on every iOS idiom
+/// (docs/ios/IPAD-SUPPORT.md). So `showGlobalSearch()` currently has no
+/// production caller, and the XCUI journey written for the key
+/// (`IPadContextJourneyTests.testCommandFOpensTheSearchItIsNamedFor`) is
+/// unconditionally skipped. What is checked here is the action itself, called
+/// directly: the finished half, kept correct for when it can be bound again.
+///
+/// The destination is asserted by comparing the whole `NavigationPath`, not by
+/// counting it: a depth of 1 is satisfied by pushing the notebook, a category
+/// or a book detail just as well as by pushing search, and "⌘F opens search"
+/// is the claim.
 @MainActor
 @Suite("Global search shortcut routing")
 struct GlobalSearchShortcutTests {
+
+    /// The stack a search press must leave behind: exactly one destination, and
+    /// that destination is `LibraryRoute.globalSearch`.
+    private var searchPath: NavigationPath {
+        var path = NavigationPath()
+        path.append(LibraryRoute.globalSearch)
+        return path
+    }
 
     @Test("⌘F routes to search rather than only selecting the Library tab")
     func routesToSearch() {
@@ -25,6 +48,7 @@ struct GlobalSearchShortcutTests {
 
         #expect(model.selectedTab == .library)
         #expect(model.libraryRouter.depth == 1)
+        #expect(model.libraryRouter.path == searchPath)
     }
 
     /// Pressing a keyboard shortcut twice is one keypress twice, not two
@@ -40,6 +64,7 @@ struct GlobalSearchShortcutTests {
 
         #expect(model.selectedTab == .library)
         #expect(model.libraryRouter.depth == 1)
+        #expect(model.libraryRouter.path == searchPath)
     }
 
     /// From inside a book, ⌘F still lands on search — and leaves the book
@@ -54,5 +79,19 @@ struct GlobalSearchShortcutTests {
         model.showGlobalSearch()
 
         #expect(model.libraryRouter.depth == 1)
+        #expect(model.libraryRouter.path == searchPath)
+    }
+
+    /// The guard on the three assertions above: `NavigationPath` equality has
+    /// to be able to tell two different one-deep Library stacks apart, or
+    /// `path == searchPath` would be a spelling of `depth == 1` and would pass
+    /// for a shortcut that opened the notebook.
+    @Test("A one-deep stack holding a different route is not the search path")
+    func pathEqualityDistinguishesDestinations() {
+        let model = makeTestAppModel()
+        model.libraryRouter.push(LibraryRoute.notebook)
+
+        #expect(model.libraryRouter.depth == 1)
+        #expect(model.libraryRouter.path != searchPath)
     }
 }

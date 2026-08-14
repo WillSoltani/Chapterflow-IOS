@@ -101,13 +101,10 @@ extension AppRootView {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.cfAccent)
-        // Guests get the same keyboard, so they get the same shortcuts. A
-        // shortcut that works in one shell and silently does nothing in the
-        // other is the ambiguity this package exists to remove.
-        .background(IPadKeyboardShortcutsView(
-            selectedTab: $model.selectedTab,
-            openSearch: { model.showGlobalSearch() }
-        ))
+        // Guests get the same keyboard as everyone else, and — like everyone
+        // else — no ⌘ shortcuts: `IPadKeyboardShortcutsView` is unmounted in
+        // both shells, for the reason recorded at the other mount site in
+        // `AppRootView` and on the type itself.
         .safeAreaInset(edge: .bottom) {
             GuestAffordancePill {
                 model.requestAuth(intent: .none)

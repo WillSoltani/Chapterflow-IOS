@@ -31,10 +31,12 @@ import XCTest
 ///   **nowhere**, so every one of the six shortcuts was inert on a real iPad
 ///   keyboard. `⌘F`'s button was additionally labelled "Search" while doing
 ///   nothing but selecting the Library tab — a control that appears to do
-///   something must actually do it (AGENTS §3, §14). The host is now mounted
-///   and ⌘F now routes to search — but neither keyboard journey passes
-///   dependably, and both are gated with what was and was not established:
-///   see ``skipBlockedByIntermittentTabSelection()``.
+///   something must actually do it (AGENTS §3, §14). ⌘F's routing was fixed and
+///   the host was mounted; the mounting was then **reversed**, because it puts
+///   six activatable duplicates of the tabs into the accessibility tree on
+///   every idiom and no removal technique tried takes — see
+///   ``testTheKeyboardShortcutHostIsNotInTheAccessibilityTree()`` and
+///   ``skipBlockedByIntermittentTabSelection()``. The app ships no ⌘ shortcuts.
 /// - `testTheContentsSidebarCanBeClosedAgain` failed, and the WP-IPAD-02 re-gate
 ///   established that it failed **before reaching its subject** — see
 ///   ``skipBlockedByDetailEntry(_:)``: no iPad journey can get into the reader
@@ -85,9 +87,10 @@ final class IPadContextJourneyTests: JourneyTestCase {
 
     /// Flip to `true` to run the journeys blocked by `IPAD-KEYCOMMAND-UNPROVEN`.
     ///
-    /// The shortcut host is mounted — that is a code fact and it is what this
-    /// package fixed. Whether the keys then reach their destinations is what is
-    /// open, and it is open for BOTH ⌘F and ⌘1–⌘5.
+    /// These now fail by construction: the shortcut host is unmounted, so the
+    /// app registers no ⌘ shortcuts at all. They are kept because the assertions
+    /// are the ones the app owes if it ever advertises the keys again, and the
+    /// gate below carries the whole reason it does not.
     static let runsJourneyBlockedByIntermittentTabSelection = false
 
     /// Skips the ⌘-number journey, naming the defect and its measurement.
@@ -100,17 +103,23 @@ final class IPadContextJourneyTests: JourneyTestCase {
         throw XCTSkip(
             """
             BLOCKED by IPAD-KEYCOMMAND-UNPROVEN (docs/ios/IPAD-SUPPORT.md) — \
-            the ⌘-shortcut journeys do not land dependably enough to be a gate, \
-            and this package could not finish diagnosing why.
+            the app deliberately ships NO ⌘ shortcuts, so there is no key here \
+            to press.
 
-            What is ESTABLISHED. `IPadKeyboardShortcutsView` was mounted \
-            nowhere, so before this package all six shortcuts were inert on \
-            every run — that is a code fact, not a measurement. It is now \
-            mounted behind both tab shells, and ⌘F reached the Search screen \
-            and ⌘2 reached the Library screen on real runs afterwards, which \
-            they could not have done before.
+            What is ESTABLISHED. `IPadKeyboardShortcutsView` is mounted \
+            nowhere, so all six shortcuts are inert — a code fact, not a \
+            measurement. It was mounted during WP-IPAD-02, and ⌘F reached the \
+            Search screen and ⌘2 reached the Library screen on some runs \
+            afterwards, which they could not have done before. The mounting was \
+            then reversed: it puts six activatable duplicates of the five tabs \
+            into the accessibility tree on every iOS idiom and no removal \
+            technique tried takes, which is a measured harm bought with an \
+            unproven benefit. See \
+            testTheKeyboardShortcutHostIsNotInTheAccessibilityTree, which fails \
+            if the host comes back.
 
-            What is NOT established. On a clean install (app and runner \
+            What was NOT established while it WAS mounted, and is the other \
+            half of why it is not. On a clean install (app and runner \
             uninstalled from the simulator first) ⌘F and ⌘2 BOTH timed out at \
             15 s, iPad Pro 11-inch (M5) / iOS 26.5. Across all runs ⌘F passed \
             twice and failed three times with the host unchanged. Two causes \
@@ -224,9 +233,8 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// controls a finger can hit at 834 pt **and** at 1210 pt" is a claim it
     /// makes on every iPad. It is asserted on `isHittable`, not on existence —
     /// an element that is present but cannot be touched is exactly the failure
-    /// this package is looking for, and it is how the app's own zero-opacity
-    /// ⌘-shortcut host (which carries the same five labels) is told apart from
-    /// the real thing.
+    /// this package is looking for, and it is the locator that survives whatever
+    /// else ends up carrying a tab's name.
     ///
     /// It also guards the shell locator: `.sidebarAdaptable` publishes no
     /// `TabBar` element at regular width, and a regression to a tab-bar-only
@@ -245,6 +253,61 @@ final class IPadContextJourneyTests: JourneyTestCase {
 
     /// The names the shell publishes for its five primary tabs.
     static let primaryTabs = ["Home", "Library", "Reviews", "Profile", "Settings"]
+
+    /// The labels `IPadKeyboardShortcutsView` puts on its zero-opacity buttons.
+    static let shortcutHostLabels = primaryTabs + ["Search"]
+
+    /// No untouchable control carrying a primary tab's name is in the
+    /// accessibility tree — the check that keeps `IPadKeyboardShortcutsView`
+    /// unmounted.
+    ///
+    /// Mounting that view registers ⌘1–⌘5 and ⌘F, and also puts six
+    /// zero-opacity buttons carrying the five tab names plus "Search" into the
+    /// tree. VoiceOver activation does not travel through hit testing, so
+    /// `allowsHitTesting(false)` does not reach them: they are activatable
+    /// duplicates of the tabs — on iPhone too, the host being `#if os(iOS)`
+    /// behind both shells.
+    ///
+    /// **Seen red, not assumed.** With the host mounted and every documented
+    /// removal technique applied (`accessibilityHidden` per button and on the
+    /// group, `accessibilityElement(children: .ignore)` on the group), this
+    /// failed on all six at ~(390, 600), iPad Pro 11-inch (M5) / iOS 26.5.
+    ///
+    /// Asserted by touchability, not by identifier: the labels are shared with
+    /// the real tabs, and setting an `accessibilityIdentifier` on the host's
+    /// buttons **puts them back into the tree**, so that probe measures itself.
+    /// Every control the shell publishes for a user is hittable.
+    ///
+    /// The tab check first is deliberate — a query that returns nothing because
+    /// the tree could not be read is not a pass.
+    func testTheKeyboardShortcutHostIsNotInTheAccessibilityTree() throws {
+        try requireIPad()
+        robot.waitForShell()
+        robot.waitUntil("the shell's own tabs to be readable before asserting an absence") {
+            self.robot.primaryTabControl("Library").isHittable
+        }
+
+        var phantoms: [String] = []
+        for label in Self.shortcutHostLabels {
+            let matches = robot.app.buttons
+                .matching(NSPredicate(format: "label == %@", label))
+                .allElementsBoundByIndex
+            for element in matches where !element.isHittable {
+                phantoms.append("\(label) at \(element.frame)")
+            }
+        }
+
+        XCTAssertEqual(
+            phantoms,
+            [],
+            "Untouchable buttons carrying the primary tabs' own names are in the "
+                + "accessibility tree: \(phantoms). VoiceOver activation does not "
+                + "travel through hit testing, so these are activatable duplicates "
+                + "of the tabs for a VoiceOver user — on iPhone as well as iPad, "
+                + "since IPadKeyboardShortcutsView is #if os(iOS) and sits behind "
+                + "both tab shells"
+        )
+    }
 
     /// The narrowest window iPadOS lays a full-screen iPad app out in.
     ///

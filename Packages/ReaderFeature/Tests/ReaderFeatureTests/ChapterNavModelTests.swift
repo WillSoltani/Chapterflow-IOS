@@ -213,9 +213,15 @@ struct ChapterNavPrevNextTests {
 /// nothing else. On iPhone the contents are a sheet that dismisses itself, so
 /// the missing half was invisible; at regular width they are a sidebar with no
 /// Done button and no dismiss gesture, so the reader was stuck with a 300 pt
-/// narrower reading column for the rest of the session. Asserted here as well
-/// as in `IPadContextJourneyTests` because this is the state the control
-/// writes, and the journey is what proves the control is wired to it.
+/// narrower reading column for the rest of the session.
+///
+/// **Scope.** These are a proof of the state `toggleTableOfContents()` writes
+/// and nothing more. That `ReaderToolbar`'s Contents control calls it is
+/// enforced by no test: reverting `tocButton` to `isToCPresented = true` leaves
+/// this whole suite green. The journey written to close that gap
+/// (`IPadContextJourneyTests`) cannot reach the reader at all — see
+/// `IPAD-JOURNEY-DETAIL-ENTRY` in docs/ios/IPAD-SUPPORT.md — so the wiring is
+/// listed there as unenforced rather than implied here.
 @MainActor
 struct ChapterNavToCPresentationTests {
 

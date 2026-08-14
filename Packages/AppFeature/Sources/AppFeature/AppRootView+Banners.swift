@@ -108,31 +108,41 @@ struct ExtensionInboxBanner: View {
 
 // MARK: - iPad keyboard shortcuts
 
-/// Fully transparent button group that registers ⌘1–5 and ⌘F keyboard
-/// shortcuts for primary navigation with a hardware keyboard. Marked hidden
-/// from the accessibility tree — see the measured caveat on `.accessibilityHidden`
-/// below, which is that the marking does not take.
+/// Fully transparent button group that would register ⌘1–5 and ⌘F for primary
+/// navigation with a hardware keyboard — **and that is deliberately mounted
+/// nowhere.** The app ships no ⌘ shortcuts.
 ///
-/// **It has to be mounted to exist.** SwiftUI registers a `keyboardShortcut`
-/// from the view hierarchy, so until WP-IPAD-02 this type — which nothing in
-/// the app ever built — advertised six shortcuts that did nothing on a real
-/// iPad keyboard (AGENTS §3: an API nothing calls in production is a finding).
-/// It is now mounted behind both tab shells.
+/// **Why it is not mounted.** SwiftUI only registers a `keyboardShortcut` that
+/// is in the view hierarchy, so mounting this is the whole of the feature; it
+/// was mounted behind both tab shells for exactly that reason. Mounting it also
+/// puts its six buttons into the accessibility tree, carrying the five tab
+/// names plus "Search". `allowsHitTesting(false)` keeps a finger out, but
+/// VoiceOver activation does not travel through hit testing, so for a VoiceOver
+/// user those are reachable, activatable duplicates of the tabs — and because
+/// this type is `#if os(iOS)` and both shells are shared, on iPhone too.
 ///
-/// **Nothing currently fails if it is unmounted again.** The journeys that press
-/// the keys (`IPadContextJourneyTests.testCommandNumberShortcutsReachThePrimaryTabs`
-/// and `…testCommandFOpensTheSearchItIsNamedFor`) are written and are **gated
-/// off** by `IPAD-KEYCOMMAND-UNPROVEN`, because the keys did not land dependably
-/// enough to gate on. So this mounting is guarded by review, not by a lane, and
-/// saying otherwise would be claiming a check that does not run. What *is*
-/// enforced is the routing ⌘F performs, by `GlobalSearchShortcutTests`, and that
-/// this view's six phantom labels never satisfy a tab locator, by
-/// `testEveryPrimaryTabIsReachableAtRegularWidth`'s `isHittable` requirement.
+/// Three removal techniques were measured on iPad Pro 11-inch (M5) / iOS 26.5
+/// and **none of them worked**: `.accessibilityHidden(true)` on each button,
+/// the same on the group, and `.accessibilityElement(children: .ignore)` on the
+/// group with the per-button hiding still in place. All six buttons were still
+/// listed by XCUI, laid out at ~(390, 600). An earlier note in this file said
+/// the collapse did remove them; that did not reproduce and has been discarded.
 ///
-/// ⌘F **opens search** rather than selecting the Library tab. Its button has
-/// always been labelled "Search"; a Find shortcut that lands the user back on
-/// the index they were already looking at is a control that appears to do
-/// something without doing it.
+/// So the trade is: a **measured** accessibility defect on every idiom, against
+/// shortcuts **no lane presses** and whose delivery was never established
+/// (`IPAD-KEYCOMMAND-UNPROVEN`). The unproven benefit does not buy the measured
+/// harm, so the host stays off until it can be hosted without publishing
+/// controls — a `UIKeyCommand` responder rather than a stack of `Button`s is
+/// the obvious candidate, and it is not written here because nothing in these
+/// lanes can prove a key press either way.
+///
+/// Kept rather than deleted because the shortcut definitions and ⌘F's routing
+/// are the finished half of the work: `GlobalSearchShortcutTests` pins what
+/// `openSearch` does, and
+/// `IPadContextJourneyTests.testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
+/// fails if this view is mounted again with the residue unsolved. Note the
+/// consequence honestly: with this unmounted, `AppModel.showGlobalSearch()` has
+/// no production caller.
 struct IPadKeyboardShortcutsView: View {
     @Binding var selectedTab: AppTab
 
@@ -164,19 +174,14 @@ struct IPadKeyboardShortcutsView: View {
                 .accessibilityHidden(true)
         }
         .opacity(0)
-        // Behind the shell and unhittable: these are key commands, which do not
-        // travel through hit testing, so nothing here can intercept a touch
-        // meant for the content in front of it.
+        // Key commands do not travel through hit testing, so keeping touches
+        // out costs the feature nothing.
         .allowsHitTesting(false)
-        // Hidden on the group and on each button. Measured on iPad Pro 11-inch
-        // (M5) / iOS 26.5, and recorded because the next reader will try the
-        // stronger form: collapsing the group with
-        // `accessibilityElement(children: .ignore)` DOES take the buttons out
-        // of the accessibility tree — and takes the key commands with them, so
-        // ⌘F stopped working (measured: 15 s timeout, having passed 3 of 3
-        // immediately before). A shortcut that exists is worth more than a tree
-        // that is tidy; the residue is documented in docs/ios/IPAD-SUPPORT.md
-        // rather than traded for the feature.
+        // Both of these were measured NOT to take, which is why this view is
+        // unmounted rather than hidden — see the note above. They are left on
+        // so that anyone testing a fix starts from the strongest form that has
+        // already been tried, not so that anyone believes they work.
+        .accessibilityElement(children: .ignore)
         .accessibilityHidden(true)
         #else
         EmptyView()
