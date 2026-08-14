@@ -130,6 +130,15 @@ assert_lane_certified() {
 #
 #   bounded_run 2400 "build-for-testing" xcodebuild build-for-testing … >"$log" 2>&1
 #
+# REDIRECT TO A FILE; NEVER `$(bounded_run …)`. The kill reaches the process
+# this function started, not that process's own descendants. A surviving
+# grandchild keeps every inherited file descriptor open, so a command
+# substitution around bounded_run blocks until the grandchild exits — which can
+# be long after the bound fired, and is the exact hang the bound exists to
+# remove. bounded_run itself still returns 124 on time; it is the substitution
+# that waits. Write to a file (or /dev/null) and read the file afterwards. This
+# is pinned by test_ci_accessibility_lane.py.
+#
 # The bound itself must be a whole number of seconds of at least 1: a bound of
 # "" or 0 would be a bound that never fires, which is the hang this exists to
 # remove. The kill is recorded through a sentinel file (in

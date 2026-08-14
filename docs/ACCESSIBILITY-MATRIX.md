@@ -27,11 +27,31 @@ Certificates, logs and derived data are written **outside the checkout** (defaul
 the working tree.
 
 `--repeat` takes a whole number of at least 1 and refuses anything else at parse
-time, before a simulator or a build. Every long step runs under a wall clock —
-`CF_AX_BOOT_TIMEOUT` (300 s), `CF_AX_BUILD_TIMEOUT` (2400 s), `CF_AX_RUN_TIMEOUT`
-(3600 s) — and a step that exceeds its bound is killed and fails the lane. The
-bounds are printed in every certificate. Why both of those are enforcement and
-not hygiene is in "The lane's own two failure modes" below.
+time, before a simulator or a build.
+
+Every step that can block on something outside the lane's own shell runs under a
+wall clock, and a step that exceeds its bound is killed and fails the lane. That
+set is a **list, not the word "everything"**, and it is written here because a
+bounded guarantee stated as a complete one is itself a defect:
+
+| Bounded step | Wall clock | Default |
+|---|---|---|
+| The custom-action worklist gate | `CF_AX_WORKLIST_TIMEOUT` | 300 s |
+| **Every** `xcrun simctl` call — enumerate, boot, `spawn defaults write`, `ui` | `CF_AX_SIMCTL_TIMEOUT` | 120 s |
+| `simctl bootstatus -b` (waiting is what it is for, so it gets its own) | `CF_AX_BOOT_TIMEOUT` | 300 s |
+| `xcodebuild build-for-testing` | `CF_AX_BUILD_TIMEOUT` | 2400 s |
+| One `xcodebuild test-without-building` run | `CF_AX_RUN_TIMEOUT` | 3600 s |
+
+Not bounded, deliberately, and none of it a wait: `git rev-parse` / `git diff` /
+`git status` (which fail on a held `index.lock` rather than queue behind it),
+`date`, `mkdir`, the `python3` that picks a device out of a string the script has
+already captured, and the `grep`/`awk` over a log file already on disk. None of
+them talks to CoreSimulator, Xcode or a network, which is what "can block" means
+here. A bound that could never fire (`0`, empty, non-numeric) is refused before
+any of this starts, and every bound above is printed in every certificate.
+
+Why all of that is enforcement and not hygiene is in "The lane's own failure
+modes" below.
 
 The lane refuses to produce a certificate it cannot bind:
 
@@ -42,14 +62,15 @@ The lane refuses to produce a certificate it cannot bind:
 | Dynamic Type | Both sizes are pinned by launch argument, and the AX5 pass must prove it took effect by laying out taller than the default pass. | "Certified through AX5" meaning "AX5 was asked for". |
 | Routing | Every finding must match an exact `AccessibilityLedger` row (surface + rule + element), and the element key is **unique inside the capture it came from**. Rows that no longer reproduce fail the lane too. | A suppression list that grows into a green run over a broken app; one row quietly absorbing a second control that merely shares an identifier. |
 | Worklist | `scripts/accessibility-custom-actions.sh` runs **before** the build, fails the lane when the source's custom-action sites drift from the committed inventory in either direction, and its result is stamped into every certificate as `worklist:`. It is the *only* thing enforced about the actions a capture cannot see — see "Actions the matrix cannot see". | A hand-verification list that silently stops describing the app **for the mechanisms its patterns match, in the roots it scans, at the granularity of a declaration site**. Explicitly NOT removed: an action added inside a mechanism already recorded, a recorded component gaining a new surface, or a mechanism spelled in a form no pattern matches — see "What the gate derives, and what it cannot". |
-| Liveness | Every argument is validated before any expensive work; every long step (boot, build, each test run) runs under a wall clock that kills it and fails; and after the loop the lane asserts that it completed every run it was asked for and that each one certified (`scripts/lib/lane-guards.sh`). | A lane that hangs instead of failing, and a lane that exits 0 having certified nothing. Both were real: see red proofs **6** and **7**. |
+| Liveness | Every argument is validated before any expensive work; every step that can block runs under a wall clock that kills it and fails — the worklist gate, **every** `simctl` call, `bootstatus`, the build and each test run, and no others (the table above is the whole list); and after the loop the lane asserts that it completed every run it was asked for and that each one certified (`scripts/lib/lane-guards.sh`). | A lane that hangs instead of failing, and a lane that exits 0 having certified nothing. Both were real: see red proofs **6**, **7** and **11**. Explicitly NOT removed: a step outside the bounded list going slow — but every such step is local and non-blocking, and the list is enumerated rather than described. |
 
-### The lane's own two failure modes
+### The lane's own failure modes
 
-A lane is a claim, and a claim can fail in ways that are not "it went red". Both
-of these were reachable in `scripts/accessibility-matrix.sh` until this
-revision, and both came from one line of argument parsing
-(`--repeat) REPEAT="${2:-1}"; shift 2`):
+A lane is a claim, and a claim can fail in ways that are not "it went red".
+Three were reachable in `scripts/accessibility-matrix.sh`. The first two came
+from one line of argument parsing (`--repeat) REPEAT="${2:-1}"; shift 2`) and
+were fixed at `bb6a9ec`; the third was the guarantee being wider than the
+enforcement, and is fixed at this revision:
 
 - **It could hang instead of failing.** `scripts/accessibility-matrix.sh --repeat`
   with the value omitted left one argument on the list; `shift 2` fails on a
@@ -64,15 +85,33 @@ revision, and both came from one line of argument parsing
   test bundle. Exit status 0, no test executed, no certificate emitted, tree
   clean. That is the failure mode this entire package exists to prevent,
   present in the lane that enforces it.
+- **It claimed a liveness guarantee wider than it enforced.** After the two
+  fixes above, the script header said "IT CANNOT HANG" and this page closed
+  "this lane has no state in which it stops reporting" — while **seven**
+  `xcrun simctl` invocations ran with no bound at all: device enumeration
+  (which runs *before* any bound in the script exists), `boot`, three
+  `spawn defaults write` calls per mode, and two `ui` calls per mode. Only
+  `bootstatus`, the build and each test run were bounded, which is what the
+  Liveness row said and what the two summary sentences contradicted. A wedged
+  `CoreSimulatorService` — the ordinary way `simctl` blocks on exactly the
+  contended multi-simulator machine this lane runs on — would leave the
+  worklist line printed and then nothing: no verdict, no exit code, no
+  certificate. That is failure mode (a) again, inside the fix for failure mode
+  (a). Both sides are corrected at this revision: every `simctl` call is now
+  bounded, and the guarantee is stated as the enumerated set it is. See red
+  proof **11**.
 
 What is enforced now, in `scripts/lib/lane-guards.sh` and pinned by
-`scripts/tests/test_ci_accessibility_lane.py` (34 tests, run in CI by the
+`scripts/tests/test_ci_accessibility_lane.py` (40 tests, run in CI by the
 existing `test_ci_*.py` step):
 
 | Guard | What it makes impossible |
 |---|---|
 | `require_repeat_count` at the parse site, and again after parsing | A run count that is not a whole number ≥ 1. Empty, `0`, `-3`, `1.5`, `abc` and a following option are all exit 2, before a simulator or a build. |
-| `bounded_run` around simulator boot, `build-for-testing` and each test run | An unbounded wait. The step is killed at its bound and the lane fails with 124. The bounds are named in every certificate, and a bound that could never fire (`0`, empty, non-numeric) is itself refused. |
+| `bounded_run` around the worklist gate, **every** `xcrun simctl` call, `build-for-testing` and each test run | An unbounded wait on CoreSimulator, Xcode or the source scan. The step is killed at its bound and the lane fails with 124. The bounds are named in every certificate, and a bound that could never fire (`0`, empty, non-numeric) is itself refused. `test_every_simctl_call_in_the_lane_runs_under_a_wall_clock` and `test_the_lane_bounds_every_simctl_verb_it_uses` fail if a future edit adds an unbounded one back. |
+| `simctl_bounded`, the single door every `simctl` call goes through | A `simctl` call whose *failure* is tolerated (it always was — the matrix measures the device and fails on disagreement) being confused with one that never returns. A call killed at its bound ends the lane with a verdict; a call that merely failed does not. |
+| Bounded output is captured through a **file**, never `$(bounded_run …)` | A capture that outlives its own bound. `bounded_run` kills the child it started, not that child's descendants, and a surviving grandchild holds a command-substitution pipe open — measured at 25 s against a 2 s bound in red proof **11**. Pinned by `test_capturing_bounded_run_through_a_pipe_outlives_the_bound` and `test_bounded_run_output_is_never_captured_through_a_substitution`. |
+| Every `CF_AX_*_TIMEOUT` the script reads is validated, named in `--help`, and named on this page | A bound added silently, or a guarantee written wider than the bounds behind it. `test_every_wall_clock_the_lane_reads_is_validated` and `test_the_liveness_claim_is_stated_as_the_bounded_set_it_is` derive the set from the script and check both texts against it. |
 | `assert_lane_certified` after the loop | Exit 0 over fewer runs than were asked for, fewer certificates than runs × certifying classes, or no certificate at all — however a future edit reintroduces it. |
 | The loop counts with shell arithmetic, not `seq` | A run count decided by BSD `seq`, which counts DOWN when the end is below the start and errors to an empty list otherwise. |
 
@@ -1042,10 +1081,11 @@ A gate that hangs reports nothing; it must fail instead.
 ```
 
 Reverted immediately after; the same tests are green on the lane as it stands,
-together with the rest of the file (34 tests). `bounded_run` is pinned the same
-way, by running it over a command that outlives its bound (`bounded_run 2 probe
-sleep 600` → 124 in ~2 s) and over one that exits 143 on its own (→ 143, not
-124, because the kill is recorded rather than inferred).
+together with the rest of the file (40 tests at this revision, 34 at `109dcb9`).
+`bounded_run` is pinned the same way, by running it over a command that outlives
+its bound (`bounded_run 2 probe sleep 600` → 124 in ~2 s) and over one that exits
+143 on its own (→ 143, not 124, because the kill is recorded rather than
+inferred).
 
 **9. The bound on the worklist, seen green — which is the finding.** The claim
 this page now makes is that the worklist lists the places that *declare* a
@@ -1084,6 +1124,90 @@ produce them. This is the strongest available evidence for why an unstated bound
 is a defect rather than a style point, and it is also a caution about the fix:
 the widened list is still finite, so it is still bounded, and the bound is now
 written down instead of discovered.
+
+**11. The lane seen hanging on a wedged simulator, then failing.** The two fixes
+above closed the argument-parsing hang, and the page then claimed the lane
+"cannot hang" — with seven `xcrun simctl` calls still unbounded. CoreSimulator
+was not wedged for real; `xcrun` was replaced on `PATH` by a stand-in that never
+returns, which is what a wedged `CoreSimulatorService` looks like from inside
+this script. Against `scripts/accessibility-matrix.sh` as it stood at `109dcb9`:
+
+```
+$ PATH=<stub-first> perl -e 'alarm 40; exec @ARGV' bash scripts/accessibility-matrix.sh
+── accessibility custom-action inventory: in sync (28 rows, 33 sites; …)
+# exit=142 (SIGALRM, killed from outside), elapsed 40s
+```
+
+The worklist line, then nothing: no verdict, no exit code, no certificate, and
+"still running" for as long as anyone waits — failure mode (a), in the lane
+whose previous finding was failure mode (a). It reproduces at `simctl ui` too
+(stub answering `boot`/`bootstatus`, wedging on `ui`): exit 142 at 30 s, same
+silence. The same stubs against the lane as it stands, with
+`CF_AX_SIMCTL_TIMEOUT=5`:
+
+```
+$ … bash scripts/accessibility-matrix.sh                    # enumeration wedged
+FATAL: simctl list devices exceeded its 5s bound and was killed.
+FATAL: enumerating simulators failed, or exceeded its 5s bound.
+# exit=2, elapsed 6s
+
+$ CF_AX_SIMULATOR=<udid> …                                  # boot wedged
+FATAL: simctl boot exceeded its 5s bound and was killed.
+       CoreSimulator is not answering. …                    # exit=2, elapsed 6s
+
+$ CF_AX_SIMULATOR=<udid> …                                  # spawn wedged
+FATAL: simctl spawn defaults write ReduceMotionEnabled exceeded its 5s bound …
+                                                            # exit=2, elapsed 6s
+$ CF_AX_SIMULATOR=<udid> …                                  # ui wedged
+FATAL: simctl ui increase_contrast disabled exceeded its 5s bound …
+                                                            # exit=2, elapsed 6s
+```
+
+Four wedged call sites, four verdicts, four exit codes, in six seconds each.
+Note the third and fourth: their bound fires inside a step whose own output is
+sent to `/dev/null`, which is why the lane holds its stderr open separately on
+fd 9 — otherwise the message that turns the hang into a failure would be
+discarded with the noise.
+
+**12. The tests that pin 11, seen red against `109dcb9`.**
+`scripts/accessibility-matrix.sh`, `scripts/lib/lane-guards.sh` and this page
+were replaced with their `109dcb9` content and the whole test file run against
+them: **13 failures and 2 errors of 40**, naming every unbounded site:
+
+```
+FAIL: test_every_simctl_call_in_the_lane_runs_under_a_wall_clock (call='SIMULATOR="$(xcrun simctl list devices available -j |')
+FAIL: … (call='xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1')
+FAIL: … (call='xcrun simctl spawn "$SIMULATOR" defaults write com.apple.Accessibility "$1" -int "$2"  >/dev/null 2>&1')
+FAIL: … (call='xcrun simctl ui "$SIMULATOR" increase_contrast enabled >/dev/null 2>&1')      # and 3 more ui calls
+FAIL: test_the_lane_bounds_every_simctl_verb_it_uses (verb='list' / 'boot' / 'spawn' / 'ui')
+      AssertionError: 'ui' not found in {'bootstatus'} : simctl ui runs unbounded
+FAIL: test_help_describes_the_bounds_it_actually_applies
+FAIL: test_the_liveness_claim_is_stated_as_the_bounded_set_it_is
+ERROR: test_an_unfireable_wall_clock_is_refused (variable='CF_AX_SIMCTL_TIMEOUT' / 'CF_AX_WORKLIST_TIMEOUT')
+       subprocess.TimeoutExpired after 90 s — the old lane ignored the bound
+       and started building instead of refusing it
+```
+
+`{'bootstatus'}` is the whole set of bounded `simctl` verbs at `109dcb9`, which
+is the finding in one line. All three files restored immediately afterwards and
+byte-compared against the copies taken before the revert.
+
+**13. Why bounded output is captured through a file.** `bounded_run` kills the
+process it started, not that process's descendants, and a surviving grandchild
+holds every inherited file descriptor open — including a command-substitution
+pipe. Measured by `test_capturing_bounded_run_through_a_pipe_outlives_the_bound`,
+timing taken inside the shell so the harness's own pipe cannot confound it:
+
+```
+OUT="$(bounded_run 2 probe bash -c 'sleep 25; echo late')"   → status 124 after 25 s
+bounded_run 2 probe bash -c 'sleep 25; echo late' >file      → status 124 after  2 s
+```
+
+Same bound, same 124, a factor of twelve in when it arrives — a capture that
+outlives its own bound is a hang wearing a bound's clothes. Both the worklist
+gate and simulator enumeration therefore redirect to a file and read it back,
+and `test_bounded_run_output_is_never_captured_through_a_substitution` fails if
+any lane script reintroduces `$(bounded_run …)`.
 
 > **Trap, recorded because it cost a wrong result once.** In this derived-data
 > tree a `test-without-building` run immediately after a `build-for-testing` was
@@ -1127,5 +1251,13 @@ Read the last line the script prints as well — `N/N run(s), M certificate(s),
 exit 0`. It is the lane asserting its own post-condition, and it is the line
 that distinguishes a pass from a run that never happened. If the lane exceeds a
 wall clock it says so and fails; if it is handed a run count it cannot use it
-refuses before building anything. Neither of those is a hang, which is the
-point: this lane has no state in which it stops reporting.
+refuses before building anything. Neither of those is a hang.
+
+Stated exactly, because the previous revision of this page stated it too widely:
+**every step of this lane that can block on CoreSimulator, on Xcode or on a scan
+of the source runs under a wall clock that kills it** — the five bounds in the
+table near the top of this page, which is the whole list, printed in every
+certificate. The steps outside that list are local `git`, `date`, `mkdir`,
+`python3` over an already-captured string, and `grep`/`awk` over a log already on
+disk; they are not bounded, and none of them waits on anything. If you want the
+guarantee as one sentence, that is the sentence — not "it cannot hang".

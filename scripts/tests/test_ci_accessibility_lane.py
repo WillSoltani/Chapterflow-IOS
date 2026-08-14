@@ -68,6 +68,15 @@ def run(command: list[str], timeout: int = ABUSE_TIMEOUT_SECONDS, cwd: Path = RO
     )
 
 
+def logical_lines(source: str) -> list[str]:
+    """Shell source with backslash-continuations joined.
+
+    A call split over four lines is still one call, and a bound that is on the
+    first of those lines still bounds the last.
+    """
+    return re.sub(r"\\\n\s*", " ", source).splitlines()
+
+
 def source_guards(snippet: str, timeout: int = 60):
     """Run one bash snippet with scripts/lib/lane-guards.sh sourced."""
     return run(
@@ -155,6 +164,73 @@ class LaneGuardUnitTests(unittest.TestCase):
                 result = source_guards(call)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
+    def timed_capture(self, capture: str):
+        """Run one `bounded_run` capture and return (status, seconds).
+
+        Timed INSIDE bash and with the shell's own output going to a file, not
+        a pipe: a grandchild that outlives the kill would otherwise hold this
+        test harness's pipe open too, and every measurement would read 25 s.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            timing = workspace / "timing.txt"
+            script = (
+                f'. "{GUARDS}"\n'
+                f'export BOUNDED_RUN_STATE_DIR="{workspace}"\n'
+                "start=$SECONDS\n"
+                f"{capture.format(workspace=workspace)}\n"
+                "status=$?\n"
+                f'printf "%s %s\\n" "$status" "$((SECONDS - start))" >"{timing}"\n'
+            )
+            with open(workspace / "shell.log", "w", encoding="utf-8") as handle:
+                subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=ROOT,
+                    stdout=handle,
+                    stderr=handle,
+                    timeout=ABUSE_TIMEOUT_SECONDS,
+                )
+            log = (workspace / "shell.log").read_text(encoding="utf-8")
+            self.assertTrue(timing.exists(), f"the shell never finished:\n{log}")
+            status, seconds = timing.read_text(encoding="utf-8").split()
+            self.assertIn("exceeded its 2s bound", log)
+            return int(status), int(seconds)
+
+    def test_capturing_bounded_run_through_a_pipe_outlives_the_bound(self):
+        """Why the lane redirects to files and never writes `$(bounded_run …)`.
+
+        The kill reaches the child bounded_run started, not that child's own
+        descendants. A surviving grandchild holds the command-substitution pipe
+        open, so the substitution blocks long past the bound — a hang wearing a
+        bound's clothes. bounded_run itself still returns 124 on time; it is the
+        capture that waits. Measured rather than asserted, so the rule the lane
+        follows has a reason on the record and stops being followed only on
+        purpose.
+        """
+        piped_status, piped_seconds = self.timed_capture(
+            """OUT="$(bounded_run 2 probe bash -c 'sleep 25; echo late')" """
+        )
+        self.assertEqual(piped_status, 124)
+        self.assertGreaterEqual(
+            piped_seconds,
+            10,
+            "the grandchild no longer holds the pipe. If bounded_run learned to "
+            "kill the whole process group, relax the lane's file-capture rule "
+            "deliberately rather than leaving this test standing as a false "
+            "reason for it",
+        )
+
+        file_status, file_seconds = self.timed_capture(
+            """bounded_run 2 probe bash -c 'sleep 25; echo late' >"{workspace}/captured.txt" """
+        )
+        self.assertEqual(file_status, 124)
+        self.assertLess(
+            file_seconds,
+            10,
+            "redirecting to a file must return at the bound — that is the whole "
+            "reason the lane captures that way",
+        )
+
 
 class MatrixArgumentTests(unittest.TestCase):
     """scripts/accessibility-matrix.sh, at the call sites.
@@ -203,13 +279,90 @@ class MatrixArgumentTests(unittest.TestCase):
         self.refuse(["--repeat=x"], "--repeat needs a whole number")
 
     def test_an_unfireable_wall_clock_is_refused(self):
-        for variable in ("CF_AX_BOOT_TIMEOUT", "CF_AX_BUILD_TIMEOUT", "CF_AX_RUN_TIMEOUT"):
+        for variable in ("CF_AX_WORKLIST_TIMEOUT", "CF_AX_SIMCTL_TIMEOUT",
+                         "CF_AX_BOOT_TIMEOUT", "CF_AX_BUILD_TIMEOUT",
+                         "CF_AX_RUN_TIMEOUT"):
             with self.subTest(variable=variable):
                 result = run(
                     ["bash", "-c", f'{variable}=0 bash "{MATRIX}" --repeat 1']
                 )
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn(variable, result.stderr)
+
+    def test_every_wall_clock_the_lane_reads_is_validated(self):
+        """No CF_AX_*_TIMEOUT may reach a call site unchecked.
+
+        A bound of `0`, empty or non-numeric is a bound that never fires, which
+        is a hang with a timeout variable next to it.
+        """
+        source = MATRIX.read_text(encoding="utf-8")
+        read = set(re.findall(r'\$\{(CF_AX_\w*TIMEOUT)', source))
+        self.assertTrue(read, "no wall clock found — this test would pass vacuously")
+        for variable in sorted(read):
+            with self.subTest(variable=variable):
+                self.assertIn(f'require_whole_number "{variable}"', source)
+
+    def test_every_simctl_call_in_the_lane_runs_under_a_wall_clock(self):
+        """CoreSimulator is the lane's only unbounded-wait surface left.
+
+        A wedged CoreSimulatorService is the ordinary way `simctl` blocks on a
+        contended multi-simulator machine: the call never returns, so the lane
+        prints no verdict, no certificate and no exit code. Seven `xcrun simctl`
+        invocations used to run with no bound at all, one of them (device
+        enumeration) before any bound in the script existed.
+        """
+        calls = [
+            line
+            for line in logical_lines(MATRIX.read_text(encoding="utf-8"))
+            if "xcrun simctl" in line and not line.lstrip().startswith("#")
+        ]
+        self.assertTrue(calls, "no simctl call found — this test would pass vacuously")
+        for call in calls:
+            with self.subTest(call=call.strip()):
+                self.assertIn(
+                    "bounded_run",
+                    call,
+                    "every `xcrun simctl` must run under a wall clock that kills "
+                    "it; an unbounded one is failure mode (a) in the lane that "
+                    "exists to abolish it",
+                )
+
+    def test_the_lane_bounds_every_simctl_verb_it_uses(self):
+        """The set, not just the syntax: enumeration, boot, wait, spawn and ui."""
+        bounded_verbs = set()
+        for line in logical_lines(MATRIX.read_text(encoding="utf-8")):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            direct = re.search(
+                r'bounded_run\s+\S+\s+(?:"[^"]*"|\S+)\s+xcrun simctl ([a-z]+)',
+                stripped,
+            )
+            if direct:
+                bounded_verbs.add(direct.group(1))
+            through_helper = re.match(
+                r'simctl_bounded\s+(?:"[^"]*"|\S+)\s+([a-z_]+)', stripped
+            )
+            if through_helper:
+                bounded_verbs.add(through_helper.group(1))
+        for verb in ("list", "boot", "bootstatus", "spawn", "ui"):
+            with self.subTest(verb=verb):
+                self.assertIn(verb, bounded_verbs, f"simctl {verb} runs unbounded")
+
+    def test_bounded_run_output_is_never_captured_through_a_substitution(self):
+        """See LaneGuardUnitTests.test_capturing_bounded_run_through_a_pipe_….
+
+        `$(bounded_run …)` waits for every descendant to release the pipe, so it
+        can outlive the bound. The lane redirects to a file and reads the file.
+        """
+        for script in (MATRIX, GUARDS, ROOT / "scripts/accessibility-custom-actions.sh"):
+            source = script.read_text(encoding="utf-8")
+            for line in logical_lines(source):
+                if line.lstrip().startswith("#"):
+                    continue
+                with self.subTest(script=script.name, line=line.strip()):
+                    self.assertNotRegex(line, r"\$\(\s*bounded_run\b")
+                    self.assertNotRegex(line, r"`\s*bounded_run\b")
 
     def test_an_unknown_argument_is_refused(self):
         result = run(["bash", str(MATRIX), "--reduce"])
@@ -220,8 +373,58 @@ class MatrixArgumentTests(unittest.TestCase):
         result = run(["bash", str(MATRIX), "--help"])
         self.assertEqual(result.returncode, 0, result.stderr)
         for expected in ("--repeat", "CF_AX_BUILD_TIMEOUT", "CF_AX_RUN_TIMEOUT",
-                         "CF_AX_BOOT_TIMEOUT"):
+                         "CF_AX_BOOT_TIMEOUT", "CF_AX_SIMCTL_TIMEOUT",
+                         "CF_AX_WORKLIST_TIMEOUT"):
             self.assertIn(expected, result.stdout)
+        # Every wall clock the script actually reads must be in the help text,
+        # so the help cannot describe a narrower guarantee than the code, and a
+        # future bound cannot be added silently.
+        for variable in sorted(
+            set(re.findall(r'\$\{(CF_AX_\w*TIMEOUT)', MATRIX.read_text(encoding="utf-8")))
+        ):
+            with self.subTest(variable=variable):
+                self.assertIn(variable, result.stdout)
+
+    def test_the_liveness_claim_is_stated_as_the_bounded_set_it_is(self):
+        """The defect this pins: a bounded guarantee written as a complete one.
+
+        The script header and the document both used to say the lane "cannot
+        hang" full stop, while seven `simctl` calls ran with no bound. Whatever
+        the wording, the bounded set must be named where the guarantee is made,
+        and it must be the set the code applies.
+        """
+        source = MATRIX.read_text(encoding="utf-8")
+        header = source[: source.index("set -o pipefail")]
+        doc = DOC.read_text(encoding="utf-8")
+        for heading in ("### The lane's own failure modes", "## Re-running and re-binding"):
+            self.assertIn(heading, doc, f"the document no longer has a {heading!r} section")
+        opening = doc[: doc.index("### The lane's own failure modes")]
+        closing = doc[doc.index("## Re-running and re-binding") :]
+
+        bounds = sorted(set(re.findall(r'\$\{(CF_AX_\w*TIMEOUT)', source)))
+        self.assertTrue(bounds, "no wall clock found — this test would pass vacuously")
+        for variable in bounds:
+            with self.subTest(variable=variable):
+                self.assertIn(variable, header,
+                              "the script header names a narrower set than the code")
+                self.assertIn(variable, opening,
+                              "the document names a narrower set than the code")
+
+        # The three places the guarantee is SUMMARISED. The historical wording
+        # survives once, quoted, in the failure-mode section — that is a record
+        # of the defect, not a claim, so the check is scoped rather than global.
+        for where, text in (("script header", header),
+                            ("document, before the failure modes", opening),
+                            ("document, re-running and re-binding", closing)):
+            with self.subTest(where=where):
+                self.assertNotIn("no state in which it stops reporting", text)
+                self.assertNotIn("IT CANNOT HANG", text)
+        self.assertEqual(
+            doc.count("no state in which it stops reporting"),
+            1,
+            "the old universal claim should survive exactly once, as the quoted "
+            "defect in the failure-mode section",
+        )
 
     def test_the_lane_asserts_its_own_post_condition(self):
         """The call site, not only the guard: a zero-run loop must not reach exit 0."""

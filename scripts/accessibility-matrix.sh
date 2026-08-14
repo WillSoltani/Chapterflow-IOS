@@ -18,10 +18,13 @@
 #      device and fails if the two disagree.
 #   3. RE-RUNNABILITY. One entry point, one destination, one set of settings —
 #      so "re-run the matrix" is a command rather than a reconstruction.
-#   4. IT CANNOT HANG AND IT CANNOT CERTIFY NOTHING. Every argument is validated
-#      before any expensive work; every long step runs under a wall clock that
-#      kills it; and the lane asserts afterwards that it ran every run it was
-#      asked for and that each one certified. See scripts/lib/lane-guards.sh.
+#   4. IT CANNOT CERTIFY NOTHING, AND NO STEP THAT CAN BLOCK IS UNBOUNDED.
+#      Every argument is validated before any expensive work; the lane asserts
+#      afterwards that it ran every run it was asked for and that each one
+#      certified; and every subprocess that can block on something outside this
+#      shell runs under a wall clock that kills it. That set is named exactly
+#      under "Wall clocks" below — it is a list, not the word "everything".
+#      See scripts/lib/lane-guards.sh.
 #
 # Usage:
 #   scripts/accessibility-matrix.sh                     # default settings pass
@@ -36,10 +39,24 @@
 # unparsable count exits 2 immediately: it used to consume the following option
 # as its value, hand that to `seq`, run zero times and exit 0 after a full build.
 #
-# Wall clocks (seconds, all overridable, all fail rather than hang):
-#   CF_AX_BOOT_TIMEOUT   simulator boot          default 300
-#   CF_AX_BUILD_TIMEOUT  build-for-testing       default 2400
-#   CF_AX_RUN_TIMEOUT    one test run            default 3600
+# Wall clocks (seconds, all overridable, all fail rather than hang). This is the
+# WHOLE set of bounded steps, and therefore the exact extent of the liveness
+# guarantee:
+#   CF_AX_WORKLIST_TIMEOUT  the custom-action worklist gate   default 300
+#   CF_AX_SIMCTL_TIMEOUT    EVERY `xcrun simctl` call —       default 120
+#                           enumerate, boot, bootstatus,
+#                           spawn defaults write, ui
+#                           (bootstatus uses CF_AX_BOOT_TIMEOUT instead)
+#   CF_AX_BOOT_TIMEOUT      simulator bootstatus              default 300
+#   CF_AX_BUILD_TIMEOUT     build-for-testing                 default 2400
+#   CF_AX_RUN_TIMEOUT       one test run                      default 3600
+#
+# What is deliberately NOT bounded, and why that is not a hang: `git rev-parse`
+# / `git diff` / `git status` (they fail on a held index.lock, they do not wait
+# for it), `date`, `mkdir`, the `python3` that picks a device from a string this
+# script already captured, and the `grep`/`awk` over a log file that is already
+# on disk. None of them talks to CoreSimulator, Xcode or a network, which is
+# what "can block" means here.
 #
 # Output (certificates, logs, xcresults) is written OUTSIDE the checkout —
 # default `../<checkout>-lane/accessibility-matrix` — because lane output inside
@@ -50,6 +67,12 @@ set -u
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 2
+
+# fd 9 is the lane's own stderr, held open separately so that a bound which
+# fires inside a step whose output is discarded is still reported. Without it
+# `bounded_run … >/dev/null 2>&1` would swallow the very message that turns a
+# hang into a failure.
+exec 9>&2
 
 LANE_GUARDS="${REPO_ROOT}/scripts/lib/lane-guards.sh"
 if [ ! -f "$LANE_GUARDS" ]; then
@@ -100,9 +123,13 @@ done
 # Re-asserted after parsing, so the invariant holds however REPEAT was reached.
 require_repeat_count "$REPEAT" || exit 2
 
+WORKLIST_TIMEOUT="${CF_AX_WORKLIST_TIMEOUT:-300}"
+SIMCTL_TIMEOUT="${CF_AX_SIMCTL_TIMEOUT:-120}"
 BOOT_TIMEOUT="${CF_AX_BOOT_TIMEOUT:-300}"
 BUILD_TIMEOUT="${CF_AX_BUILD_TIMEOUT:-2400}"
 RUN_TIMEOUT="${CF_AX_RUN_TIMEOUT:-3600}"
+require_whole_number "CF_AX_WORKLIST_TIMEOUT" "$WORKLIST_TIMEOUT" 1 || exit 2
+require_whole_number "CF_AX_SIMCTL_TIMEOUT" "$SIMCTL_TIMEOUT" 1 || exit 2
 require_whole_number "CF_AX_BOOT_TIMEOUT" "$BOOT_TIMEOUT" 1 || exit 2
 require_whole_number "CF_AX_BUILD_TIMEOUT" "$BUILD_TIMEOUT" 1 || exit 2
 require_whole_number "CF_AX_RUN_TIMEOUT" "$RUN_TIMEOUT" 1 || exit 2
@@ -125,11 +152,22 @@ export BOUNDED_RUN_STATE_DIR
 # Its result goes INTO every certificate, for the reason the selectionGroups
 # line exists: a certificate that does not mention the worklist reads identically
 # whether the gate ran and passed or was never run at all.
-if ! WORKLIST="$("${REPO_ROOT}/scripts/accessibility-custom-actions.sh")"; then
-  echo "FATAL: the custom-action worklist does not describe the source." >&2
+#
+# Captured through a FILE, never through `$(bounded_run …)`. bounded_run kills
+# the child it started, not that child's descendants, and a surviving
+# grandchild keeps a command-substitution pipe open — so capturing this way
+# would make the substitution outlive the bound and reintroduce the hang. A
+# file redirection has no such reader.
+WORKLIST_FILE="${OUTPUT_DIR}/worklist.txt"
+if ! bounded_run "$WORKLIST_TIMEOUT" "custom-action worklist gate" \
+  "${REPO_ROOT}/scripts/accessibility-custom-actions.sh" >"$WORKLIST_FILE"; then
+  echo "FATAL: the custom-action worklist does not describe the source, or its" >&2
+  echo "       scan exceeded its ${WORKLIST_TIMEOUT}s bound and was killed." >&2
   echo "       The matrix will not certify against a stale hand-verification list." >&2
+  echo "       See ${WORKLIST_FILE}." >&2
   exit 1
 fi
+WORKLIST="$(cat "$WORKLIST_FILE")"
 echo "── ${WORKLIST}"
 
 # ── 1. Revision binding ───────────────────────────────────────────────────────
@@ -142,9 +180,49 @@ if ! git diff --quiet HEAD 2>/dev/null || [ -n "$(git status --porcelain)" ]; th
 fi
 
 # ── 2. Simulator ──────────────────────────────────────────────────────────────
+# EVERY `xcrun simctl` call in this script goes through simctl_bounded. The
+# ordinary way CoreSimulator fails on a contended multi-simulator machine is a
+# wedged CoreSimulatorService, in which simctl blocks rather than returning —
+# so an unbounded simctl call is exactly the hang this lane claims it cannot
+# have, and there used to be seven of them.
+#
+# A call that FAILS is still tolerated wherever it was tolerated before: the
+# matrix reads the device itself and fails on any disagreement, so a setting
+# that silently did not apply is caught downstream by measurement rather than
+# by this exit status. A call that is KILLED AT ITS BOUND is different — it
+# means CoreSimulator is not answering, and nothing downstream can measure
+# that — so it ends the lane here, with a verdict and an exit code.
+simctl_bounded() {
+  local label="${1-}"
+  shift
+  bounded_run "$SIMCTL_TIMEOUT" "simctl ${label}" xcrun simctl "$@" >/dev/null 2>&1
+  local status=$?
+  if [ "$status" -eq 124 ]; then
+    echo "FATAL: simctl ${label} exceeded its ${SIMCTL_TIMEOUT}s bound and was killed." >&9
+    echo "       CoreSimulator is not answering. The lane fails here rather than" >&9
+    echo "       waiting forever with no verdict, no certificate and no exit code." >&9
+    echo "       Raise CF_AX_SIMCTL_TIMEOUT only if the bound is genuinely too" >&9
+    echo "       tight; a wedged CoreSimulatorService is not fixed by waiting." >&9
+    exit 2
+  fi
+  return "$status"
+}
+
 SIMULATOR="${CF_AX_SIMULATOR:-}"
 if [ -z "$SIMULATOR" ]; then
-  SIMULATOR="$(xcrun simctl list devices available -j |
+  # Enumeration is the FIRST simctl call the lane makes, so until it was bounded
+  # the lane could hang before any bound existed at all. It needs its output, so
+  # it uses bounded_run directly rather than simctl_bounded (which discards it)
+  # — into a FILE, for the reason given at the worklist gate above: a
+  # command-substitution pipe can be held open by a grandchild the kill did not
+  # reach, which would make the capture outlive the bound.
+  DEVICES_FILE="${OUTPUT_DIR}/simctl-devices.json"
+  if ! bounded_run "$SIMCTL_TIMEOUT" "simctl list devices" \
+    xcrun simctl list devices available -j >"$DEVICES_FILE"; then
+    echo "FATAL: enumerating simulators failed, or exceeded its ${SIMCTL_TIMEOUT}s bound." >&2
+    exit 2
+  fi
+  SIMULATOR="$(
     python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
@@ -162,16 +240,22 @@ for runtime, devices in payload["devices"].items():
             break
         best = best or device["udid"]
 print(best or "")
-')"
+' <"$DEVICES_FILE"
+  )"
 fi
 if [ -z "$SIMULATOR" ]; then
   echo "FATAL: no available iPhone simulator." >&2
   exit 2
 fi
 
-xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1
+# The boot REQUEST returns non-zero when the device is already booted, which is
+# not an error here — but it blocks like any other simctl call, so its status is
+# ignored while its wall clock is not.
+simctl_bounded "boot" boot "$SIMULATOR"
 # `bootstatus -b` waits until booted, with no bound of its own: a wedged
 # simulator is otherwise an unbounded wait inside a gate that must fail instead.
+# It gets CF_AX_BOOT_TIMEOUT rather than CF_AX_SIMCTL_TIMEOUT because waiting is
+# what it is for.
 if ! bounded_run "$BOOT_TIMEOUT" "simulator boot" \
   xcrun simctl bootstatus "$SIMULATOR" -b >/dev/null 2>&1; then
   echo "FATAL: simulator $SIMULATOR did not finish booting within ${BOOT_TIMEOUT}s." >&2
@@ -183,9 +267,10 @@ fi
 # fails when the declaration and the device disagree, so a `simctl` command that
 # silently did nothing cannot become a line in a certificate.
 apply_accessibility_setting() {
-  # $1 = defaults key, $2 = 1|0
-  xcrun simctl spawn "$SIMULATOR" defaults write com.apple.Accessibility "$1" -int "$2" \
-    >/dev/null 2>&1
+  # $1 = defaults key, $2 = 1|0. `simctl spawn` runs a process ON the device and
+  # is the single most likely call here to block on a wedged CoreSimulator.
+  simctl_bounded "spawn defaults write $1" \
+    spawn "$SIMULATOR" defaults write com.apple.Accessibility "$1" -int "$2"
 }
 
 if [ "$MODE" = "reduced" ]; then
@@ -193,15 +278,15 @@ if [ "$MODE" = "reduced" ]; then
   apply_accessibility_setting ReduceMotionEnabled 1
   apply_accessibility_setting EnhancedBackgroundContrastEnabled 1
   apply_accessibility_setting DarkenSystemColors 1
-  xcrun simctl ui "$SIMULATOR" increase_contrast enabled >/dev/null 2>&1
-  xcrun simctl ui "$SIMULATOR" appearance dark >/dev/null 2>&1
+  simctl_bounded "ui increase_contrast enabled" ui "$SIMULATOR" increase_contrast enabled
+  simctl_bounded "ui appearance dark" ui "$SIMULATOR" appearance dark
 else
   DECLARED=""
   apply_accessibility_setting ReduceMotionEnabled 0
   apply_accessibility_setting EnhancedBackgroundContrastEnabled 0
   apply_accessibility_setting DarkenSystemColors 0
-  xcrun simctl ui "$SIMULATOR" increase_contrast disabled >/dev/null 2>&1
-  xcrun simctl ui "$SIMULATOR" appearance light >/dev/null 2>&1
+  simctl_bounded "ui increase_contrast disabled" ui "$SIMULATOR" increase_contrast disabled
+  simctl_bounded "ui appearance light" ui "$SIMULATOR" appearance light
 fi
 
 # ── 4. The lane ───────────────────────────────────────────────────────────────
@@ -296,9 +381,13 @@ while [ "$run" -le "$REPEAT" ]; do
     echo "             hand-verified; this line says only that the list of them"
     echo "             still describes the source (docs/ACCESSIBILITY-MATRIX.md)"
     echo "run:         ${run}/${REPEAT} at ${stamp}"
-    echo "bounds:      boot ${BOOT_TIMEOUT}s, build ${BUILD_TIMEOUT}s, run ${RUN_TIMEOUT}s —"
-    echo "             a step that exceeds its bound is killed and fails the lane,"
-    echo "             so this certificate cannot be the one a hang never wrote"
+    echo "bounds:      worklist ${WORKLIST_TIMEOUT}s, simctl ${SIMCTL_TIMEOUT}s (every call),"
+    echo "             boot ${BOOT_TIMEOUT}s, build ${BUILD_TIMEOUT}s, run ${RUN_TIMEOUT}s —"
+    echo "             that list is the WHOLE set of bounded steps, and a step that"
+    echo "             exceeds its bound is killed and fails the lane, so this"
+    echo "             certificate cannot be the one a hang never wrote. Local git,"
+    echo "             date, mkdir, python3 and log grep/awk are not bounded: none"
+    echo "             of them talks to CoreSimulator, Xcode or a network"
     echo "lane status: $([ $status -eq 0 ] && echo PASSED || echo FAILED)$([ $status -eq 124 ] && echo ' (killed at its bound)')"
     echo
     awk '/^CF-AX-CERTIFICATE$/,/^$/' "$log"
