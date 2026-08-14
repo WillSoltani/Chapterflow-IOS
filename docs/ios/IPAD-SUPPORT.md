@@ -264,7 +264,7 @@ produced the detail-entry hypothesis table — the journeys got past the search
 step and failed at the card tap. It has **not** been exercised since: the two
 iPad journeys that call the catalog helper are both gated by
 `IPAD-JOURNEY-DETAIL-ENTRY`, so the current lane skips them and no run at
-`48bc751` touches that branch at all. "Runs on both idioms" therefore means the
+`89a568e` touches that branch at all. "Runs on both idioms" therefore means the
 helper was idiom-correct as far as the catalog when it was last driven there; it
 does not mean a catalog journey passes on iPad. None does.
 
@@ -407,23 +407,24 @@ A change to a shared harness is not covered by the lane that motivated it. The
 full iPhone suite — the same invocation as `.github/workflows/pr.yml`'s "Run
 XCUITest flows" step, `-only-testing:ChapterFlowUITests -parallel-testing-enabled
 NO -test-timeouts-enabled YES`, with both bundles uninstalled and their removal
-verified first — was run at **`48bc751`** on **iPhone 17 Pro / iOS 26.5 (23F77)**,
-started **2026-08-14T09:05:06Z**, finished **09:15:47Z**:
+verified first — was run at **`89a568e`** on **iPhone 17 Pro / iOS 26.5 (23F77)**,
+started **2026-08-14T09:22:42Z**, finished **09:33:28Z**:
 
 ```
 Executed 50 tests, with 12 tests skipped and 1 failure   (xcresult: 37 passed,
                                                           1 failed, 12 skipped)
 ```
 
-Run twice, on the two revisions that carry the harness fix — `4487ccb`
-(08:08:25Z–08:18:44Z) and `48bc751` — with the **same** 37/1/12 both times, the
-same single failure, and the same twelve skips.
+Run three times, on the three revisions that carry the harness fix — `4487ccb`
+(08:08:25Z–08:18:44Z), `48bc751` (09:05:06Z–09:15:47Z) and `89a568e` — with the
+**same** 37/1/12 every time, the same single failure, and the same twelve
+skips.
 
 All seven journeys that run through the shared harness passed (five classes in
 four files) — `CentralLoopJourneyTests.testRepeatedStartTapsLandInOneWorkingReader`
-(12.4 s), both `ExactResumeJourneyTests` (39.6 s, 45.0 s), both
-`ReaderPositionPathsJourneyTests` (26.6 s, 15.3 s), `ReviewLoopJourneyTests`
-(14.7 s) and `ReviewGradeRefusedJourneyTests` (14.4 s).
+(12.5 s), both `ExactResumeJourneyTests` (39.2 s, 46.3 s), both
+`ReaderPositionPathsJourneyTests` (26.4 s, 15.2 s), `ReviewLoopJourneyTests`
+(14.4 s) and `ReviewGradeRefusedJourneyTests` (14.5 s).
 
 **Against the pre-change baseline** (WP-JOURNEY-01: 41 tests, 4 skipped, 0
 failures), difference by difference:
@@ -728,7 +729,7 @@ quietly repaired:
 
 | Measurement | Freshness on the record |
 |---|---|
-| The whole-lane result in "What the lane enforces today" | **Re-taken at `48bc751`** through the lane, so both bundles were genuinely removed first (the lane prints `was installed, removed` for each) |
+| The whole-lane result in "What the lane enforces today" | **Re-taken at `89a568e`** through the lane, so both bundles were genuinely removed first (the lane prints `was installed, removed` for each) |
 | The `run_bounded` abuse cases in §1 | Taken at `23c7ade` / `8a90886` except the wedged lookup, **re-taken at `2a06a43`**; they exercise the script, not the test bundle, and the table there names each one's revision |
 | The zero-executed control in §2, and the rename control above | Taken at `8a90886` through the lane. Not re-taken since; what changed in the script after them is phases 0, 6 and the runner-provenance check, none of which the two controls run through |
 | The multiwindow positive control | Taken earlier, and **not affected**: it reads the built app's `Info.plist` out of `BUILT_PRODUCTS_DIR`, not anything installed on a simulator |
@@ -774,12 +775,12 @@ that existed while it ran. So the lane now writes the revision into its own log
 (this is the real head and tail of the run quoted below):
 
 ```
-Revision under test: 48bc75127c21a44c5589b108757e12abb047b5ec
-  committed:         2026-08-14T05:57:32-03:00
-  lane started:      2026-08-14T08:57:54Z
+Revision under test: 89a568e95add0ea187a5a267d84731e8524a330a
+  committed:         2026-08-14T06:19:20-03:00
+  lane started:      2026-08-14T09:19:25Z
 ...
-  lane finished:     2026-08-14T09:00:36Z
-This run certifies 48bc75127c21a44c5589b108757e12abb047b5ec (clean tree, unchanged for the whole run).
+  lane finished:     2026-08-14T09:22:22Z
+This run certifies 89a568e95add0ea187a5a267d84731e8524a330a (clean tree, unchanged for the whole run).
 ```
 
 Three things that line is, exactly:
@@ -809,8 +810,8 @@ the iPad lane, the full iPhone `ChapterFlowUITests` lane, and `swift test` for
 AppFeature and ReaderFeature. Nothing here rests on a run older than the code it
 describes.
 
-`scripts/ipad-ui-lane.sh` at **`48bc751`** against iPad Pro 11-inch (M5) /
-iOS 26.5, started **2026-08-14T08:57:54Z**, finished **09:00:36Z**: **9 tests,
+`scripts/ipad-ui-lane.sh` at **`89a568e`** against iPad Pro 11-inch (M5) /
+iOS 26.5, started **2026-08-14T09:19:25Z**, finished **09:22:22Z**: **9 tests,
 3 executed, 6 skipped, 0 failures, `** TEST SUCCEEDED **`, exit 0**, plus the
 multiwindow assertion on the built app and the runner-provenance check ("all 9
 test name(s) in this run are declared in ChapterFlowUITests").
@@ -883,7 +884,7 @@ less than an admission:
   `tocButton` to `nav.isToCPresented = true` — the exact regression that strands
   an iPad reader behind a sidebar with no Done button — leaves all 293
   ReaderFeature tests green (**re-taken at `2a06a43`**, 2026-08-14 08:47 UTC —
-  the same ReaderFeature sources `48bc751` ships: 293 tests in 34 suites, still
+  the same ReaderFeature sources `89a568e` ships: 293 tests in 34 suites, still
   passing with the wiring reverted), and the
   end-to-end journey that would catch it is
   blocked by `IPAD-JOURNEY-DETAIL-ENTRY`. There is no button-driving view
@@ -907,13 +908,13 @@ less than an admission:
 The reason this package exists: the app ships universal, so rotation, resize,
 Split View, Stage Manager and relaunch must not lose the reader's position, the
 open book, an in-flight action or unsaved work. Here is each of those, with what
-is true of it at `48bc751` and what makes it true. **One row is measured on
+is true of it at `89a568e` and what makes it true. **One row is measured on
 iPad. The rest are not, and are labelled with what is missing rather than with a
 reason to expect them to be fine.**
 
 | Context change | Status on iPad | What that rests on |
 |---|---|---|
-| **Relaunch — the app shell** | **TRUE, measured at `48bc751`** (2026-08-14T08:57–09:00Z) | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` executed on iPad Pro 11-inch (M5) / iOS 26.5: after `relaunchApp()` the window is > 700 pt and all five tabs are hittable again |
+| **Relaunch — the app shell** | **TRUE, measured at `89a568e`** (2026-08-14T09:19–09:22Z) | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` executed on iPad Pro 11-inch (M5) / iOS 26.5: after `relaunchApp()` the window is > 700 pt and all five tabs are hittable again |
 | **Relaunch — the reader's place in a book** | **NOT PROVEN on iPad** | The journeys that prove it (`ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch`, `…testTheReadersOwnNoteSurvivesRelaunch`) enter through `robot.openBookFromCatalog()`, which `IPAD-JOURNEY-DETAIL-ENTRY` blocks on iPad. The mechanism is covered off-device by `ReaderDurabilityTests` ("the reading position survives a force quit and restores on relaunch") — a package test, not an iPad run |
 | **Rotation — the shell** | **UNEVALUABLE** | `IPAD-ROTATION-UNDRIVEABLE`: `XCUIDevice.orientation` did not turn this simulator, the window stayed 834 pt for the full 30 s bound. `testEveryPrimaryTabIsStillReachableAfterRotation` is written and gated |
 | **Rotation — the reader's position** | **UNEVALUABLE**, and doubly blocked | `IPAD-ROTATION-UNDRIVEABLE` plus `IPAD-JOURNEY-DETAIL-ENTRY`. Source reading says a rotation between 834 pt and 1210 pt cannot re-flow a column capped at 680 pt — a reason to expect it to hold, not evidence that it does |
@@ -923,7 +924,7 @@ reason to expect them to be fine.**
 | **An in-flight action / unsaved work** | **NOT ASSERTED BY ANY iPad LANE** | Annotation and position writes are covered by `ReaderDurabilityTests` and `ReaderRepositoryDurabilityTests` in ReaderFeature, on no device. No iPad journey reaches the reader to try it |
 | **The open book itself** | **FALSE on iPad — it cannot be opened** | `IPAD-JOURNEY-DETAIL-ENTRY`: tapping a book card in the Library catalog does not open the book on iPad. Everything above it in this table that mentions the reader is downstream of that one defect |
 
-So the honest one-line summary of the iPad outcome at `48bc751`: **the shell
+So the honest one-line summary of the iPad outcome at `89a568e`: **the shell
 is stable and proven stable across a relaunch; the reader is not reachable on
 iPad at all, so nothing about what the reader keeps across a layout change is
 proven, and one specific mechanism (`IPAD-READER-REFLOW-UNANCHORED`) says it
@@ -953,13 +954,13 @@ certifies nothing about that revision.**
 
 | Measurement | Revision | When (UTC) | Device |
 |---|---|---|---|
-| Full iPhone `ChapterFlowUITests`: 50 tests, 37 passed, 1 failed, 12 skipped | **`48bc751`** | 2026-08-14 09:05:06 → 09:15:47 | iPhone 17 Pro / iOS 26.5 (23F77) |
-| The same, one revision earlier and identical | `4487ccb` | 2026-08-14 08:08:25 → 08:18:44 | iPhone 17 Pro |
-| iPad lane: 9 tests, 3 executed, 6 skipped, 0 failures, multiwindow `false`, runner provenance clean | **`48bc751`** | 2026-08-14 08:57:54 → 09:00:36 | iPad Pro 11-inch (M5) / iOS 26.5 |
-| The same, one revision earlier and identical | `2a06a43` | 2026-08-14 08:38:18 → 08:42:28 | iPad Pro 11-inch (M5) |
-| `swift test` AppFeature ×3: **174 tests in 33 suites**, all passed | **`48bc751`** | 2026-08-14 09:01 → 09:02 | macOS host |
-| `swift test` ReaderFeature ×3: **293 tests in 34 suites**, all passed | **`48bc751`** | 2026-08-14 09:02 → 09:03 | macOS host |
-| `swift build` AppFeature complete; `swiftlint --strict` 0 violations in 1021 files; `scripts/design-lint.sh` exit 0; `git diff --check` clean | **`48bc751`** | 2026-08-14 09:03 → 09:04:51 | macOS host |
+| Full iPhone `ChapterFlowUITests`: 50 tests, 37 passed, 1 failed, 12 skipped | **`89a568e`** | 2026-08-14 09:22:42 → 09:33:28 | iPhone 17 Pro / iOS 26.5 (23F77) |
+| The same, at the two earlier revisions carrying the fix, identical both times | `4487ccb`, `48bc751` | 2026-08-14 08:08:25 → 08:18:44, 09:05:06 → 09:15:47 | iPhone 17 Pro |
+| iPad lane: 9 tests, 3 executed, 6 skipped, 0 failures, multiwindow `false`, runner provenance clean | **`89a568e`** | 2026-08-14 09:19:25 → 09:22:22 | iPad Pro 11-inch (M5) / iOS 26.5 |
+| The same, at the two earlier revisions, identical both times | `2a06a43`, `48bc751` | 2026-08-14 08:38:18 → 08:42:28, 08:57:54 → 09:00:36 | iPad Pro 11-inch (M5) |
+| `swift test` AppFeature ×3: **174 tests in 33 suites**, all passed | **`89a568e`** | 2026-08-14 09:23 → 09:24 | macOS host |
+| `swift test` ReaderFeature ×3: **293 tests in 34 suites**, all passed | **`89a568e`** | 2026-08-14 09:24 → 09:25 | macOS host |
+| `swift build` AppFeature complete; `swiftlint --strict` 0 violations in 1021 files; `scripts/design-lint.sh` exit 0; `git diff --check` clean | **`89a568e`** | 2026-08-14 09:25 → 09:27:04 | macOS host |
 | iPad lane abuse: non-iPad destination → exit 1 before the build; absent device → exit 1; `simctl list` wedged with a `PATH` probe, `CF_IPAD_LOOKUP_TIMEOUT=10` → **exit 124 after 12 s**, no orphaned children | `2a06a43` | 2026-08-14 08:42:36 → 08:43:06 | iPad Pro 11-inch (M5) |
 | Negative control: `showGlobalSearch()` pushed to `.notebook` → 3 of 4 fail; reverted → 4/4 | `2a06a43` | 2026-08-14 08:47 | macOS host |
 | Not-enforced control: `tocButton` reverted to `isToCPresented = true` → 293/293 still green | `2a06a43` | 2026-08-14 08:47:53 | macOS host |
@@ -969,13 +970,16 @@ certifies nothing about that revision.**
 | `IPAD-KEYCOMMAND-UNPROVEN` run matrix; `IPAD-ROTATION-UNDRIVEABLE`; the detail-entry hypothesis table | `bcf0c2f` | 2026-08-13 | iPad Pro 11-inch (M5) |
 
 **Why more than one revision appears, and what closes the gap.** Every lane in
-the first block ran on `48bc751`, the last commit before this file's own. The
+the first block ran on `89a568e`, the last commit before this file's own. The
 rows still dated `2a06a43` are the three that were not re-run — two source
-mutations and the abuse cases — and the check that lets them stand is
-`git diff --name-only 2a06a43..48bc751`, which lists `docs/ios/IPAD-SUPPORT.md`
-alone: the sources they mutated are byte-identical. Commits after `48bc751`
-change **this file only** —
-`git diff --name-only 48bc751..HEAD` is the check, and if it ever lists anything
+mutations and the lane abuse cases — and the check that lets them stand is
+`git diff --name-only 2a06a43..89a568e`: it lists this file and
+`ChapterFlowUITests/Journeys/IPadContextJourneyTests.swift`, whose only change is
+a shortened comment (`git diff 2a06a43..89a568e -- ChapterFlowUITests` is four
+lines of comment and one `static let` initialiser reading the same five strings).
+Neither the AppFeature nor the ReaderFeature sources those controls mutate moved
+at all. Commits after `89a568e` change **this file only** —
+`git diff --name-only 89a568e..HEAD` is the check, and if it ever lists anything
 under `Packages/`, `ChapterFlow/`, `ChapterFlowUITests/` or `scripts/`, this
 table is stale and should be read as such.
 
