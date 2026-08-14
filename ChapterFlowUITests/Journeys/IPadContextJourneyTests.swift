@@ -102,9 +102,8 @@ final class IPadContextJourneyTests: JourneyTestCase {
         guard !Self.runsJourneyBlockedByIntermittentTabSelection else { return }
         throw XCTSkip(
             """
-            BLOCKED by IPAD-KEYCOMMAND-UNPROVEN (docs/ios/IPAD-SUPPORT.md) — \
-            the app deliberately ships NO ⌘ shortcuts, so there is no key here \
-            to press.
+            BLOCKED by IPAD-KEYCOMMAND-UNPROVEN (docs/ios/IPAD-SUPPORT.md) — the app \
+            deliberately ships NO ⌘ shortcuts, so there is no key here to press.
 
             What is ESTABLISHED. `IPadKeyboardShortcutsView` is mounted \
             nowhere, so all six shortcuts are inert — a code fact, not a \
@@ -118,34 +117,34 @@ final class IPadContextJourneyTests: JourneyTestCase {
             testTheKeyboardShortcutHostIsNotInTheAccessibilityTree, which fails \
             if the host comes back.
 
-            What was NOT established while it WAS mounted, and is the other \
-            half of why it is not. On a clean install (app and runner \
-            uninstalled from the simulator first) ⌘F and ⌘2 BOTH timed out at \
-            15 s, iPad Pro 11-inch (M5) / iOS 26.5. Across all runs ⌘F passed \
-            twice and failed three times with the host unchanged. Two causes \
-            are in play and this package did not separate them: key-command \
-            delivery from XCUI to this destination may itself be unreliable, \
-            and — the stronger signal — an action whose ONLY effect is writing \
-            `selectedTab` was seen not to change the displayed tab while ⌘F, \
-            which writes the same `selectedTab` and ALSO pushes a route, \
-            landed. A probe shortcut on a letter key (⌘L, same action) failed \
-            the same way, so the system's own ⌘-digit handling is not the \
-            explanation.
+            What was NOT established while it WAS mounted, and is the other half of why \
+            it is not. On an APP-ONLY reinstall (the runner was NOT removed — the id in \
+            use was wrong, see below) ⌘F and ⌘2 BOTH timed out at 15 s, iPad Pro 11-inch \
+            (M5) / iOS 26.5. Across all runs ⌘F passed twice and failed three times with \
+            the host unchanged. Two causes are in play and this package did not separate \
+            them: key-command delivery from XCUI to this destination may itself be \
+            unreliable, and — the stronger signal — an action whose ONLY effect is \
+            writing `selectedTab` was seen not to change the displayed tab while ⌘F, \
+            which writes the same `selectedTab` and ALSO pushes a route, landed. A probe \
+            shortcut on a letter key (⌘L, same action) failed the same way, so the \
+            system's own ⌘-digit handling is not the explanation.
 
-            Do NOT cite the second signal as a diagnosed defect; it is a lead. \
-            If it holds it is the navigation owner's, not the shortcut host's, \
-            and it is not keyboard-only: every deep link that selects a tab \
-            without pushing a destination (chapterflow://reviews, \
-            chapterflow://profile — AppRouter.consumeNavigationRequest) writes \
-            exactly the same way. Routed to the WP-NAV-02 / WP-ARCH-02 line \
-            with that surface named and that caveat attached.
+            Do NOT cite the second signal as a diagnosed defect; it is a lead. If it \
+            holds it is the navigation owner's, not the shortcut host's, and it is not \
+            keyboard-only: every deep link that selects a tab without pushing a \
+            destination (chapterflow://reviews, chapterflow://profile — \
+            AppRouter.consumeNavigationRequest) writes exactly the same way. Routed to \
+            the WP-NAV-02 / WP-ARCH-02 line with that surface named and that caveat \
+            attached.
 
             An earlier round of measurements on this journey was taken against \
             a STALE test bundle (xcodebuild recompiled the file without \
-            reinstalling the runner) and has been discarded. Uninstall both \
-            bundles from the simulator before believing a run:
+            reinstalling the runner) and has been discarded. scripts/ipad-ui-lane.sh \
+            now removes both bundles itself, so a LANE run is fresh; by hand — and \
+            note the runner id, since ChapterFlowUITests.xctrunner, printed here \
+            before, is not a bundle this project builds:
               xcrun simctl uninstall <udid> com.chapterflow.ios
-              xcrun simctl uninstall <udid> com.chapterflow.ios.ChapterFlowUITests.xctrunner
+              xcrun simctl uninstall <udid> com.chapterflow.ios.uitests.xctrunner
 
             To reproduce: set `runsJourneyBlockedByIntermittentTabSelection = \
             true` here and run scripts/ipad-ui-lane.sh.
@@ -164,7 +163,8 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// re-gate is what changed the wording: nothing about the code moved.
     ///
     /// Measured at `bcf0c2f` on iPad Pro 11-inch (M5) / iOS 26.5, 4 runs,
-    /// `-parallel-testing-enabled NO`, both bundles uninstalled first:
+    /// `-parallel-testing-enabled NO`, app uninstalled between runs and the
+    /// runner NOT verified fresh (see the runner-id correction above):
     ///
     /// - XCUI resolves the card, waits for it to be hittable, and synthesises
     ///   the tap on it — the run log shows `Tap "Atomic Habits, by James Clear"

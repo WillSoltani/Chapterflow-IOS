@@ -15,10 +15,11 @@
 #  1. **It hangs instead of failing.** EVERY subprocess this script starts runs
 #     under `run_bounded`, which reaps the phase's whole process group at a
 #     wall-clock deadline and returns 124. That covers the simulator lookup, the
-#     boot, the boot-status wait, the test run, the build-settings read and the
-#     plist read — not just `xcodebuild test`, which was the only bounded phase
-#     before. The per-phase bounds are additionally clamped by the remaining
-#     whole-lane budget, so the phases cannot sum past `CF_IPAD_LANE_TIMEOUT`.
+#     boot, the boot-status wait, the bundle-identifier read, the uninstalls,
+#     the test run, the build-settings read and the plist read — not just
+#     `xcodebuild test`, which was the only bounded phase before. The per-phase
+#     bounds are additionally clamped by the remaining whole-lane budget, so the
+#     phases cannot sum past `CF_IPAD_LANE_TIMEOUT`.
 #  2. **It exits 0 having certified nothing.** Every journey in the file skips
 #     when the destination is not an iPad, so an iPhone destination would run
 #     nine tests, skip nine, and exit 0 — a green lane that measured no iPad.
@@ -27,7 +28,11 @@
 #  3. **It certifies less than the document says it does.** A default run must
 #     execute `REQUIRED_EXECUTED_TESTS` — exactly the iPad rows of the "What the
 #     lane enforces today" table in docs/ios/IPAD-SUPPORT.md. Delete one, or let
-#     one start skipping, and the lane fails instead of quietly narrowing.
+#     one start skipping, and the lane fails instead of quietly narrowing. That
+#     guard reads what the RUNNER executed, so it is only as fresh as the runner
+#     installed on the simulator — which is why this script now uninstalls the
+#     app and the XCTest runner itself (phase 3) instead of leaving the freshness
+#     discipline to whoever remembers to type it.
 #
 # What bounds each guarantee is named next to it, because a bounded guarantee
 # reported as a complete one is the defect this lane exists to remove. In
@@ -46,6 +51,8 @@
 #   CF_IPAD_LANE_TIMEOUT     whole-lane wall-clock bound, seconds (default 3600)
 #   CF_IPAD_BOOT_TIMEOUT     bound for boot + bootstatus, seconds (default 300)
 #   CF_IPAD_LOOKUP_TIMEOUT   bound for the simctl device lookup (default 120)
+#   CF_IPAD_UNINSTALL_TIMEOUT bound for reading a bundle id, and for each
+#                            uninstall-and-verify (default 120)
 #   CF_IPAD_SETTINGS_TIMEOUT bound for -showBuildSettings + PlistBuddy (default 300)
 #   CF_IPAD_LOG              where to write the xcodebuild log (default: a temp
 #                            dir removed on exit)
@@ -66,6 +73,7 @@ DEVICE="${CF_IPAD_DEVICE:-iPad Pro 11-inch (M5)}"
 LANE_TIMEOUT="${CF_IPAD_LANE_TIMEOUT:-3600}"
 BOOT_TIMEOUT="${CF_IPAD_BOOT_TIMEOUT:-300}"
 LOOKUP_TIMEOUT="${CF_IPAD_LOOKUP_TIMEOUT:-120}"
+UNINSTALL_TIMEOUT="${CF_IPAD_UNINSTALL_TIMEOUT:-120}"
 SETTINGS_TIMEOUT="${CF_IPAD_SETTINGS_TIMEOUT:-300}"
 
 LANE_DEADLINE=$(( $(date +%s) + LANE_TIMEOUT ))
@@ -197,6 +205,136 @@ if [ "${BOOTSTATUS_STATUS}" -ne 0 ]; then
   echo "FAIL: ${DEVICE} did not reach a booted state within its bound (exit ${BOOTSTATUS_STATUS})." >&2
   exit "${BOOTSTATUS_STATUS}"
 fi
+
+# --- Phase 3: remove the previous install, bounded ---------------------------
+#
+# Why the lane does this rather than the operator. `xcodebuild` recompiles the
+# test sources every run, but it does not always reinstall the XCTest RUNNER on
+# the simulator, and the runner is what carries the test bundle. When it goes
+# stale the lane runs LAST run's tests and reports them under this revision's
+# name — measured: with a required journey renamed and no uninstall, this lane
+# reported all three required journeys as executed under a symbol that no longer
+# existed in the source, and exited 0. That is failure mode 3 (a lane reporting a
+# scope it no longer has) arriving through the back door, so the remedy belongs
+# in the lane and under a bound like everything else, not in a doc note.
+#
+# The identifiers are READ FROM THE PROJECT, not typed here. The note this
+# replaces named `com.chapterflow.ios.ChapterFlowUITests.xctrunner`, which is not
+# a bundle this project has ever produced (the UI-test target's
+# PRODUCT_BUNDLE_IDENTIFIER is `com.chapterflow.ios.uitests`, so the runner is
+# `com.chapterflow.ios.uitests.xctrunner`); the command therefore matched zero
+# installed apps, exited 0, and was recorded as a completed hygiene step. Reading
+# the ids back from `project.pbxproj` means a rename cannot quietly turn this
+# into the same no-op — an unreadable or ambiguous id fails the lane here.
+#
+# What this phase guarantees, exactly: on the device this lane resolved, neither
+# bundle is installed when `xcodebuild test` starts. It says which of them it
+# actually removed and which were already absent, because "uninstalled nothing"
+# and "uninstalled a stale runner" are different facts and only one of them is
+# hygiene. It does NOT protect an `xcodebuild test` invoked outside this script,
+# and it cannot make a runner fresh mid-run.
+
+read_bundle_identifier() {
+  CF_TARGET="$1" python3 - ChapterFlow.xcodeproj/project.pbxproj <<'PY'
+import os, re, sys
+
+target = os.environ["CF_TARGET"]
+source = open(sys.argv[1], "r", errors="replace").read()
+
+blocks = {
+    match.group("uid"): match.group("body")
+    for match in re.finditer(
+        r"^\t\t(?P<uid>[0-9A-F]{24}) /\*.*?\*/ = \{\n(?P<body>.*?)^\t\t\};$",
+        source, re.S | re.M,
+    )
+}
+
+native = [
+    body for body in blocks.values()
+    if "isa = PBXNativeTarget;" in body
+    and re.search(r"^\t\t\tname = %s;$" % re.escape(target), body, re.M)
+]
+if len(native) != 1:
+    print("FAIL: found %d targets named '%s' in the project." % (len(native), target),
+          file=sys.stderr)
+    raise SystemExit(1)
+
+listed = re.search(r"buildConfigurationList = ([0-9A-F]{24})", native[0])
+if not listed or listed.group(1) not in blocks:
+    print("FAIL: no build-configuration list for target '%s'." % target, file=sys.stderr)
+    raise SystemExit(1)
+
+configs = re.findall(r"^\t\t\t\t([0-9A-F]{24}) /\*", blocks[listed.group(1)], re.M)
+identifiers = set()
+for uid in configs:
+    found = re.search(r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);", blocks.get(uid, ""))
+    if found:
+        identifiers.add(found.group(1).strip().strip('"'))
+
+if len(identifiers) != 1:
+    print("FAIL: target '%s' resolves to %d bundle identifiers (%s) — this lane"
+          " cannot say which install to remove."
+          % (target, len(identifiers), ", ".join(sorted(identifiers)) or "none"),
+          file=sys.stderr)
+    raise SystemExit(1)
+print(identifiers.pop())
+PY
+}
+
+# Sets BUNDLE_ID. Deliberately not a command substitution: `exit` inside `$( )`
+# leaves only the subshell, and a lane whose failure path returns to the caller
+# is a lane that carries on with an empty identifier.
+BUNDLE_ID=""
+resolve_bundle_identifier() {
+  local target="$1" out="${WORK_DIR}/bundle-${1}.txt" status=0
+  BUNDLE_ID=""
+  run_bounded "${UNINSTALL_TIMEOUT}" "bundle id for ${target}" \
+    read_bundle_identifier "${target}" > "${out}" || status=$?
+  BUNDLE_ID="$(sed -n 1p "${out}" 2>/dev/null || true)"
+  if [ "${status}" -ne 0 ] || [ -z "${BUNDLE_ID}" ]; then
+    echo "FAIL: could not read the bundle identifier for target '${target}'" >&2
+    echo "      from ChapterFlow.xcodeproj/project.pbxproj (exit ${status})." >&2
+    echo "      Without it this lane cannot remove the previous install, and a" >&2
+    echo "      run against a possibly-stale runner is not a measurement." >&2
+    exit 1
+  fi
+}
+
+resolve_bundle_identifier ChapterFlow
+APP_BUNDLE_ID="${BUNDLE_ID}"
+resolve_bundle_identifier ChapterFlowUITests
+RUNNER_BUNDLE_ID="${BUNDLE_ID}.xctrunner"
+
+# Uninstalls one bundle and then PROVES it is gone. `simctl uninstall` exits 0
+# for a bundle that was never there, so its status alone cannot tell "removed"
+# from "matched nothing" — which is exactly how the wrong identifier survived.
+purge_bundle() {
+  local bundle="$1"
+  if xcrun simctl get_app_container "${UDID}" "${bundle}" >/dev/null 2>&1; then
+    xcrun simctl uninstall "${UDID}" "${bundle}"
+    if xcrun simctl get_app_container "${UDID}" "${bundle}" >/dev/null 2>&1; then
+      echo "FAIL: ${bundle} is still installed after uninstalling it." >&2
+      return 1
+    fi
+    echo "  ${bundle}: was installed, removed"
+  else
+    echo "  ${bundle}: was not installed"
+  fi
+}
+
+echo "Removing any previous install before the run:"
+for BUNDLE in "${APP_BUNDLE_ID}" "${RUNNER_BUNDLE_ID}"; do
+  PURGE_STATUS=0
+  run_bounded "${UNINSTALL_TIMEOUT}" "uninstall ${BUNDLE}" purge_bundle "${BUNDLE}" \
+    || PURGE_STATUS=$?
+  if [ "${PURGE_STATUS}" -ne 0 ]; then
+    echo "FAIL: could not clear ${BUNDLE} from ${DEVICE} (exit ${PURGE_STATUS})." >&2
+    echo "      The runner on the simulator is what carries the test bundle, so a" >&2
+    echo "      run started over an install this lane could not remove may report" >&2
+    echo "      the PREVIOUS revision's tests under this one's name." >&2
+    exit "${PURGE_STATUS}"
+  fi
+done
 
 TESTS=("$@")
 DEFAULT_RUN=0
@@ -336,7 +474,7 @@ if missing:
 PY
 }
 
-# --- Phase 3: the test run, bounded ------------------------------------------
+# --- Phase 4: the test run, bounded ------------------------------------------
 #
 # `-test-timeouts-enabled YES` arms each test's `executionTimeAllowance`, which
 # is otherwise decoration (see JourneyTestCase's own documentation). That is the
@@ -365,7 +503,7 @@ if [ "${LANE_STATUS}" -eq 124 ]; then
   echo "iPad UI lane exceeded its ${LANE_TIMEOUT}s bound." >&2
 fi
 
-# --- Phase 4: the checks that read the built artifact ------------------------
+# --- Phase 5: the checks that read the built artifact ------------------------
 #
 # Both were unbounded before. `-showBuildSettings` talks to the same build
 # system that may just have wedged, so it is the second most likely place for

@@ -119,17 +119,25 @@ rather than a rewrite.
 > a stale test bundle: `xcodebuild` recompiled the test file without
 > reinstalling the runner, so the simulator kept running the previous binary
 > (visible as failures reported at line numbers the current file does not have).
-> Uninstall both bundles before believing an iPad run:
+> `scripts/ipad-ui-lane.sh` now removes both bundles itself before the test
+> phase and says which it actually removed, so a lane run is fresh by
+> construction. A hand-run `xcodebuild test` is not, and needs:
 > `xcrun simctl uninstall <udid> com.chapterflow.ios` and
-> `… com.chapterflow.ios.ChapterFlowUITests.xctrunner`.
+> `… com.chapterflow.ios.uitests.xctrunner`. Earlier revisions of this file
+> named `com.chapterflow.ios.ChapterFlowUITests.xctrunner` for the second one —
+> **no such bundle exists**, so that command removed nothing and exited 0. See
+> [the freshness bound](#3-it-cannot-report-a-scope-wider-than-it-covers) for
+> which measurements in this file were taken before the correction.
 
 ### `IPAD-JOURNEY-DETAIL-ENTRY` — open, and it is a PRODUCT defect
 
 **On iPad, tapping a book card in the Library catalog does not open the book.**
 This was filed as a harness gap when the lane was written. The WP-IPAD-02
 re-gate measured it at `bcf0c2f` on iPad Pro 11-inch (M5) / iOS 26.5,
-`-parallel-testing-enabled NO`, both bundles uninstalled first, 4 runs — and it
-is not the harness:
+`-parallel-testing-enabled NO`, 4 runs — and it is not the harness. (Provenance:
+the app was uninstalled between runs; the runner uninstall of the day named a
+bundle id that does not exist, so read these as "runner not verified fresh". See
+[the freshness bound](#3-it-cannot-report-a-scope-wider-than-it-covers).)
 
 | Hypothesis | Result |
 |---|---|
@@ -309,11 +317,25 @@ What follows from that, and what does not:
   page↔block map only; it says nothing about the scrolling presentation, which
   is the default.
 
-**Routed, not fixed here** — WP-IPAD-02 does not edit feature packages. The fix
-belongs beside the presentation-switch re-anchor in `ReaderControlSurface`
-(ReaderFeature / the WP-READER-SEEK line); the end-to-end proof belongs to
-whoever closes `IPAD-JOURNEY-DETAIL-ENTRY`. Recorded because the alternative is
-letting "the reader survives a layout change" stand as an unexamined claim.
+**Routed, not fixed here — and here is the actual scope line, because the
+earlier one was false.** This section used to say "WP-IPAD-02 does not edit
+feature packages". It does. WP-IPAD-02 edits two, and each edit is an
+iPad-specific escape or entry defect rather than reader-position work:
+
+| Package | What this package changed, and why it is in scope |
+|---|---|
+| ReaderFeature | `ChapterNavModel.toggleTableOfContents()`, `ReaderToolbar.tocButton` rewired to it, and a 44×44 **Hide Contents** control in `TableOfContentsView` — the iPad-only trap where the contents *sidebar* (no Done button, no dismiss gesture) could be opened and never put away, because the toolbar control only ever wrote `true`. Plus `ChapterNavModelTests` |
+| AppFeature | `AppRouter.showGlobalSearch()` / `AppModel.showGlobalSearch()` and the shortcut host's mounting in `AppRootView` / `AppRootView+TabContent` — ⌘F's destination, for the hardware keyboard the iPad has and the iPhone does not. Plus `GlobalSearchShortcutTests`. The host itself ends this package **unmounted**; see above |
+
+What is out of scope is **this** defect: re-anchoring the reader on a width
+change touches `ReaderControlsModel.pendingScrollAnchor`, the currency every
+seek in the app speaks on every idiom, and it belongs beside the
+presentation-switch re-anchor in `ReaderControlSurface` on the WP-READER-SEEK
+line rather than in an iPad package. The end-to-end proof belongs to whoever
+closes `IPAD-JOURNEY-DETAIL-ENTRY` — no iPad lane can reach the reader until
+then, so shipping the fix here would ship it unmeasured. Recorded because the
+alternative is letting "the reader survives a layout change" stand as an
+unexamined claim.
 
 ## The lane
 
@@ -341,13 +363,19 @@ Every subprocess now runs through one helper, `run_bounded`, which backgrounds
 the phase in its own process group (`set -m`), reaps the **group** with TERM
 then KILL at the phase deadline, and returns 124. `timeout(1)` is deliberately
 not used: macOS does not ship it, and a lane whose bound depends on an absent
-binary is an unbounded lane.
+binary is an unbounded lane. The uninstall phase added since (guard 3) went in
+under the same helper for the same reason — `simctl` can wedge on a
+CoreSimulator that has stopped answering whatever it was asked to do.
+
+Eleven bounded phases, in the order they run:
 
 | Phase | Default bound | Env |
 |---|---|---|
 | `simctl list` device lookup | 120 s | `CF_IPAD_LOOKUP_TIMEOUT` |
 | `simctl boot` | 300 s | `CF_IPAD_BOOT_TIMEOUT` |
 | `simctl bootstatus -b` | 300 s | `CF_IPAD_BOOT_TIMEOUT` |
+| the bundle-identifier read, ×2 (app, UI-test target) | 120 s each | `CF_IPAD_UNINSTALL_TIMEOUT` |
+| uninstall-and-verify, ×2 (app, XCTest runner) | 120 s each | `CF_IPAD_UNINSTALL_TIMEOUT` |
 | `xcodebuild test` | 3600 s | `CF_IPAD_LANE_TIMEOUT` |
 | `xcodebuild -showBuildSettings` | 300 s | `CF_IPAD_SETTINGS_TIMEOUT` |
 | the multiwindow plist read | 300 s | `CF_IPAD_SETTINGS_TIMEOUT` |
@@ -378,10 +406,15 @@ is modified to test it:
 | `simctl list` | 10 s | exit **124** at 10 s — and reported as "whether the device exists is UNKNOWN, not absent", because a wedged host is not a missing simulator |
 | `simctl boot` | 20 s | exit **124** at 21 s |
 | `simctl bootstatus -b` | 20 s | exit **124** at 22 s |
-| every `xcodebuild` | 30 s whole-lane | exit **124** at 30 s: the test phase was clamped to the 27 s left in the budget, and both later phases refused to start on a spent one — so the multiwindow declaration was reported **UNCHECKED**, not passing |
+| `simctl uninstall` (the phase-3 purge) | 15 s | exit **124** at 20 s — `FAIL: could not clear com.chapterflow.ios …`, so a purge that cannot finish stops the lane instead of letting it run over an install it could not remove |
+| every `xcodebuild` | 30 s whole-lane | exit **124** at 30 s: the test phase was clamped to the 21 s left in the budget after lookup, boot and purge, and both later phases refused to start on a spent one — so the multiwindow declaration was reported **UNCHECKED**, not passing |
 
-A fifth, without a probe: `CF_IPAD_DEVICE='iPhone 17 Pro'` exits **1 in 1 s**
+A sixth, without a probe: `CF_IPAD_DEVICE='iPhone 17 Pro'` exits **1 in 1 s**
 naming the device type it refused (see guard 2).
+
+The gap between a bound and the exit (15 s bound, 20 s exit) is the reaper's own
+TERM-then-KILL grace period. It is bounded too — 10 s — so an expiry cannot turn
+into a hang while waiting for a wedged child to die.
 
 After each one, `pgrep -fl 'sleep 100000'` found nothing: the kill goes to the
 process group, so the phase's own children die with it rather than being
@@ -417,9 +450,12 @@ Executed 0 test(s), skipped 1, failed 0.
 That is the exact shape of the failure mode — a green build, a green test run,
 and nothing measured — and it is now a lane failure.
 
-What bounds this guard: it believes `xcodebuild`'s own per-test result lines. It
-does not re-derive them from the result bundle, and it cannot detect a test that
-executed and asserted nothing.
+What bounds this guard, exactly: it is a **regex over the run log**,
+`Test [Cc]ase '-[<suite> <name>]' (passed|failed|skipped)`. It therefore sees
+only what `xcodebuild` printed in that form — it does not re-derive outcomes
+from the `.xcresult` bundle, it would not recognise a future result line in a
+different shape (which reads as zero executed tests, i.e. it fails closed), and
+it cannot detect a test that executed and asserted nothing.
 
 ### 3. It cannot report a scope wider than it covers
 
@@ -437,33 +473,82 @@ the "executed at least one test" floor.
 
 **Seen fire, on this revision.** `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
 was renamed out of the test prefix (the change was reverted afterwards; the
-committed file is unchanged), both bundles uninstalled, and the lane run.
-`xcodebuild` printed `** TEST SUCCEEDED **` and exited 0 for the remaining eight
-tests. The lane exited **1**:
+committed file is unchanged) and the lane run — **no manual uninstall, because
+the lane does its own now**. `xcodebuild` printed `** TEST SUCCEEDED **` and
+exited 0 for the remaining eight tests. The lane exited **1** on the first
+attempt:
 
 ```
+Removing any previous install before the run:
+  com.chapterflow.ios: was installed, removed
+  com.chapterflow.ios.uitests.xctrunner: was installed, removed
+...
 FAIL: a default run must EXECUTE every journey this lane is documented to enforce,
       and these did not run: testTheKeyboardShortcutHostIsNotInTheAccessibilityTree.
 Executed 2 test(s), skipped 6, failed 0.
 ```
 
-**A bound this guard cannot cross, and it was measured on the way to that
-result.** The check reads what the *runner* executed, and the runner installed on
-the simulator can be stale. On the first attempt at exactly the control above —
-same rename, no uninstall — `xcodebuild` compiled the renamed symbol (it is in
-that build log) and the simulator went on running the **previous** test bundle:
-the lane reported all three required journeys as executed, under a name that no
-longer existed in the source, and exited 0. Uninstalling both bundles and
-re-running produced the true red above.
+**"On the first attempt" is the part that changed, and it is why the uninstall
+is now the lane's job.** The check reads what the *runner* executed, and the
+runner installed on the simulator can be stale. When this control was first run
+at `bcf0c2f` — same rename, and a manual uninstall step that removed only the
+app — `xcodebuild` compiled the renamed symbol (it is in that build log) and the
+simulator went on running the **previous** test bundle: the lane reported all
+three required journeys as executed, under a name that no longer existed in the
+source, and exited 0. The remedy recorded at the time was a two-line uninstall,
+and the second of those lines named a bundle that does not exist.
 
-So this guard catches a journey that stopped running. It does **not** catch a
-runner that was never reinstalled — that is the same stale-bundle trap already
-recorded for the ⌘-key measurements, and it has the same remedy, which every
-measurement in this file is taken after:
+So this guard catches a journey that stopped running. On its own it does **not**
+catch a runner that was never reinstalled — that is the same stale-bundle trap
+already recorded for the ⌘-key measurements. **The lane now closes it itself**
+rather than delegating it to whoever remembers the command: phase 3 removes both
+bundles from the resolved device before the test phase, under `run_bounded` like
+everything else, and prints which of them it actually removed:
+
+```
+Removing any previous install before the run:
+  com.chapterflow.ios: was installed, removed
+  com.chapterflow.ios.uitests.xctrunner: was installed, removed
+```
+
+`simctl uninstall` exits 0 for a bundle that was never installed, so its status
+alone cannot tell *removed* from *matched nothing*. The lane therefore probes
+with `simctl get_app_container` before and after, reports "was not installed"
+when there was nothing there, and **fails** if a bundle survives its own
+uninstall. The identifiers are read out of `ChapterFlow.xcodeproj/project.pbxproj`
+(the `PRODUCT_BUNDLE_IDENTIFIER` of the `ChapterFlow` and `ChapterFlowUITests`
+targets, `.xctrunner` appended to the second), and an id that cannot be resolved
+to exactly one value fails the lane.
+
+**Why it is read rather than typed.** Every earlier revision of this file, and
+of `IPadContextJourneyTests`, gave the runner as
+`com.chapterflow.ios.ChapterFlowUITests.xctrunner`. That bundle does not exist:
+the UI-test target's `PRODUCT_BUNDLE_IDENTIFIER` is `com.chapterflow.ios.uitests`
+(`project.pbxproj:1107`), so the installed runner is
+`com.chapterflow.ios.uitests.xctrunner` — confirmed with `xcrun simctl listapps`
+on both the iPad Pro 11-inch (M5) and iPhone 17 Pro simulators. The documented
+command matched zero apps, exited 0, printed nothing and left the runner in
+place. **An uninstall matching zero installed apps is a vacuous operation, and
+it had been recorded as a completed hygiene step**, which is why this is now the
+lane's job and why the ids come from the project file.
+
+What that costs the measurements already in this file, stated rather than
+quietly repaired:
+
+| Measurement | Freshness on the record |
+|---|---|
+| The whole-lane result in "What the lane enforces today" | **Re-taken on this revision** through the lane, so both bundles were genuinely removed first (the lane prints it) |
+| The `run_bounded` abuse cases in §1 | **Re-taken on this revision**; they exercise the script, not the test bundle |
+| The zero-executed control in §2, and the rename control above | **Re-taken on this revision** through the lane |
+| The multiwindow positive control | Taken earlier, and **not affected**: it reads the built app's `Info.plist` out of `BUILT_PRODUCTS_DIR`, not anything installed on a simulator |
+| `IPAD-KEYCOMMAND-UNPROVEN`'s run matrix, `IPAD-JOURNEY-DETAIL-ENTRY`'s four-run hypothesis table, `IPAD-ROTATION-UNDRIVEABLE` | Taken at `bcf0c2f` with the **app** uninstalled and a runner-uninstall command that was a no-op. Each of those runs did change behaviour in response to the source edit being tested, which is only possible with a re-installed runner — but that is an inference, not the discipline the lines claimed. Read them as "app uninstalled, runner not verified fresh" |
+
+Hand-run `xcodebuild test` invocations are still on their own. The lane's
+guarantee is scoped to the lane:
 
 ```
 xcrun simctl uninstall <udid> com.chapterflow.ios
-xcrun simctl uninstall <udid> com.chapterflow.ios.ChapterFlowUITests.xctrunner
+xcrun simctl uninstall <udid> com.chapterflow.ios.uitests.xctrunner
 ```
 
 **And what the lane still does not reach, stated as a bound rather than left to
@@ -485,12 +570,14 @@ enforced below rather than glossed.
 
 Every claim above is either in this table or is not enforced. Measured on the
 revision this file ships with, `scripts/ipad-ui-lane.sh` against iPad Pro
-11-inch (M5) / iOS 26.5, both bundles uninstalled first: **9 tests, 3 passed, 6
-skipped, 0 failures, `** TEST SUCCEEDED **`, exit 0**, plus the multiwindow
-assertion on the built app.
+11-inch (M5) / iOS 26.5: **9 tests, 3 passed, 6 skipped, 0 failures,
+`** TEST SUCCEEDED **`, exit 0**, plus the multiwindow assertion on the built
+app.
 
-The lane now prints the same figures back from the log it produced, and that
-line — not the exit status — is what the table above is read against:
+"Both bundles uninstalled first" is no longer a claim about what the operator
+remembered to type — it is the lane's own phase 3. The lane then prints the
+run's figures back from the log it produced, and those lines — not the exit
+status — are what this table is read against:
 
 ```
 Multiwindow declaration: UIApplicationSupportsMultipleScenes = false
@@ -510,6 +597,16 @@ Executed 3 test(s), skipped 6, failed 0.
 Six of the nine journeys in the file did not run, each behind a named blocker in
 this document.
 
+Phase 3's own two lines are deliberately **not** quoted here, because which of
+its two branches prints is a fact about the machine, not about the revision: a
+run that follows another run reports `com.chapterflow.ios: was installed,
+removed`, and a run that follows one which already cleared the device reports
+`was not installed`. **Both were observed on this revision** — the first in the
+rename control in §3, the second in a run that followed the abuse cases. That
+distinction is the whole point: the one-line command this phase replaces printed
+nothing and exited 0 in both cases, so it could not tell them apart, and neither
+could anyone reading a log for it.
+
 Two of these rows were watched fire during this re-gate, on this revision: the
 accessibility row failed on all six phantoms with the host mounted, and the
 `showGlobalSearch()` row failed on three of its four tests when the pushed route
@@ -523,7 +620,8 @@ not as proven to be capable of failing.
 | The built app declares `UIApplicationSupportsMultipleScenes = false` | `scripts/ipad-ui-lane.sh`, `assert_single_scene_declaration` |
 | The destination the lane ran on is an iPad — refused before the build, because every journey skips on anything else | `scripts/ipad-ui-lane.sh`, the `deviceTypeIdentifier` guard |
 | The run executed at least one test, and a default run executed all three journeys above | `scripts/ipad-ui-lane.sh`, `assert_the_run_certified_something` |
-| No phase of the lane can outlast its bound — all seven phases run under `run_bounded`, each reaped at a wall-clock deadline and all clamped by `CF_IPAD_LANE_TIMEOUT` | `scripts/ipad-ui-lane.sh`, `run_bounded` |
+| No phase of the lane can outlast its bound — all eleven phases run under `run_bounded`, each reaped at a wall-clock deadline and all clamped by `CF_IPAD_LANE_TIMEOUT` | `scripts/ipad-ui-lane.sh`, `run_bounded` |
+| Neither the app nor the XCTest runner is left installed from a previous run when the test phase starts, with the identifiers read from `project.pbxproj` and each removal verified — so the executed-tests guard above reads a fresh runner rather than last run's | `scripts/ipad-ui-lane.sh`, `purge_bundle` |
 | No button carrying a primary tab's name is in the accessibility tree without being hittable — the check that keeps `IPadKeyboardShortcutsView` unmounted, on the iPad destination | `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree` |
 | `ChapterNavModel.toggleTableOfContents()` flips `isToCPresented` both ways and keeps flipping — **that the reader's Contents control calls it is NOT enforced** | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
 | Calling `AppModel.showGlobalSearch()` selects the Library tab and leaves a stack holding exactly `LibraryRoute.globalSearch` — **not** that anything invokes it; nothing in production does | `GlobalSearchShortcutTests` (AppFeature package test — not an iPad lane) |
