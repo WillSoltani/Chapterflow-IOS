@@ -444,6 +444,70 @@ assert_single_scene_declaration() {
   echo "Multiwindow declaration: UIApplicationSupportsMultipleScenes = ${declared}"
 }
 
+# --- Was the runner even ours ------------------------------------------------
+#
+# Phase 3 removes the previous install, and that is not enough. Measured
+# 2026-08-14: a full iPhone journey run this session started on iPhone 17 Pro
+# reported 97 tests including SIX suites that do not exist in this checkout
+# (`AccessibilityAudioMatrixTests`, `BootstrapPrecedenceUITests`, …). Another
+# session was driving the same simulator and its runner — same bundle id —
+# replaced this one's after the purge. Twelve of that run's tests died with
+# "Test crashed with signal kill", and every number in it belonged to another
+# revision. An uninstall before the run cannot prevent a collision that happens
+# after it.
+#
+# So every test name the log reports has to be declared in THIS checkout's UI
+# test sources. One that is not is proof the runner is not ours, and it fails
+# the lane rather than being averaged into a result.
+#
+# Bounds, both real: a foreign runner built from a revision whose test names are
+# a subset of ours is invisible here (identical names, different bodies), and
+# this checks names, not bodies. It catches the case that was measured, not
+# every case.
+assert_the_runner_is_this_checkouts() {
+  local log="$1"
+  python3 - "${log}" <<'PY'
+import re, subprocess, sys
+
+log = sys.argv[1]
+pattern = re.compile(r"Test [Cc]ase\s+'-\[[\w.]+\s+(?P<test>\w+)\]'")
+seen = set()
+with open(log, "r", errors="replace") as handle:
+    for line in handle:
+        match = pattern.search(line)
+        if match:
+            seen.add(match.group("test"))
+
+if not seen:
+    print("FAIL: no test names in the run log — the runner's provenance is UNKNOWN,"
+          " which is not the same as verified.", file=sys.stderr)
+    raise SystemExit(1)
+
+found = subprocess.run(
+    ["grep", "-rhoE", r"func test[A-Za-z0-9_]*", "ChapterFlowUITests"],
+    capture_output=True, text=True, check=False,
+)
+declared = {token for token in found.stdout.split() if token.startswith("test")}
+if not declared:
+    print("FAIL: found no test declarations under ChapterFlowUITests (grep exited"
+          f" {found.returncode}). Without them this check would call every test"
+          " foreign, so it refuses to judge instead.", file=sys.stderr)
+    raise SystemExit(1)
+
+foreign = sorted(name for name in seen if name not in declared)
+if foreign:
+    print("FAIL: the run executed tests this checkout does not declare: "
+          + ", ".join(foreign) + ".", file=sys.stderr)
+    print("      The runner installed on the simulator was not built from these"
+          " sources — another session's install, or a stale one. Nothing in this"
+          " run is evidence about this revision.", file=sys.stderr)
+    raise SystemExit(1)
+
+print(f"Runner provenance: all {len(seen)} test name(s) in this run are declared"
+      " in ChapterFlowUITests.")
+PY
+}
+
 # --- What the run actually executed ------------------------------------------
 #
 # Reads the outcomes out of the run log rather than trusting the exit status.
@@ -577,6 +641,8 @@ fi
 
 # Runs even when the test phase failed: "which tests actually ran" is part of
 # reading the failure, not a reward for passing.
+run_bounded "${SETTINGS_TIMEOUT}" "runner provenance" \
+  assert_the_runner_is_this_checkouts "${LOG}" || FAILURES=1
 run_bounded "${SETTINGS_TIMEOUT}" "certification check" \
   assert_the_run_certified_something "${LOG}" || FAILURES=1
 
