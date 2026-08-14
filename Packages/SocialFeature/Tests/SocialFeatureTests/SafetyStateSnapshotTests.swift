@@ -42,12 +42,21 @@
 // these two reference tests on macos-15. `NSColor.windowBackgroundColor` under
 // `.aqua` is a measured 255,255,255 on the host that drew these files; what it
 // is on macos-15 is not something this checkout can measure, and the guard does
-// not guess — it compares that host's palette against the one recorded here.
-// Two backgrounds are ~96% of `safety-delivery-stack-light.png`, so any move
-// there is a hard failure, not noise inside the 2% tolerance. The palette is
-// therefore committed beside them in `__Snapshots__/recording-host.json`, and a
-// host that paints differently is refused by name rather than told it changed
-// the design.
+// not guess — it compares that host's palette against the one recorded here
+// (`__Snapshots__/recording-host.json`). Two backgrounds are ~96% of
+// `safety-delivery-stack-light.png`, so a repainted background is not noise
+// inside the 2% tolerance; it is the whole image moving.
+//
+// What the two reference tests below do with that is the part worth reading:
+// they ask `referenceEvidence`, not `assertMatchesReference`. On the recording
+// host that is the same strict gate it has always been — a changed picture
+// fails, a missing reference fails. On a host with a different palette the
+// comparison is refused and recorded as a KNOWN ISSUE naming the moved colours,
+// because the alternative is a CI lane with no green path, and a lane that can
+// never be green loses its reference coverage to the first person who tires of
+// the red. Those two references are therefore *uncovered* on macos-15, said out
+// loud rather than ticked. `ReferencePixelClaimsTests` is the part of §3b that
+// lane does enforce: it decodes these files instead of rendering them.
 //
 // Determinism: fixed locale, calendar, time zone, layout direction, colour
 // scheme and render scale come from `CFSnapshotVariant`; the fixtures below use
@@ -133,6 +142,10 @@ struct SafetyStateSnapshotTests {
     /// docs/VISUAL-QA.md §3b), so approving this image is not approving what the
     /// phone draws, and a change confined to the iOS colour branch will not move
     /// it.
+    ///
+    /// Asked through `referenceEvidence` rather than `assertMatchesReference`,
+    /// because two runner images reach this suite and only one of them can
+    /// answer: see `report(_:sourceLocation:)` below.
     @Test("the safety delivery stack matches its approved reference", arguments: [
         CFSnapshotVariant.light, .dark,
     ])
@@ -144,7 +157,7 @@ struct SafetyStateSnapshotTests {
                 SafetyDeliveryBanner(state: .failed, subject: "Report", onRetry: {})
             }
         }
-        try runner().assertMatchesReference(
+        let evidence = try runner().referenceEvidence(
             stack,
             named: "safety-delivery-stack",
             variant: variant,
@@ -154,6 +167,7 @@ struct SafetyStateSnapshotTests {
             // a lost retry button, or a copy edit moves far more than 2%.
             tolerance: 0.02
         )
+        report(evidence)
     }
 
     // MARK: - Empty-because-blocked is not "no partners yet"
@@ -200,13 +214,57 @@ struct SafetyStateSnapshotTests {
                 }
             }
         }
-        try runner().assertMatchesReference(
+        let evidence = try runner().referenceEvidence(
             stack,
             named: "pairs-empty-states",
             variant: .light,
             size: emptyStackSize,
             tolerance: 0.02
         )
+        report(evidence)
+    }
+
+    /// Turns a reference verdict into the right kind of outcome, exactly as
+    /// `report(_ evidence: CFSnapshotDynamicTypeEvidence)` does below for the
+    /// other axis this suite cannot always measure.
+    ///
+    /// A changed picture is still a failure: `referenceEvidence` throws for
+    /// that, and for a missing or unreadable reference, so nothing about the
+    /// design gets softened here. The one verdict handed back is
+    /// `.unanswerableOnThisHost` — this host does not paint from the palette
+    /// the references were recorded with, so its pixels measure the OS.
+    ///
+    /// That is not hypothetical for this package.
+    /// `.github/workflows/contract-drift.yml` runs
+    /// `swift test --package-path Packages/SocialFeature` on **macos-15**,
+    /// unfiltered, while the references here were recorded on macos-26. If
+    /// macOS 15 resolves any of the nine AppKit colours the tokens alias
+    /// differently, a strict comparison there can never be green — and a lane
+    /// with no green path does not get fixed, it gets its reference coverage
+    /// deleted by whoever is tired of the red. So the honest outcome on that
+    /// host is a **known issue naming the moved colours**: visible in the run
+    /// output, not a silent pass, and not an accusation that the design changed.
+    /// The comparison itself is delivered by the macos-26 lanes (`pr.yml`,
+    /// `pr-v2.yml`), which run on the recording host.
+    private func report(
+        _ evidence: CFSnapshotReferenceEvidence,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        switch evidence {
+        case .matchedReference:
+            return
+        case .recorded:
+            // Only reachable locally: SNAPSHOT_RECORD=1 is refused when CI is
+            // set (`CFSnapshotMode.fromEnvironment`).
+            print("[snapshot] \(evidence.report)")
+        case .unanswerableOnThisHost:
+            withKnownIssue(
+                "This host does not paint from the palette these references were recorded with",
+                sourceLocation: sourceLocation
+            ) {
+                Issue.record(Comment(rawValue: evidence.report), sourceLocation: sourceLocation)
+            }
+        }
     }
 
     // MARK: - Accessibility text size

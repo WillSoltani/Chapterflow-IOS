@@ -31,10 +31,18 @@
 //
 // So the palette is measured on the spot, recorded beside the references the
 // same run produced, and checked before a pixel difference is reported as a
-// design change. A foreign host is refused *by name*. Raising the tolerance is
-// never the fix: the tolerance is what makes the reference able to catch a lost
-// retry button, and a tolerance wide enough to swallow a repainted background
-// catches nothing at all.
+// design change. A foreign host is refused *by name*.
+//
+// What a suite does with that refusal is the suite's choice, and both choices
+// are right somewhere (`CFSnapshotReference.swift`): a suite only the recording
+// host runs throws, because there the condition means somebody swapped the
+// runner image without re-recording; a suite a second runner image reaches
+// records it as a known issue naming the moved colours, because a lane with no
+// green path does not get fixed — it gets its reference coverage deleted.
+//
+// Raising the tolerance is never the fix either way: the tolerance is what makes
+// the reference able to catch a lost retry button, and a tolerance wide enough
+// to swallow a repainted background catches nothing at all.
 
 import Foundation
 
@@ -270,14 +278,28 @@ extension CFSnapshotRunner {
         referenceDirectory.appendingPathComponent(CFSnapshotHostFingerprint.fileName)
     }
 
-    /// Refuses to read a pixel difference as a design change when the two
-    /// pictures were not painted from the same palette.
+    /// Whether this host paints from the palette the committed references were
+    /// recorded with — and, when it does not, the fully-diagnosed failure that
+    /// says which colours moved.
     ///
-    /// Not a skip: a foreign host cannot answer the question this reference
-    /// asks, and an unanswerable question is a failure here (rule one of the
-    /// harness). It throws with the differing colours named, so nobody is left
-    /// deciding whether 45 % of an image moving is a restyle or a runner image.
-    func verifyRecordingHost(referenceName: String) throws {
+    /// *Returned* rather than thrown, because the two callers need it in two
+    /// shapes and neither may invent one:
+    /// ``CFSnapshotRunner/assertMatchesReference(_:named:variant:size:tolerance:)``
+    /// throws it (a suite that only ever runs on the recording host meets this
+    /// condition only when somebody swapped the runner image without
+    /// re-recording), while
+    /// ``CFSnapshotRunner/referenceEvidence(_:named:variant:size:tolerance:)``
+    /// hands it to the suite as ``CFSnapshotReferenceEvidence`` so a lane on a
+    /// second runner image can report "not covered here", by name, instead of
+    /// accusing the design of a change it did not make.
+    ///
+    /// A reference that does not say which host drew it still throws from here
+    /// on both paths: that is a missing record, not a host limitation, and
+    /// nothing about it is unanswerable.
+    ///
+    /// - Returns: `nil` when the palettes agree — the only condition under
+    ///   which a pixel difference is evidence about the design.
+    func recordingHostDifference(referenceName: String) throws -> CFSnapshotFailure? {
         guard
             let data = try? Data(contentsOf: recordingHostURL),
             let recorded = CFSnapshotHostFingerprint.decoded(from: data)
@@ -290,7 +312,7 @@ extension CFSnapshotRunner {
         let measured = Self.hostFingerprint
         let differences = measured.differences(from: recorded)
         guard differences.isEmpty else {
-            throw CFSnapshotFailure.recordingHostMismatch(
+            return CFSnapshotFailure.recordingHostMismatch(
                 name: referenceName,
                 path: recordingHostURL.path,
                 recorded: recorded,
@@ -298,5 +320,6 @@ extension CFSnapshotRunner {
                 differences: differences
             )
         }
+        return nil
     }
 }

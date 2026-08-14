@@ -100,6 +100,102 @@ struct SnapshotHostGuardTests {
         }
     }
 
+    /// The other half of the same fact, and the reason `referenceEvidence`
+    /// exists: `contract-drift.yml` runs `Packages/SocialFeature` on macos-15
+    /// while its references were recorded on macos-26, so the strict form above
+    /// gives that lane no green path at all. A lane that can never be green does
+    /// not get fixed — it gets its reference coverage deleted. So the same
+    /// condition is *returned* here, naming the moved colour, for a suite to
+    /// report as the known limitation it is.
+    @Test("A foreign palette is returned as unanswerable, so the second lane has a green path")
+    func foreignHostIsUnanswerableRatherThanUnrunnable() async throws {
+        try await withScratchRoot { root in
+            try runner(mode: .record, root: root).assertMatchesReference(
+                Color.black,
+                named: "stack",
+                variant: .light,
+                size: size
+            )
+            let record = try runner(mode: .compare, root: root).recordingHostURL
+            let recorded = try #require(
+                CFSnapshotHostFingerprint.decoded(from: try Data(contentsOf: record))
+            )
+            let repaintedKey = try #require(recorded.palette.keys.sorted().first)
+            var repainted = recorded.palette
+            repainted[repaintedKey] = "236,236,236,1.000"
+            try CFSnapshotHostFingerprint(
+                platform: recorded.platform,
+                osVersion: "Version 15.7.0 (Build 24G000)",
+                palette: repainted
+            ).encoded().write(to: record)
+
+            let evidence = try runner(mode: .compare, root: root).referenceEvidence(
+                Color.white,
+                named: "stack",
+                variant: .light,
+                size: size
+            )
+            guard case .unanswerableOnThisHost(let name, let differences, _) = evidence else {
+                Issue.record("a repainted host must be unanswerable, not \(evidence)")
+                return
+            }
+            #expect(name == "stack-light")
+            #expect(differences.contains { $0.contains(repaintedKey) })
+            #expect(!evidence.isEvidence, "an unanswerable question is never coverage")
+            #expect(evidence.report.contains("UNCOVERED on this lane"))
+        }
+    }
+
+    /// The evidence form must hand back *only* the statement about the host.
+    /// A picture that changed while both hosts painted from the same palette is
+    /// still a hard failure — otherwise this would be a tolerance raise wearing
+    /// a different name.
+    @Test("On the recording host, a changed picture still fails the evidence form")
+    func changedPictureStillFailsTheEvidenceForm() async throws {
+        try await withScratchRoot { root in
+            try runner(mode: .record, root: root).assertMatchesReference(
+                Color.black,
+                named: "stack",
+                variant: .light,
+                size: size
+            )
+            var reported: String?
+            do {
+                _ = try runner(mode: .compare, root: root).referenceEvidence(
+                    Color.white,
+                    named: "stack",
+                    variant: .light,
+                    size: size
+                )
+            } catch {
+                reported = String(describing: error)
+            }
+            let message = try #require(reported, "a restyle on the recording host must fail")
+            #expect(message.contains("does not match its committed reference"))
+        }
+    }
+
+    /// …and so is a reference nobody recorded. `referenceEvidence` softens the
+    /// host question only; every question about the view keeps throwing.
+    @Test("A missing reference still fails the evidence form")
+    func missingReferenceStillFailsTheEvidenceForm() async throws {
+        try await withScratchRoot { root in
+            var reported: String?
+            do {
+                _ = try runner(mode: .compare, root: root).referenceEvidence(
+                    Color.white,
+                    named: "never-recorded",
+                    variant: .light,
+                    size: size
+                )
+            } catch {
+                reported = String(describing: error)
+            }
+            let message = try #require(reported, "a missing reference is a failure, not a skip")
+            #expect(message.contains("no committed reference"))
+        }
+    }
+
     @Test("References that do not say which host drew them are refused")
     func unrecordedHostIsRefused() async throws {
         try await withScratchRoot { root in

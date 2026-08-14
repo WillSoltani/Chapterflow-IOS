@@ -148,6 +148,65 @@ public struct CFSnapshotDiffReport: Sendable, CustomStringConvertible {
     }
 }
 
+/// What a committed-reference comparison proved **on this host**.
+///
+/// Three answers, kept apart for the same reason
+/// ``CFSnapshotDynamicTypeEvidence`` keeps its four apart. "The picture matched"
+/// and "this host cannot be asked" are not the same fact, and a suite that
+/// spells the second as the first reports coverage nothing delivered. The
+/// direction that bit here is the other one: spelling "cannot be asked" as a
+/// hard failure leaves a CI lane with no green path, and a lane with no green
+/// path gets its reference coverage deleted rather than fixed.
+public enum CFSnapshotReferenceEvidence: Sendable, Equatable {
+
+    /// Compared against the committed reference and within tolerance. The only
+    /// pass, and the only case ``isEvidence`` is true for.
+    case matchedReference(name: String)
+
+    /// `SNAPSHOT_RECORD=1`: a human minted this reference, nothing compared it.
+    /// Never reachable in CI — ``CFSnapshotMode/fromEnvironment(_:)`` refuses
+    /// record mode there.
+    case recorded(name: String)
+
+    /// This host does not paint from the palette the reference was recorded
+    /// with (or has no bitmap back end at all), so its pixels measure the OS
+    /// rather than the design. Absence of evidence: not a pass, and not a
+    /// defect either.
+    case unanswerableOnThisHost(name: String, differences: [String], detail: String)
+
+    /// True only when a committed reference was actually compared and held.
+    /// Deliberately not spelled as the absence of a failure.
+    public var isEvidence: Bool {
+        if case .matchedReference = self { return true }
+        return false
+    }
+
+    /// What the run says out loud, naming the reference and the moved colours.
+    public var report: String {
+        switch self {
+        case .matchedReference(let name):
+            return "Reference '\(name)' matched within tolerance."
+        case .recorded(let name):
+            return """
+                Reference '\(name)' was RECORDED, not compared. Nothing here proves the picture \
+                is the approved one — commit it and let the next run compare against it.
+                """
+        case .unanswerableOnThisHost(let name, let differences, let detail):
+            return """
+                Reference '\(name)' was NOT compared on this host, so it is UNCOVERED on this \
+                lane: \(differences.joined(separator: "; ")). A committed reference in this \
+                repository is a picture of the host's resolution of the semantic colour tokens \
+                (docs/VISUAL-QA.md §3b), so on a host that resolves them differently every pixel \
+                measured here is a property of the OS. The comparison is delivered by the lane \
+                that runs on the recording host; raising the tolerance would not deliver it here, \
+                because a tolerance wide enough to swallow a repainted background catches nothing \
+                at all.
+                \(detail)
+                """
+        }
+    }
+}
+
 /// The verdict of a Dynamic Type measurement. `.hostDoesNotApplyDynamicType`
 /// is an *absence of evidence*, never a pass.
 public enum CFSnapshotDynamicTypeOutcome: Sendable, Equatable {
