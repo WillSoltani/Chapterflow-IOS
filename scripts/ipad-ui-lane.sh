@@ -8,27 +8,124 @@
 # nothing in CI exercises that claim. This script is the reproducible iPad
 # destination for `ChapterFlowUITests/Journeys/IPadContextJourneyTests.swift`.
 #
-# It is bounded and fails rather than hangs:
-#   * -test-timeouts-enabled YES arms JourneyTestCase.executionTimeAllowance,
-#     which is otherwise decoration (see JourneyTestCase's own documentation);
-#   * the whole lane is wrapped in a hard wall-clock timeout so a wedged
-#     simulator ends the run instead of parking it.
+# ## A lane is a claim, so this one is built so it cannot lie
+#
+# Three ways a lane lies, and what stops each here:
+#
+#  1. **It hangs instead of failing.** EVERY subprocess this script starts runs
+#     under `run_bounded`, which reaps the phase's whole process group at a
+#     wall-clock deadline and returns 124. That covers the simulator lookup, the
+#     boot, the boot-status wait, the test run, the build-settings read and the
+#     plist read — not just `xcodebuild test`, which was the only bounded phase
+#     before. The per-phase bounds are additionally clamped by the remaining
+#     whole-lane budget, so the phases cannot sum past `CF_IPAD_LANE_TIMEOUT`.
+#  2. **It exits 0 having certified nothing.** Every journey in the file skips
+#     when the destination is not an iPad, so an iPhone destination would run
+#     nine tests, skip nine, and exit 0 — a green lane that measured no iPad.
+#     The destination is therefore required to be an iPad *before* anything is
+#     built, and the run is required to have EXECUTED tests afterwards.
+#  3. **It certifies less than the document says it does.** A default run must
+#     execute `REQUIRED_EXECUTED_TESTS` — exactly the iPad rows of the "What the
+#     lane enforces today" table in docs/ios/IPAD-SUPPORT.md. Delete one, or let
+#     one start skipping, and the lane fails instead of quietly narrowing.
+#
+# What bounds each guarantee is named next to it, because a bounded guarantee
+# reported as a complete one is the defect this lane exists to remove. In
+# particular: this lane covers ONE simulated device (`CF_IPAD_DEVICE`, default
+# iPad Pro 11-inch (M5)), in ONE geometry (full-screen portrait — it cannot
+# drive rotation, Split View, Slide Over or Stage Manager), and the tests it
+# requires are the ones named below and no others.
 #
 # Usage:
 #   scripts/ipad-ui-lane.sh                       # default device, all iPad journeys
 #   CF_IPAD_DEVICE='iPad mini (A17 Pro)' scripts/ipad-ui-lane.sh
 #   scripts/ipad-ui-lane.sh -only-testing:ChapterFlowUITests/IPadContextJourneyTests/testCommandFOpensTheSearchItIsNamedFor
 #
+# Environment:
+#   CF_IPAD_DEVICE           simulator name (default: iPad Pro 11-inch (M5))
+#   CF_IPAD_LANE_TIMEOUT     whole-lane wall-clock bound, seconds (default 3600)
+#   CF_IPAD_BOOT_TIMEOUT     bound for boot + bootstatus, seconds (default 300)
+#   CF_IPAD_LOOKUP_TIMEOUT   bound for the simctl device lookup (default 120)
+#   CF_IPAD_SETTINGS_TIMEOUT bound for -showBuildSettings + PlistBuddy (default 300)
+#   CF_IPAD_LOG              where to write the xcodebuild log (default: a temp
+#                            dir removed on exit)
+#
 set -euo pipefail
+
+# Job control, so every backgrounded phase gets its own process group and the
+# reaper below can kill the phase's CHILDREN too. Without it, killing the
+# subshell leaves the wedged `xcrun` or `xcodebuild` running and the lane's
+# bound would only look like it worked.
+set -m
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 DEVICE="${CF_IPAD_DEVICE:-iPad Pro 11-inch (M5)}"
-# Wall-clock ceiling for the whole lane, in seconds. Four journeys measured at
+# Wall-clock ceiling for the WHOLE lane, in seconds. Four journeys measured at
 # roughly 60-90 s each on a warm simulator, plus an incremental build.
 LANE_TIMEOUT="${CF_IPAD_LANE_TIMEOUT:-3600}"
+BOOT_TIMEOUT="${CF_IPAD_BOOT_TIMEOUT:-300}"
+LOOKUP_TIMEOUT="${CF_IPAD_LOOKUP_TIMEOUT:-120}"
+SETTINGS_TIMEOUT="${CF_IPAD_SETTINGS_TIMEOUT:-300}"
 
-UDID="$(xcrun simctl list devices available -j | CF_IPAD_DEVICE_NAME="${DEVICE}" python3 -c '
+LANE_DEADLINE=$(( $(date +%s) + LANE_TIMEOUT ))
+
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cf-ipad-lane.XXXXXX")"
+LOG="${CF_IPAD_LOG:-${WORK_DIR}/xcodebuild.log}"
+cleanup() { rm -rf "${WORK_DIR}"; }
+trap cleanup EXIT
+
+# --- The bound every phase runs under ----------------------------------------
+#
+# Implemented here rather than with timeout(1), which macOS does not ship: a
+# lane whose bound depends on an absent binary is an unbounded lane.
+#
+# The phase is backgrounded (so it is its own process group, see `set -m`) and
+# reaped at the deadline with TERM then KILL delivered to the GROUP, so a wedged
+# `xcrun` ends the phase with a nonzero status instead of parking it. Returns
+# 124 on expiry — never 0, and never "still running".
+#
+# Bound by wall clock only. It cannot tell a slow phase from a wedged one; a
+# phase that would have finished at deadline + 1 s is killed and reported as a
+# failure, which is the safe direction for a gate.
+run_bounded() {
+  local seconds="$1" phase="$2"
+  shift 2
+
+  local remaining=$(( LANE_DEADLINE - $(date +%s) ))
+  if [ "${remaining}" -le 0 ]; then
+    echo "FAIL: the lane's ${LANE_TIMEOUT}s budget was spent before '${phase}' started." >&2
+    return 124
+  fi
+  # Never let a phase outlive the whole lane's budget.
+  if [ "${seconds}" -gt "${remaining}" ]; then seconds="${remaining}"; fi
+
+  "$@" &
+  local pid=$!
+  local deadline=$(( $(date +%s) + seconds ))
+
+  while kill -0 "${pid}" 2>/dev/null; do
+    if [ "$(date +%s)" -ge "${deadline}" ]; then
+      echo "FAIL: '${phase}' exceeded its ${seconds}s bound — killing its process group." >&2
+      kill -TERM -"${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || true
+      local grace=$(( $(date +%s) + 10 ))
+      while kill -0 "${pid}" 2>/dev/null && [ "$(date +%s)" -lt "${grace}" ]; do sleep 1; done
+      kill -KILL -"${pid}" 2>/dev/null || kill -KILL "${pid}" 2>/dev/null || true
+      wait "${pid}" 2>/dev/null || true
+      return 124
+    fi
+    sleep 1
+  done
+
+  local status=0
+  wait "${pid}" || status=$?
+  return "${status}"
+}
+
+# --- Phase 1: which simulator, and is it even an iPad ------------------------
+
+lookup_device() {
+  xcrun simctl list devices available -j | CF_IPAD_DEVICE_NAME="${DEVICE}" python3 -c '
 import os, sys, json
 name = os.environ["CF_IPAD_DEVICE_NAME"]
 data = json.load(sys.stdin)
@@ -36,24 +133,94 @@ for runtime, devices in sorted(data["devices"].items(), reverse=True):
     for device in devices:
         if device.get("isAvailable") and device["name"] == name:
             print(device["udid"])
+            print(device.get("deviceTypeIdentifier", ""))
             raise SystemExit(0)
 raise SystemExit(1)
-' || true)"
+'
+}
+
+LOOKUP_OUT="${WORK_DIR}/device.txt"
+LOOKUP_STATUS=0
+run_bounded "${LOOKUP_TIMEOUT}" "simulator lookup" lookup_device > "${LOOKUP_OUT}" || LOOKUP_STATUS=$?
+if [ "${LOOKUP_STATUS}" -eq 124 ]; then
+  echo "FAIL: the simulator lookup did not answer within its ${LOOKUP_TIMEOUT}s bound." >&2
+  echo "      Whether '${DEVICE}' exists is UNKNOWN, not absent — CoreSimulator" >&2
+  echo "      did not reply. This is a wedged host, not a missing device." >&2
+  exit 124
+elif [ "${LOOKUP_STATUS}" -ne 0 ]; then
+  echo "No available simulator named '${DEVICE}' (lookup exited ${LOOKUP_STATUS})." >&2
+  exit 1
+fi
+UDID="$(sed -n 1p "${LOOKUP_OUT}")"
+DEVICE_TYPE="$(sed -n 2p "${LOOKUP_OUT}")"
 
 if [ -z "${UDID}" ]; then
   echo "No available simulator named '${DEVICE}'." >&2
-  xcrun simctl list devices available >&2
   exit 1
 fi
 
-echo "Booting ${DEVICE} (${UDID})"
-xcrun simctl boot "${UDID}" 2>/dev/null || true
-xcrun simctl bootstatus "${UDID}" -b
+# Every journey in IPadContextJourneyTests calls `requireIPad()` and SKIPS when
+# the destination is not an iPad. A non-iPad destination would therefore build
+# the app, run nine tests, skip all nine and exit 0 — the lane's own name would
+# be the only iPad in it. Refused here, before anything is built.
+case "${DEVICE_TYPE}" in
+  *iPad*) ;;
+  *)
+    echo "FAIL: '${DEVICE}' is not an iPad (device type: ${DEVICE_TYPE:-unknown})." >&2
+    echo "      Every journey in IPadContextJourneyTests skips on a non-iPad" >&2
+    echo "      destination, so this lane would exit 0 having measured nothing." >&2
+    exit 1
+    ;;
+esac
+
+echo "Booting ${DEVICE} (${UDID}) [${DEVICE_TYPE}]"
+
+# --- Phase 2: boot, bounded --------------------------------------------------
+#
+# Both of these were unbounded before, and both can wedge: `simctl boot` blocks
+# on a CoreSimulator service that has stopped answering, and `bootstatus -b`
+# waits for a boot that may never complete. A lane that parks here reports
+# nothing at all, which is worse than reporting a failure.
+
+boot_device() { xcrun simctl boot "${UDID}" 2>/dev/null || true; }
+BOOT_STATUS=0
+run_bounded "${BOOT_TIMEOUT}" "simctl boot" boot_device || BOOT_STATUS=$?
+if [ "${BOOT_STATUS}" -ne 0 ]; then
+  echo "FAIL: booting ${DEVICE} did not finish within its bound (exit ${BOOT_STATUS})." >&2
+  exit "${BOOT_STATUS}"
+fi
+
+bootstatus_device() { xcrun simctl bootstatus "${UDID}" -b; }
+BOOTSTATUS_STATUS=0
+run_bounded "${BOOT_TIMEOUT}" "simctl bootstatus" bootstatus_device || BOOTSTATUS_STATUS=$?
+if [ "${BOOTSTATUS_STATUS}" -ne 0 ]; then
+  echo "FAIL: ${DEVICE} did not reach a booted state within its bound (exit ${BOOTSTATUS_STATUS})." >&2
+  exit "${BOOTSTATUS_STATUS}"
+fi
 
 TESTS=("$@")
+DEFAULT_RUN=0
 if [ ${#TESTS[@]} -eq 0 ]; then
   TESTS=(-only-testing:ChapterFlowUITests/IPadContextJourneyTests)
+  DEFAULT_RUN=1
 fi
+
+# --- What a default run has to have EXECUTED ---------------------------------
+#
+# Exactly the iPad rows of the "What the lane enforces today" table in
+# docs/ios/IPAD-SUPPORT.md. These are the journeys that run rather than skip on
+# an iPad destination; everything else in the file is gated behind a named,
+# documented blocker (IPAD-KEYCOMMAND-UNPROVEN, IPAD-JOURNEY-DETAIL-ENTRY,
+# IPAD-ROTATION-UNDRIVEABLE) and is expected to skip.
+#
+# This list is the lane's scope, stated. It is NOT "the iPad works": it is these
+# three journeys plus the multiwindow assertion below, on one simulated device,
+# full-screen and portrait.
+REQUIRED_EXECUTED_TESTS=(
+  testEveryPrimaryTabIsReachableAtRegularWidth
+  testTheIPadShellComesBackAtRegularWidthAfterRelaunch
+  testTheKeyboardShortcutHostIsNotInTheAccessibilityTree
+)
 
 # --- Multiwindow: one claim, checked against the built artifact ---------------
 #
@@ -80,7 +247,7 @@ assert_single_scene_declaration() {
     echo "FAIL: cannot check the multiwindow declaration — no built Info.plist at" >&2
     echo "      ${app_plist}" >&2
     echo "      An unread plist is an unrun check, not a passing one." >&2
-    exit 1
+    return 1
   fi
   local declared
   declared="$(/usr/libexec/PlistBuddy \
@@ -92,51 +259,146 @@ assert_single_scene_declaration() {
     echo "      owner, so a second window would mirror and overwrite the first" >&2
     echo "      one's context. See docs/ios/IPAD-SUPPORT.md." >&2
     echo "      Plist: ${app_plist}" >&2
-    exit 1
+    return 1
   fi
   echo "Multiwindow declaration: UIApplicationSupportsMultipleScenes = ${declared}"
 }
 
-set -o pipefail
-
-# The outer wall-clock bound, implemented here rather than with timeout(1),
-# which macOS does not ship: a lane whose bound depends on an absent binary is
-# an unbounded lane. The run is backgrounded and reaped at the deadline, so a
-# wedged simulator ends the lane with a nonzero status instead of parking it.
-xcodebuild test \
-  -project ChapterFlow.xcodeproj \
-  -scheme ChapterFlow \
-  -destination "platform=iOS Simulator,id=${UDID}" \
-  "${TESTS[@]}" \
-  -parallel-testing-enabled NO \
-  -test-timeouts-enabled YES \
-  CODE_SIGN_IDENTITY="" \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGNING_ALLOWED=NO \
-  -skipPackagePluginValidation \
-  -skipMacroValidation &
-LANE_PID=$!
-
-DEADLINE=$(( $(date +%s) + LANE_TIMEOUT ))
-while kill -0 "${LANE_PID}" 2>/dev/null; do
-  if [ "$(date +%s)" -ge "${DEADLINE}" ]; then
-    echo "iPad UI lane exceeded its ${LANE_TIMEOUT}s bound — killing it." >&2
-    kill -TERM "${LANE_PID}" 2>/dev/null || true
-    sleep 5
-    kill -KILL "${LANE_PID}" 2>/dev/null || true
-    wait "${LANE_PID}" 2>/dev/null || true
-    exit 124
+# --- What the run actually executed ------------------------------------------
+#
+# Reads the outcomes out of the run log rather than trusting the exit status.
+# `xcodebuild` exits 0 for a run in which every test skipped, which is exactly
+# the shape of "certified nothing", so the exit status alone cannot be the gate.
+#
+# Bound by what the log can say: it reports the tests xcodebuild announced. If
+# the run produced no `Test Case` lines at all — a build failure, a reaped
+# hang — that is zero executed tests and it fails here too.
+assert_the_run_certified_something() {
+  local log="$1" required=""
+  if [ "${DEFAULT_RUN}" -eq 1 ]; then
+    required="$(printf '%s\n' "${REQUIRED_EXECUTED_TESTS[@]}")"
   fi
-  sleep 5
-done
+  CF_REQUIRED_TESTS="${required}" python3 - "${log}" <<'PY'
+import os, re, sys
+
+log = sys.argv[1]
+pattern = re.compile(
+    r"Test [Cc]ase\s+'-\[[\w.]+\s+(?P<test>\w+)\]'\s+(?P<outcome>passed|failed|skipped)"
+)
+executed, skipped, failed = set(), set(), set()
+try:
+    with open(log, "r", errors="replace") as handle:
+        for line in handle:
+            match = pattern.search(line)
+            if not match:
+                continue
+            name, outcome = match.group("test"), match.group("outcome")
+            if outcome == "skipped":
+                skipped.add(name)
+            else:
+                executed.add(name)
+                if outcome == "failed":
+                    failed.add(name)
+except OSError as error:
+    print(f"FAIL: cannot read the run log ({error}) — an unread log is an unrun check.",
+          file=sys.stderr)
+    raise SystemExit(1)
+
+print(f"Executed {len(executed)} test(s), skipped {len(skipped)}, failed {len(failed)}.")
+if executed:
+    print("  executed: " + ", ".join(sorted(executed)))
+if skipped:
+    print("  skipped:  " + ", ".join(sorted(skipped)))
+
+if not executed:
+    print(
+        "FAIL: this run executed ZERO tests"
+        f" ({len(skipped)} skipped). A run that certified nothing is not a pass.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+required = [name for name in os.environ.get("CF_REQUIRED_TESTS", "").split("\n") if name]
+missing = [name for name in required if name not in executed]
+if missing:
+    print(
+        "FAIL: a default run must EXECUTE every journey this lane is documented to"
+        " enforce, and these did not run: " + ", ".join(missing) + ".",
+        file=sys.stderr,
+    )
+    print(
+        "      They are the iPad rows of the 'What the lane enforces today' table"
+        " in docs/ios/IPAD-SUPPORT.md. A lane that quietly stops running one of"
+        " them reports a scope it no longer has.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+PY
+}
+
+# --- Phase 3: the test run, bounded ------------------------------------------
+#
+# `-test-timeouts-enabled YES` arms each test's `executionTimeAllowance`, which
+# is otherwise decoration (see JourneyTestCase's own documentation). That is the
+# per-test bound; `run_bounded` is the per-phase one, and they are not
+# substitutes — a simulator that never launches the runner starves the first.
+
+run_ipad_tests() {
+  set -o pipefail
+  xcodebuild test \
+    -project ChapterFlow.xcodeproj \
+    -scheme ChapterFlow \
+    -destination "platform=iOS Simulator,id=${UDID}" \
+    "${TESTS[@]}" \
+    -parallel-testing-enabled NO \
+    -test-timeouts-enabled YES \
+    CODE_SIGN_IDENTITY="" \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGNING_ALLOWED=NO \
+    -skipPackagePluginValidation \
+    -skipMacroValidation 2>&1 | tee "${LOG}"
+}
 
 LANE_STATUS=0
-wait "${LANE_PID}" || LANE_STATUS=$?
+run_bounded "${LANE_TIMEOUT}" "xcodebuild test" run_ipad_tests || LANE_STATUS=$?
+if [ "${LANE_STATUS}" -eq 124 ]; then
+  echo "iPad UI lane exceeded its ${LANE_TIMEOUT}s bound." >&2
+fi
 
-# Checked after the build so the plist being read is the one this run produced.
-BUILT_APP="$(xcodebuild -project ChapterFlow.xcodeproj -scheme ChapterFlow \
-  -destination "platform=iOS Simulator,id=${UDID}" -showBuildSettings 2>/dev/null \
-  | awk -F' = ' '/ BUILT_PRODUCTS_DIR = /{print $2; exit}')"
-assert_single_scene_declaration "${BUILT_APP}/ChapterFlow.app/Info.plist"
+# --- Phase 4: the checks that read the built artifact ------------------------
+#
+# Both were unbounded before. `-showBuildSettings` talks to the same build
+# system that may just have wedged, so it is the second most likely place for
+# this lane to park.
 
-exit "${LANE_STATUS}"
+FAILURES=0
+
+read_built_products_dir() {
+  xcodebuild -project ChapterFlow.xcodeproj -scheme ChapterFlow \
+    -destination "platform=iOS Simulator,id=${UDID}" -showBuildSettings 2>/dev/null \
+    | awk -F' = ' '/ BUILT_PRODUCTS_DIR = /{print $2; exit}'
+}
+
+SETTINGS_OUT="${WORK_DIR}/settings.txt"
+SETTINGS_STATUS=0
+run_bounded "${SETTINGS_TIMEOUT}" "xcodebuild -showBuildSettings" \
+  read_built_products_dir > "${SETTINGS_OUT}" || SETTINGS_STATUS=$?
+BUILT_APP="$(sed -n 1p "${SETTINGS_OUT}" 2>/dev/null || true)"
+
+if [ "${SETTINGS_STATUS}" -ne 0 ] || [ -z "${BUILT_APP}" ]; then
+  echo "FAIL: could not read BUILT_PRODUCTS_DIR (exit ${SETTINGS_STATUS}) — the" >&2
+  echo "      multiwindow declaration is therefore UNCHECKED, not passing." >&2
+  FAILURES=1
+else
+  # Checked after the build so the plist being read is the one this run produced.
+  run_bounded "${SETTINGS_TIMEOUT}" "multiwindow declaration" \
+    assert_single_scene_declaration "${BUILT_APP}/ChapterFlow.app/Info.plist" || FAILURES=1
+fi
+
+# Runs even when the test phase failed: "which tests actually ran" is part of
+# reading the failure, not a reward for passing.
+run_bounded "${SETTINGS_TIMEOUT}" "certification check" \
+  assert_the_run_certified_something "${LOG}" || FAILURES=1
+
+if [ "${LANE_STATUS}" -ne 0 ]; then exit "${LANE_STATUS}"; fi
+exit "${FAILURES}"

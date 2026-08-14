@@ -261,7 +261,59 @@ rotating between two widths which both exceed the cap cannot re-flow the chapter
 — is **reasoning from the source, not a measurement**: no lane has laid this
 view out at two widths (`IPAD-ROTATION-UNDRIVEABLE`, `IPAD-JOURNEY-DETAIL-ENTRY`),
 so it is a reason to expect the reader to hold its place, not evidence that it
-does.
+does. And it only covers *rotation*: the cap is 680 pt, and the widths a Split
+View, a Stage Manager tile or the contents sidebar itself leave for the reading
+column are **below** it. See `IPAD-READER-REFLOW-UNANCHORED` next.
+
+### `IPAD-READER-REFLOW-UNANCHORED` — open, routed to ReaderFeature
+
+**The reader is re-anchored across every context change except a change of
+width.** `ReaderControlsModel.pendingScrollAnchor` — the one currency every seek
+in the app speaks — has exactly four writers, and this is the whole list:
+
+| Writer | Occasion |
+|---|---|
+| `ReaderModel.swift:465` | restoring the saved position when a chapter loads |
+| `ReaderControlSurface.swift:109` | switching between scrolling and paginated reading |
+| `ReaderControlSurface.swift:136`, `ReaderToolbar.swift:119` | the highlights list's jump to a note; the chapter scrubber |
+| `ReaderControlsModel.swift:348` (`rebuildContent`) | a depth or tone switch |
+
+None of them is a geometry change. The presentation switch re-seeks the new
+presentation to the block the old one last measured — its comment is "Changing
+how the chapter is presented must not change where in it the reader is" — and a
+Split View resize, a Stage Manager tile drag, or opening the 300 pt contents
+sidebar changes how the chapter is presented just as much, with nothing
+equivalent behind it.
+
+What follows from that, and what does not:
+
+- Position is **measured from rendered frames** (`ReaderTopBlockProbe`) and a
+  `ScrollView` keeps its content offset in points across a re-layout. Where the
+  re-layout re-flows the text, the block at the top reading line afterwards is a
+  different one — so the reader is moved *and* the durable record of where they
+  were is overwritten with the new measurement.
+- Whether it re-flows is bounded by the 680 pt prose cap. Two widths that both
+  exceed the cap give the same measure, so 834 pt → 1210 pt (an iPad Pro 11-inch
+  rotation) does **not** re-flow. Widths that put the reading column under the
+  cap do: the contents sidebar (834 − 300 = 534 pt), a half-and-half Split View
+  (~507 pt), Slide Over (~375 pt, also a size-class change).
+- **This is source reading, not a measurement.** No lane in this repo lays the
+  reader out at two widths: `IPAD-JOURNEY-DETAIL-ENTRY` blocks every iPad route
+  into the reader and `IPAD-ROTATION-UNDRIVEABLE` blocks the only geometry
+  change XCUITest can request. The two journeys that would settle it are written
+  and gated — `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar`
+  and `testTheReadersMeasuredPositionSurvivesRotation`.
+- One half **is** width-invariant by construction, and that can be said without
+  a lane: `ReaderPagination` splits a chapter on headings and takes no width
+  argument at all, so a resize cannot re-paginate paginated reading. That is the
+  page↔block map only; it says nothing about the scrolling presentation, which
+  is the default.
+
+**Routed, not fixed here** — WP-IPAD-02 does not edit feature packages. The fix
+belongs beside the presentation-switch re-anchor in `ReaderControlSurface`
+(ReaderFeature / the WP-READER-SEEK line); the end-to-end proof belongs to
+whoever closes `IPAD-JOURNEY-DETAIL-ENTRY`. Recorded because the alternative is
+letting "the reader survives a layout change" stand as an unexamined claim.
 
 ## The lane
 
@@ -270,10 +322,157 @@ does.
 (`.github/workflows/pr.yml`, `pr-v2.yml`) run on an **iPhone** simulator, so
 nothing in CI exercises the iPad claim; this script is where it is exercised.
 
-It is bounded twice: `-test-timeouts-enabled YES` arms each test's
-`executionTimeAllowance`, and the script reaps the whole run at its own
-wall-clock deadline (`CF_IPAD_LANE_TIMEOUT`, default 3600 s) rather than relying
-on `timeout(1)`, which macOS does not ship.
+A lane is itself a claim, and it has to be unable to lie in the three ways a
+lane can: by hanging instead of failing, by exiting 0 having certified nothing,
+and by reporting a scope wider than the one it actually covers. Each is
+addressed below, with what bounds it named rather than implied.
+
+### 1. It cannot hang — every phase, not one child
+
+**This file used to overstate it.** It said the script "reaps the whole run at
+its own wall-clock deadline", and the reaper was armed around the
+`xcodebuild test` child *alone*. The `simctl list` device lookup,
+`xcrun simctl boot`, `xcrun simctl bootstatus -b` and the post-run
+`xcodebuild -showBuildSettings` all ran with **no bound at all** — and
+`bootstatus -b` in particular waits on a boot that may never complete. A lane
+that parks reports nothing, which is strictly worse than one that fails.
+
+Every subprocess now runs through one helper, `run_bounded`, which backgrounds
+the phase in its own process group (`set -m`), reaps the **group** with TERM
+then KILL at the phase deadline, and returns 124. `timeout(1)` is deliberately
+not used: macOS does not ship it, and a lane whose bound depends on an absent
+binary is an unbounded lane.
+
+| Phase | Default bound | Env |
+|---|---|---|
+| `simctl list` device lookup | 120 s | `CF_IPAD_LOOKUP_TIMEOUT` |
+| `simctl boot` | 300 s | `CF_IPAD_BOOT_TIMEOUT` |
+| `simctl bootstatus -b` | 300 s | `CF_IPAD_BOOT_TIMEOUT` |
+| `xcodebuild test` | 3600 s | `CF_IPAD_LANE_TIMEOUT` |
+| `xcodebuild -showBuildSettings` | 300 s | `CF_IPAD_SETTINGS_TIMEOUT` |
+| the multiwindow plist read | 300 s | `CF_IPAD_SETTINGS_TIMEOUT` |
+| the executed-tests check | 300 s | `CF_IPAD_SETTINGS_TIMEOUT` |
+
+Each per-phase bound is additionally clamped to what remains of
+`CF_IPAD_LANE_TIMEOUT`, so the phases cannot sum past the whole-lane budget, and
+a phase that starts on a spent budget returns 124 without running.
+
+What this bound is and is not: it is **wall-clock only**. It cannot tell a slow
+phase from a wedged one, so a phase that would have finished one second after
+its deadline is killed and reported as a failure. That is the safe direction for
+a gate and it is the whole of the guarantee — nothing here detects a phase that
+finishes quickly and wrongly.
+
+`-test-timeouts-enabled YES` is still passed and is a *different* bound: it arms
+each test's `executionTimeAllowance`, which is otherwise decoration. The two are
+not substitutes. A simulator that never launches the runner starves the per-test
+bound entirely, and that is exactly the case `run_bounded` covers.
+
+**Seen fire, not assumed.** Measured on this revision by putting a probe `xcrun`
+/ `xcodebuild` on `PATH` that wedges exactly one phase (`exec sleep 100000`) and
+passes every other invocation through to the real binary. Nothing in the script
+is modified to test it:
+
+| Wedged phase | Bound given | Result |
+|---|---|---|
+| `simctl list` | 10 s | exit **124** at 10 s — and reported as "whether the device exists is UNKNOWN, not absent", because a wedged host is not a missing simulator |
+| `simctl boot` | 20 s | exit **124** at 21 s |
+| `simctl bootstatus -b` | 20 s | exit **124** at 22 s |
+| every `xcodebuild` | 30 s whole-lane | exit **124** at 30 s: the test phase was clamped to the 27 s left in the budget, and both later phases refused to start on a spent one — so the multiwindow declaration was reported **UNCHECKED**, not passing |
+
+A fifth, without a probe: `CF_IPAD_DEVICE='iPhone 17 Pro'` exits **1 in 1 s**
+naming the device type it refused (see guard 2).
+
+After each one, `pgrep -fl 'sleep 100000'` found nothing: the kill goes to the
+process group, so the phase's own children die with it rather than being
+orphaned into the next run.
+
+### 2. It cannot exit 0 having certified nothing
+
+Every journey in `IPadContextJourneyTests` calls `requireIPad()` and **skips**
+on a non-iPad destination. So `CF_IPAD_DEVICE='iPhone 17 Pro'` would build the
+app, run nine tests, skip nine, and exit 0 — a green iPad lane containing no
+iPad. Two guards close that:
+
+- the resolved simulator's `deviceTypeIdentifier` must contain `iPad`, checked
+  **before anything is built**. Measured: `CF_IPAD_DEVICE='iPhone 17 Pro'`
+  exits 1 in 1 s naming the device type it refused;
+- the run must have **executed** at least one test. The check reads the outcomes
+  out of the run log (`Test Case '-[…]' passed|failed|skipped`) rather than
+  trusting the exit status, because `xcodebuild` exits 0 for a run in which
+  every test skipped. Zero executed tests fails, and so does an unreadable or
+  empty log — a build failure or a reaped hang produces no `Test Case` lines and
+  is not allowed to read as a pass.
+
+**Seen fire, on this revision.** Run against the one journey that always skips
+(`-only-testing:…/testEveryPrimaryTabIsStillReachableAfterRotation`, gated by
+`IPAD-ROTATION-UNDRIVEABLE`), `xcodebuild` printed `** TEST SUCCEEDED **` and
+exited 0. The lane exited **1**:
+
+```
+FAIL: this run executed ZERO tests (1 skipped). A run that certified nothing is not a pass.
+Executed 0 test(s), skipped 1, failed 0.
+```
+
+That is the exact shape of the failure mode — a green build, a green test run,
+and nothing measured — and it is now a lane failure.
+
+What bounds this guard: it believes `xcodebuild`'s own per-test result lines. It
+does not re-derive them from the result bundle, and it cannot detect a test that
+executed and asserted nothing.
+
+### 3. It cannot report a scope wider than it covers
+
+A default run must EXECUTE every journey in `REQUIRED_EXECUTED_TESTS` — which is
+exactly the iPad rows of the ledger below:
+
+- `testEveryPrimaryTabIsReachableAtRegularWidth`
+- `testTheIPadShellComesBackAtRegularWidthAfterRelaunch`
+- `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
+
+Delete one, rename one, or let one start skipping, and the lane fails naming it
+instead of quietly narrowing to a smaller claim under the same green tick. A run
+given an explicit `-only-testing:` filter is exempt from the list but not from
+the "executed at least one test" floor.
+
+**Seen fire, on this revision.** `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
+was renamed out of the test prefix (the change was reverted afterwards; the
+committed file is unchanged), both bundles uninstalled, and the lane run.
+`xcodebuild` printed `** TEST SUCCEEDED **` and exited 0 for the remaining eight
+tests. The lane exited **1**:
+
+```
+FAIL: a default run must EXECUTE every journey this lane is documented to enforce,
+      and these did not run: testTheKeyboardShortcutHostIsNotInTheAccessibilityTree.
+Executed 2 test(s), skipped 6, failed 0.
+```
+
+**A bound this guard cannot cross, and it was measured on the way to that
+result.** The check reads what the *runner* executed, and the runner installed on
+the simulator can be stale. On the first attempt at exactly the control above —
+same rename, no uninstall — `xcodebuild` compiled the renamed symbol (it is in
+that build log) and the simulator went on running the **previous** test bundle:
+the lane reported all three required journeys as executed, under a name that no
+longer existed in the source, and exited 0. Uninstalling both bundles and
+re-running produced the true red above.
+
+So this guard catches a journey that stopped running. It does **not** catch a
+runner that was never reinstalled — that is the same stale-bundle trap already
+recorded for the ⌘-key measurements, and it has the same remedy, which every
+measurement in this file is taken after:
+
+```
+xcrun simctl uninstall <udid> com.chapterflow.ios
+xcrun simctl uninstall <udid> com.chapterflow.ios.ChapterFlowUITests.xctrunner
+```
+
+**And what the lane still does not reach, stated as a bound rather than left to
+be assumed.** Even fully green it covers: **one** simulated device
+(`CF_IPAD_DEVICE`, default iPad Pro 11-inch (M5) / iOS 26.5), in **one**
+geometry (full-screen, portrait — it drives no rotation, Split View, Slide Over
+or Stage Manager), running **three** journeys plus the multiwindow assertion on
+the built app. Every other iPad claim in this file is enforced somewhere else or
+is listed as not enforced.
 
 The journeys skip with the idiom named when the destination is not an iPad.
 That is applicability — on iPhone there is no sidebar and no regular width to
@@ -290,6 +489,27 @@ revision this file ships with, `scripts/ipad-ui-lane.sh` against iPad Pro
 skipped, 0 failures, `** TEST SUCCEEDED **`, exit 0**, plus the multiwindow
 assertion on the built app.
 
+The lane now prints the same figures back from the log it produced, and that
+line — not the exit status — is what the table above is read against:
+
+```
+Multiwindow declaration: UIApplicationSupportsMultipleScenes = false
+Executed 3 test(s), skipped 6, failed 0.
+  executed: testEveryPrimaryTabIsReachableAtRegularWidth,
+            testTheIPadShellComesBackAtRegularWidthAfterRelaunch,
+            testTheKeyboardShortcutHostIsNotInTheAccessibilityTree
+  skipped:  testCommandFOpensTheSearchItIsNamedFor,
+            testCommandNumberShortcutsReachThePrimaryTabs,
+            testEveryPrimaryTabIsStillReachableAfterRotation,
+            testTheContentsSidebarCanBeClosedAgain,
+            testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar,
+            testTheReadersMeasuredPositionSurvivesRotation
+```
+
+**3 executed, 6 skipped** is the whole of what a green run of this lane means.
+Six of the nine journeys in the file did not run, each behind a named blocker in
+this document.
+
 Two of these rows were watched fire during this re-gate, on this revision: the
 accessibility row failed on all six phantoms with the host mounted, and the
 `showGlobalSearch()` row failed on three of its four tests when the pushed route
@@ -301,6 +521,9 @@ not as proven to be capable of failing.
 | The five primary tabs are present **and hittable** at regular width — asserted on `isHittable`, so a present-but-untouchable control fails | `testEveryPrimaryTabIsReachableAtRegularWidth` |
 | The iPad shell comes back at regular width after the app is killed, with all five tabs reachable again | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` |
 | The built app declares `UIApplicationSupportsMultipleScenes = false` | `scripts/ipad-ui-lane.sh`, `assert_single_scene_declaration` |
+| The destination the lane ran on is an iPad — refused before the build, because every journey skips on anything else | `scripts/ipad-ui-lane.sh`, the `deviceTypeIdentifier` guard |
+| The run executed at least one test, and a default run executed all three journeys above | `scripts/ipad-ui-lane.sh`, `assert_the_run_certified_something` |
+| No phase of the lane can outlast its bound — all seven phases run under `run_bounded`, each reaped at a wall-clock deadline and all clamped by `CF_IPAD_LANE_TIMEOUT` | `scripts/ipad-ui-lane.sh`, `run_bounded` |
 | No button carrying a primary tab's name is in the accessibility tree without being hittable — the check that keeps `IPadKeyboardShortcutsView` unmounted, on the iPad destination | `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree` |
 | `ChapterNavModel.toggleTableOfContents()` flips `isToCPresented` both ways and keeps flipping — **that the reader's Contents control calls it is NOT enforced** | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
 | Calling `AppModel.showGlobalSearch()` selects the Library tab and leaves a stack holding exactly `LibraryRoute.globalSearch` — **not** that anything invokes it; nothing in production does | `GlobalSearchShortcutTests` (AppFeature package test — not an iPad lane) |
@@ -332,6 +555,34 @@ less than an admission:
   fact that it is the same `#if os(iOS)` view behind both shells.
 - What VoiceOver on a **physical device** actually announces anywhere in the
   app. The lanes read the accessibility tree; they do not run VoiceOver.
+
+## Context stability — the outcome, context by context
+
+The reason this package exists: the app ships universal, so rotation, resize,
+Split View, Stage Manager and relaunch must not lose the reader's position, the
+open book, an in-flight action or unsaved work. Here is each of those, with what
+is true of it on this revision and what makes it true. **One row is measured on
+iPad. The rest are not, and are labelled with what is missing rather than with a
+reason to expect them to be fine.**
+
+| Context change | Status on iPad | What that rests on |
+|---|---|---|
+| **Relaunch — the app shell** | **TRUE, measured this revision** | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` executed on iPad Pro 11-inch (M5) / iOS 26.5: after `relaunchApp()` the window is > 700 pt and all five tabs are hittable again |
+| **Relaunch — the reader's place in a book** | **NOT PROVEN on iPad** | The journeys that prove it (`ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch`, `…testTheReadersOwnNoteSurvivesRelaunch`) enter through `robot.openBookFromCatalog()`, which `IPAD-JOURNEY-DETAIL-ENTRY` blocks on iPad. The mechanism is covered off-device by `ReaderDurabilityTests` ("the reading position survives a force quit and restores on relaunch") — a package test, not an iPad run |
+| **Rotation — the shell** | **UNEVALUABLE** | `IPAD-ROTATION-UNDRIVEABLE`: `XCUIDevice.orientation` did not turn this simulator, the window stayed 834 pt for the full 30 s bound. `testEveryPrimaryTabIsStillReachableAfterRotation` is written and gated |
+| **Rotation — the reader's position** | **UNEVALUABLE**, and doubly blocked | `IPAD-ROTATION-UNDRIVEABLE` plus `IPAD-JOURNEY-DETAIL-ENTRY`. Source reading says a rotation between 834 pt and 1210 pt cannot re-flow a column capped at 680 pt — a reason to expect it to hold, not evidence that it does |
+| **Split View / Slide Over resize** | **UNEVALUABLE**, and the source says the position is unanchored | XCUITest cannot drive the system's window resizing at all. `IPAD-READER-REFLOW-UNANCHORED`: nothing re-anchors the reader on a width change, and both of those widths put the reading column under the 680 pt cap |
+| **Stage Manager** | **UNEVALUABLE** as a resize; **the second tile is deliberately not offered** | Same harness gap. What *is* enforced is that the built app declares `UIApplicationSupportsMultipleScenes = false`, so iPadOS offers no "New Window" and no second tile for a capability the app does not have |
+| **The contents sidebar opening beside the chapter** | **NOT PROVEN, and the source says it moves the reader** | `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar` is written and blocked by `IPAD-JOURNEY-DETAIL-ENTRY`; `IPAD-READER-REFLOW-UNANCHORED` explains why it is the likeliest of these to be red when it can finally run |
+| **An in-flight action / unsaved work** | **NOT ASSERTED BY ANY iPad LANE** | Annotation and position writes are covered by `ReaderDurabilityTests` and `ReaderRepositoryDurabilityTests` in ReaderFeature, on no device. No iPad journey reaches the reader to try it |
+| **The open book itself** | **FALSE on iPad — it cannot be opened** | `IPAD-JOURNEY-DETAIL-ENTRY`: tapping a book card in the Library catalog does not open the book on iPad. Everything above it in this table that mentions the reader is downstream of that one defect |
+
+So the honest one-line summary of the iPad outcome on this revision: **the shell
+is stable and proven stable across a relaunch; the reader is not reachable on
+iPad at all, so nothing about what the reader keeps across a layout change is
+proven, and one specific mechanism (`IPAD-READER-REFLOW-UNANCHORED`) says it
+would not hold.** Closing `IPAD-JOURNEY-DETAIL-ENTRY` is the single change that
+converts six of the rows above from unmeasurable to measurable.
 
 ## Known gaps (measured, not estimated)
 
