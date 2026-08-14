@@ -56,12 +56,40 @@ references are made of (§3b), so a reference committed here is pinned to the
 palette that drew it. `SNAPSHOT_RECORD=1` writes
 `__Snapshots__/recording-host.json` — the measured sRGB resolution of every
 system colour the tokens alias, under both appearances — and any comparison that
-finds a pixel difference re-measures the current host first and is **refused by
-name** if the two palettes disagree, rather than reported as a design change.
-Two measurements, no expected-value table, nothing to go stale when the next
-major ships. That guard is what makes committing pixels safe across two runner
-images; raising the tolerance would not be — a tolerance wide enough to swallow
-a repainted background cannot catch the lost control the reference exists for.
+finds a pixel difference re-measures the current host before saying anything
+about the design. Two measurements, no expected-value table, nothing to go stale
+when the next major ships.
+
+What that guard then does, stated as two branches because the difference is the
+whole of it:
+
+- **The palettes agree.** The difference is about the design, and the reference
+  gate applies in full: a changed picture fails by name, with actual / expected /
+  diff images and the bounding box of the change.
+- **The palettes disagree.** Every pixel measured here is a property of the OS,
+  so the comparison is *refused*. `SafetyStateSnapshotTests` — the only
+  reference suite a second runner image reaches — takes that refusal as
+  `CFSnapshotReferenceEvidence.unanswerableOnThisHost` and records a **known
+  issue naming every moved colour**. The run is green and those two references
+  are **uncovered on that lane**, which is said out loud in its output rather
+  than implied by a tick. Every other reference suite
+  (`DesignSystemSnapshotTests`) keeps the strict form, which throws: those suites
+  are reached only by `macos-26`, where a moved palette means somebody changed
+  the runner image without re-recording, and silence would be worse than red.
+
+So the claim this section makes, and the only one it makes: committed pixels are
+**enforced on the recording host, and skipped-with-a-named-known-issue
+anywhere else**. `macos-15` is not a second opinion on the design, and it was
+never going to be — before this, the strict refusal gave that lane no green path
+at all, which is not "safe across two runner images", it is a lane waiting to
+have its reference coverage deleted by whoever tires of the red first. What the
+second runner image *does* enforce is `ReferencePixelClaimsTests` (§3b), which
+decodes the committed bytes instead of rendering and therefore answers
+identically on every host.
+
+Raising the tolerance was never the alternative: a tolerance wide enough to
+swallow a repainted background cannot catch the lost control the reference exists
+for.
 
 Read §3 before reading any rendered evidence here as the appearance of the
 shipped app: the lane cannot show accessibility text sizes, and it draws the
@@ -99,15 +127,38 @@ shared visual vocabulary every screen is built from.
 
 Snapshot suites pin every ambient input (fixed viewports, fixed fake data,
 fixed locale/calendar/time zone/direction, animations frozen by
-`ImageRenderer`) and were verified green across 5 consecutive local runs — see
-the PR body. "Deterministic" here means *within tolerance*, not byte-identical:
-two consecutive `SNAPSHOT_RECORD=1` runs of `SafetyStateSnapshotTests` on one
-host produced renders differing by 384 of 662,400 px (0.058 %) for
-`safety-delivery-stack-light` and 350 of 1,036,800 px (0.034 %) for
-`pairs-empty-states-light` — anti-aliasing-scale noise, two orders of magnitude
-inside the 2 % tolerance, but real. Measured with
-`scripts/sample-reference-pixel.py`'s decoder over the two recordings; do not
-read a committed PNG as a byte-stable artifact.
+`ImageRenderer`). Stability is claimed only for what was run on the revision
+that carries this paragraph — five consecutive local runs of these four
+commands, all green, no flake, no ordering effect:
+
+```
+swift test --package-path Packages/DesignSystem      --filter DesignSystemSnapshotTests
+swift test --package-path Packages/SocialFeature     --filter SafetyStateSnapshotTests
+swift test --package-path Packages/SocialFeature     --filter ReferencePixelClaimsTests
+swift test --package-path Packages/EngagementFeature --filter ReviewsHeroSnapshotTests
+```
+
+(Counts as the runner prints them, so a filter that selected nothing could not
+pass as a run: 38 tests in 5 suites, 5 tests in 1 suite, 7 tests in 1 suite, and
+4 tests in 1 suite respectively. The `SafetyStateSnapshotTests` and
+`ReviewsHeroSnapshotTests` runs each report *1 known issue* — the Dynamic Type
+sweep of §3a, which is the point of that sweep, not a wobble.)
+
+"Deterministic" does not mean byte-identical, and the distinction matters
+because a reviewer who assumes it will treat any re-record as a change.
+Re-measured on this revision: two independent `SNAPSHOT_RECORD=1` runs of
+`SafetyStateSnapshotTests` on one host produced `pairs-empty-states-light.png`
+byte-for-byte identical, but `safety-delivery-stack-light.png` differing in 384
+of 662,400 px and `safety-delivery-stack-dark.png` in 286 of 662,400 — every one
+of them by *less than the gate's own per-pixel threshold* (a channel-sum delta
+above `0.05 × 255 ≈ 12.75`), so the comparison the harness actually performs
+counts **zero** changed pixels, not 384. The same holds against the committed
+files themselves: a fresh recording differs from the committed
+`safety-delivery-stack-light.png` in the same 384 sub-threshold pixels and in
+none the gate can see. So the noise is under the per-pixel threshold, which is a
+stronger statement than "inside the 2 % area tolerance" — but the bytes still
+move, so do not read a committed PNG as a byte-stable artifact. Measured with
+`scripts/sample-reference-pixel.py`'s decoder over both recordings.
 
 ### 3. What the `swift test` lane cannot prove
 
@@ -214,18 +265,31 @@ Consequences, stated as plainly as the Dynamic Type ones:
   which is the 161 in the file. Under `.darkAqua` the same colour is alpha 1.0,
   so 40,40,40 lands unmixed and `windowBackgroundColor` (255 / 30) is opaque in
   both. One more reason to read the file rather than the token name.
+- **The numbers in that table are asserted, not just written down.**
+  `ReferencePixelClaimsTests` (in `SocialFeatureTests`) decodes the committed
+  PNGs and checks every value this section prints: both sample points in both
+  files, the band structure that explains where those points came from
+  (`y 0–31` panel, the middle card band `y 228–343`), the area shares
+  (51.00 % / 45.13 % light, 50.64 % / 45.14 % dark, 92.72 % + 2.42 % for the
+  pairs file), and the composite arithmetic in the next bullet — read out of the
+  committed `recording-host.json` rather than retyped. It renders nothing, so it
+  answers identically on every host, and a re-recording that moves any of these
+  now fails until §3b is updated in the same commit. This section drifted from
+  its files once; nothing in the repository noticed, which is the argument for
+  the suite.
 - Because the reference *is* that palette, the palette is committed next to it.
   `__Snapshots__/recording-host.json` records the sRGB resolution of every
   system colour the tokens alias, under both `.aqua` and `.darkAqua`, measured
   at record time — the same file the numbers in the table above can be read off.
   `CFSnapshotRunner` re-measures on every comparison that finds a pixel
   difference and refuses to attribute that difference to the design unless the
-  two palettes agree; a `macos-15` lane meets
-  `CFSnapshotFailure.recordingHostMismatch` naming the moved colour, not a
-  "does not match its committed reference" that reads as a regression. Platform
-  is part of the record, so an iOS host cannot silently compare against these
-  macOS-drawn references either — that refusal is this whole section, enforced
-  rather than declared.
+  two palettes agree. On the `macos-15` lane that refusal arrives as a **known
+  issue naming the moved colour** rather than a "does not match its committed
+  reference" that reads as a regression — and rather than a red that lane could
+  never clear (see "How the matrix is enforced in CI"). Platform is part of the
+  record, so an iOS host cannot silently compare against these macOS-drawn
+  references either — that refusal is this whole section, enforced rather than
+  declared.
 - A regression confined to the `canImport(UIKit)` branch moves **zero pixels** in
   `deliveryStackMatchesReference` and `emptyStatesMatchReference`; both stay
   green. Approving a recorded reference in review is approving a picture the
