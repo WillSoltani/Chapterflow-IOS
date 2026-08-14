@@ -812,6 +812,23 @@ The lanes around it, on the same revision:
 `swiftlint lint --strict --no-cache` 0 violations, 0 serious in **1027 files**
 (the count is here because a lint over zero files is a vacuous pass);
 `scripts/design-lint.sh` exit 0; `git diff --check` clean; working tree clean.
+`swift test` on an annotated package is **not reported**, because this revision
+annotates no Swift package: a lane run over nothing is a vacuous pass and is
+refused here rather than counted.
+
+**Confirmed again on the commit that carries this section.** Because a results
+section can only ever be committed after the runs it reports, the numbers above
+come from `10fa4bf`. The `--reduced` pass was therefore re-run once the previous
+commit existed, on a clean tree, and its certificate names
+`revision: 6a9d644767ef58522f054654fe73def5dcfef74a` with no `-dirty` suffix:
+`1/1 run(s), 3 certificate(s), exit 0`, 47 tests with 1 skipped and 0 failures
+(214.0 s), the same `CERTIFIED_WITH_ROUTED_DEFECTS / CERTIFIED`, the same
+`routedDefects: 20 / 21 / 0`, the same measured environment
+(`reduce_motion=true reduce_transparency=true increase_contrast=true dark=true`)
+and the same one AX-02-F5 miss. `xcodebuild build` on that revision: `** BUILD
+SUCCEEDED **`, exit 0 (39 s against warm derived data). Only this paragraph and
+the sentence above it were added afterwards; everything the lane executes is
+byte-identical across `10fa4bf`, `6a9d644` and this commit.
 
 **AX-02-F5 reproduced at this revision, in 2 of the 4 runs:** the Ask sheet did
 not present its content within the bounded 20 s in the second default run or in
