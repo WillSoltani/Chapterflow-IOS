@@ -669,10 +669,55 @@ The one allowance above 1.00 is `widget.streakAccessoryInline`: both branches of
 the base ternary were `"day"`, so that accessory read "12 day streak" forever.
 The corrected plural costs one grapheme (1.047× accented, 1.082× bidi).
 
-**Not truncation, by construction.** `wrappingSurfacesDoNotClip` asserts that no
-registered wrapping surface carries `.lineLimit`, `.minimumScaleFactor` or
-`.truncationMode` on the changed `Text`, so expansion can only cost height —
-which these surfaces have, being inside a `ScrollView`.
+**Not truncation, by construction — for four surfaces, within a stated scope.**
+`wrappingSurfacesDoNotClip` asserts that none of the **four** registered wrapping
+surfaces — `reviews.heldBadge`, `reviews.legacyHeldBadge`,
+`reviews.startBlockedMessage`, `session.doneWaitingToSync` — carries
+`.lineLimit`, `.minimumScaleFactor` or `.truncationMode`, so expansion costs
+height rather than meaning. `widget.streakAccessoryInline` is not in that set: it
+is `.singleLine` and is measured by width instead.
+
+> **⛔ Until round 4 this sentence named four surfaces and the check covered
+> three.** `reviews.startBlockedMessage` is the one it missed, and the reason
+> generalises. The check anchored its read to the *literal*, which for the other
+> three is the `Text` argument — but this sentence is built by
+> `ReviewsView.copy(for:)`, a `String`-returning helper, and reaches the reader
+> forty lines above through `Text(message)`. So the chain being inspected was a
+> `switch` body, which cannot contain a view modifier and therefore never
+> contained a clipper. Measured, not inferred: a `.lineLimit(2)` planted on that
+> `Text(message)` left the check **green**, while the same plant on
+> `reviews.heldBadge` failed it. A bounded guarantee stated as complete is the
+> defect, so the fix was to cover the surface rather than to soften the sentence:
+> the register now carries an explicit `renderSite` per surface, and the same
+> plant now fails naming `reviews.startBlockedMessage`.
+
+**What bounds the check, exactly.** It reads source text, not a view tree. The
+modifier chain it inspects is *the remainder of the render anchor's own line plus
+the run of following lines whose first non-space character is `.`* — how this
+repository formats every chain. Three things are therefore **outside** it, and
+are not claimed:
+
+- a clipper applied to an **enclosing container**. SwiftUI propagates `lineLimit`
+  down the view tree; finding the enclosing view needs a parse, not a line scan;
+- a clipper arriving through a shared `ViewModifier` or a `ViewBuilder` helper;
+- a chain broken by a blank line before the clipper.
+
+Two things stop that scope from narrowing again in silence. The anchor must
+resolve to **exactly one** occurrence outside whole-line comments, or the lane
+**fails** — `Text(message)` is also quoted in a doc comment in the same file, so
+comment-stripping is what makes it unique, and both the not-found and the
+ambiguous cases were driven red at this revision. And
+`clipDetectionSeesEveryWrappingSurface` plants each of the three clippers at each
+of the four anchors, in both placements a developer writes them (same line and
+next line), and requires the rule to fire — 24 plants, so a surface the rule
+cannot see fails there rather than passing here. Its floor asserts the wrapping
+count is 4, because a register that emptied would make the assertion vacuous.
+
+**Where the height comes from, per surface.** The three `ReviewsView` surfaces
+are inside a `ScrollView`, so extra lines are free. `session.doneWaitingToSync`
+is **not** — it sits in a `Spacer`-balanced `VStack` in `ReviewSessionView`,
+which has no `ScrollView` at all. That is precisely why its first wording, at
+2.0× height, was shortened rather than granted an allowance.
 
 **What is still UNEVALUABLE here** (D2-RUNTIME-ENVIRONMENT — measure on lanes
 that exist):

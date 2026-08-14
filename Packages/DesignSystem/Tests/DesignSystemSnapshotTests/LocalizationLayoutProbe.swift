@@ -106,6 +106,119 @@ enum LayoutProbe {
     }
 }
 
+// MARK: - Source modifier chain
+
+/// The modifier chain a SwiftUI expression carries, read from source.
+///
+/// This is how the clipping check reaches the `Text` that actually renders a
+/// surface's copy — which is **not** always where the literal is written. In
+/// `ReviewsView` the `startBlockedMessage` sentence is built by a
+/// `String`-returning helper forty lines below the `Text(message)` that renders
+/// it, so a chain read from the literal inspected a `switch` body that can never
+/// hold a view modifier, and passed whatever that `Text` carried.
+///
+/// **Exactly what this reads, and therefore what it cannot see.** The chain is
+/// the remainder of the anchor's own line plus the run of following lines whose
+/// first non-space character is `.` — how this repository formats every chain.
+/// So a clipper is out of scope when it is applied to an **enclosing container**
+/// (SwiftUI propagates `lineLimit` down the view tree, but finding the enclosing
+/// view needs a view-tree parse, not a line scan), when it arrives through a
+/// shared `ViewModifier`, or when a blank line breaks the chain before it.
+/// `docs/LOCALIZATION.md` §7B states those bounds rather than implying none.
+///
+/// Everything it *can* see it is proved to see: `clipDetectionSeesEveryWrappingSurface`
+/// plants each clipper at each registered surface's anchor, in both placements,
+/// and requires the rule to fire.
+enum SourceModifierChain {
+
+    /// Textual forms of the three modifiers that can make expanded copy
+    /// truncate rather than wrap.
+    static let clippingModifiers = ["lineLimit(", "minimumScaleFactor(", "truncationMode("]
+
+    enum AnchorError: Error, CustomStringConvertible {
+        case notFound(anchor: String, file: String)
+        case notUnique(anchor: String, file: String, count: Int)
+
+        var description: String {
+            switch self {
+            case .notFound(let anchor, let file):
+                return "\(file): no `\(anchor)` to anchor a modifier-chain read to. The render "
+                    + "site moved or was reformatted (a `Text(` split across lines will not "
+                    + "match). Re-quote it in the register's `renderSite` — never drop the check."
+            case .notUnique(let anchor, let file, let count):
+                return "\(file): `\(anchor)` appears \(count) times outside comments, so a "
+                    + "modifier-chain read cannot tell which one renders the surface. Quote a "
+                    + "longer, unique anchor in the register's `renderSite`."
+            }
+        }
+    }
+
+    /// Whole-line comments removed, so an anchor quoted in prose cannot be
+    /// mistaken for the call site — `ReviewsView` documents `Text(message)` in a
+    /// doc comment, which would otherwise make that anchor ambiguous. Only lines
+    /// whose first non-space characters are `//` are dropped, so this can never
+    /// truncate a string literal (a `"https://…"` stays intact).
+    static func strippingWholeLineComments(_ contents: String) -> String {
+        contents
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                line.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("//") ? "" : String(line)
+            }
+            .joined(separator: "\n")
+    }
+
+    /// The single range of `anchor` in `contents`, or a failure naming why the
+    /// check could not be performed. Never a silent skip: an anchor that cannot
+    /// be located is an unmeasured surface, not a clean one.
+    static func anchorRange(
+        of anchor: String, in source: String, file: String
+    ) throws -> Range<String.Index> {
+        let ranges = source.ranges(of: anchor)
+        guard let range = ranges.first else {
+            throw AnchorError.notFound(anchor: anchor, file: file)
+        }
+        guard ranges.count == 1 else {
+            throw AnchorError.notUnique(anchor: anchor, file: file, count: ranges.count)
+        }
+        return range
+    }
+
+    static func chain(after anchor: String, in contents: String, file: String) throws -> String {
+        let source = strippingWholeLineComments(contents)
+        let range = try anchorRange(of: anchor, in: source, file: file)
+        var lines = source[range.upperBound...]
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .makeIterator()
+        var chain = lines.next().map(String.init) ?? ""
+        while let line = lines.next() {
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+            guard trimmed.first == "." else { break }
+            chain += "\n" + trimmed
+        }
+        return chain
+    }
+
+    /// Which clipping modifiers the expression at `anchor` carries.
+    static func clippers(on anchor: String, in contents: String, file: String) throws -> [String] {
+        let chain = try chain(after: anchor, in: contents, file: file)
+        return clippingModifiers.filter { chain.contains($0) }
+    }
+
+    /// `contents` with `modifier` written onto `anchor` the way a developer
+    /// would — so the control drives the shipping detector over a realistic
+    /// violation rather than over a copy of the detector's own assumptions.
+    static func planting(
+        _ modifier: String, on anchor: String, in contents: String, sameLine: Bool, file: String
+    ) throws -> String {
+        var source = strippingWholeLineComments(contents)
+        let range = try anchorRange(of: anchor, in: source, file: file)
+        source.replaceSubrange(
+            range, with: anchor + (sameLine ? modifier : "\n            " + modifier)
+        )
+        return source
+    }
+}
+
 // MARK: - Source-literal → rendered-copy
 
 /// Turns a Swift source literal into the text a reader actually sees, so the

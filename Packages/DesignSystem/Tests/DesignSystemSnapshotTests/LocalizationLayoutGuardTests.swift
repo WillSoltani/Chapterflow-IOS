@@ -202,31 +202,84 @@ struct LocalizationLayoutGuardTests {
 
     /// "Truncates to meaninglessness" is only possible where something clips.
     /// Every registered wrapping surface is checked at source for a clipping
-    /// modifier applied to the changed `Text`, so expansion can only cost
-    /// height — which these surfaces have, being inside a `ScrollView`.
+    /// modifier on **the `Text` that renders it** — which is not always where the
+    /// literal is written; see `LocalizationLayoutSurface.RenderSite`. Expansion
+    /// can then only cost height, which the three `ReviewsView` surfaces have
+    /// (they are inside a `ScrollView`) and which `session.doneWaitingToSync`
+    /// does not: that one sits in a `Spacer`-balanced `VStack`, which is why its
+    /// copy was shortened rather than granted an allowance.
     @Test("wrapping surfaces carry no clipping modifier")
     func wrappingSurfacesDoNotClip() throws {
-        let clippers = ["lineLimit(", "minimumScaleFactor(", "truncationMode("]
-        for surface in LocalizationLayoutRegister.all {
-            guard case .wrapping = surface.container else { continue }
-            let url = try LocalizationLayoutRegister.repositoryRoot().appendingPathComponent(surface.file)
-            let contents = try String(contentsOf: url, encoding: .utf8)
-            guard let range = contents.range(of: surface.shipped) else {
-                Issue.record("\(surface.id): literal not found; L1 explains why")
-                continue
-            }
-            let tail = contents[range.upperBound...].prefix(320)
-            let modifiers = tail.prefix(while: { $0 != "\u{7D}" })
-            for clipper in clippers {
-                #expect(
-                    !modifiers.contains(clipper),
-                    """
-                    \(surface.id) is registered as a wrapping surface but its `Text` carries \
-                    `.\(clipper))`. Expanded copy would truncate here rather than wrap. Either \
-                    remove the modifier or re-register the surface as `.singleLine` and measure \
-                    its width.
-                    """
-                )
+        for surface in LocalizationLayoutRegister.all where surface.isWrapping {
+            let found = try SourceModifierChain.clippers(
+                on: surface.renderAnchor, in: surface.sourceContents(), file: surface.file
+            )
+            #expect(
+                found.isEmpty,
+                """
+                \(surface.id) is registered as a wrapping surface but the `Text` that renders it \
+                — `\(surface.renderAnchor)` in \(surface.file) — carries \
+                \(found.map { ".\($0)…)" }.joined(separator: ", ")). Expanded copy would truncate \
+                here rather than wrap. Either remove the modifier or re-register the surface as \
+                `.singleLine` and measure its width.
+                """
+            )
+        }
+    }
+
+    /// L4 control — the clipping rule must be able to see every surface it names.
+    ///
+    /// `wrappingSurfacesDoNotClip` reports success by finding nothing, which is
+    /// the shape of check that narrows without saying so. It did: until round 4
+    /// it named four wrapping surfaces and could only see three. Because
+    /// `reviews.startBlockedMessage`'s literal lives in a `String`-returning
+    /// helper, the chain read from it was a `switch` body, and a `.lineLimit(2)`
+    /// planted on the `Text(message)` that actually renders it left the check
+    /// green — measured, not supposed.
+    ///
+    /// So the rule is now driven over a planted violation at every registered
+    /// surface, in both placements a developer writes one. A surface the rule
+    /// cannot see fails here instead of passing quietly there. The negative
+    /// control is `wrappingSurfacesDoNotClip` itself, which runs the same
+    /// detector over the unmodified sources and finds nothing.
+    @Test("the clipping rule catches a planted clipper on every registered wrapping surface")
+    func clipDetectionSeesEveryWrappingSurface() throws {
+        let wrapping = LocalizationLayoutRegister.all.filter(\.isWrapping)
+        #expect(
+            wrapping.count == 4,
+            """
+            the register has \(wrapping.count) wrapping surfaces, not the 4 that \
+            docs/LOCALIZATION.md §7B names. A count of 0 would make L4 vacuous. Update the \
+            document and this floor together.
+            """
+        )
+        for surface in wrapping {
+            let contents = try surface.sourceContents()
+            for clipper in SourceModifierChain.clippingModifiers {
+                for sameLine in [true, false] {
+                    // Textual planting: `.lineLimit(1)`, `.truncationMode(1)`.
+                    // The detector matches modifier names, not argument types.
+                    let planted = try SourceModifierChain.planting(
+                        ".\(clipper)1)",
+                        on: surface.renderAnchor,
+                        in: contents,
+                        sameLine: sameLine,
+                        file: surface.file
+                    )
+                    let caught = try SourceModifierChain.clippers(
+                        on: surface.renderAnchor, in: planted, file: surface.file
+                    )
+                    #expect(
+                        caught.contains(clipper),
+                        """
+                        \(surface.id): a planted `.\(clipper)1)` on `\(surface.renderAnchor)` \
+                        (\(sameLine ? "same line as the anchor" : "on the next line")) was not \
+                        seen. The rule's scope is narrower than the set of surfaces it is \
+                        documented to cover — fix the anchor or the chain reader, never the \
+                        register and never the document's claim.
+                        """
+                    )
+                }
             }
         }
     }

@@ -62,6 +62,23 @@ enum LocalizationTypeScale: Sendable {
 /// both revisions so the layout question can be settled by measurement.
 struct LocalizationLayoutSurface: Sendable {
 
+    /// Where the `Text` that renders this copy is written.
+    ///
+    /// Usually the literal *is* the call site, so the modifier chain follows the
+    /// literal. It is not always: copy produced by a `String`-returning helper is
+    /// rendered by a `Text(someValue)` elsewhere in the file, and a chain read
+    /// from the literal would inspect a `switch` body instead of a view. Round 4
+    /// found the clipping check silently narrowed to three of its four surfaces
+    /// for exactly that reason.
+    enum RenderSite: Sendable {
+        /// The literal is the `Text` argument.
+        case atTheLiteral
+        /// The expression that renders it, quoted from source. Must appear
+        /// exactly once in the surface's file outside whole-line comments, or
+        /// the check fails rather than guessing.
+        case expression(String)
+    }
+
     enum Container: Sendable {
         /// Text that is free to wrap inside `width` points, minus a measured
         /// leading icon. `width` is what the surface's own paddings leave on the
@@ -90,6 +107,7 @@ struct LocalizationLayoutSurface: Sendable {
     /// take the environment font, which is `body`).
     let iconScale: LocalizationTypeScale
     let container: Container
+    let renderSite: RenderSite
     /// Largest ratio of shipped-to-replaced room this surface may need once
     /// expanded, at `accessibility5`. Measured, then pinned — see
     /// `docs/LOCALIZATION.md` §7B for the recorded numbers.
@@ -105,6 +123,7 @@ struct LocalizationLayoutSurface: Sendable {
         scale: LocalizationTypeScale = .footnote,
         iconScale: LocalizationTypeScale = .body,
         container: Container = .notMeasured,
+        renderSite: RenderSite = .atTheLiteral,
         allowance: Double = 1.0,
         reason: String = "rendering unchanged"
     ) {
@@ -116,12 +135,33 @@ struct LocalizationLayoutSurface: Sendable {
         self.scale = scale
         self.iconScale = iconScale
         self.container = container
+        self.renderSite = renderSite
         self.allowance = allowance
         self.reason = reason
     }
 
     var renderedShipped: String { SourceCopy.rendered(shipped) }
     var renderedReplaced: String { replacedIsRendered ? replaced : SourceCopy.rendered(replaced) }
+
+    /// The exact source text the clipping check anchors its modifier-chain read
+    /// to — the `Text` the reader's copy passes through, not necessarily the
+    /// place the literal is written.
+    var renderAnchor: String {
+        switch renderSite {
+        case .atTheLiteral: return "Text(\"\(shipped)\")"
+        case .expression(let expression): return expression
+        }
+    }
+
+    func sourceContents() throws -> String {
+        let url = try LocalizationLayoutRegister.repositoryRoot().appendingPathComponent(file)
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    var isWrapping: Bool {
+        if case .wrapping = container { return true }
+        return false
+    }
 
     /// Points left for the text after the surface's measured leading icon, at
     /// the same step of the type scale the text is being measured at.
@@ -192,6 +232,12 @@ enum LocalizationLayoutRegister {
                 + "the count above updates once the server has them.",
             replacedIsRendered: true,
             container: .wrapping(width: reviewsFullWidth, leadingIcon: nil),
+            // The only surface here whose literal is not its call site: this
+            // sentence is built by `copy(for:)` and reaches the reader through
+            // `Text(message)` forty lines above. Anchoring the clipping check to
+            // the literal read the `switch` body instead of the view, so that
+            // check covered three of the four surfaces it named until round 4.
+            renderSite: .expression("Text(message)"),
             allowance: 1.0,
             reason: "the base assembled this sentence from a local `grades` fragment; one whole "
                 + "localizable sentence replaces it"
