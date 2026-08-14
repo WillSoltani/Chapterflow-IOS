@@ -35,13 +35,23 @@ import XCTest
 ///   and ⌘F now routes to search — but neither keyboard journey passes
 ///   dependably, and both are gated with what was and was not established:
 ///   see ``skipBlockedByIntermittentTabSelection()``.
-/// - `testTheContentsSidebarCanBeClosedAgain` failed: `ReaderToolbar.tocButton`
-///   only ever wrote `isToCPresented = true`. On iPhone that is harmless —
-///   the contents are a sheet, and the sheet's own Done button writes the
-///   `false`. At regular width they are a *sidebar* with no Done button and no
-///   dismiss gesture, so an iPad reader who opened the contents could not get
-///   them off the screen for the rest of the reading session: the reading
-///   column stayed 300 pt narrower with no control to undo it.
+/// - `testTheContentsSidebarCanBeClosedAgain` failed, and the WP-IPAD-02 re-gate
+///   established that it failed **before reaching its subject** — see
+///   ``skipBlockedByDetailEntry(_:)``: no iPad journey can get into the reader
+///   at all, so this file has never executed a single assertion about the
+///   contents sidebar and must not be read as having done so.
+///
+///   The defect it was written for is nonetheless real and is a **code** fact,
+///   not a measurement: `ReaderToolbar.tocButton` only ever wrote
+///   `isToCPresented = true`. On iPhone that is harmless — the contents are a
+///   sheet, and the sheet's own Done button writes the `false`. At regular width
+///   they are a *sidebar* with no Done button and no dismiss gesture
+///   (`ReaderView.loadedView`, `TableOfContentsView(isSheet: false)`), so an
+///   iPad reader who opened the contents could not get them off the screen for
+///   the rest of the reading session. The fix is enforced by
+///   `ChapterNavToCPresentationTests` in ReaderFeature, which is a unit proof of
+///   the state the control writes and NOT a proof that the control is wired to
+///   it on iPad. That end-to-end proof is what this file still owes.
 final class IPadContextJourneyTests: JourneyTestCase {
 
     override func setUp() {
@@ -137,42 +147,69 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// Flip to `true` to run the journeys blocked by `IPAD-JOURNEY-DETAIL-ENTRY`.
     static let runsJourneysBlockedByDetailEntry = false
 
-    /// Skips a journey that cannot yet be *driven* to its subject on iPad.
+    /// Skips a journey the **product** cannot currently be driven through on
+    /// iPad, because tapping a book card there does not open the book.
     ///
-    /// This is a harness blocker, deliberately worded as one: it is not a claim
-    /// that the product is broken, and it must not be read as one. Two
-    /// iPhone-only assumptions in the shared robot were found and fixed here
-    /// (the tab locator, and `.searchable` being a navigation-bar button rather
-    /// than an inline field at regular width). A third is open: after the
-    /// catalog is filtered to one book and its card is tapped, Book Detail does
-    /// not appear within 20 s on iPad, while the same helper reaches it on
-    /// iPhone. What the iPad does instead is not yet measured — the failure
-    /// dump is truncated at 6000 characters, so it does not say whether the tap
-    /// landed on the card, on the search overlay in front of it, or nowhere.
+    /// This was recorded as a harness gap when the file was written, and the
+    /// WP-IPAD-02 re-gate measured it instead. It is a product defect, and the
+    /// re-gate is what changed the wording: nothing about the code moved.
     ///
-    /// Measured on iPad Pro 11-inch (M5) / iOS 26.5, 3 runs of 3, same step.
+    /// Measured at `bcf0c2f` on iPad Pro 11-inch (M5) / iOS 26.5, 4 runs,
+    /// `-parallel-testing-enabled NO`, both bundles uninstalled first:
     ///
-    /// The journeys below are kept exactly as they would run, so closing this
-    /// is a robot fix plus one constant — not a rewrite. Until then the
-    /// ContentsSidebar and reader-position claims rest on their package tests
-    /// (`ChapterNavToCPresentationTests`), which are NOT a substitute for the
-    /// end-to-end proof and are reported as such.
+    /// - XCUI resolves the card, waits for it to be hittable, and synthesises
+    ///   the tap on it — the run log shows `Tap "Atomic Habits, by James Clear"
+    ///   Button` followed by `Wait for com.chapterflow.ios to idle` returning.
+    ///   So the tap is delivered to the right element and the app settles.
+    /// - `navigationBars["Atomic Habits"]` never appears within 20 s. The
+    ///   accessibility dump taken at the failure (raised to 60 000 characters
+    ///   for the diagnosis) still shows `NavigationBar identifier: 'Library'`
+    ///   with the same card sitting under it at `{{0, 192}, {834, 94.5}}`.
+    /// - It is **not** the search: with the search step removed entirely and the
+    ///   card tapped straight off the unfiltered catalog, the tap behaves the
+    ///   same way.
+    /// - It is **not** keyboard focus: pressing Return to commit the filter
+    ///   first (so the field is no longer `Keyboard Focused`) does not change it.
+    /// - It is **not** this package's scene-manifest change: reverting
+    ///   `Config/Info.plist` and `INFOPLIST_KEY_UIApplicationSceneManifest_Generation`
+    ///   to their pre-WP-IPAD-02 values reproduces it unchanged, so it is
+    ///   pre-existing.
+    ///
+    /// Not diagnosed here, and not this package's to fix: the push itself works
+    /// on iPad (`AppRouter.showGlobalSearch()` pushes onto the same
+    /// `libraryRouter` and search has been seen to land), so the lead is the
+    /// card's own action on the catalog surface. **Routed to LibraryFeature /
+    /// the WP-NAV-02 navigation line** as an iPad-only reachability defect: on
+    /// iPad, the app's own catalog cannot open a book, which is the top of every
+    /// reading path the product sells.
+    ///
+    /// Everything below this gate is therefore blocked on that defect, not on
+    /// the harness — including the reader-durability journeys this package owes.
+    /// They are kept exactly as they would run, so closing the defect is one
+    /// constant. Until then the ContentsSidebar and reader-position claims rest
+    /// on their package tests (`ChapterNavToCPresentationTests`), which are NOT
+    /// a substitute for the end-to-end proof and are reported as such.
     private func skipBlockedByDetailEntry(_ flow: String) throws {
         guard !Self.runsJourneysBlockedByDetailEntry else { return }
         throw XCTSkip(
             """
-            BLOCKED by harness gap IPAD-JOURNEY-DETAIL-ENTRY \
+            BLOCKED by product defect IPAD-JOURNEY-DETAIL-ENTRY \
             (docs/ios/IPAD-SUPPORT.md) — \(flow).
 
-            JourneyRobot.openBookFromCatalog cannot yet reach Book Detail on \
-            iPad: after the catalog filters to one book and its card is tapped, \
-            `navigationBars["Atomic Habits"]` never appears (20 s bound, 3 runs \
-            of 3 on iPad Pro 11-inch (M5) / iOS 26.5). The same helper reaches \
-            Book Detail on iPhone, so this is an untested door rather than a \
-            reported product defect — do not cite it as either until it is \
-            measured.
+            On iPad, tapping a book card in the Library catalog does not open \
+            Book Detail. XCUI synthesises the tap on the resolved \
+            "Atomic Habits, by James Clear" Button, the app returns to idle, and \
+            `navigationBars["Atomic Habits"]` never appears (20 s bound). \
+            Measured at bcf0c2f on iPad Pro 11-inch (M5) / iOS 26.5, 4 runs. \
+            Independent of the catalog search (reproduced with the search step \
+            removed), of keyboard focus (reproduced after committing the filter \
+            with Return), and of this package's scene-manifest change \
+            (reproduced with it reverted, so it is pre-existing).
 
-            To reproduce: set `runsJourneysBlockedByDetailEntry = false` here and \
+            Routed to LibraryFeature / the WP-NAV-02 navigation line. Do not \
+            re-file it as a harness gap: the tap lands on the right element.
+
+            To reproduce: set `runsJourneysBlockedByDetailEntry = true` here and \
             run scripts/ipad-ui-lane.sh.
             """
         )
@@ -208,6 +245,54 @@ final class IPadContextJourneyTests: JourneyTestCase {
 
     /// The names the shell publishes for its five primary tabs.
     static let primaryTabs = ["Home", "Library", "Reviews", "Profile", "Settings"]
+
+    /// The narrowest window iPadOS lays a full-screen iPad app out in.
+    ///
+    /// iPad Pro 11-inch portrait is 834 pt; the smallest iPad in the fleet this
+    /// lane can select is 744 pt. Anything under this is a compact-width tile,
+    /// which is a different subject and one this lane cannot ask for — so if a
+    /// journey ever finds itself there, it must say so rather than report a
+    /// regular-width pass it did not earn.
+    static let narrowestFullScreenIPadWidth: CGFloat = 700
+
+    /// The app comes back to a usable iPad shell after being killed and
+    /// relaunched.
+    ///
+    /// The weakest of the context-stability claims WP-IPAD-02 owes, and the only
+    /// one currently reachable: every claim about what the *reader* keeps across
+    /// a relaunch is blocked by `IPAD-JOURNEY-DETAIL-ENTRY` (see
+    /// ``skipBlockedByDetailEntry(_:)``), because no iPad journey can open a
+    /// book. Reported as exactly this and nothing more.
+    ///
+    /// It asserts the window width as well as the tabs, so it cannot be
+    /// satisfied by an app that came back in a compact tile — which would make
+    /// "the tabs are reachable at regular width" a sentence about a layout the
+    /// journey never saw.
+    func testTheIPadShellComesBackAtRegularWidthAfterRelaunch() throws {
+        try requireIPad()
+        robot.waitForShell()
+        XCTAssertGreaterThan(
+            robot.windowWidth,
+            Self.narrowestFullScreenIPadWidth,
+            "This journey's subject is the regular-width iPad shell, and the app "
+                + "was laid out in a \(Int(robot.windowWidth)) pt window instead"
+        )
+
+        relaunchApp()
+
+        robot.waitForShell()
+        XCTAssertGreaterThan(
+            robot.windowWidth,
+            Self.narrowestFullScreenIPadWidth,
+            "The app came back from a relaunch in a \(Int(robot.windowWidth)) pt "
+                + "window — the iPad shell has to survive its own relaunch"
+        )
+        for tab in Self.primaryTabs {
+            robot.waitUntil("the \(tab) tab to be reachable again after the relaunch") {
+                self.robot.primaryTabControl(tab).isHittable
+            }
+        }
+    }
 
     /// The same reachability, after the iPad has been turned.
     ///

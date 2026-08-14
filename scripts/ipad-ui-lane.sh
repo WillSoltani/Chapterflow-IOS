@@ -67,17 +67,30 @@ fi
 #
 # Asserted on the product rather than on the project file, because the value
 # that ships is the merged one.
+#
+# It requires the value to be exactly `false`, and it requires the plist to be
+# there to read. A check that returns success because it could not find the
+# artifact is a check that reports "not measured" as "passed" — the one failure
+# mode this lane exists to remove — and `absent` is not the claim the docs make
+# either: docs/ios/IPAD-SUPPORT.md says the app declares NO explicitly, so
+# anything other than an explicit `false` fails here.
 assert_single_scene_declaration() {
   local app_plist="$1"
-  [ -f "${app_plist}" ] || return 0
+  if [ ! -f "${app_plist}" ]; then
+    echo "FAIL: cannot check the multiwindow declaration — no built Info.plist at" >&2
+    echo "      ${app_plist}" >&2
+    echo "      An unread plist is an unrun check, not a passing one." >&2
+    exit 1
+  fi
   local declared
   declared="$(/usr/libexec/PlistBuddy \
     -c 'Print :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes' \
     "${app_plist}" 2>/dev/null || echo 'absent')"
-  if [ "${declared}" = "true" ]; then
-    echo "FAIL: the built app declares UIApplicationSupportsMultipleScenes = true," >&2
-    echo "      but it has one process-wide navigation owner, so a second window" >&2
-    echo "      would mirror and overwrite the first one's context." >&2
+  if [ "${declared}" != "false" ]; then
+    echo "FAIL: the built app declares UIApplicationSupportsMultipleScenes = ${declared}," >&2
+    echo "      and it must declare false: the app has one process-wide navigation" >&2
+    echo "      owner, so a second window would mirror and overwrite the first" >&2
+    echo "      one's context. See docs/ios/IPAD-SUPPORT.md." >&2
     echo "      Plist: ${app_plist}" >&2
     exit 1
   fi

@@ -109,16 +109,25 @@ struct ExtensionInboxBanner: View {
 // MARK: - iPad keyboard shortcuts
 
 /// Fully transparent button group that registers ⌘1–5 and ⌘F keyboard
-/// shortcuts for primary navigation with a hardware keyboard. Hidden from the
-/// accessibility tree; purely a key-command hook.
+/// shortcuts for primary navigation with a hardware keyboard. Marked hidden
+/// from the accessibility tree — see the measured caveat on `.accessibilityHidden`
+/// below, which is that the marking does not take.
 ///
 /// **It has to be mounted to exist.** SwiftUI registers a `keyboardShortcut`
 /// from the view hierarchy, so until WP-IPAD-02 this type — which nothing in
 /// the app ever built — advertised six shortcuts that did nothing on a real
 /// iPad keyboard (AGENTS §3: an API nothing calls in production is a finding).
-/// It is now mounted behind both tab shells; `IPadContextJourneyTests` presses
-/// the keys on an iPad simulator and requires the destinations, so a future
-/// unmounting turns that lane red rather than going unnoticed again.
+/// It is now mounted behind both tab shells.
+///
+/// **Nothing currently fails if it is unmounted again.** The journeys that press
+/// the keys (`IPadContextJourneyTests.testCommandNumberShortcutsReachThePrimaryTabs`
+/// and `…testCommandFOpensTheSearchItIsNamedFor`) are written and are **gated
+/// off** by `IPAD-KEYCOMMAND-UNPROVEN`, because the keys did not land dependably
+/// enough to gate on. So this mounting is guarded by review, not by a lane, and
+/// saying otherwise would be claiming a check that does not run. What *is*
+/// enforced is the routing ⌘F performs, by `GlobalSearchShortcutTests`, and that
+/// this view's six phantom labels never satisfy a tab locator, by
+/// `testEveryPrimaryTabIsReachableAtRegularWidth`'s `isHittable` requirement.
 ///
 /// ⌘F **opens search** rather than selecting the Library tab. Its button has
 /// always been labelled "Search"; a Find shortcut that lands the user back on

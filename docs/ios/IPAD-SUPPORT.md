@@ -23,7 +23,13 @@ on both.
 
 ## Multiple scenes: NOT supported, and now declared that way
 
-`INFOPLIST_KEY_UIApplicationSupportsMultipleScenes = NO`.
+**Multiwindow is unsupported. This is a decision, not an omission**, and the app
+now says so: `Config/Info.plist` declares `UIApplicationSceneManifest` by hand
+with `UIApplicationSupportsMultipleScenes` set to `<false/>`, and
+`INFOPLIST_KEY_UIApplicationSceneManifest_Generation` is set to `NO` in both the
+Debug and Release app configurations so Xcode stops generating the manifest that
+said `true`. (There is no `INFOPLIST_KEY_UIApplicationSupportsMultipleScenes`
+setting in the project; the value ships from the hand-written plist.)
 
 `ChapterFlowApp` holds one `AppBootstrapCoordinator` in the `App`'s `@State`,
 which is process scope, and that coordinator publishes exactly one `AppModel`
@@ -39,7 +45,15 @@ Stage Manager tile for a capability that does not exist. Declaring `NO` removes
 the offer; it does not remove a working feature.
 
 Enforced by `scripts/ipad-ui-lane.sh`, which reads the **built** app's merged
-`Info.plist` after the lane and fails if the declaration comes back `true`.
+`Info.plist` after the lane and requires the declaration to be exactly `false`.
+A missing plist and an absent key both fail too — an unread artifact is an unrun
+check, not a passing one.
+
+Positive control, measured at the WP-IPAD-02 re-gate: with `Config/Info.plist`
+and `INFOPLIST_KEY_UIApplicationSceneManifest_Generation` reverted to their
+pre-WP-IPAD-02 values, the lane rebuilt, printed
+`FAIL: the built app declares UIApplicationSupportsMultipleScenes = true` and
+exited 1. So this gate is known to fire, not merely known to be green.
 
 **Routed, not fixed here:** genuine multiwindow support is a composition-root
 change (a per-scene `AppRouter` and per-scene feature models, with the session
@@ -54,10 +68,12 @@ search). It is mounted behind both tab shells — the signed-in one in
 
 A `keyboardShortcut` only exists while its view is in the hierarchy, and this
 view was mounted nowhere until WP-IPAD-02: all six shortcuts were inert by
-construction on a real iPad keyboard. `IPadContextJourneyTests` presses the keys
-on an iPad simulator and requires the destination — but that journey does not
-yet pass dependably, and is gated; see `IPAD-KEYCOMMAND-UNPROVEN` below before
-citing the keyboard as working.
+construction on a real iPad keyboard.
+
+**No lane presses these keys today.** `IPadContextJourneyTests` contains the two
+journeys that would, and both are gated off by `IPAD-KEYCOMMAND-UNPROVEN` below,
+so the mounting is held by review rather than by a check — and unmounting it
+again would not turn anything red. Do not cite the keyboard as working.
 
 ⌘F opens `LibraryRoute.globalSearch` through `AppRouter.showGlobalSearch()`,
 which pops the Library stack first: pressing a keyboard shortcut twice is one
@@ -105,19 +121,33 @@ better than dead code, and the journeys are preserved verbatim behind
 > `xcrun simctl uninstall <udid> com.chapterflow.ios` and
 > `… com.chapterflow.ios.ChapterFlowUITests.xctrunner`.
 
-### `IPAD-JOURNEY-DETAIL-ENTRY` — open
+### `IPAD-JOURNEY-DETAIL-ENTRY` — open, and it is a PRODUCT defect
 
-`JourneyRobot.openBookFromCatalog` cannot reach Book Detail on iPad. After the
-catalog filters to one book and its card is tapped,
-`navigationBars["Atomic Habits"]` never appears within 20 s (3 runs of 3,
-including a clean install), while the same helper reaches Book Detail on
-iPhone. Two iPhone-only assumptions upstream of it were found and fixed here
-(the tab locator, and the collapsed search field); this is a third and it is
-**not yet measured** — the failure dump truncates at 6000 characters, so it does
-not say whether the tap landed on the card, on the search overlay, or nowhere.
+**On iPad, tapping a book card in the Library catalog does not open the book.**
+This was filed as a harness gap when the lane was written. The WP-IPAD-02
+re-gate measured it at `bcf0c2f` on iPad Pro 11-inch (M5) / iOS 26.5,
+`-parallel-testing-enabled NO`, both bundles uninstalled first, 4 runs — and it
+is not the harness:
 
-Until it is closed, the reader journeys below it are skipped with it named, and
-the contents-sidebar and reader-position claims rest on package tests
+| Hypothesis | Result |
+|---|---|
+| The tap never landed | **Refuted.** The run log shows `Tap "Atomic Habits, by James Clear" Button`, then `Wait for com.chapterflow.ios to idle` returning. XCUI resolved the card, required it hittable, and synthesised the tap on it. |
+| The app navigated somewhere else | **Refuted.** The dump at the failure (raised to 60 000 characters for the diagnosis) shows `NavigationBar identifier: 'Library'` with the same card under it at `{{0, 192}, {834, 94.5}}`. Nothing moved. |
+| The catalog search overlay swallowed it | **Refuted.** With the search step removed entirely and the card tapped off the unfiltered catalog, identical. |
+| The search field's keyboard focus ate the first tap | **Refuted.** Committing the filter with Return first (field no longer `Keyboard Focused`) — identical. |
+| WP-IPAD-02's scene-manifest change caused it | **Refuted.** Reverting `Config/Info.plist` and `INFOPLIST_KEY_UIApplicationSceneManifest_Generation` reproduces it unchanged. Pre-existing. |
+| It is iPad-specific | **Held.** At the same revision, `ReaderPositionPathsJourneyTests.testTurningPagesMovesTheReadersMeasuredPosition` — which opens the book through the same `openBookFromCatalog` — passed on an iPhone destination in 14.7 s. |
+
+Not diagnosed further here, and deliberately so: pushing onto the Library stack
+does work on iPad (`AppRouter.showGlobalSearch()` pushes onto the same
+`libraryRouter`), so the lead is the card's own action on the catalog surface.
+**Routed to LibraryFeature / the WP-NAV-02 navigation line.**
+
+Its consequence for this package is the whole reason to state it plainly: the
+catalog is the top of every reading path ChapterFlow sells, so **no iPad journey
+in this file has ever reached the reader.** Everything WP-IPAD-02 owes about
+what the reader keeps across a layout change is blocked behind it, and the
+contents-sidebar and reader-position claims rest on package tests
 (`ChapterNavToCPresentationTests`) which are **not** a substitute for the
 end-to-end proof.
 
@@ -127,6 +157,11 @@ Setting `XCUIDevice.shared.orientation = .landscapeLeft` did not turn this
 simulator: the app's window stayed 834 pt wide for the full 30 s bound. Rotation
 behaviour on iPad is therefore **UNEVALUABLE** on the lanes that exist — an
 unturned device is an unrun experiment, not a pass.
+
+Re-measured at the WP-IPAD-02 re-gate on `bcf0c2f` rather than inherited: with
+the gate lifted, `testEveryPrimaryTabIsStillReachableAfterRotation` failed in
+37.1 s with `the app to re-lay out in landscape — its window was 834 pt wide and
+has not changed`. The blocker is real on the revision it is reported for.
 
 ### Accessibility of the shortcut host — a measured trade, not an oversight
 
@@ -146,10 +181,14 @@ Consequences, stated rather than hoped:
 - UI tests must not locate a tab by label alone; `JourneyRobot.primaryTabControl(_:)`
   filters to a control that is actually hittable, which the phantoms are not
   (`allowsHitTesting(false)`).
-- Whether VoiceOver announces them on a physical iPad is **UNEVALUABLE** here —
-  it needs a signed device with VoiceOver, which the lanes that exist cannot
+- Whether VoiceOver announces them on a physical device is **UNEVALUABLE** here
+  — it needs a signed device with VoiceOver, which the lanes that exist cannot
   provide. It is a real risk, not a dismissed one, and is routed with the
   keyboard-shortcut work.
+- The risk is **not iPad-only**, and this file is the wrong place to imply it
+  is: `IPadKeyboardShortcutsView` is `#if os(iOS)` and is mounted behind both tab
+  shells, so an iPhone VoiceOver user carries the same six phantoms. The name of
+  the type is about who the shortcuts are *for*, not about where it is mounted.
 
 ## Search at regular width
 
@@ -173,9 +212,14 @@ reader's Contents control in the toolbar is a toggle
 WP-IPAD-02 it only ever wrote `true`, which on iPad meant the contents could not
 be put away at all.
 
-Prose measure is capped by `ReaderBlockListView` at 680 pt, so the reading
-column does not stretch to the full 1210 pt of a landscape iPad, and rotation
-between two widths that both exceed the cap does not re-flow the chapter.
+Prose measure is capped by `ReaderBlockListView` at 680 pt
+(`.frame(maxWidth: 680)`), so the reading column does not stretch to the full
+1210 pt of a landscape iPad. The inference usually drawn from that — that
+rotating between two widths which both exceed the cap cannot re-flow the chapter
+— is **reasoning from the source, not a measurement**: no lane has laid this
+view out at two widths (`IPAD-ROTATION-UNDRIVEABLE`, `IPAD-JOURNEY-DETAIL-ENTRY`),
+so it is a reason to expect the reader to hold its place, not evidence that it
+does.
 
 ## The lane
 
@@ -193,11 +237,46 @@ The journeys skip with the idiom named when the destination is not an iPad.
 That is applicability — on iPhone there is no sidebar, no regular width and no
 ⌘-shortcut host to assert against — and not a defect waiver.
 
+## What the lane enforces today — the whole list
+
+Every claim above is either in this table or is not enforced. Measured on the
+revision this file ships with, `scripts/ipad-ui-lane.sh` against iPad Pro
+11-inch (M5) / iOS 26.5:
+
+| Enforced | By |
+|---|---|
+| The five primary tabs are present **and hittable** at regular width — which is also what keeps the ⌘-host's six zero-opacity phantoms from ever satisfying a tab locator | `testEveryPrimaryTabIsReachableAtRegularWidth` |
+| The iPad shell comes back at regular width after the app is killed, with all five tabs reachable again | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` |
+| The built app declares `UIApplicationSupportsMultipleScenes = false` | `scripts/ipad-ui-lane.sh`, `assert_single_scene_declaration` |
+| The reader's Contents control toggles rather than only opening | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
+| ⌘F routes to `LibraryRoute.globalSearch`, idempotently | `GlobalSearchShortcutTests` (AppFeature package test — not an iPad lane) |
+
+**NOT enforced by anything.** Stated here because a claim nobody checks is worth
+less than an admission:
+
+- That ⌘1–⌘5 or ⌘F reach anything **when pressed on an iPad** — the journeys are
+  gated by `IPAD-KEYCOMMAND-UNPROVEN`, and unmounting `IPadKeyboardShortcutsView`
+  would not turn a lane red.
+- That the Contents control is **wired** to the sidebar on iPad, or that the
+  sidebar can be closed on a real screen — gated by `IPAD-JOURNEY-DETAIL-ENTRY`.
+- That the reader keeps its measured position across **any** layout change on
+  iPad — gated by `IPAD-JOURNEY-DETAIL-ENTRY` (opening the contents beside the
+  chapter) and additionally by `IPAD-ROTATION-UNDRIVEABLE` (turning the device).
+- That VoiceOver does not announce the ⌘-host's six phantom buttons. They are in
+  the accessibility tree on **every iOS idiom**, iPhone included — the host is
+  `#if os(iOS)` and mounted behind both tab shells — and the tree dumps above
+  show all six. This is a live accessibility risk on the shipped app, not an
+  iPad-only one.
+
 ## Known gaps (measured, not estimated)
 
 - **Split View / Slide Over / Stage Manager resizing** is `UNEVALUABLE` from
-  XCUITest: the harness can rotate a device but cannot drive the system's window
-  resizing. The size-class *branch* is exercised (the contents sheet ↔ sidebar
-  swap), the live resize is not.
+  XCUITest: the harness cannot drive the system's window resizing, and on this
+  runtime it could not even drive a rotation (`IPAD-ROTATION-UNDRIVEABLE`). The
+  size-class **branch itself is not exercised either**: the contents sheet ↔
+  sidebar swap turns on `horizontalSizeClass` in `ReaderView.loadedView` and
+  `ReaderControlSurface`, and no lane renders that view at two size classes.
+  What is exercised is the `isToCPresented` **flag** both branches read
+  (`ChapterNavToCPresentationTests`), which is a different and smaller claim.
 - **Physical iPad, Apple Pencil and Magic Keyboard trackpad** need a signed
   device: `UNEVALUABLE` on the lanes that exist.
