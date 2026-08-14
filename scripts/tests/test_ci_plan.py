@@ -114,10 +114,75 @@ class CIPlanTests(unittest.TestCase):
         )
         self.assertEqual(
             set(result["affected_packages"]),
-            {"AIFeature", "AppFeature", "LibraryFeature"},
+            # DesignSystem joins by localization-guard selection, not by the
+            # dependency graph — it is a dependency of AIFeature, never a
+            # dependent. See test_swift_ui_change_selects_the_localization_guard.
+            {"AIFeature", "AppFeature", "DesignSystem", "LibraryFeature"},
         )
         self.assertTrue(result["run_app_build"])
         self.assertFalse(result["run_ui_tests"])
+
+    def test_swift_ui_change_selects_the_localization_guard(self) -> None:
+        """WP-L10N-02's lane must run on the pull requests it exists to catch.
+
+        The drift it catches — a hardcoded user-facing string — arrives in a
+        feature package or an extension. Neither selects DesignSystem through
+        the dependency graph, and neither forces a full run, so before this the
+        lane only ever ran at or after merge.
+        """
+        for path in (
+            "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift",
+            "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift",
+            "ChapterflowWidgets/StreakWidget.swift",
+            "ShareExtension/ShareViewController.swift",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertIn("DesignSystem", result["affected_packages"])
+                flattened = [
+                    package
+                    for shard in result["package_matrix"]["include"]
+                    for package in shard["packages"]
+                ]
+                self.assertEqual(flattened.count("DesignSystem"), 1)
+
+    def test_catalog_and_pipeline_changes_select_the_localization_guard(self) -> None:
+        """R8 reads the committed catalogs, so a catalog-only PR has to run it.
+
+        An entry whose source-language unit is not `translated` compiles to
+        nothing — the whole app then resolves strings by key fallback and looks
+        perfect in English. That can arrive in a `.xcstrings` edit or in the
+        extraction scripts that write them, neither of which touches a `.swift`
+        file under a scan root.
+        """
+        for path in (
+            "ChapterFlow/Localizable.xcstrings",
+            "ChapterflowWidgets/Localizable.xcstrings",
+            "scripts/l10n-extract.sh",
+            "scripts/l10n-seal-source-language.py",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertIn("DesignSystem", result["affected_packages"])
+
+        # The app catalog and the scripts already force a full run, so the
+        # guard's own reason code only shows on the paths that do not: an
+        # extension catalog selected NO package at all before this.
+        for path in (
+            "ChapterflowWidgets/Localizable.xcstrings",
+            "ShareExtension/Localizable.xcstrings",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertFalse(result["run_full_packages"])
+                self.assertIn("localization_guard", result["reason_codes"])
+
+    def test_localization_guard_does_not_fire_on_non_swift_or_docs(self) -> None:
+        result = self.make_plan(["docs/LOCALIZATION.md"])
+        self.assertEqual(result["affected_packages"], [])
+        self.assertNotIn("localization_guard", result["reason_codes"])
+        result = self.make_plan(["Packages/DesignSystem/README.md"])
+        self.assertNotIn("localization_guard", result["reason_codes"])
 
     def test_appfeature_change_selects_full_app_and_ui(self) -> None:
         result = self.make_plan(

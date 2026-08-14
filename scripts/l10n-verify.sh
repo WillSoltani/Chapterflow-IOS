@@ -57,4 +57,27 @@ print(n)
 done
 [[ "$status" == "0" ]] && echo "✓ no stale entries"
 
+# 3. Every catalog must actually COMPILE to a strings table.
+# A catalog can be complete, in sync and stale-free and still emit nothing:
+# `xcstringstool compile` writes a .strings only for `state: "translated"`, and
+# it reports success either way. That is not a hypothetical — it is how every
+# catalog in this repository shipped for two rounds. Cheap (~0.2s each) and
+# bounded (the tool exits; nothing here waits).
+compiled="$(mktemp -d)"
+for c in "${CATALOGS[@]}"; do
+  out="$compiled/$(dirname "$c")"
+  mkdir -p "$out"
+  if ! xcrun xcstringstool compile -o "$out" "$c"; then
+    echo "✗ $c failed to compile"
+    status=1
+    continue
+  fi
+  if ! find "$out" -name '*.strings' -type f | grep -q .; then
+    echo "✗ $c compiled to NOTHING — run scripts/l10n-seal-source-language.py"
+    status=1
+  fi
+done
+rm -rf "$compiled"
+[[ "$status" == "0" ]] && echo "✓ every catalog compiles to a strings table"
+
 exit $status

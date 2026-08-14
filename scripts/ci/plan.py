@@ -106,6 +106,33 @@ UI_SAFE_SOURCE_PREFIXES = {
     ),
 }
 
+# The static localization guard (WP-L10N-02) lives in this package's tests and
+# scans the whole source tree, so it only runs when this package is selected.
+# Selecting it by dependency does not work: DesignSystem is a *dependency* of
+# every UI package and never a dependent, so a pull request that adds a
+# hardcoded user-facing string to a feature package would never run the lane
+# written to catch exactly that. See docs/LOCALIZATION.md §7A.
+LOCALIZATION_GUARD_PACKAGE = "DesignSystem"
+
+# Mirrors LocalizationScan.scanRoots, so the planner's trigger and the guard's
+# scope are the same set of files.
+LOCALIZATION_SCAN_PREFIXES = (
+    "ActionExtension/",
+    "ChapterFlow/",
+    "ChapterflowWidgets/",
+    "NotificationContent/",
+    "Packages/",
+    "ShareExtension/",
+    "SharedExtensionKit/",
+)
+
+# The extraction pipeline itself. `l10n-extract.sh` ends by sealing every
+# source-language unit `translated`, which is the only reason the catalogs
+# compile to a strings table at all (R8) — so a change to these scripts is a
+# change to what the guard asserts, and has to run it.
+LOCALIZATION_PIPELINE_PREFIX = "scripts/l10n"
+
+
 class PlanError(RuntimeError):
     """A deterministic planning or validation failure."""
 
@@ -446,6 +473,21 @@ def package_path_needs_ui(path: str, package: str) -> bool:
     return not any(path.startswith(prefix) for prefix in safe_prefixes)
 
 
+def path_needs_localization_guard(path: str) -> bool:
+    """Whether this path could break something the guard checks.
+
+    Three classes, because the guard reads three kinds of file:
+    Swift under a scan root (a new hardcoded string, R1–R7 and R9), a committed
+    catalog (R8 — an unsealed entry compiles to nothing), and the extraction
+    scripts that produce those catalogs.
+    """
+    if path.endswith(".xcstrings"):
+        return True
+    if path.startswith(LOCALIZATION_PIPELINE_PREFIX):
+        return True
+    return path.endswith(".swift") and path.startswith(LOCALIZATION_SCAN_PREFIXES)
+
+
 def path_needs_contract_semantics(path: str) -> bool:
     if path in CONTRACT_SEMANTICS_EXACT_PATHS:
         return True
@@ -556,6 +598,11 @@ def create_plan(
 
     impacted = reverse_closure(directly_changed_packages, graph)
     selected = set(full_packages) if force_full else impacted
+    if not force_full and any(
+        path_needs_localization_guard(path) for path in normalised
+    ):
+        selected.add(LOCALIZATION_GUARD_PACKAGE)
+        _add_reason(reasons, "localization_guard")
     selected.intersection_update(full_packages)
 
     run_full_packages = force_full

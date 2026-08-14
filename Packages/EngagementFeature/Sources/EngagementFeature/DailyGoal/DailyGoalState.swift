@@ -31,16 +31,23 @@ public struct DailyGoalDay: Sendable {
         return String(f.string(from: date).prefix(1)).uppercased()
     }
 
+    /// One whole localized sentence per state rather than three clauses glued
+    /// together: the previous form assembled "date: N minutes, M minutes to go"
+    /// from fragments no translator could reorder, and pluralised by hand.
+    ///
+    /// `AttributedString(localized:)` rather than `String(localized:)` because
+    /// only the attributed form applies grammar agreement to `^[…](inflect:)`.
     public var accessibilityLabel: String {
-        let fmt = DateFormatter()
-        fmt.dateStyle = .medium
-        fmt.timeStyle = .none
-        let ds = fmt.string(from: date)
-        guard hasActivity else { return "\(ds): no reading" }
-        let goalStr = isGoalMet
-            ? "goal met"
-            : "\(dailyGoal - minutesRead) minute\(dailyGoal - minutesRead == 1 ? "" : "s") to go"
-        return "\(ds): \(minutesRead) minute\(minutesRead == 1 ? "" : "s"), \(goalStr)"
+        let day = date.formatted(date: .abbreviated, time: .omitted)
+        guard hasActivity else {
+            return String(localized: "\(day): no reading")
+        }
+        let sentence: AttributedString = isGoalMet
+            ? AttributedString(localized: "\(day): ^[\(minutesRead) minute](inflect: true), goal met")
+            : AttributedString(
+                localized: "\(day): ^[\(minutesRead) minute](inflect: true), ^[\(dailyGoal - minutesRead) minute](inflect: true) to go"
+            )
+        return String(sentence.characters)
     }
 }
 
@@ -72,16 +79,30 @@ public struct DailyGoalState: Sendable {
     }
 
     /// A calm, motivating one-line message. Never guilt-trippy.
+    ///
+    /// Rendered by `Text(state.nudgeMessage)` and by the widget, both of which
+    /// take a `String` verbatim — so these four sentences reached the reader
+    /// without ever passing through a catalog.
     public var nudgeMessage: String {
         switch goalFraction {
         case 1.0...:
-            return "Daily goal complete. Great reading today!"
+            return String(localized: "Daily goal complete. Great reading today!")
         case 0.5...:
-            return "Halfway there — \(minutesRemaining) more minute\(minutesRemaining == 1 ? "" : "s") to go."
+            return String(
+                AttributedString(
+                    localized: "Halfway there — ^[\(minutesRemaining) more minute](inflect: true) to go."
+                ).characters
+            )
         case 0.0001...:
-            return "\(minutesRemaining) minute\(minutesRemaining == 1 ? "" : "s") to your \(goalMinutes)-minute goal."
+            return String(
+                AttributedString(
+                    // The goal itself stays attributive ("20-minute goal"), which
+                    // is number-invariant; only the remaining count agrees.
+                    localized: "^[\(minutesRemaining) minute](inflect: true) to your \(goalMinutes)-minute goal."
+                ).characters
+            )
         default:
-            return "Open a chapter to start your reading habit for today."
+            return String(localized: "Open a chapter to start your reading habit for today.")
         }
     }
 }

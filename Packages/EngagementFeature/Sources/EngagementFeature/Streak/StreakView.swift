@@ -71,7 +71,10 @@ public struct StreakView: View {
                         .font(.system(size: 52, weight: .bold, design: .rounded))
                         .foregroundStyle(streakColor(streak.currentStreak))
                         .contentTransition(.numericText())
-                    Text(streak.currentStreak == 1 ? "day streak" : "day streak")
+                    // Both branches were the same string, so the condition never
+                    // did anything. "day streak" is attributive and correct for
+                    // any count, so the dead branch simply goes.
+                    Text("day streak")
                         .font(.cfSubheadline)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
@@ -92,7 +95,7 @@ public struct StreakView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Current streak: \(streak.currentStreak) days. Best: \(streak.longestStreak) days.")
+        .accessibilityLabel("Current streak: ^[\(streak.currentStreak) day](inflect: true). Best: ^[\(streak.longestStreak) day](inflect: true).")
     }
 
     private func flameIcon(currentStreak: Int) -> some View {
@@ -230,7 +233,7 @@ public struct StreakView: View {
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
-        .accessibilityLabel("\(count) \(count == 1 ? "streak shield" : "streak shields") held")
+        .accessibilityLabel("^[\(count) streak shield](inflect: true) held")
     }
 
     // MARK: - Milestones

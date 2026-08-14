@@ -459,12 +459,12 @@ public struct ProfileView: View {
 
     // MARK: - Helpers
 
+    /// `String(format: "%.1fk")` hardcoded both the "k" suffix — which no
+    /// translator could reach — and a "." decimal separator, so a locale that
+    /// writes 1,5 saw 1.5k. `.compactName` derives the abbreviation and the
+    /// separator from the locale instead.
     private static func formatPoints(_ points: Int) -> String {
-        if points >= 1_000 {
-            let k = Double(points) / 1_000
-            return String(format: "%.1fk", k)
-        }
-        return "\(points)"
+        points.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
     }
 }
 

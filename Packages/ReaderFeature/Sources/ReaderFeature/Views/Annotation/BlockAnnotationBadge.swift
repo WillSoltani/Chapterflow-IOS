@@ -28,12 +28,15 @@ struct BlockAnnotationBadge: View {
             .background(Color.cfAccent.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(count) highlight\(count == 1 ? "" : "s") in \(variantLabel), \(toneLabel). Tap to switch.")
+        .accessibilityLabel("^[\(count) highlight](inflect: true) in \(variantLabel), \(toneLabel). Tap to switch.")
     }
 
-    private var label: String {
-        let n = count == 1 ? "1 highlight" : "\(count) highlights"
-        return "\(n) in \(variantLabel) · \(toneLabel)"
+    /// A `LocalizedStringKey`, not a `String`: `Text(String)` renders verbatim,
+    /// so the previous `String` form reached the reader without ever passing
+    /// through a catalog. The whole sentence is one key so a translator can
+    /// move the count, and `inflect` supplies the plural rule.
+    private var label: LocalizedStringKey {
+        "^[\(count) highlight](inflect: true) in \(variantLabel) · \(toneLabel)"
     }
 }
 

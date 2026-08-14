@@ -23,6 +23,9 @@
 #   • third-party packages                  → excluded (allowlist)
 #   • previews / galleries / debug / diagnostics / fixtures → excluded (denylist)
 #
+# A sync alone produces a catalog that compiles to NOTHING (see step 5), so the
+# final step seals the source language — without it the catalogs are decoration.
+#
 # Usage:
 #   scripts/l10n-extract.sh              # full: build + extract
 #   SKIP_BUILD=1 scripts/l10n-extract.sh # reuse an existing .l10n-derived build
@@ -98,14 +101,34 @@ reset_catalog() {
   printf '{\n  "sourceLanguage" : "en",\n  "strings" : {\n\n  },\n  "version" : "1.0"\n}\n' > "$1"
 }
 
+# `xcstringstool` lives in the Xcode toolchain, which is NOT on a normal PATH —
+# only `xcrun` finds it. The bare invocation used to abort the script AFTER
+# reset_catalog had already emptied the file, so a failed run silently replaced
+# a 1,000-key catalog with an empty one. Both halves are fixed: `xcrun`, and a
+# temporary file so the committed catalog is only replaced by a sync that
+# actually succeeded.
 sync_catalog() {
   local catalog="$1"; shift
-  reset_catalog "$catalog"
   if [[ "$#" -eq 0 ]]; then
     echo "  (no strings extracted) — leaving $catalog empty"
+    reset_catalog "$catalog"
     return
   fi
-  xcstringstool sync "$catalog" --stringsdata "$@"
+  # Staged in its own directory under the SAME basename: xcstringstool matches a
+  # .stringsdata table ("Localizable") to the catalog by file name, and exits 0
+  # having written nothing when they differ. Renaming the staging file is
+  # therefore a silent way to empty every catalog.
+  local staging
+  staging="$(mktemp -d)"
+  local staged="$staging/$(basename "$catalog")"
+  reset_catalog "$staged"
+  if ! xcrun xcstringstool sync "$staged" --stringsdata "$@"; then
+    rm -rf "$staging"
+    echo "✗ xcstringstool sync failed for ${catalog#"$REPO"/} — catalog left unchanged"
+    return 1
+  fi
+  mv "$staged" "$catalog"
+  rm -rf "$staging"
   echo "  synced $(xcrun xcstringstool print "$catalog" 2>/dev/null | grep -c . || true) keys → ${catalog#"$REPO"/}"
 }
 
@@ -139,5 +162,16 @@ python3 "$REPO/scripts/l10n-filter-previews.py" \
   --source "$REPO/ChapterFlow" \
   $(for ext in "${EXTENSION_TARGETS[@]}"; do echo --source "$REPO/$ext"; done) \
   --comments "$REPO/scripts/l10n-comments.json"
+
+# ── 5. Seal the source language so the catalogs actually compile ─────────────
+# `xcstringstool sync` leaves every extracted entry bare or `state: "new"`, and
+# `xcstringstool compile` emits a .strings ONLY for `state: "translated"`. Skip
+# this and the catalogs compile to zero files at exit status 0 — every string
+# resolves by falling back to its own key and no bundle lookup ever happens.
+# Enforced by `LocalizationCatalogGuardTests` (R8).
+echo "▸ Sealing source-language units"
+python3 "$REPO/scripts/l10n-seal-source-language.py" \
+  --catalog "$APP_CATALOG" \
+  $(for ext in "${EXTENSION_TARGETS[@]}"; do echo --catalog "$REPO/$ext/Localizable.xcstrings"; done)
 
 echo "✓ done. Review the .xcstrings diffs, then commit."

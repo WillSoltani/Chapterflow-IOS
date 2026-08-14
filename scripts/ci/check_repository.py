@@ -114,10 +114,36 @@ def _link_target(raw_target: str) -> str:
     return unquote(target).split("#", 1)[0]
 
 
+def strip_code(content: str) -> str:
+    """Blank out fenced blocks and inline code spans, preserving line structure.
+
+    Markdown does not render a link inside code, so scanning code for links
+    reports targets that do not exist as links. Documenting a syntax that
+    contains `](…)` — Foundation's `^[…](inflect: true)` inflection markup, for
+    one — otherwise fails this check for text that is not a link at all.
+    """
+    lines: list[str] = []
+    fence: str | None = None
+    for line in content.split("\n"):
+        match = FENCE.match(line)
+        if fence is None and match is not None:
+            fence = match.group(1)[0] * 3
+            lines.append("")
+            continue
+        if fence is not None:
+            if match is not None and match.group(1).startswith(fence):
+                fence = None
+            lines.append("")
+            continue
+        lines.append(re.sub(r"`+[^`]*`+", "", line))
+    return "\n".join(lines)
+
+
 def markdown_link_targets(content: str) -> Iterable[str]:
-    for match in MARKDOWN_LINK.finditer(content):
+    scannable = strip_code(content)
+    for match in MARKDOWN_LINK.finditer(scannable):
         yield match.group(1)
-    for match in MARKDOWN_REFERENCE_DEFINITION.finditer(content):
+    for match in MARKDOWN_REFERENCE_DEFINITION.finditer(scannable):
         yield match.group(1)
 
 

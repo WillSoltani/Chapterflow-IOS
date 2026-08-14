@@ -135,6 +135,27 @@ class RepositoryCheckTests(unittest.TestCase):
             )
             self.assertTrue(incoming)
 
+            # Code is not a link. `^[…](inflect: true)` is Foundation's
+            # inflection markup, which docs/LOCALIZATION.md has to quote.
+            for code in (
+                "`^[\\(n) card](inflect: true)`",
+                "```swift\nText(\"^[\\(n) card](inflect: true)\")\n```\n",
+                "~~~\n[missing](../missing.md)\n~~~\n",
+            ):
+                self.assertEqual(
+                    check_repository.check_markdown_links(root, "docs/source.md", code),
+                    [],
+                    code,
+                )
+            # …and a real link outside code still fails.
+            self.assertTrue(
+                check_repository.check_markdown_links(
+                    root,
+                    "docs/source.md",
+                    "```\nfenced\n```\n[missing](../missing.md)\n",
+                )
+            )
+
     def test_added_secret_patterns(self) -> None:
         self.assertEqual(
             check_repository.check_added_secrets(
