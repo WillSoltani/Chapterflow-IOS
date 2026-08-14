@@ -1,7 +1,9 @@
 # WP-AX-02 — custom-action inventory: the sites the accessibility
 # matrix CANNOT see, and a reader therefore verifies by hand.
 #
-# One line per (file, mechanism): <path> <mechanism> <count>.
+# One line per (file, mechanism): <path> <mechanism> <count>, where
+# <count> is OCCURRENCES of the mechanism in the file, not lines that
+# hold one — two chained on a single line are two sites.
 # scripts/accessibility-custom-actions.sh fails when this drifts in
 # EITHER direction. Regenerate with --update, and when you do, update
 # the worklist in docs/ACCESSIBILITY-MATRIX.md in the same commit:

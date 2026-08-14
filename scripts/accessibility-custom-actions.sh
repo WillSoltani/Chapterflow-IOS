@@ -19,6 +19,11 @@
 # directions — a site added, removed, moved or multiplied all fail — so the list
 # in the doc cannot quietly stop describing the app.
 #
+# "Multiplied" means multiplied, not "on a new line". The recorded count is of
+# matched OCCURRENCES, not of matched lines: a second `.contextMenu` chained
+# onto the line that already carries one is a site nobody has hand-verified, and
+# a line count called that pair one site and stayed green.
+#
 # Scope: the packages that own a certified surface, plus the app host that
 # composes them. Other packages are out of scope and named as such in the doc,
 # rather than being silently unscanned.
@@ -86,6 +91,13 @@ done
 # deliberately NOT part of the record — they churn on every unrelated edit above
 # a site, and what the worklist is about is which file offers how many of which
 # mechanism.
+#
+# `<count>` is the number of OCCURRENCES of the mechanism in the file, which is
+# why it is `grep -oE … | grep -c .` and not `grep -cE …`: `grep -c` counts
+# matching LINES, so two `.contextMenu`s chained on one line recorded as `1`,
+# and the gate then stayed green over a destructive action nobody had verified.
+# One site per occurrence is the only count under which "multiplied inside one
+# file fails" is true of every way a site can be multiplied.
 current_sites() {
   local id regex
   for id in "${MECHANISM_IDS[@]}"; do
@@ -95,19 +107,28 @@ current_sites() {
       | grep -v '/Tests/' \
       | while IFS= read -r file; do
           printf '%s %s %s\n' \
-            "$file" "$id" "$(grep -cE "$regex" "$file" | tr -d ' ')"
+            "$file" "$id" "$(grep -oE "$regex" "$file" | grep -c . | tr -d ' ')"
         done
   done | LC_ALL=C sort
 }
 
 CURRENT="$(current_sites)"
 
+# Two numbers, because they are two different things and one word for both is
+# how "12 sites" came to be printed over a source holding 17 of them: ROWS is
+# (file, mechanism) pairs — the length of the record — and SITES is the sum of
+# the counts, which is how many places a hand-verifier has to visit.
+ROW_COUNT="$(printf '%s\n' "$CURRENT" | grep -c . | tr -d ' ')"
+SITE_COUNT="$(printf '%s\n' "$CURRENT" | awk '{ total += $3 } END { print total + 0 }')"
+
 write_inventory() {
   {
     echo "# WP-AX-02 — custom-action inventory: the sites the accessibility"
     echo "# matrix CANNOT see, and a reader therefore verifies by hand."
     echo "#"
-    echo "# One line per (file, mechanism): <path> <mechanism> <count>."
+    echo "# One line per (file, mechanism): <path> <mechanism> <count>, where"
+    echo "# <count> is OCCURRENCES of the mechanism in the file, not lines that"
+    echo "# hold one — two chained on a single line are two sites."
     echo "# scripts/accessibility-custom-actions.sh fails when this drifts in"
     echo "# EITHER direction. Regenerate with --update, and when you do, update"
     echo "# the worklist in docs/ACCESSIBILITY-MATRIX.md in the same commit:"
@@ -118,7 +139,7 @@ write_inventory() {
 
 if [ "$MODE" = "--update" ]; then
   write_inventory
-  echo "wrote $INVENTORY_FILE ($(printf '%s\n' "$CURRENT" | grep -c . ) sites)"
+  echo "wrote $INVENTORY_FILE (${ROW_COUNT} rows, ${SITE_COUNT} sites)"
   exit 0
 fi
 
@@ -130,7 +151,7 @@ fi
 COMMITTED="$(grep -v '^#' "$INVENTORY_FILE" | grep -v '^[[:space:]]*$' | LC_ALL=C sort)"
 
 if [ "$CURRENT" = "$COMMITTED" ]; then
-  echo "accessibility custom-action inventory: in sync ($(printf '%s\n' "$CURRENT" | grep -c .) sites)"
+  echo "accessibility custom-action inventory: in sync (${ROW_COUNT} rows, ${SITE_COUNT} sites)"
   exit 0
 fi
 

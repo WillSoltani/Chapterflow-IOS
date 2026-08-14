@@ -229,6 +229,18 @@ files or multiplied inside one file all fail, and a scan root that no longer
 exists or holds no Swift fails as `could not measure` (exit 2) rather than
 matching nothing and reading as in sync.
 
+The record is `<path> <mechanism> <count>`, and `<count>` is **occurrences, not
+lines that hold one** — which is the difference between that sentence being true
+and being nearly true. The gate counted matching *lines* until this revision, so
+a second `.contextMenu` chained onto the line that already carried one was
+recorded as the same single site: an unverified destructive action could be
+added to a certified surface with the gate green and every certificate still
+reading `worklist: … in sync`. Red proof **5** below is that exact case, seen
+green on the line-counting gate and red on this one. Line numbers are still not
+part of the record — they churn on every unrelated edit above a site — so a site
+that only moved within its file is not drift, while a site that appeared
+anywhere in it is.
+
 Its result is written into **every certificate** as a `worklist:` line, for the
 same reason the `selectionGroups:` line exists: a certificate that does not
 mention the worklist reads identically whether the gate ran and passed or was
@@ -252,7 +264,9 @@ there is neither certified nor listed here.
 
 ### The worklist, at the certified revision
 
-Twelve (file, mechanism) rows, seventeen sites. "Reaches a certified surface"
+Twelve (file, mechanism) rows, seventeen sites — the two numbers the gate itself
+prints, and since it counts occurrences the seventeen is the count it enforces,
+not a tally kept by hand alongside it. "Reaches a certified surface"
 is read from the composition, not measured, except where a routed ledger row
 proves the view was captured on that surface.
 
@@ -542,8 +556,12 @@ tests on a second simulator — which is where the one aborted run below came
 from, and it is reported rather than dropped.
 
 Every certificate at this revision carries
-`worklist: accessibility custom-action inventory: in sync (12 sites)`: the gate
-over the actions no rule can see ran, on this revision, before the build.
+`worklist: accessibility custom-action inventory: in sync (12 rows, 17 sites)`:
+the gate over the actions no rule can see ran, on this revision, before the
+build. Both numbers, because they are two different things and one word for both
+is how a certificate came to say "12 sites" over a source holding 17 of them:
+12 is the length of the record, `(file, mechanism)` pairs, and 17 is how many
+places the hand-verifier below has to visit.
 
 | Test | Surfaces | Verdict | Routed | Selection groups | Not certified |
 |---|---|---|---|---|---|
