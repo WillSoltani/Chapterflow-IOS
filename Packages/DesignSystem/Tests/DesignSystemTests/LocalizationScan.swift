@@ -49,6 +49,18 @@ enum LocalizationScan {
         let file: String
         let line: Int
         let text: String
+        /// Whether the literal is the first fragment of a `"a" + "b"`
+        /// concatenation. Such an argument is a `String` expression, so the
+        /// call resolves to the *verbatim* overload and the compiler extracts
+        /// nothing — see ``LocalizationScan/concatenatedCopySites()``.
+        let isConcatenated: Bool
+
+        init(file: String, line: Int, text: String, isConcatenated: Bool = false) {
+            self.file = file
+            self.line = line
+            self.text = text
+            self.isConcatenated = isConcatenated
+        }
     }
 
     enum ScanError: Error, CustomStringConvertible {
@@ -84,7 +96,15 @@ enum LocalizationScan {
     /// them here would report violations that can never reach a catalog.
     static func liveLines(of relativePath: String) throws -> [Site] {
         guard let root = repositoryRoot else { throw ScanError.noRepositoryRoot }
-        let contents = try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
+        return liveLines(inContents: try String(
+            contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8
+        ))
+    }
+
+    /// The same reduction over source held in memory, so a pattern's positive
+    /// control runs through the exact pipeline the repository walk uses rather
+    /// than a simplified stand-in of it.
+    static func liveLines(inContents contents: String) -> [Site] {
         let lines = contents.components(separatedBy: "\n")
 
         var result: [Site] = []
@@ -225,50 +245,7 @@ enum LocalizationScan {
         return result
     }
 
-    // MARK: - User-facing literals
-
-    /// SwiftUI initialisers and modifiers whose first argument is a
-    /// `LocalizedStringKey`, plus `String(localized:)`. Every one of these ends
-    /// up in a catalog when the extractor runs; a literal here that is in no
-    /// catalog is a literal no translator will ever see.
-    private static let literalPatterns = [
-        "(?<![A-Za-z0-9_.])(?:Text|Label|Button|Toggle|TextField|SecureField|Picker|Section"
-            + "|Link|NavigationLink|Stepper|LabeledContent|ProgressView|Menu|ContentUnavailableView)"
-            + "\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"",
-        "\\.(?:navigationTitle|navigationBarTitle|accessibilityLabel|accessibilityValue"
-            + "|accessibilityHint|help)\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"",
-        "(?:String|AttributedString)\\(\\s*localized:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"",
-    ]
-
-    static func userFacingLiterals() throws -> [Literal] {
-        let regexes = try literalPatterns.map { try NSRegularExpression(pattern: $0) }
-        var results: [Literal] = []
-        for file in try swiftSources() {
-            for site in try liveLines(of: file) {
-                // Doc comments carry ```swift usage examples full of `Text("…")`
-                // that is documentation, not shipping UI, and is correctly in no
-                // catalog.
-                let text = stripLineComment(site.text)
-                let range = NSRange(text.startIndex..., in: text)
-                for regex in regexes {
-                    for match in regex.matches(in: text, range: range) {
-                        guard match.numberOfRanges > 1,
-                              let captured = Range(match.range(at: 1), in: text) else { continue }
-                        let literal = String(text[captured])
-                        guard !literal.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-                        // A literal whose interpolation contains its own string
-                        // literal (`"Pair with \(name ?? "someone")"`) is cut
-                        // short by this line-level regex. Reporting the fragment
-                        // would be a false positive, so it is skipped — one of
-                        // the places this guard is a floor and not a ceiling.
-                        guard hasBalancedInterpolation(literal) else { continue }
-                        results.append(Literal(file: file, line: site.line, text: literal))
-                    }
-                }
-            }
-        }
-        return results
-    }
+    // MARK: - Catalog-key shapes
 
     /// Whether a catalog key welds a substitution onto the end of a *word*.
     ///
@@ -290,45 +267,6 @@ enum LocalizationScan {
             cursor = matched.upperBound
         }
         return false
-    }
-
-    /// Whether every `\(` in the literal has a matching `)`.
-    static func hasBalancedInterpolation(_ literal: String) -> Bool {
-        let characters = Array(literal)
-        var index = 0
-        while index < characters.count {
-            guard characters[index] == "\\", index + 1 < characters.count,
-                  characters[index + 1] == "(" else { index += 1; continue }
-            var depth = 0
-            var cursor = index + 1
-            var closed = false
-            while cursor < characters.count {
-                if characters[cursor] == "(" { depth += 1 }
-                if characters[cursor] == ")" {
-                    depth -= 1
-                    if depth == 0 { closed = true; break }
-                }
-                cursor += 1
-            }
-            guard closed else { return false }
-            index = cursor + 1
-        }
-        return true
-    }
-
-    /// Literals that are legitimately absent from every catalog.
-    ///
-    /// Kept as exact strings rather than a pattern so each exemption has to be
-    /// argued for once, in writing, and cannot silently widen.
-    private static let uncataloguedByDesign: Set<String> = [
-        // Placeholder wired to an accessibility hint that is empty when the
-        // control is not blocked — an empty key is not extractable and must not
-        // be, because there is nothing to translate.
-        "",
-    ]
-
-    static func isAllowedUncatalogued(_ literal: Literal) -> Bool {
-        uncataloguedByDesign.contains(literal.text)
     }
 
     // MARK: - Verbatim prose helpers
@@ -429,17 +367,21 @@ enum LocalizationScan {
 
     // MARK: - Catalog matching
 
+    /// Every committed catalog, in the order `scripts/l10n-extract.sh` writes
+    /// them. The app catalog is first because it is the one that localizes all
+    /// ~16 packages (`docs/LOCALIZATION.md` §2).
+    static let catalogPaths = [
+        "ChapterFlow/Localizable.xcstrings",
+        "ChapterflowWidgets/Localizable.xcstrings",
+        "NotificationContent/Localizable.xcstrings",
+        "ShareExtension/Localizable.xcstrings",
+        "ActionExtension/Localizable.xcstrings",
+    ]
+
     static func catalogKeys() throws -> Set<String> {
         guard let root = repositoryRoot else { throw ScanError.noRepositoryRoot }
-        let catalogs = [
-            "ChapterFlow/Localizable.xcstrings",
-            "ChapterflowWidgets/Localizable.xcstrings",
-            "NotificationContent/Localizable.xcstrings",
-            "ShareExtension/Localizable.xcstrings",
-            "ActionExtension/Localizable.xcstrings",
-        ]
         var keys: Set<String> = []
-        for catalog in catalogs {
+        for catalog in catalogPaths {
             let data = try Data(contentsOf: root.appendingPathComponent(catalog))
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             let strings = json?["strings"] as? [String: Any] ?? [:]

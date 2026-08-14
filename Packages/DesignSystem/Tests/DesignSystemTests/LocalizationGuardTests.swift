@@ -21,7 +21,14 @@ import Testing
 ///   mirror under a right-to-left layout direction (`R4`);
 /// - a `String(format:)` glues a hardcoded English unit onto a number (`R5`);
 /// - prose returned as `String` reaches `Text(value)`, which renders it
-///   verbatim so it can never be in a catalog at all (`R6`).
+///   verbatim so it can never be in a catalog at all (`R6`);
+/// - copy is assembled with `+`, which also takes the verbatim overload and is
+///   extracted by nothing (`R9`).
+///
+/// Two sibling suites carry the rest: `LocalizationCatalogGuardTests` (`R8` —
+/// the committed catalogs must compile to a strings table that Foundation can
+/// resolve) and `LocalizationPatternControlTests` (each pattern above must
+/// still catch a deliberately hardcoded string).
 ///
 /// Scope (D2-L10N-SCOPE): English is the only shipped language and there are
 /// zero `.lproj` bundles. Nothing here checks translations; it checks that the
@@ -74,6 +81,10 @@ struct LocalizationGuardTests {
         var missing: [String] = []
         for literal in try LocalizationScan.userFacingLiterals() {
             if LocalizationScan.isAllowedUncatalogued(literal) { continue }
+            // `Text("a " + "b")` is a String expression, not a
+            // LocalizedStringKey — re-extraction cannot put it in a catalog, so
+            // R1's remedy would be a false instruction. R9 owns that class.
+            if literal.isConcatenated { continue }
             guard !LocalizationScan.catalogContains(literal.text, keys: keys, shapes: shapes) else { continue }
             missing.append("\(literal.file):\(literal.line): \(literal.text.debugDescription)")
         }
@@ -224,6 +235,35 @@ struct LocalizationGuardTests {
         )
     }
 
+    // MARK: - R9: copy assembled with `+`
+
+    /// `Text("first half " + "second half")` passes a `String`, not a
+    /// `LocalizedStringKey`: `+` exists only on `String`, so overload
+    /// resolution picks the verbatim initialiser and the compiler extracts
+    /// nothing. The copy renders correctly in English and is invisible to
+    /// every translator — the same outcome as `R6`, arrived at differently.
+    ///
+    /// Nothing could see this class until matching stopped being line-anchored:
+    /// each site is written as `Text(\n    "…"\n        + "…"\n)` precisely
+    /// because it is too long for one line. The remedy is a single literal
+    /// (`Text("first half second half")`) — never a re-extraction, which is why
+    /// these are held here rather than reported by `R1`.
+    ///
+    /// Registered rather than converted: merging the fragments changes the
+    /// extracted key set, and a key can only be added to a catalog by
+    /// `scripts/l10n-extract.sh`, which needs the 15–30 minute
+    /// `SWIFT_EMIT_LOC_STRINGS` app build this lane exists to avoid. Handing
+    /// over an exact, un-growable inventory is the honest half.
+    @Test("no new copy assembled with + at a localizing call site")
+    func concatenatedCopyDoesNotGrow() throws {
+        try Self.assertPerFile(
+            counts: LocalizationScan.concatenatedCopySites(),
+            register: Self.concatenatedCopyRegister,
+            rule: "concatenated copy",
+            remedy: "merge the fragments into one string literal so it is a LocalizedStringKey"
+        )
+    }
+
     // MARK: - Per-file register comparison
 
     /// Exact match in both directions. A count that GROWS is rot. A count that
@@ -349,6 +389,31 @@ extension LocalizationGuardTests {
         "Packages/ReaderFeature/Sources/ReaderFeature/Navigation/TableOfContentsView.swift": 1,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterCompletionBadgesView.swift": 4,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReadingProgressBar.swift": 2,
+    ]
+
+    /// Copy assembled with `+` at a localizing call site, by file. See
+    /// ``concatenatedCopyDoesNotGrow`` for why each is registered rather than
+    /// merged. Four of them also carry interpolation, so merging changes the
+    /// extracted specifier shape as well as the key.
+    static let concatenatedCopyRegister: [String: Int] = [
+        // Interpolated accessibility labels: merging also changes the extracted
+        // specifier shape, so these need the extraction build to land together
+        // with the source change.
+        "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalView.swift": 1,
+        "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/Charts/WeeklyGoalChart.swift": 1,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView+Support.swift": 1,
+        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift": 1,
+
+        // Plain prose split across lines for width. The near-duplicate key
+        // "They won't be able to pair with you, send nudges, or view your
+        // profile…" IS in the app catalog, from a screen that wrote the same
+        // sentence as one literal — which is what this class costs: two copies
+        // of one message, one of them translatable.
+        "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingFlowView.swift": 1,
+        "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairDetailView.swift": 1,
+        "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/BlockedPeopleView.swift": 3,
+        "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/PairingConsentView.swift": 1,
+        "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift": 1,
     ]
 
     /// `String(format:)` sites that still glue an English unit onto a number.

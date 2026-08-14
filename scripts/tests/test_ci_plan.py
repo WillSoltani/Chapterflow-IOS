@@ -146,6 +146,37 @@ class CIPlanTests(unittest.TestCase):
                 ]
                 self.assertEqual(flattened.count("DesignSystem"), 1)
 
+    def test_catalog_and_pipeline_changes_select_the_localization_guard(self) -> None:
+        """R8 reads the committed catalogs, so a catalog-only PR has to run it.
+
+        An entry whose source-language unit is not `translated` compiles to
+        nothing — the whole app then resolves strings by key fallback and looks
+        perfect in English. That can arrive in a `.xcstrings` edit or in the
+        extraction scripts that write them, neither of which touches a `.swift`
+        file under a scan root.
+        """
+        for path in (
+            "ChapterFlow/Localizable.xcstrings",
+            "ChapterflowWidgets/Localizable.xcstrings",
+            "scripts/l10n-extract.sh",
+            "scripts/l10n-seal-source-language.py",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertIn("DesignSystem", result["affected_packages"])
+
+        # The app catalog and the scripts already force a full run, so the
+        # guard's own reason code only shows on the paths that do not: an
+        # extension catalog selected NO package at all before this.
+        for path in (
+            "ChapterflowWidgets/Localizable.xcstrings",
+            "ShareExtension/Localizable.xcstrings",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertFalse(result["run_full_packages"])
+                self.assertIn("localization_guard", result["reason_codes"])
+
     def test_localization_guard_does_not_fire_on_non_swift_or_docs(self) -> None:
         result = self.make_plan(["docs/LOCALIZATION.md"])
         self.assertEqual(result["affected_packages"], [])

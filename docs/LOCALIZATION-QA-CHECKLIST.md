@@ -13,8 +13,16 @@ pseudo-locale sweep.
       (never a `String` variable), `#Preview`/gallery/debug/diagnostics strings
       are filtered, and the catalog was spot-checked (see PR body).
 - [x] **Pseudo transform unit tests** — `DesignSystemTests/PseudoLocalizationTests`.
-- [x] **App-target build** — `xcodebuild build` compiles all five catalogs into
-      their bundles (app + 4 extensions).
+- [x] **Catalogs compile, and the table resolves** — `LocalizationCatalogGuardTests`
+      (`R8`) runs `xcrun xcstringstool compile` on all five catalogs and loads
+      the result through `Bundle`. Every entry must be `state: "translated"`;
+      `scripts/l10n-seal-source-language.py --check` is the same assertion
+      outside the test target.
+- [ ] **The compiled table reaches the built bundles** — needs a full
+      `xcodebuild build`; **not** covered by any package test, and not confirmed
+      at this revision (`docs/LOCALIZATION.md` §7). Until it is, treat the
+      manual sweep below as diagnostic rather than as a passing check: a screen
+      of plain English may mean the bundle carries no table at all.
 
 ## Manual pseudo-locale sweep
 

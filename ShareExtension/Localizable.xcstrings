@@ -2,34 +2,105 @@
   "sourceLanguage" : "en",
   "strings" : {
     "Add a note (optional)" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a note (optional)"
+          }
+        }
+      }
     },
     "Cancel" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
     },
     "Note" : {
-      "comment" : "Noun — a saved notebook note, not the verb 'to note'."
+      "comment" : "Noun — a saved notebook note, not the verb 'to note'.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Note"
+          }
+        }
+      }
     },
     "Open ChapterFlow" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow"
+          }
+        }
+      }
     },
     "Open ChapterFlow and sign in to save items to your Notebook." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow and sign in to save items to your Notebook."
+          }
+        }
+      }
     },
     "Save" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save"
+          }
+        }
+      }
     },
     "Save to ChapterFlow" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save to ChapterFlow"
+          }
+        }
+      }
     },
     "Saved to Notebook" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved to Notebook"
+          }
+        }
+      }
     },
     "Sign in Required" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in Required"
+          }
+        }
+      }
     },
     "Your thoughts…" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your thoughts…"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

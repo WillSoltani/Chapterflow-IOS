@@ -23,6 +23,9 @@
 #   • third-party packages                  → excluded (allowlist)
 #   • previews / galleries / debug / diagnostics / fixtures → excluded (denylist)
 #
+# A sync alone produces a catalog that compiles to NOTHING (see step 5), so the
+# final step seals the source language — without it the catalogs are decoration.
+#
 # Usage:
 #   scripts/l10n-extract.sh              # full: build + extract
 #   SKIP_BUILD=1 scripts/l10n-extract.sh # reuse an existing .l10n-derived build
@@ -159,5 +162,16 @@ python3 "$REPO/scripts/l10n-filter-previews.py" \
   --source "$REPO/ChapterFlow" \
   $(for ext in "${EXTENSION_TARGETS[@]}"; do echo --source "$REPO/$ext"; done) \
   --comments "$REPO/scripts/l10n-comments.json"
+
+# ── 5. Seal the source language so the catalogs actually compile ─────────────
+# `xcstringstool sync` leaves every extracted entry bare or `state: "new"`, and
+# `xcstringstool compile` emits a .strings ONLY for `state: "translated"`. Skip
+# this and the catalogs compile to zero files at exit status 0 — every string
+# resolves by falling back to its own key and no bundle lookup ever happens.
+# Enforced by `LocalizationCatalogGuardTests` (R8).
+echo "▸ Sealing source-language units"
+python3 "$REPO/scripts/l10n-seal-source-language.py" \
+  --catalog "$APP_CATALOG" \
+  $(for ext in "${EXTENSION_TARGETS[@]}"; do echo --catalog "$REPO/$ext/Localizable.xcstrings"; done)
 
 echo "✓ done. Review the .xcstrings diffs, then commit."

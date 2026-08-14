@@ -73,7 +73,14 @@ LocalizedStringKey string across all ~16 packages with **zero call-site edits**.
 | `.navigationTitle`, `.alert`, `.confirmationDialog` | `Text(someStringVariable)` |
 | `TextField`/`SecureField`/`Toggle`/`Picker` titles | server/user content (book titles, notes, quiz text) |
 | `.accessibilityLabel/Hint("…")` | interpolated **runtime values** (the *template* is localized, the value stays data) |
-| `String(localized: "…")` | preview / gallery / debug / diagnostics strings (denylisted) |
+| `String(localized: "…")`, `AttributedString(localized: "…")` | preview / gallery / debug / diagnostics strings (denylisted) |
+| `.searchable(…, prompt: "…")` | ⛔ `Text("first half " + "second half")` — `+` exists only on `String`, so the call takes the *verbatim* overload. Not by design; `R9` blocks new ones (§7A) |
+
+Every row of the left column is asserted by `R1`, and each has a positive
+control in `LocalizationPatternControlTests` that fails if the pattern stops
+matching. Before round 3 the `.alert`, `.confirmationDialog` and
+`.searchable(prompt:)` rows were a documentation claim with nothing behind
+them — nine live sites, unguarded.
 
 Server- and user-generated content must **never** be localized. The extractor is
 literal-only (it never pulls a `String` variable), and dev-only strings are
@@ -120,7 +127,7 @@ this is a non-issue today; revisit if shared UI moves into an extension.
 
 | Target | Catalog | Notes |
 | --- | --- | --- |
-| `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package** — *in the catalog*. ⛔ Nothing from it reaches the built product: the app ships **no strings table at all**, because the catalog compiles to zero output in its current entry state. See the box in §7. |
+| `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package**. Compiles to `en.lproj/Localizable.strings` (1,153 keys) and Foundation resolves through it — asserted by `R8`. Whether that table is *copied into the built `.app`* is not re-measured since the fix; see the box in §7. |
 | `ChapterflowWidgets` | `ChapterflowWidgets/Localizable.xcstrings` | Widgets + Live Activities + Controls. |
 | `NotificationContent` | `NotificationContent/Localizable.xcstrings` | Badge-celebration content extension. |
 | `ShareExtension` | `ShareExtension/Localizable.xcstrings` | Save-to-Notebook share sheet. |
@@ -130,9 +137,10 @@ this is a non-issue today; revisit if shared UI moves into an extension.
 Extension catalogs are registered in the project by
 `scripts/l10n-add-catalogs.rb` (via the `xcodeproj` gem — the pbxproj is never
 hand-edited). The app catalog carries no such registration; it lives inside the
-app target's `PBXFileSystemSynchronizedRootGroup`. **That is not why nothing
-ships** — the four registered extension catalogs do not reach their bundles
-either, because no catalog here compiles to any output at all. See §7.
+app target's `PBXFileSystemSynchronizedRootGroup`. That was never the reason
+nothing shipped — the registered extension catalogs emitted nothing either,
+because no catalog compiled to any output at all until the source language was
+sealed. See §7.
 
 ---
 
@@ -153,6 +161,14 @@ the deny/allow lists). `#Preview`/gallery/debug/diagnostics demo strings are
 stripped by `scripts/l10n-filter-previews.py`; translator comments are applied
 from `scripts/l10n-comments.json`. Both are invoked by `l10n-extract.sh`.
 
+**The last step is what makes a catalog more than a document.**
+`xcstringstool sync` leaves every entry either bare or `state: "new"`, and
+`xcstringstool compile` emits a `.strings` **only** for `state: "translated"` —
+so a synced catalog compiles to zero files and every string resolves by falling
+back to its own key. `scripts/l10n-seal-source-language.py` (step 5, run
+automatically) marks each source-language unit `translated`. It has a `--check`
+mode, and `R8` asserts the same condition on every pull request. See §7.
+
 **Verify (CI / pre-PR):**
 
 ```sh
@@ -161,9 +177,12 @@ scripts/l10n-verify.sh   # re-extracts and asserts a ZERO diff
 
 This proves there are **no missing *extractable* keys** (every literal the
 compiler can see is already in a catalog), the generator is **idempotent** (no
-churn on re-run), and there are **no stale** entries. Note the qualifier: a
-zero diff says nothing about copy the compiler cannot see, which is the whole
-`String`-parameter component layer in §2. `R7` is the check for that half.
+churn on re-run), there are **no stale** entries, and — since round 3 — that
+every catalog **compiles to a strings table**. That last check was added because
+all four of the others passed on catalogs that emitted nothing. Note the
+qualifier that remains: a zero diff says nothing about copy the compiler cannot
+see, which is the whole `String`-parameter component layer in §2. `R7` is the
+check for that half.
 
 ### Why a script instead of the "Use Compiler to Extract Swift Strings" setting
 
@@ -258,127 +277,84 @@ there is no single string for the number to agree with. Fixing those is a
 - Directional SF Symbols (`chevron.right`, `arrow.up.right`, …) **auto-mirror**
   in RTL — SwiftUI flips them for you; no manual `.flipsForRightToLeftLayoutDirection`
   needed.
-- ⛔ **Not** verified by running `ar-XB`: that run is a no-op today (§7). What is
-  verified is the static assertion above, plus `.bidi` worst-case width in §7B.
-  A real mirrored render remains unmeasured.
+- ⛔ **Not** verified by running `ar-XB`: that run stays unproven until the app
+  build confirms the compiled table reaches the bundle (§7). What is verified is
+  the static assertion above, plus `.bidi` worst-case width in §7B. A real
+  mirrored render remains unmeasured.
 
 ---
 
 ## 7. Pseudo-locale QA
 
-> ### ⛔ Pseudo-locale QA does not currently work, and this is why
+> ### ✅ The catalogs compile now. What that does and does not buy.
 >
-> WP-L10N-02 ran the app on a simulator under `en-XA` at
-> `accessibility-extra-extra-extra-large`. **Nothing was accented.** The reason
-> is not a missing key — it is that the app has no strings table at all:
->
-> ```sh
-> $ find ChapterFlow.app -name '*.lproj' -o -name '*.strings'   # → nothing
-> ```
->
-> **The cause named here before was wrong.** An earlier revision of this
-> document asserted two causes as "both confirmed on the built product": that
-> the app catalog is not a member of the app target, and that the catalogs carry
-> no `en` localization to compile. The built product refutes the first. The
-> second was right about the catalogs but wrong about the consequence — it was
-> written as secondary to a project-membership fix, when it is in fact
-> sufficient on its own and lives in this package's own write roots. What
-> follows is what was actually measured.
->
-> **Measured, at this revision** (`project.pbxproj` is byte-identical to the
-> 35-package base, so the Debug-iphonesimulator product built from the sibling
-> integration worktree is evidence for this revision's project structure):
->
-> 1. The app target's Resources build phase (`15E7517B…`) is `files = ()`, and
->    the app's sources live in a `PBXFileSystemSynchronizedRootGroup` with
->    `exceptions = ()` (pbxproj §PBXFileSystemSynchronizedRootGroup). So the
->    catalog has no explicit build-file entry.
-> 2. **That is not sufficient to explain anything.** The built `ChapterFlow.app`
->    contains `Assets.car`, `PrivacyInfo.xcprivacy` and `ChapterFlow.storekit` —
->    every one of them a file under `ChapterFlow/` with no `PBXBuildFile`
->    anywhere. A synchronized root group with no membership exceptions *does*
->    contribute resources to the target.
-> 3. **Registration is provably not the differentiator.** The four extension
->    catalogs *are* explicitly registered in Resources phases (pbxproj lines
->    698/707/724/733), and `ChapterflowWidgets/Localizable.xcstrings` carried 9
->    keys with a real `en` `localizations` object at the base revision — yet
->    `PlugIns/ChapterflowWidgets.appex` in that same product contains no
->    `.lproj`, no `.strings` and no `.stringsdict` either. Registered and
->    unregistered catalogs behave identically here: neither emits.
->
-> **A sufficient cause, now measured — and it is in the catalogs, not the
-> project.** Running the compile step by hand needs no build and no project
-> mutation:
+> **The defect.** WP-L10N-02 ran the app under `en-XA` at
+> `accessibility-extra-extra-extra-large` and **nothing was accented**. The
+> cause was not a missing key and not target membership: no catalog in the
+> repository compiled to any output at all.
 >
 > ```sh
-> $ xcrun xcstringstool compile --dry-run -o /tmp/out ChapterFlow/Localizable.xcstrings
-> $ xcrun xcstringstool compile -o /tmp/out ChapterflowWidgets/Localizable.xcstrings
-> $ find /tmp/out -type f     # → nothing, for either catalog. Exit status 0.
+> $ xcrun xcstringstool compile -o /tmp/out ChapterFlow/Localizable.xcstrings
+> $ find /tmp/out -type f     # → nothing, for every catalog. Exit status 0.
 > ```
 >
-> Both committed catalogs compile to **zero output files** and report success.
-> Three one-key control catalogs isolate the rule:
+> `xcstringstool compile` writes a `<lang>.lproj/<name>.strings` only for a
+> string unit whose state is `translated`; `xcstringstool sync` — the extraction
+> step — leaves every entry bare or `new`. 1,098 of the 1,153 app keys had no
+> `localizations` object at all and the other 55 were `new`, so the whole app
+> resolved every `LocalizedStringKey` by falling back to its own key. English
+> looked perfect, which is exactly why this survived two rounds.
 >
 > | Entry state | Emits |
 > | --- | --- |
 > | no `localizations` object | nothing |
 > | `"en": {"state": "new", …}` | nothing |
-> | `"en"` or `"fr"` with `"state": "translated"` | `<lang>.lproj/<name>.strings` |
+> | `"en"` with `"state": "translated"` | `en.lproj/<name>.strings` |
 >
-> Every entry in both catalogs is in one of the first two states — 1,098 of
-> 1,153 app keys have no `localizations` at all, and the 55 that do (like the 5
-> remaining widget entries) are `state: "new"`. So **no catalog in this
-> repository would produce a strings table even if its target membership were
-> perfect**, which is exactly why the four correctly-registered extension
-> catalogs emit nothing either.
+> **The fix.** `scripts/l10n-seal-source-language.py` marks every
+> source-language unit `translated`, and `scripts/l10n-extract.sh` runs it as
+> step 5 — it has to be produced by the pipeline, because extraction regenerates
+> each catalog from an empty template on every run. Nothing was lost by sealing:
+> for the source language the state was `new` for *every* key on *every* run,
+> including keys that had shipped for a year.
 >
-> **Still open**, and now second-order: whether the app catalog's synchronized-
-> group membership *also* blocks it. That cannot be tested until a catalog
-> exists that would emit something, and fixing membership alone would change
-> nothing today.
+> **Measured after the fix, at this revision** — all five catalogs, not just the
+> app one:
 >
-> **Impact.** English is unaffected — a `LocalizedStringKey` falls back to its
-> own key, which is the English text, so the app looks correct and always has.
-> But no string in this app is resolved through a bundle today, which means the
-> pseudolanguages below are a no-op, `docs/LOCALIZATION-QA-CHECKLIST.md` cannot
-> be executed as written, and the day a locale is added it would ship
-> untranslated regardless of how good the catalog is.
+> ```sh
+> $ xcrun xcstringstool compile -o out/ChapterFlow ChapterFlow/Localizable.xcstrings
+> $ find out -type f
+> out/ChapterFlow/en.lproj/Localizable.strings          # 93,140 bytes, 1,153 keys
+> out/ChapterflowWidgets/en.lproj/Localizable.strings   # 5,628 bytes
+> out/ShareExtension/en.lproj/Localizable.strings       # 866 bytes
+> out/ActionExtension/en.lproj/Localizable.strings      # 922 bytes
+> out/NotificationContent/en.lproj/Localizable.strings  # 244 bytes
+> ```
 >
-> **The length half of deliverable 3 does not depend on this defect** and is no
-> longer outstanding: §7B measures every surface this package changed under the
-> same ±40 %/+100 % expansion at an accessibility text size, using the in-repo
-> `PseudoLocalization` transform, which needs no bundle. What stays blocked here
-> is the *whole-app* sweep across surfaces this package did not touch.
+> **And it resolves at runtime, not just on disk.** `R8c` loads the compiled
+> directory as a `Bundle` and performs the lookup a `LocalizedStringKey`
+> performs — `localizedString(forKey:value:table:)` with a sentinel `value:`,
+> which is the only way to tell a table hit from the key-fallback that hid the
+> defect. A key absent from the table returns the sentinel; `"%@ %@"` returns
+> `"%1$@ %2$@"`, a value the fallback could not have produced.
 >
-> **Successor instruction (re-scoped).** Do **not** start by adding a
-> `PBXFileReference` + build file for the app catalog. It already lives in a
-> synchronized root group; a second membership is at best a no-op and at worst a
-> duplicate-resource / "Multiple commands produce" build failure, and the
-> measurement above says it would fix nothing on its own. Start where the
-> evidence points — `scripts/l10n-extract.sh` and the catalogs:
->
-> 1. Make the source language emit. `xcstringstool` only writes a `.strings` for
->    an entry whose `stringUnit` is `state: "translated"`; the sync step leaves
->    every extracted entry `new` or bare. Decide deliberately whether `en`
->    entries should be marked translated at sync time (§5A's constraint applies:
->    `l10n-extract.sh` regenerates from an empty template every run, so this has
->    to be produced by the script, not typed into the catalog editor).
-> 2. Re-run the compile probe above and confirm `en.lproj/Localizable.strings`
->    now appears for both a registered (extension) and an unregistered (app)
->    catalog.
-> 3. **Only then** build the app and check the bundle. If the extension catalogs
->    now ship and the app catalog does not, membership is the remaining cause —
->    and the fix is an extension of `scripts/l10n-add-catalogs.rb` (the
->    `xcodeproj` gem; the pbxproj is never hand-edited).
-> 4. Confirm `en.lproj/Localizable.strings` appears in the built product, then
->    re-run `scripts/l10n-pseudo-run.sh en-XA` and treat its output as meaningful
->    for the first time.
+> **What is still not proven, and by what.** That the compiled table is copied
+> into the built `ChapterFlow.app` and the `.appex` bundles. That needs the full
+> `xcodebuild` app build — `scripts/l10n-verify.sh`, deliberately not in the
+> package-test lane this document's §7A is about — and the open question it
+> settles is the app catalog's synchronized-group membership, which could not be
+> tested at all while no catalog would have emitted anything. The `find
+> ChapterFlow.app -name '*.lproj'` result quoted in earlier revisions was
+> measured on a product built from **unsealed** catalogs and says nothing about
+> this revision. Until that build runs, `scripts/l10n-pseudo-run.sh en-XA`
+> should still be treated as unproven rather than as a passing check.
 >
 > **What this box does not say.** It does not say the catalogs are complete.
 > They contain exactly what the compiler can extract, which is less than what the
 > app renders — see the `String`-parameter component layer in §2 and `R7` in §7A.
 > What §7A enforces is that the gap is counted and cannot grow, not that it is
 > closed.
+
 
 Two OS pseudolanguages exercise the app without any translations:
 
@@ -414,12 +390,23 @@ catalogs went stale. The cheap half of the same gate now lives in the
 
 ```sh
 swift test --package-path Packages/DesignSystem \
-  --filter "LocalizationGuardTests|LocalizationComponentGuardTests"
+  --filter "LocalizationGuardTests|LocalizationComponentGuardTests|LocalizationCatalogGuardTests|LocalizationPatternControlTests"
 ```
 
-`LocalizationGuardTests.swift` asserts seven things and
-`LocalizationComponentGuardTests.swift` three more. Each failure names the file,
-the line and the remedy.
+`LocalizationGuardTests.swift` asserts eight things,
+`LocalizationCatalogGuardTests.swift` five and
+`LocalizationComponentGuardTests.swift` four more, with eleven positive controls
+in `LocalizationPatternControlTests.swift` behind them — 28 tests in four
+suites. Each failure names the
+file, the line and the remedy.
+
+**Matching is over the whole file, not per line.** The first version matched
+each source line independently, so a call the formatter had split across lines
+was invisible — `AttributedString(\n    localized: "…"\n)`, and every
+`.searchable(text:placement:prompt:)` in the app, which does not fit in 120
+columns. A guard that a line break defeats is a guard `swiftlint`'s
+line-length rule can switch off. Rejoining the file also surfaced `R9`: eleven
+sites where copy is assembled with `+`.
 
 ### How it reaches the pull requests it exists to catch
 
@@ -448,16 +435,24 @@ the pull-request check green and was caught only at or after merge
 
 ```python
 LOCALIZATION_GUARD_PACKAGE = "DesignSystem"
-# .swift under Packages/, ChapterFlow/, ChapterflowWidgets/, ShareExtension/,
-# ActionExtension/, NotificationContent/, SharedExtensionKit/ — the same roots
-# LocalizationScan walks.
+# Three classes, because the guard reads three kinds of file:
+#   .swift under Packages/, ChapterFlow/, ChapterflowWidgets/, ShareExtension/,
+#     ActionExtension/, NotificationContent/, SharedExtensionKit/ — the same
+#     roots LocalizationScan walks (R1–R7, R9);
+#   any .xcstrings — R8 reads the committed catalogs;
+#   scripts/l10n* — the pipeline that writes them.
 if not force_full and any(path_needs_localization_guard(p) for p in normalised):
     selected.add(LOCALIZATION_GUARD_PACKAGE)
 ```
 
 `scripts/tests/test_ci_plan.py::test_swift_ui_change_selects_the_localization_guard`
-pins that for a feature package, an extension and a widget, so the reach itself
-cannot rot. The cost is one extra package shard entry on Swift pull requests.
+pins that for a feature package, an extension and a widget, and
+`::test_catalog_and_pipeline_changes_select_the_localization_guard` for the
+catalogs and the scripts, so the reach itself cannot rot. The catalog half was
+not rhetorical: before it, a pull request editing only
+`ChapterflowWidgets/Localizable.xcstrings` selected **no package at all**, so
+`R8` — the check that the catalog still compiles — would not have run on a
+catalog-only change. The cost is one extra package shard entry.
 
 > **A second thing was in the way.** `plan.py` verifies every
 > `Packages/*/Package.swift` digest against `scripts/ci/package-graph.json` and
@@ -472,7 +467,7 @@ cannot rot. The cost is one extra package shard entry on Swift pull requests.
 | Test | Fails when | Fix |
 | --- | --- | --- |
 | `scanIsNotEmpty` | the walk reached fewer than 600 sources / 900 keys / 1000 literals | the guard's own path resolution broke — fix it, never lower the floor |
-| `literalsAreCatalogBacked` | a `Text`/`Label`/`Button`/`.accessibilityLabel`/`String(localized:)` literal is in no catalog | run `scripts/l10n-extract.sh`, commit the `.xcstrings` diff |
+| `literalsAreCatalogBacked` | a `Text`/`Label`/`Button`/`.alert`/`.confirmationDialog`/`.searchable(prompt:)`/`.accessibilityLabel`/`String(localized:)` literal is in no catalog | run `scripts/l10n-extract.sh`, commit the `.xcstrings` diff |
 | `manualPluralBranchesDoNotGrow` | a new `n == 1 ? … : …` string branch lands | use `^[\(n) noun](inflect: true)` (§5A) |
 | `catalogsCarryNoPluralArtifact` | a catalog key glues a specifier to a word (`%lld item%@`) or contains `(s)` | same — fix the call site, re-extract |
 | `layoutHasNoAbsoluteHorizontalEdge` | `.left`/`.right`/`.topLeft`… appears in layout | use `.leading`/`.trailing` |
@@ -482,6 +477,12 @@ cannot rot. The cost is one extra package shard entry on Swift pull requests.
 | `componentParametersCarryNoNewLiteral` (R7b) | a string literal is passed to one of those parameters — `CFEmptyState(title: "…")` | make the parameter `LocalizedStringKey`, or pass `String(localized: "…")` |
 | `localViewHelpersCarryNoNewLiteral` (R7b) | a string literal is passed to a file-local `func x(_ title: String) -> some View` | take `LocalizedStringKey` in the helper's signature |
 | `droppedKeysRegisterIsStillTrue` (R7c) | one of the seven removed-but-still-rendered keys stops being rendered, or reappears in a catalog | delete the row — the debt it records is gone |
+| `concatenatedCopyDoesNotGrow` (R9) | copy is assembled with `+` at a localizing call site, so the call takes the verbatim overload and the compiler extracts nothing | merge the fragments into one string literal |
+| `catalogsSealTheSourceLanguage` (R8a) | a catalog entry's source-language unit is not `translated`, so it compiles to nothing | run `scripts/l10n-seal-source-language.py` (or `l10n-extract.sh`) |
+| `catalogsCompileToAStringsTable` / `appCatalogCompilesEveryKey` (R8b) | `xcstringstool compile` emits no `en.lproj/Localizable.strings`, or drops keys | same — a partial table is worse than none, because English hides it |
+| `unsealedEntriesCompileToNothing` (R8b control) | a `state: new` catalog starts emitting, or a `translated` one stops | re-measure: R8a's premise about the toolchain has changed |
+| `compiledTableResolvesAtRuntime` (R8c) | `Bundle.localizedString(forKey:value:table:)` falls back to the key instead of hitting the compiled table | the table exists but is not loadable — check what `compile` wrote |
+| the eleven `LocalizationPatternControlTests` | a sink pattern (`.alert`, `.confirmationDialog`, `.searchable(prompt:)`, multi-line, `+`) stops catching a deliberately hardcoded string, or starts flagging `prompt:` server content | fix the pattern — never the control |
 
 ### Why R7 exists
 
@@ -508,7 +509,7 @@ of it: it is a second, independently shippable outcome that does not fit a
 20-file package. The register in `verbatimProseRegister` is the exact inventory
 a successor starts from, and it blocks the gap from growing meanwhile.
 
-Three properties make it hard to rot:
+Five properties make it hard to rot:
 
 1. **`scanIsNotEmpty` runs first.** Every other check reports success by finding
    nothing, so without it a broken path would turn the whole suite green having
@@ -523,14 +524,24 @@ Three properties make it hard to rot:
 4. **The sink inventory is derived, not typed in.** R1's list of localizing
    initialisers is fixed by SwiftUI, but the app's own component layer is not —
    so R7a discovers it and fails when it changes.
+5. **Every hand-written pattern has a positive control.** R1's sink list *is*
+   typed in, and a typo in it scans 700 files, matches nothing and leaves the
+   suite green — which is precisely how `.alert` went unguarded while §2 said it
+   was covered. `LocalizationPatternControlTests` feeds the shipping scanner a
+   snippet with one deliberate violation per pattern, so a pattern that stops
+   working fails loudly instead of going quiet. R8b's control does the same for
+   the catalog rule: it proves a `state: new` entry compiles to nothing, so R8a
+   is asserting the condition that actually governs emission.
 
 It is a **floor, not a ceiling**: regex, not SwiftSyntax. It can miss a
 violation; what it reports is real. Known misses, stated so nobody reads silence
 as coverage: R7 discovers components only under `Packages/DesignSystem/Sources`
 and `Packages/AuthKit/Sources`, so a reusable `String`-parameter view defined
 inside a *feature* package and used by another file in that package is seen only
-if it is a file-local `-> some View` helper; and a literal reaching a component
-through a `let` binding rather than directly is invisible to both R7 and R1.
+if it is a file-local `-> some View` helper; a literal reaching a component
+through a `let` binding rather than directly is invisible to both R7 and R1; and
+R1 skips a literal whose interpolation contains its own string literal, because
+the regex cuts it short and reporting the fragment would be a false positive.
 `scripts/l10n-verify.sh` remains the authority before a release — with the
 caveat in §7 that today it can only be as complete as the compiler's extraction,
 which excludes everything in §2's `String`-parameter section.
@@ -539,9 +550,11 @@ which excludes everything in §2's `String`-parameter section.
 
 ## 7B. Pseudo-locale **length** under a large type size — measured
 
-The OS pseudolanguage run produced no signal (§7), so the length half of the
-brief's deliverable 3 was, for one revision of this document, simply not done.
-It is done now, without a strings table, by measuring instead of launching:
+The OS pseudolanguage run produced no signal — the catalogs compiled to nothing,
+which §7 has since fixed — so the length half of the brief's deliverable 3 was,
+for one revision of this document, simply not done. It is done now, and needs no
+bundle at all: it measures instead of launching, so it stays valid whatever the
+app build turns out to say.
 
 ```sh
 swift test --package-path Packages/DesignSystem --filter "LocalizationLayoutGuardTests"
@@ -610,8 +623,10 @@ that exist):
   `.bidi` supplies worst-case width and RTL isolates; mirroring itself is
   covered statically by §6's zero-tolerance assertion, not by a screenshot;
 - everything the OS pseudolanguages would have shown across surfaces this
-  package did **not** change. That remains blocked on §7's catalog defect and is
-  not claimed here.
+  package did **not** change. The catalogs compile now (§7), so the run is no
+  longer certain to be a no-op — but nothing here has confirmed the compiled
+  table reaches the built `.app`, which takes the full app build. Unproven, not
+  claimed.
 
 ---
 

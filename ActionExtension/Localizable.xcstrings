@@ -2,28 +2,84 @@
   "sourceLanguage" : "en",
   "strings" : {
     "Ask ChapterFlow" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask ChapterFlow"
+          }
+        }
+      }
     },
     "Cancel" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
     },
     "ChapterFlow will save this question and you can ask it within the app when you're reading a related book." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow will save this question and you can ask it within the app when you're reading a related book."
+          }
+        }
+      }
     },
     "No text selected" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No text selected"
+          }
+        }
+      }
     },
     "Open ChapterFlow" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow"
+          }
+        }
+      }
     },
     "Open ChapterFlow and sign in to use Ask ChapterFlow." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow and sign in to use Ask ChapterFlow."
+          }
+        }
+      }
     },
     "Selected text" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected text"
+          }
+        }
+      }
     },
     "Sign in Required" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in Required"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -126,6 +126,12 @@ LOCALIZATION_SCAN_PREFIXES = (
     "SharedExtensionKit/",
 )
 
+# The extraction pipeline itself. `l10n-extract.sh` ends by sealing every
+# source-language unit `translated`, which is the only reason the catalogs
+# compile to a strings table at all (R8) — so a change to these scripts is a
+# change to what the guard asserts, and has to run it.
+LOCALIZATION_PIPELINE_PREFIX = "scripts/l10n"
+
 
 class PlanError(RuntimeError):
     """A deterministic planning or validation failure."""
@@ -468,7 +474,17 @@ def package_path_needs_ui(path: str, package: str) -> bool:
 
 
 def path_needs_localization_guard(path: str) -> bool:
-    """Whether this path could introduce a user-facing string the guard scans."""
+    """Whether this path could break something the guard checks.
+
+    Three classes, because the guard reads three kinds of file:
+    Swift under a scan root (a new hardcoded string, R1–R7 and R9), a committed
+    catalog (R8 — an unsealed entry compiles to nothing), and the extraction
+    scripts that produce those catalogs.
+    """
+    if path.endswith(".xcstrings"):
+        return True
+    if path.startswith(LOCALIZATION_PIPELINE_PREFIX):
+        return True
     return path.endswith(".swift") and path.startswith(LOCALIZATION_SCAN_PREFIXES)
 
 
