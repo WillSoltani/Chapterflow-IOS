@@ -17,6 +17,12 @@ rather than turning the lane quietly green:
       derives its worklist from a closed list of patterns over a closed list of
       roots; ``docs/ACCESSIBILITY-MATRIX.md`` must state that derivation
       verbatim, so the bound cannot drift away from the code.
+  (d) THE CERTIFICATE'S ARITHMETIC DISAGREES WITH ITSELF.  The page said "the
+      six mechanism families" over a gate running eleven patterns, and reported
+      AX-02-F5's incidence at one revision as two different numbers in two
+      sections. A certification whose own numbers contradict each other
+      certifies nothing, so the counts are generated from the record and each
+      measured incidence is stated in exactly one place.
 
 Discovered by the CI unit-test step (`test_ci_*.py`), so these run on every PR.
 """
@@ -51,6 +57,46 @@ DOC_YIELD_BLOCK = re.compile(
     r"<!-- END GENERATED -->",
     re.DOTALL,
 )
+
+DOC_SPLIT_BLOCK = re.compile(
+    r"<!-- BEGIN GENERATED: which patterns carry the worklist -->\n"
+    r"```text\n(?P<body>.*?)```\n"
+    r"<!-- END GENERATED -->",
+    re.DOTALL,
+)
+
+# Any NUMERIC claim standing next to "patterns" or "mechanism families" in the
+# document is a claim about the size of the derivation, and it has been wrong
+# before: the page said "the six mechanism families" while the gate ran eleven
+# patterns. Qualifiers that are not numbers ("the patterns", "literal
+# patterns") are not claims about the count and are not checked here.
+DOC_PATTERN_COUNT_CLAIM = re.compile(
+    r"\*{0,2}([A-Za-z]+|\d+)\*{0,2}\s+(?:patterns|mechanism famil(?:y|ies))\b"
+)
+
+DOC_F5_LEDGER = re.compile(
+    r"<!-- BEGIN AX-02-F5 INCIDENCE LEDGER -->\n(?P<body>.*?)"
+    r"<!-- END AX-02-F5 INCIDENCE LEDGER -->",
+    re.DOTALL,
+)
+
+# "N of 4 runs" — the shape of a measured-incidence claim. It appeared in three
+# places for one revision and two of them disagreed, so the shape is allowed in
+# exactly one block and a second copy is a test failure rather than a reader's
+# problem.
+DOC_INCIDENCE_CLAIM = re.compile(
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|\d+)"
+    r"\s+of\s+(?:the\s+)?(?:one|two|three|four|\d+)\s+runs?\b",
+    re.IGNORECASE,
+)
+
+NUMBER_WORDS = {
+    0: "zero", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five",
+    6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven",
+    12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen",
+    16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen",
+    20: "twenty",
+}
 
 # The bound every abuse case runs under. Generous, because a machine under
 # build contention is slow; far below "forever", because the point is that the
@@ -523,6 +569,74 @@ class CustomActionGateTests(unittest.TestCase):
         self.assertIsNotNone(block, "the doc no longer states each pattern's yield")
         self.assertEqual(block.group("body"), expected)
 
+    def yields(self) -> dict[str, list[int]]:
+        """(rows, sites) per declared mechanism, read from the committed record."""
+        counts = {mechanism: [0, 0] for mechanism, _ in self.patterns()}
+        for line in INVENTORY.read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            record = line.split()
+            self.assertIn(record[1], counts, f"{record[1]} is not a declared mechanism")
+            counts[record[1]][0] += 1
+            counts[record[1]][1] += int(record[2])
+        return counts
+
+    def test_the_document_names_which_patterns_carry_the_worklist(self):
+        """"Six of the eleven find nothing" is arithmetic over the inventory, so
+        it is generated rather than counted by hand — which is how the page came
+        to say "the six mechanism families" over a gate running eleven patterns.
+        A reader needs the names, not just the count: a pattern with no site
+        means no such control exists in the scanned roots, and
+        ``test_every_pattern_in_the_derivation_produces_a_row`` is what stops
+        that being confused with a pattern nobody can make fire."""
+        counts = self.yields()
+        dead = sorted(m for m, (rows, _) in counts.items() if rows == 0)
+        live = sorted(m for m, (rows, _) in counts.items() if rows > 0)
+        expected = (
+            f"{len(dead)} of {len(counts)} patterns match nothing "
+            "in the scanned roots:\n"
+            + "".join(f"  {mechanism}\n" for mechanism in dead)
+            + f"{len(live)} of {len(counts)} carry the whole worklist:\n"
+            + "".join(f"  {mechanism}\n" for mechanism in live)
+        )
+        block = DOC_SPLIT_BLOCK.search(DOC.read_text(encoding="utf-8"))
+        self.assertIsNotNone(
+            block, "the doc no longer names which patterns find nothing"
+        )
+        self.assertEqual(block.group("body"), expected)
+
+    def test_no_prose_in_the_document_states_a_different_pattern_count(self):
+        """The generated blocks were right while the prose beside them was wrong.
+        Every number the page puts next to "patterns" is checked against the
+        gate, wherever on the page it is written.
+
+        The convention this enforces: a number standing next to the word is a
+        claim about the SIZE OF THE DERIVATION and must be the gate's count. A
+        sub-count — how many find nothing, how many carry the worklist — is
+        written without the noun ("six of the eleven", "carried by five"), so
+        this test cannot be satisfied by a sentence that is true of a subset."""
+        count = len(self.patterns())
+        self.assertIn(count, NUMBER_WORDS, "extend NUMBER_WORDS for this count")
+        permitted = {str(count), NUMBER_WORDS[count]}
+        numeric = set(NUMBER_WORDS.values()) | {str(n) for n in range(0, 100)}
+        claims = [
+            claim
+            for claim in DOC_PATTERN_COUNT_CLAIM.findall(
+                DOC.read_text(encoding="utf-8")
+            )
+            if claim.lower() in numeric
+        ]
+        self.assertTrue(
+            claims,
+            "the document no longer states the size of the derivation in prose",
+        )
+        for claim in claims:
+            self.assertIn(
+                claim.lower(),
+                permitted,
+                f'the document says "{claim} patterns"; the gate runs {count}',
+            )
+
     def test_the_gate_agrees_with_the_inventory_it_is_checked_against(self):
         """The totals the lane prints are the totals the committed record holds."""
         records = [
@@ -543,6 +657,65 @@ class CustomActionGateTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 result = run(["bash", str(GATE), *arguments])
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
+class IncidenceLedgerTests(unittest.TestCase):
+    """docs/ACCESSIBILITY-MATRIX.md — one measurement, one number.
+
+    AX-02-F5 is a race, so its incidence is a measured number per revision and
+    cannot be carried forward. The round-4 page carried it in three places and
+    two of them disagreed about the same certified revision: the finding said
+    "3 of 4", the results section said "2 of 4". The fix that holds is
+    structural rather than editorial — every "N of 4 runs" claim lives in one
+    ledger, each entry names the revision it came from, and a second copy
+    anywhere on the page fails here instead of waiting for a reader.
+    """
+
+    def ledger(self) -> tuple[str, re.Match[str]]:
+        text = DOC.read_text(encoding="utf-8")
+        block = DOC_F5_LEDGER.search(text)
+        self.assertIsNotNone(
+            block,
+            "docs/ACCESSIBILITY-MATRIX.md no longer carries the AX-02-F5 "
+            "incidence ledger, so its measured counts are unguarded",
+        )
+        return text, block
+
+    def test_the_ledger_states_at_least_one_measured_incidence(self):
+        """An empty ledger would satisfy the uniqueness test vacuously."""
+        _, block = self.ledger()
+        self.assertTrue(
+            DOC_INCIDENCE_CLAIM.findall(block.group("body")),
+            "the ledger states no incidence at all",
+        )
+
+    def test_an_incidence_is_stated_in_exactly_one_place(self):
+        text, block = self.ledger()
+        start, end = block.span("body")
+        stray = [
+            f"line {text.count(chr(10), 0, match.start()) + 1}: {match.group(0)}"
+            for match in DOC_INCIDENCE_CLAIM.finditer(text)
+            if not (start <= match.start() and match.end() <= end)
+        ]
+        self.assertEqual(
+            stray,
+            [],
+            "a measured incidence is stated outside the AX-02-F5 ledger; two "
+            "copies of a number is how the page came to disagree with itself",
+        )
+
+    def test_every_entry_in_the_ledger_names_the_revision_it_came_from(self):
+        """A count with no revision is an estimate wearing a number's clothes."""
+        _, block = self.ledger()
+        for line in block.group("body").splitlines():
+            if not DOC_INCIDENCE_CLAIM.search(line):
+                continue
+            with self.subTest(line=line.strip()):
+                self.assertRegex(
+                    line,
+                    r"`[0-9a-f]{7,40}`",
+                    "this incidence names no revision",
+                )
 
 
 class CustomActionGateFixtureTests(unittest.TestCase):

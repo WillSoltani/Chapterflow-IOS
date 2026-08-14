@@ -102,7 +102,7 @@ enforcement, and is fixed at this revision:
   proof **11**.
 
 What is enforced now, in `scripts/lib/lane-guards.sh` and pinned by
-`scripts/tests/test_ci_accessibility_lane.py` (40 tests, run in CI by the
+`scripts/tests/test_ci_accessibility_lane.py` (45 tests, run in CI by the
 existing `test_ci_*.py` step):
 
 | Guard | What it makes impossible |
@@ -304,16 +304,56 @@ must do instead, and the single narrow thing a lane keeps true about it.
 
 `scripts/accessibility-custom-actions.sh` (run **first** by
 `scripts/accessibility-matrix.sh`, so the matrix will not certify past it) scans
-the packages that own a certified surface, plus the app host, for the six
-mechanism families that create an action a plain tap does not perform —
-`.contextMenu`, `.swipeActions`, `.accessibilityActions` /
-`accessibilityAdjustableAction`, a long press, drag-and-drop
-(`.draggable` / `.dropDestination` / `.onDrag`) and a raw `.gesture` — and
-requires the set of sites to equal `scripts/accessibility-custom-actions-inventory.txt`
+the packages that own a certified surface, plus the app host, for **eleven**
+patterns, each one a mechanism family that creates an action a plain tap does
+not perform. It requires the set of sites to equal
+`scripts/accessibility-custom-actions-inventory.txt`
 exactly. It fails in **both** directions: a site added, removed, moved between
 files or multiplied inside one file all fail, and a scan root that no longer
 exists or holds no Swift fails as `could not measure` (exit 2) rather than
 matching nothing and reading as in sync.
+
+Eleven, not the six this sentence named until this revision. The derivation was
+widened at `bb6a9ec` and the sentence describing it was not, which is the same
+class of error as an inventory that stops describing the source — so the split
+between the patterns that find something and the patterns that find nothing is
+now generated from the committed inventory rather than counted by hand:
+
+<!-- BEGIN GENERATED: which patterns carry the worklist -->
+```text
+6 of 11 patterns match nothing in the scanned roots:
+  accessibility_action
+  list_edit_action
+  long_press
+  long_press_menu
+  multi_tap
+  uikit_interaction
+5 of 11 carry the whole worklist:
+  context_menu
+  drag_and_drop
+  pull_to_refresh
+  raw_gesture
+  swipe_actions
+```
+<!-- END GENERATED -->
+
+**A zero there says no such control exists in the scanned roots. It does not say
+the pattern is dead**, and the difference is the difference between a guard and
+a decoration. Every one of the eleven is proved to fire against a source file
+written to contain it — `test_every_pattern_in_the_derivation_produces_a_row`
+in `scripts/tests/test_ci_accessibility_lane.py`, which also fails if a
+mechanism is added to the gate without a sample that makes it match — so a
+pattern nobody could trigger cannot sit in the list looking like coverage.
+`accessibility_action` is the sharpest case: it finds nothing here and matches
+real shipping source one package over (`SocialFeature`'s
+`PairsView.swift:273`), which is outside the scan roots, so its zero is a
+**scope** zero rather than an absence of the mechanism from the app. The other
+five find nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
+at this revision the app declares no `Menu(primaryAction:)`, no `.onDelete` /
+`.onMove`, no `onLongPressGesture` / `LongPressGesture(`, no
+`.onTapGesture(count:)` and no `UIContextMenuInteraction` /
+`addGestureRecognizer(`. Those five are guards against one arriving; the whole
+worklist below is carried by the five that do find something.
 
 The record is `<path> <mechanism> <count>`, and `<count>` is **occurrences, not
 lines that hold one** — which is the difference between that sentence being true
@@ -398,7 +438,8 @@ TOTAL rows=28 sites=33
 ```
 <!-- END GENERATED -->
 
-Six of the eleven find nothing. The worklist is carried by five.
+Which patterns find nothing, and which carry the worklist, is the generated
+split above — from this same file, so the two cannot disagree.
 
 **Therefore, three things are outside the guarantee by construction, and a
 reader has to find them by hand.**
@@ -636,20 +677,64 @@ Source defects the qualification found. **None of them is fixed here.**
   and `presentAskSheet` (`:500-501`) writes `askModel` and `showAskSheet` in the
   same tick. When SwiftUI evaluates the sheet body before it has observed the
   model write, the sheet presents with no content — no navigation bar, no input
-  field — and does not recover. Intermittent, and reported as each revision
-  measured it rather than carried forward: **0 of 4** at `a55642a`, **0 of 4**
-  at `8b706ca`, **2 of 4 runs** at `da494cf` (1 of the 3 `--repeat 3` runs plus
-  the `--reduced` run), **3 of 4** at `e1126c6`, and **3 of 4** again at the
-  revision certified here — all three default runs, presenting only under
-  `--reduced`. A race that did not fire is not a race that was fixed, and one
-  that fired is not a regression: nothing in `BookDetailView` has changed across
-  the five. The row stays and each count says which revision it came from.
+  field — and does not recover.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
   which cannot present without its model.
 - **Effect on this package:** the matrix bounds the wait and records
   `Ask: … did not present its content` in the certificate rather than retrying
   the tap (which would hide it) or failing the lane (which would report a
   LibraryFeature race as an accessibility regression).
+
+**Incidence — measured per revision, never carried forward.** A race that did
+not fire is not a race that was fixed, and one that fired is not a regression:
+`BookDetailView` has not changed across any revision below, so these are
+repeated measurements of one defect and not a history of it. The ledger is the
+**only** place on this page that states an incidence, and that is enforced.
+Round 4 stated it in three places and two of them disagreed about the same
+certified revision — the finding said "3 of 4" while the results section said
+"2 of 4", because the finding's count had been carried forward from `38e1709`
+and reworded as "again at the revision certified here". `IncidenceLedgerTests`
+in `scripts/tests/test_ci_accessibility_lane.py` now fails on a second copy
+anywhere on the page, and on any entry that does not name the revision it was
+measured at.
+
+<!-- BEGIN AX-02-F5 INCIDENCE LEDGER -->
+| Revision | Incidence | Protocol |
+|---|---|---|
+| `da494cf` | 2 of 4 runs | `--repeat 3` then `--reduced` |
+| `8b706ca` | 0 of 4 runs | `--repeat 3` then `--reduced` |
+| `a55642a` | 0 of 4 runs | `--repeat 3` then `--reduced` |
+| `e1126c6` | 3 of 4 runs | `--repeat 3` then `--reduced` |
+| `38e1709` | 3 of 4 runs | `--repeat 3` then `--reduced` |
+| `bb6a9ec` | 1 of 4 runs | `--repeat 3` then `--reduced` |
+| `10fa4bf` | 2 of 4 runs | `--repeat 3` then `--reduced` |
+| `6a9d644` | 1 of 1 run | `--reduced` only — the clean-tree confirmation |
+<!-- END AX-02-F5 INCIDENCE LEDGER -->
+
+Rows are in commit order, and each is the number that revision's own results
+section measured — not the number the finding carried, which is the copy that
+went stale. **The revision this commit creates has no row yet**: a results
+section can only be committed after the runs it reports, so its incidence is
+added by the documentation commit that follows, in this table and nowhere else.
+
+**How a row is produced**, because a count with no command behind it is a
+recollection:
+
+```sh
+scripts/accessibility-matrix.sh --repeat 3   # runs 1-3, default settings
+scripts/accessibility-matrix.sh --reduced    # run 4
+# Both must have ended on their own post-condition line — 3/3 and 1/1, exit 0 —
+# leaving 12 certificates (4 runs x 3 certifying classes) in the output
+# directory. Only the catalog class certifies Ask, so the number of
+# certificates naming the miss IS the number of runs that missed:
+grep -l 'the Ask sheet did not present its content' \
+  "$OUT"/certificate-*.txt | wc -l     # $OUT is the lane's output directory,
+                                       # printed on every run line
+```
+
+An aborted protocol produces no row. A run whose certificates are missing
+because the runner restarted has not measured Ask either way, and counting the
+files it did emit would silently read as "the race did not fire".
 
 ### AX-02-F6 — the hermetic stub serves a quiz session no client can submit
 
@@ -769,9 +854,14 @@ offers". Both numbers, because they are two different things and one word for
 both is how a certificate once came to say "12 sites" over a source holding 17
 of them: 28 is the length of the record, `(file, mechanism)` pairs, and 33 is
 how many places the hand-verifier below has to visit. **Sixteen of those 33 were
-added at `109dcb9`** by widening the derivation, and none of them has been
-verified — see "The worklist, at the certified revision". This revision adds no
-row and removes none; it changes what the lane bounds, not what the gate sees.
+added at `bb6a9ec`** — the commit that widened the derivation and is the only
+one that has touched the inventory since
+(`git log -- scripts/accessibility-custom-actions-inventory.txt`); `109dcb9`,
+which this page named until now, is the documentation commit that reported it
+and changed no row. **None of the sixteen has been hand-verified**, three of
+them sit on certified surfaces, and that is unchanged by this revision — see
+"The worklist, at the certified revision". This revision adds no row and removes
+none; it changes what the page says about the gate, not what the gate sees.
 
 Every certificate also carries the whole bounded set —
 `bounds: worklist 300s, simctl 120s (every call), boot 300s, build 2400s,
@@ -784,7 +874,7 @@ emitted fewer certificates than runs × certifying classes, fails there.
 
 | Test | Surfaces | Verdict | Routed | Selection groups | Not certified |
 |---|---|---|---|---|---|
-| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in two of the four runs, 1 in the second default run and 1 in the `--reduced` run — Ask did not present there (AX-02-F5) |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 1 in the second default run and 1 in the `--reduced` run, 0 in the other two — Ask did not present there (AX-02-F5, whose ledger is where the count for this revision is stated) |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
 | `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
@@ -830,16 +920,14 @@ SUCCEEDED **`, exit 0 (39 s against warm derived data). Only this paragraph and
 the sentence above it were added afterwards; everything the lane executes is
 byte-identical across `10fa4bf`, `6a9d644` and this commit.
 
-**AX-02-F5 reproduced at this revision, in 2 of the 4 runs:** the Ask sheet did
-not present its content within the bounded 20 s in the second default run or in
-the `--reduced` run, and did present in the first and third default runs.
-Against 0 of 4 at `a55642a`, 0 of 4 at `8b706ca`, 2 of 4 at `da494cf`, 3 of 4 at
-`e1126c6`, 3 of 4 at `38e1709` and 1 of 4 at `bb6a9ec` — on source that has not
-changed in `BookDetailView` across any of them, and which this revision does not
-touch either. That is what
-a race looks like measured six times, and it is why the row is kept when it
-barely fires: each count says which revision it came from, and none of them is
-an estimate.
+**AX-02-F5 reproduced at this revision:** the Ask sheet did not present its
+content within the bounded 20 s in the second default run or in the `--reduced`
+run, and did present in the first and third default runs. **The count is that
+list's length, and it is stated in the AX-02-F5 ledger and nowhere else** —
+including not here, because this is the section that used to restate it and the
+two copies disagreed. The ledger also carries every earlier revision's count,
+which is what makes "a race measured repeatedly on unchanged source" a claim a
+reader can check rather than a characterisation.
 
 **No aborted run at this revision.** The last one is kept here rather than
 dropped, because a lane that reports its aborts only when it has none is not
@@ -1133,7 +1221,8 @@ A gate that hangs reports nothing; it must fail instead.
 ```
 
 Reverted immediately after; the same tests are green on the lane as it stands,
-together with the rest of the file (40 tests at this revision, 34 at `109dcb9`).
+together with the rest of the file (45 tests at this revision, 40 at `6a9d644`,
+34 at `109dcb9`).
 `bounded_run` is pinned the same way, by running it over a command that outlives
 its bound (`bounded_run 2 probe sleep 600` → 124 in ~2 s) and over one that exits
 143 on its own (→ 143, not 124, because the kill is recorded rather than
@@ -1269,6 +1358,41 @@ any lane script reintroduces `$(bounded_run …)`.
 > (`Ld …/ChapterFlowUITests.xctest/ChapterFlowUITests`, and `…/ChapterFlow.app`
 > for the source perturbation in **1**) and whose failure text names the exact
 > perturbation. Read a single post-build run with suspicion.
+
+**14. The page's own arithmetic, seen red against the page as it stood.** These
+are the only red proofs here that need no build, because what they check is this
+document. All five were run against `affcfe7` — this file exactly as it was
+before this revision — by restoring that content and running the new tests over
+it. Five failures, one per guard:
+
+- `test_no_prose_in_the_document_states_a_different_pattern_count` reported the
+  number the page then put in front of the word (the one in the heading of this
+  section's complaint) as not being in `{'11', 'eleven'}`, and named the gate's
+  count in the message.
+- `test_the_document_names_which_patterns_carry_the_worklist` — no such block
+  existed, so nothing said which patterns find nothing.
+- the three `IncidenceLedgerTests` — no AX-02-F5 ledger existed, so every
+  measured count on the page was unguarded.
+
+The duplicate guard was seen red in the other direction too, on the way to this
+revision: with the ledger in place but the two old sentences still standing,
+`test_an_incidence_is_stated_in_exactly_one_place` failed with a two-element
+list naming each surviving copy — its line number and the exact words it held,
+at what were then lines 877 (the verdict table's *Not certified* cell) and 923
+(the results section) — against an expected empty list. That is precisely the
+state the round-4 page shipped in, and precisely the thing no reader is now
+required to notice.
+
+**Every failure above is described rather than pasted, and that is a property of
+the guards, not squeamishness.** Both match **anywhere in the file, fenced code
+included**, so a verbatim paste of either failure would re-introduce the exact
+text it objects to and turn the page red. The alternative — exempting fenced
+blocks — would leave a hole precisely where certificate output gets quoted,
+which is where these numbers live. The cost is that this one section paraphrases
+its own evidence; the two commands that reproduce it are
+`git show affcfe7:docs/ACCESSIBILITY-MATRIX.md > docs/ACCESSIBILITY-MATRIX.md`
+and `python3 -m unittest scripts.tests.test_ci_accessibility_lane`, followed by
+restoring the file.
 
 ### The graded quiz result
 
