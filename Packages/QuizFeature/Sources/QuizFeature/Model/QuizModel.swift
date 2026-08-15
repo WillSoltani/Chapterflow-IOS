@@ -2,7 +2,6 @@ import Foundation
 import Observation
 import Models
 import CoreKit
-@preconcurrency import Network
 
 /// Observable model driving the server-authoritative quiz experience.
 @Observable
@@ -77,18 +76,28 @@ public final class QuizModel {
     private let repository: any QuizRepository
     private let analytics: any AnalyticsClient
     private let workPermit: SessionWorkPermit
-    @ObservationIgnored private var connectivityMonitor: NWPathMonitor?
+    /// The NET-02 reachability probe: a point-in-time read of the ONE shared
+    /// path monitor, never a monitor of this model's own.
+    @ObservationIgnored private var isConnected: @Sendable () -> Bool
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var draftRevision = 0
 
+    /// - Parameter isConnected: the reachability probe. Tests inject a
+    ///   deterministic one; production adopts the composition root's shared
+    ///   `ReachabilityService` through ``adoptConnectivityProbe(_:)``, because
+    ///   SwiftUI builds this model before `@Environment` can be read. In the
+    ///   app, ``QuizView`` adopts that service before it publishes anything; the
+    ///   `true` default survives only where there is no service to adopt —
+    ///   previews and render guards, which mount the view bare.
     public init(
         bookId: String,
         chapterNumber: Int,
         tone: ToneKey? = nil,
         repository: any QuizRepository,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
-        analytics: any AnalyticsClient = NoopAnalyticsClient()
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        isConnected: @escaping @Sendable () -> Bool = { true }
     ) {
         self.bookId = bookId
         self.chapterNumber = chapterNumber
@@ -96,29 +105,37 @@ public final class QuizModel {
         self.repository = repository
         self.workPermit = workPermit
         self.analytics = analytics
+        self.isConnected = isConnected
+    }
+
+    // MARK: - Connectivity
+
+    /// Adopts the composition root's shared reachability probe and publishes it.
+    ///
+    /// Replaces the probe rather than starting an observer, so calling it twice
+    /// leaks nothing: there is no monitor, no queue and no handler to cancel.
+    /// The previous implementation built a `Network` path monitor per call and
+    /// dropped the earlier one without cancelling it — a duplicate of the single
+    /// shared `ReachabilityService` monitor, and a leak on the second call.
+    public func adoptConnectivityProbe(_ probe: @escaping @Sendable () -> Bool) {
+        isConnected = probe
+        refreshConnectivity()
+    }
+
+    /// Re-reads the probe and publishes it. The only production writer of
+    /// ``isOnline`` (the `#if DEBUG` preview injector at the bottom of this file
+    /// is the other, and never compiles into a release build).
+    public func refreshConnectivity() {
+        guard let ticket = try? workPermit.begin() else { return }
+        try? workPermit.commit(ticket) {
+            isOnline = isConnected()
+        }
     }
 
     // MARK: - Lifecycle
 
-    public func startConnectivityMonitor() {
-        let monitor = NWPathMonitor()
-        connectivityMonitor = monitor
-        let queue = DispatchQueue(label: "com.chapterflow.quiz.connectivity", qos: .utility)
-        monitor.pathUpdateHandler = { [weak self] path in
-            let connected = path.status == .satisfied
-            Task { @MainActor [weak self] in
-                guard let self, let ticket = try? self.workPermit.begin() else { return }
-                try? self.workPermit.commit(ticket) {
-                    self.isOnline = connected
-                }
-            }
-        }
-        monitor.start(queue: queue)
-    }
-
-    public func stopConnectivityMonitor() {
-        connectivityMonitor?.cancel()
-        connectivityMonitor = nil
+    /// Stops the account-scoped background work this model owns.
+    public func stopBackgroundWork() {
         eventTask?.cancel()
         eventTask = nil
     }

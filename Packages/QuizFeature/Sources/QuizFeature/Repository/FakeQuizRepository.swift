@@ -9,7 +9,6 @@ public actor FakeQuizRepository: QuizRepository {
 
     public var quizStub: QuizResponse?
     public var submitStub: QuizAttemptResult?
-    public var checkStub: QuizCheckResult?
     public var forcedError: AppError?
     public var submitError: AppError?
     public var draftError: QuizDraftError?
@@ -31,7 +30,6 @@ public actor FakeQuizRepository: QuizRepository {
     public init(
         quiz: QuizResponse? = nil,
         submitResult: QuizAttemptResult? = nil,
-        checkResult: QuizCheckResult? = nil,
         error: AppError? = nil,
         offlineSubmit: Bool = false,
         restoredAnswers: [String: String] = [:],
@@ -39,7 +37,6 @@ public actor FakeQuizRepository: QuizRepository {
     ) {
         self.quizStub = quiz
         self.submitStub = submitResult
-        self.checkStub = checkResult
         self.forcedError = error
         self.simulateOfflineSubmit = offlineSubmit
         self.restoredAnswers = restoredAnswers
@@ -124,12 +121,6 @@ public actor FakeQuizRepository: QuizRepository {
         if let submissionOutcome { return submissionOutcome }
         guard let stub = submitStub else { throw AppError.notFound }
         return .graded(stub, draftCleared: true)
-    }
-
-    public func check(bookId: String, n: Int, questionId: String, choiceId: String) async throws -> QuizCheckResult {
-        if let e = forcedError { throw e }
-        guard let stub = checkStub else { throw AppError.notFound }
-        return stub
     }
 
     public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {

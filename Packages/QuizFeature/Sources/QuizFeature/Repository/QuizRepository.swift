@@ -75,14 +75,6 @@ public protocol QuizRepository: Sendable {
         responses: [QuizAnswerSubmission]
     ) async throws -> QuizSubmissionOutcome
 
-    /// Checks a single answer in real-time (for step-through quiz modes only).
-    func check(
-        bookId: String,
-        n: Int,
-        questionId: String,
-        choiceId: String
-    ) async throws -> QuizCheckResult
-
     /// Posts a quiz lifecycle event for analytics (fire-and-forget; allowed to throw).
     func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws
 }

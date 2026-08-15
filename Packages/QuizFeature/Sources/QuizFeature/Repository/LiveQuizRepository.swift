@@ -427,22 +427,7 @@ public actor LiveQuizRepository: QuizRepository {
         }
     }
 
-    // MARK: - Check / event (online-only)
-
-    public func check(
-        bookId: String,
-        n: Int,
-        questionId: String,
-        choiceId: String
-    ) async throws -> QuizCheckResult {
-        let endpoint = try Endpoints.checkQuizAnswer(
-            bookId: bookId,
-            n: n,
-            questionId: questionId,
-            choiceId: choiceId
-        )
-        return try await client.send(endpoint)
-    }
+    // MARK: - Event (online-only)
 
     public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {
         guard isConnected() else { return }

@@ -26,8 +26,24 @@ MANIFEST_SCHEMA = "chapterflow-ios-native-inventory-v2"
 IOS_REPOSITORY = "WillSoltani/Chapterflow-IOS"
 SOURCE_MAPPING_PATH = "contracts/native-ios/v1/ios-native-contract-inventory-source.json"
 GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
-EXPECTED_OPERATION_COUNT = 83
-EXPECTED_PRODUCER_COUNT = 92
+# Fail-closed census of the hand-owned mapping. It moves ONLY when a producer
+# is deliberately added or removed, in the same change.
+#
+# 83 -> 82 operations, 92 -> 91 producers (WP-CONTRACT-04): the quiz-check.post
+# record was removed with its producer. Endpoints.checkQuizAnswer aimed at
+# /book/books/{bookId}/chapters/{n}/quiz/check, which the deployed backend does
+# not serve, and had no production caller, so it was deleted rather than
+# re-pointed — see the quiz-check.post entry in
+# contracts/native-ios/v1/contract-drift-ledger.json. Leaving the census at 92
+# would have made this generator refuse to run at all on a mapping that is now
+# correct. matrixRowCount is unchanged: quiz.get and quiz-event.post still
+# occupy the quiz-load-check-events row.
+#
+# .github/workflows/pr-v2.yml pins the same census against the COMMITTED
+# manifest, which is deliberately still at 83/92 (see regenerationDebt in the
+# ledger); those two sites move when the regenerated manifest lands, not before.
+EXPECTED_OPERATION_COUNT = 82
+EXPECTED_PRODUCER_COUNT = 91
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(

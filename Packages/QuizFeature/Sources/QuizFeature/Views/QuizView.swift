@@ -31,6 +31,11 @@ public struct QuizView: View {
     public let onQuizPassed: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// The ONE shared path monitor, injected by the composition root
+    /// (`AppRootView` puts it in the environment). Optional so a preview or a
+    /// render-guard test that mounts this view bare does not trap; when it is
+    /// absent the model keeps its injected probe and this view adopts nothing.
+    @Environment(ReachabilityService.self) private var reachability: ReachabilityService?
 
     public init(
         bookId: String,
@@ -63,11 +68,19 @@ public struct QuizView: View {
                 #endif
         }
         .task {
-            model.startConnectivityMonitor()
+            if let reachability {
+                model.adoptConnectivityProbe { reachability.isConnectedSync }
+            }
             await model.load()
         }
+        // The shared service publishes every path change; re-reading the probe
+        // here is what keeps the offline banner and the primary action honest
+        // while the sheet stays open, without this screen owning a monitor.
+        .onChange(of: reachability?.isConnected) { _, _ in
+            model.refreshConnectivity()
+        }
         .onDisappear {
-            model.stopConnectivityMonitor()
+            model.stopBackgroundWork()
         }
         .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
     }
