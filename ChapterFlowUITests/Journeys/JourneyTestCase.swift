@@ -153,9 +153,11 @@ class JourneyTestCase: CFUITestCase {
             - WP-READER-STALL-01, with the reader fixed: this journey reads the \
               whole chapter by dragging, reaches the chapter-end CTA at 85 \
               percent read, opens the quiz and loads its questions ("You become \
-              approximately 37× better" is on screen) — and fails at 28.2 s on \
+              approximately 37× better" is on screen) — and fails at 25.4 s on \
               "An unanswered quiz must not offer a submittable action", one \
-              assertion earlier than WP-AX-02's, on the same branch.
+              assertion earlier than WP-AX-02's, on the same branch. Re-measured \
+              with this constant flipped on the revision that carries this \
+              comment, so the number is this tree's and not an inherited one.
 
             The reader half of this journey is not skipped with it: the drag \
             path is read end to end by \

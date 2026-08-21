@@ -488,7 +488,7 @@ have.
 
 | | Before (LazyVStack) | After (VStack) |
 |---|---|---|
-| Journey outcome | wedged; killed at the 300 s allowance | **runs to the quiz**, 28.2 s |
+| Journey outcome | wedged; killed at the 300 s allowance | **runs to the quiz**, 28.2 s (at the revision that fixed the stall; 25.4 s re-measured on the current one) |
 | Geometry evaluations | 8 578 852, +27 000/s, unbounded | **9 747, stable** |
 | `reportVisibleTopBlock` | frozen at 5 | 19 |
 | Main thread | 100 % in SwiftUI layout | idle between drags |
@@ -852,9 +852,12 @@ server` in *every* state of the attempt, answered or not.
 not a second finding.** With the reader fixed,
 `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz` reads
 the whole chapter by dragging, reaches the chapter-end CTA at 85 % read, opens
-the quiz and loads its questions — and fails at **28.2 s** on "An unanswered quiz
-must not offer a submittable action", i.e. one assertion *earlier* than
-WP-AX-02's 20 s wait for an enabled `Submit Quiz`, on the same branch. That
+the quiz and loads its questions — and fails at **25.4 s** on "An unanswered quiz
+must not offer a submittable action" (`CentralLoopJourneyTests.swift:171`), i.e.
+one assertion *earlier* than WP-AX-02's 20 s wait for an enabled `Submit Quiz`,
+on the same branch. Re-measured on the current revision with
+`runsJourneysBlockedByAX02F6 = true`, so it is this tree's number; the first
+measurement of it, at an earlier revision of this package, was 28.2 s. That
 widens AX-02-F6 from "an answered quiz cannot be submitted" to "the attempt is
 never in a submittable state at all"; it does not make it a different defect.
 

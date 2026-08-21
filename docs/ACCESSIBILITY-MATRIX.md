@@ -752,8 +752,11 @@ too, which is why the commands above pin one directory to one protocol.
 - **Owner:** `ChapterFlow/TestSupport` — `CFStubRoutes.quiz`
   (`CFStubRoutes.swift:220`), with `Packages/QuizFeature` owning the behaviour
   the fixture is measured against.
-- **Failing expectation:** on a lane that controls the server, an answered quiz
-  can be submitted, so the graded surface is reachable and certifiable.
+- **Failing expectation:** on a lane that controls the server, an attempt
+  reaches a submittable state at all — so an answered quiz can be submitted and
+  the graded surface is reachable and certifiable. Widened from "an answered
+  quiz can be submitted" when the unanswered half was measured too; see
+  "Widened, not duplicated" below.
 - **Evidence:** the stub's quiz payload carries `sessionId` and `questions` and
   **no `attemptNumber`, no `status` and no `nextAttemptNumber`**. `QuizModel`
   requires all three (`sessionCanSubmit`, `QuizModel.swift:468-476`), so
@@ -778,7 +781,8 @@ too, which is why the commands above pin one directory to one protocol.
   and names it (`JourneyTestCase.skipBlockedByAX02F6`); it was previously
   skipped under `READER-SCROLL-STALL`, which WP-READER-STALL-01 has since fixed.
 - **Widened, not duplicated.** WP-READER-STALL-01 measured the unanswered half
-  independently — iPhone 17 Pro / iOS 26.5, this lane, failing at **28.2 s** —
+  independently — iPhone 17 Pro / iOS 26.5, this lane, failing at **25.4 s** at
+  `CentralLoopJourneyTests.swift:171` —
   and first filed it as a separate finding of its own with the owner unassigned.
   That entry has been withdrawn (see docs/PerfBudget.md, "WITHDRAWN duplicate")
   and its measurement folded in here, because it is this defect through this
