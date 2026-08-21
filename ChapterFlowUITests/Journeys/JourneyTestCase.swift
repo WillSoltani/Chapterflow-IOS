@@ -91,49 +91,49 @@ class JourneyTestCase: CFUITestCase {
         budget.start()
     }
 
-    /// Flip to `true` to run the journeys blocked by `READER-SCROLL-STALL`.
+    /// Flip to `true` to run the journey blocked by `QUIZ-SUBMIT-STATE-LABEL`.
     ///
-    /// The reader's *position* defects are fixed (WP-READER-SEEK-01): every
-    /// product path that moves the reader — a seek, a jump to a note, a page
-    /// turn — now reports the block it actually landed on, and
-    /// ``ReaderPositionPathsJourneyTests`` runs unconditionally to prove it, and
-    /// ``ExactResumeJourneyTests/testTheExactReadPositionSurvivesRelaunch()`` —
-    /// re-routed onto the jump-to-note path — proves the restore half.
+    /// Everything this constant used to gate about the *reader* is fixed. The
+    /// position defects went with WP-READER-SEEK-01, and the drag itself —
+    /// `READER-SCROLL-STALL`, which wedged the app's main thread inside SwiftUI
+    /// layout for a sustained drag — went with WP-READER-STALL-01. Reading a
+    /// whole chapter with a finger, to the chapter-end CTA, now runs in this
+    /// lane: ``ReaderPositionPathsJourneyTests/testReadingTheChapterByDraggingCarriesTheReaderToItsEnd()``.
     ///
-    /// What is still open is the **gesture** path: a sustained drag over the
-    /// reading column wedges the app's main thread inside SwiftUI layout. What
-    /// is left blocked is what genuinely needs that gesture — reading to the
-    /// chapter-end quiz CTA — so this constant now gates one journey, by one
-    /// named defect, and by nothing to do with the position signal.
-    static let runsJourneysBlockedByScrollStall = false
+    /// What is left blocked is one step further on, on the quiz, and it is named
+    /// and measured below.
+    static let runsJourneysBlockedByQuizSubmitState = false
 
     /// Skips a journey a product defect currently makes impossible, naming it.
     ///
     /// Never used to skip something that merely fails: `flow` must be blocked by
     /// a defect that is reported and reproducible, and the message has to carry
     /// enough for the next reader to reproduce it without this file.
-    func skipBlockedByScrollStall(_ flow: String) throws {
-        guard !Self.runsJourneysBlockedByScrollStall else { return }
+    func skipBlockedByQuizSubmitState(_ flow: String) throws {
+        guard !Self.runsJourneysBlockedByQuizSubmitState else { return }
         throw XCTSkip(
             """
-            BLOCKED by product defect READER-SCROLL-STALL (docs/PerfBudget.md) \
-            — \(flow).
+            BLOCKED by product defect QUIZ-SUBMIT-STATE-LABEL \
+            (docs/PerfBudget.md) — \(flow).
 
-            A sustained upward drag over the reading column stops the app's main \
-            thread responding and it does not come back: XCUI reports "process \
-            main thread busy for 30.0s" and the driver was still waiting 4½ \
-            minutes later, 4 runs of 4. A `sample` during the stall shows 100 % \
-            of the main thread inside SwiftUI layout, re-measuring the block \
-            list combinatorially. That is a reader-performance work package, not \
-            a position one.
+            Measured on iPhone 17 Pro / iOS 26.5, this lane, with the reader \
+            fixed: the journey now reads the whole chapter by dragging, reaches \
+            the chapter-end CTA at 85 percent read, opens the quiz and loads its \
+            questions ("You become approximately 37× better" is on screen) — and \
+            then fails at 28.2 s on "An unanswered quiz must not offer a \
+            submittable action". The quiz's sticky control is not labelled \
+            "Submit — 0 of 2 answered" on a freshly loaded, unanswered attempt, \
+            which is the label `QuizView.submitAccessibilityLabel` gives it only \
+            when its primary action is `.submit`. Which action it actually \
+            offers in this lane, and whether that is right, is a QuizFeature \
+            question and is NOT in WP-READER-STALL-01's write roots.
 
-            The position defects these journeys were also blocked by — \
-            READER-SEEK-DEAD and READER-PAGEMODE-POSITION-DEAD — are FIXED. \
-            Every seek and every page turn now reports the block the reader \
-            actually landed on, proved end to end and with no seam by \
-            ``ReaderPositionPathsJourneyTests``, which runs in this lane.
+            The reader half of this journey is not skipped with it: the drag \
+            path is read end to end by \
+            ``ReaderPositionPathsJourneyTests/testReadingTheChapterByDraggingCarriesTheReaderToItsEnd()``, \
+            which runs in this lane and asserts the same 85 percent gate.
 
-            To reproduce: set `runsJourneysBlockedByScrollStall = true` in \
+            To reproduce: set `runsJourneysBlockedByQuizSubmitState = true` in \
             JourneyTestCase.swift and run this test.
             """
         )

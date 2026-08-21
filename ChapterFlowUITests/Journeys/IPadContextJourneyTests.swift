@@ -16,9 +16,10 @@ import XCTest
 /// shortcuts are hosted by `IPadKeyboardShortcutsView`, and the reader's
 /// contents *sidebar* only exists at regular width. On an iPhone simulator
 /// there is no such surface to assert against, so these skip with the idiom
-/// named. That is the same distinction `JourneyTestCase.skipBlockedByScrollStall`
-/// draws from the other side: this skip means "this device is not the subject",
-/// not "the subject is broken".
+/// named. That is the same distinction a defect skip draws from the other side:
+/// this skip means "this device is not the subject", not "the subject is
+/// broken" — and a defect skip has to name a reported, reproducible defect, so
+/// it goes when the defect does.
 ///
 /// ## What was failing when this file was written
 ///
@@ -564,9 +565,11 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// opening through a real product path, returning the position the product
     /// measured afterwards.
     ///
-    /// The jump-to-note path is used because it is the one seam-free way to move
-    /// this reader that is not blocked by `READER-SCROLL-STALL`, and it is
-    /// already proven end to end by ``ReaderPositionPathsJourneyTests``. Moving
+    /// The jump-to-note path is used because it is the cheapest seam-free way to
+    /// move this reader — one tap rather than a chapter of drags — and it is
+    /// already proven end to end by ``ReaderPositionPathsJourneyTests``. (It was
+    /// adopted while `READER-SCROLL-STALL` still wedged the drag; that is fixed,
+    /// and this journey is about iPad context, not about the gesture.) Moving
     /// first is what makes the durability assertions non-vacuous: a reader still
     /// at the chapter opening reports the opening percentage whether the app
     /// preserved anything or reset to the top.

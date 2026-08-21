@@ -36,6 +36,16 @@ struct ReaderScrollColumn: View {
     /// reader's position sink instead of merely rendering.
     let reportTopBlock: (Int) -> Void
 
+    /// The column's own frame in the window, measured where the column is built
+    /// and handed down to every block.
+    ///
+    /// It changes when the *column* moves — chrome showing or hiding, a rotation
+    /// — and not while the reader scrolls inside it, so this is not a per-scroll
+    /// write. Measuring it here rather than letting each block resolve a
+    /// coordinate space named on the scroll view is what keeps sizing the column
+    /// convergent; see ``ReaderTopBlockProbe``.
+    @State private var columnFrame: CGRect = .zero
+
     var body: some View {
         let currentVariant = model.selectedVariant.rawValue
         let currentTone = model.selectedTone.rawValue
@@ -50,10 +60,15 @@ struct ReaderScrollColumn: View {
                         model.switchVariant(VariantKey(rawValue: vk), currentTopIndex: model.currentTopBlockIndex)
                         model.switchTone(ToneKey(rawValue: tk), currentTopIndex: model.currentTopBlockIndex)
                     },
+                    columnFrame: columnFrame,
                     onBlockCrossedTop: reportTopBlock
                 )
             }
-            .coordinateSpace(ReaderTopBlockProbe.coordinateSpace)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                columnFrame = frame
+            }
             .background(appearance.colors.pageBg)
             .readerAppearance(appearance)
             .task(id: model.pendingScrollAnchor) { await seek(proxy) }

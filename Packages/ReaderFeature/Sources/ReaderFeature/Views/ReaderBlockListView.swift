@@ -12,9 +12,9 @@ import DesignSystem
 /// to move the reader across content switches, seeks and restores.
 ///
 /// **Where the reader is, is measured here.** When `onBlockCrossedTop` is
-/// supplied, every block watches its own rendered frame inside
-/// ``ReaderTopBlockProbe/coordinateSpace`` and reports itself the moment it
-/// comes to occupy the column's top reading line. That is the only honest source for
+/// supplied, every block watches its own rendered frame in the window and
+/// reports itself the moment it comes to occupy the reading line of
+/// ``columnFrame``. That is the only honest source for
 /// the position: `.scrollPosition(id:)` does not republish when a programmatic
 /// `scrollTo` moves the content, so every seek in the app used to move the
 /// reader while the product recorded that they had not moved (`READER-SEEK-DEAD`).
@@ -27,26 +27,60 @@ struct ReaderBlockListView: View {
     var annotationModel: AnnotationModel?
     /// Called when the user taps a cross-variant badge to switch depth/tone.
     var switchToVariantTone: ((String, String) -> Void)?
+    /// The reading column's own frame in the window, measured where the column
+    /// is built (``ReaderScrollColumn``) and handed down so each block can tell
+    /// whether it is the one on the reading line.
+    ///
+    /// `.zero` for lists that are not the reader's own scrolling column, which
+    /// report nothing — and is also what stops a block reporting before the
+    /// column has been laid out at all.
+    var columnFrame: CGRect = .zero
     /// Called with a block's index when that block comes to occupy the top
     /// reading line of the scrolling column it is rendered in.
     ///
     /// `nil` for lists that are not the reader's own scrolling column (previews,
     /// `ReaderContentView`, a paginated page), which have no position to report
-    /// and no named coordinate space to measure against.
+    /// and no column to measure against.
     var onBlockCrossedTop: ((Int) -> Void)?
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(blocks.indices, id: \.self) { index in
                 blockRow(index: index, block: blocks[index])
                     .padding(.horizontal, .cfSpacing24)
                     .id(index)
-                    .reportsTopBlock(index: index, report: onBlockCrossedTop)
+                    .reportsTopBlock(index: index, inColumn: columnFrame, report: onBlockCrossedTop)
             }
         }
         .padding(.vertical, ReaderTopBlockProbe.columnTopInset)
+        .padding(.bottom, endGutter)
         .frame(maxWidth: 680)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Empty column below the last block, so that **every** block — including
+    /// the last — can be brought to the reading line.
+    ///
+    /// Without it the tail of a chapter is unreachable by the position rule: the
+    /// column stops scrolling once the last block's bottom edge is on screen,
+    /// and whatever is still below the reading line at that moment can never be
+    /// measured. Measured on the journey fixture (25 blocks, iPhone 17 Pro):
+    /// scrolling to the very end left the reader recorded at **45 percent read**
+    /// and stuck there, because the last screenful is a dense run of short
+    /// prompts — so the chapter-end CTA, gated on 85 %, could not be reached by
+    /// reading, and a reader who finished the chapter resumed in the middle of
+    /// it.
+    ///
+    /// One column-height less the inset is exactly the space that guarantees it
+    /// for a block of any height, and it is the end-of-chapter gutter a paged
+    /// reader has anyway — the chapter-end CTA is drawn over it.
+    ///
+    /// Zero for lists that are not the reader's own scrolling column: a
+    /// paginated page must not grow a screen of blank space, and a preview has
+    /// no column to measure.
+    private var endGutter: CGFloat {
+        guard onBlockCrossedTop != nil else { return 0 }
+        return max(0, columnFrame.height - ReaderTopBlockProbe.columnTopInset)
     }
 
     // MARK: - Block row (with or without annotation wrapper)

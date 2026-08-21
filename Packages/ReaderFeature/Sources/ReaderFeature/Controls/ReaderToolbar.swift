@@ -13,7 +13,6 @@ import Persistence
 /// — no network call is made.
 public struct ReaderToolbar: View {
     private let model: ReaderControlsModel
-    private let currentTopIndex: Int
     private let navModel: ChapterNavModel?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,13 +20,29 @@ public struct ReaderToolbar: View {
 
     public init(
         model: ReaderControlsModel,
-        currentTopIndex: Int,
         navModel: ChapterNavModel? = nil
     ) {
         self.model = model
-        self.currentTopIndex = currentTopIndex
         self.navModel = navModel
     }
+
+    /// The block a depth or tone switch has to preserve, read **at the moment
+    /// the switch is tapped**.
+    ///
+    /// Deliberately not an `Int` passed in from the reading surface. That made
+    /// the surface's own `body` read `currentTopBlockIndex`, so every measured
+    /// position report — one per block crossed during a drag — invalidated
+    /// `ReaderControlSurface` and rebuilt the whole reading column under the
+    /// moving finger. Read inside the button's action instead, it is not a body
+    /// dependency at all, and it is the block the reader is on when they tap
+    /// rather than the one they were on when the toolbar was last built.
+    ///
+    /// Measured (WP-READER-STALL-01, docs/PerfBudget.md): with this and the
+    /// header split below in place, the column's body is built **once** for a
+    /// whole reading session instead of once per block crossed. That is real
+    /// waste removed — and it was measured **not** to be what
+    /// `READER-SCROLL-STALL` was; the stall survived it and was fixed elsewhere.
+    private var topIndexAtTapTime: Int { model.currentTopBlockIndex }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -54,7 +69,7 @@ public struct ReaderToolbar: View {
            !recommended.isUnknown {
             VStack(spacing: 0) {
                 Button {
-                    model.switchVariant(recommended, currentTopIndex: currentTopIndex)
+                    model.switchVariant(recommended, currentTopIndex: topIndexAtTapTime)
                 } label: {
                     HStack(alignment: .top, spacing: .cfSpacing8) {
                         Image(systemName: "sparkles")
@@ -238,7 +253,7 @@ public struct ReaderToolbar: View {
             : (isRecommended ? Color.cfAccent.opacity(0.1) : Color.cfSecondaryFill)
 
         return Button {
-            model.switchVariant(variant, currentTopIndex: currentTopIndex)
+            model.switchVariant(variant, currentTopIndex: topIndexAtTapTime)
         } label: {
             HStack(spacing: 3) {
                 if isRecommended {
@@ -283,7 +298,7 @@ public struct ReaderToolbar: View {
     private func toneButton(for tone: ToneKey) -> some View {
         let isSelected = model.selectedTone == tone
         return Button {
-            model.switchTone(tone, currentTopIndex: currentTopIndex)
+            model.switchTone(tone, currentTopIndex: topIndexAtTapTime)
         } label: {
             Text(model.displayName(for: tone))
                 .font(.cfSubheadline)

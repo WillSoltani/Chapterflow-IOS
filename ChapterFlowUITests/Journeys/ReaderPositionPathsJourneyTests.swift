@@ -10,7 +10,7 @@ import XCTest
 ///
 /// | Path | Driven by | Result when this file was written |
 /// |---|---|---|
-/// | Scrolling the reading column | a real drag | wedges the main thread (`READER-SCROLL-STALL`, still open) |
+/// | Scrolling the reading column | a real drag | wedged the main thread (`READER-SCROLL-STALL`, fixed by WP-READER-STALL-01 — asserted below) |
 /// | The chapter scrubber | `adjust` / `onSeek` | dismisses the reader / never republishes the top block (`READER-SEEK-DEAD`) |
 /// | Jumping to a note from the highlights list | tapping the row | the reader IS carried; nothing is banked — measured here |
 /// | Turning pages in paginated mode | a swipe | pages really turn, nothing is banked (`READER-PAGEMODE-POSITION-DEAD`) |
@@ -59,6 +59,60 @@ import XCTest
 /// Neither needs a debug seam, which is what makes them product findings: the
 /// user can do both of these with a finger, today.
 final class ReaderPositionPathsJourneyTests: JourneyTestCase {
+
+    /// Reading the chapter the way a reader reads it — by dragging the column —
+    /// carries the reader to the end of it.
+    ///
+    /// This is the path `READER-SCROLL-STALL` made undriveable, and the lane
+    /// that keeps it driveable (WP-READER-STALL-01, docs/PerfBudget.md). Two
+    /// things it asserts, both of which the defect denied:
+    ///
+    /// 1. the drag is survivable at all — a sustained drag used to leave the
+    ///    app's main thread inside SwiftUI layout and it did not come back, so
+    ///    this journey used to end in `process main thread busy for 30.0s`
+    ///    rather than in an assertion;
+    /// 2. the reading the product reports reaches the **end** of the chapter.
+    ///    The column stops scrolling once the last block's bottom edge is on
+    ///    screen, so without an end-of-chapter gutter everything still below the
+    ///    reading line at that moment is unreachable: measured on this fixture,
+    ///    the reader ran out of chapter at **45 percent read** and stayed there.
+    ///
+    /// `readForward(until:)` stops on the product's own signal — the percentage
+    /// no longer moving — and is bounded by the block count the reader itself
+    /// reports, so a reader that stops advancing fails this in seconds instead
+    /// of scrolling forever.
+    func testReadingTheChapterByDraggingCarriesTheReaderToItsEnd() {
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.startReading()
+
+        let openedAt = robot.positionValue
+        XCTAssertFalse(
+            openedAt.isEmpty,
+            "The reader must report a position it has actually measured"
+        )
+        XCTAssertLessThan(
+            robot.positionPercent,
+            85,
+            "A chapter that opens at the end would make this journey vacuous"
+        )
+
+        robot.readForward(until: "the reader to reach the end of the chapter") {
+            self.robot.positionPercent >= 85
+        }
+
+        XCTAssertGreaterThanOrEqual(
+            robot.positionPercent,
+            85,
+            "Dragging to the end of the column must carry the reader's measured "
+                + "position to the end of the chapter"
+        )
+        XCTAssertTrue(
+            app.buttons["Take the quiz for this chapter"].exists,
+            "Reading to the end must offer the chapter-end CTA it gates on 85 percent"
+        )
+        robot.closeReader()
+    }
 
     /// The highlights list's own jump: the reader must end up at the block the
     /// note is anchored to, and the reading it reports must follow.

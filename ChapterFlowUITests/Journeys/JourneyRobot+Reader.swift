@@ -102,9 +102,10 @@ extension JourneyRobot {
     /// and it is what drives `ReaderModel.didScrollToBlock` — the same path that
     /// banks reading time and schedules the durable position write.
     ///
-    /// Currently blocked by `READER-SCROLL-STALL`; the journeys that call it are
-    /// skipped with the defect named. It is kept exactly as it would run so that
-    /// re-enabling them is one constant, not a rewrite.
+    /// This is the gesture `READER-SCROLL-STALL` used to wedge, which is why the
+    /// journeys that call it were skipped. WP-READER-STALL-01 fixed it, and
+    /// ``ReaderPositionPathsJourneyTests`` drives this path through a whole
+    /// chapter in the committed lane.
     func readForward(
         swipes: Int = 3,
         file: StaticString = #file,
@@ -287,9 +288,8 @@ extension JourneyRobot {
 
     /// Turns one page forward in paginated mode.
     ///
-    /// A horizontal swipe is what a reader does to a `TabView(.page)`; unlike
-    /// the vertical drag it does not touch the scroll-view layout that
-    /// `READER-SCROLL-STALL` wedges.
+    /// A horizontal swipe is what a reader does to a `TabView(.page)`; it does
+    /// not touch the scrolling column's layout at all.
     func turnPageForward(file: StaticString = #file, line: UInt = #line) {
         guard checkBudget("turning a page forward", file: file, line: line) else { return }
         app.swipeLeft()

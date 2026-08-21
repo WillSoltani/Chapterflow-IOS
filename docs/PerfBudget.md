@@ -406,86 +406,140 @@ No schema migration needed: the index already exists; only the query predicates 
 
 ---
 
-## Open budget violation — `READER-SCROLL-STALL` (found by WP-JOURNEY-01)
+## FIXED defect — `READER-SCROLL-STALL` (WP-JOURNEY-01 → WP-READER-STALL-01)
 
-**Budget broken.** "Main-thread stall (any) — 0 stalls > 250 ms", and with it the
+**Budget restored.** "Main-thread stall (any) — 0 stalls > 250 ms", and with it the
 reader scroll-hitch target.
 
-**Symptom.** A sustained upward drag over the reading column stops the app's main
-thread responding, and it does not come back. XCUI reports either
-`Failed to get matching snapshot: Timed out while evaluating UI query` or
-`process main thread busy for 30.0s`, and the driver was still waiting 4½ minutes
-later, when the harness tore the run down.
+**What it was.** A sustained upward drag over the reading column stopped the app's
+main thread and it did not come back. XCUI reported `App event loop idle
+notification not received`, then `Failed to get matching snapshot: ... process
+main thread busy for 30.0s`, and the journey died at its 5-minute allowance.
 
-**Where.** Reader, scroll reading mode, chapter of ~25 blocks
-(`CFStubJourneyFixtures.chapter`, whose size is a normal chapter, not an outlier).
-Reproduced 4 runs out of 4 on a clean install, iPhone 17 Pro / iOS 26.5,
-`-parallel-testing-enabled NO`, no concurrent build.
+**What actually occupied the main thread, measured.** A DEBUG counter on the
+reader's own bodies and on the per-block geometry probe, read out of `log stream`
+once a second, plus `sample` of the app process — iPhone 17 Pro simulator /
+iOS 26.5, `-parallel-testing-enabled NO`, clean install, driving
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`:
 
-**Evidence.** `sample` of the app process during the stall shows 100 % of main
-thread inside SwiftUI layout, in a deep repeating recursion:
+| Counter, during the wedge | Value |
+|---|---|
+| `ReaderBlockListView.body` | **1** — the column was built once and never rebuilt |
+| `ReaderScrollColumn.body` / `ReaderControlSurface.body` / `ReaderView.body` | 1 / 2 / 4 — frozen |
+| `reportVisibleTopBlock` | 5 — frozen, on the second drag |
+| per-block geometry evaluations | **8 578 852 and climbing ~27 000/s** |
+
+So it was never an update storm: nothing was being re-evaluated, re-decoded or
+rebuilt. `sample` says the same thing — 2 325 of 2 325 main-thread samples in one
+stack, and its cost is all in one place:
 
 ```
-GraphHost.flushTransactions → AG::Graph::UpdateStack::update
-  → RootGeometry.value.getter → _FlexFrameLayout.sizeThatFits
-    → StackLayout.…sizeChildrenGenerallyWithConcreteMajorProposal
-      → _ZStackLayout.sizeThatFits → ScrollViewLayoutComputer.Engine.sizeThatFits
-        → _FlexFrameLayout.sizeThatFits → … (repeats for the depth of the sample)
+RootGeometry.value.getter → _FlexFrameLayout.sizeThatFits (×2, the 680/∞ pair)
+  → _PaddingLayout.sizeThatFits
+    → ScrollViewLayoutComputer.Engine.sizeThatFits → ViewSizeCache.get
+      → LazyLayoutComputer.Engine.sizeThatFits
+        → LazyVStackLayout.sizeThatFits
+          → LazyStack.measureEstimates(updatingPosition:index:minor:subviews:cache:)
+            → _LazyLayout_Subviews.apply → ForEachList.applyNodes → … every realised block
 ```
 
-That shape — nested flexible frames re-proposing sizes through a scroll-view
-layout computer — is the signature of a layout that re-measures its children
-combinatorially, so cost explodes with block count rather than growing with it.
-First place to look: the double `frame(maxWidth: 680)` / `frame(maxWidth:
-.infinity)` on `ReaderBlockListView` inside `ReaderControlSurface`'s
-`ZStack` + `ScrollView`, and the per-block `AnnotatedBlock` wrapper.
+`LazyStack.measureEstimates` is a **lazy** stack estimating the height of content
+it has not laid out, from the blocks it has. The reader's blocks are wildly
+uneven — a one-line bullet next to an eight-line takeaway card — so each estimate
+disagreed with the last, the scroll view's content size moved under the estimate,
+and the two never settled. Below about five blocks realised it converged; past
+that it did not, which is exactly "wedges on the **second** drag, 2 runs of 2".
 
-**Not a test artefact.** `swipeUp(velocity: .fast)` on the app and on the scroll
-view does not scroll this reader at all (the read percentage never leaves 4 %),
-and the slider workarounds are dead ends too: `adjust(toNormalizedSliderPosition:)`
-dismisses the reader outright (see `READER-SEEK-DEAD` below), and pressing the
-slider's track does not move a SwiftUI `Slider`. In scroll mode, the only gesture
-that moves the reader is the one that wedges it. (Paging *does* carry the reader
-through the chapter without wedging anything — and banks nothing while it does;
-see `READER-PAGEMODE-POSITION-DEAD` below.)
+**The fix.** The reading column is a `VStack`, not a `LazyVStack`
+(`ReaderBlockListView`). A chapter is a bounded, known list — the journey fixture
+is ~25 blocks and the perf-budget fixture is >40 — so laying it out exactly costs
+one pass and gives the scroll view a content size that does not move. All of
+`measureEstimates` leaves the profile with it.
 
-**Still open after WP-READER-SEEK-01, re-measured.** That package removed
-`.scrollTargetLayout()` and `.scrollPosition(id:)` from the reading column (the
-position is now measured from the blocks' own rendered frames), which takes the
-`ScrollViewLayoutComputer` work the sample above is full of out of the scroll
-path. It did **not** clear the stall. Measured on the fixed reader, iPhone 17
-Pro / iOS 26.5, `-parallel-testing-enabled NO`, clean install:
+**Measured after, same lane, same device, same journey:**
 
-- `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz` wedges
-  on the **second** drag, 2 runs of 2, with the same signature: `App event loop
-  idle notification not received` at t≈14 s, then three 30 s `Find the "Chapter
-  position" Slider` retries and a failed accessibility snapshot at t≈289 s.
-- `ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch` was
-  intermittent on the same gesture: **1 run of 2 passed end to end** — three
-  drags, a banked mid-chapter position, and an exact resume across a relaunch —
-  and the other wedged inside a drag with `process main thread busy for 30.0s`.
-  That journey no longer drags: it reaches its mid-chapter position by jumping
-  to a note from the highlights list, which is a product path a finger can drive
-  and one this stall does not touch, so it now runs unconditionally and passes
-  (55.7 s). The assertion it was kept for is unchanged; only the gesture that
-  gets it mid-chapter is.
+| | Before (LazyVStack) | After (VStack) |
+|---|---|---|
+| Journey outcome | wedged; killed at the 300 s allowance | **runs to the quiz**, 28.2 s |
+| Geometry evaluations | 8 578 852, +27 000/s, unbounded | **9 747, stable** |
+| `reportVisibleTopBlock` | frozen at 5 | 19 |
+| Main thread | 100 % in SwiftUI layout | idle between drags |
 
-The passing run is worth recording: when the gesture does not stall, the drag
-path banks its position and resumes exactly, so nothing downstream of the
-gesture is broken. What remains is this layout stall alone.
+**Two supporting changes, and what each is worth.**
 
-**What it still blocks.** One journey:
-`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`, which
-has to read all the way to the chapter-end quiz CTA and can only get there by
-dragging.
+- *The reader's position is observed by a progress header, not by the screen that
+  builds the column.* `ReaderView` and `ReaderControlSurface` both read the
+  measured position in `body`, so every block the reader crossed invalidated the
+  screen that builds the reading column. Measured: it is a real waste and it is
+  gone (`ReaderBlockListView.body` = 1 for a whole session), but on its own it did
+  **not** clear the stall — the run above was taken with it already in place.
+  ``ReaderProgressHeader`` and `ReaderPositionSignalTests` pin both halves.
+- *A block's frame is measured in the window, against the column's own frame.*
+  Previously each block resolved a coordinate space **named on the scroll view it
+  was inside**, so the per-block hot path of a scroll depended on the geometry of
+  the container being sized. Measured on its own: it did not clear the stall
+  either. It is kept because it removes that dependency, because it is the shape
+  ``ReaderVisiblePageProbe`` already had to adopt for the pager, and because the
+  column frame it introduces is what the end-of-chapter gutter below is sized
+  from.
 
-**Owner.** Unassigned — still needs a reader-performance work package: capture an
-Instruments SwiftUI/Hangs trace during a scroll-to-quiz-CTA run, then flatten the
-layout (start with the double `frame(maxWidth: 680)` / `frame(maxWidth:
-.infinity)` and the per-block `AnnotatedBlock` context menus) until the stall is
-gone and the two drag-driven journeys are re-enabled. It is now the **only**
-thing blocking them: flip
-`JourneyTestCase.runsJourneysBlockedByScrollStall` to `true` to reproduce.
+---
+
+## FIXED defect — `READER-CHAPTER-TAIL-UNREACHABLE` (found by WP-READER-STALL-01)
+
+**Found by fixing the stall**, i.e. by being able to drive the drag for the first
+time. It is not a budget violation; it is filed here because the stall hid it.
+
+**Symptom.** Reading a chapter to its very end left the reader recorded at
+**45 percent read**, and stuck there: three further drags moved nothing. The
+chapter-end CTA is gated on 85 %, so on this chapter it could not be reached by
+reading at all, and a reader who had finished the chapter would resume in the
+middle of it.
+
+**Cause.** The reader's position is the block on the column's top reading line
+(WP-READER-SEEK-01, and still is). The column stops scrolling once the last
+block's bottom edge is on screen — so every block still *below* the reading line
+at that moment can never be measured. The tail of this chapter is a dense run of
+short prompts (recap, activation, three self-checks, three reflections), so
+fourteen of twenty-five blocks were below the line when scrolling ran out.
+
+**Fix.** `ReaderBlockListView` ends the reading column with a gutter of one
+column-height less the reading-line inset, so any block — including the last —
+can be brought to the reading line. The position rule is untouched. The gutter is
+zero for lists that are not the reader's own scrolling column, so a paginated page
+does not grow a screen of blank space.
+
+**Measured after:** the same journey now drags to the chapter end, the reader's
+measured position passes the 85 % gate, and the chapter-end CTA appears —
+asserted, unconditionally, by
+`ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`.
+
+---
+
+## Open defect — `QUIZ-SUBMIT-STATE-LABEL` (found by WP-READER-STALL-01)
+
+**Not a budget violation.** Filed here because it is what now blocks
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`, in place
+of `READER-SCROLL-STALL`.
+
+**Symptom.** With the reader fixed, that journey reads the whole chapter by
+dragging, reaches the chapter-end CTA at 85 % read, opens the quiz and loads its
+questions — and then fails at **28.2 s** on "An unanswered quiz must not offer a
+submittable action". The quiz's sticky control is not labelled
+`Submit — 0 of 2 answered` on a freshly loaded, unanswered attempt, which is the
+label `QuizView.submitAccessibilityLabel` gives it only when its primary action is
+`.submit`.
+
+**Not investigated here.** Which action the quiz actually offers in this lane, and
+whether that is right, is a QuizFeature question and outside WP-READER-STALL-01's
+write roots. The journey is kept whole and reports as skipped with this defect
+named (`JourneyTestCase.skipBlockedByQuizSubmitState`); the reader half of it is
+not skipped with it, because the drag is read end to end by
+`ReaderPositionPathsJourneyTests` in the same lane.
+
+**Owner.** Unassigned — a QuizFeature work package. To reproduce: set
+`runsJourneysBlockedByQuizSubmitState = true` in `JourneyTestCase.swift` and run
+that test.
 
 ---
 
@@ -514,7 +568,9 @@ the drag that `READER-SCROLL-STALL` wedges and onto the jump-to-note path, it
 reaches a mid-chapter position, is killed, relaunched, and comes back to exactly
 that position (37.3 s). Full lane on the fixed reader: **41 tests, 3 skipped, 0
 failures** in 494.2 s — the three being the two real-API smokes and the one
-journey `READER-SCROLL-STALL` still blocks. Unit-level pins that fail fast are in
+journey `READER-SCROLL-STALL` blocked at the time (see WP-READER-STALL-01
+above: that stall is fixed, and the journey is now blocked by a quiz defect
+instead). Unit-level pins that fail fast are in
 `Packages/ReaderFeature/Tests/ReaderFeatureTests/ReaderPositionSignalTests.swift`,
 including the exact geometry this defect turned on (a seek that leaves an 8 pt
 sliver of the previous block on screen must still report the block seeked to).
@@ -645,10 +701,16 @@ can reach without dragging.
 *Update after the red-team.* `testTheExactReadPositionSurvivesRelaunch` runs too
 now. It does not need the drag — only a mid-chapter position — so it takes the
 jump-to-note path the journeys above proved, and it is the only lane that
-exercises a *restore*. One journey is still skipped and still names
-`READER-SCROLL-STALL` (`JourneyTestCase.skipBlockedByScrollStall`):
+exercises a *restore*. One journey was still skipped at that point and named
+`READER-SCROLL-STALL`:
 `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`, which
 has to read all the way to the chapter-end quiz CTA.
+
+*Update after WP-READER-STALL-01.* That stall is fixed, and the drag is driven
+through a whole chapter by
+`ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`.
+The central-loop journey is still skipped, but by a **quiz** defect now
+(`QUIZ-SUBMIT-STATE-LABEL`, above), not by anything in the reader.
 
 **Owner.** Fixed by WP-READER-SEEK-01. *(Filed as: "Fixing `READER-SEEK-DEAD`
 alone re-enables both journeys even if the scroll stall is still open, so it is

@@ -102,13 +102,7 @@ public struct ReaderView: View {
 
         return HStack(spacing: 0) {
             if showPersistentSidebar, let nav = navModel {
-                TableOfContentsView(
-                    model: nav,
-                    currentReadPercent: readerModel.readPercent,
-                    isSheet: false
-                )
-                .frame(width: 300)
-                .background(Color.cfSecondaryBackground)
+                ReaderContentsSidebar(navModel: nav, readerModel: readerModel)
                 Divider()
             }
             readerContentStack(controlsModel: controlsModel, chapterTitle: chapterTitle, navModel: navModel)
@@ -132,19 +126,15 @@ public struct ReaderView: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
             }
         }
-        // The whole position, not just the block index. A depth or tone switch
-        // rebuilds the chapter under a preserved index, so the same block is a
-        // different fraction of the chapter afterwards — an observer of the index
-        // alone never fired, and the progress bar and the quiz CTA went on
-        // showing a percentage of a chapter length that no longer existed while
-        // the scrubber, derived live from the same model, showed the true one.
-        .onChange(of: controlsModel.measuredPosition) { _, position in
-            readerModel.didScrollToBlock(
-                position.blockIndex,
-                blockCount: position.blockCount,
-                chapterId: controlsModel.resolvedChapter.chapterId
-            )
-        }
+        // The reader's measured position is observed one level down, by
+        // ``ReaderProgressHeader`` — deliberately, and not as tidying. Reading it
+        // here invalidated this view on every block the reader crossed, and this
+        // view builds `ReaderControlSurface` and through it the chapter's block
+        // list, so the column was rebuilt under the moving finger once per block.
+        // The observation itself is unchanged, including the whole-position rule
+        // it carries; only the view that carries it is cheaper to rebuild.
+        // (Measured, WP-READER-STALL-01: this removes the rebuilds. It is not
+        // what `READER-SCROLL-STALL` was — see docs/PerfBudget.md.)
         .onChange(of: readerModel.isAtChapterEnd) { _, atEnd in
             if atEnd, !didFireEndHaptic {
                 didFireEndHaptic = true
@@ -197,23 +187,13 @@ public struct ReaderView: View {
         let appearance = ReadingAppearance(preferences: controlsModel.preferences)
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                ReadingProgressBar(
-                    readPercent: readerModel.readPercent,
-                    timeLeftMinutes: controlsModel.timeLeftMinutes
+                // Everything that moves with the reader's position, and the one
+                // place the screen observes it — see ``ReaderProgressHeader``.
+                ReaderProgressHeader(
+                    readerModel: readerModel,
+                    controlsModel: controlsModel,
+                    appearance: appearance
                 )
-                // Two-axis completion badges — shown when at least one axis is active.
-                if readerModel.isKnowledgeComplete || readerModel.applicationState != .none {
-                    HStack {
-                        ChapterCompletionBadgesView(
-                            isKnowledgeComplete: readerModel.isKnowledgeComplete,
-                            applicationState: readerModel.applicationState
-                        )
-                        Spacer()
-                    }
-                    .padding(.horizontal, .cfSpacing16)
-                    .padding(.vertical, .cfSpacing8)
-                    .background(appearance.colors.pageBg)
-                }
                 ReaderControlSurface(
                     model: controlsModel,
                     annotationModel: readerModel.annotationModel,
