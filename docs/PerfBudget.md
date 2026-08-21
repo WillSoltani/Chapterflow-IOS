@@ -411,6 +411,14 @@ No schema migration needed: the index already exists; only the query predicates 
 **Budget restored.** "Main-thread stall (any) — 0 stalls > 250 ms", and with it the
 reader scroll-hitch target.
 
+**Scope of that claim, stated before the evidence.** It covers the *drag*, which
+is what this defect is. Fixing the drag left a second stall on the reader's
+**exit** path, which the first pass of this package measured, failed on, and did
+not report: see `READER-CLOSE-WEDGE` below, where that run is disclosed and the
+mechanism measured. Both are fixed and both are stated with a run count. The
+budget line above is claimed on the drag and the dismissal together and on
+nothing else — no other reader path has been measured against it.
+
 **What it was.** A sustained upward drag over the reading column stopped the app's
 main thread and it did not come back. XCUI reported `App event loop idle
 notification not received`, then `Failed to get matching snapshot: ... process
@@ -465,7 +473,8 @@ one pass and gives the scroll view a content size that does not move. All of
 | `reportVisibleTopBlock` | frozen at 5 | 19 |
 | Main thread | 100 % in SwiftUI layout | idle between drags |
 
-**Two supporting changes, and what each is worth.**
+**Two supporting changes, and what each is worth. One of them is worth
+nothing, and is gone.**
 
 - *The reader's position is observed by a progress header, not by the screen that
   builds the column.* `ReaderView` and `ReaderControlSurface` both read the
@@ -474,14 +483,135 @@ one pass and gives the scroll view a content size that does not move. All of
   gone (`ReaderBlockListView.body` = 1 for a whole session), but on its own it did
   **not** clear the stall — the run above was taken with it already in place.
   ``ReaderProgressHeader`` and `ReaderPositionSignalTests` pin both halves.
-- *A block's frame is measured in the window, against the column's own frame.*
-  Previously each block resolved a coordinate space **named on the scroll view it
-  was inside**, so the per-block hot path of a scroll depended on the geometry of
-  the container being sized. Measured on its own: it did not clear the stall
-  either. It is kept because it removes that dependency, because it is the shape
-  ``ReaderVisiblePageProbe`` already had to adopt for the pager, and because the
-  column frame it introduces is what the end-of-chapter gutter below is sized
-  from.
+- *A block's frame measured in the window, against the column's own frame.*
+  **Tried, measured worthless, and reverted inside this same package.** The idea
+  was that each block resolving a coordinate space named on the scroll view it is
+  inside made the per-block hot path of a scroll depend on the geometry of the
+  container being sized. Measured on its own it did not clear the stall (the
+  `windowspace-centralloop` capture still wedged at 300.7 s), and keeping it cost
+  two real defects: it is the direct cause of `READER-CLOSE-WEDGE` below, and it
+  made the reading-line comparison **stale by one frame of column travel** — a
+  live block frame minus a column frame captured when the list's body was last
+  built. During a dismissal the column moves about 35 pt per frame, larger than
+  the 24 pt reading-line inset, so blocks that are not on the line satisfy the
+  rule and blocks that are do not — and `ReaderModel.didScrollToBlock` is flushed
+  synchronously by `onDisappear`, so the last of those wrong reports is the one
+  that becomes the reader's durable position. The block probe is back on the
+  column's own named coordinate space, which resolves both sides in one layout
+  pass and is therefore exact by construction however the column moves.
+
+---
+
+## FIXED defect — `READER-CLOSE-WEDGE` (caused, then fixed, by WP-READER-STALL-01)
+
+**Disclosed first, because it was not.** This package's own first pass ran the
+full XCUI lane twice on the fixed reader. One run passed. The other — started
+2026-08-21 08:10:17, `_stall01-scratch/evidence/fulllane.xcodebuild.log`, on the
+same binary as the `gutter-centralloop` capture — **failed**, and it failed in the
+journey this package delivers to prove the drag:
+
+```
+t =  23.25s  Checking existence of `"Take the quiz for this chapter" Button`   ← the drag assertions passed
+t =  26.30s  Tap "Close reader" Button
+t =  86.78s  App event loop idle notification not received, will attempt to continue.
+t = 117.81s  Checking existence of `"Chapter position" Slider` (retry 1)
+t = 148.83s  Checking existence of `"Chapter position" Slider` (retry 2)
+JourneyRobot+Reader.swift:261: error: … Failed to get matching snapshots: Timed out while evaluating UI query.
+testReadingTheChapterByDraggingCarriesTheReaderToItsEnd failed (180.873 seconds)
+```
+
+Neither that pass's commit message nor this document mentioned it, and this
+section's own budget line was written as restored while that log sat in the
+package's retained evidence. Two of the three signatures this file lists for
+`READER-SCROLL-STALL` are in it. Reporting the green of two runs and not the red
+is the failure mode the evidence rule exists to prevent; the correction is below,
+and it is a measurement, not a re-run until green.
+
+**What it was.** After reading a whole chapter and tapping the reader's own Done
+button, the app's main thread stopped servicing its event loop and did not come
+back. It is `READER-SCROLL-STALL`'s cost moved from drag time to dismiss time, and
+it lands on the path that matters most: `closeReader` is where the reader's
+position, reading time and cursor are committed (`WP-READTIME-01`,
+`WP-READER-SEEK-01`), so a wedge there can drop a claimed unit of user work.
+
+**Reproduced in isolation, with counters.** iPhone 17 Pro simulator / iOS 26.5,
+`-parallel-testing-enabled NO`, the same DEBUG body/geometry counters emitted from
+a *background* queue once a second so they keep reporting while the main thread is
+wedged, driving
+`ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`.
+**2 isolated runs of 2 failed** (175.7 s, 177.1 s) — so this is not a load-only
+flake; the full lane's load is only what decides whether the loop below diverges
+or happens to converge.
+
+| Counter | In the second Done was tapped | 151 s later | Rate |
+|---|---|---|---|
+| `ReaderScrollColumn.body` | 116 | 32 178 | **+212/s** |
+| `ReaderBlockListView.body` | 116 | 32 178 | **+212/s** |
+| `ReaderControlSurface.body` | 2 | **2** | 0 — the parent never rebuilt |
+| per-block geometry evaluations | 13 552 | 718 900 | **+4 671/s** |
+| `reportVisibleTopBlock` | 136 | 32 197 | **+212/s** |
+
+`sample` of the app 149 s after the tap: **2 037 of 2 037 main-thread samples** in
+
+```
+CA::Transaction::commit → CA::Layer::layout_and_display_if_needed
+  → -[UIView(CALayerDelegate) layoutSublayersOfLayer:] → _UIHostingView.layoutSubviews
+    → ViewGraphRootValueUpdater.render → GraphHost.flushTransactions
+      → AG::Graph::UpdateStack::update → ViewBodyAccessor.updateBody
+        → AnnotatedBlock.body.getter …
+```
+
+**The mechanism, and why the counters name it exactly.** `ReaderScrollColumn` held
+the column's own frame in `@State`, written from `.onGeometryChange`, and passed it
+down as a stored property of `ReaderBlockListView`. The doc on it claimed the value
+"changes when the *column* moves … and not while the reader scrolls inside it, so
+this is not a per-scroll write". True, and the wrong conclusion: a column move is
+an *animation*, so it changes on every frame of one — and a `fullScreenCover`
+dismissal moves the column a full screen in about 0.35 s. Each write rebuilt the
+now deliberately **non-lazy** column: all N rows, each with its `AnnotatedBlock`
+wrapper and its own `onGeometryChange`, and a content height that also moved
+because the end gutter was derived from the same frame. Each rebuild re-armed N
+geometry observers; each observer compared a live block frame against the
+*previous* frame's column origin, so during the move it reported blocks that were
+not on the reading line; each report drove `didScrollToBlock`, which invalidated
+the progress header. The loop closes and does not converge.
+
+The counters separate that from every other candidate: `ReaderControlSurface.body`
+is frozen at 2 while its child `ReaderScrollColumn.body` runs 32 178 times, which
+is a `@State` write *inside the column* and can be nothing else. The `body`
+counters in this file's `READER-SCROLL-STALL` section were all read during a
+**drag** — the one case where the column frame does not change — which is why the
+first pass never saw it.
+
+**The fix.** The column frame stops being observed at all. It was needed for
+exactly two things and neither needs a body input:
+
+- the reading-line comparison is back on the column's own **named coordinate
+  space**, resolved in the same layout pass that placed the block, so it is exact
+  while the column moves rather than one frame stale;
+- the end gutter is sized by `containerRelativeFrame(.vertical)`, resolved against
+  the enclosing scroll view at layout time, so a rotation or a dismissal resizes
+  it with no state write and no row invalidation (`ReaderEndGutter`).
+
+**Measured after, same lane, same device, same journey:**
+
+| | Before (column frame in `@State`) | After |
+|---|---|---|
+| Journey outcome | wedged; **2 isolated runs of 2 failed** at 175.7 s / 177.1 s | **passed, 7 runs of 7** — 24.9–26.6 s clean, 28.9 s with counters |
+| Reader dismissed after Done | never | **1.3 s** (tap `t = 26.36s` → scrubber gone `t = 27.66s`) |
+| `ReaderScrollColumn.body` at the tap → end | 116 → 32 178 | **1 → 1** |
+| `ReaderBlockListView.body` at the tap → end | 116 → 32 178 | **1 → 1** |
+| `reportVisibleTopBlock` for the session | 32 197 and climbing after dismissal | **21** — one per block crossed, 25-block chapter |
+| Main thread after Done | 100 % CPU in SwiftUI layout, indefinitely | idle |
+
+**What is still not measured, and why.** A *rotation* is the other animated column
+move, and it is not driveable here: the two journeys that rotate a reader
+(`IPadContextJourneyTests.testTheReadersMeasuredPositionSurvivesRotation`,
+`…SurvivesOpeningTheContentsSidebar`) require an iPad destination and skip on the
+iPhone lane. They are covered by `scripts/ipad-ui-lane.sh` instead. The mechanism
+is removed structurally rather than tuned — there is no longer a state write to
+fire on any column move — but "structurally removed" is the claim, not "measured
+on a rotation on this lane".
 
 ---
 
@@ -503,11 +633,31 @@ at that moment can never be measured. The tail of this chapter is a dense run of
 short prompts (recap, activation, three self-checks, three reflections), so
 fourteen of twenty-five blocks were below the line when scrolling ran out.
 
-**Fix.** `ReaderBlockListView` ends the reading column with a gutter of one
-column-height less the reading-line inset, so any block — including the last —
-can be brought to the reading line. The position rule is untouched. The gutter is
-zero for lists that are not the reader's own scrolling column, so a paginated page
-does not grow a screen of blank space.
+**Fix.** `ReaderBlockListView` ends the reading column with a gutter
+(`ReaderEndGutter`), so any block — including the last — can be brought to the
+reading line. The position rule is untouched. The gutter is zero for lists that
+are not the reader's own scrolling column, so a paginated page does not grow a
+screen of blank space.
+
+**The size is a decision, and the first one was wrong.** Sized as a full column
+height — "the bound that holds for a block of any height" — maximum scroll puts
+the last block's *bottom* edge on the column's *top* edge: the last words of the
+chapter are off screen above and the reader is left looking at an entirely blank
+column, a full screen of nothing at the end of every chapter in scroll mode. The
+mitigation claimed for it ("the chapter-end CTA is drawn over it") does not hold
+where it matters: `ChapterEndCTA` is gated on `showQuizCTA && !isLoopComplete`, so
+it is gone exactly once the reader has completed the loop. DESIGN_LANGUAGE_SPEC
+G-3 is binding and nothing recorded a decision.
+
+The gutter is therefore the **minimum** the guarantee needs — `columnHeight −
+2 × columnTopInset`, applied as a minimum height for the last *row* rather than as
+padding after it. At maximum scroll that lands the last block's top edge exactly
+on the reading line, fully visible at the top of the column, for a last block of
+any height including one taller than the column (which keeps its own height and is
+never clipped). `ReaderEndGutterTests` pins both halves in one number — where the
+last block's top edge comes to rest at maximum scroll — and is red on the
+full-column form (`aFullColumnTrailingGutterHidesTheLastBlock`) and on no gutter
+at all (`withoutTheGutterTheTailIsUnreachable`).
 
 **Measured after:** the same journey now drags to the chapter end, the reader's
 measured position passes the 85 % gate, and the chapter-end CTA appears —

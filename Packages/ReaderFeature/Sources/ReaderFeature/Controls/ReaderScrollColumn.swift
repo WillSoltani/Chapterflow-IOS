@@ -36,16 +36,6 @@ struct ReaderScrollColumn: View {
     /// reader's position sink instead of merely rendering.
     let reportTopBlock: (Int) -> Void
 
-    /// The column's own frame in the window, measured where the column is built
-    /// and handed down to every block.
-    ///
-    /// It changes when the *column* moves — chrome showing or hiding, a rotation
-    /// — and not while the reader scrolls inside it, so this is not a per-scroll
-    /// write. Measuring it here rather than letting each block resolve a
-    /// coordinate space named on the scroll view is what keeps sizing the column
-    /// convergent; see ``ReaderTopBlockProbe``.
-    @State private var columnFrame: CGRect = .zero
-
     var body: some View {
         let currentVariant = model.selectedVariant.rawValue
         let currentTone = model.selectedTone.rawValue
@@ -60,15 +50,17 @@ struct ReaderScrollColumn: View {
                         model.switchVariant(VariantKey(rawValue: vk), currentTopIndex: model.currentTopBlockIndex)
                         model.switchTone(ToneKey(rawValue: tk), currentTopIndex: model.currentTopBlockIndex)
                     },
-                    columnFrame: columnFrame,
                     onBlockCrossedTop: reportTopBlock
                 )
             }
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { frame in
-                columnFrame = frame
-            }
+            // Names the space every block's reading-line test resolves in, so a
+            // block's offset below the line is computed in the same layout pass
+            // that placed it — exact even while the column itself is moving.
+            // Nothing here observes the column's frame: a `@State` written from
+            // the column's own geometry rebuilds the whole non-lazy column on
+            // every frame of every column move (docs/PerfBudget.md,
+            // `READER-CLOSE-WEDGE`).
+            .coordinateSpace(ReaderTopBlockProbe.coordinateSpace)
             .background(appearance.colors.pageBg)
             .readerAppearance(appearance)
             .task(id: model.pendingScrollAnchor) { await seek(proxy) }
