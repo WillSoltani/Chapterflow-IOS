@@ -114,10 +114,11 @@
       "deployed_assumption": "deployed_equals_source_pin",
       "verified_at": "2026-07-23",
       "method_evidence": "static_source_comparison",
-      "sourceCompatibility": "path_drift",
+      "sourceCompatibility": "no_ios_producer",
       "deployedCompatibility": "assumed_equal_to_source_pin",
-      "rolloutOrder": "ios_quizfeature_path_fix",
-      "rollback": "revert checkQuizAnswer path"
+      "rolloutOrder": "no_change_required",
+      "rollback": "n/a",
+      "note": "WP-CONTRACT-04 REMOVED the iOS producer (see contract-drift-ledger.json quiz-check.post). Nothing in the app calls this deployed route, so there is no rollout order and nothing to roll back; the row is kept because this manifest must cover every in-scope backend operation. The earlier \"path_drift\" / \"ios_quizfeature_path_fix\" / \"revert checkQuizAnswer path\" values described a producer that no longer exists. contract-bundle.json is backend-generated and still lists an iOS producer for this operation; that is stale evidence pending the coordinated regeneration, not a surviving producer."
     }
   ]
 }

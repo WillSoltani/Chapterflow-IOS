@@ -89,7 +89,10 @@ public final class QuizModel {
     ///   SwiftUI builds this model before `@Environment` can be read. In the
     ///   app, ``QuizView`` adopts that service before it publishes anything; the
     ///   `true` default survives only where there is no service to adopt —
-    ///   previews and render guards, which mount the view bare.
+    ///   previews and render guards, which mount the view bare. That default is
+    ///   not an invented measurement: it is the same value `ReachabilityService`
+    ///   itself starts at (`isConnected = true`) before its first path callback,
+    ///   so an unadopted model reports exactly what the shared service would.
     public init(
         bookId: String,
         chapterNumber: Int,

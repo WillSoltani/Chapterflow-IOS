@@ -73,9 +73,12 @@ public struct QuizView: View {
             }
             await model.load()
         }
-        // The shared service publishes every path change; re-reading the probe
-        // here is what keeps the offline banner and the primary action honest
-        // while the sheet stays open, without this screen owning a monitor.
+        // `isConnected` is the CHANGE SIGNAL, not the value: the shared service
+        // publishes it on every path change, and the probe — the single owner of
+        // this screen's connectivity truth — is re-read at that moment. Keeping
+        // one owner is why the banner and the primary action cannot disagree,
+        // and it is the same `isConnectedSync` reading `LiveQuizRepository` uses
+        // to decide whether a submit goes to the wire. No monitor lives here.
         .onChange(of: reachability?.isConnected) { _, _ in
             model.refreshConnectivity()
         }
