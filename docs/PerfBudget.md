@@ -728,22 +728,61 @@ the block grows. In this geometry (column 732.7, inset 24, margin 12, gutter
 | **one margin above the line** | `lastBlockHeight ≤ 696.7` | still reaches the line, but rests higher up: at 708.7 the top edge is on the column's top edge, at 732.7 it is at **−24 pt** |
 | **fully visible** | `lastBlockHeight ≤ 708.7` (the visible column) | cannot hold at any offset; the block keeps its own height rather than being clipped, and its **end** is what is on screen |
 
-Round 4: `ReaderEndGutter`'s own documentation claimed all three "for a last
-block of any height, including one taller than the column", and the only lane
-that could have failed on that — `lastBlockIsVisibleWhenItReachesTheLine` — was
-parameterized `[24, 44, 120, 380]`, dropping exactly the two heights at which it
-breaks. Both are corrected: the sentence now names the range, and that test runs
-the same six heights as the reachable half (red first at 732.7 and 1 100 —
+Round 4, the upper bounds: `ReaderEndGutter`'s own documentation claimed all
+three "for a last block of any height, including one taller than the column", and
+the only lane that could have failed on that —
+`lastBlockIsVisibleWhenItReachesTheLine` — was parameterized `[24, 44, 120, 380]`,
+dropping exactly the two heights at which it breaks. Both are corrected: the
+sentence now names the range, and that test runs
+`[24, 44, 120, 380, 732.7, 1 100]` (red first at 732.7 and 1 100 —
 `top → −24.0` and `top → −391.3` against `inset − margin`), with
 `theTwoHeightBoundsOnTheRestingPositionAreWhereTheyAreDocumented` pinning a case
 either side of each bound.
 
-**The bound the margin has, stated.** A block is at the reading line when it
-*straddles* it, so the last block must also be taller than the margin. Measured:
-the shortest block the journey fixture ends in is **20.3 pt** against a margin of
-12. `ReaderEndGutterTests.aLastBlockShorterThanTheMarginIsTheStatedBound` pins the
-precondition and the journey below fails on device if a shipped chapter ever
-violates it.
+**The bound the margin has, stated — and, from round 4, checked.** A block is at
+the reading line when it *straddles* it, so the last block must also be **taller
+than the margin**. Below that it comes to rest wholly above the line, is never
+reported, and the chapter's tail is unreachable again — the same defect, missed
+from the opposite side. This is a *narrowing the margin introduced*: the
+zero-margin form rested the last block on the line and so admitted a block of any
+positive height. Measured: the shortest block the journey fixture ends in is
+**20.3 pt** against a margin of 12.
+
+Round 4 found the narrowing carried only in prose. The reachability lane was
+parameterized `[24, 44, 120, 380, 732.7, 1 100]` — every height two margins or
+more above the bound — so a chapter whose last block was shorter than the margin
+would have failed to reach its tail with nothing going red. Three things now
+hold it, and each states its own bound:
+
+| What holds it | What it grades | Its bound |
+|---|---|---|
+| `ReaderEndGutterTests.lastBlockReachesTheReadingLine`, now over `[6, 12, 13, 24, 44, 120, 380, 732.7, 1 100]` | the production rule `ReaderTopBlockProbe.isAtTopReadingLine` at 6 pt **below** the bound, 12 pt **on** it and 13 pt above | grades the rule; knows nothing about what any chapter ships |
+| `ReaderEndGutterTests.aLastBlockShorterThanTheMarginIsTheStatedBound` | the bound as a bound, at `margin / 2` and `margin + 1` | same |
+| `ReaderPositionPathsJourneyTests` assertion 5 | the **shipped chapter**: the last block it renders must measure more than `JourneyRobot.readingLineMarginPoints` | one chapter — the journey fixture, not the catalog. XCUI measures the text element while the rule measures the padded row, so the height read is a **lower bound** on the one the probe sees: it cannot pass while the real block is under the margin, and it can fail conservatively |
+
+The two expectations either side of the branch are unconditional and hold at
+every height, 6 pt included: a short last block does travel far enough, and what
+it loses is only the straddle. That is asserted (`top + lastBlockHeight <=
+columnTopInset`) rather than left out, so the two ways a block can miss the line
+are never confused.
+
+**What this bound is really about.** No line of body text renders below 12 pt, so
+short text is not the realistic violator — a **zero-height** last block is: a
+`ReaderBlock` case added to the model without a matching arm in
+`ReaderBlockListView.blockView(for:)` falls through to `EmptyView()` and renders
+nothing. Ending a chapter on one makes its tail unreachable, and only assertion 5
+would say so.
+
+**Red first, both new checks, on this revision.** Perturbations applied to
+production, run, and reverted:
+
+| Perturbation | What went red |
+|---|---|
+| `height(forColumnHeight:)` → `+ readingLineMargin / 3` (an effective margin of 4 while the documented one stays 12) | the two **new** arguments, on the branch that is new: `lastBlockHeight → 6.0` and `→ 12.0`, `(reachesTheLine → true) == false` and `(top + lastBlockHeight → 26.0 / 32.0) <= (Self.inset → 24.0)`. 23 issues in the suite in total |
+| `readingLineMargin` → `columnTopInset / 8` | **only** `theMarginIsTheNumberTheJourneyChecksAgainst`: `(ReaderEndGutter.readingLineMargin → 3.0) == (12 → 12.0)`, 1 issue in the suite. Every other expectation in the file is relative to the constant and stays green — which is exactly why the interlock with the UI-test literal has to be an absolute pin |
+| `JourneyRobot.readingLineMarginPoints` 12 → 40 — the check's own bound, because no *content* violator can be authored: no line of body text renders under 12 pt | assertion 5 on device, run alone: `XCTAssertGreaterThan failed: ("20.333333333333258") is not greater than ("40.0")`, `TEST FAILED` after 32.4 s. The height in that message is the fixture's real last block, and it is the **20.3 pt** recorded in the table above — measured again here, by the check itself |
+
+Green after each, restored: **16 of 16**.
 
 **NOT reviewed against DESIGN_LANGUAGE_SPEC.** The gutter is a visible change to
 the reading surface — every chapter in scroll mode now ends with roughly a
@@ -779,6 +818,10 @@ settled.
   - *visible* — the chapter's last block ("Atomic journey reflection three.")
     must still be wholly inside the reading column when it gets there. Written as
     trailing padding after the last block, this one goes red.
+  - *the precondition, against shipped content* (round 4) — that last block must
+    measure more than the 12 pt reading-line margin, or it comes to rest wholly
+    above the line and can never be reported. Bounded: one chapter, and an XCUI
+    text height that is a lower bound on the row the probe measures.
 
 The two are stated together everywhere either is claimed, because neither is
 sufficient alone — **measured every way**, iPhone 17 Pro / iOS 26.5,
@@ -786,7 +829,7 @@ sufficient alone — **measured every way**, iPhone 17 Pro / iOS 26.5,
 
 | Composition of the last row | `ReaderEndGutterTests` | the journey |
 |---|---|---|
-| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height, with `readingLineMargin`) | 15 of 15 passed (14 of 14 when this table was first written; round 4 added the height-bound test) | passed, **30.1 s** re-measured on the revision that carries this row; 31.8 s when it was written |
+| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height, with `readingLineMargin`) | **16 of 16 passed** (14 of 14 when this table was first written; round 4 added the upper-bound test and the margin's absolute pin, and widened the reachability arguments from 6 heights to 9) | passed, **30.3 s** re-measured on the revision that carries this row, in a full `ChapterFlowUITests` lane run alone — 98 tests, 16 skipped, 0 failures, 583.3 s, `TEST SUCCEEDED`; 30.1 s and 31.8 s at the two earlier revisions |
 | the first fix's form (one full column height as trailing padding *after* the last block) | **10 of 10 passed** (at that revision) | **failed at 38.1 s**, on the last-block assertion and on nothing else — the 85 % gate and the chapter-end CTA both still passed |
 | **the list's bottom padding removed** — `.padding(.vertical, columnTopInset)` → `.padding(.top, …)`, nothing else changed | **14 of 14 passed** (at that revision) | **failed at 41.3 s**: "The column came to rest reporting **90 percent read**". Assertions 1–3 — the 85 % gate, the chapter-end CTA, and the last block wholly inside the column — all still passed |
 

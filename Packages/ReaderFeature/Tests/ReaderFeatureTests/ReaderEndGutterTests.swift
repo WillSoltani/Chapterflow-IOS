@@ -14,9 +14,14 @@ import Testing
 /// decision this file pins, in both directions:
 ///
 /// - **reachable** — the last block's top edge must be able to come to the
-///   reading line, for a last block of any height taller than the margin (the
-///   one bound this half has, pinned by
-///   ``aLastBlockShorterThanTheMarginIsTheStatedBound()``);
+///   reading line, for a last block of any height **taller than the margin**.
+///   That lower bound is the one bound this half has, and it is a narrowing the
+///   margin introduced: the zero-margin form admitted a block of any positive
+///   height. It is run as heights rather than only written down —
+///   ``lastBlockReachesTheReadingLine(lastBlockHeight:)`` brackets it (6 below,
+///   12 on, 13 above), ``aLastBlockShorterThanTheMarginIsTheStatedBound()``
+///   states it as the bound, and `ReaderPositionPathsJourneyTests` fails on
+///   device if the chapter it renders ends in a block that does not clear it;
 /// - **visible** — it must still be on screen when it gets there, *for a last
 ///   block up to the height of the visible column*. That height bound is real
 ///   and it is only on this half: a block taller than the column cannot be
@@ -103,6 +108,33 @@ struct ReaderEndGutterTests {
         #expect(ReaderEndGutter.readingLineMargin < Self.inset)
     }
 
+    /// The margin's **exact value**, pinned — because a second lane carries it as
+    /// a literal and cannot import this package to ask.
+    ///
+    /// `ReaderPositionPathsJourneyTests` runs in the UI-test target, in another
+    /// process, against the installed app; it cannot see
+    /// ``ReaderEndGutter/readingLineMargin``. Its check that a shipped chapter's
+    /// last block clears the margin therefore carries the number as
+    /// `JourneyRobot.readingLineMarginPoints`. Two copies of a number is a drift
+    /// hazard, so this expectation is the interlock: change the margin and this
+    /// goes red, naming the other copy, instead of the journey quietly checking
+    /// against a number the layout no longer uses.
+    ///
+    /// The bounds either side of it are the previous expectation's job; this one
+    /// is only about the two copies agreeing.
+    @Test("the margin is the number the on-device lane carries as a literal")
+    func theMarginIsTheNumberTheJourneyChecksAgainst() {
+        #expect(
+            ReaderEndGutter.readingLineMargin == 12,
+            """
+            readingLineMargin has changed. JourneyRobot.readingLineMarginPoints in \
+            ChapterFlowUITests/Journeys/JourneyRobot.swift carries this number as a literal \
+            — update it, or the on-device check that a shipped chapter's last block clears \
+            the margin is checking against the wrong margin
+            """
+        )
+    }
+
     @Test("a column shorter than its own insets gets no gutter rather than a negative one")
     func gutterNeverGoesNegative() {
         #expect(ReaderEndGutter.height(forColumnHeight: 0) == 0)
@@ -122,10 +154,35 @@ struct ReaderEndGutterTests {
 
     /// The guarantee the gutter exists for, across the range of last-block
     /// heights a chapter actually ends in — a one-line prompt, a paragraph, a
-    /// recap card, and a block taller than the whole column.
+    /// recap card, and a block taller than the whole column — **and across the
+    /// one height at which it stops holding.**
+    ///
+    /// This half has no *upper* bound: the resting top edge is `inset - margin`
+    /// for every block up to the gutter's own height and slides further up past
+    /// it, so `frame.minY <= columnTopInset` holds throughout. Its bound is a
+    /// **lower** one, and it comes from the other half of the position rule:
+    /// `frame.maxY > columnTopInset`, which asks the block to *straddle* the
+    /// line rather than merely to have travelled far enough. The block comes to
+    /// rest one margin above the line, so it straddles it exactly when it is
+    /// **taller than the margin** — 12 pt here.
+    ///
+    /// Round 4: this parameterization used to start at 24, which is two margins
+    /// up from where the guarantee stops holding, so the narrowing the margin
+    /// introduced — the zero-margin form admitted a block of any positive height
+    /// — was carried in prose and by
+    /// ``aLastBlockShorterThanTheMarginIsTheStatedBound()`` alone and never as a
+    /// height this lane ran. A chapter whose last block was shorter than the
+    /// margin would have failed to reach its tail with nothing here going red.
+    /// The arguments now bracket the bound — 6 below it, 12 **on** it, 13 above
+    /// it — and every height is judged by the production rule.
+    ///
+    /// The first two expectations are unconditional and hold at every height,
+    /// short ones included: the last block does travel far enough. What a
+    /// sub-margin block loses is only the straddle, and that is stated as the
+    /// failure it is rather than left out of the arguments.
     @Test(
-        "the last block can be brought to the reading line, whatever its height",
-        arguments: [24.0, 44.0, 120.0, 380.0, 732.7, 1_100.0] as [CGFloat]
+        "the last block reaches the reading line at every height above the margin, and stops there",
+        arguments: [6.0, 12.0, 13.0, 24.0, 44.0, 120.0, 380.0, 732.7, 1_100.0] as [CGFloat]
     )
     func lastBlockReachesTheReadingLine(lastBlockHeight: CGFloat) {
         let blocksHeight = 4_200 + lastBlockHeight
@@ -151,17 +208,38 @@ struct ReaderEndGutterTests {
         )
         // The rule production actually runs, on the frame production actually
         // hands it — not this file's restatement of the bound.
-        #expect(
-            ReaderTopBlockProbe.isAtTopReadingLine(
-                ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
-                    columnHeight: Self.columnHeight,
-                    blocksHeight: blocksHeight,
-                    lastBlockHeight: lastBlockHeight,
-                    lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
-                )
-            ),
-            "the position rule does not report the last block where it comes to rest"
+        let reachesTheLine = ReaderTopBlockProbe.isAtTopReadingLine(
+            ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+                columnHeight: Self.columnHeight,
+                blocksHeight: blocksHeight,
+                lastBlockHeight: lastBlockHeight,
+                lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
+            )
         )
+        if lastBlockHeight > ReaderEndGutter.readingLineMargin {
+            #expect(
+                reachesTheLine,
+                "the position rule does not report the last block where it comes to rest"
+            )
+        } else {
+            #expect(
+                reachesTheLine == false,
+                """
+                a last block at or below the margin reports itself at the reading line, so the \
+                lower bound ReaderEndGutter.readingLineMargin documents is not the bound the \
+                layout has — and the documentation, the journey's height check and \
+                docs/PerfBudget.md are all stating a narrowing that is not there
+                """
+            )
+            // And *why* it fails, so the two ways a block can miss the line are
+            // never confused: it is not that the column stopped short — the two
+            // expectations above hold here too — it is that the block comes to
+            // rest wholly above the line rather than straddling it.
+            #expect(
+                top + lastBlockHeight <= Self.inset,
+                "a sub-margin last block must miss the line by resting above it, not below it"
+            )
+        }
     }
 
     /// Red without the gutter: this is `READER-CHAPTER-TAIL-UNREACHABLE` itself.
@@ -413,10 +491,18 @@ struct ReaderEndGutterTests {
     ///
     /// A chapter ends in a text block and the shortest the journey fixture
     /// produces measures **20.3 pt** on iPhone 17 Pro (measured — see
-    /// docs/PerfBudget.md), against a margin of 12. Stated here because it is a
-    /// real bound on the guarantee, and pinned on device by
-    /// `ReaderPositionPathsJourneyTests`, which fails if a shipped chapter ever
-    /// ends in a block this short.
+    /// docs/PerfBudget.md), against a margin of 12. No line of body text renders
+    /// below the margin, so the realistic violator is not short text at all: it
+    /// is a **zero-height** last block — a `ReaderBlock` case added to the model
+    /// without a matching arm in `ReaderBlockListView.blockView(for:)`, which
+    /// falls through to `EmptyView()` and renders nothing. Ending a chapter on
+    /// one would make its tail unreachable and nothing in this package would
+    /// notice.
+    ///
+    /// That is why the bound is not only stated here. On device,
+    /// `ReaderPositionPathsJourneyTests` measures the last block it renders and
+    /// fails if it does not clear the margin — bounded, and the bound is stated
+    /// there: it covers the chapters that lane renders, which is one.
     @Test("a last block shorter than the margin is the bound this guarantee has")
     func aLastBlockShorterThanTheMarginIsTheStatedBound() {
         let tooShort = ReaderEndGutter.readingLineMargin / 2
@@ -473,82 +559,5 @@ struct ReaderEndGutterTests {
     @Test("an empty chapter has no last row to put a gutter under")
     func emptyChapterHasNoGutterRow() {
         #expect(ReaderEndGutter.isLastRowOfTheReadingColumn(index: 0, blockCount: 0, reportsPosition: true) == false)
-    }
-}
-
-// MARK: - A model of the reading column, declared as one
-
-/// Arithmetic that reproduces how `ReaderBlockListView` stacks its rows into a
-/// scrolling column — **a model of the layout, not the layout**.
-///
-/// `ReaderBlockListView` pads its content by `columnTopInset` at both ends and
-/// stacks the blocks with no spacing between them, and the last row is grown to
-/// ``ReaderEndGutter/lastRowHeight(gutterHeight:lastBlockHeight:)``. That is
-/// enough to say where the last block comes to rest at maximum scroll without a
-/// device, which is what lets the *size decision* be graded in a unit lane at
-/// all.
-///
-/// It lives here, in the test target, rather than on `ReaderEndGutter`, for two
-/// reasons. Production never needs it — SwiftUI computes the column's content
-/// size and its maximum scroll, not this app — and a model API that nothing in
-/// production calls, sitting next to the rules that production does call, reads
-/// as part of the shipped layout when it is not (AGENTS §3). Naming it a model,
-/// in the target that consumes it, is the honest shape.
-///
-/// It is not the only thing standing behind the guarantee, and this file does
-/// not claim it is:
-/// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`
-/// asserts the same two halves against the composition that actually ships, on
-/// device.
-enum ReadingColumnLayoutModel {
-
-    /// Where the last block's top edge comes to rest at maximum scroll, measured
-    /// from the top of the visible column — the number both halves of the
-    /// guarantee are stated in.
-    ///
-    /// `<= ReaderTopBlockProbe.columnTopInset` is "the last block can reach the
-    /// reading line"; `>= 0` is "the last block is still on screen when it
-    /// does". The model is the list's own layout: `columnTopInset` of top
-    /// padding, every block but the last, the last row, `columnTopInset` of
-    /// bottom padding.
-    static func lastBlockTopAtMaxScroll(
-        columnHeight: CGFloat,
-        blocksHeight: CGFloat,
-        lastBlockHeight: CGFloat,
-        lastRowHeight: CGFloat,
-        bottomInset: CGFloat = ReaderTopBlockProbe.columnTopInset
-    ) -> CGFloat {
-        let inset = ReaderTopBlockProbe.columnTopInset
-        let blocksAboveTheLast = blocksHeight - lastBlockHeight
-        let contentHeight = inset + blocksAboveTheLast + lastRowHeight + bottomInset
-        let maxScroll = max(0, contentHeight - columnHeight)
-        return inset + blocksAboveTheLast - maxScroll
-    }
-
-    /// The last block's resting frame in the reading column's own coordinate
-    /// space — the frame ``ReaderTopBlockProbe/isAtTopReadingLine(_:)`` is
-    /// handed in production.
-    ///
-    /// Zero-width because the reading-line rule is vertical only; the width the
-    /// block ships with plays no part in it.
-    static func lastBlockFrameAtMaxScroll(
-        columnHeight: CGFloat,
-        blocksHeight: CGFloat,
-        lastBlockHeight: CGFloat,
-        lastRowHeight: CGFloat,
-        bottomInset: CGFloat = ReaderTopBlockProbe.columnTopInset
-    ) -> CGRect {
-        CGRect(
-            x: 0,
-            y: lastBlockTopAtMaxScroll(
-                columnHeight: columnHeight,
-                blocksHeight: blocksHeight,
-                lastBlockHeight: lastBlockHeight,
-                lastRowHeight: lastRowHeight,
-                bottomInset: bottomInset
-            ),
-            width: 0,
-            height: lastBlockHeight
-        )
     }
 }

@@ -94,7 +94,20 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
     ///    the gate and short of the last block, with every other assertion here
     ///    still green.
     ///
-    /// Only this journey is on the third and fourth assertions.
+    /// 5. the chapter it renders **satisfies the precondition** the guarantee
+    ///    carries. The gutter rests the last block one `readingLineMargin`
+    ///    (12 pt) above the reading line and the position rule wants a block to
+    ///    straddle that line, so a last block shorter than the margin comes to
+    ///    rest wholly above it and is never reported — the same unreachable
+    ///    chapter tail, missed from the other side. Nothing else could see that:
+    ///    `ReaderEndGutterTests` grades the rule and knows nothing about what a
+    ///    chapter ships, and assertion 4 would fail while naming the wrong
+    ///    cause. Bounded twice, and both bounds are stated at the assertion: it
+    ///    covers the one chapter this lane renders, and the height it reads is
+    ///    the XCUI text element's, a lower bound on the padded row the probe
+    ///    measures.
+    ///
+    /// Only this journey is on the third, fourth and fifth assertions.
     /// `ReaderEndGutterTests` grades the *size decision* against a model of the
     /// list's layout; it renders nothing, so a change to the composition — the
     /// exact change that shipped the blank column the first time — leaves it
@@ -107,7 +120,7 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
     /// no longer moving — and is bounded by the block count the reader itself
     /// reports, so a reader that stops advancing fails this in seconds instead
     /// of scrolling forever.
-    func testReadingTheChapterByDraggingCarriesTheReaderToItsEnd() {
+    func testReadingTheChapterByDraggingCarriesTheReaderToItsEnd() throws {
         robot.waitForShell()
         robot.openBookFromCatalog()
         robot.startReading()
@@ -169,6 +182,45 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
                 && end.offsetBelowColumnTop >= 0
                 && end.offsetBelowColumnTop + end.height <= columnHeight
         }
+
+        // The precondition the guarantee carries, checked against the chapter
+        // that actually ships rather than assumed of it.
+        //
+        // The gutter rests the last block one `readingLineMargin` ABOVE the
+        // reading line, and the position rule wants a block to straddle that
+        // line — so a last block shorter than the margin comes to rest wholly
+        // above it and is never reported. The reader would then scroll to the
+        // very end of the chapter and stop short of 100 percent, with the
+        // column at maximum scroll and nothing anywhere going red: the unit
+        // lane grades the rule and cannot know what a chapter ships, and the
+        // assertion below would fail while naming the wrong cause.
+        //
+        // No line of body text renders below 12 pt, so what this catches is a
+        // ZERO-height last block — a `ReaderBlock` case added to the model
+        // without an arm in `ReaderBlockListView.blockView(for:)`, which falls
+        // through to `EmptyView()` and renders nothing at all.
+        //
+        // Two bounds on this check, both real. It covers the ONE chapter this
+        // lane renders, not the catalog. And XCUI measures the text element
+        // while the reading-line rule measures the padded row around it, so
+        // this height is a LOWER bound on the height the probe sees: it cannot
+        // pass while the real block is under the margin, and it can fail
+        // conservatively if the text alone is.
+        let lastBlock = try XCTUnwrap(
+            robot.placement(of: JourneyRobot.lastChapterBlock),
+            "The chapter's last block must be placed inside the reading column to be measured"
+        )
+        XCTAssertGreaterThan(
+            lastBlock.height,
+            JourneyRobot.readingLineMarginPoints,
+            "This chapter's last block measures \(lastBlock.height) pt, which does not clear the "
+                + "\(JourneyRobot.readingLineMarginPoints) pt reading-line margin the "
+                + "end-of-chapter gutter rests it above. A last block that short comes to rest "
+                + "wholly ABOVE the reading line, is never reported, and makes the chapter's "
+                + "tail unreachable however far the reader scrolls — READER-CHAPTER-TAIL-"
+                + "UNREACHABLE from the opposite side. A zero height here means the last block "
+                + "rendered nothing: check ReaderBlockListView.blockView(for:) covers its type"
+        )
 
         // And the guarantee itself, on the surface that ships it: the reader's
         // own measured position has to reach the chapter's LAST block. The

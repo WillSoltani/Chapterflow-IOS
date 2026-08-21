@@ -52,6 +52,25 @@ struct JourneyRobot {
     /// the reader sees it.
     static let lastChapterBlock = "Atomic journey reflection three."
 
+    // MARK: - A production constant this target cannot import
+
+    /// `ReaderEndGutter.readingLineMargin`, in points.
+    ///
+    /// The end-of-chapter gutter brings the last block to rest **one margin
+    /// above** the reading line, and the position rule wants a block to
+    /// *straddle* that line — so the guarantee that a chapter's tail can be read
+    /// carries a precondition: the last block must be **taller than this**.
+    /// Shorter, and it comes to rest wholly above the line and is never
+    /// reported, so the reader can never reach 100 percent no matter how far
+    /// they scroll.
+    ///
+    /// A UI test runs in its own process against the installed app and cannot
+    /// import `ReaderFeature`, so the number is carried here rather than asked
+    /// for. The two copies are interlocked from the other side:
+    /// `ReaderEndGutterTests.theMarginIsTheNumberTheJourneyChecksAgainst` fails
+    /// — naming this property — if the margin ever changes.
+    static let readingLineMarginPoints: CGFloat = 12
+
     // MARK: - Bounded waiting
 
     /// Waits until `condition` holds, failing the test when it does not.

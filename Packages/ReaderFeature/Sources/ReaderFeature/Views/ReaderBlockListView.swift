@@ -205,7 +205,19 @@ struct ReaderBlockListView: View {
 /// height for the last row rather than as padding after it. At maximum scroll
 /// that puts the last block's top edge ``readingLineMargin`` **above the reading
 /// line** — measurable, fully visible, near the top of the column — for a last
-/// block up to the gutter's own height.
+/// block **taller than the margin** and up to the gutter's own height.
+///
+/// That lower bound is part of the guarantee and not a footnote to it. The
+/// position rule asks a block to *straddle* the reading line, so a last block
+/// shorter than ``readingLineMargin`` comes to rest wholly above the line and is
+/// unmeasurable — the same chapter tail this type exists to make reachable,
+/// missed from the other side. It is a narrowing the margin introduced: the
+/// zero-margin form rested the block *on* the line and so admitted any positive
+/// height. No line of body text renders below 12 pt, so what this bound is
+/// really about is a **zero-height** last block — a ``Models/ReaderBlock`` case
+/// added without an arm in ``ReaderBlockListView/blockView(for:)``, which falls
+/// through to `EmptyView()`. It is checked, not assumed: see
+/// ``readingLineMargin``.
 ///
 /// ### The height range each of those holds for
 ///
@@ -220,9 +232,10 @@ struct ReaderBlockListView: View {
 ///   block's bottom edge comes to rest at `columnHeight - columnTopInset`, far
 ///   below the line, and its top edge is never below the line, so
 ///   ``ReaderTopBlockProbe/isAtTopReadingLine(_:)`` holds for a last block of
-///   any height, including one taller than the column. Its one bound is a lower
-///   one and it is stated on ``readingLineMargin``: a last block shorter than
-///   the margin comes to rest above the line instead of straddling it.
+///   any height, including one taller than the column. Its one bound is the
+///   lower one above, stated on ``readingLineMargin`` and run as heights by
+///   `ReaderEndGutterTests.lastBlockReachesTheReadingLine`, which brackets it at
+///   6, 12 and 13 pt.
 /// - **one margin above the line** holds for
 ///   `lastBlockHeight <= height(forColumnHeight:)` — 696.7 pt on iPhone 17 Pro.
 ///   Taller than that the block still reaches the line, but comes to rest higher
@@ -336,14 +349,27 @@ struct ReaderEndGutter: View {
     /// last block shrinking, and `columnTopInset - readingLineMargin` against it
     /// growing.
     ///
-    /// **The bound this has, stated.** A block is at the reading line when it
-    /// *straddles* it, so the last block must also be taller than this margin —
-    /// below that its bottom edge comes to rest above the line and it is
-    /// unmeasurable for the opposite reason. A chapter ends in a text block; the
-    /// shortest one the journey fixture produces measures 20.3 pt, against a
-    /// margin of 12. `ReaderEndGutterTests` states the precondition and
-    /// `ReaderPositionPathsJourneyTests` fails on device if a shipped chapter
-    /// ever violates it.
+    /// **The bound this has, stated — and checked.** A block is at the reading
+    /// line when it *straddles* it, so the last block must also be taller than
+    /// this margin: below that its bottom edge comes to rest above the line and
+    /// it is unmeasurable for the opposite reason. A chapter ends in a text
+    /// block; the shortest one the journey fixture produces measures 20.3 pt,
+    /// against a margin of 12.
+    ///
+    /// Two lanes hold it, and neither is the whole of it:
+    ///
+    /// - `ReaderEndGutterTests.lastBlockReachesTheReadingLine` runs the
+    ///   production position rule at 6, 12 and 13 pt — either side of the bound
+    ///   and on it — so the bound cannot move without a red. It grades the
+    ///   *rule*, and knows nothing about what any chapter actually ships.
+    /// - `ReaderPositionPathsJourneyTests` measures the last block of the
+    ///   chapter it renders on device and fails if that block does not clear
+    ///   this margin. That is the check on **shipped content**, and its bound is
+    ///   that it covers one chapter — the journey fixture — and measures the
+    ///   XCUI text element, whose height is a lower bound on the padded row the
+    ///   probe sees. So it cannot pass while the real block is under the margin,
+    ///   and it can fail conservatively; a chapter outside that lane is not
+    ///   covered by it at all.
     nonisolated static let readingLineMargin: CGFloat = ReaderTopBlockProbe.columnTopInset / 2
 
     /// The gutter's own height for a column of `columnHeight`.
