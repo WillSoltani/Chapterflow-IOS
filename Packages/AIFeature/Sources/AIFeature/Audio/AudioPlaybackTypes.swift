@@ -70,7 +70,8 @@ public struct DownloadedAudioChapter: Sendable, Equatable {
     /// Segment id → the media type its file holds, as the download recorded it.
     ///
     /// Not decoration, and not a guess. The download store names its files
-    /// `audio_<segmentId>` with **no extension**, and `AVURLAsset` refuses such a
+    /// after the audio object they hold and with **no extension**, and
+    /// `AVURLAsset` refuses such a
     /// URL outright (`AVFoundationErrorDomain -11828`, "This media format is not
     /// supported") — the downloaded bytes are unplayable without a type hint.
     /// The hint has to be RIGHT, not merely present: a hint naming the wrong

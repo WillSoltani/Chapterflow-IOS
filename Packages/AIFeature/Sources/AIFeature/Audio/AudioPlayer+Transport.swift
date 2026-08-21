@@ -185,8 +185,8 @@ extension AudioPlayer {
     /// The asset one segment is played from.
     ///
     /// A DOWNLOADED segment needs more than its URL. The download store names
-    /// its files `audio_<segmentId>` with no extension, and `AVURLAsset` refuses
-    /// such a URL outright — measured on this toolchain as
+    /// its files after the audio object they hold, with no extension, and
+    /// `AVURLAsset` refuses such a URL outright — measured on this toolchain as
     /// `AVFoundationErrorDomain -11828`, "This media format is not supported" —
     /// so a queue built with a bare `AVPlayerItem(url:)` over downloaded files
     /// plays nothing at all. `AVURLAssetOverrideMIMETypeKey` (public since iOS

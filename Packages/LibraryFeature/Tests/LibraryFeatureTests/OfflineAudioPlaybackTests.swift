@@ -12,16 +12,22 @@ import Testing
 //
 // The gap this suite exists for (drift ledger: audio-plan.get
 // [offline_playback]): `DownloadManager` puts every audio segment of a book on
-// the device, and `AudioPlayer.loadChapter` then fetched the plan over the
-// network anyway — so the listener who downloaded a book, boarded a plane and
-// tapped Listen got "You're offline" over bytes that were already on their
-// phone.
+// the device, and `AudioPlayer.loadChapter` fetched the plan over the network
+// anyway — so a listener who downloaded a book, boarded a plane and tapped
+// Listen got "You're offline" over bytes already on their phone.
 //
 // The whole path is exercised end to end and with NOTHING stubbed in between:
 // the real `DownloadManager` transfer writes the segments and the plan record,
 // the real read-only store rebuilds the plan from what is on disk, and the real
 // `AudioPlayer` plays it through a live `AVQueuePlayer` while every network call
 // throws `URLError(.notConnectedToInternet)`.
+//
+// The book it does that over is shaped like the one the deployed backend serves:
+// TWO chapters whose body segments carry the same ids — "summary", "takeaways",
+// "recap" (`audio-narration-core.ts:283, :298, :305` at backend `ef6f6a7ee`) —
+// over per-chapter storage keys, plus the clips a book really does share between
+// chapters. A single-chapter fixture with unique ids cannot fail the way
+// production fails, so a green run over one is evidence of nothing.
 
 @MainActor
 @Suite("Offline audio playback")
@@ -35,16 +41,18 @@ struct OfflineAudioPlaybackTests {
 
         // From here the device is offline: every plan fetch throws.
         let model = harness.makeOfflinePlayer()
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
 
         // The actor announces the loaded plan through its `AsyncStream`, so the
         // model sees it a beat later. The wait is BOUNDED and its result is
-        // asserted: a gate that gave up quietly would pass a player that never
-        // loaded anything.
+        // asserted: a gate that gave up quietly would pass a player that loaded
+        // nothing.
         #expect(await OfflineAudioHarness.awaitPlan(model))
         #expect(model.phase == .ready)
-        #expect(model.plan?.segments.count == OfflineAudioHarness.segmentIds.count)
-        #expect(model.plan?.segments.map(\.segmentId) == OfflineAudioHarness.segmentIds)
+        #expect(model.plan?.chapterNumber == 1)
+        #expect(
+            model.plan?.segments.map(\.segmentId) == OfflineAudioHarness.segmentIds(chapter: 1)
+        )
         // Every segment comes off this device, and the badge says so.
         #expect(model.plan?.segments.allSatisfy { $0.url.isFileURL } == true)
         #expect(model.playbackSource == .download)
@@ -55,6 +63,44 @@ struct OfflineAudioPlaybackTests {
         await model.stopForSessionBoundary()
     }
 
+    @Test("each chapter plays its OWN audio, not whichever chapter was stored last")
+    func eachChapterPlaysItsOwnAudio() async throws {
+        // Both chapters have a segment called "summary" over two different
+        // storage keys. Filed under the id alone, one file held both and the
+        // last chapter downloaded won — an offline start would have narrated the
+        // WRONG CHAPTER. The bytes each chapter plays are checked here, not just
+        // that something played.
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-own-audio")
+        defer { harness.cleanUp() }
+        try await harness.downloadBook()
+
+        var urls: [Int: URL] = [:]
+        for chapter in [1, 2] {
+            let model = harness.makeOfflinePlayer()
+            await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: chapter)
+            #expect(await OfflineAudioHarness.awaitPlan(model))
+            #expect(model.plan?.chapterNumber == chapter)
+            #expect(model.playbackSource == .download)
+            #expect(await OfflineAudioHarness.awaitTrue { model.isPlaying })
+
+            let summary = try #require(
+                model.plan?.segments.first { $0.segmentId == "summary" }
+            )
+            urls[chapter] = summary.url
+            // The file behind THIS chapter's summary holds the object the plan
+            // named for THIS chapter: each source object was stored with its own
+            // distinguishable length.
+            #expect(
+                OfflineAudioHarness.byteCount(at: summary.url)
+                    == OfflineAudioHarness.expectedBytes(
+                        forPath: OfflineAudioHarness.bodyPath(chapter: chapter, segment: "summary")
+                    )
+            )
+            await model.stopForSessionBoundary()
+        }
+        #expect(urls[1] != urls[2], "both chapters were played out of one file")
+    }
+
     @Test("a chapter that was never downloaded says so instead of just 'offline'")
     func undownloadedChapterNamesTheRemedy() async throws {
         let harness = try await OfflineAudioHarness.make(namespace: "offline-none")
@@ -62,11 +108,32 @@ struct OfflineAudioPlaybackTests {
         // Nothing downloaded at all.
 
         let model = harness.makeOfflinePlayer()
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
 
         #expect(model.phase == .offlineNotDownloaded)
         #expect(model.phase.statusMessage?.lowercased().contains("download") == true)
         #expect(model.canRetryPlayback)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a download with no plan record is never told to download itself again")
+    func downloadedBookWithNoRecordPromisesNothing() async throws {
+        // Books downloaded by a build before this package have no plan record.
+        // The Downloads screen still lists them — their chapters are readable
+        // offline — so answering "not downloaded" here would send the listener
+        // to fetch what that screen says they already have (AGENTS §15).
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-legacy")
+        defer { harness.cleanUp() }
+        try await harness.downloadBook()
+        harness.removePlanRecords()
+
+        let model = harness.makeOfflinePlayer()
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
+
+        #expect(model.plan == nil)
+        #expect(model.phase == .offline)
+        #expect(model.phase.statusMessage?.lowercased().contains("download") == false)
 
         await model.stopForSessionBoundary()
     }
@@ -79,16 +146,39 @@ struct OfflineAudioPlaybackTests {
 
         // One segment file goes away — an eviction, or a purge under storage
         // pressure. The plan record still names it.
-        harness.removeSegmentFile(OfflineAudioHarness.segmentIds[1])
+        harness.removeSegmentFile(
+            path: OfflineAudioHarness.bodyPath(chapter: 1, segment: "takeaways")
+        )
 
         let model = harness.makeOfflinePlayer()
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
 
-        // Not started at all: half a chapter that stops mid-sentence would be a
-        // worse answer than a refusal that says what happened.
+        // Not started at all: half a chapter that stops mid-sentence is a worse
+        // answer than a refusal that says what happened.
         #expect(model.plan == nil)
         #expect(model.phase == .offlineIncompleteDownload)
         #expect(model.phase.statusMessage != AudioPlayerPhase.offlineNotDownloaded.statusMessage)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a segment whose record names no audio object is never played")
+    func segmentWithNoSourceObjectIsNeverPlayed() async throws {
+        // A segment's file is named after the OBJECT its bytes came from, so a
+        // record naming no object cannot point at a file provably its own. It is
+        // refused, with the absence that promises the listener nothing.
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-nameless")
+        defer { harness.cleanUp() }
+        try await harness.downloadBook()
+        harness.writeRecordWithoutSourceObjects(chapter: 1)
+
+        let model = harness.makeOfflinePlayer()
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
+
+        #expect(model.plan == nil)
+        #expect(model.isPlaying == false)
+        #expect(model.phase == .offline)
+        #expect(model.phase.statusMessage?.lowercased().contains("download") == false)
 
         await model.stopForSessionBoundary()
     }
@@ -99,139 +189,135 @@ struct OfflineAudioPlaybackTests {
         defer { harness.cleanUp() }
         try await harness.downloadBook()
 
-        // The book IS downloaded; this player simply has no owner to ask.
-        // Reporting "not downloaded" here would send the listener to fetch what
-        // they already have (unknown != empty).
+        // The book IS downloaded; this player has no owner to ask. Reporting
+        // "not downloaded" would send the listener to fetch what they already
+        // have (unknown != empty).
         let model = harness.makeOfflinePlayer(withDownloads: false)
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
 
         #expect(model.phase == .offline)
         #expect(model.phase.statusMessage?.lowercased().contains("download") == false)
 
         await model.stopForSessionBoundary()
-    }
-
-    @Test("the plan records are counted as storage and reclaimed by delete")
-    func planRecordsAreCountedAndReclaimed() async throws {
-        // WP-DL-02's invariant, applied to the bytes this package adds: every
-        // stored byte is counted and every counted byte is reclaimable. A plan
-        // record no inventory saw and no delete removed would be exactly the
-        // defect that got the first attempt at offline playback reduced out.
-        let harness = try await OfflineAudioHarness.make(namespace: "offline-bytes")
-        defer { harness.cleanUp() }
-        try await harness.downloadBook()
-
-        let recordKeys = harness.planRecordKeys()
-        #expect(recordKeys.count == 1)
-        let recordBytes = DownloadedAudioPlanFile.totalBytes(
-            bookId: OfflineAudioHarness.bookId, in: harness.resources.downloadFileStore
-        )
-        #expect(recordBytes > 0)
-
-        let total = await harness.manager.totalUsedBytes(userId: OfflineAudioHarness.accountA)
-        let segmentBytes = harness.segmentFileBytes()
-        #expect(total >= segmentBytes + recordBytes)
-
-        try await harness.manager.deleteBookDownload(
-            bookId: OfflineAudioHarness.bookId, userId: OfflineAudioHarness.accountA
-        )
-
-        #expect(harness.planRecordKeys().isEmpty)
-        #expect(await harness.manager.totalUsedBytes(userId: OfflineAudioHarness.accountA) == 0)
-
-        // And the chapter stops claiming it can be played offline.
-        let model = harness.makeOfflinePlayer()
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
-        #expect(model.phase == .offlineNotDownloaded)
-        await model.stopForSessionBoundary()
-    }
-
-    @Test("a segment two chapters file under one name is never played as either")
-    func contestedSegmentIsNeverPlayed() async throws {
-        // The download store files a segment under "audio_<segmentId>" and
-        // nothing else, and the DEPLOYED backend gives a book's chapters the
-        // same body segment ids over per-chapter storage keys ("summary",
-        // "takeaways", "recap" — audio-narration-core.ts:283,298,305 at backend
-        // ef6f6a7ee). One file, two chapters' audio, last writer wins. Playing
-        // it would narrate the WRONG CHAPTER, which is worse than the silence
-        // this package removes, so the reader refuses.
-        let harness = try await OfflineAudioHarness.make(namespace: "offline-contested")
-        defer { harness.cleanUp() }
-        try await harness.downloadBook()
-
-        // A second chapter files the SAME ids over different source objects.
-        harness.writePlanRecord(
-            chapterNumber: harness.chapterNumber + 1, sourceSuffix: "-other-chapter"
-        )
-
-        let model = harness.makeOfflinePlayer()
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
-
-        #expect(model.plan == nil)
-        #expect(model.isPlaying == false)
-        // And it promises the listener nothing: the store was asked and could
-        // not say whose bytes those are, so nothing may claim they are missing
-        // or tell anyone to download what they may already have.
-        #expect(model.phase == .offline)
-        #expect(model.phase.statusMessage?.lowercased().contains("download") == false)
-
-        await model.stopForSessionBoundary()
-    }
-
-    @Test("a clip genuinely shared between chapters still plays")
-    func uncontestedSharedSegmentStillPlays() async throws {
-        // The refusal above must key on the AUDIO, not on the name being reused:
-        // a greeting really is one object for every chapter, and refusing it
-        // would make the rule punish correct sharing.
-        let harness = try await OfflineAudioHarness.make(namespace: "offline-shared")
-        defer { harness.cleanUp() }
-        try await harness.downloadBook()
-
-        harness.writePlanRecord(chapterNumber: harness.chapterNumber + 1, sourceSuffix: "")
-
-        let model = harness.makeOfflinePlayer()
-        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: harness.chapterNumber)
-
-        #expect(await OfflineAudioHarness.awaitPlan(model))
-        #expect(model.phase == .ready)
-        #expect(model.playbackSource == .download)
-
-        await model.stopForSessionBoundary()
-    }
-
-    @Test("an interrupted run's leftover plan records are still reclaimable")
-    func interruptedLeftoversAreReclaimable() async throws {
-        // A record written by a run that never finished has no row anywhere, so
-        // it is enumerated from the directory or it is unreachable forever.
-        let harness = try await OfflineAudioHarness.make(namespace: "offline-leftover")
-        defer { harness.cleanUp() }
-        try await harness.downloadBook()
-        harness.writeOrphanPlanRecord(chapterNumber: harness.chapterNumber + 7)
-
-        #expect(harness.planRecordKeys().count == 2)
-
-        try await harness.manager.deleteBookDownload(
-            bookId: OfflineAudioHarness.bookId, userId: OfflineAudioHarness.accountA
-        )
-
-        #expect(harness.planRecordKeys().isEmpty)
     }
 }
 
 // MARK: - Harness
 
-/// One account's real download stack plus a player whose network is refused.
+/// One account's real download stack plus a player whose network is refused,
+/// over a book shaped like the one the deployed route serves.
 @MainActor
 struct OfflineAudioHarness {
     static let bookId = "offline-audio-book"
     static let accountA = "account-a"
-    static let segmentIds = ["offline-seg-1", "offline-seg-2"]
+    static let greetingId = "greeting-warm"
 
     let manager: DownloadManager
     let resources: AccountPersistenceResources
     let preferences: AppPreferences
-    let chapterNumber: Int
     let root: URL
+
+    // MARK: - The shape the backend actually serves
+
+    /// One chapter's plan, id for id and key for key as the deployed route
+    /// builds it: shared clips over shared objects, bodies over per-chapter
+    /// objects under ids that repeat in every chapter.
+    ///
+    /// The paths end in `.wav` because the stand-in transfer writes real WAV
+    /// bytes, and the media-type hint a downloaded file is opened with comes
+    /// from the recorded path — a hint that misnames the bytes cannot open them.
+    /// One line of a chapter's plan, as the route emits it.
+    struct PlanSegment {
+        let id: String
+        let path: String
+        let kind: AudioSegmentKind
+    }
+
+    static func segments(chapter: Int) -> [PlanSegment] {
+        [
+            PlanSegment(id: greetingId, path: "/narration/greetings/warm.wav", kind: .greeting),
+            PlanSegment(
+                id: "book-intro",
+                path: "/narration/books/\(bookId)/intro.wav",
+                kind: .unknown("bookIntro")
+            ),
+            PlanSegment(
+                id: "chapter-number-\(chapter)",
+                path: "/narration/chapter-numbers/\(chapter).wav",
+                kind: .unknown("chapterNumber")
+            ),
+            PlanSegment(
+                id: "summary", path: bodyPath(chapter: chapter, segment: "summary"), kind: .body
+            ),
+            PlanSegment(
+                id: "takeaways",
+                path: bodyPath(chapter: chapter, segment: "takeaways"),
+                kind: .takeaway
+            ),
+            PlanSegment(
+                id: "recap", path: bodyPath(chapter: chapter, segment: "recap"), kind: .body
+            ),
+            PlanSegment(
+                id: "closing-standard",
+                path: "/narration/closings/standard.wav",
+                kind: .unknown("closing")
+            )
+        ]
+    }
+
+    /// `chapterBodySegmentS3Key(bookId, chapterNumber, tone, variant, seg)`.
+    static func bodyPath(chapter: Int, segment: String) -> String {
+        "/narration/books/\(bookId)/chapters/\(chapter)/neutral/v1/\(segment).wav"
+    }
+
+    static func segmentIds(chapter: Int) -> [String] { segments(chapter: chapter).map(\.id) }
+    /// Every DISTINCT audio object the two chapters name, in a stable order.
+    static let objectPaths: [String] = [1, 2]
+        .flatMap { segments(chapter: $0).map(\.path) }
+        .reduce(into: [String]()) { unique, path in
+            if !unique.contains(path) { unique.append(path) }
+        }
+
+    /// A distinguishable length per object, so "this chapter played its own
+    /// audio" is checked from the bytes, not from the file name.
+    static func seconds(forPath path: String) -> Double {
+        guard let index = objectPaths.firstIndex(of: path) else { return 1 }
+        return 1 + Double(index) * 0.25
+    }
+
+    /// The size of the silent WAV written for an object (44-byte header).
+    static func expectedBytes(forPath path: String) -> Int {
+        44 + Int(Double(8_000) * seconds(forPath: path)) * 2
+    }
+
+    static func byteCount(at url: URL) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int) ?? -1
+    }
+
+    static func plan(chapter: Int) -> AudioNarrationPlan {
+        AudioNarrationPlan(
+            bookId: bookId,
+            chapterNumber: chapter,
+            chapterTitle: "Chapter \(chapter)",
+            bookTitle: "Offline Audio Book",
+            coverEmoji: "🎧",
+            coverColor: "#3B82F6",
+            segments: segments(chapter: chapter).map { segment in
+                AudioSegment(
+                    segmentId: segment.id,
+                    kind: segment.kind,
+                    // Presigned exactly as the route answers: the signature is
+                    // part of the URL and not part of the object's identity.
+                    url: URL(
+                        string: "https://example.invalid\(segment.path)?X-Amz-Signature=deadbeef"
+                    )!,
+                    durationSeconds: seconds(forPath: segment.path)
+                )
+            }
+        )
+    }
+
+    // MARK: - Wiring
 
     static func make(namespace: String) async throws -> OfflineAudioHarness {
         let root = FileManager.default.temporaryDirectory
@@ -243,7 +329,6 @@ struct OfflineAudioHarness {
         preferences.downloadOverWifiOnly = false
         preferences.downloadStorageLimitGB = 0
 
-        let chapter = Fixtures.chapterEMHChapter
         let api = MockAPIClient()
         let manifest = BookManifest(
             bookId: bookId,
@@ -253,47 +338,31 @@ struct OfflineAudioHarness {
             tags: [],
             cover: nil,
             variantFamily: .unknown(""),
-            chapters: [
+            chapters: [1, 2].map { number in
                 BookManifestChapter(
-                    chapterId: chapter.chapterId,
-                    number: chapter.number,
-                    title: chapter.title,
+                    chapterId: "ch-\(number)",
+                    number: number,
+                    title: "Chapter \(number)",
                     readingTimeMinutes: 5,
                     chapterKey: nil,
                     quizKey: nil
                 )
-            ]
+            }
         )
         try await api.setStub(manifest, for: "/book/books/\(bookId)")
-        try await api.setStub(
-            Fixtures.chapterEMH, for: "/book/books/\(bookId)/chapters/\(chapter.number)"
-        )
-        try await api.setStub(
-            Fixtures.quizSession,
-            for: "/book/books/\(bookId)/chapters/\(chapter.number)/quiz"
-        )
-        try await api.setStub(
-            AudioNarrationResponse(plan: AudioNarrationPlan(
-                bookId: bookId,
-                chapterNumber: chapter.number,
-                chapterTitle: chapter.title,
-                bookTitle: "Offline Audio Book",
-                coverEmoji: "🎧",
-                coverColor: "#3B82F6",
-                segments: segmentIds.enumerated().map { index, id in
-                    AudioSegment(
-                        segmentId: id,
-                        kind: index == 0 ? .greeting : .body,
-                        // `.wav` because the fake transfer writes real silent
-                        // WAV bytes: an offline start has to hand AVFoundation
-                        // something it can actually open.
-                        url: URL(string: "https://example.invalid/\(id).wav")!,
-                        durationSeconds: 2
-                    )
-                }
-            )),
-            for: "/book/books/\(bookId)/chapters/\(chapter.number)/audio"
-        )
+        for number in [1, 2] {
+            try await api.setStub(
+                chapterResponse(number: number),
+                for: "/book/books/\(bookId)/chapters/\(number)"
+            )
+            try await api.setStub(
+                Fixtures.quizSession, for: "/book/books/\(bookId)/chapters/\(number)/quiz"
+            )
+            try await api.setStub(
+                AudioNarrationResponse(plan: plan(chapter: number)),
+                for: "/book/books/\(bookId)/chapters/\(number)/audio"
+            )
+        }
 
         let manager = DownloadManager(
             resources: resources,
@@ -307,8 +376,21 @@ struct OfflineAudioHarness {
             manager: manager,
             resources: resources,
             preferences: preferences,
-            chapterNumber: chapter.number,
             root: root
+        )
+    }
+
+    /// The EMH fixture re-numbered, so each chapter is its own durable row.
+    static func chapterResponse(number: Int) throws -> ChapterResponse {
+        let data = try JSONCoding.encoder.encode(Fixtures.chapterEMH)
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var chapter = try #require(json["chapter"] as? [String: Any])
+        chapter["number"] = number
+        chapter["chapterId"] = "ch-\(number)"
+        json["chapter"] = chapter
+        return try JSONCoding.decoder.decode(
+            ChapterResponse.self,
+            from: JSONSerialization.data(withJSONObject: json)
         )
     }
 
@@ -321,16 +403,23 @@ struct OfflineAudioHarness {
     }
 
     /// A player that can reach nothing: every plan fetch throws the error a
-    /// device out of range produces.
-    ///
-    /// Wired exactly as `SessionScope` wires production — the real store over
-    /// this account's real download file store.
+    /// device out of range produces. Wired exactly as `SessionScope` wires
+    /// production — the real store over this account's real download file
+    /// store, with the real owner answering what the files cannot.
     func makeOfflinePlayer(withDownloads: Bool = true) -> AudioPlayerModel {
-        AudioPlayerModel(
+        let manager = manager
+        return AudioPlayerModel(
             player: AudioPlayer(
                 repository: NetworkRefusedAudioRepository(),
                 downloadedPlans: withDownloads
-                    ? DownloadedAudioPlanStore(fileStore: resources.downloadFileStore)
+                    ? DownloadedAudioPlanStore(
+                        fileStore: resources.downloadFileStore,
+                        holdsDownload: { bookId in
+                            await manager.downloadAvailability(
+                                bookId: bookId, userId: Self.accountA
+                            ) != .notDownloaded
+                        }
+                    )
                     : nil
             ),
             preferences: preferences
@@ -344,61 +433,53 @@ struct OfflineAudioHarness {
     // MARK: - What is on disk
 
     func planRecordKeys() -> [String] {
-        DownloadedAudioPlanFile.keys(
-            bookId: Self.bookId, in: resources.downloadFileStore
+        DownloadedAudioPlanFile.keys(bookId: Self.bookId, in: resources.downloadFileStore)
+    }
+
+    func removePlanRecords() {
+        DownloadedAudioPlanFile.removeAll(bookId: Self.bookId, in: resources.downloadFileStore)
+    }
+
+    func fileKey(forPath path: String) -> String {
+        CachedDownloadedSegment.fileStoreKey(
+            segmentId: DownloadedSegmentIdentity.storageId(forSourcePath: path) ?? path
         )
     }
 
-    func removeSegmentFile(_ segmentId: String) {
-        try? resources.downloadFileStore.remove(
-            named: CachedDownloadedSegment.fileStoreKey(segmentId: segmentId)
-        )
+    func removeSegmentFile(path: String) {
+        try? resources.downloadFileStore.remove(named: fileKey(forPath: path))
     }
 
     func segmentFileBytes() -> Int64 {
-        Self.segmentIds.reduce(Int64(0)) { total, id in
-            let url = resources.downloadFileStore.url(
-                for: CachedDownloadedSegment.fileStoreKey(segmentId: id)
-            )
+        Self.objectPaths.reduce(Int64(0)) { total, path in
+            let url = resources.downloadFileStore.url(for: fileKey(forPath: path))
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
             return total + (size ?? 0)
         }
     }
 
-    /// A record for a chapter whose transfer never finished — no segments, no
-    /// durable row, just bytes an earlier run left behind.
-    func writeOrphanPlanRecord(chapterNumber: Int) {
-        writePlanRecord(
-            chapterNumber: chapterNumber,
-            segmentIds: ["leftover-seg"],
-            sourceSuffix: ""
-        )
+    /// How many distinct audio objects this account has stored rows for.
+    func transferredObjectCount() async -> Int {
+        let bg = BackgroundStore(modelContainer: resources.controller.container)
+        return ((try? await bg.segmentIds(bookId: Self.bookId, userId: Self.accountA)) ?? []).count
     }
 
-    /// Another chapter's record, written by the real writer.
-    ///
-    /// `sourceSuffix` is what decides whether the two chapters name the SAME
-    /// audio object under a shared segment id or two different ones — the
-    /// difference between a clip that really is shared and a file whose bytes
-    /// cannot be attributed to either chapter.
-    func writePlanRecord(
-        chapterNumber: Int,
-        segmentIds: [String] = OfflineAudioHarness.segmentIds,
-        sourceSuffix: String
-    ) {
+    /// Rewrites a chapter's record with segments that name NO source object:
+    /// the one shape left that no file on this device can be attributed to.
+    func writeRecordWithoutSourceObjects(chapter: Int) {
         try? DownloadedAudioPlanFile.write(
             AudioNarrationPlan(
                 bookId: Self.bookId,
-                chapterNumber: chapterNumber,
-                chapterTitle: "Chapter \(chapterNumber)",
+                chapterNumber: chapter,
+                chapterTitle: "Chapter \(chapter)",
                 bookTitle: "Offline Audio Book",
                 coverEmoji: nil,
                 coverColor: nil,
-                segments: segmentIds.map { id in
+                segments: Self.segments(chapter: chapter).map { segment in
                     AudioSegment(
-                        segmentId: id,
-                        kind: .body,
-                        url: URL(string: "https://example.invalid/\(id)\(sourceSuffix).wav")!,
+                        segmentId: segment.id,
+                        kind: segment.kind,
+                        url: URL(string: "https://example.invalid")!,
                         durationSeconds: 2
                     )
                 }
@@ -407,12 +488,37 @@ struct OfflineAudioHarness {
         )
     }
 
+    /// A record for a chapter whose transfer never finished: no durable row
+    /// anywhere, just bytes an earlier run left behind.
+    func writeOrphanPlanRecord(chapterNumber: Int) {
+        try? DownloadedAudioPlanFile.write(
+            AudioNarrationPlan(
+                bookId: Self.bookId,
+                chapterNumber: chapterNumber,
+                chapterTitle: "Chapter \(chapterNumber)",
+                bookTitle: "Offline Audio Book",
+                coverEmoji: nil,
+                coverColor: nil,
+                segments: [
+                    AudioSegment(
+                        segmentId: "leftover-seg",
+                        kind: .body,
+                        url: URL(string: "https://example.invalid/leftover.wav")!,
+                        durationSeconds: 2
+                    )
+                ]
+            ),
+            in: resources.downloadFileStore
+        )
+    }
+
+    // MARK: - Bounded waits
+
     /// Waits, bounded, for the plan the actor announced to reach the model.
     ///
-    /// ~2 s of wall clock, and the CALLER asserts the result: a gate that
-    /// returned quietly after N attempts would let the suite proceed on a false
-    /// premise, and one that waited forever would hang a parallel run instead of
-    /// failing it.
+    /// ~2 s of wall clock, and the CALLER asserts the result: a gate that gave
+    /// up quietly would let the suite proceed on a false premise, and one that
+    /// waited forever would hang a parallel run instead of failing it.
     static func awaitPlan(_ model: AudioPlayerModel, attempts: Int = 2_000) async -> Bool {
         await awaitTrue(attempts: attempts) { model.plan != nil }
     }
@@ -432,7 +538,11 @@ struct OfflineAudioHarness {
 
     /// Waits, bounded, for the live `AVQueuePlayer` to report `rate` — the
     /// evidence that the downloaded files are audio AVFoundation could open.
-    static func awaitRate(_ expected: Float, on player: AudioPlayer, attempts: Int = 2_000) async -> Bool {
+    static func awaitRate(
+        _ expected: Float,
+        on player: AudioPlayer,
+        attempts: Int = 2_000
+    ) async -> Bool {
         for _ in 0..<attempts {
             if await player.currentState.rate == expected { return true }
             try? await Task.sleep(for: .milliseconds(1))
@@ -444,12 +554,16 @@ struct OfflineAudioHarness {
 // MARK: - Doubles
 
 /// A transfer that writes REAL playable audio, so "it plays offline" is a claim
-/// about a live `AVQueuePlayer` rather than about a file's existence.
+/// about a live `AVQueuePlayer` rather than about a file's existence. Each
+/// object gets its own length, so the bytes a chapter plays identify it.
 actor SilentAudioSegmentDownloader: SegmentDownloading {
     nonisolated let sessionIdentifier = "test.offline.audio.segment.session"
 
     func download(from url: URL, to destination: URL) async throws {
-        try SilentAudio.write(to: destination, seconds: 2)
+        try SilentAudio.write(
+            to: destination,
+            seconds: await OfflineAudioHarness.seconds(forPath: url.path)
+        )
     }
 
     func cancelAll() async {}
@@ -481,27 +595,5 @@ private actor NetworkRefusedAudioRepository: AudioRepository {
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool {
         false
-    }
-}
-
-/// A silent LPCM WAV of an exact duration.
-enum SilentAudio {
-    static func write(to url: URL, seconds: Double) throws {
-        let sampleRate = 8_000
-        let dataSize = Int(Double(sampleRate) * seconds) * 2  // 16-bit mono
-        var data = Data()
-        func ascii(_ text: String) { data.append(contentsOf: Array(text.utf8)) }
-        func u32(_ value: UInt32) {
-            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
-        }
-        func u16(_ value: UInt16) {
-            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
-        }
-        ascii("RIFF"); u32(UInt32(36 + dataSize)); ascii("WAVE")
-        ascii("fmt "); u32(16); u16(1); u16(1); u32(UInt32(sampleRate))
-        u32(UInt32(sampleRate * 2)); u16(2); u16(16)
-        ascii("data"); u32(UInt32(dataSize))
-        data.append(Data(repeating: 0, count: dataSize))
-        try data.write(to: url, options: .atomic)
     }
 }

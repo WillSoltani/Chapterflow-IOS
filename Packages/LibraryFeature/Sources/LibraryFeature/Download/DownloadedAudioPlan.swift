@@ -1,4 +1,5 @@
 import AIFeature
+import CryptoKit
 import Foundation
 import Models
 import Persistence
@@ -41,9 +42,9 @@ struct DownloadedAudioPlanRecord: Codable, Sendable, Equatable {
         /// It is the only thing recorded here that identifies the AUDIO rather
         /// than the slot it was filed under, and it does two jobs. It carries
         /// the file's format (see ``DownloadedAudioPlanFile/mediaType(forPath:)``),
-        /// and it is what lets a reader notice that two chapters filed
-        /// DIFFERENT audio under one file name — see
-        /// ``DownloadedAudioPlanStore``.
+        /// and it is what the stored file is NAMED after — see
+        /// ``DownloadedSegmentIdentity`` — so a reader can find this segment's
+        /// own bytes rather than whichever chapter wrote its slot last.
         let sourcePath: String?
     }
 
@@ -70,6 +71,60 @@ struct DownloadedAudioPlanRecord: Codable, Sendable, Equatable {
                 sourcePath: segment.url.path.isEmpty ? nil : segment.url.path
             )
         }
+    }
+}
+
+// MARK: - What a downloaded segment file is named after
+
+/// The name a downloaded segment's bytes are filed under: the audio OBJECT they
+/// were fetched from, not the role the plan gave them.
+///
+/// The distinction is the whole point. A `segmentId` names a SLOT in one
+/// chapter's narration — the deployed backend gives every chapter of a book the
+/// same body ids ("summary", "takeaways", "recap": `audio-narration-core.ts:283,
+/// :298, :305` at backend `ef6f6a7ee`) over per-chapter storage keys, and one
+/// id, "book-intro", over a per-book key. Naming the file from the id alone
+/// therefore wrote every chapter's summary to ONE file, and the last chapter
+/// downloaded won: the app claimed a book's audio was fully stored while only
+/// one chapter's bodies were on disk, the storage figure counted that single
+/// file once per row that named it, and playing it offline would have narrated
+/// the WRONG CHAPTER.
+///
+/// The source object path is what identifies the audio, and it is stable across
+/// requests — the presigning query is not part of it. Hashing it keeps the file
+/// name short and legal whatever the key looks like; the id is a pure function
+/// of the path, so the download that writes a file and the reader that looks for
+/// it derive the same name with nothing durable in between.
+///
+/// The prefix is what separates an object-keyed name from one written by a build
+/// before this: no segment id the backend emits begins with it, so
+/// ``isObjectKeyed(_:)`` can tell a name that identifies its audio from one that
+/// cannot.
+enum DownloadedSegmentIdentity {
+
+    static let objectPrefix = "obj_"
+
+    /// The storage id for an object path, or `nil` when the plan named no
+    /// object — which is not a name to guess at, only a refusal to make.
+    static func storageId(forSourcePath sourcePath: String?) -> String? {
+        guard let sourcePath, !sourcePath.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(sourcePath.utf8))
+        return objectPrefix + digest.map { String(format: "%02x", $0) }.joined().prefix(40)
+    }
+
+    /// The storage id for a plan segment, from the path of the URL it was
+    /// fetched from.
+    static func storageId(for segment: AudioSegment) -> String? {
+        storageId(forSourcePath: segment.url.path)
+    }
+
+    /// Whether this stored name identifies the audio it holds.
+    ///
+    /// False for every segment file written before this package: those names
+    /// carry a role, and the bytes behind them cannot be attributed to a chapter
+    /// at all.
+    static func isObjectKeyed(_ storageId: String) -> Bool {
+        storageId.hasPrefix(objectPrefix)
     }
 }
 
@@ -186,77 +241,57 @@ enum DownloadedAudioPlanFile {
 public struct DownloadedAudioPlanStore: DownloadedAudioPlanProviding {
 
     private let fileStore: FileStore
+    private let holdsDownload: (@Sendable (String) async -> Bool)?
 
-    /// - Parameter fileStore: the ACCOUNT's download file store
-    ///   (`AccountPersistenceResources.downloadFileStore`). It is namespaced per
-    ///   account, so one account can never be handed another's downloads.
-    public init(fileStore: FileStore) {
+    /// - Parameters:
+    ///   - fileStore: the ACCOUNT's download file store
+    ///     (`AccountPersistenceResources.downloadFileStore`). It is namespaced
+    ///     per account, so one account can never be handed another's downloads.
+    ///   - holdsDownload: asks the download owner whether this account holds a
+    ///     download for a book at all. It is what separates "this chapter was
+    ///     never downloaded" from "there is a download here whose audio this
+    ///     build cannot use", and those two need OPPOSITE things said to the
+    ///     listener. A book downloaded by a build before this package has no
+    ///     plan record, and telling its owner to download what the Downloads
+    ///     screen already lists would be an instruction nothing measured
+    ///     (AGENTS §15). With no owner to ask, a missing record is
+    ///     `undetermined` — unknown is not empty.
+    public init(
+        fileStore: FileStore,
+        holdsDownload: (@Sendable (String) async -> Bool)? = nil
+    ) {
         self.fileStore = fileStore
+        self.holdsDownload = holdsDownload
     }
 
     public func downloadedAudio(
         bookId: String,
         chapterNumber: Int
     ) async -> DownloadedAudioAvailability {
-        availability(bookId: bookId, chapterNumber: chapterNumber)
+        let answer = availability(bookId: bookId, chapterNumber: chapterNumber)
+        // Only the "no record at all" answer needs the owner: every other one
+        // was read off this device's own files.
+        guard case .absent(.notDownloaded) = answer else { return answer }
+        guard let holdsDownload else { return .absent(.undetermined) }
+        return await holdsDownload(bookId) ? .absent(.undetermined) : answer
     }
 
     // MARK: - Whose bytes are in that file?
     //
-    // The download store files a segment's audio under
-    // `CachedDownloadedSegment.fileStoreKey(segmentId:)` — "audio_<segmentId>",
-    // and NOTHING else. That name is not unique to a chapter, and the deployed
-    // backend emits body segment ids that are constant across a book's chapters:
-    // "summary", "takeaways", "recap" (`audio-narration-core.ts:283, :298,
-    // :305`, read at backend `ef6f6a7ee`) over per-chapter storage keys
-    // (`chapterBodySegmentS3Key(bookId, chapterNumber, tone, variant, seg)`).
-    // Downloading a multi-chapter book therefore writes every chapter's summary
-    // to ONE file and the last chapter wins, and the shared name "book-intro" is
-    // contested across books the same way.
+    // Answered by the NAME the download owner filed them under. A downloaded
+    // segment's file is named from the audio OBJECT it was fetched from
+    // (``DownloadedSegmentIdentity``), so the file a record points at holds that
+    // record's audio and nothing else. The segment id alone could not do that
+    // job: the deployed backend gives a book's chapters identical body segment
+    // ids — "summary", "takeaways", "recap" (`audio-narration-core.ts:283,
+    // :298, :305`, read at backend `ef6f6a7ee`) — over PER-CHAPTER storage keys
+    // (`chapterBodySegmentS3Key(bookId, chapterNumber, tone, variant, seg)`),
+    // and "book-intro" is one id over a per-book key.
     //
-    // Measured, not inferred: a two-chapter download leaves `audio_summary`
-    // holding chapter 2's audio while chapter 1's row and record still name it.
-    // Playing that offline would narrate the WRONG CHAPTER — a silent
-    // wrong-content failure, which is worse than the silence this package
-    // exists to remove.
-    //
-    // Fixing the file naming is the download owner's, needs an on-disk
-    // migration of every existing download, and is recorded and routed as
-    // audio-plan.get [segment_identity] in the contract drift ledger. Until it
-    // lands, this reader FAILS CLOSED: a segment whose recorded source object
-    // differs between any two records on this device is unattributable, and an
-    // unattributable chapter is never called playable. `undetermined` is the
-    // honest absence — the owner was asked and could not say whose bytes those
-    // are — and it is the one absence that promises the listener nothing.
-
-    /// Segment ids whose recorded source object is NOT the same in every plan
-    /// record on this device, and whose single file therefore cannot be
-    /// attributed to any one chapter.
-    private func contestedSegmentIds() -> Set<String> {
-        var sources: [String: String] = [:]
-        var contested: Set<String> = []
-        for key in DownloadedAudioPlanFile.allKeys(in: fileStore) {
-            guard let data = try? fileStore.read(named: key),
-                  let record = try? JSONDecoder().decode(
-                      DownloadedAudioPlanRecord.self, from: data
-                  )
-            else { continue }
-            for segment in record.segments {
-                // A record that names no source cannot vouch for the file, so it
-                // cannot clear it either.
-                guard let path = segment.sourcePath else {
-                    contested.insert(segment.segmentId)
-                    continue
-                }
-                if let seen = sources[segment.segmentId] {
-                    if seen != path { contested.insert(segment.segmentId) }
-                } else {
-                    sources[segment.segmentId] = path
-                }
-            }
-        }
-        return contested
-    }
+    // A record that names NO source object is the one case left that cannot be
+    // attributed. It is answered `undetermined`, never `notDownloaded`: the
+    // owner was asked and could not say whose bytes those are, and that is the
+    // one absence which promises the listener nothing.
 
     /// The same answer, synchronously — the whole read is a file read and a few
     /// existence checks, so there is nothing to suspend on.
@@ -274,15 +309,15 @@ public struct DownloadedAudioPlanStore: DownloadedAudioPlanProviding {
         }
         guard !record.segments.isEmpty else { return .absent(.incomplete) }
 
-        let contested = contestedSegmentIds()
-        guard record.segments.allSatisfy({ !contested.contains($0.segmentId) }) else {
-            return .absent(.undetermined)
-        }
-
         var segments: [AudioSegment] = []
         var mediaTypes: [String: String] = [:]
         for segment in record.segments {
-            let fileKey = CachedDownloadedSegment.fileStoreKey(segmentId: segment.segmentId)
+            // No source object recorded, so no file on this device can be shown
+            // to hold THIS segment's audio.
+            guard let storageId = DownloadedSegmentIdentity.storageId(
+                forSourcePath: segment.sourcePath
+            ) else { return .absent(.undetermined) }
+            let fileKey = CachedDownloadedSegment.fileStoreKey(segmentId: storageId)
             // EVERY segment, or nothing. A chapter missing one segment would
             // otherwise start, play what survived and stop mid-sentence — and
             // report itself as available offline while doing it.

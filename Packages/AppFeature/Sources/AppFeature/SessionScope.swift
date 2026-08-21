@@ -324,8 +324,17 @@ final class SessionPrivateGraph {
         // over the network, so a downloaded book cannot be listened to out of
         // range; with it the player never asks the network for a chapter whose
         // audio is already on the device. The store holds only the account's
-        // download file store and can write nothing through it —
-        // `DownloadManager` below remains the single owner of what is on disk.
+        // download file store and can write nothing through it — the manager
+        // built here remains the single owner of what is on disk, and is
+        // ASKED, never bypassed, for the one thing the files cannot answer:
+        // whether a book with no plan record is downloaded at all.
+        let downloadManager = DownloadManager(
+            resources: persistence,
+            apiClient: client,
+            preferences: preferences,
+            workPermit: permit
+        )
+        self.downloadManager = downloadManager
         let audioPlayer = AudioPlayer(
             repository: LiveAudioRepository(
                 client: client,
@@ -333,7 +342,12 @@ final class SessionPrivateGraph {
                 accountID: context.accountID
             ),
             downloadedPlans: DownloadedAudioPlanStore(
-                fileStore: persistence.downloadFileStore
+                fileStore: persistence.downloadFileStore,
+                holdsDownload: { [downloadManager, accountID = context.accountID] bookId in
+                    await downloadManager.downloadAvailability(
+                        bookId: bookId, userId: accountID
+                    ) != .notDownloaded
+                }
             )
         )
         audioPlayerModel = AudioPlayerModel(player: audioPlayer, preferences: preferences)
@@ -387,12 +401,6 @@ final class SessionPrivateGraph {
                 storageNamespace: context.storageNamespace,
                 workPermit: permit
             )
-        )
-        downloadManager = DownloadManager(
-            resources: persistence,
-            apiClient: client,
-            preferences: preferences,
-            workPermit: permit
         )
 
         let analyticsBaseURL = URL(string: config.apiBaseURL)

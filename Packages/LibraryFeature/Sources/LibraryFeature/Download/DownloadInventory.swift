@@ -137,6 +137,40 @@ extension BackgroundStore {
         )
     }
 
+    /// Removes this book's segment rows whose stored file name cannot identify
+    /// the audio behind it, and the files with them.
+    ///
+    /// Those are the segments a build before ``DownloadedSegmentIdentity`` left
+    /// on the device: named from the plan's segment id alone, which the backend
+    /// does not make unique across a book's chapters, so the bytes in them
+    /// cannot be attributed to any one chapter and must never be played as one.
+    /// Removing them reclaims what they occupy and drops the rows that counted
+    /// it, so the transfer that follows re-fetches every segment under a name
+    /// that says whose audio it is — and the storage figure never carries two
+    /// copies of the same chapter.
+    func purgeUnattributableSegments(
+        bookId: String,
+        userId: String,
+        fileStore: FileStore
+    ) throws {
+        let bid = bookId
+        let uid = userId
+        let rows = try modelContext.fetch(
+            FetchDescriptor<CachedDownloadedSegment>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        )
+        var removedAny = false
+        for row in rows where !DownloadedSegmentIdentity.isObjectKeyed(row.segmentId) {
+            try? fileStore.remove(
+                named: CachedDownloadedSegment.fileStoreKey(segmentId: row.segmentId)
+            )
+            modelContext.delete(row)
+            removedAny = true
+        }
+        if removedAny { try modelContext.save() }
+    }
+
     /// How many of this book's chapters are stored for this account.
     func storedChapterCount(bookId: String, userId: String) throws -> Int {
         let bid = bookId

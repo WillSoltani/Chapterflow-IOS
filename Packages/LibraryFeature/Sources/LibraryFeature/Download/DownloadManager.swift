@@ -569,6 +569,10 @@ public enum DownloadError: LocalizedError, Sendable {
     case wifiRequired
     case inactive
     case incomplete
+    /// The plan named audio with no source object, so nothing stored for it
+    /// could be shown to be that chapter's. Refused rather than filed under a
+    /// name that identifies nothing (see ``DownloadedSegmentIdentity``).
+    case unidentifiableAudio
 
     public var errorDescription: String? {
         switch self {
@@ -578,6 +582,8 @@ public enum DownloadError: LocalizedError, Sendable {
             return "Downloads are unavailable for this session."
         case .incomplete:
             return "This book did not finish downloading. Tap to resume where it stopped."
+        case .unidentifiableAudio:
+            return "Some of this book's audio could not be identified, so it was not saved for offline use."
         }
     }
 }

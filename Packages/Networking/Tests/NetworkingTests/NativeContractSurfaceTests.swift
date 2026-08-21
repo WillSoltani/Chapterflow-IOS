@@ -178,13 +178,14 @@ struct NativeContractSurfaceTests {
         //    way it was routed: the download path writes the plan record, the
         //    inventory sizes it, delete and the LRU reclaim it, and AIFeature
         //    only reads it through a protocol;
-        //  • audio-plan.get [segment_identity] — OPEN, and the reason the entry
-        //    above closes for the iOS plumbing only. Downloaded segment files
-        //    are named from the segment id alone, which the backend does not
-        //    make unique across a book's chapters, so one file holds several
-        //    chapters' audio. WP-AUDIO-OFFLINE-01 fails closed on it rather
-        //    than narrating the wrong chapter, and routed the rename — a
-        //    destructive migration of every existing download — to the owner.
+        //  • audio-plan.get [segment_identity] — UNCOVERED by that package and
+        //    CLOSED by it, in the round after review returned the first: a
+        //    downloaded segment's file and durable row are named after the
+        //    audio OBJECT they came from, so a book's chapters no longer share
+        //    one file for "summary". The first round failed closed on it
+        //    instead, which was honest but left offline playback INERT for
+        //    every multi-chapter book — the entry above would then have been
+        //    closed over behaviour no user gets.
         #expect(report.semanticFindingCount == 15)
         let semanticKeys = Set(report.semanticRoutedFindings.map { "\($0.operationId)[\($0.dimension)]" })
         #expect(semanticKeys.contains("reading-sessions.post[idempotency]"))
@@ -193,13 +194,13 @@ struct NativeContractSurfaceTests {
         #expect(semanticKeys.contains("audio-plan.get[offline_playback]"))
         #expect(semanticKeys.contains("audio-plan.get[segment_identity]"))
         // Recorded status is asserted, not just presence: a routed entry that
-        // is quietly flipped to closed must fail this test. The durability and
-        // offline_playback entries are flipped here DELIBERATELY, each by the
-        // package it was routed to, and each carries its closing evidence in
-        // the ledger; the reading-sessions idempotency they depend on stays
-        // open because it is the backend's, and segment_identity stays open
-        // because renaming every downloaded segment on disk is a destructive
-        // migration its own owner has to make.
+        // is quietly flipped to closed must fail this test. The durability,
+        // offline_playback and segment_identity entries are flipped here
+        // DELIBERATELY, each by the package that owns the fix, and each carries
+        // its closing evidence in the ledger — for the audio pair, a
+        // production-shaped two-chapter download played offline, chapter by
+        // chapter, out of the objects each chapter names. The reading-sessions
+        // idempotency they depend on stays open because it is the backend's.
         let statuses = Dictionary(
             report.semanticRoutedFindings.map { ("\($0.operationId)[\($0.dimension)]", $0.status) },
             uniquingKeysWith: { first, _ in first }
@@ -208,7 +209,7 @@ struct NativeContractSurfaceTests {
         #expect(statuses["audio-sessions.post[increment_source]"] == "closed")
         #expect(statuses["audio-sessions.post[durability]"] == "closed")
         #expect(statuses["audio-plan.get[offline_playback]"] == "closed")
-        #expect(statuses["audio-plan.get[segment_identity]"] == "open_routed")
+        #expect(statuses["audio-plan.get[segment_identity]"] == "closed")
         #expect(report.mechanicalDrifts.allSatisfy { $0.documented })
     }
 
