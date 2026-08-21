@@ -83,16 +83,16 @@ public final class QuizModel {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var draftRevision = 0
 
-    /// - Parameter isConnected: the reachability probe. Tests inject a
-    ///   deterministic one; production adopts the composition root's shared
-    ///   `ReachabilityService` through ``adoptConnectivityProbe(_:)``, because
-    ///   SwiftUI builds this model before `@Environment` can be read. In the
-    ///   app, ``QuizView`` adopts that service before it publishes anything; the
-    ///   `true` default survives only where there is no service to adopt —
-    ///   previews and render guards, which mount the view bare. That default is
-    ///   not an invented measurement: it is the same value `ReachabilityService`
-    ///   itself starts at (`isConnected = true`) before its first path callback,
-    ///   so an unadopted model reports exactly what the shared service would.
+    /// - Parameter isConnected: the reachability probe used until ``load()``
+    ///   adopts the repository's own — see ``QuizRepository/connectivityProbe()``.
+    ///   Tests inject a deterministic one. In the app the adopted probe is the
+    ///   ONE shared `ReachabilityService` that `LiveQuizRepository` already reads
+    ///   before putting a submit on the wire, so the banner and the primary
+    ///   action cannot disagree with the transport, and the adoption runs on a
+    ///   path that executes on every load rather than through an environment hop
+    ///   that may not resolve. The `true` default therefore governs only the
+    ///   window before the first load reaches the repository — previews and
+    ///   render guards. `QuizConnectivityTests` pins each of those claims.
     public init(
         bookId: String,
         chapterNumber: Int,
@@ -125,14 +125,23 @@ public final class QuizModel {
         refreshConnectivity()
     }
 
-    /// Re-reads the probe and publishes it. The only production writer of
-    /// ``isOnline`` (the `#if DEBUG` preview injector at the bottom of this file
-    /// is the other, and never compiles into a release build).
+    /// Re-reads the probe and publishes it, under this scope's permit.
     public func refreshConnectivity() {
         guard let ticket = try? workPermit.begin() else { return }
         try? workPermit.commit(ticket) {
-            isOnline = isConnected()
+            publishMeasuredConnectivity()
         }
+    }
+
+    /// The ONE production assignment site of ``isOnline``: every write is a
+    /// fresh read of the adopted probe, never a value inferred from an outcome.
+    /// (The `#if DEBUG` preview injector at the bottom of this file is the other
+    /// writer, and never compiles into a release build.)
+    ///
+    /// Must be called inside an existing `workPermit.commit`, or through
+    /// ``refreshConnectivity()`` — never nested inside another commit.
+    private func publishMeasuredConnectivity() {
+        isOnline = isConnected()
     }
 
     // MARK: - Lifecycle
@@ -163,6 +172,13 @@ public final class QuizModel {
             submissionMessage = nil
             clearServerConfirmationState()
         }
+        // NET-02: take connectivity from the repository's own probe — the same
+        // read it makes before a submit reaches the wire. This runs on every
+        // load, so the screen never shows a connectivity value the app has not
+        // measured, and it happens BEFORE the request so a load that fails or is
+        // served from cache still leaves the banner and the primary action
+        // measured.
+        adoptConnectivityProbe(await repository.connectivityProbe())
         do {
             let loaded = try await repository.loadQuiz(
                 bookId: bookId,
@@ -300,6 +316,12 @@ public final class QuizModel {
                 try workPermit.commit(ticket) {
                     draftState = .savedRequiresConnection
                     phase = .active
+                    // The repository declined to transmit. Re-READ the probe
+                    // rather than inferring "offline" from that outcome: the
+                    // banner then reports a measurement taken at the moment of
+                    // refusal even if no path-change signal ever reached this
+                    // screen.
+                    publishMeasuredConnectivity()
                 }
 
             case .refreshedAfterStale(let loaded):

@@ -31,10 +31,15 @@ public struct QuizView: View {
     public let onQuizPassed: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    /// The ONE shared path monitor, injected by the composition root
-    /// (`AppRootView` puts it in the environment). Optional so a preview or a
-    /// render-guard test that mounts this view bare does not trap; when it is
-    /// absent the model keeps its injected probe and this view adopts nothing.
+    /// The ONE shared path monitor, if the composition root's environment
+    /// reaches this view — it is presented as a sheet inside a full-screen
+    /// cover, and nothing in this package can prove that hop resolves. So it is
+    /// BEST-EFFORT, and it is the CHANGE SIGNAL rather than the source of truth:
+    /// connectivity comes from the probe ``QuizModel`` adopts from the
+    /// repository in `load()`, which needs no environment. When this is nil the
+    /// screen still reports measured connectivity — at load, and again at every
+    /// submit the repository declines to transmit — it just stops updating in
+    /// between.
     @Environment(ReachabilityService.self) private var reachability: ReachabilityService?
 
     public init(
@@ -68,17 +73,20 @@ public struct QuizView: View {
                 #endif
         }
         .task {
+            // Best-effort head start: when the environment does reach this
+            // sheet, adopt the shared service before the first load so the
+            // pre-load window is measured too. `load()` then adopts the
+            // repository's probe — in production the same shared service — so
+            // this hop is never the only path to a measured value.
             if let reachability {
                 model.adoptConnectivityProbe { reachability.isConnectedSync }
             }
             await model.load()
         }
-        // `isConnected` is the CHANGE SIGNAL, not the value: the shared service
-        // publishes it on every path change, and the probe — the single owner of
-        // this screen's connectivity truth — is re-read at that moment. Keeping
-        // one owner is why the banner and the primary action cannot disagree,
-        // and it is the same `isConnectedSync` reading `LiveQuizRepository` uses
-        // to decide whether a submit goes to the wire. No monitor lives here.
+        // The CHANGE SIGNAL, not the value: on every path change the adopted
+        // probe — the single owner of this screen's connectivity truth — is
+        // re-read. One owner is why the banner and the primary action cannot
+        // disagree. No monitor lives here.
         .onChange(of: reachability?.isConnected) { _, _ in
             model.refreshConnectivity()
         }

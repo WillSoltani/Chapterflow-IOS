@@ -26,6 +26,9 @@ public actor FakeQuizRepository: QuizRepository {
     public var simulateOfflineSubmit: Bool = false
     /// When `false`, `loadQuiz` reports a cache-served load that reached no server.
     public var loadIsServerConfirmed: Bool = true
+    /// The probe ``QuizModel`` adopts on load. Answers `true` until a test says
+    /// otherwise, mirroring a device with a usable path.
+    public private(set) var connectivity: @Sendable () -> Bool = { true }
 
     public init(
         quiz: QuizResponse? = nil,
@@ -41,6 +44,16 @@ public actor FakeQuizRepository: QuizRepository {
         self.simulateOfflineSubmit = offlineSubmit
         self.restoredAnswers = restoredAnswers
         self.submissionOutcome = submissionOutcome
+    }
+
+    /// Sets the probe a loading ``QuizModel`` adopts, making the quiz screen's
+    /// connectivity deterministic without any environment or path monitor.
+    public func setConnectivityProbe(_ probe: @escaping @Sendable () -> Bool) {
+        connectivity = probe
+    }
+
+    public func connectivityProbe() -> @Sendable () -> Bool {
+        connectivity
     }
 
     public func setDraftError(_ error: QuizDraftError?) {

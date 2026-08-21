@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 import Networking
+import Models
 @testable import QuizFeature
 
 /// Guards that keep QuizFeature's wire surface tied to routes the deployed
@@ -152,6 +153,137 @@ struct QuizConnectivityTests {
 
         model.adoptConnectivityProbe { false }
         #expect(model.isOnline == false)
+    }
+}
+
+// MARK: - Adoption is wired, not assumed
+
+/// The quiz screen's ONE guaranteed connectivity wire.
+///
+/// Before this, the only production adopter was `QuizView`'s
+/// `@Environment(ReachabilityService.self)`, read inside a sheet presented from
+/// a full-screen cover — two presentation boundaries from the injection, with
+/// no test of any kind covering the hop. If it had resolved nil, `isOnline`
+/// would have kept the `{ true }` default forever: an online banner, an online
+/// VoiceOver label and a Submit button in airplane mode, none of it measured.
+///
+/// ``QuizModel/load()`` now adopts ``QuizRepository/connectivityProbe()``, which
+/// `LiveQuizRepository` answers with the very closure it reads before putting a
+/// submit on the wire. These tests are that wire's proof, and they mount no
+/// view and no environment at all.
+@Suite("Quiz connectivity adoption")
+@MainActor
+struct QuizConnectivityAdoptionTests {
+
+    private static func loadableQuiz() -> QuizResponse {
+        QuizResponse(
+            quiz: QuizClientSession(
+                sessionId: "sess-1",
+                attemptNumber: 2,
+                nextAttemptNumber: 2,
+                status: .ready,
+                questions: [
+                    QuizQuestion(
+                        questionId: "q-1",
+                        prompt: "Prompt",
+                        choices: [
+                            QuizChoice(choiceId: "c-1-a", text: "a"),
+                            QuizChoice(choiceId: "c-1-b", text: "b"),
+                        ]
+                    ),
+                ],
+                passingScorePercent: 70,
+                bookId: "b-test",
+                chapterNumber: 1,
+                tone: nil
+            ),
+            progress: BookProgress(
+                currentChapterNumber: 1,
+                unlockedThroughChapterNumber: 1,
+                completedChapters: [],
+                bestScoreByChapter: [:],
+                preferredVariant: nil,
+                progressRev: 1
+            )
+        )
+    }
+
+    @Test("load() adopts the repository's probe with no environment in sight")
+    func loadAdoptsTheRepositoryProbe() async {
+        let repository = FakeQuizRepository(quiz: Self.loadableQuiz())
+        await repository.setConnectivityProbe { false }
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+        #expect(model.isOnline, "before load the model has only the default")
+
+        await model.load()
+
+        #expect(model.phase == .active)
+        #expect(model.isOnline == false, "load must adopt what the repository measures")
+        #expect(
+            QuizView.primaryAction(
+                recorded: nil,
+                unlockConfirmed: false,
+                requiresServerRefresh: false,
+                isOnline: model.isOnline
+            ) == .saveDraft,
+            "the button the user sees follows the measured value, not the default"
+        )
+        #expect(QuizView.refreshAccessibilityLabel(isOnline: model.isOnline)
+            != QuizView.refreshAccessibilityLabel(isOnline: true))
+    }
+
+    @Test("a load that fails still leaves connectivity measured")
+    func failedLoadStillAdopts() async {
+        let repository = FakeQuizRepository(error: .offline)
+        await repository.setConnectivityProbe { false }
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+
+        await model.load()
+
+        guard case .error = model.phase else {
+            Issue.record("Expected the forced error to surface")
+            return
+        }
+        #expect(model.isOnline == false, "adoption happens before the request, not after it")
+    }
+
+    @Test("the adopted probe stays live — it is the repository's closure, not a snapshot")
+    func adoptedProbeIsLive() async {
+        let connected = Mutex(true)
+        let repository = FakeQuizRepository(quiz: Self.loadableQuiz())
+        await repository.setConnectivityProbe { connected.withLock { $0 } }
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+
+        await model.load()
+        #expect(model.isOnline)
+
+        connected.withLock { $0 = false }
+        model.refreshConnectivity()
+        #expect(model.isOnline == false, "a later path change is read through the adopted probe")
+    }
+
+    @Test("a submit the repository declines to transmit re-reads the probe")
+    func refusedSubmitRepublishesMeasuredConnectivity() async {
+        let connected = Mutex(true)
+        let repository = FakeQuizRepository(quiz: Self.loadableQuiz(), offlineSubmit: true)
+        await repository.setConnectivityProbe { connected.withLock { $0 } }
+        let model = QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+        await model.load()
+        #expect(model.isOnline)
+
+        // The path drops while the user is answering. Nothing signals this
+        // screen: no environment, no monitor, no onChange.
+        connected.withLock { $0 = false }
+        model.selectAnswer("c-1-b", for: "q-1")
+        await model.submit()
+
+        #expect(model.draftState == .savedRequiresConnection)
+        #expect(await repository.networkSubmitCount == 0, "no user work reached the wire")
+        #expect((await repository.savedDraft).isEmpty == false, "and none of it was dropped")
+        #expect(
+            model.isOnline == false,
+            "the refusal is followed by a fresh READ of the probe, not an inference"
+        )
     }
 }
 

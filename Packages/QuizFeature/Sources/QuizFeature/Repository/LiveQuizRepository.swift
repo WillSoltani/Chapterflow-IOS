@@ -39,6 +39,18 @@ public actor LiveQuizRepository: QuizRepository {
         self.isConnected = connectivityCheck ?? { reachability.isConnectedSync }
     }
 
+    // MARK: - Connectivity
+
+    /// The probe this repository itself reads before `loadQuiz` and
+    /// `submitAttempt` decide whether to reach the wire.
+    ///
+    /// Handing the SAME closure to ``QuizModel`` is what keeps the offline
+    /// banner and the primary action from disagreeing with the transport: there
+    /// is one shared `ReachabilityService` behind both, and no second monitor.
+    public func connectivityProbe() -> @Sendable () -> Bool {
+        isConnected
+    }
+
     // MARK: - Quiz loading
 
     public func getQuiz(bookId: String, n: Int, tone: ToneKey?) async throws -> QuizResponse {
