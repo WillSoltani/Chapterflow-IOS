@@ -138,8 +138,35 @@ final class CentralLoopJourneyTests: JourneyTestCase {
         // performed the single tap it was written to rule out.
         robot.doubleTap(robot.detailPrimaryAction, "the detail primary action")
 
+        // Wait for the reader to have published its **position control**, not
+        // merely its chapter title, before counting anything.
+        //
+        // `XCUIElementQuery.count` is an instantaneous sample. Unlike `exists`
+        // it does not re-snapshot and does not wait, so it reports whatever the
+        // accessibility hierarchy happened to hold at that microsecond. The
+        // chapter title reaches that hierarchy *before* the reader's control bar
+        // does, so gating on the title alone left this count sampling a reader
+        // that was still arriving.
+        //
+        // Measured, 10 consecutive runs of this journey on iPhone 17 Pro /
+        // iOS 26.5 with the counts instrumented at this exact point:
+        // `app.sliders.count` read 0 in 4 of them and
+        // `app.sliders.matching(identifier:)` read 0 in 2 — while in every one
+        // of those runs `app.sliders["Chapter position"].exists` was `true`,
+        // `matching(NSPredicate(label ==))` was 1, and the hierarchy dump taken
+        // immediately afterwards showed exactly ONE scrubber, correctly
+        // labelled and reporting `4 percent read`. So the reported
+        // `("0") is not equal to ("1")` was a sample of an unsettled hierarchy;
+        // the reader had presented once, and had presented correctly.
+        //
+        // This is the same gate `JourneyRobot.startReading` already waits on,
+        // and it is strictly stronger than the one it replaces: it cannot be
+        // satisfied by a reader that has not published its position control.
+        // The assertion below is unchanged — still exactly one scrubber, so a
+        // second stacked presentation still fails here.
         robot.waitUntil("the reader to load its chapter", timeout: 40) {
             self.app.staticTexts[JourneyRobot.chapterTitle].exists
+                && self.robot.positionScrubber.exists
         }
         XCTAssertEqual(
             app.sliders.matching(identifier: "Chapter position").count,
