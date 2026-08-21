@@ -604,14 +604,25 @@ exactly two things and neither needs a body input:
 | `reportVisibleTopBlock` for the session | 32 197 and climbing after dismissal | **21** — one per block crossed, 25-block chapter |
 | Main thread after Done | 100 % CPU in SwiftUI layout, indefinitely | idle |
 
-**What is still not measured, and why.** A *rotation* is the other animated column
-move, and it is not driveable here: the two journeys that rotate a reader
-(`IPadContextJourneyTests.testTheReadersMeasuredPositionSurvivesRotation`,
-`…SurvivesOpeningTheContentsSidebar`) require an iPad destination and skip on the
-iPhone lane. They are covered by `scripts/ipad-ui-lane.sh` instead. The mechanism
-is removed structurally rather than tuned — there is no longer a state write to
-fire on any column move — but "structurally removed" is the claim, not "measured
-on a rotation on this lane".
+**What is still not measured, and why — checked, not assumed.** A *rotation* is
+the other animated column move, and it is driveable on **no lane that exists**.
+The two journeys that move a reader's column that way require an iPad
+destination, so they skip on the iPhone lane; run on the iPad lane
+(`scripts/ipad-ui-lane.sh`, iPad Pro 11-inch (M5), 2026-08-21 12:05, certifying
+this revision) they skip there too, for two reasons that are neither this
+package's nor fixable in it:
+
+- `testTheReadersMeasuredPositionSurvivesRotation` — `IPAD-ROTATION-UNDRIVEABLE`:
+  `XCUIDevice.orientation` does not turn that simulator; the app's window stayed
+  834 pt wide for the full 30 s bound after the request;
+- `…SurvivesOpeningTheContentsSidebar` — `IPAD-JOURNEY-DETAIL-ENTRY`, a product
+  defect in the iPad detail entry path.
+
+So the claim for a rotation is **structural, not measured**: there is no longer
+any state written from the column's geometry, so there is nothing left to fire on
+a column move of any kind. The dismissal — the same class of animated column move,
+and the one this defect was observed on — *is* measured, above. Nothing here
+claims a lane covers the rotation, because none does.
 
 ---
 
