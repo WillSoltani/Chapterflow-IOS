@@ -14,10 +14,17 @@ import Testing
 /// decision this file pins, in both directions:
 ///
 /// - **reachable** — the last block's top edge must be able to come to the
-///   reading line, for a last block of any height;
-/// - **visible** — it must still be on screen when it gets there. Sized as one
-///   whole column (the first fix), maximum scroll left the last words of the
-///   chapter off screen *above* the column and the reader looking at nothing.
+///   reading line, for a last block of any height taller than the margin (the
+///   one bound this half has, pinned by
+///   ``aLastBlockShorterThanTheMarginIsTheStatedBound()``);
+/// - **visible** — it must still be on screen when it gets there, *for a last
+///   block up to the height of the visible column*. That height bound is real
+///   and it is only on this half: a block taller than the column cannot be
+///   wholly on screen at any offset, and one taller than the gutter comes to
+///   rest above the margin rather than on it. Sized as one whole column (the
+///   first fix), maximum scroll left the last words of the chapter off screen
+///   *above* the column and the reader looking at nothing — which is the failure
+///   this half exists to catch, at every height it can be caught at.
 ///
 /// Both are stated in one number: where the last block's top edge comes to rest
 /// at maximum scroll, measured down from the top of the visible column.
@@ -195,32 +202,129 @@ struct ReaderEndGutterTests {
         #expect(top + lastBlockHeight <= 0.5, "the last block is entirely above the visible column")
     }
 
-    /// And what this package ships instead: the last block lands exactly on the
-    /// reading line, fully on screen.
+    /// And what this package ships instead: the last block lands one margin above
+    /// the reading line, fully on screen — **for the height range each of those
+    /// two holds for**, which is not "any height" and is not the same range.
+    ///
+    /// The gutter is a *minimum*, so past its own height the last block is the
+    /// row and its resting top edge is `columnHeight - inset - lastBlockHeight`,
+    /// sliding up the column as the block grows. In this geometry (column 732.7,
+    /// inset 24, margin 12, gutter 696.7):
+    ///
+    /// - **one margin above the line** — `top == inset - margin` — holds for
+    ///   `lastBlockHeight <= 696.7`. At 732.7 the block rests at `top == -24`.
+    /// - **wholly on screen** — `top >= 0` — holds for
+    ///   `lastBlockHeight <= columnHeight - inset` = 708.7. Nothing can make a
+    ///   block taller than the visible column wholly visible at any offset, and
+    ///   the heights past that are asserted for what the layout *does* guarantee
+    ///   there instead: the block keeps its own height rather than being clipped
+    ///   to the gutter, and its bottom edge still rests one inset above the
+    ///   column's bottom edge — so what is on screen at maximum scroll is the
+    ///   **end** of the last block, not a blank column.
+    ///
+    /// *Reachable* has neither of those upper bounds — its only bound is a lower
+    /// one, on ``aLastBlockShorterThanTheMarginIsTheStatedBound()`` — and
+    /// ``lastBlockReachesTheReadingLine(lastBlockHeight:)`` runs the production
+    /// rule over these same six heights and holds at all of them.
+    ///
+    /// This parameterization used to stop at 380, which dropped exactly the two
+    /// heights at which `ReaderEndGutter`'s documented "for a last block of any
+    /// height" broke — so the only lane that could have failed on that claim was
+    /// the one lane that never saw it. Both bounds now have a case either side,
+    /// here and in
+    /// ``theTwoHeightBoundsOnTheRestingPositionAreWhereTheyAreDocumented()``.
     @Test(
         "the last block is still on screen when it reaches the reading line",
-        arguments: [24.0, 44.0, 120.0, 380.0] as [CGFloat]
+        arguments: [24.0, 44.0, 120.0, 380.0, 732.7, 1_100.0] as [CGFloat]
     )
     func lastBlockIsVisibleWhenItReachesTheLine(lastBlockHeight: CGFloat) {
+        let margin = ReaderEndGutter.readingLineMargin
+        let gutter = ReaderEndGutter.height(forColumnHeight: Self.columnHeight)
         let top = ReadingColumnLayoutModel.lastBlockTopAtMaxScroll(
             columnHeight: Self.columnHeight,
             blocksHeight: 4_200 + lastBlockHeight,
             lastBlockHeight: lastBlockHeight,
             lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
         )
-        #expect(
-            abs(top - (Self.inset - ReaderEndGutter.readingLineMargin)) < 0.5,
-            "the last block should come to rest one margin above the reading line, not past it"
-        )
+        if lastBlockHeight <= gutter {
+            #expect(
+                abs(top - (Self.inset - margin)) < 0.5,
+                "the last block should come to rest one margin above the reading line, not past it"
+            )
+            // The other wall, with slack of its own: the margin is spent inside
+            // the reading line, so the last block's top edge is still below the
+            // top of the column by what is left of the inset.
+            #expect(
+                top >= Self.inset - margin - 0.5,
+                "the margin must not be bought by carrying the last block off the top of the column"
+            )
+        } else {
+            #expect(
+                abs(top - (Self.columnHeight - Self.inset - lastBlockHeight)) < 0.5,
+                """
+                a last block taller than the gutter is the row's height, so it must come to \
+                rest its own height above the column's bottom inset and no lower
+                """
+            )
+            #expect(
+                top < Self.inset - margin,
+                "and it rests above the margin, which is the upper bound that half has"
+            )
+        }
+        // Wholly on screen, at every height that can be — and stated as false,
+        // rather than dropped, at the heights that cannot.
+        if lastBlockHeight <= Self.columnHeight - Self.inset {
+            #expect(top >= 0, "the last block is carried off the top of the column")
+        } else {
+            #expect(top < 0, "a block taller than the visible column cannot be wholly on screen")
+        }
+        // True at every height, tall ones included: the block is never clipped
+        // to the gutter, and its bottom edge rests inside the column — so the
+        // end of the chapter is what the reader is left looking at.
         #expect(top + lastBlockHeight <= Self.columnHeight, "and be wholly inside the column when it does")
-        // The other wall, with slack of its own: the margin is spent inside the
-        // reading line, so the last block's top edge is still below the top of
-        // the column by what is left of the inset.
-        #expect(
-            top >= Self.inset - ReaderEndGutter.readingLineMargin - 0.5,
-            "the margin must not be bought by carrying the last block off the top of the column"
-        )
-        #expect(top >= 0)
+        #expect(Self.lastRowHeight(lastBlockHeight: lastBlockHeight) >= lastBlockHeight)
+    }
+
+    /// The two height bounds above, pinned as bounds: a case either side of each,
+    /// so neither number in the documentation can drift away from the layout.
+    ///
+    /// Half a point either side, because points are the unit and the arithmetic
+    /// is exact at the bound itself.
+    @Test("each half stops holding at exactly the height the documentation names")
+    func theTwoHeightBoundsOnTheRestingPositionAreWhereTheyAreDocumented() {
+        let margin = ReaderEndGutter.readingLineMargin
+        let gutter = ReaderEndGutter.height(forColumnHeight: Self.columnHeight)
+        func top(_ lastBlockHeight: CGFloat) -> CGFloat {
+            ReadingColumnLayoutModel.lastBlockTopAtMaxScroll(
+                columnHeight: Self.columnHeight,
+                blocksHeight: 4_200 + lastBlockHeight,
+                lastBlockHeight: lastBlockHeight,
+                lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
+            )
+        }
+        // Bound one: the margin holds up to the gutter's own height, and the
+        // first point past it costs exactly that point.
+        #expect(abs(top(gutter) - (Self.inset - margin)) < 0.5)
+        #expect(abs(top(gutter + 1) - (Self.inset - margin - 1)) < 0.5)
+        // Bound two: on screen up to the visible column, and not past it. At the
+        // bound the resting top edge is the column's own top edge, exactly.
+        let visibleColumn = Self.columnHeight - Self.inset
+        #expect(abs(top(visibleColumn)) < 0.5)
+        #expect(top(visibleColumn + 1) <= -0.5)
+        // And reachable past both, which is the half with no upper bound at all.
+        for height in [gutter + 1, visibleColumn + 1, Self.columnHeight * 2] {
+            #expect(
+                ReaderTopBlockProbe.isAtTopReadingLine(
+                    ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+                        columnHeight: Self.columnHeight,
+                        blocksHeight: 4_200 + height,
+                        lastBlockHeight: height,
+                        lastRowHeight: Self.lastRowHeight(lastBlockHeight: height)
+                    )
+                ),
+                "the reachable half must have no height bound; that is what the gutter exists for"
+            )
+        }
     }
 
     // MARK: - The margin, as slack against the layout changing

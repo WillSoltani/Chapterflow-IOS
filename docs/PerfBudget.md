@@ -716,6 +716,28 @@ screen, so it has a 24 pt window and half an inset is the midpoint — the point
 furthest from both walls. That buys 12 pt of slack against content below the last
 block shrinking and 12 pt against it growing.
 
+**The height range each half holds for, stated.** The gutter is a minimum, so
+past its own height the last block *is* the row and its resting top edge is
+`columnHeight − columnTopInset − lastBlockHeight`, which slides up the column as
+the block grows. In this geometry (column 732.7, inset 24, margin 12, gutter
+696.7) that splits the guarantee three ways, and only one part is unconditional:
+
+| Property | Holds for | Past it |
+|---|---|---|
+| **measurable** (the half the gutter exists for) | a last block of **any** height above the margin (the lower bound stated in the next paragraph) | — no upper bound: the bottom edge rests at `columnHeight − columnTopInset`, the top edge is never below the line, so `isAtTopReadingLine` holds throughout |
+| **one margin above the line** | `lastBlockHeight ≤ 696.7` | still reaches the line, but rests higher up: at 708.7 the top edge is on the column's top edge, at 732.7 it is at **−24 pt** |
+| **fully visible** | `lastBlockHeight ≤ 708.7` (the visible column) | cannot hold at any offset; the block keeps its own height rather than being clipped, and its **end** is what is on screen |
+
+Round 4: `ReaderEndGutter`'s own documentation claimed all three "for a last
+block of any height, including one taller than the column", and the only lane
+that could have failed on that — `lastBlockIsVisibleWhenItReachesTheLine` — was
+parameterized `[24, 44, 120, 380]`, dropping exactly the two heights at which it
+breaks. Both are corrected: the sentence now names the range, and that test runs
+the same six heights as the reachable half (red first at 732.7 and 1 100 —
+`top → −24.0` and `top → −391.3` against `inset − margin`), with
+`theTwoHeightBoundsOnTheRestingPositionAreWhereTheyAreDocumented` pinning a case
+either side of each bound.
+
 **The bound the margin has, stated.** A block is at the reading line when it
 *straddles* it, so the last block must also be taller than the margin. Measured:
 the shortest block the journey fixture ends in is **20.3 pt** against a margin of
@@ -764,9 +786,9 @@ sufficient alone — **measured every way**, iPhone 17 Pro / iOS 26.5,
 
 | Composition of the last row | `ReaderEndGutterTests` | the journey |
 |---|---|---|
-| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height, with `readingLineMargin`) | 14 of 14 passed | passed, 31.8 s |
+| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height, with `readingLineMargin`) | 15 of 15 passed (14 of 14 when this table was first written; round 4 added the height-bound test) | passed, **30.1 s** re-measured on the revision that carries this row; 31.8 s when it was written |
 | the first fix's form (one full column height as trailing padding *after* the last block) | **10 of 10 passed** (at that revision) | **failed at 38.1 s**, on the last-block assertion and on nothing else — the 85 % gate and the chapter-end CTA both still passed |
-| **the list's bottom padding removed** — `.padding(.vertical, columnTopInset)` → `.padding(.top, …)`, nothing else changed | **14 of 14 passed** | **failed at 41.3 s**: "The column came to rest reporting **90 percent read**". Assertions 1–3 — the 85 % gate, the chapter-end CTA, and the last block wholly inside the column — all still passed |
+| **the list's bottom padding removed** — `.padding(.vertical, columnTopInset)` → `.padding(.top, …)`, nothing else changed | **14 of 14 passed** (at that revision) | **failed at 41.3 s**: "The column came to rest reporting **90 percent read**". Assertions 1–3 — the 85 % gate, the chapter-end CTA, and the last block wholly inside the column — all still passed |
 
 Rows two and three are the whole reason the last two assertions exist. A unit
 suite built on a *model* of the layout cannot see either regression: the model

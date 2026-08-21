@@ -193,18 +193,53 @@ struct ReaderBlockListView: View {
 /// ## The size is a decision, not a bound
 ///
 /// It is close to the *minimum* that makes the last block reachable — that
-/// minimum plus ``readingLineMargin`` — and not a whole spare column. Sized as one full column height — which is what the first fix did —
-/// maximum scroll puts the last block's bottom edge on the column's *top* edge:
-/// the last words of the chapter are off screen above and the reader is left
-/// looking at an entirely blank column. The chapter-end CTA does not cover that,
-/// because `ChapterEndCTA` is gated on `showQuizCTA && !isLoopComplete` and is
-/// gone once the loop is complete. A screen of nothing at the end of every
-/// chapter is not a surface DESIGN_LANGUAGE_SPEC G-3 would accept, so the gutter
-/// is `columnHeight - 2 × columnTopInset + readingLineMargin`, applied as a
-/// minimum height for the last row rather than as padding after it. At maximum
-/// scroll that puts the last block's top edge ``readingLineMargin`` **above the
-/// reading line** — measurable, fully visible, near the top of the column — for
-/// a last block of any height, including one taller than the column.
+/// minimum plus ``readingLineMargin`` — and not a whole spare column. Sized as
+/// one full column height — which is what the first fix did — maximum scroll
+/// puts the last block's bottom edge on the column's *top* edge: the last words
+/// of the chapter are off screen above and the reader is left looking at an
+/// entirely blank column. The chapter-end CTA does not cover that, because
+/// `ChapterEndCTA` is gated on `showQuizCTA && !isLoopComplete` and is gone once
+/// the loop is complete. A screen of nothing at the end of every chapter is not
+/// a surface DESIGN_LANGUAGE_SPEC G-3 would accept, so the gutter is
+/// `columnHeight - 2 × columnTopInset + readingLineMargin`, applied as a minimum
+/// height for the last row rather than as padding after it. At maximum scroll
+/// that puts the last block's top edge ``readingLineMargin`` **above the reading
+/// line** — measurable, fully visible, near the top of the column — for a last
+/// block up to the gutter's own height.
+///
+/// ### The height range each of those holds for
+///
+/// The gutter is a *minimum*, so a last block taller than it keeps its own
+/// height (``lastRowHeight(gutterHeight:lastBlockHeight:)``) and the row stops
+/// growing with the gutter. Its resting top edge is then
+/// `columnHeight - columnTopInset - lastBlockHeight`, which slides *up* the
+/// column as the block gets taller — so two of the three properties above are
+/// bounded by that height, and only the third is unconditional:
+///
+/// - **measurable** — the half the gutter exists for — has no *upper* bound. The
+///   block's bottom edge comes to rest at `columnHeight - columnTopInset`, far
+///   below the line, and its top edge is never below the line, so
+///   ``ReaderTopBlockProbe/isAtTopReadingLine(_:)`` holds for a last block of
+///   any height, including one taller than the column. Its one bound is a lower
+///   one and it is stated on ``readingLineMargin``: a last block shorter than
+///   the margin comes to rest above the line instead of straddling it.
+/// - **one margin above the line** holds for
+///   `lastBlockHeight <= height(forColumnHeight:)` — 696.7 pt on iPhone 17 Pro.
+///   Taller than that the block still reaches the line, but comes to rest higher
+///   up: at 708.7 pt its top edge is on the column's own top edge, and at
+///   732.7 pt it is 24 pt above it.
+/// - **fully visible** holds for `lastBlockHeight <= columnHeight -
+///   columnTopInset` — 708.7 pt there. A block taller than the visible column
+///   cannot be wholly on screen at any scroll offset, and this layout does not
+///   pretend otherwise: it is never *clipped to* the gutter, but at maximum
+///   scroll its top edge is above the column while its bottom edge rests one
+///   inset above the column's bottom — so what fills the screen is the **end**
+///   of the last block, not the blank column the visible half exists to prevent.
+///
+/// Both bounds are pinned either side, at heights the doc names, by
+/// ``ReaderEndGutterTests`` — `lastBlockIsVisibleWhenItReachesTheLine` over the
+/// same six heights the reachable half runs, and
+/// `theTwoHeightBoundsOnTheRestingPositionAreWhereTheyAreDocumented`.
 ///
 /// The margin is the difference between a guarantee and an arithmetic
 /// coincidence, and it is documented on ``readingLineMargin`` rather than here:
