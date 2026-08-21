@@ -148,7 +148,16 @@ class ComparisonSemantics(unittest.TestCase):
         # (reading/audio wire shape, response envelopes, idempotency, the audio
         # increment source, and audio durability) instead of papering over them.
         # The report carries every non-mechanical ledger entry, open or closed.
-        self.assertEqual(report["semanticFindingCount"], 13)
+        #
+        # 13 -> 14: WP-AUDIO-02 round 3 added the audio-plan.get
+        # [offline_playback] entry — a real, deliberately-not-fixed finding — but
+        # did not move this census or the dimension whitelist below, which is why
+        # this lane was already RED at base f2bf2fc (14 != 13, and the whitelist
+        # would then have rejected "offline_playback"). WP-CONTRACT-04 measured
+        # that failure before changing anything and corrected the census to what
+        # the ledger actually holds. It is deliberately a hand-written number:
+        # deriving it from the ledger would make the assertion self-fulfilling.
+        self.assertEqual(report["semanticFindingCount"], 14)
         dims = {f["dimension"] for f in report["semanticRoutedFindings"]}
         self.assertTrue(
             dims.issubset(
@@ -160,6 +169,7 @@ class ComparisonSemantics(unittest.TestCase):
                     "idempotency",
                     "increment_source",
                     "durability",
+                    "offline_playback",
                 }
             )
         )

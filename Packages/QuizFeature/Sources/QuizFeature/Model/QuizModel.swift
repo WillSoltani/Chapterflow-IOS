@@ -2,7 +2,6 @@ import Foundation
 import Observation
 import Models
 import CoreKit
-@preconcurrency import Network
 
 /// Observable model driving the server-authoritative quiz experience.
 @Observable
@@ -77,18 +76,31 @@ public final class QuizModel {
     private let repository: any QuizRepository
     private let analytics: any AnalyticsClient
     private let workPermit: SessionWorkPermit
-    @ObservationIgnored private var connectivityMonitor: NWPathMonitor?
+    /// The NET-02 reachability probe: a point-in-time read of the ONE shared
+    /// path monitor, never a monitor of this model's own.
+    @ObservationIgnored private var isConnected: @Sendable () -> Bool
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var draftRevision = 0
 
+    /// - Parameter isConnected: the reachability probe used until ``load()``
+    ///   adopts the repository's own — see ``QuizRepository/connectivityProbe()``.
+    ///   Tests inject a deterministic one. In the app the adopted probe is the
+    ///   ONE shared `ReachabilityService` that `LiveQuizRepository` already reads
+    ///   before putting a submit on the wire, so the banner and the primary
+    ///   action cannot disagree with the transport, and the adoption runs on a
+    ///   path that executes on every load rather than through an environment hop
+    ///   that may not resolve. The `true` default therefore governs only the
+    ///   window before the first load reaches the repository — previews and
+    ///   render guards. `QuizConnectivityTests` pins each of those claims.
     public init(
         bookId: String,
         chapterNumber: Int,
         tone: ToneKey? = nil,
         repository: any QuizRepository,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
-        analytics: any AnalyticsClient = NoopAnalyticsClient()
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        isConnected: @escaping @Sendable () -> Bool = { true }
     ) {
         self.bookId = bookId
         self.chapterNumber = chapterNumber
@@ -96,29 +108,46 @@ public final class QuizModel {
         self.repository = repository
         self.workPermit = workPermit
         self.analytics = analytics
+        self.isConnected = isConnected
+    }
+
+    // MARK: - Connectivity
+
+    /// Adopts the composition root's shared reachability probe and publishes it.
+    ///
+    /// Replaces the probe rather than starting an observer, so calling it twice
+    /// leaks nothing: there is no monitor, no queue and no handler to cancel.
+    /// The previous implementation built a `Network` path monitor per call and
+    /// dropped the earlier one without cancelling it — a duplicate of the single
+    /// shared `ReachabilityService` monitor, and a leak on the second call.
+    public func adoptConnectivityProbe(_ probe: @escaping @Sendable () -> Bool) {
+        isConnected = probe
+        refreshConnectivity()
+    }
+
+    /// Re-reads the probe and publishes it, under this scope's permit.
+    public func refreshConnectivity() {
+        guard let ticket = try? workPermit.begin() else { return }
+        try? workPermit.commit(ticket) {
+            publishMeasuredConnectivity()
+        }
+    }
+
+    /// The ONE production assignment site of ``isOnline``: every write is a
+    /// fresh read of the adopted probe, never a value inferred from an outcome.
+    /// (The `#if DEBUG` preview injector at the bottom of this file is the other
+    /// writer, and never compiles into a release build.)
+    ///
+    /// Must be called inside an existing `workPermit.commit`, or through
+    /// ``refreshConnectivity()`` — never nested inside another commit.
+    private func publishMeasuredConnectivity() {
+        isOnline = isConnected()
     }
 
     // MARK: - Lifecycle
 
-    public func startConnectivityMonitor() {
-        let monitor = NWPathMonitor()
-        connectivityMonitor = monitor
-        let queue = DispatchQueue(label: "com.chapterflow.quiz.connectivity", qos: .utility)
-        monitor.pathUpdateHandler = { [weak self] path in
-            let connected = path.status == .satisfied
-            Task { @MainActor [weak self] in
-                guard let self, let ticket = try? self.workPermit.begin() else { return }
-                try? self.workPermit.commit(ticket) {
-                    self.isOnline = connected
-                }
-            }
-        }
-        monitor.start(queue: queue)
-    }
-
-    public func stopConnectivityMonitor() {
-        connectivityMonitor?.cancel()
-        connectivityMonitor = nil
+    /// Stops the account-scoped background work this model owns.
+    public func stopBackgroundWork() {
         eventTask?.cancel()
         eventTask = nil
     }
@@ -143,6 +172,13 @@ public final class QuizModel {
             submissionMessage = nil
             clearServerConfirmationState()
         }
+        // NET-02: take connectivity from the repository's own probe — the same
+        // read it makes before a submit reaches the wire. This runs on every
+        // load, so the screen never shows a connectivity value the app has not
+        // measured, and it happens BEFORE the request so a load that fails or is
+        // served from cache still leaves the banner and the primary action
+        // measured.
+        adoptConnectivityProbe(await repository.connectivityProbe())
         do {
             let loaded = try await repository.loadQuiz(
                 bookId: bookId,
@@ -280,6 +316,12 @@ public final class QuizModel {
                 try workPermit.commit(ticket) {
                     draftState = .savedRequiresConnection
                     phase = .active
+                    // The repository declined to transmit. Re-READ the probe
+                    // rather than inferring "offline" from that outcome: the
+                    // banner then reports a measurement taken at the moment of
+                    // refusal even if no path-change signal ever reached this
+                    // screen.
+                    publishMeasuredConnectivity()
                 }
 
             case .refreshedAfterStale(let loaded):

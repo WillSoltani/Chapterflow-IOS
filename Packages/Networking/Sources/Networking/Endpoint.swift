@@ -502,11 +502,11 @@ public enum Endpoints {
 
     // MARK: - Audio narration
 
-    /// `GET /book/books/{bookId}/chapters/{n}/audio`
-    /// → `{ plan: AudioNarrationPlan }`.
-    ///
-    /// Returns a personalised segment plan (greeting + body + takeaway segments),
-    /// each with a short-lived presigned asset URL. Re-fetch on expiry.
+    /// `GET /book/books/{bookId}/chapters/{n}/audio?mode=plan` → the RAW
+    /// `AudioNarrationPlan` (audio/route.ts:549), NOT the `{ plan: … }` envelope
+    /// this doc used to claim and both consumers still decode — so the decode
+    /// fails: OPEN `audio-plan.get` [response_envelope] drift, fixed in `Models`.
+    /// Segments carry short-lived presigned URLs; re-fetch on expiry.
     public static func getAudioPlan(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,

@@ -841,19 +841,6 @@
       "sourcePathExpression": "\"/book/users/\\(userId)/profile\""
     },
     {
-      "operationId": "quiz-check.post",
-      "method": "POST",
-      "routeTemplate": "/book/books/{bookId}/chapters/{chapterNumber}/quiz/check",
-      "matrixRowId": "quiz-load-check-events",
-      "operationVariantId": "quiz-check.post:checkquizanswer",
-      "producerKind": "endpoint_factory",
-      "producerSymbol": "checkQuizAnswer",
-      "producerSourcePath": "Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift",
-      "stableVariantSuffix": "checkquizanswer",
-      "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(n)/quiz/check\""
-    },
-    {
       "operationId": "quiz-event.post",
       "method": "POST",
       "routeTemplate": "/book/me/quiz/{bookId}/{chapterNumber}/events",

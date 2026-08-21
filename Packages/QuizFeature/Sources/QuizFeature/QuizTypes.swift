@@ -19,20 +19,6 @@ struct QuizSubmitRequest: Encodable, Sendable {
     let responses: [QuizAnswerSubmission]
 }
 
-// MARK: - Single-answer check
-
-/// The request body for `POST .../check`.
-struct QuizCheckRequest: Encodable, Sendable {
-    let questionId: String
-    let choiceId: String
-}
-
-/// The server's verdict on a single-question check.
-public struct QuizCheckResult: Decodable, Sendable {
-    public let isCorrect: Bool
-    public let correctChoiceId: String
-}
-
 // MARK: - Events
 
 /// Payload for a quiz lifecycle event (analytics / server-side tracking).

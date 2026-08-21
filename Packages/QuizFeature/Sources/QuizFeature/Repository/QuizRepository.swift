@@ -53,6 +53,18 @@ public enum QuizDraftError: Error, LocalizedError, Sendable, Equatable {
 /// returns the scored ``QuizAttemptResult``. **Never evaluate correctness
 /// client-side; never ship answer keys in the bundle.**
 public protocol QuizRepository: Sendable {
+    /// This repository's own reachability probe (NET-02): a point-in-time read
+    /// of the ONE shared `ReachabilityService`, and the SAME
+    /// `@Sendable () -> Bool` the repository consults before it puts a submit on
+    /// the wire.
+    ///
+    /// ``QuizModel`` adopts it in `load()`, so the quiz screen's offline banner
+    /// and its primary action report what the transport measured instead of an
+    /// assumption. It is a protocol REQUIREMENT with no default extension on
+    /// purpose: a defaulted `{ true }` would reintroduce exactly the unmeasured
+    /// "online" this exists to remove, and would do it silently.
+    func connectivityProbe() async -> @Sendable () -> Bool
+
     /// Fetches a fresh quiz client session for the given chapter.
     func getQuiz(bookId: String, n: Int, tone: ToneKey?) async throws -> QuizResponse
 
@@ -74,14 +86,6 @@ public protocol QuizRepository: Sendable {
         session: QuizClientSession,
         responses: [QuizAnswerSubmission]
     ) async throws -> QuizSubmissionOutcome
-
-    /// Checks a single answer in real-time (for step-through quiz modes only).
-    func check(
-        bookId: String,
-        n: Int,
-        questionId: String,
-        choiceId: String
-    ) async throws -> QuizCheckResult
 
     /// Posts a quiz lifecycle event for analytics (fire-and-forget; allowed to throw).
     func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws

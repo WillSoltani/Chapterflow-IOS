@@ -39,6 +39,15 @@ public extension Endpoints {
     /// Presigned URLs expire after a short window; this endpoint MUST be called
     /// immediately before downloading that chapter's audio segments — never cache
     /// the presigned URLs across sessions or resume attempts.
+    ///
+    /// CONTRACT: this is the same `GET …/audio?mode=plan` route as
+    /// ``Endpoints/getAudioPlan(bookId:chapterNumber:)`` and it returns the RAW
+    /// `AudioNarrationPlan` (audio/route.ts:549), NOT a `{ plan: … }` envelope.
+    /// Its one production consumer — `DownloadManager+Orchestration` — decodes
+    /// `AudioNarrationResponse` and reads `plan.plan.segments`, so the decode
+    /// fails and an audio download cannot start. That is the OPEN
+    /// `audio-plan.get` [response_envelope] drift; the fix is in `Models`, and
+    /// the download half of it is recorded on that ledger entry.
     static func getAudioPlanFreshURLs(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,

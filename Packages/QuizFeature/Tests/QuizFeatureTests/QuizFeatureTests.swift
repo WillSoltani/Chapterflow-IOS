@@ -295,12 +295,13 @@ struct QuizEndpointTests {
         #expect(endpoint.method == HTTPMethod.get)
     }
 
-    @Test("checkQuizAnswer endpoint has correct path")
-    func testCheckEndpoint() throws {
-        let endpoint = try Endpoints.checkQuizAnswer(bookId: "b-ah", n: 1, questionId: "q-1", choiceId: "c-1-a")
-        #expect(endpoint.path == "/book/books/b-ah/chapters/1/quiz/check")
-        #expect(endpoint.method == HTTPMethod.post)
-    }
+    // The former `checkQuizAnswer endpoint has correct path` test lived here. It
+    // asserted `/book/books/{bookId}/chapters/{n}/quiz/check` — a route the
+    // deployed backend does not expose — and so PINNED the defect in place. It is
+    // not merely gone: QuizDeployedContractGuardTests now asserts over every path
+    // literal in Endpoints+Quiz.swift against the four routes the backend really
+    // serves, which is a superset of what this test checked and would fail on any
+    // producer aimed anywhere else, including a re-added one.
 }
 
 // MARK: - Durable draft integration

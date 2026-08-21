@@ -82,11 +82,16 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         second = inventory.build_draft_manifest(REPO_ROOT, SOURCE_MAPPING)
 
         self.assertEqual(inventory.serialize_manifest(first), inventory.serialize_manifest(second))
-        self.assertEqual(first["operationKeyCount"], 83)
-        self.assertEqual(first["producerVariantCount"], 92)
+        # 83/92 -> 82/91 (WP-CONTRACT-04): the quiz-check.post producer and its
+        # mapping record were removed together — the producer targeted a route
+        # the deployed backend does not serve and had no caller. matrixRowCount
+        # holds at 29 because quiz.get and quiz-event.post still occupy the
+        # quiz-load-check-events row.
+        self.assertEqual(first["operationKeyCount"], 82)
+        self.assertEqual(first["producerVariantCount"], 91)
         self.assertEqual(first["matrixRowCount"], 29)
-        self.assertEqual(first["relationalRecordCount"], 92)
-        self.assertEqual(len(first["records"]), 92)
+        self.assertEqual(first["relationalRecordCount"], 91)
+        self.assertEqual(len(first["records"]), 91)
         self.assertEqual(len(first["matrixRows"]), 29)
         self.assertEqual(
             {item["path"] for item in first["sourceInputs"]},
