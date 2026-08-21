@@ -54,6 +54,18 @@ extension JourneyRobot {
         app.scrollViews.firstMatch
     }
 
+    /// The reading column's own height, in the same coordinate space
+    /// ``BlockPlacement/offsetBelowColumnTop`` is measured in — so a block is
+    /// wholly on screen exactly when `0 <= offsetBelowColumnTop` and
+    /// `offsetBelowColumnTop + height <= readingColumnHeight`.
+    ///
+    /// Zero when the column is not on screen, which is never a height any block
+    /// can be inside — a caller cannot mistake an absent column for a pass.
+    var readingColumnHeight: CGFloat {
+        let column = readingColumn
+        return column.exists ? column.frame.height : 0
+    }
+
     /// Where a chapter block has come to rest inside the reading column.
     struct BlockPlacement {
         /// How far below the top of the reading column the block's top edge sits.
@@ -184,6 +196,53 @@ extension JourneyRobot {
             line: line,
             condition
         )
+    }
+
+    /// Keeps dragging until the reading column has nothing left to give, and
+    /// returns the number of drags that took.
+    ///
+    /// "Nothing left" is the product's own signal, the same one
+    /// ``readForward(until:)`` stops on: the read percentage has not moved
+    /// across ``stallTolerance`` consecutive drags. Three drags that change
+    /// nothing is a column already pinned at its maximum scroll — which is the
+    /// only place the end-of-chapter guarantee can be read, because it is a
+    /// statement about where the last block comes to *rest*.
+    ///
+    /// `ceiling` is the caller's absolute bound on drags, derived from the
+    /// chapter actually loaded (see ``measuredBlockCount()``) and taken as an
+    /// argument because by the time this is called the read percentage is near
+    /// the end of the chapter and can no longer be inverted into a block count.
+    /// It exists only so a pathological app cannot drag forever; the journey
+    /// budget bounds this too.
+    @discardableResult
+    func dragToTheEndOfTheColumn(
+        ceiling: Int,
+        file: StaticString = #file,
+        line: UInt = #line
+    ) -> Int {
+        let content = readingColumn
+        waitUntil("the reader's scroll surface to be ready", file: file, line: line) {
+            content.exists && content.isHittable && self.positionScrubber.exists
+        }
+        var lastPosition = positionValue
+        var stalledDrags = 0
+        var drags = 0
+
+        while drags < ceiling, stalledDrags < Self.stallTolerance {
+            guard checkBudget("dragging to the end of the reading column", file: file, line: line) else {
+                return drags
+            }
+            dragContentUp(file: file, line: line)
+            drags += 1
+            let now = positionValue
+            if now == lastPosition {
+                stalledDrags += 1
+            } else {
+                stalledDrags = 0
+                lastPosition = now
+            }
+        }
+        return drags
     }
 
     /// The number of blocks the loaded chapter actually produced.

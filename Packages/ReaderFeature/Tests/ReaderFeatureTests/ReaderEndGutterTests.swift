@@ -21,6 +21,25 @@ import Testing
 ///
 /// Both are stated in one number: where the last block's top edge comes to rest
 /// at maximum scroll, measured down from the top of the visible column.
+///
+/// ## What this file grades, and what it does not
+///
+/// It grades the **decision about the size**, not the shipped layout. Two of the
+/// three inputs are the production rules themselves —
+/// ``ReaderEndGutter/height(forColumnHeight:)`` and
+/// ``ReaderEndGutter/lastRowHeight(gutterHeight:lastBlockHeight:)``, the second
+/// of which is the call `ReaderLastRowLayout` ships the row's height from. The
+/// third, ``ReadingColumnLayoutModel``, is a *model* of how
+/// `ReaderBlockListView` stacks that row into a scrolling column, and this file
+/// renders nothing, so nothing here can see the composition around those rules
+/// change.
+///
+/// What pins the composition is on device:
+/// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`
+/// drags a real chapter to maximum scroll and requires the chapter's last block
+/// to still be wholly inside the reading column when it gets there. This file
+/// and that journey are stated together wherever either is claimed, because
+/// neither is sufficient alone.
 @Suite("Reader end-of-chapter gutter")
 struct ReaderEndGutterTests {
 
@@ -29,6 +48,16 @@ struct ReaderEndGutterTests {
     /// iPhone 17 Pro, the geometry every measurement in this package was taken
     /// in: the reading column measured at `(0, 141.3, 402, 732.7)`.
     private static let columnHeight: CGFloat = 732.7
+
+    /// The height the shipped row is given for a last block of `lastBlockHeight`
+    /// — the production gutter rule and the production minimum-height rule,
+    /// composed exactly as `ReaderLastRowLayout` composes them.
+    private static func lastRowHeight(lastBlockHeight: CGFloat) -> CGFloat {
+        ReaderEndGutter.lastRowHeight(
+            gutterHeight: ReaderEndGutter.height(forColumnHeight: columnHeight),
+            lastBlockHeight: lastBlockHeight
+        )
+    }
 
     // MARK: - The size itself
 
@@ -47,7 +76,7 @@ struct ReaderEndGutterTests {
     func gutterIsAMinimumNotAnOverride() {
         let tallBlock = Self.columnHeight + 400
         #expect(
-            ReaderEndGutter.lastRowHeight(forColumnHeight: Self.columnHeight, lastBlockHeight: tallBlock) == tallBlock,
+            Self.lastRowHeight(lastBlockHeight: tallBlock) == tallBlock,
             "a last block taller than the column must not be clipped to the gutter"
         )
     }
@@ -63,14 +92,11 @@ struct ReaderEndGutterTests {
     )
     func lastBlockReachesTheReadingLine(lastBlockHeight: CGFloat) {
         let blocksHeight = 4_200 + lastBlockHeight
-        let top = ReaderEndGutter.lastBlockTopAtMaxScroll(
+        let top = ReadingColumnLayoutModel.lastBlockTopAtMaxScroll(
             columnHeight: Self.columnHeight,
             blocksHeight: blocksHeight,
             lastBlockHeight: lastBlockHeight,
-            lastRowHeight: ReaderEndGutter.lastRowHeight(
-                forColumnHeight: Self.columnHeight,
-                lastBlockHeight: lastBlockHeight
-            )
+            lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
         )
         #expect(
             top <= Self.inset,
@@ -84,7 +110,7 @@ struct ReaderEndGutterTests {
     @Test("with no gutter the last block never reaches the reading line")
     func withoutTheGutterTheTailIsUnreachable() {
         let lastBlockHeight: CGFloat = 44
-        let top = ReaderEndGutter.lastBlockTopAtMaxScroll(
+        let top = ReadingColumnLayoutModel.lastBlockTopAtMaxScroll(
             columnHeight: Self.columnHeight,
             blocksHeight: 4_244,
             lastBlockHeight: lastBlockHeight,
@@ -105,7 +131,7 @@ struct ReaderEndGutterTests {
     func aFullColumnTrailingGutterHidesTheLastBlock() {
         let lastBlockHeight: CGFloat = 44
         let oldGutter = Self.columnHeight - Self.inset
-        let top = ReaderEndGutter.lastBlockTopAtMaxScroll(
+        let top = ReadingColumnLayoutModel.lastBlockTopAtMaxScroll(
             columnHeight: Self.columnHeight,
             blocksHeight: 4_244,
             lastBlockHeight: lastBlockHeight,
@@ -123,14 +149,11 @@ struct ReaderEndGutterTests {
         arguments: [24.0, 44.0, 120.0, 380.0] as [CGFloat]
     )
     func lastBlockIsVisibleWhenItReachesTheLine(lastBlockHeight: CGFloat) {
-        let top = ReaderEndGutter.lastBlockTopAtMaxScroll(
+        let top = ReadingColumnLayoutModel.lastBlockTopAtMaxScroll(
             columnHeight: Self.columnHeight,
             blocksHeight: 4_200 + lastBlockHeight,
             lastBlockHeight: lastBlockHeight,
-            lastRowHeight: ReaderEndGutter.lastRowHeight(
-                forColumnHeight: Self.columnHeight,
-                lastBlockHeight: lastBlockHeight
-            )
+            lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
         )
         #expect(
             abs(top - Self.inset) < 0.5,
@@ -165,5 +188,54 @@ struct ReaderEndGutterTests {
     @Test("an empty chapter has no last row to put a gutter under")
     func emptyChapterHasNoGutterRow() {
         #expect(ReaderEndGutter.isLastRowOfTheReadingColumn(index: 0, blockCount: 0, reportsPosition: true) == false)
+    }
+}
+
+// MARK: - A model of the reading column, declared as one
+
+/// Arithmetic that reproduces how `ReaderBlockListView` stacks its rows into a
+/// scrolling column — **a model of the layout, not the layout**.
+///
+/// `ReaderBlockListView` pads its content by `columnTopInset` at both ends and
+/// stacks the blocks with no spacing between them, and the last row is grown to
+/// ``ReaderEndGutter/lastRowHeight(gutterHeight:lastBlockHeight:)``. That is
+/// enough to say where the last block comes to rest at maximum scroll without a
+/// device, which is what lets the *size decision* be graded in a unit lane at
+/// all.
+///
+/// It lives here, in the test target, rather than on `ReaderEndGutter`, for two
+/// reasons. Production never needs it — SwiftUI computes the column's content
+/// size and its maximum scroll, not this app — and a model API that nothing in
+/// production calls, sitting next to the rules that production does call, reads
+/// as part of the shipped layout when it is not (AGENTS §3). Naming it a model,
+/// in the target that consumes it, is the honest shape.
+///
+/// It is not the only thing standing behind the guarantee, and this file does
+/// not claim it is:
+/// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`
+/// asserts the same two halves against the composition that actually ships, on
+/// device.
+enum ReadingColumnLayoutModel {
+
+    /// Where the last block's top edge comes to rest at maximum scroll, measured
+    /// from the top of the visible column — the number both halves of the
+    /// guarantee are stated in.
+    ///
+    /// `<= ReaderTopBlockProbe.columnTopInset` is "the last block can reach the
+    /// reading line"; `>= 0` is "the last block is still on screen when it
+    /// does". The model is the list's own layout: `columnTopInset` of top
+    /// padding, every block but the last, the last row, `columnTopInset` of
+    /// bottom padding.
+    static func lastBlockTopAtMaxScroll(
+        columnHeight: CGFloat,
+        blocksHeight: CGFloat,
+        lastBlockHeight: CGFloat,
+        lastRowHeight: CGFloat
+    ) -> CGFloat {
+        let inset = ReaderTopBlockProbe.columnTopInset
+        let blocksAboveTheLast = blocksHeight - lastBlockHeight
+        let contentHeight = inset + blocksAboveTheLast + lastRowHeight + inset
+        let maxScroll = max(0, contentHeight - columnHeight)
+        return inset + blocksAboveTheLast - maxScroll
     }
 }

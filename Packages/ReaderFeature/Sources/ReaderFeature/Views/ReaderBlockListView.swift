@@ -67,11 +67,16 @@ struct ReaderBlockListView: View {
     /// One measured block row, and — for the last one, in the reader's own
     /// scrolling column — the end-of-chapter gutter it needs to be reachable.
     ///
-    /// The gutter is a sibling *inside* the last row's stack rather than trailing
+    /// The gutter is a sibling *inside* the last row rather than trailing
     /// padding on the list, so it grows the row to a column's height without ever
     /// entering the frame the reading-line rule measures: the probe stays on the
     /// block itself. Put the probe outside it and the last block would claim the
     /// reader a whole screen early.
+    ///
+    /// Composed by ``ReaderLastRowLayout`` rather than by a `ZStack`, so the
+    /// height this row actually ships with is a *call to* the rule
+    /// ``ReaderEndGutterTests`` grades rather than a side effect of stacking
+    /// that a second, hand-written copy of the rule stands in for.
     @ViewBuilder
     private func row(index: Int) -> some View {
         let block = blockRow(index: index, block: blocks[index])
@@ -84,7 +89,7 @@ struct ReaderBlockListView: View {
             blockCount: blocks.count,
             reportsPosition: onBlockCrossedTop != nil
         ) {
-            ZStack(alignment: .top) {
+            ReaderLastRowLayout {
                 ReaderEndGutter()
                 block
             }
@@ -199,7 +204,28 @@ struct ReaderBlockListView: View {
 /// for the last row rather than as padding after it. At maximum scroll that puts
 /// the last block's top edge **on the reading line** — fully visible, at the top
 /// of the column — for a last block of any height, including one taller than the
-/// column. ``ReaderEndGutterTests`` pins both halves.
+/// column.
+///
+/// ## What holds each half, and where
+///
+/// ``ReaderEndGutterTests`` grades the *decision about the size*: the two rules
+/// this type owns — ``height(forColumnHeight:)`` and
+/// ``lastRowHeight(gutterHeight:lastBlockHeight:)`` — and a model of the list's
+/// layout built from them. It renders nothing, so on its own it cannot see the
+/// composition around those rules change.
+///
+/// The **shipped composition** is pinned on device, by
+/// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`:
+/// *reachable* is that journey's 85 % gate and its chapter-end CTA, and
+/// *visible* is its assertion that the chapter's last block is still wholly
+/// inside the reading column once dragging has run out. Re-written as trailing
+/// padding after the last block — the form this replaced — that second
+/// assertion goes red.
+///
+/// The three rules are `nonisolated` because they are arithmetic and have two
+/// callers off the main actor: ``ReaderLastRowLayout``, whose `Layout`
+/// requirements are nonisolated, and this package's tests. Not an escape hatch —
+/// no shared mutable state is reached, and nothing is `nonisolated(unsafe)`.
 ///
 /// The height comes from `containerRelativeFrame`, resolved against the enclosing
 /// scroll view at layout time. Deliberately not from a `@State` written by the
@@ -223,7 +249,11 @@ struct ReaderEndGutter: View {
     /// A list that reports no position is a preview, `ReaderContentView`, or a
     /// paginated page — and a paginated page must not grow a screen of blank
     /// space at the end of every page it renders.
-    static func isLastRowOfTheReadingColumn(index: Int, blockCount: Int, reportsPosition: Bool) -> Bool {
+    nonisolated static func isLastRowOfTheReadingColumn(
+        index: Int,
+        blockCount: Int,
+        reportsPosition: Bool
+    ) -> Bool {
         reportsPosition && blockCount > 0 && index == blockCount - 1
     }
 
@@ -232,35 +262,72 @@ struct ReaderEndGutter: View {
     /// One column height less the list's top *and* bottom content inset: the
     /// list is padded by `columnTopInset` at both ends, and both of those insets
     /// already sit between the last block and the bottom of the content.
-    static func height(forColumnHeight columnHeight: CGFloat) -> CGFloat {
+    nonisolated static func height(forColumnHeight columnHeight: CGFloat) -> CGFloat {
         max(0, columnHeight - 2 * ReaderTopBlockProbe.columnTopInset)
     }
 
     /// The last row's laid-out height: the gutter is a *minimum*, so a last block
     /// taller than a column keeps its own height and is never clipped.
-    static func lastRowHeight(forColumnHeight columnHeight: CGFloat, lastBlockHeight: CGFloat) -> CGFloat {
-        max(lastBlockHeight, height(forColumnHeight: columnHeight))
+    ///
+    /// One definition, two readers. ``ReaderLastRowLayout/sizeThatFits(proposal:subviews:cache:)``
+    /// returns exactly this for the row it ships, and `ReaderEndGutterTests`
+    /// grades exactly this — so the arithmetic under test cannot drift away from
+    /// the height the reader actually gets.
+    nonisolated static func lastRowHeight(gutterHeight: CGFloat, lastBlockHeight: CGFloat) -> CGFloat {
+        max(lastBlockHeight, gutterHeight)
+    }
+}
+
+// MARK: - The last row of the reading column
+
+/// Lays the chapter's last block over the end-of-chapter gutter that gives its
+/// row a minimum height.
+///
+/// Exactly two subviews, in this order: the gutter, then the block. Both are
+/// placed at the row's top-leading corner, which is what the
+/// `ZStack(alignment: .top)` this replaced did — the gutter is zero-width, so
+/// the stack's centring had nothing to centre.
+///
+/// A `Layout` rather than that `ZStack` for one reason. The row's height is the
+/// number both `READER-CHAPTER-TAIL-UNREACHABLE` and its over-corrected first
+/// fix turn on, and a `ZStack` states it only as a *side effect* of stacking —
+/// so the rule could only be tested through a hand-written model of the
+/// composition, free to stay green while the composition changed underneath it.
+/// Stated here, the shipped height is a call to
+/// ``ReaderEndGutter/lastRowHeight(gutterHeight:lastBlockHeight:)``.
+struct ReaderLastRowLayout: Layout {
+
+    /// The gutter's height and the block's height, resolved through the same
+    /// proposal the row was given, reduced by the shared minimum-height rule.
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(proposal) }
+        guard let gutter = sizes.first, let block = sizes.last else { return .zero }
+        return CGSize(
+            width: block.width,
+            height: ReaderEndGutter.lastRowHeight(
+                gutterHeight: gutter.height,
+                lastBlockHeight: block.height
+            )
+        )
     }
 
-    /// Where the last block's top edge comes to rest at maximum scroll, measured
-    /// from the top of the visible column — the number both halves of the
-    /// guarantee are stated in.
-    ///
-    /// `<= ReaderTopBlockProbe.columnTopInset` is "the last block can reach the
-    /// reading line"; `>= 0` is "the last block is still on screen when it does".
-    /// The model is the list's own layout: `columnTopInset` of top padding, every
-    /// block but the last, the last row, `columnTopInset` of bottom padding.
-    static func lastBlockTopAtMaxScroll(
-        columnHeight: CGFloat,
-        blocksHeight: CGFloat,
-        lastBlockHeight: CGFloat,
-        lastRowHeight: CGFloat
-    ) -> CGFloat {
-        let inset = ReaderTopBlockProbe.columnTopInset
-        let blocksAboveTheLast = blocksHeight - lastBlockHeight
-        let contentHeight = inset + blocksAboveTheLast + lastRowHeight + inset
-        let maxScroll = max(0, contentHeight - columnHeight)
-        return inset + blocksAboveTheLast - maxScroll
+    /// Both subviews at the row's top-leading corner, each proposed the row's
+    /// own width and its natural height — the gutter resolves its height from
+    /// the enclosing scroll view regardless, and the block keeps the height it
+    /// was measured at.
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        for subview in subviews {
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: nil)
+            )
+        }
     }
 }
 

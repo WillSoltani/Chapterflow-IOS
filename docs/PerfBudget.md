@@ -591,7 +591,8 @@ exactly two things and neither needs a body input:
   while the column moves rather than one frame stale;
 - the end gutter is sized by `containerRelativeFrame(.vertical)`, resolved against
   the enclosing scroll view at layout time, so a rotation or a dismissal resizes
-  it with no state write and no row invalidation (`ReaderEndGutter`).
+  it with no state write and no row invalidation (`ReaderEndGutter`, composed
+  into the last row by `ReaderLastRowLayout`).
 
 **Measured after, same lane, same device, same journey:**
 
@@ -665,10 +666,46 @@ The gutter is therefore the **minimum** the guarantee needs — `columnHeight �
 padding after it. At maximum scroll that lands the last block's top edge exactly
 on the reading line, fully visible at the top of the column, for a last block of
 any height including one taller than the column (which keeps its own height and is
-never clipped). `ReaderEndGutterTests` pins both halves in one number — where the
-last block's top edge comes to rest at maximum scroll — and is red on the
-full-column form (`aFullColumnTrailingGutterHidesTheLastBlock`) and on no gutter
-at all (`withoutTheGutterTheTailIsUnreachable`).
+never clipped).
+
+**What holds each half, stated as what each lane actually runs.**
+
+- `ReaderEndGutterTests` grades the **size decision**, in one number — where the
+  last block's top edge comes to rest at maximum scroll. It is red on the
+  full-column form (`aFullColumnTrailingGutterHidesTheLastBlock`) and on no
+  gutter at all (`withoutTheGutterTheTailIsUnreachable`). It renders nothing:
+  two of its three inputs are the production rules
+  (`ReaderEndGutter.height(forColumnHeight:)`,
+  `ReaderEndGutter.lastRowHeight(gutterHeight:lastBlockHeight:)`) and the third
+  is `ReadingColumnLayoutModel`, a declared **model** of how the list stacks the
+  row into a column. A change to the composition around those rules — which is
+  exactly what shipped the blank column the first time — leaves this suite
+  green. It is not a pin on the shipped layout and does not claim to be.
+- `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`
+  is the pin on the **shipped composition**, on device. *Reachable* is its 85 %
+  gate and its chapter-end CTA; *visible* is its third assertion — after
+  dragging on to the column's maximum scroll, the chapter's last block
+  ("Atomic journey reflection three.") must still be wholly inside the reading
+  column. Written as trailing padding after the last block, that assertion goes
+  red.
+
+The two are stated together everywhere either is claimed, because neither is
+sufficient alone — **measured both ways**, iPhone 17 Pro / iOS 26.5,
+`-parallel-testing-enabled NO`:
+
+| Composition of the last row | `ReaderEndGutterTests` | the journey |
+|---|---|---|
+| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height) | 10 of 10 passed | passed, 31.5 s |
+| the first fix's form (one full column height as trailing padding *after* the last block) | **10 of 10 passed** | **failed at 38.1 s**, on the last-block assertion and on nothing else — the 85 % gate and the chapter-end CTA both still passed |
+
+That second row is the whole reason the third assertion exists: the unit suite
+cannot see this regression, and before the assertion nothing else could either.
+
+**One definition, not two.** The row's height that ships is a *call* to
+`ReaderEndGutter.lastRowHeight(gutterHeight:lastBlockHeight:)`, made from
+`ReaderLastRowLayout.sizeThatFits` — a `Layout` rather than the `ZStack` this
+replaced, precisely so the height is stated once instead of emerging as a side
+effect of stacking that the tests could only re-derive by hand.
 
 **Measured after:** the same journey now drags to the chapter end, the reader's
 measured position passes the 85 % gate, and the chapter-end CTA appears —

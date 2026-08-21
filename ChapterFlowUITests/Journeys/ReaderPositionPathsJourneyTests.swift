@@ -76,6 +76,21 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
     ///    screen, so without an end-of-chapter gutter everything still below the
     ///    reading line at that moment is unreachable: measured on this fixture,
     ///    the reader ran out of chapter at **45 percent read** and stayed there.
+    /// 3. the end of the chapter is still **on screen** when the reader gets
+    ///    there. That is the other half of the end-of-chapter gutter's
+    ///    guarantee, and the half its first size got wrong in the opposite
+    ///    direction: a gutter of one whole column, or the same size applied as
+    ///    trailing padding after the last block, carries the last words of the
+    ///    chapter off the *top* of the column at maximum scroll and leaves the
+    ///    reader looking at an entirely blank screen. `ChapterEndCTA` does not
+    ///    cover it — it is gated on `showQuizCTA && !isLoopComplete` and is gone
+    ///    once the loop is complete.
+    ///
+    /// Only this journey is on that third assertion.
+    /// `ReaderEndGutterTests` grades the *size decision* against a model of the
+    /// list's layout; it renders nothing, so a change to the composition — the
+    /// exact change that shipped the blank column the first time — leaves it
+    /// green. This runs the composition.
     ///
     /// `readForward(until:)` stops on the product's own signal — the percentage
     /// no longer moving — and is bounded by the block count the reader itself
@@ -96,6 +111,12 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
             85,
             "A chapter that opens at the end would make this journey vacuous"
         )
+        // Taken here, while the percentage can still be inverted into a block
+        // count: a chapter opens with block 0 on the reading line, so the first
+        // percentage the scrubber reports is `1 / blockCount`. Near the end of
+        // the chapter that inversion is meaningless, so the bound for the last
+        // stretch of dragging has to be captured at the start.
+        let dragCeiling = (robot.measuredBlockCount() ?? 40) * JourneyRobot.dragsPerBlockCeiling
 
         robot.readForward(until: "the reader to reach the end of the chapter") {
             self.robot.positionPercent >= 85
@@ -111,6 +132,33 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
             app.buttons["Take the quiz for this chapter"].exists,
             "Reading to the end must offer the chapter-end CTA it gates on 85 percent"
         )
+
+        // Reachable is asserted. Now visible — read where the guarantee is
+        // stated, at the column's maximum scroll, which is where the last block
+        // comes to rest and stays.
+        let dragsToTheEnd = robot.dragToTheEndOfTheColumn(ceiling: dragCeiling)
+        XCTAssertGreaterThan(
+            robot.readingColumnHeight,
+            0,
+            "The reading column must still be on screen at the end of the chapter"
+        )
+        robot.waitUntil(
+            "the chapter's last block — \"\(JourneyRobot.lastChapterBlock)\" — to be "
+                + "wholly inside the reading column once dragging has run out "
+                + "(\(dragsToTheEnd) further drags). An end-of-chapter gutter "
+                + "that over-provisions scrolls the end of the chapter off the "
+                + "top and ends every chapter on a blank screen",
+            timeout: 8
+        ) {
+            guard let end = self.robot.placement(of: JourneyRobot.lastChapterBlock) else {
+                return false
+            }
+            let columnHeight = self.robot.readingColumnHeight
+            return columnHeight > 0
+                && end.offsetBelowColumnTop >= 0
+                && end.offsetBelowColumnTop + end.height <= columnHeight
+        }
+
         robot.closeReader()
     }
 

@@ -45,6 +45,12 @@ struct JourneyRobot {
     /// only once the reader has really been moved off the chapter opening.
     static let firstTakeaway =
         "Atomic journey takeaway one: a 1% gain is invisible on the day it is made."
+    /// The chapter's **last** block. `ReaderContentBuilder` emits the reflection
+    /// prompts last (… → recap → activation → self-check → reflect), and this is
+    /// the third and final one, so it is the text that has to still be on screen
+    /// once the reading column has run out of scroll — the end of the chapter as
+    /// the reader sees it.
+    static let lastChapterBlock = "Atomic journey reflection three."
 
     // MARK: - Bounded waiting
 
