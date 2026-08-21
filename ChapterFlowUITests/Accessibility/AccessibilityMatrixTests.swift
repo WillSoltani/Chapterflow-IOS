@@ -95,9 +95,10 @@ final class AccessibilityCatalogMatrixTests: AccessibilityMatrixTestCase {
 /// through to the server's graded result.
 ///
 /// The reader is reached and driven **the way a reader drives it** — paging, not
-/// a seam. The drag path is not used here at all: it is wedged by
-/// `READER-SCROLL-STALL` (docs/PerfBudget.md), which is a reader-performance
-/// defect owned elsewhere, and paging reaches the same chapter end.
+/// a seam. Paging rather than dragging because it reaches the same chapter end
+/// in a handful of swipes; the drag was additionally wedged by
+/// `READER-SCROLL-STALL` when this file was written, which WP-READER-STALL-01
+/// has since fixed.
 final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
 
     func testReaderAndQuizAreCertified() {
@@ -484,8 +485,8 @@ final class AccessibilityReviewMatrixTests: AccessibilityMatrixTestCase {
 /// `NowPlayingView`, `SleepTimerSheet` and `SpeedPickerView` cannot be brought
 /// on screen by any sequence of taps.
 ///
-/// This test is therefore skipped with the defect named, in the shape this suite
-/// already uses for `READER-SCROLL-STALL`: it is not a test that fails, and it is
+/// This test is therefore skipped with the defect named, in the shape the
+/// journeys use for a defect skip: it is not a test that fails, and it is
 /// not a test that was deleted — it is the journey, kept whole, one constant away
 /// from running the moment the entry point exists.
 final class AccessibilityAudioMatrixTests: AccessibilityMatrixTestCase {

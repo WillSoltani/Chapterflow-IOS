@@ -268,7 +268,6 @@ public struct ReaderControlSurface: View {
             if model.isToolbarVisible {
                 ReaderToolbar(
                     model: model,
-                    currentTopIndex: model.currentTopBlockIndex,
                     navModel: navModel
                 )
                 .transition(

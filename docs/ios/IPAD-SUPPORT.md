@@ -432,7 +432,7 @@ failures), difference by difference:
 | Difference | Whose |
 |---|---|
 | 41 → **50 tests** | WP-IPAD-02's. All nine are `IPadContextJourneyTests`, and all nine skip on an iPhone destination (`requireIPad()`) |
-| non-iPad skips 4 → **3** | Not this package's: `575f6b5` (WP-READER-SEEK-01, in this package's base) re-routed `ExactResumeJourneyTests` off the drag path, so `READER-SCROLL-STALL` now gates one journey rather than two. Verifiable: `git grep -c 'try skipBlockedByScrollStall(' 575f6b5^` vs `HEAD` |
+| non-iPad skips 4 → **3** | Not this package's: `575f6b5` (WP-READER-SEEK-01, in this package's base) re-routed `ExactResumeJourneyTests` off the drag path, so `READER-SCROLL-STALL` gated one journey rather than two. Verifiable: `git grep -c 'try skipBlockedByScrollStall(' 575f6b5^` vs `575f6b5`. (WP-READER-STALL-01 has since fixed that stall and renamed the skip after the quiz defect that now blocks the journey — AX-02-F6 — so the count is unchanged but the helper is `skipBlockedByAX02F6`.) |
 | 12 skipped total | 9 iPad + 2 `SmokeLaneTests` (need `CF_REAL_API=1`) + 1 `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz` (`READER-SCROLL-STALL`, open and routed elsewhere — not touched here) |
 | 0 → **1 failure** | Not this package's. Measured below |
 

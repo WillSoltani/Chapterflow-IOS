@@ -399,9 +399,9 @@ struct ReaderPositionSignalTests {
 
     // MARK: - What the reader screen observes
 
-    /// `ReaderView` drives the read percentage, the chapter-end flag and the
-    /// quiz CTA from the reader's **whole** position — the measured block *and*
-    /// how many blocks the chapter currently has.
+    /// The reader screen drives the read percentage, the chapter-end flag and
+    /// the quiz CTA from the reader's **whole** position — the measured block
+    /// *and* how many blocks the chapter currently has.
     ///
     /// Narrow this back to `controlsModel.currentTopBlockIndex` and this is red:
     /// a depth or tone switch rebuilds the chapter under a preserved index, so
@@ -409,6 +409,13 @@ struct ReaderPositionSignalTests {
     /// which the progress bar, the ToC sidebar and the quiz CTA all read — keeps
     /// a fraction of a chapter length that no longer exists, while the scrubber
     /// beside it, derived live, shows the true one.
+    ///
+    /// The observation lives on ``ReaderProgressHeader`` rather than on
+    /// `ReaderView` (WP-READER-STALL-01). Observing it is what makes a view
+    /// rebuild on every measured report, and `ReaderView` builds the reading
+    /// column; the header is the cheapest view in the reader that has to. The
+    /// assertion is unchanged — delete the observation, or narrow it to the
+    /// block index, and this is red exactly as before.
     @MainActor
     @Test("the reader screen observes the whole position, not just the block index")
     func readerScreenObservesTheWholePosition() async throws {
@@ -418,13 +425,50 @@ struct ReaderPositionSignalTests {
             return
         }
 
+        let header = ReaderProgressHeader(
+            readerModel: model,
+            controlsModel: controls,
+            appearance: ReadingAppearance(preferences: controls.preferences)
+        )
         let observed = try #require(
-            Self.firstValue(ReaderPosition.self, in: ReaderView(readerModel: model).body),
-            "ReaderView observes no whole reading position — a rebuilt chapter cannot move its progress"
+            Self.firstValue(ReaderPosition.self, in: header.body),
+            "the reader observes no whole reading position — a rebuilt chapter cannot move its progress"
         )
         #expect(
             observed == controls.measuredPosition,
             "the reader screen is observing something other than the position it renders"
+        )
+    }
+
+    /// The screen that builds the reading column must not read the reader's
+    /// measured position.
+    ///
+    /// A view's `body` that reads the position is invalidated by every report —
+    /// one per block crossed under a dragging finger — and is rebuilt along with
+    /// everything it builds. `ReaderView.loadedView` builds `ReaderControlSurface`,
+    /// which builds the chapter's block list, so the whole reading column was
+    /// re-created once per block the reader crossed, for as long as they read.
+    /// Measured (WP-READER-STALL-01): with the observation moved, the column's
+    /// body is built **once** for a whole reading session. It is not what
+    /// `READER-SCROLL-STALL` was — that was the lazy stack's own size
+    /// estimation, and it is fixed in `ReaderBlockListView` — so this pin is
+    /// about waste, not about the stall.
+    ///
+    /// Move the `onChange(of: controlsModel.measuredPosition)` back onto
+    /// `ReaderView` and this is red while the test above stays green — which is
+    /// the pair, because the position still has to be observed *somewhere*.
+    @MainActor
+    @Test("the screen that builds the reading column does not observe the position")
+    func readerScreenDoesNotObserveThePositionItBuildsTheColumnFrom() async throws {
+        let model = await Self.loadedReader("cf.test.position.column")
+        guard case .loaded = model.phase else {
+            Issue.record("the reader did not load a chapter to observe")
+            return
+        }
+
+        #expect(
+            Self.firstValue(ReaderPosition.self, in: ReaderView(readerModel: model).body) == nil,
+            "ReaderView observes the reader's position, so every block crossed rebuilds the column"
         )
     }
 

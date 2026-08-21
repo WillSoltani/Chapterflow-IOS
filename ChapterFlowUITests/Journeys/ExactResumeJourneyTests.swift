@@ -12,10 +12,10 @@ import XCTest
 /// the *same* book and the *same* chapter with the work the user did still
 /// there, and — in the second test — at the *same* read position.
 ///
-/// The two halves are separate tests on purpose, and **both now run**. The
-/// position half used to be skipped: it reached its mid-chapter position by
-/// dragging the reading column, and that gesture wedges the app
-/// (``JourneyTestCase/skipBlockedByScrollStall(_:)``). It now gets there by
+/// The two halves are separate tests on purpose, and **both run**. The position
+/// half used to be skipped: it reached its mid-chapter position by dragging the
+/// reading column, and that gesture wedged the app (`READER-SCROLL-STALL`,
+/// fixed by WP-READER-STALL-01). It now gets there by
 /// jumping to a note from the highlights list — a product path a finger can
 /// drive, proved end to end by ``ReaderPositionPathsJourneyTests`` — so the
 /// assertion runs against the fixed position signal instead of waiting on a
@@ -118,9 +118,10 @@ final class ExactResumeJourneyTests: JourneyTestCase {
     ///
     /// It reaches its mid-chapter position by **jumping to a note from the
     /// highlights list**, not by dragging. Both are real product paths and both
-    /// move the reader; only one of them can be driven today, because a
-    /// sustained drag over the reading column still wedges the app
-    /// (`READER-SCROLL-STALL`, ``JourneyTestCase/skipBlockedByScrollStall(_:)``).
+    /// move the reader; the jump was adopted while a sustained drag still wedged
+    /// the app (`READER-SCROLL-STALL`, fixed by WP-READER-STALL-01) and is kept
+    /// because this journey is about the restore rather than the gesture — the
+    /// drag is read end to end by ``ReaderPositionPathsJourneyTests``.
     /// Every assertion below is the one this journey shipped with — where the
     /// reader is taken, that it really moved, that the relaunch comes back to
     /// exactly there, and that it is not where an unread chapter opens. Only the

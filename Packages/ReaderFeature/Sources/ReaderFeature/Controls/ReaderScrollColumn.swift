@@ -53,6 +53,13 @@ struct ReaderScrollColumn: View {
                     onBlockCrossedTop: reportTopBlock
                 )
             }
+            // Names the space every block's reading-line test resolves in, so a
+            // block's offset below the line is computed in the same layout pass
+            // that placed it — exact even while the column itself is moving.
+            // Nothing here observes the column's frame: a `@State` written from
+            // the column's own geometry rebuilds the whole non-lazy column on
+            // every frame of every column move (docs/PerfBudget.md,
+            // `READER-CLOSE-WEDGE`).
             .coordinateSpace(ReaderTopBlockProbe.coordinateSpace)
             .background(appearance.colors.pageBg)
             .readerAppearance(appearance)

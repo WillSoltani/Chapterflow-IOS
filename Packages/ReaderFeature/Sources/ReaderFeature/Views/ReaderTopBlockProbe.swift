@@ -15,6 +15,35 @@ import DesignSystem
 /// happened, because `.scrollPosition(id:)` never republished. A frame is the
 /// result of the layout that actually ran, so it reports a gesture scroll, a
 /// programmatic seek and a position restore identically and with no special case.
+///
+/// ## One layout pass, both frames
+///
+/// A block asks for its frame in a coordinate space **named on the reading
+/// column itself**, so the block's offset below the reading line is resolved in
+/// the same layout pass that placed the block. That is what makes the rule exact
+/// by construction while the column is *moving*, which is the case that matters
+/// most: a reader dismissal carries the column a full screen in about 0.35 s.
+///
+/// WP-READER-STALL-01 briefly replaced this with two window frames — the block's
+/// live frame compared against the column's frame, measured where the column is
+/// built and handed down as a stored view property. Two defects came with it and
+/// both are why the named space is back:
+///
+/// - the column frame handed down is always **one update behind** the block
+///   frame it is subtracted from, so during a column move the comparison is off
+///   by a frame of column travel (about 35 pt at 60 Hz — larger than
+///   ``columnTopInset``), and the reports it produces are wrong in *both*
+///   directions. `ReaderModel.didScrollToBlock` debounces the durable write, but
+///   `onDisappear` flushes it synchronously, and dismissal is exactly when the
+///   staleness is largest — so the wrong report is the one that becomes the
+///   reader's saved position;
+/// - carrying the column frame as a stored property of the block list makes
+///   every frame of every column move rebuild the whole (deliberately non-lazy)
+///   column. Measured: see docs/PerfBudget.md, `READER-CLOSE-WEDGE`.
+///
+/// It bought nothing to offset that: the window form was measured **not** to be
+/// `READER-SCROLL-STALL` — the stall was unchanged with it in place, and it was
+/// the lazy stack's own size estimation, fixed in ``ReaderBlockListView``.
 enum ReaderTopBlockProbe {
 
     /// The distance below the top of the reading column at which the reader's
