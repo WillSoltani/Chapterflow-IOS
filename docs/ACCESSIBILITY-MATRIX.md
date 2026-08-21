@@ -769,10 +769,22 @@ too, which is why the commands above pin one directory to one protocol.
   what produced it. The earlier certificate blamed "server truth and
   connectivity, which this lane does not control" — that was a cause that had
   not been measured, and it was wrong on both halves.
-- **Also affects:** `ChapterFlowUITests/Journeys/CentralLoopJourneyTests.swift:181`
-  waits for an enabled `Submit Quiz` on this same fixture. That journey is
-  currently skipped under `READER-SCROLL-STALL`, so the expectation is
-  unmeasured rather than passing.
+- **Also affects:** `ChapterFlowUITests/Journeys/CentralLoopJourneyTests.swift`
+  waits for an enabled `Submit Quiz` on this same fixture, and — one assertion
+  earlier — for the sticky control to read `Submit — 0 of 2 answered` on a
+  freshly loaded, unanswered attempt. Neither can hold: `.refresh` is chosen
+  before the answers are consulted, so the attempt is never in a submittable
+  state at all, answered or not. That journey **is now blocked by this finding**
+  and names it (`JourneyTestCase.skipBlockedByAX02F6`); it was previously
+  skipped under `READER-SCROLL-STALL`, which WP-READER-STALL-01 has since fixed.
+- **Widened, not duplicated.** WP-READER-STALL-01 measured the unanswered half
+  independently — iPhone 17 Pro / iOS 26.5, this lane, failing at **28.2 s** —
+  and first filed it as a separate finding of its own with the owner unassigned.
+  That entry has been withdrawn (see docs/PerfBudget.md, "WITHDRAWN duplicate")
+  and its measurement folded in here, because it is this defect through this
+  branch on this fixture. The failing expectation above is therefore the wider
+  one: on a lane that controls the server, an attempt reaches a submittable
+  state at all.
 - **Effect on this package:** the graded surface is recorded as not certified
   with the measurement and this route, in every certificate. Fixing the fixture
   is `ChapterFlow/TestSupport`'s change, not this package's.

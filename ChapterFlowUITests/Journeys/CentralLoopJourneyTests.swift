@@ -23,12 +23,15 @@ import XCTest
 /// **Status: still blocked, by one defect — and no longer a reader one.**
 /// Every reader step of this journey now runs: WP-READER-STALL-01 cleared
 /// `READER-SCROLL-STALL`, so the drag carries the reader through the whole
-/// chapter to the CTA at 85 percent read, and
-/// ``ReaderPositionPathsJourneyTests`` asserts exactly that, unconditionally, in
-/// this lane. What this journey still cannot get past is the **quiz**: its
-/// sticky control does not offer the unanswered-attempt state the journey
-/// asserts (`QUIZ-SUBMIT-STATE-LABEL`, docs/PerfBudget.md), which is a
-/// QuizFeature defect. The journey is kept whole and reports as
+/// chapter — to the CTA at 85 percent read and on to the chapter's last block —
+/// and ``ReaderPositionPathsJourneyTests`` asserts exactly that,
+/// unconditionally, in this lane. What this journey still cannot get past is the
+/// **quiz**: its sticky control offers `Refresh quiz from the server` in every
+/// state of the attempt, so it never offers the unanswered-attempt state the
+/// journey asserts. That is **AX-02-F6** (docs/ACCESSIBILITY-MATRIX.md), owned
+/// by `ChapterFlow/TestSupport` — the hermetic stub serves a quiz session no
+/// client can submit — and it was already filed and measured before this
+/// journey met it. The journey is kept whole and reports as
 /// skipped-with-the-defect-named rather than sitting red or being trimmed to
 /// the part that passes.
 final class CentralLoopJourneyTests: JourneyTestCase {
@@ -42,7 +45,7 @@ final class CentralLoopJourneyTests: JourneyTestCase {
     /// Populated first-use path: nothing has been read, so detail offers the
     /// start action, and the loop runs to a server-graded pass.
     func testDiscoverToDetailToReaderActionToGradedQuiz() throws {
-        try skipBlockedByQuizSubmitState(
+        try skipBlockedByAX02F6(
             "submitting the chapter quiz the reader has just been carried to"
         )
         robot.waitForShell()

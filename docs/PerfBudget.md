@@ -428,7 +428,15 @@ main thread busy for 30.0s`, and the journey died at its 5-minute allowance.
 reader's own bodies and on the per-block geometry probe, read out of `log stream`
 once a second, plus `sample` of the app process — iPhone 17 Pro simulator /
 iOS 26.5, `-parallel-testing-enabled NO`, clean install, driving
-`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`:
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`.
+
+> **Not reproducible from the committed tree.** The counters below — and the
+> 8 578 852 → 9 747 comparison in the "Measured after" table — came from that
+> DEBUG probe, which was a temporary instrument and was **deleted** with the rest
+> of the package's probes. Nothing in the repository emits these numbers today.
+> They are a recorded historical measurement, taken as described here; re-taking
+> them means re-adding an equivalent probe. The `sample` stack below, and every
+> lane result in this section, are reproducible.
 
 | Counter, during the wedge | Value |
 |---|---|
@@ -460,9 +468,21 @@ that it did not, which is exactly "wedges on the **second** drag, 2 runs of 2".
 
 **The fix.** The reading column is a `VStack`, not a `LazyVStack`
 (`ReaderBlockListView`). A chapter is a bounded, known list — the journey fixture
-is ~25 blocks and the perf-budget fixture is >40 — so laying it out exactly costs
+is ~25 blocks and the perf-budget fixture is 93 — so laying it out exactly costs
 one pass and gives the scroll view a content size that does not move. All of
 `measureEstimates` leaves the profile with it.
+
+**OPEN RISK — nothing bounds how large a chapter may be.** `VStack` lays a
+chapter out **eagerly**: every block of it is built and measured when the column
+appears, not as it is scrolled to. That is what removes the estimation loop, and
+it is also a cost that grows with the chapter. It was measured at two sizes and
+no further — **25 blocks** (the journey fixture, on device) and **93** (the
+perf-budget fixture, in `ReaderFeature`'s `PerfBudget` suite) — and the budgets
+held at both. **No lane pins an upper bound**: nothing fails if a shipped book
+produces a chapter of 500 blocks, and this document does not know what such a
+chapter costs to open, because nobody has measured one. Stated as an open risk
+with the number measuring stopped at, rather than as a bound the fix does not
+have.
 
 **Measured after, same lane, same device, same journey:**
 
@@ -661,12 +681,54 @@ where it matters: `ChapterEndCTA` is gated on `showQuizCTA && !isLoopComplete`, 
 it is gone exactly once the reader has completed the loop. DESIGN_LANGUAGE_SPEC
 G-3 is binding and nothing recorded a decision.
 
-The gutter is therefore the **minimum** the guarantee needs — `columnHeight −
-2 × columnTopInset`, applied as a minimum height for the last *row* rather than as
-padding after it. At maximum scroll that lands the last block's top edge exactly
-on the reading line, fully visible at the top of the column, for a last block of
-any height including one taller than the column (which keeps its own height and is
-never clipped).
+The gutter is therefore close to the **minimum** the guarantee needs —
+`columnHeight − 2 × columnTopInset + readingLineMargin`, applied as a minimum
+height for the last *row* rather than as padding after it. It is a minimum, so a
+last block taller than the column keeps its own height and is never clipped.
+
+**And the second size was wrong too, in a way nothing could fail on.** Without
+`readingLineMargin` that arithmetic lands the last block's top edge *exactly* on
+the reading line, so the position rule — `frame.minY <= columnTopInset` — admitted
+it only through `<=` holding at **exact equality**. Measured at rest on device,
+before the margin (iPhone 17 Pro / iOS 26.5, this lane, instrumented run):
+
+| At the column's maximum scroll | Measured |
+|---|---|
+| last block's top, below the reading column element's top (XCUI) | **28.0 pt** |
+| last block's height | **20.3 pt** (one line of prompt text) |
+| reading column element's height (XCUI) | **751.0 pt** |
+| what the reader reported | **100 percent read** |
+
+The 4 pt between the 28.0 pt XCUI reads and the 24 pt reading line is an offset
+between the XCUI scroll-view element's frame and the SwiftUI coordinate space the
+rule runs in — which XCUI cannot read directly. It is inferred, and the inference
+is falsifiable: the alternative reading (the block resting 4 pt *below* the line,
+with the 100 percent coming from the over-scroll bounce) requires the
+second-to-last block to be on the line at rest and to never report itself, and it
+does report — so at rest that reading would show 96, not 100. The measurement
+therefore says the last block came to rest **on** the line. Either way the margin
+was zero or negative, and nothing in any lane would have failed if it had gone
+the other way.
+
+`readingLineMargin` is `columnTopInset / 2` = **12 pt**: the last block's resting
+top edge has to be `<= columnTopInset` to be measurable and `>= 0` to be on
+screen, so it has a 24 pt window and half an inset is the midpoint — the point
+furthest from both walls. That buys 12 pt of slack against content below the last
+block shrinking and 12 pt against it growing.
+
+**The bound the margin has, stated.** A block is at the reading line when it
+*straddles* it, so the last block must also be taller than the margin. Measured:
+the shortest block the journey fixture ends in is **20.3 pt** against a margin of
+12. `ReaderEndGutterTests.aLastBlockShorterThanTheMarginIsTheStatedBound` pins the
+precondition and the journey below fails on device if a shipped chapter ever
+violates it.
+
+**NOT reviewed against DESIGN_LANGUAGE_SPEC.** The gutter is a visible change to
+the reading surface — every chapter in scroll mode now ends with roughly a
+column of empty page below its last block. No designer has reviewed that against
+DESIGN_LANGUAGE_SPEC, and no pixel pin or visual-QA reference covers it. It was
+sized by the reachability argument above and by nothing else. Disclosed, not
+settled.
 
 **What holds each half, stated as what each lane actually runs.**
 
@@ -682,24 +744,36 @@ never clipped).
   exactly what shipped the blank column the first time — leaves this suite
   green. It is not a pin on the shipped layout and does not claim to be.
 - `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`
-  is the pin on the **shipped composition**, on device. *Reachable* is its 85 %
-  gate and its chapter-end CTA; *visible* is its third assertion — after
-  dragging on to the column's maximum scroll, the chapter's last block
-  ("Atomic journey reflection three.") must still be wholly inside the reading
-  column. Written as trailing padding after the last block, that assertion goes
-  red.
+  is the pin on the **shipped composition**, on device. Four assertions, of which
+  the last two are only here:
+  - *reachable, as the product states it* — the reader's own measured position
+    must reach the chapter's **last** block: `100 percent read`, at rest, with
+    the column at its maximum scroll. This is the guarantee itself, run through
+    the production probe, in the production coordinate space, against the
+    production layout. The 85 % gate does **not** imply it — measured: with the
+    list's bottom padding removed this reader came to rest at **90 percent
+    read**, past the gate and short of the last block, with every other
+    assertion in the journey still green.
+  - *visible* — the chapter's last block ("Atomic journey reflection three.")
+    must still be wholly inside the reading column when it gets there. Written as
+    trailing padding after the last block, this one goes red.
 
 The two are stated together everywhere either is claimed, because neither is
-sufficient alone — **measured both ways**, iPhone 17 Pro / iOS 26.5,
-`-parallel-testing-enabled NO`:
+sufficient alone — **measured every way**, iPhone 17 Pro / iOS 26.5,
+`-parallel-testing-enabled NO`, one `xcodebuild` at a time:
 
 | Composition of the last row | `ReaderEndGutterTests` | the journey |
 |---|---|---|
-| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height) | 10 of 10 passed | passed, 31.5 s |
-| the first fix's form (one full column height as trailing padding *after* the last block) | **10 of 10 passed** | **failed at 38.1 s**, on the last-block assertion and on nothing else — the 85 % gate and the chapter-end CTA both still passed |
+| shipped (`ReaderLastRowLayout`, gutter as the row's minimum height, with `readingLineMargin`) | 14 of 14 passed | passed, 31.8 s |
+| the first fix's form (one full column height as trailing padding *after* the last block) | **10 of 10 passed** (at that revision) | **failed at 38.1 s**, on the last-block assertion and on nothing else — the 85 % gate and the chapter-end CTA both still passed |
+| **the list's bottom padding removed** — `.padding(.vertical, columnTopInset)` → `.padding(.top, …)`, nothing else changed | **14 of 14 passed** | **failed at 41.3 s**: "The column came to rest reporting **90 percent read**". Assertions 1–3 — the 85 % gate, the chapter-end CTA, and the last block wholly inside the column — all still passed |
 
-That second row is the whole reason the third assertion exists: the unit suite
-cannot see this regression, and before the assertion nothing else could either.
+Rows two and three are the whole reason the last two assertions exist. A unit
+suite built on a *model* of the layout cannot see either regression: the model
+knows `ReaderEndGutter`'s arithmetic and nothing about the padding, the spacing
+or the safe area that the resting position is equally made of. Row three is the
+margin's own falsification test — the perturbation was applied, both lanes were
+run at that revision, and the padding was restored.
 
 **One definition, not two.** The row's height that ships is a *call* to
 `ReaderEndGutter.lastRowHeight(gutterHeight:lastBlockHeight:)`, made from
@@ -708,36 +782,88 @@ replaced, precisely so the height is stated once instead of emerging as a side
 effect of stacking that the tests could only re-derive by hand.
 
 **Measured after:** the same journey now drags to the chapter end, the reader's
-measured position passes the 85 % gate, and the chapter-end CTA appears —
-asserted, unconditionally, by
+measured position passes the 85 % gate, the chapter-end CTA appears, and the
+reader's measured position reaches the chapter's **last block** at
+`100 percent read` — all asserted, unconditionally, by
 `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`.
 
 ---
 
-## Open defect — `QUIZ-SUBMIT-STATE-LABEL` (found by WP-READER-STALL-01)
+## What WP-READER-STALL-01 does NOT deliver
 
-**Not a budget violation.** Filed here because it is what now blocks
-`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`, in place
-of `READER-SCROLL-STALL`.
+Kept as a heading of its own so it cannot be read as a footnote to a fixed
+defect.
 
-**Symptom.** With the reader fixed, that journey reads the whole chapter by
-dragging, reaches the chapter-end CTA at 85 % read, opens the quiz and loads its
-questions — and then fails at **28.2 s** on "An unanswered quiz must not offer a
-submittable action". The quiz's sticky control is not labelled
-`Submit — 0 of 2 answered` on a freshly loaded, unanswered attempt, which is the
-label `QuizView.submitAccessibilityLabel` gives it only when its primary action is
-`.submit`.
+**The headline journey is still skipped.**
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz` — Discover
+→ Detail → Reader → a real reader action → Quiz → a server-graded pass — does not
+run. It is blocked one step later than it was: at the **quiz**, by **AX-02-F6**,
+not at the reader. Half of that journey is delivered and the other half is not,
+and the halves have different owners:
 
-**Not investigated here.** Which action the quiz actually offers in this lane, and
-whether that is right, is a QuizFeature question and outside WP-READER-STALL-01's
-write roots. The journey is kept whole and reports as skipped with this defect
-named (`JourneyTestCase.skipBlockedByQuizSubmitState`); the reader half of it is
-not skipped with it, because the drag is read end to end by
-`ReaderPositionPathsJourneyTests` in the same lane.
+- the **reader** half is delivered and is asserted *unconditionally*, in the same
+  lane, by
+  `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`:
+  a real drag through a whole chapter, to the chapter-end CTA and on to the last
+  block of the chapter. Nothing about that is skipped and nothing about it is
+  seam-driven;
+- the **quiz** half is not this package's. It is AX-02-F6, owned by
+  `ChapterFlow/TestSupport` (see the withdrawn-duplicate note below), and it is
+  unfixed.
 
-**Owner.** Unassigned — a QuizFeature work package. To reproduce: set
-`runsJourneysBlockedByQuizSubmitState = true` in `JourneyTestCase.swift` and run
-that test.
+"the reader is fixed" is therefore true, and "the central loop runs end to end"
+is not.
+
+**Two further open items** are stated where they belong rather than here: no lane
+bounds how large a chapter the now-eager column may be asked to lay out (see
+`READER-SCROLL-STALL`, "OPEN RISK"), and the end-of-chapter gutter is a visible
+change to the reading surface that no designer has reviewed and no pixel pin
+covers (see `READER-CHAPTER-TAIL-UNREACHABLE`, "NOT reviewed against
+DESIGN_LANGUAGE_SPEC").
+
+---
+
+## WITHDRAWN duplicate — `QUIZ-SUBMIT-STATE-LABEL` was **AX-02-F6**
+
+**This heading is kept as a redirect, not as a finding.** WP-READER-STALL-01
+filed `QUIZ-SUBMIT-STATE-LABEL` here as a new defect, owner "unassigned — a
+QuizFeature work package", on the symptom it happened to meet. It is the same
+defect as **AX-02-F6**, "the hermetic stub serves a quiz session no client can
+submit", already measured and filed by WP-AX-02 in
+[docs/ACCESSIBILITY-MATRIX.md](ACCESSIBILITY-MATRIX.md) under "Findings routed to
+their owning packages" — same fixture, same branch, and an owner that was already
+named. Two entries for one defect are worse than none: both read as actionable
+and neither is authoritative, and the second one had the owner wrong.
+
+**The owner, corrected.** `ChapterFlow/TestSupport` — `CFStubRoutes.quiz`
+(`CFStubRoutes.swift:220`), with `Packages/QuizFeature` owning the behaviour the
+fixture is measured against. Not QuizFeature's alone, and not unassigned.
+
+**The cause, which covers both symptoms.** The stub's quiz payload carries
+`sessionId` and `questions` and **no `attemptNumber`, no `status` and no
+`nextAttemptNumber`**. `QuizModel.sessionCanSubmit` requires all three
+(`QuizModel.swift:468-476`), so `requiresSessionRefresh` — and therefore
+`requiresServerRefresh` — is true, and `QuizView.primaryAction` takes the
+`.refresh` branch (`QuizView.swift:439`), which is chosen **before** the answers
+and before `isOnline`. The sticky control therefore offers `Refresh quiz from the
+server` in *every* state of the attempt, answered or not.
+
+**What this package contributed, kept because it is evidence for AX-02-F6 and
+not a second finding.** With the reader fixed,
+`CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz` reads
+the whole chapter by dragging, reaches the chapter-end CTA at 85 % read, opens
+the quiz and loads its questions — and fails at **28.2 s** on "An unanswered quiz
+must not offer a submittable action", i.e. one assertion *earlier* than
+WP-AX-02's 20 s wait for an enabled `Submit Quiz`, on the same branch. That
+widens AX-02-F6 from "an answered quiz cannot be submitted" to "the attempt is
+never in a submittable state at all"; it does not make it a different defect.
+
+**The journey** is kept whole and reports as skipped with AX-02-F6 named
+(`JourneyTestCase.skipBlockedByAX02F6`); the reader half of it is not skipped
+with it, because the drag is read end to end by
+`ReaderPositionPathsJourneyTests` in the same lane. To reproduce: set
+`runsJourneysBlockedByAX02F6 = true` in `JourneyTestCase.swift` and run that
+test.
 
 ---
 
@@ -908,7 +1034,8 @@ has to read all the way to the chapter-end quiz CTA.
 through a whole chapter by
 `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`.
 The central-loop journey is still skipped, but by a **quiz** defect now
-(`QUIZ-SUBMIT-STATE-LABEL`, above), not by anything in the reader.
+(**AX-02-F6**, see the withdrawn-duplicate note above), not by anything in
+the reader.
 
 **Owner.** Fixed by WP-READER-SEEK-01. *(Filed as: "Fixing `READER-SEEK-DEAD`
 alone re-enables both journeys even if the scroll stall is still open, so it is

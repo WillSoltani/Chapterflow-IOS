@@ -192,19 +192,29 @@ struct ReaderBlockListView: View {
 ///
 /// ## The size is a decision, not a bound
 ///
-/// It is the *minimum* that makes the last block reachable, not a whole spare
-/// column. Sized as one full column height — which is what the first fix did —
+/// It is close to the *minimum* that makes the last block reachable — that
+/// minimum plus ``readingLineMargin`` — and not a whole spare column. Sized as one full column height — which is what the first fix did —
 /// maximum scroll puts the last block's bottom edge on the column's *top* edge:
 /// the last words of the chapter are off screen above and the reader is left
 /// looking at an entirely blank column. The chapter-end CTA does not cover that,
 /// because `ChapterEndCTA` is gated on `showQuizCTA && !isLoopComplete` and is
 /// gone once the loop is complete. A screen of nothing at the end of every
 /// chapter is not a surface DESIGN_LANGUAGE_SPEC G-3 would accept, so the gutter
-/// is exactly `columnHeight - 2 × columnTopInset`, applied as a minimum height
-/// for the last row rather than as padding after it. At maximum scroll that puts
-/// the last block's top edge **on the reading line** — fully visible, at the top
-/// of the column — for a last block of any height, including one taller than the
-/// column.
+/// is `columnHeight - 2 × columnTopInset + readingLineMargin`, applied as a
+/// minimum height for the last row rather than as padding after it. At maximum
+/// scroll that puts the last block's top edge ``readingLineMargin`` **above the
+/// reading line** — measurable, fully visible, near the top of the column — for
+/// a last block of any height, including one taller than the column.
+///
+/// The margin is the difference between a guarantee and an arithmetic
+/// coincidence, and it is documented on ``readingLineMargin`` rather than here:
+/// without it the resting position lands on exactly `columnTopInset`, i.e. on
+/// the bound itself.
+///
+/// **Not reviewed against DESIGN_LANGUAGE_SPEC.** The gutter is a visible change
+/// to the reading surface — a chapter now ends with empty column below its last
+/// block — and no designer has reviewed it and no pixel pin covers it. Disclosed
+/// here and in docs/PerfBudget.md rather than presented as settled.
 ///
 /// ## What holds each half, and where
 ///
@@ -215,12 +225,23 @@ struct ReaderBlockListView: View {
 /// composition around those rules change.
 ///
 /// The **shipped composition** is pinned on device, by
-/// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`:
-/// *reachable* is that journey's 85 % gate and its chapter-end CTA, and
-/// *visible* is its assertion that the chapter's last block is still wholly
-/// inside the reading column once dragging has run out. Re-written as trailing
-/// padding after the last block — the form this replaced — that second
-/// assertion goes red.
+/// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`,
+/// which runs the layout rather than a model of it:
+///
+/// - *reachable* is that journey's requirement that the reader's own measured
+///   position reaches the chapter's **last** block — 100 percent read, at rest,
+///   with the column at its maximum scroll. That is the guarantee this type
+///   exists for, stated on the surface that ships it: it is the production
+///   probe, in the production coordinate space, reporting the production
+///   layout. Shrink the list's bottom padding, the stack's spacing or this
+///   margin and it goes red while every unit lane stays green — measured, see
+///   docs/PerfBudget.md. The journey's 85 % gate does *not* cover it: with that
+///   padding removed the reader came to rest at 90 percent read, past the gate
+///   and short of the last block.
+/// - *visible* is its assertion that the chapter's last block is still wholly
+///   inside the reading column once dragging has run out. Re-written as trailing
+///   padding after the last block — the form this replaced — that assertion goes
+///   red.
 ///
 /// The three rules are `nonisolated` because they are arithmetic and have two
 /// callers off the main actor: ``ReaderLastRowLayout``, whose `Layout`
@@ -257,13 +278,48 @@ struct ReaderEndGutter: View {
         reportsPosition && blockCount > 0 && index == blockCount - 1
     }
 
+    /// How far **above** the reading line the last block is left to come to
+    /// rest — the slack the guarantee is carried with, rather than met exactly.
+    ///
+    /// Without it the two halves are satisfied on the *edge* of their own
+    /// bounds. `columnHeight - 2 x columnTopInset` lands the last block's top
+    /// edge on exactly `columnTopInset`, which is the reading line itself, so
+    /// ``ReaderTopBlockProbe/isAtTopReadingLine(_:)`` admits it only through the
+    /// `<=` in `frame.minY <= columnTopInset` holding at exact equality —
+    /// measured on device, at rest, at the revision before this margin (see
+    /// docs/PerfBudget.md, `READER-CHAPTER-TAIL-UNREACHABLE`). Any change that
+    /// removes so much as a point of content from below the last block — the
+    /// list's bottom padding, the stack's spacing, a safe-area inset, the
+    /// reading line moving — pushes it past the bound and the tail of every
+    /// chapter stops being measurable again.
+    ///
+    /// **Half the inset, because that is the midpoint of the only interval that
+    /// satisfies both halves.** The last block's resting top edge has to be
+    /// `<= columnTopInset` to be measurable and `>= 0` to be on screen, so it
+    /// has a 24 pt window and the middle of it is the point furthest from both
+    /// walls. That buys `readingLineMargin` of slack against content below the
+    /// last block shrinking, and `columnTopInset - readingLineMargin` against it
+    /// growing.
+    ///
+    /// **The bound this has, stated.** A block is at the reading line when it
+    /// *straddles* it, so the last block must also be taller than this margin —
+    /// below that its bottom edge comes to rest above the line and it is
+    /// unmeasurable for the opposite reason. A chapter ends in a text block; the
+    /// shortest one the journey fixture produces measures 20.3 pt, against a
+    /// margin of 12. `ReaderEndGutterTests` states the precondition and
+    /// `ReaderPositionPathsJourneyTests` fails on device if a shipped chapter
+    /// ever violates it.
+    nonisolated static let readingLineMargin: CGFloat = ReaderTopBlockProbe.columnTopInset / 2
+
     /// The gutter's own height for a column of `columnHeight`.
     ///
-    /// One column height less the list's top *and* bottom content inset: the
+    /// One column height less the list's top *and* bottom content inset — the
     /// list is padded by `columnTopInset` at both ends, and both of those insets
-    /// already sit between the last block and the bottom of the content.
+    /// already sit between the last block and the bottom of the content — plus
+    /// ``readingLineMargin``, which is what carries the last block past the
+    /// reading line instead of onto it.
     nonisolated static func height(forColumnHeight columnHeight: CGFloat) -> CGFloat {
-        max(0, columnHeight - 2 * ReaderTopBlockProbe.columnTopInset)
+        max(0, columnHeight - 2 * ReaderTopBlockProbe.columnTopInset + readingLineMargin)
     }
 
     /// The last row's laid-out height: the gutter is a *minimum*, so a last block

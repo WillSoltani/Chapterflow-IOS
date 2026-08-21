@@ -91,49 +91,79 @@ class JourneyTestCase: CFUITestCase {
         budget.start()
     }
 
-    /// Flip to `true` to run the journey blocked by `QUIZ-SUBMIT-STATE-LABEL`.
+    /// Flip to `true` to run the journey blocked by **AX-02-F6**.
     ///
     /// Everything this constant used to gate about the *reader* is fixed. The
     /// position defects went with WP-READER-SEEK-01, and the drag itself —
     /// `READER-SCROLL-STALL`, which wedged the app's main thread inside SwiftUI
     /// layout for a sustained drag — went with WP-READER-STALL-01. Reading a
-    /// whole chapter with a finger, to the chapter-end CTA, now runs in this
-    /// lane: ``ReaderPositionPathsJourneyTests/testReadingTheChapterByDraggingCarriesTheReaderToItsEnd()``.
+    /// whole chapter with a finger, to the chapter-end CTA and on to the last
+    /// block of the chapter, now runs in this lane:
+    /// ``ReaderPositionPathsJourneyTests/testReadingTheChapterByDraggingCarriesTheReaderToItsEnd()``.
     ///
-    /// What is left blocked is one step further on, on the quiz, and it is named
-    /// and measured below.
-    static let runsJourneysBlockedByQuizSubmitState = false
+    /// What is left blocked is one step further on, on the quiz. It is named
+    /// after the finding that **already owns it** rather than after the symptom
+    /// this package happened to hit, because it is one defect and it is filed
+    /// once — see ``skipBlockedByAX02F6(_:)``.
+    static let runsJourneysBlockedByAX02F6 = false
 
-    /// Skips a journey a product defect currently makes impossible, naming it.
+    /// Skips a journey a product defect currently makes impossible, naming the
+    /// record that owns it.
     ///
     /// Never used to skip something that merely fails: `flow` must be blocked by
     /// a defect that is reported and reproducible, and the message has to carry
     /// enough for the next reader to reproduce it without this file.
-    func skipBlockedByQuizSubmitState(_ flow: String) throws {
-        guard !Self.runsJourneysBlockedByQuizSubmitState else { return }
+    ///
+    /// **One defect, one entry.** WP-READER-STALL-01 first filed this as a new
+    /// finding of its own ("QUIZ-SUBMIT-STATE-LABEL"), owner unassigned, on the
+    /// symptom it met — the sticky control not being labelled
+    /// `Submit — 0 of 2 answered` on a fresh unanswered attempt. It is the same
+    /// defect as **AX-02-F6**, already measured and filed by WP-AX-02, on the
+    /// same fixture and through the same branch, and a second entry under a
+    /// different name and a different owner makes both look actionable and
+    /// neither authoritative. The duplicate was withdrawn; this is the pointer
+    /// to the record that stands.
+    func skipBlockedByAX02F6(_ flow: String) throws {
+        guard !Self.runsJourneysBlockedByAX02F6 else { return }
         throw XCTSkip(
             """
-            BLOCKED by product defect QUIZ-SUBMIT-STATE-LABEL \
-            (docs/PerfBudget.md) — \(flow).
+            BLOCKED by AX-02-F6, "the hermetic stub serves a quiz session no \
+            client can submit" (docs/ACCESSIBILITY-MATRIX.md, "Findings routed \
+            to their owning packages") — \(flow).
 
-            Measured on iPhone 17 Pro / iOS 26.5, this lane, with the reader \
-            fixed: the journey now reads the whole chapter by dragging, reaches \
-            the chapter-end CTA at 85 percent read, opens the quiz and loads its \
-            questions ("You become approximately 37× better" is on screen) — and \
-            then fails at 28.2 s on "An unanswered quiz must not offer a \
-            submittable action". The quiz's sticky control is not labelled \
-            "Submit — 0 of 2 answered" on a freshly loaded, unanswered attempt, \
-            which is the label `QuizView.submitAccessibilityLabel` gives it only \
-            when its primary action is `.submit`. Which action it actually \
-            offers in this lane, and whether that is right, is a QuizFeature \
-            question and is NOT in WP-READER-STALL-01's write roots.
+            OWNER: `ChapterFlow/TestSupport` — `CFStubRoutes.quiz` \
+            (CFStubRoutes.swift:220), with `Packages/QuizFeature` owning the \
+            behaviour the fixture is measured against. NOT a QuizFeature defect \
+            on its own, and not WP-READER-STALL-01's to fix.
+
+            CAUSE (read from source, and consistent with both measurements \
+            below): the stub's quiz payload carries `sessionId` and `questions` \
+            and no `attemptNumber`, no `status` and no `nextAttemptNumber`. \
+            `QuizModel.sessionCanSubmit` requires all three, so \
+            `requiresSessionRefresh` — and therefore `requiresServerRefresh` — \
+            is true, and `QuizView.primaryAction` takes the `.refresh` branch, \
+            which is chosen BEFORE the answers and before `isOnline`. The \
+            sticky control therefore offers "Refresh quiz from the server" in \
+            every state of the attempt.
+
+            MEASURED, iPhone 17 Pro / iOS 26.5, this lane:
+            - WP-AX-02: with both questions answered and confirmed selected, \
+              the control still announced "Refresh quiz from the server" after \
+              a 20 s bounded wait for an enabled "Submit Quiz".
+            - WP-READER-STALL-01, with the reader fixed: this journey reads the \
+              whole chapter by dragging, reaches the chapter-end CTA at 85 \
+              percent read, opens the quiz and loads its questions ("You become \
+              approximately 37× better" is on screen) — and fails at 28.2 s on \
+              "An unanswered quiz must not offer a submittable action", one \
+              assertion earlier than WP-AX-02's, on the same branch.
 
             The reader half of this journey is not skipped with it: the drag \
             path is read end to end by \
             ``ReaderPositionPathsJourneyTests/testReadingTheChapterByDraggingCarriesTheReaderToItsEnd()``, \
-            which runs in this lane and asserts the same 85 percent gate.
+            which runs in this lane unconditionally and carries the reader's \
+            measured position to the last block of the chapter.
 
-            To reproduce: set `runsJourneysBlockedByQuizSubmitState = true` in \
+            To reproduce: set `runsJourneysBlockedByAX02F6 = true` in \
             JourneyTestCase.swift and run this test.
             """
         )

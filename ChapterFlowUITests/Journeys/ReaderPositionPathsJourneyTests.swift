@@ -86,11 +86,22 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
     ///    cover it — it is gated on `showQuizCTA && !isLoopComplete` and is gone
     ///    once the loop is complete.
     ///
-    /// Only this journey is on that third assertion.
+    /// 4. the reader's own measured position reaches the chapter's **last**
+    ///    block — 100 percent read, at rest. That is the end-of-chapter
+    ///    guarantee stated as the product statement it is, and the 85 percent
+    ///    gate above does not imply it — measured: with the block list's bottom
+    ///    padding removed this journey came to rest at 90 percent read, past
+    ///    the gate and short of the last block, with every other assertion here
+    ///    still green.
+    ///
+    /// Only this journey is on the third and fourth assertions.
     /// `ReaderEndGutterTests` grades the *size decision* against a model of the
     /// list's layout; it renders nothing, so a change to the composition — the
     /// exact change that shipped the blank column the first time — leaves it
-    /// green. This runs the composition.
+    /// green. This runs the composition. Measured, on this revision: shrinking
+    /// the block list's bottom padding to nothing leaves every unit lane green,
+    /// leaves assertions 1-3 green, and fails assertion 4 (docs/PerfBudget.md,
+    /// `READER-CHAPTER-TAIL-UNREACHABLE`).
     ///
     /// `readForward(until:)` stops on the product's own signal — the percentage
     /// no longer moving — and is bounded by the block count the reader itself
@@ -158,6 +169,46 @@ final class ReaderPositionPathsJourneyTests: JourneyTestCase {
                 && end.offsetBelowColumnTop >= 0
                 && end.offsetBelowColumnTop + end.height <= columnHeight
         }
+
+        // And the guarantee itself, on the surface that ships it: the reader's
+        // own measured position has to reach the chapter's LAST block. The
+        // 85 percent gate above does not cover this — with the block list's
+        // bottom padding removed the reader came to rest at 90 percent read,
+        // past that gate — and neither does any unit lane, because the resting
+        // position is produced by the composition (the list's padding, the
+        // stack's spacing, the safe area and the gutter together) rather than
+        // by the gutter's arithmetic alone. Remove a point of content from
+        // below the last block and this is the only assertion in the
+        // repository that goes red.
+        //
+        // `restedAt` is captured before the wait, which is after the column has
+        // already been measured at rest by the assertion above — so a failure
+        // says what the reader was actually reporting rather than only that it
+        // was not 100.
+        let restedAt = robot.positionValue
+        robot.waitUntil(
+            "the reader's own measured position to reach the chapter's LAST block — "
+                + "100 percent read — once dragging has run out. The column came to "
+                + "rest reporting \(restedAt.isEmpty ? "nothing" : restedAt). Anything "
+                + "short of the last block is a chapter whose tail cannot be brought to "
+                + "the reading line, which is READER-CHAPTER-TAIL-UNREACHABLE again",
+            timeout: 8
+        ) {
+            self.robot.positionPercent == 100
+        }
+        // Read once more, unbounded. The percentage is sticky — it moves only
+        // when some block reports itself at the reading line — so a 100 seen
+        // while the column was still bouncing back from its over-scroll would
+        // survive the wait above and then be overwritten by the block that
+        // actually claims the line at rest. This read is what catches that: it
+        // asks for the resting value, after the settle, and cannot be satisfied
+        // by a frame in the middle of one.
+        XCTAssertEqual(
+            robot.positionPercent,
+            100,
+            "The reader must still be at the end of the chapter once the column has "
+                + "settled, not only while it was bouncing back from the over-scroll"
+        )
 
         robot.closeReader()
     }

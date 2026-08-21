@@ -22,6 +22,19 @@ import Testing
 /// Both are stated in one number: where the last block's top edge comes to rest
 /// at maximum scroll, measured down from the top of the visible column.
 ///
+/// ## And with slack, which is the round-3 change
+///
+/// The number above used to come to rest on `columnTopInset` — the reading line
+/// itself — so *reachable* held only through the `<=` in the position rule
+/// holding at exact equality, and one point of layout change anywhere below the
+/// last block took it away again. ``ReaderEndGutter/readingLineMargin`` moves the
+/// resting position half an inset above the line, and the tests below pin that
+/// slack in **both** directions: it survives the content below the last block
+/// shrinking by just under a margin, and it does not survive shrinking by just
+/// over one. Where a bound is judged, it is judged by
+/// ``ReaderTopBlockProbe/isAtTopReadingLine(_:)`` — the rule production runs —
+/// rather than by this file restating it.
+///
 /// ## What this file grades, and what it does not
 ///
 /// It grades the **decision about the size**, not the shipped layout. Two of the
@@ -36,10 +49,14 @@ import Testing
 ///
 /// What pins the composition is on device:
 /// `ReaderPositionPathsJourneyTests.testReadingTheChapterByDraggingCarriesTheReaderToItsEnd`
-/// drags a real chapter to maximum scroll and requires the chapter's last block
-/// to still be wholly inside the reading column when it gets there. This file
-/// and that journey are stated together wherever either is claimed, because
-/// neither is sufficient alone.
+/// drags a real chapter to maximum scroll and requires two things of it — that
+/// the reader's own measured position reaches the chapter's **last** block
+/// (100 percent read, at rest), and that the last block is still wholly inside
+/// the reading column when it does. The first is the *reachable* half against
+/// the real layout, and it is the one this file cannot have: shrink the list's
+/// bottom padding and every test here stays green while the chapter tail stops
+/// being measurable on device. This file and that journey are stated together
+/// wherever either is claimed, because neither is sufficient alone.
 @Suite("Reader end-of-chapter gutter")
 struct ReaderEndGutterTests {
 
@@ -61,9 +78,22 @@ struct ReaderEndGutterTests {
 
     // MARK: - The size itself
 
-    @Test("the gutter is a column less both of the list's content insets")
+    @Test("the gutter is a column less both of the list's content insets, plus the margin")
     func gutterHeightIsAColumnLessBothInsets() {
-        #expect(ReaderEndGutter.height(forColumnHeight: Self.columnHeight) == Self.columnHeight - 2 * Self.inset)
+        #expect(
+            ReaderEndGutter.height(forColumnHeight: Self.columnHeight)
+                == Self.columnHeight - 2 * Self.inset + ReaderEndGutter.readingLineMargin
+        )
+    }
+
+    /// The margin is what makes the guarantee a guarantee rather than an
+    /// equality that happens to hold, so its own bounds are pinned: strictly
+    /// positive (or there is no slack at all) and strictly inside the reading
+    /// line (or the last block is carried off the top of the column to buy it).
+    @Test("the reading-line margin is real slack, and is spent inside the reading line")
+    func theMarginIsStrictlyInsideBothBounds() {
+        #expect(ReaderEndGutter.readingLineMargin > 0)
+        #expect(ReaderEndGutter.readingLineMargin < Self.inset)
     }
 
     @Test("a column shorter than its own insets gets no gutter rather than a negative one")
@@ -101,6 +131,29 @@ struct ReaderEndGutterTests {
         #expect(
             top <= Self.inset,
             "the last block cannot reach the reading line, so the tail of the chapter is unmeasurable"
+        )
+        // And with slack, not on the bound: `top == inset` satisfies the line
+        // above through `<=` holding at exact equality, which is what shipped
+        // before ``ReaderEndGutter/readingLineMargin``.
+        #expect(
+            Self.inset - top >= ReaderEndGutter.readingLineMargin,
+            """
+            the last block reaches the reading line with no margin, so any change to the \
+            padding, the spacing or the safe area below it un-reaches the chapter tail
+            """
+        )
+        // The rule production actually runs, on the frame production actually
+        // hands it — not this file's restatement of the bound.
+        #expect(
+            ReaderTopBlockProbe.isAtTopReadingLine(
+                ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+                    columnHeight: Self.columnHeight,
+                    blocksHeight: blocksHeight,
+                    lastBlockHeight: lastBlockHeight,
+                    lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
+                )
+            ),
+            "the position rule does not report the last block where it comes to rest"
         )
     }
 
@@ -156,10 +209,138 @@ struct ReaderEndGutterTests {
             lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight)
         )
         #expect(
-            abs(top - Self.inset) < 0.5,
-            "the last block should come to rest on the reading line, not past it"
+            abs(top - (Self.inset - ReaderEndGutter.readingLineMargin)) < 0.5,
+            "the last block should come to rest one margin above the reading line, not past it"
         )
         #expect(top + lastBlockHeight <= Self.columnHeight, "and be wholly inside the column when it does")
+        // The other wall, with slack of its own: the margin is spent inside the
+        // reading line, so the last block's top edge is still below the top of
+        // the column by what is left of the inset.
+        #expect(
+            top >= Self.inset - ReaderEndGutter.readingLineMargin - 0.5,
+            "the margin must not be bought by carrying the last block off the top of the column"
+        )
+        #expect(top >= 0)
+    }
+
+    // MARK: - The margin, as slack against the layout changing
+
+    /// What the margin is *for*, stated as the perturbation it survives.
+    ///
+    /// Every input to the resting position that is not `ReaderEndGutter`'s own
+    /// arithmetic enters as content below the last block: the list's bottom
+    /// padding, a stack spacing, a safe-area inset. Shrink that by up to
+    /// ``ReaderEndGutter/readingLineMargin`` and the last block still comes to
+    /// rest on the reading line, judged by the rule production runs.
+    ///
+    /// It is a *bounded* guarantee and the bound is the point: this is slack,
+    /// not immunity. Shrinking by more than the margin un-reaches the tail, and
+    /// only the on-device journey can see that happen — which is why
+    /// `ReaderPositionPathsJourneyTests` asserts the reader's measured position
+    /// reaches the last block, and why this file does not claim to be
+    /// sufficient.
+    @Test(
+        "the last block still reaches the reading line when the content below it shrinks by the margin",
+        arguments: [24.0, 44.0, 120.0, 380.0] as [CGFloat]
+    )
+    func theMarginSurvivesTheContentBelowTheLastBlockShrinking(lastBlockHeight: CGFloat) {
+        func reachesTheLine(shrunkBy shrink: CGFloat) -> Bool {
+            ReaderTopBlockProbe.isAtTopReadingLine(
+                ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+                    columnHeight: Self.columnHeight,
+                    blocksHeight: 4_200 + lastBlockHeight,
+                    lastBlockHeight: lastBlockHeight,
+                    lastRowHeight: Self.lastRowHeight(lastBlockHeight: lastBlockHeight),
+                    bottomInset: Self.inset - shrink
+                )
+            )
+        }
+        let margin = ReaderEndGutter.readingLineMargin
+        #expect(
+            reachesTheLine(shrunkBy: margin - 0.5),
+            """
+            the margin is not slack: removing one margin of content from below the last \
+            block already un-reaches the chapter tail
+            """
+        )
+        // And the margin is *exactly* what it says, not more: half a point past
+        // it the tail is unmeasurable again. Pinned in both directions so the
+        // number in the documentation cannot drift away from the number the
+        // layout ships.
+        #expect(
+            reachesTheLine(shrunkBy: margin + 0.5) == false,
+            """
+            the slack is larger than the declared margin, so the margin is not the bound \
+            ReaderEndGutter.readingLineMargin says it is
+            """
+        )
+    }
+
+    /// And the same perturbation against the rule that shipped before the
+    /// margin — one point of content removed from below the last block, and the
+    /// tail is unmeasurable.
+    ///
+    /// This is the assertion that makes the margin a decision rather than a
+    /// number: without it there is nothing to shrink.
+    @Test("the zero-margin gutter loses the reading line to a single point of layout change")
+    func theZeroMarginGutterHadNoSlackAtAll() {
+        let lastBlockHeight: CGFloat = 44
+        let zeroMarginGutter = Self.columnHeight - 2 * Self.inset
+        let frame = ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+            columnHeight: Self.columnHeight,
+            blocksHeight: 4_200 + lastBlockHeight,
+            lastBlockHeight: lastBlockHeight,
+            lastRowHeight: ReaderEndGutter.lastRowHeight(
+                gutterHeight: zeroMarginGutter,
+                lastBlockHeight: lastBlockHeight
+            ),
+            bottomInset: Self.inset - 1
+        )
+        #expect(
+            ReaderTopBlockProbe.isAtTopReadingLine(frame) == false,
+            "if this still reaches the line there was nothing for the margin to add"
+        )
+    }
+
+    /// The precondition the margin carries, named rather than assumed: the
+    /// reading-line rule wants the block to *straddle* the line, so a last block
+    /// shorter than the margin comes to rest with its bottom edge above the line
+    /// and is unmeasurable for the opposite reason.
+    ///
+    /// A chapter ends in a text block and the shortest the journey fixture
+    /// produces measures **20.3 pt** on iPhone 17 Pro (measured — see
+    /// docs/PerfBudget.md), against a margin of 12. Stated here because it is a
+    /// real bound on the guarantee, and pinned on device by
+    /// `ReaderPositionPathsJourneyTests`, which fails if a shipped chapter ever
+    /// ends in a block this short.
+    @Test("a last block shorter than the margin is the bound this guarantee has")
+    func aLastBlockShorterThanTheMarginIsTheStatedBound() {
+        let tooShort = ReaderEndGutter.readingLineMargin / 2
+        let frame = ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+            columnHeight: Self.columnHeight,
+            blocksHeight: 4_200 + tooShort,
+            lastBlockHeight: tooShort,
+            lastRowHeight: Self.lastRowHeight(lastBlockHeight: tooShort)
+        )
+        #expect(
+            ReaderTopBlockProbe.isAtTopReadingLine(frame) == false,
+            """
+            if this reaches the line the stated precondition is not a bound and the \
+            documentation on ReaderEndGutter.readingLineMargin is wrong
+            """
+        )
+        // And the height at which it starts holding again is the margin itself.
+        let justTall = ReaderEndGutter.readingLineMargin + 1
+        #expect(
+            ReaderTopBlockProbe.isAtTopReadingLine(
+                ReadingColumnLayoutModel.lastBlockFrameAtMaxScroll(
+                    columnHeight: Self.columnHeight,
+                    blocksHeight: 4_200 + justTall,
+                    lastBlockHeight: justTall,
+                    lastRowHeight: Self.lastRowHeight(lastBlockHeight: justTall)
+                )
+            )
+        )
     }
 
     // MARK: - Only the reading column
@@ -230,12 +411,40 @@ enum ReadingColumnLayoutModel {
         columnHeight: CGFloat,
         blocksHeight: CGFloat,
         lastBlockHeight: CGFloat,
-        lastRowHeight: CGFloat
+        lastRowHeight: CGFloat,
+        bottomInset: CGFloat = ReaderTopBlockProbe.columnTopInset
     ) -> CGFloat {
         let inset = ReaderTopBlockProbe.columnTopInset
         let blocksAboveTheLast = blocksHeight - lastBlockHeight
-        let contentHeight = inset + blocksAboveTheLast + lastRowHeight + inset
+        let contentHeight = inset + blocksAboveTheLast + lastRowHeight + bottomInset
         let maxScroll = max(0, contentHeight - columnHeight)
         return inset + blocksAboveTheLast - maxScroll
+    }
+
+    /// The last block's resting frame in the reading column's own coordinate
+    /// space — the frame ``ReaderTopBlockProbe/isAtTopReadingLine(_:)`` is
+    /// handed in production.
+    ///
+    /// Zero-width because the reading-line rule is vertical only; the width the
+    /// block ships with plays no part in it.
+    static func lastBlockFrameAtMaxScroll(
+        columnHeight: CGFloat,
+        blocksHeight: CGFloat,
+        lastBlockHeight: CGFloat,
+        lastRowHeight: CGFloat,
+        bottomInset: CGFloat = ReaderTopBlockProbe.columnTopInset
+    ) -> CGRect {
+        CGRect(
+            x: 0,
+            y: lastBlockTopAtMaxScroll(
+                columnHeight: columnHeight,
+                blocksHeight: blocksHeight,
+                lastBlockHeight: lastBlockHeight,
+                lastRowHeight: lastRowHeight,
+                bottomInset: bottomInset
+            ),
+            width: 0,
+            height: lastBlockHeight
+        )
     }
 }
