@@ -43,6 +43,21 @@ extension AudioPlayerModel {
     /// do anything is worse than no button (AGENTS §3).
     public var canRetryPlayback: Bool { lastPlayRequest != nil }
 
+    /// Where the audio in the queue is coming from (WP-AUDIO-OFFLINE-01).
+    ///
+    /// DERIVED from the plan that is actually loaded, not tracked beside it: the
+    /// player builds its queue from exactly these URLs, so a badge computed this
+    /// way cannot claim a download while remote segments play, and there is no
+    /// second value to leave stale at a chapter boundary or a recovery.
+    ///
+    /// An empty or absent plan is `.streaming` — the unremarkable case, which
+    /// says nothing on screen — because a chapter with no segments has not been
+    /// shown to be on this device.
+    public var playbackSource: AudioPlaybackSource {
+        guard let plan, !plan.segments.isEmpty else { return .streaming }
+        return plan.segments.allSatisfy { $0.url.isFileURL } ? .download : .streaming
+    }
+
     /// Whether the failure bar may be put away — and the single source of truth
     /// the bar's X button and ``dismissPlaybackFailure()`` both key on.
     ///

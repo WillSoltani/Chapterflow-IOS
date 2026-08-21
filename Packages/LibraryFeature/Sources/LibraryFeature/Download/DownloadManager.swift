@@ -446,6 +446,12 @@ public actor DownloadManager: DownloadInfoProviding {
                     named: CachedDownloadedSegment.fileStoreKey(segmentId: segmentID)
                 )
             }
+            // The offline-playback plan records go with the audio they describe,
+            // unconditionally: nothing but this manager ever writes them, so —
+            // like the segment files above — they are this download's footprint
+            // whether or not a durable record survived. Enumerated from the
+            // directory so an interrupted run's leftovers are reclaimed too.
+            DownloadedAudioPlanFile.removeAll(bookId: bookId, in: fileStore)
             try deleteBookDownloadRecords(
                 bookId: bookId, userId: userId, reclaimingCachedPayload: ownsCachedPayload
             )

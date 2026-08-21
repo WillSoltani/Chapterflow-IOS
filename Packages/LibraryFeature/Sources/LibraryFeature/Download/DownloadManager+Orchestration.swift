@@ -128,6 +128,22 @@ extension DownloadManager {
             let plan: AudioNarrationResponse = try await apiClient.send(
                 Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
             )
+            // This run is the only thing that will ever see this plan for a
+            // downloaded chapter, and none of it can be re-derived offline: the
+            // segment ORDER, the roles and the durations (WP-AUDIO-OFFLINE-01).
+            // Written here, in the file store this manager owns, so the bytes
+            // are sized by `reconcileDownload` and reclaimed by
+            // `deleteBookDownload` like every other downloaded byte. The
+            // presigned URLs are deliberately NOT written — they expire.
+            //
+            // A write that fails does not fail the transfer: the audio is still
+            // worth having, and the chapter then reports itself as not playable
+            // offline rather than claiming a plan it does not hold.
+            do {
+                try DownloadedAudioPlanFile.write(plan.plan, in: fileStore)
+            } catch {
+                logger.info("Audio plan record not stored for chapter \(chapter.number): \(error)")
+            }
             for seg in plan.plan.segments {
                 allSegmentCount += 1
                 if !storedSegIds.contains(seg.segmentId) {

@@ -206,6 +206,16 @@ public final class AudioPlayerModel {
                 beginListening()
                 startHeartbeat()
             }
+            // Adopted, not awaited: this load was awaited, so the actor's own
+            // state is authoritative NOW, and a chapter played from a download
+            // reaches this line before the stream subscription has run at all
+            // (see `AudioPlayerModel+PlayerStream.swift`). `handle` is the same
+            // path the stream drives, so a later announcement changes nothing.
+            let loaded = await player.currentState
+            if let loadedPlan = loaded.plan {
+                handle(.planLoaded(loadedPlan, loaded.timeline))
+            }
+            if started { handle(.playingChanged(true)) }
             prefetchTask?.cancel()
             prefetchTask = Task { [player] in await player.prefetchNextChapter() }
         } catch {
@@ -481,12 +491,10 @@ public final class AudioPlayerModel {
     }
 
     // MARK: - Observer loop
-
-    private func observePlayerUpdates() async {
-        for await update in await player.updates() {
-            handle(update)
-        }
-    }
+    //
+    // `observePlayerUpdates()` lives in `AudioPlayerModel+PlayerStream.swift`
+    // (this file is at its 600-line budget) with the note on why an AWAITED
+    // load adopts the actor's snapshot instead of waiting for the stream.
 
     func handle(_ update: AudioPlaybackUpdate) {
         guard acceptsSessionWork else { return }

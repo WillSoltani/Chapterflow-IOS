@@ -14,14 +14,33 @@ public enum AudioPlayerPhase: Sendable, Equatable {
     /// can act on it. Silence was the previous answer — `plan` stayed `nil`, the
     /// mini-player's own gate hid it, and a tapped Listen produced nothing at
     /// all, which is the silent failure AGENTS §14 forbids.
+    ///
+    /// This case is now the UNDETERMINED one: the device could not reach the
+    /// server AND the download owner could not say whether the chapter is on
+    /// this device. The two cases below are the ones it could answer.
     case offline
+    /// Offline, and this chapter is provably not downloaded.
+    ///
+    /// Separate from ``offline`` because the remedy exists and is different: the
+    /// listener can download the book and it will play with no connection at
+    /// all (WP-AUDIO-OFFLINE-01). Saying so is only allowed here — where the
+    /// download owner was asked and answered.
+    case offlineNotDownloaded
+    /// Offline, and part of this download is no longer on the device.
+    ///
+    /// An interrupted transfer, or an eviction that reclaimed some of the book.
+    /// Never reported as "not downloaded": telling someone to download a book
+    /// they already downloaded hides that something was removed.
+    case offlineIncompleteDownload
     case error(String)
 
     /// Whether this phase is a failure the user is being asked to act on.
     public var isFailure: Bool {
         switch self {
-        case .offline, .error: return true
-        case .idle, .loading, .ready, .recovering: return false
+        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .error:
+            return true
+        case .idle, .loading, .ready, .recovering:
+            return false
         }
     }
 
@@ -39,12 +58,19 @@ public enum AudioPlayerPhase: Sendable, Equatable {
         case .recovering:
             return "Reconnecting…"
         case .offline:
-            // Deliberately says nothing about downloads. Audio narration is
-            // fetched per chapter and this app cannot yet play a chapter's audio
-            // without a connection (see the drift ledger entry audio-plan.get
-            // [offline_playback]), so promising otherwise would send a listener
-            // out of range on a claim the device cannot keep.
+            // Still says nothing about downloads, and for an unchanged reason.
+            // This case is the one where the download owner could not be asked
+            // or could not answer, so nothing here knows whether this chapter is
+            // on the device: a message promising that downloads play offline
+            // would be a claim this path never established, and one telling the
+            // listener to download the book might be telling them to fetch what
+            // they already have. The two cases that DID establish it say so
+            // below.
             return "You're offline. Audio needs a connection."
+        case .offlineNotDownloaded:
+            return "You're offline. Download this book to listen without a connection."
+        case .offlineIncompleteDownload:
+            return "Part of this download is missing. Download the book again to listen offline."
         case .error(let message):
             return message.isEmpty ? "Audio couldn't be played." : message
         }
@@ -56,9 +82,9 @@ public enum AudioPlayerPhase: Sendable, Equatable {
         switch self {
         case .idle, .ready, .loading, .recovering:
             return nil
-        case .offline:
+        case .offline, .offlineNotDownloaded:
             return "wifi.slash"
-        case .error:
+        case .offlineIncompleteDownload, .error:
             return "exclamationmark.triangle"
         }
     }
@@ -73,7 +99,24 @@ public enum AudioPlayerPhase: Sendable, Equatable {
     /// a missing chapter are not the same problem, and hiding which one happened
     /// is how a bug becomes unreportable.
     public static func forFailure(_ error: Error) -> AudioPlayerPhase {
-        isConnectivityFailure(error) ? .offline : .error(error.localizedDescription)
+        // A chapter load carries what the download owner said BEFORE it went to
+        // the network (WP-AUDIO-OFFLINE-01), which is the only thing that can
+        // turn "you're offline" into an instruction the listener can act on.
+        if let load = error as? AudioChapterLoadFailure {
+            guard isConnectivityFailure(load.underlying) else {
+                return .error(load.underlying.localizedDescription)
+            }
+            switch load.absence {
+            case .notDownloaded: return .offlineNotDownloaded
+            case .incomplete: return .offlineIncompleteDownload
+            // Defensive identity. `loadChapter` never wraps an undetermined
+            // absence — it rethrows the error bare, which lands on the same
+            // answer one line below — so this arm exists to keep the mapping
+            // total rather than to be produced.
+            case .undetermined: return .offline
+            }
+        }
+        return isConnectivityFailure(error) ? .offline : .error(error.localizedDescription)
     }
 
     /// Whether this error means "the device could not reach the server", as

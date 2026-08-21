@@ -296,8 +296,16 @@ struct DownloadFailureAndReclaimTests {
         let chapterBytes = try Self.chapterRows(in: context).reduce(Int64(0)) {
             $0 + Int64($1.dataJSON.utf8.count)
         }
+        // The offline-playback plan records (WP-AUDIO-OFFLINE-01) are the newest
+        // payload a download writes, so the sum this test enumerates has to name
+        // them too — an equality that quietly stopped covering a payload would
+        // be the exact drift it exists to catch.
+        let planBytes = DownloadedAudioPlanFile.totalBytes(
+            bookId: DownloadHarness.bookId, in: harness.resources.downloadFileStore
+        )
+        #expect(planBytes > 0)
         #expect(
-            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes,
+            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes + planBytes,
             "storage the screen reports must be every byte the download put on the device"
         )
     }

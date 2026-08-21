@@ -184,6 +184,11 @@ extension BackgroundStore {
         record.downloadedAudioSegmentCount = presentSegments
         record.totalBytes = segmentBytes + chapterBytes
             + reclaimableSidecarBytes(bookId: bid, userId: uid)
+            // The offline-playback plan records (WP-AUDIO-OFFLINE-01) are bytes
+            // on the device that `deleteBookDownload` reclaims, so the storage
+            // figure has to include them — read from the DIRECTORY, which is
+            // what makes an interrupted run's leftovers countable too.
+            + DownloadedAudioPlanFile.totalBytes(bookId: bid, in: fileStore)
 
         if record.status == .downloaded, !Self.isComplete(record) {
             record.status = .failed
