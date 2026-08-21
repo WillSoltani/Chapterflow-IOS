@@ -48,8 +48,23 @@ public actor AudioPlayer {
     /// Local directory used for offline audio files.
     var offlineDirectory: URL?
 
+    /// The media-type hints for the segments of a chapter loaded FROM A
+    /// DOWNLOAD, keyed by segment id (WP-AUDIO-OFFLINE-01).
+    ///
+    /// Empty for a streamed chapter. The download store's files carry no
+    /// extension, and `AVURLAsset` rejects such a URL outright, so a queue built
+    /// without these plays nothing at all — see ``DownloadedAudioChapter``.
+    var offlineMediaTypes: [String: String] = [:]
+
     /// Repository for plan fetches and session events.
     private let repository: any AudioRepository
+
+    /// The download owner's read-only answer to "is this chapter on the device?"
+    ///
+    /// `nil` in previews and compile-only compositions, which is not the same as
+    /// "not downloaded": with no owner to ask, nothing here has measured
+    /// anything, and every answer below is `.absent(.undetermined)`.
+    private let downloadedPlans: (any DownloadedAudioPlanProviding)?
 
     /// Book + chapter being played (used for expiry recovery and auto-advance).
     var currentBookId: String = ""
@@ -57,6 +72,12 @@ public actor AudioPlayer {
 
     /// Next chapter's plan, prefetched for seamless auto-advance.
     var nextChapterPlan: AudioNarrationPlan?
+
+    /// The media-type hints belonging to ``nextChapterPlan``, empty when that
+    /// plan is a streamed one. Kept beside it so the chapter boundary queues a
+    /// downloaded next chapter with the hints its files need, rather than with
+    /// the ones the chapter just finished happened to leave behind.
+    var nextChapterMediaTypes: [String: String] = [:]
 
     /// Sleep-timer cancellation handle.
     var sleepTimerTask: Task<Void, Never>?
@@ -205,8 +226,12 @@ public actor AudioPlayer {
 
     // MARK: - Init
 
-    public init(repository: any AudioRepository) {
+    public init(
+        repository: any AudioRepository,
+        downloadedPlans: (any DownloadedAudioPlanProviding)? = nil
+    ) {
         self.repository = repository
+        self.downloadedPlans = downloadedPlans
     }
 
     // MARK: - Deinit
@@ -231,16 +256,25 @@ public actor AudioPlayer {
 
     /// Returns a stream of playback updates. The caller consumes this on `@MainActor`.
     /// Multiple subscribers are supported.
+    ///
+    /// The continuation is registered SYNCHRONOUSLY, before this returns. It
+    /// used to be handed to a detached `Task`, which left a window in which the
+    /// caller held a stream this actor had not connected yet — and anything
+    /// emitted in that window was delivered to nobody, silently and for good.
+    /// This function is already actor-isolated (every caller `await`s it), so
+    /// there is nothing to hop to: registering here closes the window outright.
     public func updates() -> AsyncStream<AudioPlaybackUpdate> {
         let id = UUID()
+        let (stream, continuation) = AsyncStream<AudioPlaybackUpdate>.makeStream()
         // Swift 6: [weak self] creates a `var`, which can't be directly captured in
         // @Sendable closures. Copy to a local `let` first; actors are Sendable so the
         // let-bound Optional<AudioPlayer> is safely capturable.
-        return AsyncStream { [weak self] continuation in
+        continuation.onTermination = { [weak self] _ in
             let ref: AudioPlayer? = self
-            continuation.onTermination = { _ in Task { await ref?.removeContinuation(id: id) } }
-            Task { await ref?.addContinuation(continuation, id: id) }
+            Task { await ref?.removeContinuation(id: id) }
         }
+        addContinuation(continuation, id: id)
+        return stream
     }
 
     private func addContinuation(_ c: AsyncStream<AudioPlaybackUpdate>.Continuation, id: UUID) {
@@ -260,61 +294,22 @@ public actor AudioPlayer {
     }
 
     // MARK: - Load plan
+    //
+    // `loadChapter(bookId:chapterNumber:offlineDirectory:startAt:)` and
+    // `applyPlan` live in `AudioPlayer+RepositoryWork.swift` (this file is at
+    // its 600-line budget), which owns the one rule this actor gained in
+    // WP-AUDIO-OFFLINE-01: a chapter whose audio is already on the device is
+    // played FROM the device, and the network is never asked.
 
-    /// Fetches the audio plan from the repository and begins playback preparation.
+    /// The download owner's read-only answer, or `.absent(.undetermined)` when
+    /// there is no owner to ask.
     ///
-    /// - Parameters:
-    ///   - bookId: The book identifier.
-    ///   - chapterNumber: 1-based chapter number.
-    ///   - offlineDirectory: If non-nil, local URLs are preferred over presigned ones.
-    ///   - startAt: Global chapter time to seek to before beginning playback.
-    public func loadChapter(
-        bookId: String,
-        chapterNumber: Int,
-        offlineDirectory: URL? = nil,
-        startAt: Double = 0
-    ) async throws {
-        guard acceptsSessionWork else { throw CancellationError() }
-        let generation = lifecycleGeneration
-        currentBookId = bookId
-        currentChapterNumber = chapterNumber
-        self.offlineDirectory = offlineDirectory
-        chapterEndReported = false
-
-        let fetchedPlan = try await repository.fetchPlan(bookId: bookId, chapterNumber: chapterNumber)
-        try Task.checkCancellation()
-        guard generation == lifecycleGeneration else { throw CancellationError() }
-        await applyPlan(fetchedPlan, startAt: startAt)
-        guard generation == lifecycleGeneration else { throw CancellationError() }
-    }
-
-    /// Applies a (possibly refreshed) plan to the queue, rebuilding from `startAt`.
-    private func applyPlan(_ newPlan: AudioNarrationPlan, startAt: Double = 0) async {
-        guard acceptsSessionWork else { return }
-        plan = newPlan
-
-        // Build timeline from server hints (updated with real durations as assets load).
-        let hints = newPlan.segments.map { $0.durationSeconds ?? 60.0 }
-        timeline = AudioTimeline(durations: hints)
-
-        await rebuildQueue(from: 0, localOffset: 0)
-        guard acceptsSessionWork else { return }
-
-        // Now seek to desired start position.
-        if startAt > 0 {
-            await seekInternal(to: startAt)
-            guard acceptsSessionWork else { return }
-        }
-
-        // Bind time observer once (it is stable across rebuilds because the player is stable).
-        if timeObserverToken == nil {
-            startTimeObserver()
-        }
-
-        // Observe failures for expiry recovery.
-        startNotificationObservers()
-
-        emit(.planLoaded(newPlan, timeline))
+    /// Never `.absent(.notDownloaded)` by default: with nothing asked, nothing
+    /// has been measured, and a "not downloaded" answer would send the listener
+    /// to download a book that may already be on the device.
+    func downloadedAudio(bookId: String, chapterNumber: Int) async -> DownloadedAudioAvailability {
+        guard let downloadedPlans else { return .absent(.undetermined) }
+        return await downloadedPlans.downloadedAudio(bookId: bookId, chapterNumber: chapterNumber)
     }
 
     // `rebuildQueue(from:localOffset:)`, `play()`, `pause()` and the rest of the
@@ -353,9 +348,11 @@ public actor AudioPlayer {
         timeline = .init(durations: [])
         currentGlobalTime = 0
         offlineDirectory = nil
+        offlineMediaTypes.removeAll(keepingCapacity: false)
         currentBookId = ""
         currentChapterNumber = 0
         nextChapterPlan = nil
+        nextChapterMediaTypes.removeAll(keepingCapacity: false)
         activeRecoveryToken = nil
         seekRequestedDuringRecovery = nil
         chapterEndReported = false
@@ -415,6 +412,14 @@ public actor AudioPlayer {
 
     // MARK: - Time observer
 
+    /// Binds the periodic time observer once. The player is stable across queue
+    /// rebuilds, so the token must be taken exactly once and released exactly
+    /// once (`deinit` traps otherwise — see the note there).
+    func bindTimeObserverIfNeeded() {
+        guard timeObserverToken == nil else { return }
+        startTimeObserver()
+    }
+
     private func startTimeObserver() {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 1000)
         // Capture via nonisolated trampoline to avoid Swift 6 var-capture warning.
@@ -439,7 +444,7 @@ public actor AudioPlayer {
 
     private var notificationTask: Task<Void, Never>?
 
-    private func startNotificationObservers() {
+    func startNotificationObservers() {
         notificationTask?.cancel()
         notificationTask = Task { [weak self] in
             await withTaskGroup(of: Void.self) { group in

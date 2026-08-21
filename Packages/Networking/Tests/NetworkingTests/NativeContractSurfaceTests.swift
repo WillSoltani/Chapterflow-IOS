@@ -160,8 +160,9 @@ struct NativeContractSurfaceTests {
         #expect(report.mechanicalDriftCount == 1)
         #expect(report.resolvedLedgerDriftCount == 2)
         #expect(report.mechanicalDrifts.map(\.operationId) == ["quiz-check.post"])
-        // 14, not 10: WP-CONTRACT-03 and WP-AUDIO-02 also RECORDED the drifts
-        // they uncovered rather than papering over them. The report carries
+        // 15, not 10: WP-CONTRACT-03, WP-AUDIO-02 and WP-AUDIO-OFFLINE-01 also
+        // RECORDED the drifts they uncovered rather than papering over them.
+        // The report carries
         // every non-mechanical ledger entry, open and closed alike, so this
         // count tracks what is written down, not what is still broken:
         //  • reading-sessions.post [idempotency] — OPEN against the backend,
@@ -172,21 +173,34 @@ struct NativeContractSurfaceTests {
         //  • audio-sessions.post [durability] — CLOSED by WP-AUDIO-02 for the
         //    iOS half: MutationKind.listeningSession, its dispatch, and a
         //    hand-off that records every unaccepted increment durably;
-        //  • audio-plan.get [offline_playback] — NEW and OPEN, routed out of
-        //    WP-AUDIO-02: a downloaded chapter still cannot start without a
-        //    connection, and the fix belongs to the download owner so the plan
-        //    metadata is counted and reclaimed like every other download.
-        #expect(report.semanticFindingCount == 14)
+        //  • audio-plan.get [offline_playback] — routed out of WP-AUDIO-02 and
+        //    CLOSED by WP-AUDIO-OFFLINE-01, the package it was routed to, the
+        //    way it was routed: the download path writes the plan record, the
+        //    inventory sizes it, delete and the LRU reclaim it, and AIFeature
+        //    only reads it through a protocol;
+        //  • audio-plan.get [segment_identity] — UNCOVERED by that package and
+        //    CLOSED by it, in the round after review returned the first: a
+        //    downloaded segment's file and durable row are named after the
+        //    audio OBJECT they came from, so a book's chapters no longer share
+        //    one file for "summary". The first round failed closed on it
+        //    instead, which was honest but left offline playback INERT for
+        //    every multi-chapter book — the entry above would then have been
+        //    closed over behaviour no user gets.
+        #expect(report.semanticFindingCount == 15)
         let semanticKeys = Set(report.semanticRoutedFindings.map { "\($0.operationId)[\($0.dimension)]" })
         #expect(semanticKeys.contains("reading-sessions.post[idempotency]"))
         #expect(semanticKeys.contains("audio-sessions.post[increment_source]"))
         #expect(semanticKeys.contains("audio-sessions.post[durability]"))
         #expect(semanticKeys.contains("audio-plan.get[offline_playback]"))
+        #expect(semanticKeys.contains("audio-plan.get[segment_identity]"))
         // Recorded status is asserted, not just presence: a routed entry that
-        // is quietly flipped to closed must fail this test. The durability
-        // entry is flipped here DELIBERATELY, by the package it was routed to,
-        // and carries its closing evidence in the ledger; the reading-sessions
-        // idempotency it depends on stays open because it is the backend's.
+        // is quietly flipped to closed must fail this test. The durability,
+        // offline_playback and segment_identity entries are flipped here
+        // DELIBERATELY, each by the package that owns the fix, and each carries
+        // its closing evidence in the ledger — for the audio pair, a
+        // production-shaped two-chapter download played offline, chapter by
+        // chapter, out of the objects each chapter names. The reading-sessions
+        // idempotency they depend on stays open because it is the backend's.
         let statuses = Dictionary(
             report.semanticRoutedFindings.map { ("\($0.operationId)[\($0.dimension)]", $0.status) },
             uniquingKeysWith: { first, _ in first }
@@ -194,7 +208,8 @@ struct NativeContractSurfaceTests {
         #expect(statuses["reading-sessions.post[idempotency]"] == "open_routed")
         #expect(statuses["audio-sessions.post[increment_source]"] == "closed")
         #expect(statuses["audio-sessions.post[durability]"] == "closed")
-        #expect(statuses["audio-plan.get[offline_playback]"] == "open_routed")
+        #expect(statuses["audio-plan.get[offline_playback]"] == "closed")
+        #expect(statuses["audio-plan.get[segment_identity]"] == "closed")
         #expect(report.mechanicalDrifts.allSatisfy { $0.documented })
     }
 

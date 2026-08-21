@@ -187,6 +187,28 @@ final class CompletionFlag {
     func set() { isSet = true }
 }
 
+/// A silent LPCM WAV of an exact duration.
+enum SilentAudio {
+    static func write(to url: URL, seconds: Double) throws {
+        let sampleRate = 8_000
+        let dataSize = Int(Double(sampleRate) * seconds) * 2  // 16-bit mono
+        var data = Data()
+        func ascii(_ text: String) { data.append(contentsOf: Array(text.utf8)) }
+        func u32(_ value: UInt32) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        func u16(_ value: UInt16) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        ascii("RIFF"); u32(UInt32(36 + dataSize)); ascii("WAVE")
+        ascii("fmt "); u32(16); u16(1); u16(1); u32(UInt32(sampleRate))
+        u32(UInt32(sampleRate * 2)); u16(2); u16(16)
+        ascii("data"); u32(UInt32(dataSize))
+        data.append(Data(repeating: 0, count: dataSize))
+        try data.write(to: url, options: .atomic)
+    }
+}
+
 // MARK: - Harness
 
 /// One account's download stack over an in-memory store, wired to stubbed
@@ -196,6 +218,24 @@ struct DownloadHarness {
     static let bookId = "honest-book"
     static let accountA = "account-a"
     static let segmentId = "honest-seg-1"
+    /// The path of the object this harness's one segment is fetched from.
+    static let segmentSourcePath = "/\(segmentId).m4a"
+
+    /// The durable id that segment is recorded and stored under.
+    static var segmentStorageId: String {
+        DownloadedSegmentIdentity.storageId(forSourcePath: segmentSourcePath) ?? segmentId
+    }
+
+    /// The name that segment's bytes are stored under.
+    ///
+    /// Derived, not spelled out: a downloaded segment file is named after the
+    /// audio OBJECT it came from (``DownloadedSegmentIdentity``), never after
+    /// the plan's segment id, which the backend repeats across a book's
+    /// chapters. Tests that look for the file ask here so they cannot drift from
+    /// what the transfer actually writes.
+    static var segmentFileKey: String {
+        CachedDownloadedSegment.fileStoreKey(segmentId: segmentStorageId)
+    }
 
     let manager: DownloadManager
     let resources: AccountPersistenceResources
@@ -262,7 +302,7 @@ struct DownloadHarness {
                     AudioSegment(
                         segmentId: segmentId,
                         kind: .body,
-                        url: URL(string: "https://example.invalid/\(segmentId).m4a")!
+                        url: URL(string: "https://example.invalid\(segmentSourcePath)")!
                     )
                 ]
             )),

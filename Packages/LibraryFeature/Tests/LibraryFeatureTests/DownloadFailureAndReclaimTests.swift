@@ -244,7 +244,7 @@ struct DownloadFailureAndReclaimTests {
             Fixtures.chapterEMHChapter, userId: Self.accountA, bookId: Self.bookId
         )
         try await bg.insertDownloadedSegment(
-            segmentId: DownloadHarness.segmentId,
+            segmentId: DownloadHarness.segmentStorageId,
             bookId: Self.bookId,
             chapterNumber: Fixtures.chapterEMHChapter.number,
             userId: Self.accountA,
@@ -252,7 +252,7 @@ struct DownloadFailureAndReclaimTests {
         )
         try harness.resources.downloadFileStore.write(
             Data(repeating: 0xAB, count: 4096),
-            named: CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+            named: DownloadHarness.segmentFileKey
         )
 
         let reported = await harness.manager.totalUsedBytes(userId: Self.accountA)
@@ -296,8 +296,16 @@ struct DownloadFailureAndReclaimTests {
         let chapterBytes = try Self.chapterRows(in: context).reduce(Int64(0)) {
             $0 + Int64($1.dataJSON.utf8.count)
         }
+        // The offline-playback plan records (WP-AUDIO-OFFLINE-01) are the newest
+        // payload a download writes, so the sum this test enumerates has to name
+        // them too — an equality that quietly stopped covering a payload would
+        // be the exact drift it exists to catch.
+        let planBytes = DownloadedAudioPlanFile.totalBytes(
+            bookId: DownloadHarness.bookId, in: harness.resources.downloadFileStore
+        )
+        #expect(planBytes > 0)
         #expect(
-            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes,
+            reported == segmentBytes + chapterBytes + quizBytes + manifestBytes + planBytes,
             "storage the screen reports must be every byte the download put on the device"
         )
     }
@@ -355,6 +363,133 @@ struct DownloadFailureAndReclaimTests {
         )
     }
 
+    // MARK: - The offline-playback plan records (WP-AUDIO-OFFLINE-01)
+    //
+    // These tests run over `OfflineAudioHarness` — the production-shaped book,
+    // two chapters over the ids the deployed route repeats — because what a
+    // download stores and what deleting it reclaims are claims about a REAL
+    // book, not about a one-chapter fixture.
+
+    @Test("a clip the chapters really share is stored once, and both of them play it")
+    func sharedClipIsStoredOnce() async throws {
+        // Keying the file by the audio object must not punish correct sharing:
+        // a greeting really is ONE object for every chapter, and storing it per
+        // chapter would spend the listener's storage on copies.
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-shared")
+        defer { harness.cleanUp() }
+        try await harness.downloadBook()
+
+        #expect(await harness.transferredObjectCount() == OfflineAudioHarness.objectPaths.count)
+        #expect(
+            await harness.transferredObjectCount()
+                < OfflineAudioHarness.segmentIds(chapter: 1).count * 2,
+            "a shared clip was stored once per chapter"
+        )
+
+        var greetingURLs: Set<URL> = []
+        for chapter in [1, 2] {
+            let model = harness.makeOfflinePlayer()
+            await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: chapter)
+            #expect(await OfflineAudioHarness.awaitPlan(model))
+            let greeting = try #require(
+                model.plan?.segments.first { $0.segmentId == OfflineAudioHarness.greetingId }
+            )
+            greetingURLs.insert(greeting.url)
+            await model.stopForSessionBoundary()
+        }
+        #expect(greetingURLs.count == 1)
+    }
+
+    @Test("the plan records are counted as storage and reclaimed by delete")
+    func planRecordsAreCountedAndReclaimed() async throws {
+        // WP-DL-02's invariant, applied to the bytes this package adds: every
+        // stored byte is counted and every counted byte is reclaimable. A plan
+        // record no inventory saw and no delete removed would be exactly the
+        // defect that got the first attempt at offline playback reduced out.
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-bytes")
+        defer { harness.cleanUp() }
+        try await harness.downloadBook()
+
+        #expect(harness.planRecordKeys().count == 2)
+        let recordBytes = DownloadedAudioPlanFile.totalBytes(
+            bookId: OfflineAudioHarness.bookId, in: harness.resources.downloadFileStore
+        )
+        #expect(recordBytes > 0)
+
+        let total = await harness.manager.totalUsedBytes(userId: OfflineAudioHarness.accountA)
+        let segmentBytes = harness.segmentFileBytes()
+        #expect(segmentBytes > 0)
+        #expect(total >= segmentBytes + recordBytes)
+
+        try await harness.manager.deleteBookDownload(
+            bookId: OfflineAudioHarness.bookId, userId: OfflineAudioHarness.accountA
+        )
+
+        #expect(harness.planRecordKeys().isEmpty)
+        #expect(await harness.manager.totalUsedBytes(userId: OfflineAudioHarness.accountA) == 0)
+
+        // And the chapter stops claiming it can be played offline.
+        let model = harness.makeOfflinePlayer()
+        await model.play(bookId: OfflineAudioHarness.bookId, chapterNumber: 1)
+        #expect(model.phase == .offlineNotDownloaded)
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("an interrupted run's leftover plan records are still reclaimable")
+    func interruptedLeftoversAreReclaimable() async throws {
+        // A record written by a run that never finished has no row anywhere, so
+        // it is enumerated from the directory or it is unreachable forever.
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-leftover")
+        defer { harness.cleanUp() }
+        try await harness.downloadBook()
+        harness.writeOrphanPlanRecord(chapterNumber: 9)
+
+        #expect(harness.planRecordKeys().count == 3)
+
+        try await harness.manager.deleteBookDownload(
+            bookId: OfflineAudioHarness.bookId, userId: OfflineAudioHarness.accountA
+        )
+
+        #expect(harness.planRecordKeys().isEmpty)
+    }
+
+    @Test("a plan record that cannot be written fails the transfer instead of being logged")
+    func unwritablePlanRecordFailsTheTransfer() async throws {
+        // AGENTS §15: a download is not complete until every durable record it
+        // needs is committed. The plan record is what makes the stored audio
+        // playable with no connection, and `DownloadInventory` knows nothing
+        // about it — so a transfer that swallowed this failure would leave the
+        // Downloads screen saying "downloaded" while the audio surface told the
+        // same listener to download the book, and reconcile would never demote
+        // it either.
+        let harness = try await OfflineAudioHarness.make(namespace: "offline-unwritable")
+        defer { harness.cleanUp() }
+
+        // A DIRECTORY where chapter 2's record has to go: the write fails, the
+        // way a full or unwritable store fails, and nothing else is disturbed.
+        let blocked = harness.resources.downloadFileStore.url(
+            for: DownloadedAudioPlanFile.key(bookId: OfflineAudioHarness.bookId, chapterNumber: 2)
+        )
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+
+        var failure: String?
+        for await event in await harness.manager.downloadBook(
+            bookId: OfflineAudioHarness.bookId, userId: OfflineAudioHarness.accountA
+        ) {
+            if case .failed(let message) = event.phase { failure = message }
+            if case .complete = event.phase {
+                Issue.record("Claimed complete without the record that makes it playable")
+            }
+        }
+
+        #expect(failure != nil)
+        #expect(
+            await harness.manager.isDownloaded(
+                bookId: OfflineAudioHarness.bookId, userId: OfflineAudioHarness.accountA
+            ) == false
+        )
+    }
+
     // MARK: - Store probes
 
     private static func quizRows(in context: ModelContext) throws -> [CachedQuizState] {
@@ -386,7 +521,7 @@ struct DownloadFailureAndReclaimTests {
 
     private static func segmentFileBytes(harness: DownloadHarness) throws -> Int64 {
         let url = harness.resources.downloadFileStore.url(
-            for: CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+            for: DownloadHarness.segmentFileKey
         )
         return (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
     }

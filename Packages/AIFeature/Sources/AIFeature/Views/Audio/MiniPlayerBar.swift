@@ -81,10 +81,22 @@ public struct MiniPlayerBar: View {
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .lineLimit(1)
                 } else {
-                    Text(model.plan?.bookTitle ?? "")
-                        .font(Font.cf(.caption))
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .lineLimit(1)
+                    HStack(spacing: .cfSpacing4) {
+                        Text(model.plan?.bookTitle ?? "")
+                            .font(Font.cf(.caption))
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .lineLimit(1)
+                        // A chapter coming off this device says so, in the one
+                        // place a listener can see while it plays. Shown only
+                        // when every queued segment IS a local file — the model
+                        // measures it from the plan rather than being told.
+                        if let symbol = model.playbackSource.badgeSymbolName {
+                            Image(systemName: symbol)
+                                .font(Font.cf(.caption))
+                                .foregroundStyle(Color.cfSecondaryLabel)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
             }
 
@@ -187,7 +199,7 @@ public struct MiniPlayerBar: View {
     /// What the first line says before a plan exists.
     private var primaryFallbackTitle: String {
         switch model.phase {
-        case .offline, .error: return "Audio unavailable"
+        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .error: return "Audio unavailable"
         default: return "Audio"
         }
     }
@@ -196,8 +208,12 @@ public struct MiniPlayerBar: View {
     /// failure must not be announced as a playing chapter.
     private var accessibilityLabel: String {
         let title = model.plan?.chapterTitle ?? primaryFallbackTitle
+        // The download badge is a glyph, so VoiceOver would otherwise never hear
+        // it — and "this is playing from your device" is exactly what a listener
+        // about to lose signal needs to know.
+        let source = model.playbackSource.badgeText.map { ", \($0)" } ?? ""
         guard let status = model.phase.statusMessage else {
-            return "Audio player — \(title). Tap to open."
+            return "Audio player — \(title)\(source). Tap to open."
         }
         // A failure bar does not open anything, so it must not say it does.
         let action = model.phase.isFailure ? "" : " Tap to open."

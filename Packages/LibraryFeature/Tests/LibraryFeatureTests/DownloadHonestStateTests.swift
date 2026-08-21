@@ -28,7 +28,7 @@ struct DownloadHonestStateTests {
 
         // The OS purged the audio payload; the durable record still says "downloaded".
         try harness.resources.downloadFileStore.remove(
-            named: CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+            named: DownloadHarness.segmentFileKey
         )
 
         let stillClaimsOffline = await harness.manager.isDownloaded(
@@ -117,7 +117,7 @@ struct DownloadHonestStateTests {
         )
         #expect(chapterStillStored == false)
         #expect(harness.resources.downloadFileStore.exists(
-            CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+            DownloadHarness.segmentFileKey
         ) == false)
     }
 
@@ -141,7 +141,7 @@ struct DownloadHonestStateTests {
             bookId: Self.bookId, userId: Self.accountA, title: "Honest Book", chapterCount: 2
         )
         try await bg.insertDownloadedSegment(
-            segmentId: DownloadHarness.segmentId,
+            segmentId: DownloadHarness.segmentStorageId,
             bookId: Self.bookId,
             chapterNumber: 1,
             userId: Self.accountA,
@@ -149,14 +149,14 @@ struct DownloadHonestStateTests {
         )
         try harness.resources.downloadFileStore.write(
             Data(repeating: 0xAB, count: 4096),
-            named: CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+            named: DownloadHarness.segmentFileKey
         )
 
         try await harness.manager.deleteAllBookDownloads(userId: Self.accountA)
 
         #expect(await harness.manager.totalUsedBytes(userId: Self.accountA) == 0)
         #expect(harness.resources.downloadFileStore.exists(
-            CachedDownloadedSegment.fileStoreKey(segmentId: DownloadHarness.segmentId)
+            DownloadHarness.segmentFileKey
         ) == false)
     }
 

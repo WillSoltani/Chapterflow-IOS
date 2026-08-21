@@ -167,8 +167,7 @@ extension AudioPlayer {
 
         let segments = plan.segments.dropFirst(segmentStartIndex)
         for (offset, segment) in segments.enumerated() {
-            let url = resolvedURL(for: segment)
-            let item = AVPlayerItem(url: url)
+            let item = AVPlayerItem(asset: asset(for: segment))
             segmentIndex[ObjectIdentifier(item)] = segmentStartIndex + offset
             player.insert(item, after: nil)
         }
@@ -181,6 +180,29 @@ extension AudioPlayer {
         }
 
         chapterEndReported = false
+    }
+
+    /// The asset one segment is played from.
+    ///
+    /// A DOWNLOADED segment needs more than its URL. The download store names
+    /// its files after the audio object they hold, with no extension, and
+    /// `AVURLAsset` refuses such a URL outright — measured on this toolchain as
+    /// `AVFoundationErrorDomain -11828`, "This media format is not supported" —
+    /// so a queue built with a bare `AVPlayerItem(url:)` over downloaded files
+    /// plays nothing at all. `AVURLAssetOverrideMIMETypeKey` (public since iOS
+    /// 17; this app targets iOS 18) is what opens it.
+    ///
+    /// The hint is the RECORDED one rather than a constant because a wrong hint
+    /// does not degrade, it fails: `audio/mpeg` over MPEG-4 bytes was measured
+    /// as `-11800`, "The operation could not be completed". A segment is
+    /// therefore played with the type its own download recorded, or with no
+    /// override at all.
+    private func asset(for segment: AudioSegment) -> AVURLAsset {
+        let url = resolvedURL(for: segment)
+        guard let mediaType = offlineMediaTypes[segment.segmentId], url.isFileURL else {
+            return AVURLAsset(url: url)
+        }
+        return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mediaType])
     }
 
     /// Returns the local URL if the segment is cached, otherwise the presigned URL.

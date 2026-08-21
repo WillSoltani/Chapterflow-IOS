@@ -41,6 +41,15 @@ extension DownloadManager {
             title: manifest.title,
             chapterCount: chapterCount
         )
+        // Segment files written by a build before they were named after the
+        // audio object cannot be attributed to a chapter (see
+        // ``DownloadedSegmentIdentity``), so this run cannot resume from them
+        // and nothing may play them. They are removed HERE — reclaiming the
+        // bytes and dropping the rows that counted them — rather than left to
+        // sit uncounted beside the copies this run is about to fetch.
+        try await bg.purgeUnattributableSegments(
+            bookId: bookId, userId: userId, fileStore: fileStore
+        )
         _ = try? await bg.reconcileDownload(bookId: bookId, userId: userId, fileStore: fileStore)
 
         try Task.checkCancellation()
@@ -120,41 +129,67 @@ extension DownloadManager {
         let storedSegIds = try await bg.presentSegmentIds(
             bookId: bookId, userId: userId, fileStore: fileStore
         )
-        var allSegmentCount = 0
-        var segmentsToFetch: [(chapterNumber: Int, segment: AudioSegment)] = []
+        // Keyed by the AUDIO OBJECT, so a clip a book genuinely shares between
+        // chapters — greeting, book intro, transition, closing — is one entry
+        // stored once, and two chapters' different summaries are two entries
+        // rather than one file with a winner. Counting distinct objects is also
+        // what makes the completion check below reachable: the durable segment
+        // row is unique per stored name, so a count of plan LINES could never be
+        // matched by the rows a multi-chapter book leaves behind, and every such
+        // download ended as "did not finish" with every byte already on disk.
+        var plannedIds: Set<String> = []
+        var segmentsToFetch: [PlannedSegmentDownload] = []
 
         for chapter in manifest.chapters {
             try Task.checkCancellation()
             let plan: AudioNarrationResponse = try await apiClient.send(
                 Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
             )
+            // This run is the only thing that will ever see this plan for a
+            // downloaded chapter, and none of it can be re-derived offline: the
+            // segment ORDER, the roles and the durations (WP-AUDIO-OFFLINE-01).
+            // Written here, in the file store this manager owns, so the bytes
+            // are sized by `reconcileDownload` and reclaimed by
+            // `deleteBookDownload` like every other downloaded byte. The
+            // presigned URLs are deliberately NOT written — they expire.
+            //
+            // A write that fails FAILS THE TRANSFER. The record is what makes
+            // the stored audio playable at all when there is no connection, so
+            // a download that reported itself complete without one would be
+            // claiming a durable asset it never committed (AGENTS §15) — and
+            // the Downloads screen would then say "downloaded" while the audio
+            // surface told the same listener to download it.
+            try DownloadedAudioPlanFile.write(plan.plan, in: fileStore)
             for seg in plan.plan.segments {
-                allSegmentCount += 1
-                if !storedSegIds.contains(seg.segmentId) {
-                    segmentsToFetch.append((chapter.number, seg))
+                // A segment whose plan names no object cannot be filed under a
+                // name that identifies it, and a name that identifies nothing is
+                // how one chapter ends up narrating another's audio.
+                guard let storageId = DownloadedSegmentIdentity.storageId(for: seg) else {
+                    throw DownloadError.unidentifiableAudio
+                }
+                guard plannedIds.insert(storageId).inserted else { continue }
+                if !storedSegIds.contains(storageId) {
+                    segmentsToFetch.append(PlannedSegmentDownload(
+                        chapterNumber: chapter.number, segment: seg, storageId: storageId
+                    ))
                 }
             }
         }
 
-        try await bg.setAudioSegmentCount(bookId: bookId, userId: userId, count: allSegmentCount)
-        let alreadyDownloaded = allSegmentCount - segmentsToFetch.count
+        let plannedCount = plannedIds.count
+        try await bg.setAudioSegmentCount(bookId: bookId, userId: userId, count: plannedCount)
+        let alreadyDownloaded = plannedCount - segmentsToFetch.count
 
         for (idx, entry) in segmentsToFetch.enumerated() {
             try Task.checkCancellation()
             let done = alreadyDownloaded + idx
-            let fraction = 0.5 + Double(done) / Double(max(1, allSegmentCount)) * 0.5
+            let fraction = 0.5 + Double(done) / Double(max(1, plannedCount)) * 0.5
             publish(DownloadProgress(
                 bookId: bookId,
-                phase: .downloadingAudio(current: done + 1, total: allSegmentCount),
+                phase: .downloadingAudio(current: done + 1, total: plannedCount),
                 fractionCompleted: fraction
             ))
-            try await downloadSegment(
-                segment: entry.segment,
-                bookId: bookId,
-                chapterNumber: entry.chapterNumber,
-                userId: userId,
-                bg: bg
-            )
+            try await downloadSegment(entry, bookId: bookId, userId: userId, bg: bg)
         }
     }
 
@@ -187,28 +222,44 @@ extension DownloadManager {
         }
     }
 
+    /// Stores one segment's bytes under the name of the OBJECT they came from,
+    /// and records that name — so the row, the file and the plan record all
+    /// agree on which audio this is.
     private func downloadSegment(
-        segment: AudioSegment,
+        _ planned: PlannedSegmentDownload,
         bookId: String,
-        chapterNumber: Int,
         userId: String,
         bg: BackgroundStore
     ) async throws {
-        let fileKey = CachedDownloadedSegment.fileStoreKey(segmentId: segment.segmentId)
+        let fileKey = CachedDownloadedSegment.fileStoreKey(segmentId: planned.storageId)
         let destURL = fileStore.url(for: fileKey)
-        try await segmentSession.download(from: segment.url, to: destURL)
+        try await segmentSession.download(from: planned.segment.url, to: destURL)
         try Task.checkCancellation()
         // Only record a segment the file store can actually hand back.
         guard fileStore.exists(fileKey) else { throw DownloadError.incomplete }
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
         try await bg.insertDownloadedSegment(
-            segmentId: segment.segmentId,
+            segmentId: planned.storageId,
             bookId: bookId,
-            chapterNumber: chapterNumber,
+            chapterNumber: planned.chapterNumber,
             userId: userId,
             fileSize: fileSize
         )
     }
+}
+
+// MARK: - One segment a run still has to fetch
+
+/// A segment to transfer, with the name its bytes will be stored under.
+///
+/// The storage id travels WITH the segment rather than being re-derived at the
+/// point of writing: the file, the durable row and the plan record all have to
+/// agree on which audio this is, and one value they all come from is how that
+/// stays true.
+struct PlannedSegmentDownload {
+    let chapterNumber: Int
+    let segment: AudioSegment
+    let storageId: String
 }
 
 // MARK: - NetworkReachability helper

@@ -14,10 +14,23 @@ extension AudioPlayer {
 
     /// Prefetches the next chapter's plan so auto-advance is seamless.
     /// Called by ``AudioPlayerModel`` after the current chapter loads successfully.
+    ///
+    /// The download owner is asked first, on the same rule as `loadChapter`
+    /// (WP-AUDIO-OFFLINE-01): a listener who downloaded a book and went out of
+    /// range must keep listening ACROSS the chapter boundary, and the fetch
+    /// below cannot answer there. Without it a downloaded book played exactly
+    /// one chapter offline and then stopped.
     public func prefetchNextChapter() async {
         guard acceptsSessionWork, let plan else { return }
         let generation = lifecycleGeneration
         let next = plan.chapterNumber + 1
+        let availability = await downloadedAudio(bookId: plan.bookId, chapterNumber: next)
+        guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+        if case .playable(let downloaded) = availability {
+            nextChapterPlan = downloaded.plan
+            nextChapterMediaTypes = downloaded.mediaTypes
+            return
+        }
         do {
             let fetchedPlan = try await remoteRepository.fetchPlan(
                 bookId: plan.bookId,
@@ -25,9 +38,11 @@ extension AudioPlayer {
             )
             guard generation == lifecycleGeneration, !Task.isCancelled else { return }
             nextChapterPlan = fetchedPlan
+            nextChapterMediaTypes = [:]
         } catch {
             if generation == lifecycleGeneration {
                 nextChapterPlan = nil
+                nextChapterMediaTypes = [:]
             }
         }
     }
@@ -53,6 +68,10 @@ extension AudioPlayer {
         if let next = nextChapterPlan {
             plan = next
             currentChapterNumber = next.chapterNumber
+            // The hints belong to the plan being queued, so they move with it —
+            // and a streamed next chapter clears the finished chapter's, rather
+            // than inheriting hints for files it does not have.
+            offlineMediaTypes = nextChapterMediaTypes
             chapterEndReported = false
             let hints = next.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
@@ -128,6 +147,16 @@ extension AudioPlayer {
     /// made BEFORE the announcement so nothing observes the lie in between.
     func handleItemFailure(error: NSError?) async {
         guard acceptsSessionWork, !isRecovering else { return }
+
+        // A chapter playing off this device has no presigned URL to expire, so
+        // there is nothing a refetch could refresh — and re-deriving the same
+        // files would answer an item that just failed with the identical item,
+        // forever. It is terminal, and the message says which of the two things
+        // happened: the files went away, or they are here and would not play.
+        if isPlayingFromDownload {
+            await reportDownloadedChapterFailure(error)
+            return
+        }
 
         // Detect likely presigned-URL expiry (HTTP 403 surfaces as a URL error).
         guard isLikelyExpiry(error) else {
@@ -263,6 +292,37 @@ extension AudioPlayer {
             emit(.error("Could not refresh audio: \(error.localizedDescription)"))
         }
     }
+    /// Whether the queue is playing files this device already holds.
+    ///
+    /// Read from the type hints a downloaded plan carries rather than from a
+    /// flag someone has to remember to set: they are applied by the same
+    /// assignment that installs the plan, so the two cannot disagree.
+    var isPlayingFromDownload: Bool { !offlineMediaTypes.isEmpty }
+
+    /// Ends a downloaded chapter that failed, and says which failure it was.
+    ///
+    /// The stop comes FIRST, on this file's standing rule: `.error` is a claim
+    /// about the transport, and a failed segment does not stop the segments
+    /// queued behind it. Only then is the download owner asked to classify —
+    /// missing bytes and unplayable bytes are different problems, and the first
+    /// one has a remedy the listener can carry out.
+    private func reportDownloadedChapterFailure(_ error: NSError?) async {
+        pause()
+        let availability = await downloadedAudio(
+            bookId: currentBookId,
+            chapterNumber: currentChapterNumber
+        )
+        guard acceptsSessionWork else { return }
+        switch availability {
+        case .absent(.notDownloaded), .absent(.incomplete):
+            emit(.error(
+                "Part of this download is missing. Download the book again to listen offline."
+            ))
+        case .playable, .absent(.undetermined):
+            emit(.error(error?.localizedDescription ?? "This download couldn't be played."))
+        }
+    }
+
     // `downloadChapter(bookId:chapterNumber:to:progress:)` used to live here and
     // has been removed, together with the `AudioRepository.downloadSegment` it
     // was the only caller of. It had no caller in production (AGENTS §3), and it
@@ -271,11 +331,12 @@ extension AudioPlayer {
     // and the records the Settings storage figure is computed from. Files
     // written around that owner cannot be counted, evicted or deleted by it.
     //
-    // Playing what that owner downloaded is a real gap and is NOT closed here:
-    // it is routed in the drift ledger (audio-plan.get, dimension
-    // offline_playback), because the plan metadata a downloaded chapter needs to
-    // start offline has to be owned, sized and reclaimed by `DownloadManager` /
-    // `DownloadInventory` like every other downloaded byte.
+    // Playing what that owner downloaded is closed by WP-AUDIO-OFFLINE-01, and
+    // closed the way the ledger routed it: the plan metadata is written, sized
+    // and reclaimed by `DownloadManager` / `DownloadInventory` like every other
+    // downloaded byte, and AIFeature only READS it, through
+    // ``DownloadedAudioPlanProviding``. Nothing in this package writes into the
+    // download store, then or now.
 
     /// Posts one measured listening increment.
     ///
@@ -356,5 +417,123 @@ extension AudioPlayer {
             return true
         }
         return false
+    }
+
+    // MARK: - Loading a chapter
+    //
+    // Relocated from `AudioPlayer.swift` (which is at its 600-line budget) with
+    // one rule added: WP-AUDIO-OFFLINE-01. It is repository work like the rest
+    // of this file — it is the path that decides whether the repository is
+    // entered at all.
+    //
+    // The download owner is asked BEFORE the network, and a chapter whose every
+    // audio byte is already on this device is played from those bytes with no
+    // request made at all. That ordering is the whole fix. `loadChapter` used to
+    // fetch unconditionally, so a listener who downloaded a book and then went out
+    // of range got "You're offline" over audio that was sitting on their phone —
+    // and the route it was calling personalises the greeting by time of day and
+    // answers with presigned URLs, so neither the response nor a cache of it is
+    // replayable. An offline start has to be rebuilt from the files on disk, which
+    // is exactly what the read-only provider does.
+
+    /// Prepares a chapter for playback — from this device's downloads when it
+    /// can, from the network when it must.
+    ///
+    /// - Parameters:
+    ///   - bookId: The book identifier.
+    ///   - chapterNumber: 1-based chapter number.
+    ///   - offlineDirectory: Legacy per-directory segment override, kept for the
+    ///     `AudioRepository.localURL(for:in:)` seam. The download owner's plan
+    ///     above supersedes it and needs no directory from the caller.
+    ///   - startAt: Global chapter time to seek to before beginning playback.
+    /// - Throws: ``AudioChapterLoadFailure`` when the fetch fails, carrying what
+    ///   the download owner said about this chapter so the surface can tell the
+    ///   listener something they can act on. `CancellationError` is thrown bare:
+    ///   a cancelled load is not a failure of the chapter and must not be
+    ///   reported to anyone as one.
+    public func loadChapter(
+        bookId: String,
+        chapterNumber: Int,
+        offlineDirectory: URL? = nil,
+        startAt: Double = 0
+    ) async throws {
+        guard acceptsSessionWork else { throw CancellationError() }
+        let generation = lifecycleGeneration
+        currentBookId = bookId
+        currentChapterNumber = chapterNumber
+        self.offlineDirectory = offlineDirectory
+        chapterEndReported = false
+
+        let availability = await downloadedAudio(bookId: bookId, chapterNumber: chapterNumber)
+        try Task.checkCancellation()
+        guard generation == lifecycleGeneration else { throw CancellationError() }
+        if case .playable(let downloaded) = availability {
+            await applyPlan(
+                downloaded.plan,
+                startAt: startAt,
+                mediaTypes: downloaded.mediaTypes
+            )
+            guard generation == lifecycleGeneration else { throw CancellationError() }
+            return
+        }
+
+        do {
+            let fetchedPlan = try await remoteRepository.fetchPlan(
+                bookId: bookId,
+                chapterNumber: chapterNumber
+            )
+            try Task.checkCancellation()
+            guard generation == lifecycleGeneration else { throw CancellationError() }
+            await applyPlan(fetchedPlan, startAt: startAt, mediaTypes: [:])
+            guard generation == lifecycleGeneration else { throw CancellationError() }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Wrapped ONLY when there is something to add. With nothing
+            // established about this chapter's downloads the wrapper would carry
+            // no information and would still change what every caller sees, so
+            // the error is rethrown exactly as it arrived — which is also what
+            // keeps a player with no download owner (previews, compile-only
+            // compositions) behaving as it always did.
+            guard availability.absence != .undetermined else { throw error }
+            throw AudioChapterLoadFailure(underlying: error, absence: availability.absence)
+        }
+    }
+
+    /// Applies a (possibly refreshed) plan to the queue, rebuilding from `startAt`.
+    ///
+    /// - Parameter mediaTypes: the per-segment type hints a DOWNLOADED chapter
+    ///   needs, empty for a streamed one. Replaced wholesale rather than merged,
+    ///   so a chapter that goes back to streaming cannot keep a previous
+    ///   chapter's hints and hand `AVURLAsset` the wrong container.
+    func applyPlan(
+        _ newPlan: AudioNarrationPlan,
+        startAt: Double = 0,
+        mediaTypes: [String: String]
+    ) async {
+        guard acceptsSessionWork else { return }
+        plan = newPlan
+        offlineMediaTypes = mediaTypes
+
+        // Build timeline from server hints (updated with real durations as assets load).
+        let hints = newPlan.segments.map { $0.durationSeconds ?? 60.0 }
+        timeline = AudioTimeline(durations: hints)
+
+        await rebuildQueue(from: 0, localOffset: 0)
+        guard acceptsSessionWork else { return }
+
+        // Now seek to desired start position.
+        if startAt > 0 {
+            await seekInternal(to: startAt)
+            guard acceptsSessionWork else { return }
+        }
+
+        // Bind time observer once (it is stable across rebuilds because the player is stable).
+        bindTimeObserverIfNeeded()
+
+        // Observe failures for expiry recovery.
+        startNotificationObservers()
+
+        emit(.planLoaded(newPlan, timeline))
     }
 }

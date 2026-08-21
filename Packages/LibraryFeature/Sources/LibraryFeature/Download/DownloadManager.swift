@@ -446,6 +446,12 @@ public actor DownloadManager: DownloadInfoProviding {
                     named: CachedDownloadedSegment.fileStoreKey(segmentId: segmentID)
                 )
             }
+            // The offline-playback plan records go with the audio they describe,
+            // unconditionally: nothing but this manager ever writes them, so —
+            // like the segment files above — they are this download's footprint
+            // whether or not a durable record survived. Enumerated from the
+            // directory so an interrupted run's leftovers are reclaimed too.
+            DownloadedAudioPlanFile.removeAll(bookId: bookId, in: fileStore)
             try deleteBookDownloadRecords(
                 bookId: bookId, userId: userId, reclaimingCachedPayload: ownsCachedPayload
             )
@@ -563,6 +569,10 @@ public enum DownloadError: LocalizedError, Sendable {
     case wifiRequired
     case inactive
     case incomplete
+    /// The plan named audio with no source object, so nothing stored for it
+    /// could be shown to be that chapter's. Refused rather than filed under a
+    /// name that identifies nothing (see ``DownloadedSegmentIdentity``).
+    case unidentifiableAudio
 
     public var errorDescription: String? {
         switch self {
@@ -572,6 +582,8 @@ public enum DownloadError: LocalizedError, Sendable {
             return "Downloads are unavailable for this session."
         case .incomplete:
             return "This book did not finish downloading. Tap to resume where it stopped."
+        case .unidentifiableAudio:
+            return "Some of this book's audio could not be identified, so it was not saved for offline use."
         }
     }
 }

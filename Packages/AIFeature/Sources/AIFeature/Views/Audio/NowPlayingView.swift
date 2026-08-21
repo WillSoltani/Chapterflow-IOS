@@ -45,6 +45,14 @@ public struct NowPlayingView: View {
                         .padding(.horizontal, .cfSpacing24)
                         .padding(.bottom, .cfSpacing24)
 
+                    // What the player is actually doing — preparing,
+                    // reconnecting, or failed. Read by NOTHING before
+                    // WP-AUDIO-OFFLINE-01: this screen rendered a scrubber and a
+                    // play button over a player that had stopped with an error,
+                    // so a failure here was invisible (AGENTS §3, §14).
+                    statusSection
+                        .padding(.horizontal, .cfSpacing24)
+
                     // Scrubber
                     scrubberSection
                         .padding(.horizontal, .cfSpacing24)
@@ -120,6 +128,77 @@ public struct NowPlayingView: View {
             Text(model.plan?.bookTitle ?? "")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
+            sourceBadge
+        }
+    }
+
+    /// "Downloaded" — shown only when every segment in the queue is a file on
+    /// this device, because that is the only claim the model can measure. It is
+    /// what tells a listener their audio will survive losing the connection.
+    @ViewBuilder
+    private var sourceBadge: some View {
+        if let badge = model.playbackSource.badgeText {
+            HStack(spacing: .cfSpacing4) {
+                if let symbol = model.playbackSource.badgeSymbolName {
+                    Image(systemName: symbol)
+                        .font(.cfCaption2)
+                        .accessibilityHidden(true)
+                }
+                Text(badge)
+                    .font(.cfCaption2)
+            }
+            .foregroundStyle(Color.cfSecondaryLabel)
+            .padding(.horizontal, .cfSpacing8)
+            .padding(.vertical, .cfSpacing4)
+            .background(Color.cfSecondaryFill, in: Capsule())
+            .padding(.top, .cfSpacing4)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// The player's own voice: preparing, reconnecting, or a failure with the
+    /// one action that can answer it.
+    ///
+    /// Nothing is rendered while a chapter is simply playing — ``AudioPlayerPhase``
+    /// returns no message for `.ready`, so the screen stays as quiet as it was.
+    @ViewBuilder
+    private var statusSection: some View {
+        if let status = model.phase.statusMessage {
+            VStack(spacing: .cfSpacing8) {
+                HStack(spacing: .cfSpacing8) {
+                    if let symbol = model.phase.statusSymbolName {
+                        Image(systemName: symbol)
+                            .font(.cfSubheadline)
+                            .accessibilityHidden(true)
+                    }
+                    Text(status)
+                        .font(.cfSubheadline)
+                        .multilineTextAlignment(.leading)
+                }
+                .foregroundStyle(
+                    model.phase.isFailure ? Color.cfLabel : Color.cfSecondaryLabel
+                )
+                // A retry that provably cannot replay anything is worse than no
+                // button at all (AGENTS §3), so the same gate the mini-player
+                // keys on decides whether this exists.
+                if model.phase.isFailure, model.canRetryPlayback {
+                    Button {
+                        Task { await model.retryLastPlay() }
+                    } label: {
+                        Text("Try again")
+                            .font(.cfSubheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.cfAccent)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, .cfSpacing12)
+            .padding(.horizontal, .cfSpacing16)
+            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: CFCornerRadius.card))
+            .padding(.bottom, .cfSpacing16)
         }
     }
 
