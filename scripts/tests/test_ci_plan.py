@@ -308,7 +308,18 @@ class CIPlanTests(unittest.TestCase):
         )
         self.assertEqual(
             set(result["affected_packages"]),
-            {"AppFeature", "SettingsFeature", "SyncEngine"},
+            # The reverse-dependency closure of SyncEngine. EngagementFeature,
+            # LibraryFeature and ReaderFeature joined it during the v05 campaign
+            # (REVIEW-01's journal, DL-02's outbox use, READTIME-01's hand-off) —
+            # verified by generate_package_graph.py against SwiftPM semantics.
+            {
+                "AppFeature",
+                "EngagementFeature",
+                "LibraryFeature",
+                "ReaderFeature",
+                "SettingsFeature",
+                "SyncEngine",
+            },
         )
         self.assertFalse(result["run_full_packages"])
         self.assertNotIn("empty_diff", result["reason_codes"])
