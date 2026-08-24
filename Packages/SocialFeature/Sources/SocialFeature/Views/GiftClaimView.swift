@@ -322,6 +322,12 @@ public struct GiftClaimView: View {
         // The same two affordances the pairs list carries, on the surface that
         // renders this person's content: a context menu for discovery and touch,
         // and the VoiceOver actions that reach them without one.
+        //
+        // The labels are the SAFE-02 sibling's verbatim — "Block" / "Unblock" /
+        // "Report", the same keys `SafetyMenuButton` and the pairs list ship.
+        // Divergence would cost twice: a second vocabulary for one action, and a
+        // literal in no committed catalog (`LocalizationGuardTests` R1), which is
+        // what a surface-specific "Report this gift" was.
         .contextMenu { safetyMenuItems }
         .accessibilityActions {
             if model.canBlockSender {
@@ -330,7 +336,7 @@ public struct GiftClaimView: View {
             if model.isSenderBlocked {
                 Button("Unblock") { Task { await model.unblockSender() } }
             }
-            Button("Report this gift") { model.isPresentingReport = true }
+            Button("Report") { model.isPresentingReport = true }
         }
     }
 
@@ -352,7 +358,7 @@ public struct GiftClaimView: View {
         Button(role: .destructive) {
             model.isPresentingReport = true
         } label: {
-            Label("Report this gift", systemImage: "flag")
+            Label("Report", systemImage: "flag")
         }
     }
 

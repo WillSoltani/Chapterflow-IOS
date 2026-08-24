@@ -1315,8 +1315,11 @@ a retry after an ambiguous failure must not place a second block or file a secon
 | `GET /book/me/blocks` | — | 200 `{ "blockedUsers": [{ "userId": "<string>", "blockedAt": "<iso8601>" }] }` |
 | `POST /book/moderation/reports` | `{ "targetUserId": <string\|null>, "contentId": <string\|null>, "contentType": <string\|null>, "reason": "<string>", "details": <string\|null> }` — at least one of `targetUserId` / `contentId` is always present; the client refuses a report naming nobody before transport | 201 `{ "reportId": "<string>", "status": "received" }`; 429 uses the standard `{ "error": { "code": "rate_limited", … } }` envelope |
 
-`reason` is one of the `ReportReason` cases; `contentType` is a client-supplied surface tag
-(`"public_profile"`, `"reading_pair"`).
+`reason` is one of the `ReportReason` cases; `contentType` is a client-supplied surface tag. Every
+tag the client ships, exhaustively: `"public_profile"` (`PublicProfileModel.swift:166`),
+`"reading_pair"` (`PairsModel.swift:285`) and — added by WP-SAFE-03 — `"gift"`
+(`GiftModel.swift:266`, `contentId` = the gift code). A tag added on a new surface belongs in this
+list; an enumeration that claims to be complete has to stay complete.
 
 ### Consequence today
 
@@ -1356,16 +1359,19 @@ not on that path and cannot be put on it.
 - A moderation queue a human actually reads, so `status: "received"` means something.
 - Two iOS user-content surfaces still have no report/block affordance — `GiftClaimView` and
   `AcceptInviteView`. That is an iOS follow-up, not backend work, and is routed separately.
-  **Closed by WP-SAFE-03 (below), except for the one backend field it names.**
+  **Closed by WP-SAFE-03 (below), except for the three items it routes there.**
 
 ---
 
 ## Addendum — the gift preview names a sender it will not identify (WP-SAFE-03, 2026-08-24)
 
-**Status:** ONE FIELD ROUTED TO A BACKEND PACKAGE. The iOS surfaces are closed and honest against
-the deployed contract; what is routed is a single response field, plus two `contentType` tags for
-the report route above. Evidence class: static, from the deployed-revision backend source at
-`ef6f6a7ee` (`app/app/api/book/me/gifts/[code]/route.ts`) plus iOS source and package tests.
+**Status:** THREE ITEMS ROUTED — one backend response field, one backend `contentType` tag, and one
+**iOS** response-shape reconciliation that this WP found and did not take. The two safety surfaces
+are closed and honest about what they know; the gift surface additionally cannot render at all
+against the deployed response shape, which is stated in full under "Consequence today" rather than
+papered over. Evidence class: static, from the deployed-revision backend source at `ef6f6a7ee`
+(`app/app/api/book/me/gifts/[code]/route.ts`, `app/app/api/book/_lib/http.ts`), this repo's
+backend-owned `contracts/native-ios/v1/contract-bundle.json`, plus iOS source and package tests.
 
 ### What WP-SAFE-03 closed
 
@@ -1395,7 +1401,7 @@ Unknown is not empty (AGENTS §15). A name this device cannot attribute is there
 |---|---|---|
 | a sender id the account has not blocked | "From `<name>`" | block, unblock, report |
 | a sender id the account HAS blocked | "From someone you blocked", with the Settings › Blocked People pointer | unblock, report |
-| no sender id (**the deployed shape today**) | "From a ChapterFlow reader", plus a line saying gift codes do not identify their sender | report only |
+| no sender id (**what the deployed route would carry** — it sends no id) | "From a ChapterFlow reader", plus a line saying gift codes do not identify their sender | report only |
 
 The gift stays claimable in every row. Anonymising already removes the only thing a blocked person
 could deliver through a gift — their name — and the pairs list is refused rather than anonymised
@@ -1410,18 +1416,59 @@ server holds `giverUserId` against the code and can act on a report that names o
 
 ### Consequence today, said plainly
 
-Until the field below is deployed, **every gift preview in production takes the third row**: no
-sender name is rendered and no block is offered on that surface. The `.identified` branch — the
-one that prints a name — is reachable in tests and previews and not in production. That is a
-deliberate, safe degradation of a product moment, not a claim: the alternative is printing an
-unverifiable stranger's text to a user who may have blocked them.
+**The deployed gift preview reaches none of those three rows, because it does not decode.** The
+route answers with a FLAT body — `bookOk({ status, giftType, proDays, senderName, isOwnGift })` in
+`app/app/api/book/me/gifts/[code]/route.ts`, and `bookOk` is `NextResponse.json(data)` with no
+envelope (`app/app/api/book/_lib/http.ts:136`). This repo's backend-owned bundle agrees: operation
+`gift-preview.get` in `contracts/native-ios/v1/contract-bundle.json` has success payload
+`{"status":"available","giftType":"pro_week","proDays":7,"senderName":"Synthetic Reader"}`. iOS
+asks for a different shape at `LiveSocialRepository.swift:117` — `GiftPreviewResponse { let gift:
+Gift }` through `APIClient.send`, which decodes the 2xx body directly and unwraps nothing. Three
+mismatches, the first two of them fatal:
+
+| iOS requires | The deployed route sends | Result |
+|---|---|---|
+| a `gift` envelope key | the gift's fields at the top level | `keyNotFound("gift")` — the decode throws here first |
+| `code` (required by `Gift.init(from:)`) | no `code` at all — the caller already holds it | `keyNotFound("code")` |
+| `status` ∈ `pending` / `claimed` / `expired` | `available` / `redeemed` / `expired` | `GiftStatus.unknown("available")`, never `.pending` |
+
+So the honest statement about production is **not** that every preview takes the unattributed row.
+It is that the preview **fails before any attribution is computed**, and the screen shows its error
+state. `GiftSenderAttribution` is exercised by package tests and previews and by nothing in
+production, on any of its three branches — and the tolerant `senderName` / `senderUserId` spellings
+`Gift` now accepts are inert for the same reason. That is a finding this addendum owns (AGENTS §3:
+a model API nothing calls in production is a finding), not a property of the safety design.
+
+What the safety design does buy today is unconditional: no code path prints a gift sender's name
+without a sender id the account can check, so no reconciliation of the shape above can quietly turn
+an unverifiable stranger's text back on.
+
+`AcceptInviteView`'s half has no such gap — it works from the `ReadingPair` the accept response
+already returns, and its block and report paths carry `partnerId`.
 
 ### Routed to the backend
 
 | Route | Ask |
 |---|---|
-| `GET /book/me/gifts/{code}` | add `senderUserId` — the same id `POST /book/me/blocks` accepts — alongside `senderName`. The iOS `Gift` model accepts the id under `senderUserId`, `giverUserId` or `senderId`, and the name under `senderName` or `senderDisplayName` (pinned by `GiftSenderWireTests`), so shipping the field under any of those spellings turns the sender name back on and lights up block/unblock on the gift surface with no client change. A per-recipient opaque handle is acceptable only if `POST /book/me/blocks` accepts it. |
+| `GET /book/me/gifts/{code}` | add `senderUserId` — the same id `POST /book/me/blocks` accepts — alongside `senderName`. The iOS `Gift` model accepts the id under `senderUserId`, `giverUserId` or `senderId`, and the name under `senderName` or `senderDisplayName` (pinned by `GiftSenderWireTests`), so no further key negotiation is needed once the response shape is reconciled. **Shipping this field alone changes nothing on iOS**: the gift preview does not decode at all today (see above), so the id would arrive in a body that throws before it is read. Sequence it with the iOS item below, in either order. A per-recipient opaque handle is acceptable only if `POST /book/me/blocks` accepts it. |
 | `POST /book/moderation/reports` | accept `contentType: "gift"` (with `contentId` = the gift code and a possibly-null `targetUserId`) in addition to `"public_profile"` and `"reading_pair"`, and resolve the giver from the code server-side. |
+
+### Routed to iOS — the gift response shape (an iOS item, not backend work)
+
+`GiftPreviewResponse`, `Gift.code` and `GiftStatus` have to be reconciled with the flat body the
+route actually sends: decode the gift from the body itself (keeping any enveloped form that a route
+does ship), take `code` from the request that asked for it rather than from the response, and map
+`available` → `.pending` and `redeemed` → `.claimed`. The same class of gap sits on the other two
+gift calls, from the same reading of `ef6f6a7ee`: `POST /book/me/gifts/{code}/claim` returns flat
+`{ redeemed, giftType, proDays, proExpiresAt, message }` while `GiftClaimResponse` requires
+`{ gift, message }`; and `POST /book/me/gifts`, which `LiveSocialRepository.createGift` calls, has
+no deployed route at all — the only gift routes under `app/app/api/book/me/gifts/` are
+`[code]/route.ts` and `[code]/claim/route.ts`.
+
+WP-SAFE-03 did not take that work. It is a claim-flow contract change needing its own red proof,
+decode tests and contract-provenance run, not a safety-surface change, and folding it into a safety
+commit would have shipped an untested purchase-adjacent path under a safety rationale. It is
+recorded here, with its evidence, rather than left implied by a surface that looks ready.
 
 Alternatively the server may filter for the viewer — omit `senderName` when the signed-in
 recipient has blocked the giver — which is the same class of server-only obligation as the

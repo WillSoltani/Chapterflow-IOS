@@ -24,7 +24,11 @@ public struct Gift: Codable, Sendable, Equatable {
     /// device cannot tell whether the sender is somebody it has blocked. See the
     /// WP-SAFE-03 addendum in
     /// `docs/API-CONTRACT-MISMATCH-AND-RECONCILIATION-PLAN.md`, where the field
-    /// is routed to a backend package.
+    /// is routed to a backend package — together with the response-shape gap
+    /// that makes this whole initialiser unreachable in production today: the
+    /// deployed preview body is flat, carries no `code`, and is not the
+    /// `GiftPreviewResponse` envelope `LiveSocialRepository` asks for, so it
+    /// throws before any sender field is read.
     ///
     /// Decoded from every plausible spelling the deployed house style might ship
     /// it under, for the same reason ``BlockedUser`` accepts several: the API

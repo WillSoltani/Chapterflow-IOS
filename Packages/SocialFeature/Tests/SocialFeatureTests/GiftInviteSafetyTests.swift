@@ -115,9 +115,19 @@ struct BlockedGiftSenderTests {
 @Suite("WP-SAFE-03 a gift's sender identity, as the wire gives it")
 struct GiftSenderWireTests {
 
-    /// The DEPLOYED shape: `GET /book/me/gifts/{code}` returns the giver's
-    /// display name and deliberately no id. The gift decodes, and the surface
-    /// treats it as a sender it cannot check — not as one nobody blocked.
+    /// The deployed route's SENDER half: `GET /book/me/gifts/{code}` returns
+    /// the giver's display name and deliberately no id. The gift decodes, and
+    /// the surface treats it as a sender it cannot check — not as one nobody
+    /// blocked.
+    ///
+    /// The fixture is not the deployed body. That body is flat (no `gift`
+    /// envelope), carries no `code`, and spells its status `available` — three
+    /// mismatches with `GiftPreviewResponse` / `Gift` / `GiftStatus` that make
+    /// the production preview fail to decode before attribution is ever
+    /// computed. That is a separate finding, routed as an iOS item in the
+    /// WP-SAFE-03 addendum of
+    /// `docs/API-CONTRACT-MISMATCH-AND-RECONCILIATION-PLAN.md`. What this test
+    /// pins is the sender fields, which is what safety turns on.
     @Test("a gift with no sender id decodes, and is unattributed")
     func deployedShapeHasNoSenderIdentity() throws {
         let json = Data("""
@@ -140,8 +150,11 @@ struct GiftSenderWireTests {
         )
     }
 
-    /// The routed field, decoded tolerantly so the day it ships needs no client
-    /// change: the name comes back and the sender becomes blockable.
+    /// The routed field, decoded tolerantly so that no key negotiation is left
+    /// for the day it ships: the name comes back and the sender becomes
+    /// blockable. Tolerance is not sufficiency — the response-shape
+    /// reconciliation named above has to land too, or this initialiser never
+    /// sees a production body at all.
     @Test("a gift that carries a sender id is identified")
     func senderIdDecodesWhenPresent() throws {
         let json = Data("""
