@@ -131,7 +131,7 @@ struct AccountErasureTests {
         let erasure = LiveAccountErasure(
             resources: resources,
             downloads: StubDownloads(),
-            defaults: try #require(UserDefaults(suiteName: "test.erasure.count"))
+            defaultsSuites: [try #require(UserDefaults(suiteName: "test.erasure.count"))]
         )
         #expect(erasure.unsyncedWriteCount(accountID: "account-a") == 3)
     }
@@ -150,7 +150,7 @@ struct AccountErasureTests {
         defaults.set("other", forKey: "account.some-other-namespace.readerTheme")
 
         let ok = LiveAccountErasure(
-            resources: resources, downloads: StubDownloads(), defaults: defaults
+            resources: resources, downloads: StubDownloads(), defaultsSuites: [defaults]
         )
         let receipt = await ok.eraseAccountData(accountID: "account-a")
         #expect(receipt.isComplete)
@@ -164,12 +164,97 @@ struct AccountErasureTests {
         #expect(defaults.string(forKey: "account.some-other-namespace.readerTheme") == "other")
 
         let failing = LiveAccountErasure(
-            resources: resources, downloads: StubDownloads(failing: true), defaults: defaults
+            resources: resources, downloads: StubDownloads(failing: true), defaultsSuites: [defaults]
         )
         let partial = await failing.eraseAccountData(accountID: "account-a")
         #expect(!partial.isComplete)
         #expect(partial.failed == [.downloads])
         #expect(!partial.erased.contains(.downloads))
+    }
+
+    /// The purge must reach the suite the account's presentation stores actually
+    /// write to. `KeyValueStore`, `AppPreferences` and `DailyGoalStore` all
+    /// resolve `UserDefaults(suiteName: AppGroup.identifier)` and fall back to
+    /// `.standard` only when the group is unavailable, so an erasure that swept
+    /// one suite left the other account's reading tone, theme, font scale, audio
+    /// speed and daily goal on the device — while reporting a cleared one.
+    ///
+    /// Nothing is injected here on purpose: the stores are built exactly as a
+    /// session builds them, and the erasure exactly as the composition root
+    /// builds it.
+    @Test("the production erasure reaches the defaults the account really writes")
+    @MainActor
+    func productionErasureReachesTheRealDefaultsSuite() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespace = "account-erasure-live-\(UUID().uuidString)"
+        let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
+        let resources = try await loader.load(storageNamespace: namespace)
+
+        let prefix = "account.\(namespace)."
+        let consentKey = AccountErasureRegistry.analyticsConsentKey(namespace: namespace)
+        // Cleanup is spelled out rather than taken from production code, so a
+        // wrong production suite list cannot also hide the residue.
+        let suites = [UserDefaults(suiteName: AppGroup.identifier), .standard].compactMap { $0 }
+        defer {
+            for suite in suites {
+                for key in suite.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+                    suite.removeObject(forKey: key)
+                }
+                suite.removeObject(forKey: consentKey)
+            }
+        }
+
+        let preferences = AppPreferences(keyPrefix: prefix)
+        preferences.readerTheme = .sepia
+        preferences.audioSpeed = 1.75
+        let keyValue = KeyValueStore(keyPrefix: prefix)
+        try keyValue.set(["b1"], forKey: "reader.recentBooks")
+        let goals = DailyGoalStore(keyPrefix: prefix)
+        goals.dailyGoalMinutes = 30
+        // The analytics-consent decision genuinely lives in `.standard`
+        // (`UserDefaultsAnalyticsConsentStore`); the key is pinned to that store
+        // by SettingsFeature's `AccountLifecycleWireContractTests`.
+        UserDefaults.standard.set("granted", forKey: consentKey)
+
+        let erasure = LiveAccountErasure(resources: resources, downloads: StubDownloads())
+        let receipt = await erasure.eraseAccountData(accountID: "account-a")
+
+        // Re-read through the same stores a next session would use.
+        #expect(AppPreferences(keyPrefix: prefix).readerTheme == .system)
+        #expect(AppPreferences(keyPrefix: prefix).audioSpeed == 1.0)
+        #expect(KeyValueStore(keyPrefix: prefix).value([String].self, forKey: "reader.recentBooks") == nil)
+        #expect(DailyGoalStore(keyPrefix: prefix).dailyGoalMinutes == DailyGoalStore.defaultGoalMinutes)
+        #expect(UserDefaults.standard.string(forKey: consentKey) == nil)
+        #expect(receipt.erased.contains(.accountDefaults))
+        #expect(receipt.isComplete)
+    }
+
+    /// `.accountDefaults` used to be appended to `erased` unconditionally, right
+    /// after a sweep whose result nothing looked at — so a purge that removed
+    /// nothing still produced a complete receipt and the flow told the user the
+    /// device had been cleared. The claim is now a re-read.
+    @Test("defaults the sweep could not remove are reported as unerased")
+    @MainActor
+    func unremovableDefaultsAreReportedUnerased() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespace = "account-erasure-stubborn"
+        let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
+        let resources = try await loader.load(storageNamespace: namespace)
+        let stubborn = try #require(
+            StubbornDefaults(suiteName: "test.erasure.stubborn.\(UUID().uuidString)")
+        )
+        stubborn.set("kept", forKey: "account.\(namespace).readerTheme")
+
+        let erasure = LiveAccountErasure(
+            resources: resources, downloads: StubDownloads(), defaultsSuites: [stubborn]
+        )
+        let receipt = await erasure.eraseAccountData(accountID: "account-a")
+
+        #expect(receipt.failed == [.accountDefaults])
+        #expect(!receipt.erased.contains(.accountDefaults))
+        #expect(!receipt.isComplete)
     }
 
     @Test("without a download provider the files are reported unerased, never erased")
@@ -182,7 +267,7 @@ struct AccountErasureTests {
         let erasure = LiveAccountErasure(
             resources: resources,
             downloads: nil,
-            defaults: try #require(UserDefaults(suiteName: "test.erasure.nodl"))
+            defaultsSuites: [try #require(UserDefaults(suiteName: "test.erasure.nodl"))]
         )
         let receipt = await erasure.eraseAccountData(accountID: "account-a")
         #expect(receipt.failed == [.downloads])
@@ -211,3 +296,10 @@ private final class StubDownloads: DownloadInfoProviding, @unchecked Sendable {
 }
 
 private enum StubDownloadError: Error { case refused }
+
+/// A suite that keeps whatever it is given: the shape of a key the sweep cannot
+/// reach. It exists so the receipt's `.accountDefaults` claim is proved to come
+/// from a measurement rather than from the sweep having run.
+private final class StubbornDefaults: UserDefaults {
+    override func removeObject(forKey defaultName: String) {}
+}

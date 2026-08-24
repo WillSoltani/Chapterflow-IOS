@@ -70,9 +70,20 @@ extension SettingsModel {
             return
         }
 
-        // Confirmed. Only now does anything local get removed.
+        // Confirmed. Stop this account's background writers before anything is
+        // removed, and wait for them: a sync drain already in flight would
+        // otherwise POST for an account the server has just deleted and write
+        // its acknowledgement rows back into the store the purge is about to
+        // sweep — rows the sign-out wipe deliberately RETAINS, so they would
+        // outlive the account on a device the flow called cleared.
+        await accountWorkQuiesce.quiesceAccountWork()
+
+        // Only now does anything local get removed.
         let receipt = await eraseLocalAccountData()
-        lifecycleNoticeStore.record(.deleted)
+        // The receipt's completeness has to cross the sign-out boundary: this
+        // sheet is torn down a frame later, so the entry surface's banner is the
+        // only deletion confirmation the user actually reads.
+        lifecycleNoticeStore.record(.deletion(isComplete: receipt.isComplete))
         try? workPermit.commit(ticket) {
             deletionStage = .deleted(receipt)
         }

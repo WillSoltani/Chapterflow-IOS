@@ -56,6 +56,12 @@ public final class SettingsModel {
     /// signed-out entry surface.
     @ObservationIgnored let lifecycleNoticeStore: any AccountLifecycleNoticeStoring
 
+    /// Stops this account's background writers — the sync drain above all — and
+    /// waits for them. Runs between the server's confirmation and the local
+    /// purge, so nothing can post for a deleted account or write rows back into
+    /// a store the purge has already swept.
+    @ObservationIgnored let accountWorkQuiesce: any AccountWorkQuiescing
+
     /// Authoritative, account-scoped analytics-consent service (CF-029). Owns the
     /// persisted consent decision (default OFF) for this account and, once the
     /// composition root wires `applyConsent`, configures the analytics facade.
@@ -139,7 +145,8 @@ public final class SettingsModel {
         readingSettingsJournal: any ReadingSettingsJournaling = NoopReadingSettingsJournal(),
         privacyService: PrivacySettingsService? = nil,
         accountErasure: (any AccountErasing)? = nil,
-        lifecycleNoticeStore: any AccountLifecycleNoticeStoring = NoopAccountLifecycleNoticeStore()
+        lifecycleNoticeStore: any AccountLifecycleNoticeStoring = NoopAccountLifecycleNoticeStore(),
+        accountWorkQuiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing()
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -150,6 +157,7 @@ public final class SettingsModel {
         self.readingSettingsJournal = readingSettingsJournal
         self.accountErasure = accountErasure
         self.lifecycleNoticeStore = lifecycleNoticeStore
+        self.accountWorkQuiesce = accountWorkQuiesce
         // Default to an account-scoped service that persists the consent decision
         // for this account (default OFF). Wiring `applyConsent` into the live
         // analytics facade is owned by the composition root (see WP finding).

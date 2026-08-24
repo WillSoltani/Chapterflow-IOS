@@ -7,120 +7,6 @@ import CoreKit
 import Persistence
 import Networking
 
-// MARK: - Fixtures
-
-func makeDeletionAccountContext(
-    accountID: String = "settings-test-account"
-) throws -> AccountContext {
-    let identity = try #require(SessionIdentity(
-        subject: accountID,
-        username: "settings-test-reader",
-        email: "settings-reader@example.test",
-        source: .hermeticUITest
-    ))
-    let config = AppConfig(
-        apiBaseURL: "https://api.chapterflow.test",
-        cognitoRegion: "us-east-1",
-        cognitoUserPoolID: "us-east-1_ChapterFlowTests",
-        cognitoClientID: "ChapterFlowSettingsTests1234567890",
-        cognitoDomain: "chapterflow-tests.auth.us-east-1.amazoncognito.com"
-    )
-    guard case let .valid(validatedConfig) = config.validate() else {
-        Issue.record("Expected the static SettingsFeature test configuration to be valid")
-        throw AccountDeletionTestSetupError.invalidConfiguration
-    }
-    return AccountContext(identity: identity, config: validatedConfig)
-}
-
-enum AccountDeletionTestSetupError: Error {
-    case invalidConfiguration
-}
-
-/// Erases through the real ``UserDataWipe`` account primitive over a shared
-/// in-memory store, and records what it was asked to erase.
-@MainActor
-final class SpyAccountErasure: AccountErasing {
-    let container: ModelContainer
-    var unsyncedCount: Int?
-    private(set) var erasedAccountIDs: [String] = []
-    private let failedStores: [AccountLocalStore]
-
-    init(
-        container: ModelContainer,
-        unsyncedCount: Int? = 0,
-        failedStores: [AccountLocalStore] = []
-    ) {
-        self.container = container
-        self.unsyncedCount = unsyncedCount
-        self.failedStores = failedStores
-    }
-
-    func unsyncedWriteCount(accountID: String) -> Int? { unsyncedCount }
-
-    func eraseAccountData(accountID: String) async -> AccountErasureReceipt {
-        erasedAccountIDs.append(accountID)
-        try? UserDataWipe.wipe(userId: accountID, context: container.mainContext)
-        return AccountErasureReceipt(
-            erased: AccountLocalStore.allCases.filter { !failedStores.contains($0) },
-            failed: failedStores
-        )
-    }
-}
-
-@MainActor
-final class SpyLifecycleNoticeStore: AccountLifecycleNoticeStoring {
-    private(set) var recorded: [AccountLifecycleNotice] = []
-    func record(_ notice: AccountLifecycleNotice) { recorded.append(notice) }
-    func takePending() -> AccountLifecycleNotice? { recorded.last }
-}
-
-@MainActor
-private func seedAccountRows(
-    _ context: ModelContext,
-    accountID: String
-) throws {
-    context.insert(PendingMutation(
-        userId: accountID,
-        kindRaw: MutationKind.progressCursor.rawValue,
-        payloadJSON: "{}"
-    ))
-    context.insert(CachedBook(
-        rowId: "\(accountID):b1", userId: accountID, bookId: "b1", dataJSON: "{}"
-    ))
-    try context.save()
-}
-
-@MainActor
-private func rowCount(_ context: ModelContext, accountID: String) throws -> (Int, Int) {
-    let uid = accountID
-    let outbox = try context.fetchCount(FetchDescriptor<PendingMutation>(
-        predicate: #Predicate { $0.userId == uid }
-    ))
-    let books = try context.fetchCount(FetchDescriptor<CachedBook>(
-        predicate: #Predicate { $0.userId == uid }
-    ))
-    return (outbox, books)
-}
-
-@MainActor
-private func makeModel(
-    repository: FakeSettingsRepository,
-    accountID: String,
-    erasure: (any AccountErasing)?,
-    notices: any AccountLifecycleNoticeStoring,
-    suite: String,
-    onSignOut: @escaping () async -> Void = {}
-) throws -> SettingsModel {
-    SettingsModel(
-        repository: repository,
-        preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)),
-        onSignOut: onSignOut,
-        accountContext: try makeDeletionAccountContext(accountID: accountID),
-        accountErasure: erasure,
-        lifecycleNoticeStore: notices
-    )
-}
-
 // MARK: - Server-first ordering
 
 @Suite("Account deletion — server first, then local")
@@ -157,6 +43,98 @@ struct AccountDeletionOrderingTests {
         #expect(model.deletionStage == .deleted(
             AccountErasureReceipt(erased: AccountLocalStore.allCases, failed: [])
         ))
+    }
+
+    @Test("a drain in flight at confirmation is stopped before anything is purged")
+    @MainActor
+    func inFlightDrainIsJoinedBeforeThePurge() async throws {
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let accountID = "settings-test-account"
+        let log = DeletionActionLog()
+        let drain = InFlightDrainSimulator(container: container, accountID: accountID)
+        let quiesce = SpyAccountWorkQuiesce(log: log, drain: drain)
+        let model = try makeModel(
+            repository: FakeSettingsRepository(),
+            accountID: accountID,
+            erasure: SpyAccountErasure(container: container, landingDrain: drain, log: log),
+            notices: SpyLifecycleNoticeStore(),
+            suite: "test.settings.delete.quiesce",
+            quiesce: quiesce
+        )
+
+        await model.confirmDelete()
+
+        #expect(quiesce.quiesceCount == 1)
+        #expect(log.actions == ["quiesce", "erase"])
+        // A drain's acknowledgement rows are `CachedKeyValue` under the account's
+        // outcome prefix, and the sign-out wipe RETAINS exactly those: anything
+        // landing after the purge stays on the device for an account that no
+        // longer exists, after the app said the device was cleared.
+        let prefix = MutationOutcomeLedger.accountPrefix(userId: accountID)
+        let rows = try container.mainContext.fetch(FetchDescriptor<CachedKeyValue>())
+            .filter { $0.key.hasPrefix(prefix) }
+        #expect(rows.isEmpty, "a drain landed \(rows.count) row(s) after the device was reported cleared")
+    }
+
+    @Test("a blocked deletion stops no background work — the account is still live")
+    @MainActor
+    func blockedDeletionDoesNotQuiesce() async throws {
+        let repo = FakeSettingsRepository()
+        repo.failure = .reauthRequired
+        let quiesce = SpyAccountWorkQuiesce()
+        let model = try makeModel(
+            repository: repo,
+            accountID: "settings-test-account",
+            erasure: nil,
+            notices: SpyLifecycleNoticeStore(),
+            suite: "test.settings.delete.noquiesce",
+            quiesce: quiesce
+        )
+        await model.confirmDelete()
+        #expect(model.deletionStage == .blocked(.needsFreshSignIn))
+        #expect(quiesce.quiesceCount == 0)
+    }
+
+    @Test("an incomplete purge reaches the signed-out surface as an incomplete purge")
+    @MainActor
+    func partialPurgeSurvivesTheSignOutBoundary() async throws {
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let notices = SpyLifecycleNoticeStore()
+        let model = try makeModel(
+            repository: FakeSettingsRepository(),
+            accountID: "settings-test-account",
+            erasure: SpyAccountErasure(container: container, failedStores: [.downloads]),
+            notices: notices,
+            suite: "test.settings.delete.partialnotice"
+        )
+
+        await model.confirmDelete()
+
+        // The sheet's own copy is torn down by the sign-out a frame later; the
+        // banner on the entry surface is what the user reads.
+        #expect(notices.recorded == [.deletedWithDataRemaining])
+        let notice = try #require(notices.recorded.first)
+        #expect(notice.message.contains("could not be removed"))
+        #expect(notice.message == model.deletionStage.completionMessage)
+    }
+
+    @Test("a complete purge is confirmed as complete, and says so once")
+    @MainActor
+    func completePurgeIsConfirmedCleanly() async throws {
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let notices = SpyLifecycleNoticeStore()
+        let model = try makeModel(
+            repository: FakeSettingsRepository(),
+            accountID: "settings-test-account",
+            erasure: SpyAccountErasure(container: container),
+            notices: notices,
+            suite: "test.settings.delete.completenotice"
+        )
+        await model.confirmDelete()
+        #expect(notices.recorded == [.deleted])
+        let notice = try #require(notices.recorded.first)
+        #expect(!notice.message.contains("could not be removed"))
+        #expect(notice.message == model.deletionStage.completionMessage)
     }
 
     @Test("deleting one account never touches another account's rows")
@@ -295,8 +273,11 @@ struct AccountDeletionOrderingTests {
         #expect(receipt.erased.isEmpty)
         let message = try #require(model.deletionStage.completionMessage)
         #expect(message.contains("could not be removed"))
-        // The account IS gone server-side, so the notice is still the truth.
-        #expect(notices.recorded == [.deleted])
+        // The account IS gone server-side, so a notice is still owed — but the
+        // one that survives to the entry surface must say what was measured,
+        // not the clean confirmation this receipt does not support.
+        #expect(notices.recorded == [.deletedWithDataRemaining])
+        #expect(notices.recorded.first?.message == message)
     }
 }
 
@@ -339,6 +320,47 @@ struct AccountDeletionDisclosureTests {
         #expect(disclosure.unsyncedWriteCount == nil)
         #expect(disclosure.unsyncedWorkIsUnknown)
         #expect(!disclosure.hasUnsyncedWork)
+    }
+
+    /// The disclosure is the whole reason requirement 2 exists, and it was
+    /// rendering `^[3 change](inflect: true) …` at the reader: the lines were
+    /// `String`s handed to `Text`, which picks `Text.init<S: StringProtocol>`
+    /// and prints them verbatim.
+    @Test("the device disclosure reads as sentences, not as inflection markup")
+    @MainActor
+    func disclosureLinesResolveTheirMarkup() {
+        let plural = AccountDeletionDisclosure(
+            unsyncedWriteCount: 3, downloadedBookCount: 2, downloadedBytes: 148_000_000
+        ).deviceDisclosureLines.map { String($0.characters) }
+        for line in plural {
+            #expect(!line.contains("^["), "markup reached the reader verbatim: \(line)")
+            #expect(!line.contains("inflect:"), "markup reached the reader verbatim: \(line)")
+        }
+        #expect(plural.contains { $0.contains("3 unsynced changes") })
+        #expect(plural.contains { $0.contains("2 downloaded books") })
+
+        let singular = AccountDeletionDisclosure(
+            unsyncedWriteCount: 1, downloadedBookCount: 1, downloadedBytes: 1_000_000
+        ).deviceDisclosureLines.map { String($0.characters) }
+        #expect(singular.contains { $0.contains("1 unsynced change ") })
+        #expect(singular.contains { $0.contains("1 downloaded book ") })
+    }
+
+    @Test("what the device could not measure is disclosed as unchecked, never as none")
+    @MainActor
+    func unknownDisclosureLinesSaySo() {
+        let unknown = AccountDeletionDisclosure(
+            unsyncedWriteCount: nil, downloadedBookCount: nil, downloadedBytes: nil
+        ).deviceDisclosureLines.map { String($0.characters) }
+        #expect(unknown.count == 2)
+        #expect(unknown.allSatisfy { $0.contains("could not check") })
+        #expect(!unknown.contains { $0.contains("0 ") })
+
+        let none = AccountDeletionDisclosure(
+            unsyncedWriteCount: 0, downloadedBookCount: 0, downloadedBytes: 0
+        ).deviceDisclosureLines.map { String($0.characters) }
+        #expect(none.contains { $0.contains("has synced") })
+        #expect(none.contains { $0.contains("No books are downloaded") })
     }
 
     @Test("with no download provider the downloads are unknown, not zero")

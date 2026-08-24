@@ -8,16 +8,39 @@ import Foundation
 /// Recorded only after the server confirmed the lifecycle change, and carries no
 /// account identifier, email, or token — it says what happened, never to whom.
 public enum AccountLifecycleNotice: String, Sendable, Equatable, CaseIterable {
-    /// The account was deleted and cannot be reopened by the user.
+    /// The account was deleted and cannot be reopened by the user, and the
+    /// local purge that followed removed everything it named.
     case deleted
+    /// The account was deleted, and the purge that followed could NOT remove
+    /// everything — a download that refused to delete, a store that threw, or a
+    /// build with no erasure wired at all.
+    ///
+    /// A separate case because this is the only deletion confirmation the user
+    /// ever reads: sign-out tears the Settings sheet down within a frame of it
+    /// committing its own receipt, so a partial purge that is not carried across
+    /// this boundary is silently upgraded to a clean one.
+    case deletedWithDataRemaining
     /// The account was deactivated and comes back on the next sign-in.
     case deactivated
+
+    /// The notice a confirmed deletion earns, given what the purge measured.
+    ///
+    /// `isComplete` is the receipt's own answer (`AccountErasureReceipt`), which
+    /// is false whenever any account-owned store was not removed.
+    public static func deletion(isComplete: Bool) -> AccountLifecycleNotice {
+        isComplete ? .deleted : .deletedWithDataRemaining
+    }
 
     /// The plain confirmation the entry surface shows once.
     public var message: String {
         switch self {
         case .deleted:
-            return "Your account has been deleted."
+            return "Your account has been deleted and its data removed from this device."
+        case .deletedWithDataRemaining:
+            return """
+            Your account has been deleted. Some of its data could not be removed \
+            from this device; deleting the app removes what is left.
+            """
         case .deactivated:
             return "Your account is deactivated. Sign in again to reactivate it."
         }

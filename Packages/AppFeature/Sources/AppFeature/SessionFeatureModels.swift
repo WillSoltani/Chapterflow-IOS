@@ -1,6 +1,7 @@
 import AuthKit
 import EngagementFeature
 import Foundation
+import LibraryFeature
 import Persistence
 import SettingsFeature
 import SyncEngine
@@ -60,7 +61,15 @@ final class SessionFeatureModels {
             ),
             // Carries the confirmed outcome across the sign-out boundary to the
             // signed-out entry surface, which `AuthFlowModel` reads once.
-            lifecycleNoticeStore: UserDefaultsAccountLifecycleNoticeStore()
+            lifecycleNoticeStore: UserDefaultsAccountLifecycleNoticeStore(),
+            // WP-ACCOUNT-02: what stops this account's writers between the
+            // server's confirmation and the purge. Without it a drain already in
+            // flight posts for a deleted account and writes its ledger rows back
+            // into the store the purge just swept.
+            accountWorkQuiesce: SessionAccountWorkQuiesce(
+                syncEngine: graph.syncEngine,
+                downloads: graph.downloadManager
+            )
         )
     }
 
@@ -74,5 +83,39 @@ final class SessionFeatureModels {
         self.notebook = notebook
         self.reviews = reviews
         self.settings = settings
+    }
+}
+
+// MARK: - Account work quiesce
+
+/// Stops the background work one account owns, and waits for it.
+///
+/// Used by account deletion between the server's confirmation and the local
+/// purge. Both calls JOIN rather than merely cancel:
+///
+/// - `SyncEngine.stop()` cancels the drain and network monitor and awaits them,
+///   and leaves `acceptsDrainTriggers` false, so no later trigger — including
+///   the reading-settings journal's — can start another pass for this account.
+/// - `DownloadManager.cancelAll()` cancels and awaits every transfer in flight
+///   while KEEPING the manager active, which the erasure needs: `pause()` would
+///   move it to `.paused`, and `deleteAllBookDownloads` throws `.inactive`
+///   there, turning a quiesce into a failed download purge.
+///
+/// The full scope teardown (`SessionScope.quiesce`/`invalidate`) still runs on
+/// the sign-out that follows; this is the earlier, narrower stop the ordering
+/// needs.
+@MainActor
+struct SessionAccountWorkQuiesce: AccountWorkQuiescing {
+    private let syncEngine: SyncEngine
+    private let downloads: DownloadManager
+
+    init(syncEngine: SyncEngine, downloads: DownloadManager) {
+        self.syncEngine = syncEngine
+        self.downloads = downloads
+    }
+
+    func quiesceAccountWork() async {
+        await syncEngine.stop()
+        await downloads.cancelAll()
     }
 }

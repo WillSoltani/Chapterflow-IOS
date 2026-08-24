@@ -1,4 +1,5 @@
 import Foundation
+import AuthKit
 import CoreKit
 import Persistence
 
@@ -130,14 +131,67 @@ public enum AccountDeletionStage: Sendable, Equatable {
     case deleted(AccountErasureReceipt)
 
     /// What the terminal surface says after a confirmed deletion.
+    ///
+    /// The same sentence the signed-out entry surface will show, taken from the
+    /// same place (``AccountLifecycleNotice``): this sheet is torn down by the
+    /// sign-out that follows, and the two surfaces claiming different things
+    /// about the same receipt is how a partial purge became a clean one.
     public var completionMessage: String? {
         guard case .deleted(let receipt) = self else { return nil }
-        if receipt.isComplete {
-            return "Your account has been deleted and its data removed from this device."
+        return AccountLifecycleNotice.deletion(isComplete: receipt.isComplete).message
+    }
+}
+
+// MARK: - Disclosure copy
+
+extension AccountDeletionDisclosure {
+
+    /// The measured facts, as sentences, and an explicit "we could not check"
+    /// for anything the device could not answer. An unknown is never printed as
+    /// a zero.
+    ///
+    /// `AttributedString(localized:)` rather than `String`: these lines carry
+    /// `^[…](inflect: true)`, and only a localized `AttributedString` (or a
+    /// literal at a `LocalizedStringKey` sink) resolves the markup. Built as
+    /// `String` and handed to `Text`, SwiftUI picks `Text.init<S: StringProtocol>`
+    /// and prints the markup at the reader — on the one surface whose whole job
+    /// is disclosing what a destructive act will cost.
+    ///
+    /// The sentences carry their agreement inside the inflected span and keep
+    /// every verb outside it. Agreement follows the number in the span, so a
+    /// lone `^[has](inflect: true)` has nothing to agree with and stays "has"
+    /// next to a plural subject.
+    public var deviceDisclosureLines: [AttributedString] {
+        var lines: [AttributedString] = []
+        switch unsyncedWriteCount {
+        case .none:
+            lines.append(AttributedString(
+                localized: "We could not check whether anything on this device is still waiting to sync."
+            ))
+        case .some(0):
+            lines.append(AttributedString(
+                localized: "Everything you have done on this device has synced."
+            ))
+        case .some(let count):
+            lines.append(AttributedString(
+                localized: "This device has ^[\(count) unsynced change](inflect: true) that will be lost."
+            ))
         }
-        return """
-        Your account has been deleted. Some of its data could not be removed \
-        from this device; deleting the app removes what is left.
-        """
+        switch (downloadedBookCount, downloadedBytes) {
+        case (.none, _), (_, .none):
+            lines.append(AttributedString(
+                localized: "We could not check what is downloaded on this device."
+            ))
+        case (.some(0), _):
+            lines.append(AttributedString(
+                localized: "No books are downloaded on this device."
+            ))
+        case (.some(let books), .some(let bytes)):
+            let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            lines.append(AttributedString(
+                localized: "^[\(books) downloaded book](inflect: true) (\(size)) will be removed."
+            ))
+        }
+        return lines
     }
 }

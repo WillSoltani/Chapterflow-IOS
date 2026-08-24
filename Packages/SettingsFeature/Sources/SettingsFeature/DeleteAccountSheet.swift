@@ -117,33 +117,15 @@ struct DeleteAccountSheet: View {
         }
     }
 
-    /// The measured facts, and an explicit "we could not check" for anything the
-    /// device could not answer. An unknown is never printed as a zero.
-    private var deviceDisclosureLines: [String] {
+    /// The measured facts, resolved. `AccountDeletionDisclosure` owns the copy so
+    /// the sentences can be tested as sentences — the markup they carry only
+    /// resolves through `AttributedString`, and reached the reader verbatim while
+    /// they were `String`s handed to `Text`.
+    private var deviceDisclosureLines: [AttributedString] {
         guard let disclosure else {
-            return ["Checking what is stored on this device…"]
+            return [AttributedString(localized: "Checking what is stored on this device…")]
         }
-        var lines: [String] = []
-        switch disclosure.unsyncedWriteCount {
-        case .none:
-            lines.append("We could not check whether anything on this device is still waiting to sync.")
-        case .some(0):
-            lines.append("Everything you have done on this device has synced.")
-        case .some(let count):
-            lines.append(
-                "^[\(count) change](inflect: true) on this device ^[has](inflect: true) not synced and will be lost."
-            )
-        }
-        switch (disclosure.downloadedBookCount, disclosure.downloadedBytes) {
-        case (.none, _), (_, .none):
-            lines.append("We could not check what is downloaded on this device.")
-        case (.some(0), _):
-            lines.append("No books are downloaded on this device.")
-        case (.some(let books), .some(let bytes)):
-            let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            lines.append("^[\(books) downloaded book](inflect: true) (\(size)) will be removed.")
-        }
-        return lines
+        return disclosure.deviceDisclosureLines
     }
 
     // MARK: - Confirmation

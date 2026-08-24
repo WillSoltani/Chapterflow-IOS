@@ -32,7 +32,10 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// (`PendingReviewGrade`, `PendingCommitmentUpload`, `PendingScenarioUpload`).
     case legacyUploadQueues
     /// `UserDefaults` under this account's `account.<storageNamespace>.` prefix,
-    /// plus its analytics-consent decision.
+    /// plus its analytics-consent decision — in EVERY suite those keys can live
+    /// in. The presentation stores resolve the App Group suite and fall back to
+    /// `.standard`; the consent store writes to `.standard`. Both are swept, and
+    /// the store is reported erased only when a re-read finds nothing left.
     case accountDefaults
 
     public static func < (lhs: AccountLocalStore, rhs: AccountLocalStore) -> Bool {
@@ -122,16 +125,33 @@ public protocol AccountErasing: Sendable {
 public final class LiveAccountErasure: AccountErasing {
     private let resources: AccountPersistenceResources
     private let downloads: (any DownloadInfoProviding)?
-    private let defaults: UserDefaults
+    private let defaultsSuites: [UserDefaults]
+
+    /// Every `UserDefaults` suite this account's keys can actually be in.
+    ///
+    /// `KeyValueStore`, `AppPreferences` and `DailyGoalStore` each resolve
+    /// `UserDefaults(suiteName: AppGroup.identifier)` and fall back to
+    /// `.standard` when the group is unavailable, while the analytics-consent
+    /// store writes to `.standard` outright. Sweeping one suite and not the
+    /// other left the account's reading tone, theme, font scale, audio speed,
+    /// daily goal and key-value rows on the device.
+    public static func productionDefaultsSuites() -> [UserDefaults] {
+        var suites: [UserDefaults] = []
+        if let group = UserDefaults(suiteName: AppGroup.identifier) {
+            suites.append(group)
+        }
+        suites.append(.standard)
+        return suites
+    }
 
     public init(
         resources: AccountPersistenceResources,
         downloads: (any DownloadInfoProviding)?,
-        defaults: UserDefaults = .standard
+        defaultsSuites: [UserDefaults] = LiveAccountErasure.productionDefaultsSuites()
     ) {
         self.resources = resources
         self.downloads = downloads
-        self.defaults = defaults
+        self.defaultsSuites = defaultsSuites
     }
 
     public func unsyncedWriteCount(accountID: String) -> Int? {
@@ -171,27 +191,73 @@ public final class LiveAccountErasure: AccountErasing {
             failed.append(contentsOf: AccountErasureRegistry.storeBacked)
         }
 
-        purgeAccountDefaults()
-        erased.append(.accountDefaults)
+        // Measured, not assumed: the sweep re-reads and only then says which
+        // list `.accountDefaults` belongs on.
+        if purgeAccountDefaults() {
+            erased.append(.accountDefaults)
+        } else {
+            failed.append(.accountDefaults)
+        }
 
         return AccountErasureReceipt(erased: erased.sorted(), failed: failed.sorted())
     }
 
-    /// Removes every `UserDefaults` key this account owns: the
+    /// Removes every `UserDefaults` key this account owns — the
     /// `account.<storageNamespace>.` presentation prefix used by
     /// `KeyValueStore`, `AppPreferences` and `DailyGoalStore`, and the
-    /// account-namespaced analytics-consent decision.
-    private func purgeAccountDefaults() {
+    /// account-namespaced analytics-consent decision — from every suite those
+    /// stores can write to.
+    ///
+    /// Returns whether the device is actually clear of them: a re-read, not the
+    /// fact that the loop ran. Anything the sweep could not remove (a key in a
+    /// domain this suite does not own) is reported as an unerased store rather
+    /// than counted as removed.
+    private func purgeAccountDefaults() -> Bool {
+        for suite in defaultsSuites {
+            for key in accountKeys(in: suite) {
+                suite.removeObject(forKey: key)
+            }
+        }
+        return defaultsSuites.allSatisfy { accountKeys(in: $0).isEmpty }
+    }
+
+    /// This account's keys visible through one suite. A suite's search list also
+    /// covers the app's own domain, so a key may be seen through more than one
+    /// suite; every suite is swept, so the re-read converges either way.
+    private func accountKeys(in suite: UserDefaults) -> [String] {
         let namespace = resources.storageNamespace
         let presentationPrefix = "account.\(namespace)."
-        for key in defaults.dictionaryRepresentation().keys
-        where key.hasPrefix(presentationPrefix) {
-            defaults.removeObject(forKey: key)
+        let consentKey = AccountErasureRegistry.analyticsConsentKey(namespace: namespace)
+        return suite.dictionaryRepresentation().keys.filter { key in
+            key.hasPrefix(presentationPrefix) || key == consentKey
         }
-        defaults.removeObject(
-            forKey: AccountErasureRegistry.analyticsConsentKey(namespace: namespace)
-        )
     }
+}
+
+// MARK: - AccountWorkQuiescing
+
+/// Stops the background work an account owns, and waits for it.
+///
+/// The seam exists for one ordering: a deletion confirmed by the server must
+/// quiesce this account's writers BEFORE the local purge runs. A sync drain
+/// already in flight would otherwise post mutations for an account the server
+/// has deleted and write its acknowledgement rows back into a store the purge
+/// has already swept and reported clear — and the sign-out that follows retains
+/// exactly those rows.
+///
+/// Implementations must not return until the work they stopped has finished:
+/// cancelling without joining leaves the same race with a smaller window.
+@MainActor
+public protocol AccountWorkQuiescing: Sendable {
+    func quiesceAccountWork() async
+}
+
+/// Quiesces nothing. The default for call sites with no background work of
+/// their own (previews, isolated tests).
+@MainActor
+public struct NoopAccountWorkQuiescing: AccountWorkQuiescing {
+    public init() {}
+    public func quiesceAccountWork() async {}
 }
 
 // MARK: - Registry

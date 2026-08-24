@@ -1,5 +1,10 @@
 import Foundation
+import SwiftData
 import Testing
+import LibraryFeature
+import Networking
+import Persistence
+import SyncEngine
 @testable import AppFeature
 
 /// WP-ACCOUNT-02 — the live-wiring proof for truthful account deletion.
@@ -44,6 +49,78 @@ struct AccountDeletionCompositionTests {
         // Wired to THIS account's bundle and download manager, not a fresh one.
         #expect(code.contains("resources: graph.persistence"))
         #expect(code.contains("downloads: graph.downloadManager"))
+        // And to this account's own writers, so the purge is preceded by a stop
+        // that reaches the engine that would otherwise drain into it.
+        let quiesceCall = "accountWorkQuiesce: Session" + "AccountWorkQuiesce("
+        #expect(code.contains(quiesceCall))
+        #expect(code.contains("syncEngine: graph.syncEngine"))
+    }
+
+    /// The seam is only worth wiring if it actually stops the dispatcher and
+    /// waits for it. `SyncEngine.stop()` cancels the drain and the monitor,
+    /// joins both, and leaves the engine refusing new triggers; `cancelAll()`
+    /// stops transfers WITHOUT deactivating the manager the erasure then calls
+    /// `deleteAllBookDownloads` on.
+    @Test("the live quiesce stops the account's dispatcher, and a later drain does not fire")
+    @MainActor
+    func liveQuiesceStopsTheAccountsWriters() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "cf-quiesce-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let resources = try await InMemoryAccountPersistenceLoader(root: root)
+            .load(storageNamespace: "account-quiesce")
+        let accountID = "account-quiesce"
+        let client = MockAPIClient()
+        await client.setDefault(.failure(.offline))
+        let engine = SyncEngine(apiClient: client, container: resources.controller.container)
+        let downloads = DownloadManager(
+            resources: resources,
+            apiClient: client,
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: UUID().uuidString))
+        )
+        await engine.start(userId: accountID)
+
+        let quiesce = SessionAccountWorkQuiesce(syncEngine: engine, downloads: downloads)
+
+        // Bounded: a quiesce that never returns is itself the failure this
+        // ordering exists to prevent, so the lane fails rather than hangs.
+        let finished = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await quiesce.quiesceAccountWork()
+                // Brief requirement 5: a drain queued for this account AFTER the
+                // deletion must not fire. The row is written post-quiesce, as a
+                // late writer would, and the engine is asked to drain it.
+                await MainActor.run {
+                    resources.controller.mainContext.insert(PendingMutation(
+                        userId: accountID,
+                        kindRaw: MutationKind.progressCursor.rawValue,
+                        payloadJSON: "{}"
+                    ))
+                    try? resources.controller.mainContext.save()
+                }
+                await engine.drainPendingWork(userId: accountID)
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(20))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        #expect(finished, "the live quiesce did not return within 20s")
+
+        // Nothing was posted for the account, and the row is still on the device
+        // rather than dropped: quiesced is not the same as drained.
+        #expect(await client.recordedEndpoints.isEmpty)
+        #expect(try resources.controller.mainContext.fetchCount(
+            FetchDescriptor<PendingMutation>()
+        ) == 1)
+        // And the manager the erasure calls next is still able to delete: a
+        // `pause()` here would make `deleteAllBookDownloads` throw `.inactive`
+        // and turn the quiesce into a failed download purge.
+        try await downloads.deleteAllBookDownloads(userId: accountID)
     }
 
     @Test("sign-out keeps using the retaining wipe, not the erasure")
