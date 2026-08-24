@@ -38,6 +38,11 @@ public actor FakeSocialRepository: SocialRepository {
     /// default: recorded durably, nothing claimed about the server.
     private var simulatedServerAnswer: SafetyDeliveryState = .queued
     private let forcedError: AppError?
+    /// Fails the safety WRITES only — block, unblock, report — while reads keep
+    /// working, which is the shape of the failure a surface has to survive: the
+    /// screen is up, the gift or the partner is on it, and the action the user
+    /// just took could not be written down.
+    private let safetyError: AppError?
 
     /// Every `UpdateSettingsBody` that `updateSettings` has been called with, in order.
     public private(set) var recordedUpdates: [UpdateSettingsBody] = []
@@ -51,6 +56,13 @@ public actor FakeSocialRepository: SocialRepository {
     /// Reports submitted via ``submitReport`` (for test assertions).
     public private(set) var recordedReports: [(targetUserId: String?, reason: ReportReason)] = []
 
+    /// What each report named as CONTENT, in the same order.
+    ///
+    /// Separate from ``recordedReports`` so the surfaces that report a piece of
+    /// content rather than a person — a gift, whose sender the deployed backend
+    /// declines to identify — can be checked for naming the thing they reported.
+    public private(set) var recordedReportContent: [(contentId: String?, contentType: String?)] = []
+
     public init(
         profile: OwnProfile = OwnProfile.preview,
         badges: [BadgeItem] = BadgeItem.previewList,
@@ -61,6 +73,7 @@ public actor FakeSocialRepository: SocialRepository {
         blockedUserIds: Set<String> = [],
         blockedPersonNames: [String: String] = [:],
         referralProfile: ReferralProfile = ReferralProfile.preview,
+        safetyError: AppError? = nil,
         error: AppError? = nil
     ) {
         self.profile = profile
@@ -74,6 +87,7 @@ public actor FakeSocialRepository: SocialRepository {
             BlockedPersonLabel(name: $0, blockedAt: Date(timeIntervalSince1970: 1_700_000_000))
         }
         self.referralProfile = referralProfile
+        self.safetyError = safetyError
         self.forcedError = error
     }
 
@@ -190,6 +204,7 @@ public actor FakeSocialRepository: SocialRepository {
                 code: gift.code,
                 giftType: gift.giftType,
                 senderDisplayName: gift.senderDisplayName,
+                senderUserId: gift.senderUserId,
                 status: .claimed,
                 createdAt: gift.createdAt,
                 expiresAt: gift.expiresAt
@@ -207,6 +222,7 @@ public actor FakeSocialRepository: SocialRepository {
             code: code,
             giftType: giftType,
             senderDisplayName: profile.displayName,
+            senderUserId: profile.userId,
             status: .pending,
             createdAt: nil,
             expiresAt: nil
@@ -300,14 +316,14 @@ public actor FakeSocialRepository: SocialRepository {
     // MARK: - Safety
 
     public func blockUser(userId: String) async throws {
-        if let err = forcedError { throw err }
+        if let err = forcedError ?? safetyError { throw err }
         blockedUserIds.insert(userId)
         unsettledUnblocks.remove(userId)
         blockStates[userId] = simulatedServerAnswer
     }
 
     public func unblockUser(userId: String) async throws {
-        if let err = forcedError { throw err }
+        if let err = forcedError ?? safetyError { throw err }
         blockedUserIds.remove(userId)
         blockStates[userId] = simulatedServerAnswer
         // Mirrors the live roster: an unblock the server has not confirmed keeps
@@ -367,8 +383,9 @@ public actor FakeSocialRepository: SocialRepository {
         reason: ReportReason,
         details: String?
     ) async throws -> String {
-        if let err = forcedError { throw err }
+        if let err = forcedError ?? safetyError { throw err }
         recordedReports.append((targetUserId: targetUserId, reason: reason))
+        recordedReportContent.append((contentId: contentId, contentType: contentType))
         let key = "fake-report-\(recordedReports.count)"
         reportStates[key] = simulatedServerAnswer
         storedLatestReportKey = key

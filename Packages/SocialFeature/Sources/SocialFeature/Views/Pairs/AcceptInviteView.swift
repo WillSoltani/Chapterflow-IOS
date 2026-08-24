@@ -17,8 +17,22 @@ public struct AcceptInviteView: View {
     private let model: PairsModel
 
     @State private var code: String
-    @State private var acceptedPair: ReadingPair?
-    @State private var showSuccess = false
+    /// Local presentation state for the two safety sheets.
+    ///
+    /// Deliberately not ``PairsModel/reportTarget`` / ``PairsModel/blockTarget``:
+    /// those drive sheets owned by ``PairsView``, which is the view PRESENTING
+    /// this one, and a presenter cannot raise a second sheet while this one is
+    /// up. The actions still run through the same model methods, so the block
+    /// and the report are the same work, filed the same way.
+    @State private var isPresentingReport = false
+    @State private var isPresentingBlock = false
+    /// Whether THIS screen accepted the invite it is confirming.
+    ///
+    /// The model holds the accepted partner so blocking can clear it, and that
+    /// outlives a swiped-away sheet — without this, re-opening Enter Invite Code
+    /// would greet the user with a confirmation for an acceptance they finished
+    /// with minutes ago.
+    @State private var didAccept = false
     @Environment(\.dismiss) private var dismiss
 
     public init(model: PairsModel, initialCode: String) {
@@ -50,9 +64,24 @@ public struct AcceptInviteView: View {
                 Button("Cancel") { dismiss() }
             }
         }
-        .sheet(isPresented: $showSuccess) {
+        .sheet(isPresented: successSheetBinding) {
             successSheet
         }
+    }
+
+    /// The confirmation is on screen exactly while the model has somebody to
+    /// confirm. Blocking that person clears it, so the sheet cannot outlive the
+    /// name it was showing.
+    private var successSheetBinding: Binding<Bool> {
+        Binding(
+            get: { didAccept && model.acceptedPair != nil },
+            set: {
+                if !$0 {
+                    didAccept = false
+                    model.dismissAcceptedPair()
+                }
+            }
+        )
     }
 
     // MARK: - Header
@@ -168,6 +197,16 @@ public struct AcceptInviteView: View {
 
     // MARK: - Success sheet
 
+    /// What the confirmation's context menu and its VoiceOver actions say.
+    ///
+    /// Built here so the affordances can be asserted without a rendered
+    /// hierarchy — this sheet names a person the user has never met, and the
+    /// remedy for that has to be provably on it.
+    static func safetyActionLabels(for pair: ReadingPair) -> (block: String, report: String) {
+        let who = pair.partnerDisplayName ?? "Partner"
+        return (block: "Block \(who)", report: "Report \(who)")
+    }
+
     private var successSheet: some View {
         VStack(spacing: .cfSpacing24) {
             Image(systemName: "person.2.fill")
@@ -179,16 +218,18 @@ public struct AcceptInviteView: View {
                     .font(.cfTitle2)
                     .foregroundStyle(Color.cfLabel)
 
-                if let pair = acceptedPair {
-                    Text("You and \(pair.partnerDisplayName ?? "your partner") can now see each other's progress.")
-                        .font(.cfBody)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .multilineTextAlignment(.center)
+                if let pair = model.acceptedPair {
+                    partnerLine(pair)
                 }
             }
 
+            if let error = model.safetyError {
+                errorBanner(error)
+            }
+
             Button("Done") {
-                showSuccess = false
+                didAccept = false
+                model.dismissAcceptedPair()
                 dismiss()
             }
             .buttonStyle(.borderedProminent)
@@ -196,15 +237,92 @@ public struct AcceptInviteView: View {
         }
         .padding(.cfSpacing32)
         .presentationDetents([.medium])
+        .sheet(isPresented: $isPresentingReport) { reportSheet }
+        .sheet(isPresented: $isPresentingBlock) { blockSheet }
+    }
+
+    /// The sentence that names the new partner — and, on the same element, the
+    /// two remedies for it. Same affordances as the pairs list row: a context
+    /// menu for discovery and touch, and VoiceOver actions that reach them
+    /// without one.
+    private func partnerLine(_ pair: ReadingPair) -> some View {
+        let labels = Self.safetyActionLabels(for: pair)
+        return Text(
+            "You and \(pair.partnerDisplayName ?? "your partner") can now see each other's progress."
+        )
+        .font(.cfBody)
+        .foregroundStyle(Color.cfSecondaryLabel)
+        .multilineTextAlignment(.center)
+        .contextMenu {
+            Button(role: .destructive) {
+                isPresentingBlock = true
+            } label: {
+                Label(labels.block, systemImage: "hand.raised")
+            }
+            Button(role: .destructive) {
+                isPresentingReport = true
+            } label: {
+                Label(labels.report, systemImage: "flag")
+            }
+        }
+        .accessibilityActions {
+            Button("Block") { isPresentingBlock = true }
+            Button("Report") { isPresentingReport = true }
+        }
+    }
+
+    /// Closes on a report that was written down and stays open, showing the
+    /// error, on one that was not — ``ReportView`` dismisses itself only on
+    /// Cancel, so a caller that never closes it would leave a filed report's
+    /// sheet up and invite the user to file the same report twice.
+    @ViewBuilder
+    private var reportSheet: some View {
+        if let pair = model.acceptedPair {
+            ReportView(
+                displayName: pair.partnerDisplayName,
+                errorMessage: model.safetyError,
+                onSubmit: { reason, details in
+                    if await model.report(
+                        partnerId: pair.partnerId, reason: reason, details: details
+                    ) {
+                        isPresentingReport = false
+                    }
+                },
+                onCancel: { isPresentingReport = false; model.dismissSafetyError() }
+            )
+        }
+    }
+
+    /// The block sheet stays open on a block that was not written down and says
+    /// so, rather than closing on an action that did not happen.
+    @ViewBuilder
+    private var blockSheet: some View {
+        if let pair = model.acceptedPair {
+            BlockConfirmationView(
+                displayName: pair.partnerDisplayName,
+                errorMessage: model.safetyError,
+                isLoading: model.isSubmittingBlock,
+                onBlock: {
+                    Task {
+                        if await model.block(
+                            partnerId: pair.partnerId,
+                            displayName: pair.partnerDisplayName
+                        ) {
+                            isPresentingBlock = false
+                        }
+                    }
+                },
+                onCancel: { isPresentingBlock = false; model.dismissSafetyError() }
+            )
+        }
     }
 
     // MARK: - Actions
 
     private func performAccept() async {
         do {
-            let pair = try await model.acceptInvite(code: code)
-            acceptedPair = pair
-            showSuccess = true
+            _ = try await model.acceptInvite(code: code)
+            didAccept = true
         } catch let appError as AppError {
             model.operationError = appError.errorDescription ?? appError.code
         } catch {

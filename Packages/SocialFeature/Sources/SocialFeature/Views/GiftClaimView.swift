@@ -14,6 +14,7 @@ public struct GiftClaimView: View {
 
     @State private var model: GiftModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var fieldFocused: Bool
 
     private let onClaimed: (() -> Void)?
@@ -40,13 +41,47 @@ public struct GiftClaimView: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
-                .toolbar { closeButton }
+                .toolbar {
+                    closeButton
+                    safetyMenu
+                }
         }
         .task {
             // Auto-preview when launched from a deep link with a code.
             if !model.codeInput.isEmpty {
                 await model.previewGift(code: model.codeInput)
+            } else {
+                await model.refreshSafetyState()
             }
+        }
+        // The drain that settles a report runs outside this sheet and finishes
+        // without telling it, so coming back to the foreground is the moment to
+        // ask again — and a block placed on another screen has to take effect
+        // here too.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await model.refreshSafetyState() }
+        }
+        .sheet(isPresented: $model.isPresentingReport) {
+            ReportView(
+                displayName: model.senderDisplayNameOnScreen,
+                errorMessage: model.safetyError,
+                onSubmit: { reason, details in
+                    await model.reportGift(reason: reason, details: details)
+                },
+                onCancel: { model.isPresentingReport = false; model.dismissSafetyError() }
+            )
+        }
+        // The block sheet is what answers for a failed block: it stays open and
+        // says so. Nothing else on this screen renders `safetyError`.
+        .sheet(isPresented: $model.isPresentingBlock) {
+            BlockConfirmationView(
+                displayName: model.senderDisplayNameOnScreen,
+                errorMessage: model.safetyError,
+                isLoading: model.isSubmittingBlock,
+                onBlock: { Task { await model.blockSender() } },
+                onCancel: { model.isPresentingBlock = false; model.dismissSafetyError() }
+            )
         }
     }
 
@@ -182,11 +217,15 @@ public struct GiftClaimView: View {
                         .font(.cfTitle2)
                         .foregroundStyle(Color.cfLabel)
 
-                    if let sender = gift.senderDisplayName {
-                        Text("From \(sender)")
-                            .font(.cfBody)
-                            .foregroundStyle(Color.cfSecondaryLabel)
-                    }
+                    senderSection
+                }
+
+                if Self.showsReportBanner(model.lastReportState) {
+                    SafetyDeliveryBanner(
+                        state: model.lastReportState,
+                        subject: "Report",
+                        onRetry: { Task { await model.retryLastReport() } }
+                    )
                 }
 
                 giftPreviewCard(gift)
@@ -229,6 +268,92 @@ public struct GiftClaimView: View {
             .padding(.vertical, .cfSpacing32)
         }
         .background(Color.cfGroupedBackground)
+    }
+
+    // MARK: - Who it is from
+
+    /// What the preview says about the sender, and why it may say no name.
+    ///
+    /// A static function so the rule can be asserted without a rendered
+    /// hierarchy: the name of somebody the user blocked must not reach the
+    /// screen, and a test that read only the model would pass over a view that
+    /// still printed it.
+    static func senderLine(for attribution: GiftSenderAttribution) -> String {
+        if let name = attribution.renderableDisplayName { return "From \(name)" }
+        return attribution.isBlocked ? "From someone you blocked" : "From a ChapterFlow reader"
+    }
+
+    /// The sentence under it, when the screen owes the user an explanation for
+    /// a name it did not print. `nil` when there is nothing to explain.
+    static func senderNote(for attribution: GiftSenderAttribution) -> String? {
+        switch attribution {
+        case .identified:
+            return nil
+        case .blocked:
+            return "Their name is hidden because you blocked them. "
+                + "You can unblock them in Settings › Blocked People."
+        case .unattributed:
+            // Says what is true of this device, not of the company: the server
+            // knows who sent it and declines to say, so no name is shown here.
+            return "Gift codes don't identify their sender, so no name is shown here."
+        }
+    }
+
+    /// Whether the report banner is on screen for a given delivery state.
+    /// A function of the state so the rule is checkable without rendering.
+    static func showsReportBanner(_ state: SafetyDeliveryState) -> Bool {
+        state != .unknown
+    }
+
+    private var senderSection: some View {
+        VStack(spacing: .cfSpacing4) {
+            Text(Self.senderLine(for: model.senderAttribution))
+                .font(.cf(.body))
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .multilineTextAlignment(.center)
+
+            if let note = Self.senderNote(for: model.senderAttribution) {
+                Text(note)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfTertiaryLabel)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        // The same two affordances the pairs list carries, on the surface that
+        // renders this person's content: a context menu for discovery and touch,
+        // and the VoiceOver actions that reach them without one.
+        .contextMenu { safetyMenuItems }
+        .accessibilityActions {
+            if model.canBlockSender {
+                Button("Block") { model.isPresentingBlock = true }
+            }
+            if model.isSenderBlocked {
+                Button("Unblock") { Task { await model.unblockSender() } }
+            }
+            Button("Report this gift") { model.isPresentingReport = true }
+        }
+    }
+
+    @ViewBuilder
+    private var safetyMenuItems: some View {
+        if model.isSenderBlocked {
+            Button {
+                Task { await model.unblockSender() }
+            } label: {
+                Label("Unblock", systemImage: "person.badge.plus")
+            }
+        } else if model.canBlockSender {
+            Button(role: .destructive) {
+                model.isPresentingBlock = true
+            } label: {
+                Label("Block", systemImage: "hand.raised")
+            }
+        }
+        Button(role: .destructive) {
+            model.isPresentingReport = true
+        } label: {
+            Label("Report this gift", systemImage: "flag")
+        }
     }
 
     private func giftPreviewCard(_ gift: Gift) -> some View {
@@ -351,6 +476,25 @@ public struct GiftClaimView: View {
                 .accessibilityLabel("Close gift redemption sheet")
         }
     }
+
+    /// The remedy this surface owes for rendering a stranger's content, in the
+    /// place every other full screen in the package puts it.
+    @ToolbarContentBuilder
+    private var safetyMenu: some ToolbarContent {
+        if model.showsSafetyMenu {
+            ToolbarItem(placement: .primaryAction) {
+                SafetyMenuButton(
+                    displayName: model.senderDisplayNameOnScreen,
+                    isBlocked: model.isSenderBlocked,
+                    canBlock: model.canBlockSender,
+                    isLoading: model.isSubmittingBlock,
+                    onBlockTapped: { model.isPresentingBlock = true },
+                    onUnblockTapped: { Task { await model.unblockSender() } },
+                    onReportTapped: { model.isPresentingReport = true }
+                )
+            }
+        }
+    }
 }
 
 // MARK: - Previews
@@ -372,6 +516,14 @@ public struct GiftClaimView: View {
 
 #Preview("GiftClaimView — deep link (code pre-filled)") {
     GiftClaimView(code: "GIFT0001", repository: FakeSocialRepository.withPendingGift)
+}
+
+#Preview("GiftClaimView — from a blocked sender (anonymised)") {
+    GiftClaimView(code: "GIFT0001", repository: FakeSocialRepository.withGiftFromBlockedSender)
+}
+
+#Preview("GiftClaimView — sender not identified by the server") {
+    GiftClaimView(code: "ANON0001", repository: FakeSocialRepository.withUnattributedGift)
 }
 
 #Preview("GiftClaimView — already claimed") {

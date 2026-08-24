@@ -1356,3 +1356,74 @@ not on that path and cannot be put on it.
 - A moderation queue a human actually reads, so `status: "received"` means something.
 - Two iOS user-content surfaces still have no report/block affordance — `GiftClaimView` and
   `AcceptInviteView`. That is an iOS follow-up, not backend work, and is routed separately.
+  **Closed by WP-SAFE-03 (below), except for the one backend field it names.**
+
+---
+
+## Addendum — the gift preview names a sender it will not identify (WP-SAFE-03, 2026-08-24)
+
+**Status:** ONE FIELD ROUTED TO A BACKEND PACKAGE. The iOS surfaces are closed and honest against
+the deployed contract; what is routed is a single response field, plus two `contentType` tags for
+the report route above. Evidence class: static, from the deployed-revision backend source at
+`ef6f6a7ee` (`app/app/api/book/me/gifts/[code]/route.ts`) plus iOS source and package tests.
+
+### What WP-SAFE-03 closed
+
+Both surfaces WP-SAFE-02 named now carry the same two affordances as the pairs list — a context
+menu and VoiceOver actions, plus the toolbar `SafetyMenuButton` on the full-screen gift sheet —
+filing through the SAME machinery: `SafetyJournal`, the `safetyBlock` / `safetyReport` mutation
+kinds, the direction-qualified `block:` / `unblock:` acknowledgement subjects, and the Blocked
+People surface, where a block placed from either surface is listed under the display name that
+surface rendered and can be undone.
+
+`AcceptInviteView`'s post-accept confirmation is fully served: the pair record carries
+`partnerId`, so the partner it names can be blocked and reported, and blocking clears the
+confirmation that was naming them. (The invite door itself was already shut by WP-SAFE-02:
+`PairsModel.acceptInvite` refuses an invite from a blocked person and says why.)
+
+### The finding — a gift carries a name and no identity
+
+`GET /book/me/gifts/{code}` returns `senderName` and deliberately no id ("Returns only the giver's
+chosen display name (never their email or id)"). A block is keyed on a user id. So for a gift, this
+device is handed a stranger's free-text display name that it **cannot check against the blocked
+set** — which is precisely how a blocked person could put their chosen name back on the screen of
+somebody who blocked them, by sending them a gift code.
+
+Unknown is not empty (AGENTS §15). A name this device cannot attribute is therefore not printed:
+
+| What the gift carries | What the screen says | What it offers |
+|---|---|---|
+| a sender id the account has not blocked | "From `<name>`" | block, unblock, report |
+| a sender id the account HAS blocked | "From someone you blocked", with the Settings › Blocked People pointer | unblock, report |
+| no sender id (**the deployed shape today**) | "From a ChapterFlow reader", plus a line saying gift codes do not identify their sender | report only |
+
+The gift stays claimable in every row. Anonymising already removes the only thing a blocked person
+could deliver through a gift — their name — and the pairs list is refused rather than anonymised
+because a pairing is an ongoing two-way channel (nudges, progress visibility) while a gift is a
+one-shot grant with no channel back. Making a block cost the user a week of Pro would be a reason
+not to block.
+
+No Block control is offered in the third row: there would be nobody to block, nothing to add to
+Blocked People, and nothing to undo there, and a Block that hides nobody is a control that appears
+to do something and does not (AGENTS §14). Reporting stays available in all three rows, because the
+server holds `giverUserId` against the code and can act on a report that names only the code.
+
+### Consequence today, said plainly
+
+Until the field below is deployed, **every gift preview in production takes the third row**: no
+sender name is rendered and no block is offered on that surface. The `.identified` branch — the
+one that prints a name — is reachable in tests and previews and not in production. That is a
+deliberate, safe degradation of a product moment, not a claim: the alternative is printing an
+unverifiable stranger's text to a user who may have blocked them.
+
+### Routed to the backend
+
+| Route | Ask |
+|---|---|
+| `GET /book/me/gifts/{code}` | add `senderUserId` — the same id `POST /book/me/blocks` accepts — alongside `senderName`. The iOS `Gift` model accepts the id under `senderUserId`, `giverUserId` or `senderId`, and the name under `senderName` or `senderDisplayName` (pinned by `GiftSenderWireTests`), so shipping the field under any of those spellings turns the sender name back on and lights up block/unblock on the gift surface with no client change. A per-recipient opaque handle is acceptable only if `POST /book/me/blocks` accepts it. |
+| `POST /book/moderation/reports` | accept `contentType: "gift"` (with `contentId` = the gift code and a possibly-null `targetUserId`) in addition to `"public_profile"` and `"reading_pair"`, and resolve the giver from the code server-side. |
+
+Alternatively the server may filter for the viewer — omit `senderName` when the signed-in
+recipient has blocked the giver — which is the same class of server-only obligation as the
+push-fan-out filter above. It does not remove the need for `senderUserId` if a user is ever to be
+able to block a gift sender at all.

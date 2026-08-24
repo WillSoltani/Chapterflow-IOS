@@ -31,6 +31,16 @@ public final class PairsModel {
     /// Set while accepting an invite.
     public var isAccepting: Bool = false
 
+    /// The partner named by the post-accept confirmation, or `nil` when there is
+    /// nothing to confirm.
+    ///
+    /// Held here rather than in ``AcceptInviteView``'s own state because the
+    /// confirmation is a surface that renders another person's display name, and
+    /// what it may say about them has to move when the user acts: blocking from
+    /// that sheet must stop it naming them at once, and a rule kept in a view's
+    /// `@State` can be neither driven nor proven.
+    public private(set) var acceptedPair: ReadingPair?
+
     /// Error message surfaced by accept / nudge / unpair operations.
     public var operationError: String?
 
@@ -150,8 +160,13 @@ public final class PairsModel {
         } else {
             pairs.append(pair)
         }
+        acceptedPair = pair
         return pair
     }
+
+    /// Retires the post-accept confirmation. The partnership is untouched — this
+    /// closes a sheet, it does not undo an accept.
+    public func dismissAcceptedPair() { acceptedPair = nil }
 
     // MARK: - Nudge
 
@@ -219,6 +234,11 @@ public final class PairsModel {
                 pairs.removeAll { $0.partnerId == partnerId }
                 hiddenByBlockCount += 1
             }
+            // The post-accept confirmation names this person. It goes with the
+            // block, on the surface the block was placed from — "blocked content
+            // disappears straight away" has to hold there too, not only on the
+            // list behind it.
+            if acceptedPair?.partnerId == partnerId { acceptedPair = nil }
             blockTarget = nil
             return true
         } catch let appError as AppError {

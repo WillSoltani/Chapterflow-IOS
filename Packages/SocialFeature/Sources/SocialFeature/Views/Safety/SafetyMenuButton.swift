@@ -10,6 +10,15 @@ public struct SafetyMenuButton: View {
 
     let displayName: String?
     let isBlocked: Bool
+    /// Whether a block can actually be placed on the person this menu is about.
+    ///
+    /// `false` where the surface knows a name but not an identity — a gift whose
+    /// sender the backend declines to identify (WP-SAFE-03). The menu then
+    /// carries the report it can genuinely file and no Block, because a Block
+    /// that could hide nobody is a control that appears to do something and does
+    /// not (AGENTS §14). Defaults to `true`: every surface that has a user id
+    /// can block them.
+    let canBlock: Bool
     let isLoading: Bool
     let onBlockTapped: () -> Void
     let onUnblockTapped: () -> Void
@@ -18,6 +27,7 @@ public struct SafetyMenuButton: View {
     public init(
         displayName: String?,
         isBlocked: Bool,
+        canBlock: Bool = true,
         isLoading: Bool = false,
         onBlockTapped: @escaping () -> Void,
         onUnblockTapped: @escaping () -> Void,
@@ -25,6 +35,7 @@ public struct SafetyMenuButton: View {
     ) {
         self.displayName = displayName
         self.isBlocked = isBlocked
+        self.canBlock = canBlock
         self.isLoading = isLoading
         self.onBlockTapped = onBlockTapped
         self.onUnblockTapped = onUnblockTapped
@@ -39,15 +50,15 @@ public struct SafetyMenuButton: View {
                 } label: {
                     Label("Unblock", systemImage: "person.badge.plus")
                 }
-            } else {
+                Divider()
+            } else if canBlock {
                 Button(role: .destructive) {
                     onBlockTapped()
                 } label: {
                     Label("Block", systemImage: "hand.raised")
                 }
+                Divider()
             }
-
-            Divider()
 
             Button(role: .destructive) {
                 onReportTapped()
@@ -79,6 +90,25 @@ public struct SafetyMenuButton: View {
                     SafetyMenuButton(
                         displayName: "Alice",
                         isBlocked: false,
+                        onBlockTapped: {},
+                        onUnblockTapped: {},
+                        onReportTapped: {}
+                    )
+                }
+            }
+    }
+}
+
+#Preview("SafetyMenuButton — report only (no blockable identity)") {
+    NavigationStack {
+        Color.clear
+            .navigationTitle("Preview")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    SafetyMenuButton(
+                        displayName: nil,
+                        isBlocked: false,
+                        canBlock: false,
                         onBlockTapped: {},
                         onUnblockTapped: {},
                         onReportTapped: {}

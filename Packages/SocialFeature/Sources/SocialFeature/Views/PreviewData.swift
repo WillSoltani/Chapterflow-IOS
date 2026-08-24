@@ -203,6 +203,7 @@ extension Gift {
         code: "GIFT0001",
         giftType: "pro_week",
         senderDisplayName: "Alice Reader",
+        senderUserId: "gift-sender-1",
         status: .pending,
         createdAt: "2026-07-03T10:00:00Z",
         expiresAt: "2026-07-10T10:00:00Z"
@@ -213,9 +214,23 @@ extension Gift {
         code: "CLMD0001",
         giftType: "pro_week",
         senderDisplayName: "Bob",
+        senderUserId: "gift-sender-2",
         status: .claimed,
         createdAt: "2026-06-01T09:00:00Z",
         expiresAt: nil
+    )
+
+    /// A gift whose sender the backend did not identify — the DEPLOYED shape
+    /// (`GET /book/me/gifts/{code}` returns a name and no id). The surface
+    /// cannot tell whether the sender is blocked, so it names nobody.
+    public static let previewUnattributed = Gift(
+        code: "ANON0001",
+        giftType: "pro_week",
+        senderDisplayName: "Alice Reader",
+        senderUserId: nil,
+        status: .pending,
+        createdAt: "2026-07-03T10:00:00Z",
+        expiresAt: "2026-07-10T10:00:00Z"
     )
 
     /// A gift that has expired.
@@ -247,6 +262,27 @@ extension FakeSocialRepository {
             profile: .preview,
             badges: BadgeItem.previewList,
             gifts: ["GIFT0001": .previewPending]
+        )
+    }
+
+    /// Repository with a gift from somebody the user has blocked — the state
+    /// where the preview stays claimable and says no name at all.
+    public static var withGiftFromBlockedSender: FakeSocialRepository {
+        FakeSocialRepository(
+            profile: .preview,
+            badges: BadgeItem.previewList,
+            gifts: ["GIFT0001": .previewPending],
+            blockedUserIds: ["gift-sender-1"],
+            blockedPersonNames: ["gift-sender-1": "Alice Reader"]
+        )
+    }
+
+    /// Repository with a gift whose sender the backend did not identify.
+    public static var withUnattributedGift: FakeSocialRepository {
+        FakeSocialRepository(
+            profile: .preview,
+            badges: BadgeItem.previewList,
+            gifts: ["ANON0001": .previewUnattributed]
         )
     }
 
