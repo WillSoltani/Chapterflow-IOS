@@ -257,6 +257,35 @@ struct AccountErasureTests {
         #expect(!receipt.isComplete)
     }
 
+    /// `.downloads` used to be appended to `erased` whenever
+    /// `deleteAllBookDownloads` returned without throwing. It swallows every
+    /// per-book outcome with `try?` and throws only when the manager itself is
+    /// inactive, so a run in which every single book failed to delete returned
+    /// normally and produced a COMPLETE receipt — the entry surface then told
+    /// the user "its data removed from this device" over gigabytes of audio and
+    /// chapter payloads that were still there. The claim is now a re-read.
+    @Test("downloads are reported erased only when the store says they are gone")
+    @MainActor
+    func downloadsErasureIsMeasuredNotClaimed() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
+        let resources = try await loader.load(storageNamespace: "account-erasure-dl")
+        let erasure = LiveAccountErasure(
+            resources: resources,
+            downloads: SilentlyFailingDownloads(),
+            defaultsSuites: [try #require(
+                UserDefaults(suiteName: "test.erasure.dl.\(UUID().uuidString)")
+            )]
+        )
+
+        let receipt = await erasure.eraseAccountData(accountID: "account-a")
+
+        #expect(receipt.failed == [.downloads])
+        #expect(!receipt.erased.contains(.downloads))
+        #expect(!receipt.isComplete)
+    }
+
     @Test("without a download provider the files are reported unerased, never erased")
     @MainActor
     func missingDownloadProviderFailsHonestly() async throws {
@@ -293,6 +322,21 @@ private final class StubDownloads: DownloadInfoProviding, @unchecked Sendable {
     func deleteAllBookDownloads(userId: String) async throws {
         if failing { throw StubDownloadError.refused }
     }
+}
+
+/// The shape a total download-deletion failure really has: every per-book
+/// delete failed, `deleteAllBookDownloads` swallowed all of them and returned
+/// normally, and the bytes are still on the device.
+private final class SilentlyFailingDownloads: DownloadInfoProviding, @unchecked Sendable {
+    private static let kept = DownloadedBookInfo(
+        bookId: "b1", title: "Still here", totalBytes: 2_000_000_000, downloadedAt: nil
+    )
+    func downloadedBooks(userId: String) async -> [DownloadedBookInfo] { [Self.kept] }
+    func storedDownloads(userId: String) async -> [DownloadedBookInfo] { [Self.kept] }
+    func totalUsedBytes(userId: String) async -> Int64 { Self.kept.totalBytes }
+    func isDownloaded(bookId: String, userId: String) async -> Bool { true }
+    func deleteBookDownload(bookId: String, userId: String) async throws {}
+    func deleteAllBookDownloads(userId: String) async throws {}
 }
 
 private enum StubDownloadError: Error { case refused }

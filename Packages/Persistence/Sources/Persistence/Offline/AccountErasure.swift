@@ -136,12 +136,7 @@ public final class LiveAccountErasure: AccountErasing {
     /// other left the account's reading tone, theme, font scale, audio speed,
     /// daily goal and key-value rows on the device.
     public static func productionDefaultsSuites() -> [UserDefaults] {
-        var suites: [UserDefaults] = []
-        if let group = UserDefaults(suiteName: AppGroup.identifier) {
-            suites.append(group)
-        }
-        suites.append(.standard)
-        return suites
+        AccountDefaultsPurge.productionSuites()
     }
 
     public init(
@@ -169,10 +164,9 @@ public final class LiveAccountErasure: AccountErasing {
         // the `CachedBookDownload` rows the store wipe below deletes; erasing
         // the rows first would strand the bytes with nothing left to find them.
         if let downloads {
-            do {
-                try await downloads.deleteAllBookDownloads(userId: accountID)
+            if await eraseDownloads(downloads, accountID: accountID) {
                 erased.append(.downloads)
-            } catch {
+            } else {
                 failed.append(.downloads)
             }
         } else {
@@ -202,6 +196,40 @@ public final class LiveAccountErasure: AccountErasing {
         return AccountErasureReceipt(erased: erased.sorted(), failed: failed.sorted())
     }
 
+    /// Removes this account's downloads and returns whether the device is
+    /// measurably clear of them.
+    ///
+    /// A clean return from `deleteAllBookDownloads` is NOT evidence. The manager
+    /// throws only when it is itself inactive and swallows every per-book
+    /// outcome with `try?`, so a run in which each book's delete failed —
+    /// because the session permit was quiesced, or the background store threw —
+    /// returns exactly like a run that removed everything. Claiming `.downloads`
+    /// on that return is how the entry surface came to say "its data removed
+    /// from this device" over gigabytes of audio and chapter payloads that were
+    /// still there. This is the largest store the erasure owns, so it gets the
+    /// same treatment ``purgeAccountDefaults()`` gets: re-read, then claim.
+    ///
+    /// Both re-read questions are asked because they answer different halves:
+    /// ``DownloadInfoProviding/storedDownloads(userId:)`` lists the records that
+    /// own bytes, ``DownloadInfoProviding/totalUsedBytes(userId:)`` sums EVERY
+    /// record, and a residue visible to either one is residue.
+    private func eraseDownloads(
+        _ downloads: any DownloadInfoProviding,
+        accountID: String
+    ) async -> Bool {
+        do {
+            try await downloads.deleteAllBookDownloads(userId: accountID)
+        } catch {
+            // An inactive manager deleted nothing and cannot be asked what is
+            // left either: its inventory answers empty for the same reason it
+            // refused, and an unanswerable store is never a cleared one.
+            return false
+        }
+        let remaining = await downloads.storedDownloads(userId: accountID)
+        let remainingBytes = await downloads.totalUsedBytes(userId: accountID)
+        return remaining.isEmpty && remainingBytes == 0
+    }
+
     /// Removes every `UserDefaults` key this account owns — the
     /// `account.<storageNamespace>.` presentation prefix used by
     /// `KeyValueStore`, `AppPreferences` and `DailyGoalStore`, and the
@@ -213,19 +241,57 @@ public final class LiveAccountErasure: AccountErasing {
     /// domain this suite does not own) is reported as an unerased store rather
     /// than counted as removed.
     private func purgeAccountDefaults() -> Bool {
-        for suite in defaultsSuites {
-            for key in accountKeys(in: suite) {
+        AccountDefaultsPurge.purge(
+            namespace: resources.storageNamespace,
+            suites: defaultsSuites
+        )
+    }
+}
+
+// MARK: - Defaults sweep
+
+/// The `UserDefaults` half of an account erasure, in one place.
+///
+/// Shared by ``LiveAccountErasure`` — which runs while the account's session is
+/// still assembled — and by ``AccountStoragePurge``, which finishes a purge owed
+/// by a deletion that was interrupted, on a launch where no session exists at
+/// all. Two copies of this sweep would be two chances for one of them to miss a
+/// suite the account really writes to.
+public enum AccountDefaultsPurge {
+
+    /// Every `UserDefaults` suite an account's keys can actually be in.
+    ///
+    /// `KeyValueStore`, `AppPreferences` and `DailyGoalStore` each resolve
+    /// `UserDefaults(suiteName: AppGroup.identifier)` and fall back to
+    /// `.standard` when the group is unavailable, while the analytics-consent
+    /// store writes to `.standard` outright. Sweeping one suite and not the
+    /// other left the account's reading tone, theme, font scale, audio speed,
+    /// daily goal and key-value rows on the device.
+    public static func productionSuites() -> [UserDefaults] {
+        var suites: [UserDefaults] = []
+        if let group = UserDefaults(suiteName: AppGroup.identifier) {
+            suites.append(group)
+        }
+        suites.append(.standard)
+        return suites
+    }
+
+    /// Removes every key the namespace owns from every suite it can be in, and
+    /// returns whether a RE-READ found the device clear of them — not whether
+    /// the loop ran.
+    public static func purge(namespace: String, suites: [UserDefaults]) -> Bool {
+        for suite in suites {
+            for key in accountKeys(namespace: namespace, in: suite) {
                 suite.removeObject(forKey: key)
             }
         }
-        return defaultsSuites.allSatisfy { accountKeys(in: $0).isEmpty }
+        return suites.allSatisfy { accountKeys(namespace: namespace, in: $0).isEmpty }
     }
 
     /// This account's keys visible through one suite. A suite's search list also
     /// covers the app's own domain, so a key may be seen through more than one
     /// suite; every suite is swept, so the re-read converges either way.
-    private func accountKeys(in suite: UserDefaults) -> [String] {
-        let namespace = resources.storageNamespace
+    static func accountKeys(namespace: String, in suite: UserDefaults) -> [String] {
         let presentationPrefix = "account.\(namespace)."
         let consentKey = AccountErasureRegistry.analyticsConsentKey(namespace: namespace)
         return suite.dictionaryRepresentation().keys.filter { key in

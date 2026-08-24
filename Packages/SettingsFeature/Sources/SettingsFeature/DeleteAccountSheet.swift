@@ -54,9 +54,11 @@ struct DeleteAccountSheet: View {
             Text(block.message)
                 .font(.cfFootnote)
                 .foregroundStyle(.primary)
-                .accessibilityLabel("Account not deleted. \(block.message)")
+                .accessibilityLabel("\(block.headline). \(block.message)")
         } header: {
-            Text("Nothing was deleted")
+            // The block owns this heading: an outcome the app could not confirm
+            // must not be announced as "Nothing was deleted".
+            Text(block.headline)
                 .accessibilityAddTraits(.isHeader)
         }
     }

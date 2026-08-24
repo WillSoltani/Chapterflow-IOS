@@ -65,6 +65,10 @@ public final class AppModel {
     /// `true` while the "Saved to Notebook" confirmation banner is visible.
     public var showExtensionInboxBanner: Bool = false
 
+    /// Completes a local purge a confirmed account deletion owed but did not
+    /// finish. Read once per launch, before the session is reconciled.
+    @ObservationIgnored private let owedPurge: any AccountPurgeDebtSettling
+
     /// Guards process-long lifecycle hooks from duplicate starts.
     @ObservationIgnored private var didActivateRequiredServices = false
     @ObservationIgnored private var didStartRootServices = false
@@ -96,8 +100,10 @@ public final class AppModel {
         accountPersistenceLoader: any AccountPersistenceLoading,
         scopeBuilder injectedScopeBuilder: (@MainActor (AccountContext) async throws -> SessionScope)?,
         sessionFeatureModelsBuilder injectedSessionFeatureModelsBuilder:
-            (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil
+            (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil,
+        owedPurge: any AccountPurgeDebtSettling = LiveAccountPurgeDebtSettlement()
     ) {
+        self.owedPurge = owedPurge
         let environment = AppEnvironment(
             config: validatedConfig,
             persistence: persistence,
@@ -116,7 +122,8 @@ public final class AppModel {
             return SessionFeatureModels(
                 scopeID: scope.context.instanceID,
                 graph: graph,
-                onSignOut: { [weak model] in await model?.signOut() }
+                onSignOut: { [weak model] in await model?.signOut() },
+                onAccountDeleted: { [weak model] in await model?.signOutAfterAccountDeletion() }
             )
         }
         sessionCoordinator = SessionCoordinator(
@@ -143,7 +150,13 @@ public final class AppModel {
         environment.session.registerBackgroundRefresh()
         environment.platform.backgroundSyncCoordinator.registerBackgroundTasks()
         #endif
-        Task { [weak self] in await self?.sessionCoordinator.reconcileCurrentSession() }
+        Task { [weak self] in
+            // Before any session is reconciled: a purge owed by a deletion that
+            // was interrupted belongs to an account that is already gone, and
+            // nothing may hold its store while the directory is removed.
+            await self?.owedPurge.settleOwedPurge()
+            await self?.sessionCoordinator.reconcileCurrentSession()
+        }
     }
 
     /// Starts non-critical root services exactly once after bootstrap publishes
@@ -177,6 +190,11 @@ public final class AppModel {
     // MARK: - Session-lifecycle forwards
 
     public func signOut() async { await sessionCoordinator.signOut() }
+    /// Ends the session for an account the server confirmed deleted. See
+    /// ``SessionCoordinator/signOutAfterAccountDeletion()``.
+    public func signOutAfterAccountDeletion() async {
+        await sessionCoordinator.signOutAfterAccountDeletion()
+    }
     public func dismissSignOutFailure() { sessionCoordinator.dismissSignOutFailure() }
     func reconcileCurrentSession() async { await sessionCoordinator.reconcileCurrentSession() }
 

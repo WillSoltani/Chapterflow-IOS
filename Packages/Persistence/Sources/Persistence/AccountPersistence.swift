@@ -138,7 +138,7 @@ public struct DefaultAccountPersistenceLoader: AccountPersistenceLoading {
         )
     }
 
-    private static func productionAccountsRoot() throws -> URL {
+    static func productionAccountsRoot() throws -> URL {
         let applicationSupport = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -150,7 +150,7 @@ public struct DefaultAccountPersistenceLoader: AccountPersistenceLoading {
             .appending(path: "accounts", directoryHint: .isDirectory)
     }
 
-    fileprivate static func isValid(storageNamespace: String) -> Bool {
+    static func isValid(storageNamespace: String) -> Bool {
         guard !storageNamespace.isEmpty, storageNamespace.utf8.count <= 128 else {
             return false
         }

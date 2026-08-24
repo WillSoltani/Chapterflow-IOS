@@ -56,6 +56,25 @@ public final class SettingsModel {
     /// signed-out entry surface.
     @ObservationIgnored let lifecycleNoticeStore: any AccountLifecycleNoticeStoring
 
+    /// The device-level record of a purge a confirmed deletion still owes.
+    ///
+    /// Written before the first local removal and settled only by a receipt that
+    /// measured the device clear, so a purge interrupted by a process death or a
+    /// store that refused is completed on a later launch instead of leaving a
+    /// deleted account's data behind with nothing left that knows about it.
+    @ObservationIgnored let purgeDebtStore: any AccountPurgeDebtStoring
+
+    /// Ends the session for an account the server has DELETED.
+    ///
+    /// Separate from ``onSignOut`` because the two are not the same instruction.
+    /// An ordinary sign-out is reversible: when the provider's local sign-out
+    /// fails, the composition root deliberately hands the session back. A
+    /// deleted account has nothing to hand back to — it is gone whether or not
+    /// Cognito cleared its local session — so this closure ends the session
+    /// unconditionally. Falls back to ``onSignOut`` when a call site has not
+    /// wired the stronger teardown, so the flow still signs out.
+    @ObservationIgnored let onAccountDeleted: () async -> Void
+
     /// Stops this account's background writers — the sync drain above all — and
     /// waits for them. Runs between the server's confirmation and the local
     /// purge, so nothing can post for a deleted account or write rows back into
@@ -146,7 +165,9 @@ public final class SettingsModel {
         privacyService: PrivacySettingsService? = nil,
         accountErasure: (any AccountErasing)? = nil,
         lifecycleNoticeStore: any AccountLifecycleNoticeStoring = NoopAccountLifecycleNoticeStore(),
-        accountWorkQuiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing()
+        accountWorkQuiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing(),
+        purgeDebtStore: any AccountPurgeDebtStoring = NoopAccountPurgeDebtStore(),
+        onAccountDeleted: (() async -> Void)? = nil
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -158,6 +179,8 @@ public final class SettingsModel {
         self.accountErasure = accountErasure
         self.lifecycleNoticeStore = lifecycleNoticeStore
         self.accountWorkQuiesce = accountWorkQuiesce
+        self.purgeDebtStore = purgeDebtStore
+        self.onAccountDeleted = onAccountDeleted ?? onSignOut
         // Default to an account-scoped service that persists the consent decision
         // for this account (default OFF). Wiring `applyConsent` into the live
         // analytics facade is owned by the composition root (see WP finding).

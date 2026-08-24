@@ -22,7 +22,8 @@ final class SessionFeatureModels {
     init(
         scopeID: UUID,
         graph: SessionPrivateGraph,
-        onSignOut: @escaping () async -> Void
+        onSignOut: @escaping () async -> Void,
+        onAccountDeleted: @escaping () async -> Void
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
@@ -69,7 +70,19 @@ final class SessionFeatureModels {
             accountWorkQuiesce: SessionAccountWorkQuiesce(
                 syncEngine: graph.syncEngine,
                 downloads: graph.downloadManager
-            )
+            ),
+            // WP-ACCOUNT-02: the durable record of a purge a confirmed deletion
+            // owes. Device-level, like the notice store, because an
+            // account-prefixed key would be erased by the very purge whose
+            // completion it tracks. `AppModel` reads it at launch and finishes
+            // any purge that was interrupted.
+            purgeDebtStore: UserDefaultsAccountPurgeDebtStore(),
+            // WP-ACCOUNT-02: ending the session for an account that no longer
+            // exists. Distinct from `onSignOut` because a failed LOCAL sign-out
+            // must not hand a deleted account's session back — the permit stays
+            // closed and the signed-out entry surface, which reads the deletion
+            // notice, is reached either way.
+            onAccountDeleted: onAccountDeleted
         )
     }
 

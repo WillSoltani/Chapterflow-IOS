@@ -136,6 +136,34 @@ final class SpyAccountErasure: AccountErasing {
     }
 }
 
+/// Records the debt a confirmed deletion owes, in the order the flow writes it,
+/// so a test can prove the debt existed BEFORE the purge rather than after it.
+@MainActor
+final class SpyPurgeDebtStore: AccountPurgeDebtStoring {
+    private(set) var recorded: [AccountPurgeDebt] = []
+    private(set) var settleCount = 0
+    private var debt: AccountPurgeDebt?
+    private let log: DeletionActionLog?
+
+    init(log: DeletionActionLog? = nil) {
+        self.log = log
+    }
+
+    func record(_ debt: AccountPurgeDebt) {
+        recorded.append(debt)
+        self.debt = debt
+        log?.record("owe")
+    }
+
+    func pending() -> AccountPurgeDebt? { debt }
+
+    func settle() {
+        settleCount += 1
+        debt = nil
+        log?.record("settle")
+    }
+}
+
 @MainActor
 final class SpyLifecycleNoticeStore: AccountLifecycleNoticeStoring {
     private(set) var recorded: [AccountLifecycleNotice] = []
@@ -173,21 +201,60 @@ func rowCount(_ context: ModelContext, accountID: String) throws -> (Int, Int) {
 
 @MainActor
 func makeModel(
-    repository: FakeSettingsRepository,
+    repository: any SettingsRepository,
     accountID: String,
     erasure: (any AccountErasing)?,
     notices: any AccountLifecycleNoticeStoring,
     suite: String,
     quiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing(),
-    onSignOut: @escaping () async -> Void = {}
+    permit: SessionWorkPermit = SessionWorkPermit(),
+    debts: any AccountPurgeDebtStoring = NoopAccountPurgeDebtStore(),
+    onSignOut: @escaping () async -> Void = {},
+    onAccountDeleted: (() async -> Void)? = nil
 ) throws -> SettingsModel {
     SettingsModel(
         repository: repository,
         preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)),
         onSignOut: onSignOut,
         accountContext: try makeDeletionAccountContext(accountID: accountID),
+        workPermit: permit,
         accountErasure: erasure,
         lifecycleNoticeStore: notices,
-        accountWorkQuiesce: quiesce
+        accountWorkQuiesce: quiesce,
+        purgeDebtStore: debts,
+        onAccountDeleted: onAccountDeleted
     )
+}
+
+// MARK: - Repositories that answer the way the network really can
+
+/// A repository whose account-lifecycle call runs a side effect once the SERVER
+/// HAS COMMITTED, before the call returns — the shape of a sign-out (a second
+/// tap, or a forced sign-out from a token failure) racing an in-flight POST.
+final class RacingSignOutRepository: SettingsRepository, @unchecked Sendable {
+    // concurrency-invariant: `permit` is a `Sendable` lock-backed gate set once
+    // at construction and only read here.
+    private let permit: SessionWorkPermit
+
+    init(quiescing permit: SessionWorkPermit) {
+        self.permit = permit
+    }
+
+    func getReadingSettings() async throws -> UserReadingSettings? { nil }
+    func patchReadingSettings(_ patch: UserReadingSettings) async throws {}
+    func exportData() async throws -> Data { Data() }
+
+    func deactivateAccount() async throws { permit.quiesce() }
+    func deleteAccount() async throws { permit.quiesce() }
+}
+
+/// A repository whose account-lifecycle call is abandoned in flight: the request
+/// never produced an answer, so whether the server committed is UNKNOWN.
+final class InterruptedRepository: SettingsRepository, @unchecked Sendable {
+    func getReadingSettings() async throws -> UserReadingSettings? { nil }
+    func patchReadingSettings(_ patch: UserReadingSettings) async throws {}
+    func exportData() async throws -> Data { Data() }
+
+    func deactivateAccount() async throws { throw CancellationError() }
+    func deleteAccount() async throws { throw CancellationError() }
 }

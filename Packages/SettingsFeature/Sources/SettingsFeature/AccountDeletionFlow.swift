@@ -38,8 +38,11 @@ public struct AccountDeletionDisclosure: Sendable, Equatable {
 
 // MARK: - Blocked reasons
 
-/// Why a deletion did not happen. Every case means the same two things: the
-/// account still exists, and nothing on this device was removed.
+/// Why a deletion did not complete. Every case means the same thing about the
+/// device — nothing on it was removed — and all but one mean the same thing
+/// about the account: it is still there. ``unconfirmed`` is the exception and
+/// says so, because a request abandoned in flight leaves the server's answer
+/// genuinely unknown, and claiming otherwise would be a state nothing measured.
 public enum AccountDeletionBlock: Sendable, Equatable {
     /// The deployed route requires a sign-in within the last 10 minutes and
     /// this session's is older (`401 reauth_required`). There is no in-session
@@ -47,7 +50,8 @@ public enum AccountDeletionBlock: Sendable, Equatable {
     case needsFreshSignIn
     /// The session is not usable at all.
     case signedOut
-    /// The request could not reach a server that would confirm it.
+    /// No answer came back, so whether the server acted is unknown. Raised by
+    /// an unreachable server and by a request abandoned in flight.
     case unconfirmed(AppError)
     /// The server answered, and its answer was no.
     case refused(AppError)
@@ -69,14 +73,27 @@ public enum AccountDeletionBlock: Sendable, Equatable {
             """
         case .unconfirmed(let error):
             return """
-            We did not get a confirmation, so your account has not been deleted \
-            and nothing on this device was removed. \(error.errorDescription ?? "Try again.")
+            We did not get a confirmation, so we cannot tell whether your \
+            account was deleted, and nothing on this device was removed. \
+            \(error.errorDescription ?? "Try again.")
             """
         case .refused(let error):
             return """
             The server declined to delete your account, so nothing was removed. \
             \(error.errorDescription ?? "Try again.")
             """
+        }
+    }
+
+    /// The heading the destructive surface puts above ``message``.
+    ///
+    /// "Nothing was deleted" is a claim, and for ``unconfirmed`` it is one the
+    /// app cannot make: the request never came back, so the account's state is
+    /// unknown. The heading says which of the two situations this is.
+    public var headline: String {
+        switch self {
+        case .unconfirmed: return "We could not confirm"
+        case .needsFreshSignIn, .signedOut, .refused: return "Nothing was deleted"
         }
     }
 
