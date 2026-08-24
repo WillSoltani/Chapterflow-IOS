@@ -32,7 +32,6 @@ public struct DownloadedFile: Identifiable, Sendable, Equatable {
 /// - Enumerate downloaded books from the local `FileStore`.
 /// - Trigger data export and present a share sheet.
 /// - Handle account deactivation / deletion (calls server, then signs out).
-/// - Toggle the App Lock (Face ID) UserDefaults flag.
 @Observable
 @MainActor
 public final class SettingsModel {
@@ -77,11 +76,30 @@ public final class SettingsModel {
     public private(set) var downloadedFiles: [DownloadedFile] = []
     public private(set) var totalDownloadBytes: Int64 = 0
 
-    // MARK: - App Lock
+    // MARK: - Legacy App Lock preference (WP-LOCK-01)
 
-    public var appLockEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: "appLockEnabled") }
-        set { UserDefaults.standard.set(newValue, forKey: "appLockEnabled") }
+    /// Deletes the defaults flag left behind by the App Lock control that
+    /// shipped without an App Lock.
+    ///
+    /// The control persisted a boolean and nothing in the app ever gated on it,
+    /// so the protection a reader switched on never existed (owner decision
+    /// D2-APP-LOCK removes the control; a real App Lock is post-launch — see
+    /// `docs/ios/SECURITY-PRIVACY-AUDIT.md` §9).
+    ///
+    /// The byte is deleted rather than left inert for two reasons. It records a
+    /// consent the app never honoured, so it is evidence of nothing and must not
+    /// be inherited by a future feature as if it were a decision. And
+    /// `AuthKit.AppLockManager` — never instantiated, routed for removal in §9 —
+    /// still reads this exact key: a stale `true` plus any future wiring of that
+    /// class is a lock nobody can turn off, because the control that set it is
+    /// gone.
+    ///
+    /// Called from `init`, which the composition root runs once per authenticated
+    /// session scope, so this is a live production path and not a migration API
+    /// nothing calls (AGENTS §3). `removeObject` is a no-op when the key is
+    /// absent, which is every install but the ones this exists for.
+    static func purgeLegacyAppLockPreference(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: "appLockEnabled")
     }
 
     // MARK: - Analytics consent (CF-029)
@@ -133,6 +151,7 @@ public final class SettingsModel {
         // analytics facade is owned by the composition root (see WP finding).
         self.privacyService = privacyService
             ?? PrivacySettingsService(namespace: accountContext.storageNamespace)
+        Self.purgeLegacyAppLockPreference()
     }
 
     // MARK: - Lifecycle

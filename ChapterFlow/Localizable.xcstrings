@@ -4185,16 +4185,6 @@
         }
       }
     },
-    "Face ID / Touch ID Lock" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Face ID / Touch ID Lock"
-          }
-        }
-      }
-    },
     "Feedback queued — will arrive once you're back online" : {
       "localizations" : {
         "en" : {
@@ -7771,16 +7761,6 @@
         }
       }
     },
-    "Require Face ID or Touch ID when opening the app" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Require Face ID or Touch ID when opening the app"
-          }
-        }
-      }
-    },
     "Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through." : {
       "localizations" : {
         "en" : {
@@ -8327,16 +8307,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Search notes, highlights, tags…"
-          }
-        }
-      }
-    },
-    "Security" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Security"
           }
         }
       }

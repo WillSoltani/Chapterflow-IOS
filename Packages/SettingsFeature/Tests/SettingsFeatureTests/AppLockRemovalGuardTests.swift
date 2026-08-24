@@ -16,11 +16,18 @@
 //
 // WHAT THIS SUITE ENFORCES.
 //
-// One invariant, in the only form a package test can hold it: Settings may
-// offer a biometric-lock affordance exactly when the app composes something
-// that performs the lock. Today it offers none and composes none, so the
-// invariant holds — and when a real coordinator is wired the same guard goes
-// quiet and lets the control return. It forbids the lie, not the feature.
+// Two things. First, the invariant, in the only form a package test can hold
+// it: Settings may offer a biometric-lock affordance exactly when the app
+// composes something that performs the lock. Today it offers none and composes
+// none, so the invariant holds — and when a real coordinator is wired the same
+// guard goes quiet and lets the control return. It forbids the lie, not the
+// feature.
+//
+// Second, the flag readers of the shipped build already hold. Settings source
+// may only ever DELETE `appLockEnabled`, never read or write it, and the
+// deletion runs on the live composition path rather than in a helper nobody
+// calls. `SettingsModel.purgeLegacyAppLockPreference` says why deleting beats
+// leaving it inert.
 //
 // WHAT IT CANNOT SEE, STATED BECAUSE IT IS EASY TO OVERREAD.
 //
@@ -76,8 +83,12 @@ enum AppLockScan {
     /// Literals that render a biometric-lock affordance. A closed list.
     static let affordanceLiterals = ["Face ID", "Touch ID", "faceid"]
 
-    /// Composing the repository's only lock machinery. A closed list of one.
-    static let coordinatorConstruction = "AppLockManager("
+    /// Constructing something that can perform the lock: the residue class that
+    /// exists today, and the coordinator the post-launch package prescribes
+    /// (`docs/ios/SECURITY-PRIVACY-AUDIT.md` §9). A closed list — a coordinator
+    /// under a third name must be added here in the same commit that wires it,
+    /// or this guard will keep failing a control that is now honest.
+    static let coordinatorConstructions = ["AppLockManager(", "AppLockCoordinator("]
 
     /// Where a Settings affordance can be declared.
     static let settingsSourceRoot = "Packages/SettingsFeature/Sources"
@@ -127,7 +138,9 @@ enum AppLockScan {
     /// Places the running app composes something that can perform the lock.
     static func enforcementSites() throws -> [Site] {
         try compositionRoots.flatMap { root in
-            try lines(under: root).filter { $0.text.contains(coordinatorConstruction) }
+            try lines(under: root).filter { site in
+                coordinatorConstructions.contains { site.text.contains($0) }
+            }
         }
     }
 }
@@ -192,16 +205,41 @@ struct AppLockRemovalGuardTests {
         )
     }
 
-    // MARK: - The defect, demonstrated on the shipped API
-    //
-    // DELETED WITH THE CONTROL. This test drives `SettingsModel.appLockEnabled`
-    // directly, so it cannot outlive that property: it exists to show, at the
-    // base revision, that the switch persists a decision and that nothing in
-    // the composed app ever acts on it.
+    // MARK: - The flag already on disk
 
-    @Test("the stored App Lock preference survives a relaunch and gates nothing")
+    /// A reader of the shipped build may hold `appLockEnabled = true`. The
+    /// decision it records was made about a protection that never ran, so it is
+    /// deleted rather than kept: see `SettingsModel.purgeLegacyAppLockPreference`
+    /// for why inert is not good enough while `AuthKit.AppLockManager` still
+    /// reads the same key.
+    @Test("the purge deletes the flag a shipped build left behind")
     @MainActor
-    func storedPreferenceSurvivesAndGatesNothing() throws {
+    func purgeDeletesTheLegacyFlag() throws {
+        let suiteName = "test.applock.purge.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        defaults.set(true, forKey: AppLockScan.legacyDefaultsKey)
+        #expect(
+            defaults.object(forKey: AppLockScan.legacyDefaultsKey) != nil,
+            "the fixture must start from the state this exists for"
+        )
+
+        SettingsModel.purgeLegacyAppLockPreference(in: defaults)
+
+        #expect(
+            defaults.object(forKey: AppLockScan.legacyDefaultsKey) == nil,
+            "the flag survived the purge"
+        )
+    }
+
+    /// The purge is only honest if it runs. The composition root builds exactly
+    /// one `SettingsModel` per authenticated session scope, so constructing one
+    /// is the production path — this asserts the deletion happens there, not
+    /// only when a test calls the helper directly.
+    @Test("composing Settings purges the flag, on the live path and not on demand")
+    @MainActor
+    func composingSettingsPurgesTheLegacyFlag() throws {
         let key = AppLockScan.legacyDefaultsKey
         let previous = UserDefaults.standard.object(forKey: key)
         defer {
@@ -211,24 +249,13 @@ struct AppLockRemovalGuardTests {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
-        UserDefaults.standard.removeObject(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
 
-        let installed = try Self.makeModel()
-        #expect(installed.appLockEnabled == false, "a fresh install is unlocked")
+        _ = try Self.makeModel()
 
-        // The user switches on what Settings calls Face ID / Touch ID Lock.
-        installed.appLockEnabled = true
-
-        // Relaunch: every trace of the screen is dropped and the model is
-        // composed again from the same defaults the app reads at launch.
-        let relaunched = try Self.makeModel()
-        #expect(relaunched.appLockEnabled, "the decision the user made survives the relaunch")
-
-        // And this is the whole of what it bought them.
-        let enforcement = try AppLockScan.enforcementSites()
         #expect(
-            enforcement.isEmpty,
-            "expected the defect: nothing in the composed app performs the lock"
+            UserDefaults.standard.object(forKey: key) == nil,
+            "SettingsModel.init did not delete the flag the removed control wrote"
         )
     }
 
