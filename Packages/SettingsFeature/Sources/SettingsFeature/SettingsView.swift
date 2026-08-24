@@ -156,7 +156,6 @@ public struct SettingsView: View {
                 if pushStatus != nil {
                     pushSection
                 }
-                appLockSection
                 downloadsSection
                 syncSection
                 privacyLegalSection
@@ -397,24 +396,6 @@ public struct SettingsView: View {
                     )
                     .accessibilityLabel("Audio speed: \(String(format: "%.1f", model.preferences.audioSpeed)) times")
                 }
-            }
-        }
-    }
-
-    // MARK: - App Lock section
-
-    @ViewBuilder
-    private var appLockSection: some View {
-        if let model = settingsModel {
-            Section("Security") {
-                Toggle(isOn: Binding(
-                    get: { model.appLockEnabled },
-                    set: { model.appLockEnabled = $0 }
-                )) {
-                    Label("Face ID / Touch ID Lock", systemImage: "faceid")
-                        .foregroundStyle(Color.cfLabel)
-                }
-                .accessibilityLabel("Require Face ID or Touch ID when opening the app")
             }
         }
     }

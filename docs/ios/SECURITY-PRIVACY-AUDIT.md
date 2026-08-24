@@ -2,6 +2,10 @@
 
 **Status: ✅ SIGNED OFF** · Branch `feat/p10-13` · Pre-submission audit (feeds P10.7's App Privacy label).
 
+**Amended after sign-off:** §9 was added by WP-LOCK-01 and describes only that
+package's outcome. Sections 1–8 are unchanged apart from one stale example in
+§1's `CA92.1` line, which named a defaults key §9 deletes.
+
 This is the final security + privacy audit before App Store submission. Findings
 are reported **by reference** (`file:line`); no secret value, `.p8` content, or
 private-key block appears in this document or in git.
@@ -33,8 +37,8 @@ is never hand-edited. The script is idempotent.
 
 - **UserDefaults** (`NSPrivacyAccessedAPICategoryUserDefaults`) is the only
   required-reason category the app's own code touches.
-  - `CA92.1` — the app reads/writes its own defaults (e.g. app-lock, last-seen
-    version).
+  - `CA92.1` — the app reads/writes its own defaults (e.g. last-seen release for
+    What's New, reader preferences).
   - `1C8F.1` — the app **and** the widget/share/action extensions read/write the
     shared `group.com.chapterflow` App-Group defaults (widget snapshot state,
     extension outbox). Extensions declare only `1C8F.1`.
@@ -153,6 +157,127 @@ No package pins to an unstable branch/revision; all pin to released versions.
 
 ---
 
+## 9. Deferred: App Lock (WP-LOCK-01 · owner decision D2-APP-LOCK)
+
+### What shipped, and why it is gone
+
+Settings carried a **Security → Face ID / Touch ID Lock** toggle whose entire
+implementation was one `UserDefaults` boolean, `appLockEnabled`. Nothing the
+app runs ever read it: there was no lock coordinator, no privacy cover and no
+`LocalAuthentication` call anywhere the app composes what it runs, so the app
+opened straight into the library after background, relaunch and the app switcher
+whether the switch was on or off. (One class reads that key —
+`AuthKit.AppLockManager` — and it is never instantiated; see the routed residue.)
+
+The control announced a protection that did not exist — the exact defect
+`CF-028` recorded, and the defect class this campaign removes.
+
+**D2-APP-LOCK** resolves it: the control is removed now, a real App Lock is
+post-launch. Removed from
+`Packages/SettingsFeature/Sources/SettingsFeature/SettingsView.swift` (the
+`Security` section) and `SettingsModel.swift` (the `appLockEnabled` property).
+No consumer was left behind: `SettingsModel.appLockEnabled` had no reader in any
+package, test, UI test or script.
+
+### The flag already on disk
+
+A user of a shipped build may hold `appLockEnabled = true`. **It is deleted, not
+left inert.** `SettingsModel.purgeLegacyAppLockPreference(in:)` runs from
+`SettingsModel.init`, which the composition root calls once per authenticated
+session scope (`Packages/AppFeature/Sources/AppFeature/SessionFeatureModels.swift`).
+So the byte goes on the next launch of a signed-in app, and on the next sign-in
+otherwise — a live production path, not a migration API nothing calls.
+
+Deleted rather than left because:
+
+1. the boolean records a consent the app never honoured. The user agreed to a
+   protection that was never performed, so the record is evidence of nothing and
+   must not be inherited by a future feature as if it were a decision; and
+2. `Packages/AuthKit/Sources/AuthKit/AppLockManager.swift` still reads that exact
+   key (see the routed residue). A stale `true` plus any future wiring of that
+   class is a lock the user cannot turn off, because the control that set it is
+   gone.
+
+`Packages/SettingsFeature/Tests/SettingsFeatureTests/AppLockRemovalGuardTests.swift`
+holds both halves: in Settings source the legacy key may only ever be *removed*,
+never read or written; and Settings may offer a biometric-lock affordance only
+when the app composes something that performs the lock. The second assertion
+goes quiet on its own once a real coordinator is wired, so it defers the feature
+rather than banning it.
+
+### Routed residue — outside WP-LOCK-01's write root
+
+`Packages/AuthKit/Sources/AuthKit/AppLockManager.swift` and `AppLockView.swift`
+exist and are **never instantiated in production**: the only construction in the
+repository is `AppLockView.swift:41`, inside its own `#Preview`. They are a model
+API nothing calls (AGENTS §3). WP-LOCK-01's write root is
+`Packages/SettingsFeature` and it did not edit them; they are routed here for
+deletion — or adoption — by the package below. Two facts the next owner needs:
+
+- `AppLockManager.requiresBiometrics` reads the legacy `appLockEnabled` key. A
+  real App Lock must require a **fresh, informed enable** under a new key and
+  must never inherit the old boolean.
+- `Config/Info.plist` declares **no** `NSFaceIDUsageDescription`, so a Face ID
+  evaluation would be denied by the platform today. The purpose string is part
+  of the package below, not a leftover.
+
+Their catalog strings (`ChapterFlow is Locked`, `Unlock`, `Unlock app with Face
+ID or Touch ID`) stay in `ChapterFlow/Localizable.xcstrings` because the source
+that produces them still compiles into the app. The three strings the removed
+Settings control produced (`Security`, `Face ID / Touch ID Lock`, `Require Face
+ID or Touch ID when opening the app`) were deleted with it.
+
+### Post-launch package — App Lock, specified
+
+Not a plan to re-add a toggle. The toggle is the last thing built.
+
+**Gate.** One `AppLockCoordinator` owned by the composition root, above every
+scene. Evaluation uses `LAPolicy.deviceOwnerAuthentication` — *not*
+`.deviceOwnerAuthenticationWithBiometrics` — so the device passcode is the
+built-in fallback and a reader whose biometry fails or is unenrolled is never
+locked out of their own library. `LAContext` is reached through an injected seam
+so every branch is testable off-device.
+
+**Enable is atomic with a successful evaluation.** The preference is written
+only after `evaluatePolicy` succeeds, under a new key, with copy that states what
+the lock does and does not cover before consent. There is never an enabled flag
+without a usable policy — that state is what shipped, and it is what this
+package exists to make unrepresentable.
+
+**Policy.** States: `disabled`, `evaluating`, `locked`, `unlocked(until:)`,
+`unavailable(reason:)`, `recoveryRequired`. Lock on `scenePhase == .background`
+past a configurable grace (default 0 s; a grace is a product decision, not a
+default to be invented). The privacy cover is applied on `.inactive`, before iOS
+takes the app-switcher snapshot — not on `.background`, which is too late.
+
+**Surfaces covered.** Every window of the app, including iPad multi-window and
+any additional `UIScene`, because the cover lives above the scene rather than
+inside a feature. Explicitly **not** covered, and the copy must not imply
+otherwise: server-side data, the encrypted backup, the same account on another
+device, widget/Live Activity content, and notification previews — those are
+separate processes with their own privacy settings.
+
+**Recovery.** Biometry change (`evaluatedPolicyDomainState` differs) requires the
+passcode. `LAError.biometryLockout` routes to the passcode path.
+`LAError.userCancel` stays locked and offers a retry control that is a labelled
+button, not a biometric glyph alone (VoiceOver and Switch Control reach it).
+Protected data unavailable defers rather than unlocking. Neither biometry nor
+passcode enrolled → `unavailable(reason:)`: the preference cannot be enabled,
+and an already-enabled preference degrades to `disabled` with an explicit notice
+rather than an app nobody can open.
+
+**Platform.** `NSFaceIDUsageDescription` in `Config/Info.plist` with honest copy.
+
+**Proof it must carry.** Coordinator tests over the injected context for success,
+cancel, failure, lockout, biometry change, passcode fallback and
+protected-data-unavailable; a scene-phase test that the cover precedes the
+snapshot in both directions; a relaunch test that a locked app renders no
+library content before a successful evaluation; and an XCUI journey that fails
+rather than hangs. `AppLockRemovalGuardTests.affordanceFollowsEnforcement` then
+passes with the control restored, because the enforcement exists.
+
+---
+
 ## Sign-off checklist
 
 - [x] Privacy manifest present in app + all 5 extensions; validates (`plutil -lint`).
@@ -166,3 +291,6 @@ No package pins to an unstable branch/revision; all pin to released versions.
 - [x] Third-party manifests present (Amplify **and** Sentry).
 - [x] Dependency/license check clean (permissive licenses only).
 - [x] App-target build succeeds with manifests wired.
+- [x] No security control is offered that the app does not perform — the App Lock
+      toggle is removed and its flag deleted (§9), asserted by
+      `SettingsFeatureTests/AppLockRemovalGuardTests.swift`.
