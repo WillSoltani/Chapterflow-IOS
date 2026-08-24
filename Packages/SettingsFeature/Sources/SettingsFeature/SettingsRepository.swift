@@ -55,6 +55,26 @@ struct ReadingSettingsPatch: Encodable, Sendable {
     let settings: SettingsBlock
 }
 
+/// The answer both deployed account-lifecycle routes give
+/// (`{ success: true, redirectTo: "/auth/logout" }`).
+///
+/// `success` is read rather than assumed: a 2xx whose body does not confirm the
+/// action is not a confirmation, and returning normally from it would let the
+/// client claim something the server never said.
+struct AccountLifecycleResponse: Decodable, Sendable {
+    let success: Bool?
+
+    func requireConfirmed(action: String) throws {
+        guard success == true else {
+            throw AppError.server(
+                code: "account_\(action)_unconfirmed",
+                message: "The server did not confirm the account \(action).",
+                requestId: nil
+            )
+        }
+    }
+}
+
 // MARK: - Protocol
 
 /// Data contract for settings-related API operations.
@@ -104,15 +124,15 @@ public struct LiveSettingsRepository: SettingsRepository {
     }
 
     public func deactivateAccount() async throws {
-        struct Empty: Decodable, Sendable {}
         let endpoint = try Endpoints.deactivateAccount()
-        let _: Empty = try await client.send(endpoint)
+        let response: AccountLifecycleResponse = try await client.send(endpoint)
+        try response.requireConfirmed(action: "deactivate")
     }
 
     public func deleteAccount() async throws {
-        struct Empty: Decodable, Sendable {}
         let endpoint = try Endpoints.deleteAccount()
-        let _: Empty = try await client.send(endpoint)
+        let response: AccountLifecycleResponse = try await client.send(endpoint)
+        try response.requireConfirmed(action: "delete")
     }
 }
 
@@ -122,6 +142,9 @@ public final class FakeSettingsRepository: SettingsRepository, @unchecked Sendab
     public var stubbedSettings: UserReadingSettings?
     public var stubbedExportData: Data
     public var shouldFail: Bool
+    /// The specific failure to throw. When `nil` and `shouldFail` is set, the
+    /// fake throws ``AppError/offline`` as it always has.
+    public var failure: AppError?
     public private(set) var patchedSettings: UserReadingSettings?
     public private(set) var deactivateCalled = false
     public private(set) var deleteCalled = false
@@ -157,11 +180,13 @@ public final class FakeSettingsRepository: SettingsRepository, @unchecked Sendab
     }
 
     public func deactivateAccount() async throws {
+        if let failure { throw failure }
         if shouldFail { throw AppError.offline }
         deactivateCalled = true
     }
 
     public func deleteAccount() async throws {
+        if let failure { throw failure }
         if shouldFail { throw AppError.offline }
         deleteCalled = true
     }

@@ -1,0 +1,143 @@
+import Foundation
+import CoreKit
+import Persistence
+
+// MARK: - Disclosure
+
+/// What the user stands to lose, measured before the destructive act.
+///
+/// Every field distinguishes a measured value from an unanswerable one: `nil`
+/// means the device could not check, and the surface must say so rather than
+/// print a zero it never measured.
+public struct AccountDeletionDisclosure: Sendable, Equatable {
+    /// Writes this account made that the server has not accepted, or `nil` when
+    /// the device could not read its outbox.
+    public let unsyncedWriteCount: Int?
+    /// Books holding bytes on this device, or `nil` when downloads could not be
+    /// inventoried.
+    public let downloadedBookCount: Int?
+    /// Bytes those downloads occupy, or `nil` when they could not be measured.
+    public let downloadedBytes: Int64?
+
+    public init(
+        unsyncedWriteCount: Int?,
+        downloadedBookCount: Int?,
+        downloadedBytes: Int64?
+    ) {
+        self.unsyncedWriteCount = unsyncedWriteCount
+        self.downloadedBookCount = downloadedBookCount
+        self.downloadedBytes = downloadedBytes
+    }
+
+    /// True only when the device positively established there is unsynced work.
+    public var hasUnsyncedWork: Bool { (unsyncedWriteCount ?? 0) > 0 }
+    /// True when the outbox could not be read at all.
+    public var unsyncedWorkIsUnknown: Bool { unsyncedWriteCount == nil }
+}
+
+// MARK: - Blocked reasons
+
+/// Why a deletion did not happen. Every case means the same two things: the
+/// account still exists, and nothing on this device was removed.
+public enum AccountDeletionBlock: Sendable, Equatable {
+    /// The deployed route requires a sign-in within the last 10 minutes and
+    /// this session's is older (`401 reauth_required`). There is no in-session
+    /// step-up challenge, so the only way forward is a fresh sign-in.
+    case needsFreshSignIn
+    /// The session is not usable at all.
+    case signedOut
+    /// The request could not reach a server that would confirm it.
+    case unconfirmed(AppError)
+    /// The server answered, and its answer was no.
+    case refused(AppError)
+
+    /// The single sentence a destructive surface owes the user, per G-3: what
+    /// happened, and what it means for their account and their device.
+    public var message: String {
+        switch self {
+        case .needsFreshSignIn:
+            return """
+            Deleting an account needs a recent sign-in. Your account has not been \
+            deleted and nothing on this device was removed. Sign out, sign in \
+            again, then try once more.
+            """
+        case .signedOut:
+            return """
+            You are signed out, so nothing was deleted. Sign in again to delete \
+            your account.
+            """
+        case .unconfirmed(let error):
+            return """
+            We did not get a confirmation, so your account has not been deleted \
+            and nothing on this device was removed. \(error.errorDescription ?? "Try again.")
+            """
+        case .refused(let error):
+            return """
+            The server declined to delete your account, so nothing was removed. \
+            \(error.errorDescription ?? "Try again.")
+            """
+        }
+    }
+
+    /// Whether offering the same button again could plausibly work.
+    public var isRetryable: Bool {
+        switch self {
+        case .needsFreshSignIn, .signedOut: return false
+        case .unconfirmed, .refused: return true
+        }
+    }
+
+    /// Two reasons are the same when they are the same case carrying the same
+    /// machine error code. `AppError` is not `Equatable` (its `.decoding` case
+    /// carries an arbitrary `Error`), and its human message is not identity.
+    public static func == (lhs: AccountDeletionBlock, rhs: AccountDeletionBlock) -> Bool {
+        switch (lhs, rhs) {
+        case (.needsFreshSignIn, .needsFreshSignIn), (.signedOut, .signedOut):
+            return true
+        case let (.unconfirmed(left), .unconfirmed(right)):
+            return left.code == right.code
+        case let (.refused(left), .refused(right)):
+            return left.code == right.code
+        default:
+            return false
+        }
+    }
+
+    /// Maps a transport failure onto a reason, keeping "the server said no"
+    /// apart from "we never heard".
+    public static func from(_ error: AppError) -> AccountDeletionBlock {
+        switch error {
+        case .reauthRequired: return .needsFreshSignIn
+        case .unauthenticated: return .signedOut
+        case .offline, .verifierUnavailable, .decoding: return .unconfirmed(error)
+        default: return .refused(error)
+        }
+    }
+}
+
+// MARK: - Stage
+
+/// The one place the delete flow's truth lives.
+public enum AccountDeletionStage: Sendable, Equatable {
+    /// Nothing has been attempted.
+    case idle
+    /// The request is in flight. Nothing is deleted yet, here or on the server.
+    case requesting
+    /// Nothing happened, for a stated reason.
+    case blocked(AccountDeletionBlock)
+    /// The SERVER confirmed the deletion, and the local purge produced this
+    /// receipt. Reached only in that order.
+    case deleted(AccountErasureReceipt)
+
+    /// What the terminal surface says after a confirmed deletion.
+    public var completionMessage: String? {
+        guard case .deleted(let receipt) = self else { return nil }
+        if receipt.isComplete {
+            return "Your account has been deleted and its data removed from this device."
+        }
+        return """
+        Your account has been deleted. Some of its data could not be removed \
+        from this device; deleting the app removes what is left.
+        """
+    }
+}

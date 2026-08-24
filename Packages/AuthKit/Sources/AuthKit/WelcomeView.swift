@@ -8,6 +8,23 @@ import SwiftUI
 public struct WelcomeView: View {
     @Bindable var model: AuthFlowModel
 
+    /// The terminal state of the account-deletion and deactivation flows: signed
+    /// out, back at the entry surface, told plainly what happened.
+    private func lifecycleNoticeBanner(_ notice: AccountLifecycleNotice) -> some View {
+        VStack(spacing: 10) {
+            Text(notice.message)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isStaticText)
+            Button("OK") { model.dismissLifecycleNotice() }
+                .font(.footnote.weight(.semibold))
+                .accessibilityLabel("Dismiss the confirmation")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             Spacer()
@@ -37,6 +54,11 @@ public struct WelcomeView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
+
+            if let notice = model.lifecycleNotice {
+                lifecycleNoticeBanner(notice)
+                    .padding(.top, 32)
             }
 
             Spacer().frame(height: 60)

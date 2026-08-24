@@ -31,7 +31,9 @@ public struct DownloadedFile: Identifiable, Sendable, Equatable {
 /// - Surface the user's email from the stored id_token JWT.
 /// - Enumerate downloaded books from the local `FileStore`.
 /// - Trigger data export and present a share sheet.
-/// - Handle account deactivation / deletion (calls server, then signs out).
+/// - Run the account lifecycle: deactivation (reversible, erases nothing) and
+///   deletion (server first, then a complete local purge). Both live in
+///   `SettingsModel+AccountDeletion.swift`.
 /// - Toggle the App Lock (Face ID) UserDefaults flag.
 @Observable
 @MainActor
@@ -39,11 +41,20 @@ public final class SettingsModel {
 
     // MARK: - Dependencies
 
-    private let repository: any SettingsRepository
+    let repository: any SettingsRepository
     let preferences: AppPreferences
-    private let onSignOut: () async -> Void
-    private let workPermit: SessionWorkPermit
+    let onSignOut: () async -> Void
+    let workPermit: SessionWorkPermit
     private let readingSettingsJournal: any ReadingSettingsJournaling
+
+    /// The local half of account deletion. Absent means this model cannot erase
+    /// anything, and the delete flow reports an uncleared device rather than
+    /// claiming one it never touched.
+    @ObservationIgnored let accountErasure: (any AccountErasing)?
+
+    /// Carries a confirmed lifecycle outcome across the sign-out boundary to the
+    /// signed-out entry surface.
+    @ObservationIgnored let lifecycleNoticeStore: any AccountLifecycleNoticeStoring
 
     /// Authoritative, account-scoped analytics-consent service (CF-029). Owns the
     /// persisted consent decision (default OFF) for this account and, once the
@@ -53,7 +64,7 @@ public final class SettingsModel {
     // MARK: - Async state
 
     public private(set) var isLoading = false
-    public private(set) var error: AppError?
+    public internal(set) var error: AppError?
 
     // MARK: - Export
 
@@ -64,7 +75,14 @@ public final class SettingsModel {
 
     public var showDeactivateConfirm = false
     public var showDeleteConfirm = false
-    public private(set) var isDangerousOperationInProgress = false
+    public internal(set) var isDangerousOperationInProgress = false
+
+    /// Where the delete flow actually is. Nothing else may imply a deletion.
+    public internal(set) var deletionStage: AccountDeletionStage = .idle
+
+    /// What the user is about to lose, measured before they confirm. `nil` until
+    /// ``prepareDeletion()`` has run.
+    public internal(set) var deletionDisclosure: AccountDeletionDisclosure?
 
     // MARK: - Downloads (new SwiftData-backed)
 
@@ -119,7 +137,9 @@ public final class SettingsModel {
         accountContext: AccountContext,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         readingSettingsJournal: any ReadingSettingsJournaling = NoopReadingSettingsJournal(),
-        privacyService: PrivacySettingsService? = nil
+        privacyService: PrivacySettingsService? = nil,
+        accountErasure: (any AccountErasing)? = nil,
+        lifecycleNoticeStore: any AccountLifecycleNoticeStoring = NoopAccountLifecycleNoticeStore()
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -128,6 +148,8 @@ public final class SettingsModel {
         self.accountContext = accountContext
         self.workPermit = workPermit
         self.readingSettingsJournal = readingSettingsJournal
+        self.accountErasure = accountErasure
+        self.lifecycleNoticeStore = lifecycleNoticeStore
         // Default to an account-scoped service that persists the consent decision
         // for this account (default OFF). Wiring `applyConsent` into the live
         // analytics facade is owned by the composition root (see WP finding).
@@ -304,68 +326,6 @@ public final class SettingsModel {
                 exportData = data
                 showShareSheet = true
             }
-        } catch is CancellationError {
-            return
-        } catch let appErr as AppError {
-            try? workPermit.commit(ticket) {
-                error = appErr
-            }
-        } catch {
-            try? workPermit.commit(ticket) {
-                self.error = .offline
-            }
-        }
-    }
-
-    // MARK: - Deactivate
-
-    public func confirmDeactivate() async {
-        guard !isDangerousOperationInProgress else { return }
-        guard let ticket = try? workPermit.begin() else { return }
-        try? workPermit.commit(ticket) {
-            isDangerousOperationInProgress = true
-            error = nil
-        }
-        defer {
-            try? workPermit.commit(ticket) {
-                isDangerousOperationInProgress = false
-            }
-        }
-        do {
-            try await repository.deactivateAccount()
-            try workPermit.validate(ticket)
-            await onSignOut()
-        } catch is CancellationError {
-            return
-        } catch let appErr as AppError {
-            try? workPermit.commit(ticket) {
-                error = appErr
-            }
-        } catch {
-            try? workPermit.commit(ticket) {
-                self.error = .offline
-            }
-        }
-    }
-
-    // MARK: - Delete
-
-    public func confirmDelete() async {
-        guard !isDangerousOperationInProgress else { return }
-        guard let ticket = try? workPermit.begin() else { return }
-        try? workPermit.commit(ticket) {
-            isDangerousOperationInProgress = true
-            error = nil
-        }
-        defer {
-            try? workPermit.commit(ticket) {
-                isDangerousOperationInProgress = false
-            }
-        }
-        do {
-            try await repository.deleteAccount()
-            try workPermit.validate(ticket)
-            await onSignOut()
         } catch is CancellationError {
             return
         } catch let appErr as AppError {

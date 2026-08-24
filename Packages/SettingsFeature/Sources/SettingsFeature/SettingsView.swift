@@ -196,6 +196,9 @@ public struct SettingsView: View {
                     set: { settingsModel?.showDeleteConfirm = $0 }
                 ),
                 isLoading: settingsModel?.isDangerousOperationInProgress ?? false,
+                disclosure: settingsModel?.deletionDisclosure,
+                stage: settingsModel?.deletionStage ?? .idle,
+                onPrepare: { await settingsModel?.prepareDeletion() },
                 onConfirm: { await settingsModel?.confirmDelete() }
             )
         }
@@ -208,7 +211,12 @@ public struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your account will be paused. Sign in again to reactivate it.")
+            Text("""
+            Your account is paused and you are signed out. Sign in again to \
+            reactivate it. Nothing is deleted. A subscription bought on the web \
+            stops renewing at the end of the current period; an App Store \
+            subscription is managed in the App Store.
+            """)
         }
     }
 
@@ -518,7 +526,7 @@ public struct SettingsView: View {
                 }
                 .disabled(model.isDangerousOperationInProgress)
                 .accessibilityLabel("Deactivate account")
-                .accessibilityHint("Temporarily pauses your account. You can reactivate by signing in.")
+                .accessibilityHint("Pauses your account and signs you out. Sign in again to reactivate it.")
 
                 Button(role: .destructive) {
                     model.showDeleteConfirm = true
@@ -527,11 +535,14 @@ public struct SettingsView: View {
                 }
                 .disabled(model.isDangerousOperationInProgress)
                 .accessibilityLabel("Delete account permanently")
-                .accessibilityHint("Opens a confirmation screen before deleting")
+                .accessibilityHint("Opens a confirmation screen that shows what you would lose")
             } header: {
                 Text("Danger Zone")
             } footer: {
-                Text("Deletion is permanent and immediately signs you out.")
+                Text("""
+                Deactivating is reversible. Deleting is not: it closes the \
+                account for good and clears this device.
+                """)
                     .foregroundStyle(.secondary)
             }
         }

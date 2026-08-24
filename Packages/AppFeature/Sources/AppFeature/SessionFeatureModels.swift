@@ -1,5 +1,7 @@
+import AuthKit
 import EngagementFeature
 import Foundation
+import Persistence
 import SettingsFeature
 import SyncEngine
 
@@ -47,7 +49,18 @@ final class SessionFeatureModels {
             ),
             // Real consent seam (WP-WIRE-02): the toggle reaches the live
             // analytics facade instead of the default no-op applyConsent.
-            privacyService: graph.privacyService
+            privacyService: graph.privacyService,
+            // WP-ACCOUNT-02: the local half of account deletion. Built from this
+            // account's own resource bundle and download manager, so the purge
+            // reaches this account's store, its download files and its
+            // `UserDefaults` namespace — and can reach no other account's.
+            accountErasure: LiveAccountErasure(
+                resources: graph.persistence,
+                downloads: graph.downloadManager
+            ),
+            // Carries the confirmed outcome across the sign-out boundary to the
+            // signed-out entry surface, which `AuthFlowModel` reads once.
+            lifecycleNoticeStore: UserDefaultsAccountLifecycleNoticeStore()
         )
     }
 

@@ -84,6 +84,22 @@ public final class AuthFlowModel {
     /// Wired by `AppRootView` to `AppModel.enterGuestMode()`.
     public var onBrowseAsGuest: (() -> Void)?
 
+    // MARK: - Account lifecycle confirmation
+
+    /// The plain confirmation for a lifecycle change the server confirmed just
+    /// before this surface appeared — the terminal state of the delete and
+    /// deactivate flows, which end here with the session gone.
+    ///
+    /// Taken once at construction: the account's own storage no longer exists by
+    /// now, and a confirmation that came back on a later launch would be
+    /// describing something that already finished.
+    public private(set) var lifecycleNotice: AccountLifecycleNotice?
+
+    /// Dismisses the confirmation once the user has seen it.
+    public func dismissLifecycleNotice() {
+        lifecycleNotice = nil
+    }
+
     // MARK: - Loading / feedback
 
     public var isLoading = false
@@ -121,11 +137,14 @@ public final class AuthFlowModel {
     public init(
         authService: AuthService,
         sessionManager: SessionManager,
-        gateContext: String? = nil
+        gateContext: String? = nil,
+        lifecycleNoticeStore: any AccountLifecycleNoticeStoring
+            = UserDefaultsAccountLifecycleNoticeStore()
     ) {
         self.authService = authService
         self.sessionManager = sessionManager
         self.gateContext = gateContext
+        self.lifecycleNotice = lifecycleNoticeStore.takePending()
     }
 
     // MARK: - Navigation helpers
