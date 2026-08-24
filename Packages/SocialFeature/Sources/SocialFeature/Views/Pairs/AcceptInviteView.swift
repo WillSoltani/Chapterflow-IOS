@@ -197,14 +197,18 @@ public struct AcceptInviteView: View {
 
     // MARK: - Success sheet
 
-    /// What the confirmation's context menu and its VoiceOver actions say.
+    /// Who the confirmation's context-menu items name.
     ///
-    /// Built here so the affordances can be asserted without a rendered
-    /// hierarchy — this sheet names a person the user has never met, and the
-    /// remedy for that has to be provably on it.
-    static func safetyActionLabels(for pair: ReadingPair) -> (block: String, report: String) {
-        let who = pair.partnerDisplayName ?? "Partner"
-        return (block: "Block \(who)", report: "Report \(who)")
+    /// The SUBJECT is built here so the affordance can be asserted without a
+    /// rendered hierarchy — this sheet names a person the user has never met,
+    /// and the remedy for that has to be provably on it. The LABELS are not:
+    /// pre-building `"Block \(who)"` as `String` hands `Label(_:systemImage:)`
+    /// its verbatim initialiser, so the copy reaches no catalog and the
+    /// committed `Block %@` / `Report %@` keys go unused. Interpolating the
+    /// subject inside the literal below keeps the pairs list's own keys — which
+    /// is what "reuse the SAFE-02 machinery exactly" means for its strings too.
+    static func safetyActionSubject(for pair: ReadingPair) -> String {
+        pair.partnerDisplayName ?? "Partner"
     }
 
     private var successSheet: some View {
@@ -246,7 +250,7 @@ public struct AcceptInviteView: View {
     /// menu for discovery and touch, and VoiceOver actions that reach them
     /// without one.
     private func partnerLine(_ pair: ReadingPair) -> some View {
-        let labels = Self.safetyActionLabels(for: pair)
+        let who = Self.safetyActionSubject(for: pair)
         return Text(
             "You and \(pair.partnerDisplayName ?? "your partner") can now see each other's progress."
         )
@@ -257,12 +261,12 @@ public struct AcceptInviteView: View {
             Button(role: .destructive) {
                 isPresentingBlock = true
             } label: {
-                Label(labels.block, systemImage: "hand.raised")
+                Label("Block \(who)", systemImage: "hand.raised")
             }
             Button(role: .destructive) {
                 isPresentingReport = true
             } label: {
-                Label(labels.report, systemImage: "flag")
+                Label("Report \(who)", systemImage: "flag")
             }
         }
         .accessibilityActions {

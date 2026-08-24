@@ -49,9 +49,16 @@ struct BlockedGiftSenderTests {
 
         #expect(model.senderAttribution == .blocked(userID: "sender-9"))
         let line = GiftClaimView.senderLine(for: model.senderAttribution)
+        // `.from` is the only case that carries a name at all, so pinning the
+        // case is the whole leak closed — stricter than the substring check it
+        // replaces, which a second blocked-sender name would have passed.
         #expect(
-            !line.contains("Mallory"),
+            line == .blocked,
             "a blocked person's display name came back through the gift door: \(line)"
+        )
+        #expect(
+            GiftClaimView.senderNote(for: line) != nil,
+            "the screen dropped a name and said nothing about why"
         )
         #expect(model.senderDisplayNameOnScreen == nil)
     }
@@ -90,9 +97,10 @@ struct BlockedGiftSenderTests {
 
         #expect(model.senderAttribution == .unattributed)
         #expect(model.senderDisplayNameOnScreen == nil)
-        #expect(!GiftClaimView.senderLine(for: model.senderAttribution).contains("Mallory"))
+        let line = GiftClaimView.senderLine(for: model.senderAttribution)
+        #expect(line == .unnamed, "the screen named a sender it cannot check: \(line)")
         #expect(
-            GiftClaimView.senderNote(for: model.senderAttribution) != nil,
+            GiftClaimView.senderNote(for: line) != nil,
             "the screen dropped a name and said nothing about why"
         )
     }
@@ -106,7 +114,11 @@ struct BlockedGiftSenderTests {
 
         #expect(model.senderAttribution == .identified(userID: "sender-9", displayName: "Mallory"))
         #expect(model.senderDisplayNameOnScreen == "Mallory")
-        #expect(GiftClaimView.senderLine(for: model.senderAttribution).contains("Mallory"))
+        let line = GiftClaimView.senderLine(for: model.senderAttribution)
+        #expect(line == .from("Mallory"))
+        // Nothing was withheld, so there is nothing to explain — the note is
+        // the screen's apology for a missing name, not decoration.
+        #expect(GiftClaimView.senderNote(for: line) == nil)
     }
 }
 
@@ -428,13 +440,34 @@ struct AcceptedPartnerSafetyTests {
         let named = try #require(model.acceptedPair)
         #expect(named.partnerId == accepted.partnerId)
 
-        let labels = AcceptInviteView.safetyActionLabels(for: named)
+        let subject = AcceptInviteView.safetyActionSubject(for: named)
         let partnerName = try #require(named.partnerDisplayName)
-        // Without this the two checks below would pass on an empty string —
-        // a label that names nobody is not the affordance being asserted.
+        // Without this the check below would pass on an empty string — a label
+        // that names nobody is not the affordance being asserted.
         #expect(!partnerName.isEmpty)
-        #expect(labels.block.contains(partnerName))
-        #expect(labels.report.contains(partnerName))
+        // The subject is what the view interpolates into `Block %@` / `Report
+        // %@`, so pinning it exactly pins both labels — and it is stricter than
+        // the `contains` checks it replaces.
+        #expect(subject == partnerName)
+    }
+
+    /// A pair the backend named nobody still gets both actions, addressed to
+    /// somebody — an empty subject would render "Block " and name no one.
+    @Test("an unnamed partner still has a subject the actions can address")
+    func unnamedPartnerStillHasASubject() {
+        let anonymous = ReadingPair(
+            partnerId: "partner-anon",
+            partnerDisplayName: nil,
+            partnerAvatarUrl: nil,
+            partnerAvatarEmoji: nil,
+            partnerTier: .reader,
+            partnerCurrentStreak: 0,
+            partnerBooksFinished: 0,
+            status: .active,
+            pairedAt: nil
+        )
+
+        #expect(AcceptInviteView.safetyActionSubject(for: anonymous) == "Partner")
     }
 
     @Test("blocking from the confirmation stops it naming them, and reaches Blocked People")
