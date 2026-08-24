@@ -336,8 +336,13 @@ struct GiftSafetyAffordanceTests {
         let repo = repositoryWith(sent)
         let model = GiftModel(repository: repo)
         await model.previewGift(code: sent.code)
+        model.isPresentingReport = true
 
         #expect(await model.reportGift(reason: .harassment, details: "unwanted"))
+
+        // The sheet closes on work that was written down — otherwise it stays up
+        // over a filed report and invites the user to file it a second time.
+        #expect(!model.isPresentingReport, "the report sheet stayed up over a filed report")
 
         let reports = await repo.recordedReports
         #expect(reports.count == 1)
@@ -376,9 +381,14 @@ struct GiftSafetyAffordanceTests {
         let repo = FakeSocialRepository(gifts: [sent.code: sent], safetyError: .offline)
         let model = GiftModel(repository: repo)
         await model.previewGift(code: sent.code)
+        model.isPresentingReport = true
 
         #expect(await model.reportGift(reason: .harassment, details: "") == false)
 
+        #expect(
+            model.isPresentingReport,
+            "the sheet closed on a report that was never written down"
+        )
         #expect(model.safetyError != nil)
         #expect(model.lastReportState == .unknown, "an unrecorded report claimed a delivery state")
         #expect(await repo.recordedReports.isEmpty)
