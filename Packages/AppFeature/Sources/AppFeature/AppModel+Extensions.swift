@@ -62,6 +62,7 @@ extension AppModel {
     private func publish(_ summary: CaptureImportSummary) {
         captureImport = summary
         capturedItems = sessionCoordinator.activeCaptureDestination?.inbox.all() ?? []
+        showCaptureBanner = !summary.isEmpty
         // Counts only. A capture's content, its source and its id are the
         // reader's; none of them goes to the log.
         log.notice(

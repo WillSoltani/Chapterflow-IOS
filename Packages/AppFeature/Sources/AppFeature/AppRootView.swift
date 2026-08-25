@@ -103,6 +103,11 @@ public struct AppRootView: View {
                     return
                 }
                 model.replayPendingNavigationRequest()
+                // A cold launch reaches `.active` before the account's scope
+                // does, so that pass had no account to import into and held
+                // every row. Drain again the moment there IS one, or a capture
+                // made while the app was closed waits for a second foreground.
+                model.importStagedCaptures()
                 presentHandoffIfReady()   // replays a Handoff queued before scope was active
                 if !model.pendingAuthIntent.isNone {
                     Task { await model.replayPendingIntent { readingFlow = $0 } }
@@ -437,30 +442,9 @@ public struct AppRootView: View {
         }
         // Queued-action confirmation toast shown when an offline write is enqueued.
         .offlineQueuedToast(isPresented: $showQueuedToast)
-        // Captures banner: what the last extension-outbox drain actually did.
-        // Tapping it opens the screen where each capture's standing is stated.
-        .overlay(alignment: .top) {
-            if let summary = model.captureImport, !summary.isEmpty {
-                ExtensionInboxBanner(summary: summary) { model.showCapturedItems = true }
-                    .padding(.top, .cfSpacing8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.spring, value: model.captureImport)
-        // Captures: imported captures plus every row still held, and why.
-        .sheet(isPresented: Binding(
-            get: { model.showCapturedItems },
-            set: { model.showCapturedItems = $0 }
-        )) {
-            CapturedItemsView(
-                summary: model.captureImport,
-                captures: model.capturedItems,
-                hasSignedInAccount: model.hasActiveMatchingSessionScope,
-                onPlaceConfirmed: { model.placeConfirmedCapture(id: $0) },
-                onRetry: { model.retryHeldCaptures() },
-                onDone: { model.showCapturedItems = false }
-            )
-        }
+        // The captures banner and the screen it opens. Defined in
+        // `CapturedItemsView.swift`: this file is at the 600-line ceiling.
+        .capturesSurface(model: model)
         // Notification inbox — presented by the bell button in the Home toolbar
         // or by a chapterflow://notifications deep link.
         .sheet(isPresented: Binding(

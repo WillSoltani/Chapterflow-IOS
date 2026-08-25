@@ -117,7 +117,11 @@ struct CapturedItemsView: View {
         } header: {
             Text("In your captures")
         } footer: {
-            Text("Saved to this account on this device. Open one to file it into a book.")
+            // Says where they are, and stops. Filing a capture into a specific
+            // book needs a book and a chapter the capture does not carry, and
+            // that decision (D2-NOTEBOOK-SCOPE) is not made — so nothing here
+            // offers it, and nothing here implies it happened.
+            Text("Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can.")
         }
     }
 
@@ -162,18 +166,27 @@ struct CapturedItemsView: View {
     /// one has no business destroying it.
     private func quarantineSection(_ summary: CaptureImportSummary) -> some View {
         Section {
-            Label(
-                summary.payloadIsUnreadable
-                    ? "Some saved items can't be read"
-                    : "^[\(summary.quarantinedRowCount) saved item](inflect: true) can't be read",
-                systemImage: "exclamationmark.triangle"
-            )
-            .font(.cfFootnote)
+            // Built as Text so the string stays a LocalizedStringKey: the
+            // `Label(_:systemImage:)` String overload would ship the inflection
+            // markup to the reader verbatim.
+            Label {
+                Text(quarantineMessage(summary)).font(.cfFootnote)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
         } header: {
             Text("Kept, not readable")
         } footer: {
             Text("This version of ChapterFlow doesn't recognise them. They're left exactly as they are — nothing was deleted — and a later version may be able to open them.")
         }
+    }
+
+    /// Counts what can be counted and says so; an unwalkable payload has no
+    /// count to give, and claiming one would be inventing it.
+    private func quarantineMessage(_ summary: CaptureImportSummary) -> LocalizedStringKey {
+        summary.payloadIsUnreadable
+            ? "Some saved items can't be read"
+            : "^[\(summary.quarantinedRowCount) saved item](inflect: true) can't be read"
     }
 }
 
@@ -301,6 +314,51 @@ struct HeldCaptureGroup: Identifiable {
             return "ChapterFlow couldn't file these yet, so it left them exactly as they were. Nothing was lost and nothing was duplicated — trying again picks up the same item."
         case .stillClearing:
             return "These are in your captures. ChapterFlow hasn't been able to clear them from the share queue yet and will try again — they won't be added twice."
+        }
+    }
+}
+
+// MARK: - Presentation
+
+extension View {
+
+    /// Mounts the captures banner and the screen it opens.
+    ///
+    /// Lives here rather than inline in `AppRootView` because that file is at
+    /// the 600-line ceiling — the rule is to extract, never to raise it — and
+    /// because the banner and the screen it leads to are one surface.
+    @MainActor
+    func capturesSurface(model: AppModel) -> some View {
+        overlay(alignment: .top) {
+            if let summary = model.captureImport, model.showCaptureBanner {
+                ExtensionInboxBanner(summary: summary) {
+                    model.showCaptureBanner = false
+                    model.showCapturedItems = true
+                }
+                .padding(.top, .cfSpacing8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .task {
+                    // A receipt fades; a request does not. See
+                    // `AppModel.showCaptureBanner`.
+                    guard !summary.needsAttention else { return }
+                    try? await Task.sleep(for: .seconds(5))
+                    withAnimation(.spring) { model.showCaptureBanner = false }
+                }
+            }
+        }
+        .animation(.spring, value: model.showCaptureBanner)
+        .sheet(isPresented: Binding(
+            get: { model.showCapturedItems },
+            set: { model.showCapturedItems = $0 }
+        )) {
+            CapturedItemsView(
+                summary: model.captureImport,
+                captures: model.capturedItems,
+                hasSignedInAccount: model.hasActiveMatchingSessionScope,
+                onPlaceConfirmed: { model.placeConfirmedCapture(id: $0) },
+                onRetry: { model.retryHeldCaptures() },
+                onDone: { model.showCapturedItems = false }
+            )
         }
     }
 }

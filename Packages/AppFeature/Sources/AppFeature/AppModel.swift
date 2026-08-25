@@ -71,6 +71,15 @@ public final class AppModel {
     /// `true` while the captures screen is presented.
     public var showCapturedItems: Bool = false
 
+    /// `true` while the banner reporting the last drain is on screen.
+    ///
+    /// It is the only way into the captures screen this package owns, so it
+    /// does not time out while something is waiting on the reader — a held
+    /// capture that flashed past for four seconds would be a capture they never
+    /// learn about. A drain that only imported does time out: that one is a
+    /// receipt, not a request.
+    public var showCaptureBanner: Bool = false
+
     /// Completes a local purge a confirmed account deletion owed but did not
     /// finish. Read once per launch, before the session is reconciled.
     @ObservationIgnored private let owedPurge: any AccountPurgeDebtSettling
@@ -221,6 +230,7 @@ public final class AppModel {
         captureImport = nil
         capturedItems = []
         showCapturedItems = false
+        showCaptureBanner = false
     }
 
     // MARK: - Session-lifecycle forwards

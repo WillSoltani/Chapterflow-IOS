@@ -373,6 +373,56 @@ struct ExtensionCaptureImportTests {
         #expect(storage.readOutboxData() == Data("{".utf8))
     }
 
+    // MARK: - Account lifecycle
+
+    /// Deleting the account takes its captures with it.
+    ///
+    /// The inbox lives under the account's `account.<storageNamespace>.` prefix
+    /// precisely so the erasure that already sweeps that prefix reaches it. This
+    /// test is what proves the prefix is the one the purge actually sweeps,
+    /// rather than a plausible-looking string beside it.
+    @Test("erasing the account removes the captures it imported")
+    func accountErasureRemovesImportedCaptures() {
+        let namespace = "account-v1-\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: "test.erasure.\(UUID().uuidString)")!
+        let inbox = ImportedCaptureInbox(
+            store: KeyValueStore(defaults: suite, keyPrefix: "account.\(namespace).")
+        )
+        #expect(inbox.insert(ImportedCapture(staged: staged(id: "cap-1"), importedAt: Date()))
+            == .imported)
+
+        #expect(AccountDefaultsPurge.purge(namespace: namespace, suites: [suite]))
+        #expect(inbox.all().isEmpty)
+        #expect(!inbox.contains(id: "cap-1"))
+    }
+
+    /// Signing out is not erasing. The captures are the reader's work and they
+    /// are still owed when the same account signs back in.
+    @Test("signing out and back in leaves the account's captures intact")
+    func signOutRetainsImportedCaptures() {
+        let (outbox, _) = makeOutbox([staged(id: "cap-1")])
+        let suite = UserDefaults(suiteName: "test.signout.\(UUID().uuidString)")!
+        let store = KeyValueStore(defaults: suite, keyPrefix: "account.ns.")
+        let permit = SessionWorkPermit()
+        let session = CaptureImportDestination(
+            fingerprint: accountAFingerprint,
+            inbox: ImportedCaptureInbox(store: store),
+            permit: permit
+        )
+        #expect(ExtensionCaptureImporter(outbox: outbox).drain(into: session).importedCount == 1)
+
+        // Sign out: the scope is invalidated and the graph goes away.
+        permit.invalidate()
+
+        // The same account signs in again — a NEW scope over the same storage.
+        let resumed = CaptureImportDestination(
+            fingerprint: accountAFingerprint,
+            inbox: ImportedCaptureInbox(store: KeyValueStore(defaults: suite, keyPrefix: "account.ns.")),
+            permit: SessionWorkPermit()
+        )
+        #expect(resumed.inbox.all().map(\.id) == ["cap-1"])
+    }
+
     // MARK: - Ordering
 
     /// The whole package in one assertion: the destination is written before the
