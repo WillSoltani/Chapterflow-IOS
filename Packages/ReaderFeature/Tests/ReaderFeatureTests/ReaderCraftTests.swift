@@ -219,10 +219,14 @@ struct ReaderCitationJumpTests {
         #expect(ReaderCitationJump.washDuration == .seconds(2))
     }
 
-    /// The wash's state is in the accessibility tree, so a UI lane can assert it
-    /// without reading pixels — and it is on the column, never on the washed
-    /// block, whose identifier is how `JourneyRobot.placement(of:)` finds a
-    /// chapter block by its text.
+    /// The wash's two states have two distinct names, carried on the column and
+    /// never on the washed block, whose identifier is how
+    /// `JourneyRobot.placement(of:)` finds a chapter block by its text.
+    ///
+    /// **What this does not claim.** That a UI lane can read them. See
+    /// ``ReaderCitationJump/Wash/columnAccessibilityIdentifier`` — the identifier
+    /// is applied to a view that is deliberately not an accessibility element,
+    /// and no journey can reach a wash anyway.
     @Test("the wash reports its state through the reading column's identifier")
     func washStateIsReadableFromTheAccessibilityTree() {
         var jump = ReaderCitationJump()

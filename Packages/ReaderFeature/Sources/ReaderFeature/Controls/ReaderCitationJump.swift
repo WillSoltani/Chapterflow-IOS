@@ -124,13 +124,21 @@ public struct ReaderCitationJump: Equatable, Sendable {
         public var isWashing: Bool { blockIndex != nil }
 
         /// The accessibility identifier the reading column carries while this is
-        /// the state — the wash's state, said in the accessibility tree so a UI
-        /// lane can assert it without reading pixels.
+        /// the state — the wash's state, said on the view rather than only in a
+        /// value type.
         ///
         /// Deliberately on the *column* rather than on the washed block: the
         /// block's own identifier is how `JourneyRobot.placement(of:)` finds a
         /// chapter block by its text, and overwriting it would break the
         /// position journeys to decorate a highlight.
+        ///
+        /// **No UI lane asserts it, and it is not known that one could.** It is
+        /// applied by ``ReaderCitationWashState`` to a view that is deliberately
+        /// not an accessibility element — the reasoning is there — and no journey
+        /// can reach a wash to begin with, because nothing in the product opens a
+        /// citation jump (``ReaderControlsModel/jumpToCitation(blockIndex:)``,
+        /// "REPORTED CONFLICT"). What is graded here is that the state has two
+        /// distinct names; that is all this string currently earns.
         public var columnAccessibilityIdentifier: String {
             isWashing ? "reader.column.wash.on" : "reader.column.wash.off"
         }
