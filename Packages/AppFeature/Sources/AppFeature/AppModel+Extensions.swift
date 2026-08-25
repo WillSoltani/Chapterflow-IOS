@@ -60,6 +60,27 @@ extension AppModel {
         publish(await importer.placeConfirmed(captureID: id, into: destination))
     }
 
+    /// Drops one capture the reader chose to remove, and redraws from the store.
+    ///
+    /// The only delete in the capture surface, and the only way to make room in
+    /// a full inbox: ``ImportedCaptureLimits`` refuses rather than evicts, so
+    /// without this a reader at the ceiling met a "Try Again" that could never
+    /// once succeed. Runs inside the scope's permit for the same reason every
+    /// other capture write does — a sign-out landing here must not write into
+    /// the account that follows.
+    ///
+    /// The list is re-read from the store afterwards rather than adjusted in
+    /// memory. A removal the store refused therefore leaves the capture on
+    /// screen, which is the truth: it is still held.
+    public func removeImportedCapture(id: String) {
+        guard let destination = sessionCoordinator.activeCaptureDestination,
+              let ticket = try? destination.permit.begin() else { return }
+        _ = try? destination.permit.commit(ticket) {
+            destination.inbox.remove(id: id)
+        }
+        capturedItems = destination.inbox.all()
+    }
+
     /// Retries the captures a previous pass could not place, exactly as they
     /// were staged. A retry may only claim what THIS attempt confirmed, so it
     /// runs the whole import again rather than reusing the last verdict.

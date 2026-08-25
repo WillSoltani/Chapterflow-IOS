@@ -27,6 +27,9 @@ struct CapturedItemsView: View {
     /// Whether an account is signed in to import into at all.
     let hasSignedInAccount: Bool
     let onPlaceConfirmed: (String) -> Void
+    /// Drops one capture the reader no longer wants. The ONLY thing in the app
+    /// that deletes a capture, and the only way to make room in a full inbox.
+    let onRemove: (String) -> Void
     let onRetry: () -> Void
     let onDone: () -> Void
 
@@ -169,6 +172,17 @@ struct CapturedItemsView: View {
                     capturedAt: capture.capturedAt
                 )
             }
+            // The only delete in the surface, and it is the reader's.
+            // Without it this list was append-only under a ceiling that refuses
+            // rather than evicts — correct — but with no way to make room, so a
+            // full inbox turned the "Try Again" below into a control that could
+            // never once succeed. `.onDelete` also gives VoiceOver the standard
+            // delete action, so the affordance is not swipe-only.
+            .onDelete { offsets in
+                for index in offsets where captures.indices.contains(index) {
+                    onRemove(captures[index].id)
+                }
+            }
         } header: {
             Text("In your captures")
         } footer: {
@@ -176,7 +190,7 @@ struct CapturedItemsView: View {
             // book needs a book and a chapter the capture does not carry, and
             // that decision (D2-NOTEBOOK-SCOPE) is not made — so nothing here
             // offers it, and nothing here implies it happened.
-            Text("Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can.")
+            Text("Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can. Swipe one away to remove it.")
         }
     }
 
@@ -336,7 +350,7 @@ struct HeldCaptureGroup: Identifiable {
             return HeldCaptureGroup(
                 id: kind.rawValue,
                 title: title(kind),
-                explanation: explanation(kind),
+                explanation: explanation(kind, members),
                 captures: members,
                 isRetryable: members.contains(where: \.isRetryable)
             )
@@ -367,7 +381,8 @@ struct HeldCaptureGroup: Identifiable {
         }
     }
 
-    private static func explanation(_ kind: Kind) -> LocalizedStringKey {
+    private static func explanation(_ kind: Kind, _ members: [HeldCapture]) -> LocalizedStringKey {
+        if kind == .failed { return failureExplanation(members) }
         switch kind {
         case .signedOut:
             return "These are still on this device. Sign in and ChapterFlow will file them into your account."
@@ -384,10 +399,40 @@ struct HeldCaptureGroup: Identifiable {
         case .unattributed:
             return "ChapterFlow couldn't tell which account was signed in when these were captured, so it won't guess. Add one to the account signed in now, or leave it and decide later."
         case .failed:
-            return "ChapterFlow couldn't file these yet, so it left them exactly as they were. Nothing was lost and nothing was duplicated — trying again picks up the same item."
+            return failureExplanation(members)
         case .stillClearing:
             return "These are in your captures. ChapterFlow hasn't been able to clear them from the share queue yet and will try again — they won't be added twice."
         }
+    }
+
+    /// The sentence a refused import gets, read from the refusals themselves.
+    ///
+    /// One sentence for every failure was wrong in both directions. It said
+    /// "trying again picks up the same item" over a FULL inbox, where trying
+    /// again could not work until the reader made room and nothing told them
+    /// they could — and over an UNREADABLE one, where it could not work at all
+    /// and the button is now correctly absent (``HeldCapture/isRetryable``).
+    /// A mixed group keeps the general sentence: it has at least one member a
+    /// plain retry can still resolve.
+    private static func failureExplanation(_ members: [HeldCapture]) -> LocalizedStringKey {
+        let failures = members.compactMap { member -> CaptureImportFailure? in
+            guard case .importFailed(let failure) = member.reason else { return nil }
+            return failure
+        }
+        guard !failures.isEmpty else { return generalFailureExplanation }
+        if failures.allSatisfy({ $0 == .inboxFull || $0 == .inboxTooLarge }) {
+            return "Your captures are full, so ChapterFlow left these exactly as they were — nothing was lost. Remove a few items from your captures above to make room, then try again."
+        }
+        if failures.allSatisfy({ $0 == .inboxUnreadable }) {
+            return "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted."
+        }
+        return generalFailureExplanation
+    }
+
+    /// Computed rather than stored: ``HeldCaptureGroup`` carries no actor
+    /// isolation, and `LocalizedStringKey` is not `Sendable`.
+    private static var generalFailureExplanation: LocalizedStringKey {
+        "ChapterFlow couldn't file these yet, so it left them exactly as they were. Nothing was lost and nothing was duplicated — trying again picks up the same item."
     }
 }
 
@@ -429,6 +474,7 @@ extension View {
                 captures: model.capturedItems,
                 hasSignedInAccount: model.hasActiveMatchingSessionScope,
                 onPlaceConfirmed: { id in Task { await model.placeConfirmedCapture(id: id) } },
+                onRemove: { id in model.removeImportedCapture(id: id) },
                 onRetry: { Task { await model.retryHeldCaptures() } },
                 onDone: { model.showCapturedItems = false }
             )

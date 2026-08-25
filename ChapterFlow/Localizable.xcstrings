@@ -1112,6 +1112,16 @@
         }
       }
     },
+    "Add to this account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add to this account"
+          }
+        }
+      }
+    },
     "Additional details (optional)" : {
       "localizations" : {
         "en" : {
@@ -1833,6 +1843,16 @@
         }
       }
     },
+    "Can't check your saved items" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't check your saved items"
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "en" : {
@@ -1889,6 +1909,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cancels"
+          }
+        }
+      }
+    },
+    "Captures" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Captures"
           }
         }
       }
@@ -2073,12 +2103,62 @@
         }
       }
     },
+    "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted."
+          }
+        }
+      }
+    },
     "ChapterFlow can't send notifications until you enable permission in iOS Settings." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow can't send notifications until you enable permission in iOS Settings."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't file these yet, so it left them exactly as they were. Nothing was lost and nothing was duplicated — trying again picks up the same item." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't file these yet, so it left them exactly as they were. Nothing was lost and nothing was duplicated — trying again picks up the same item."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't open the shared area the Share sheet saves into, so it doesn't know whether anything is waiting there. Nothing was changed or removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't open the shared area the Share sheet saves into, so it doesn't know whether anything is waiting there. Nothing was changed or removed."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't tell which account was signed in when these were captured, so it won't guess. Add one to the account signed in now, or leave it and decide later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't tell which account was signed in when these were captured, so it won't guess. Add one to the account signed in now, or leave it and decide later."
+          }
+        }
+      }
+    },
+    "ChapterFlow hasn't finished opening your account on this device, so it hasn't filed these yet. They're still here, and it will try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow hasn't finished opening your account on this device, so it hasn't filed these yet. They're still here, and it will try again."
           }
         }
       }
@@ -2169,6 +2249,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Check your email for the 6-digit code."
+          }
+        }
+      }
+    },
+    "Checking what is stored on this device…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking what is stored on this device…"
+          }
+        }
+      }
+    },
+    "Checking what you saved to ChapterFlow…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking what you saved to ChapterFlow…"
           }
         }
       }
@@ -2724,6 +2824,16 @@
         }
       }
     },
+    "Couldn't check your saved items" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't check your saved items"
+          }
+        }
+      }
+    },
     "Couldn't complete that" : {
       "localizations" : {
         "en" : {
@@ -3094,6 +3204,16 @@
         }
       }
     },
+    "Deactivating is reversible. Deleting is not: it closes the account for good and clears this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deactivating is reversible. Deleting is not: it closes the account for good and clears this device."
+          }
+        }
+      }
+    },
     "Decline" : {
       "localizations" : {
         "en" : {
@@ -3174,6 +3294,16 @@
         }
       }
     },
+    "Delete My Account Permanently" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete My Account Permanently"
+          }
+        }
+      }
+    },
     "Delete account permanently" : {
       "localizations" : {
         "en" : {
@@ -3194,22 +3324,32 @@
         }
       }
     },
+    "Delete my account permanently" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete my account permanently"
+          }
+        }
+      }
+    },
+    "Deletes your account and clears this device. This cannot be undone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deletes your account and clears this device. This cannot be undone."
+          }
+        }
+      }
+    },
     "Deleting…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deleting…"
-          }
-        }
-      }
-    },
-    "Deletion is permanent and immediately signs you out." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deletion is permanent and immediately signs you out."
           }
         }
       }
@@ -3370,6 +3510,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dismiss subscription management"
+          }
+        }
+      }
+    },
+    "Dismiss the confirmation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the confirmation"
           }
         }
       }
@@ -4105,6 +4255,16 @@
         }
       }
     },
+    "Everything you have done on this device has synced." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything you have done on this device has synced."
+          }
+        }
+      }
+    },
     "Excerpt" : {
       "localizations" : {
         "en" : {
@@ -4201,6 +4361,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Feedback queued — will arrive once you're back online"
+          }
+        }
+      }
+    },
+    "Files this capture into the account signed in now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Files this capture into the account signed in now."
           }
         }
       }
@@ -4677,12 +4847,32 @@
         }
       }
     },
+    "Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can. Swipe one away to remove it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can. Swipe one away to remove it."
+          }
+        }
+      }
+    },
     "Here's your ChapterFlow gift code: %@\n\nRedeem at app.chapterflow.ca or in the app." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Here's your ChapterFlow gift code: %@\n\nRedeem at app.chapterflow.ca or in the app."
+          }
+        }
+      }
+    },
+    "Hide Contents" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Contents"
           }
         }
       }
@@ -4873,6 +5063,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Implementation intention"
+          }
+        }
+      }
+    },
+    "In your captures" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In your captures"
           }
         }
       }
@@ -5133,6 +5333,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Just finished"
+          }
+        }
+      }
+    },
+    "Kept, not readable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept, not readable"
           }
         }
       }
@@ -5737,6 +5947,16 @@
         }
       }
     },
+    "No books are downloaded on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No books are downloaded on this device."
+          }
+        }
+      }
+    },
     "No books started yet" : {
       "localizations" : {
         "en" : {
@@ -5927,6 +6147,16 @@
         }
       }
     },
+    "Not checked" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not checked"
+          }
+        }
+      }
+    },
     "Not confirmed by the server yet" : {
       "localizations" : {
         "en" : {
@@ -5953,6 +6183,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not enough Flow Points to buy %@"
+          }
+        }
+      }
+    },
+    "Not filed yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not filed yet"
           }
         }
       }
@@ -6044,6 +6284,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Notes"
+          }
+        }
+      }
+    },
+    "Nothing captured yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing captured yet"
+          }
+        }
+      }
+    },
+    "Nothing is removed from this device until the server confirms the deletion." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing is removed from this device until the server confirms the deletion."
           }
         }
       }
@@ -6176,6 +6436,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "On"
+          }
+        }
+      }
+    },
+    "On this device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On this device"
           }
         }
       }
@@ -6380,12 +6650,12 @@
         }
       }
     },
-    "Opens a confirmation screen before deleting" : {
+    "Opens a confirmation screen that shows what you would lose" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opens a confirmation screen before deleting"
+            "value" : "Opens a confirmation screen that shows what you would lose"
           }
         }
       }
@@ -6486,6 +6756,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens your blocked list, where you can unblock someone."
+          }
+        }
+      }
+    },
+    "Opens your captures." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens your captures."
           }
         }
       }
@@ -6670,6 +6950,16 @@
         }
       }
     },
+    "Pauses your account and signs you out. Sign in again to reactivate it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauses your account and signs you out. Sign in again to reactivate it."
+          }
+        }
+      }
+    },
     "Pending" : {
       "localizations" : {
         "en" : {
@@ -6686,26 +6976,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pending sync"
-          }
-        }
-      }
-    },
-    "Permanently Delete Account" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permanently Delete Account"
-          }
-        }
-      }
-    },
-    "Permanently delete account" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permanently delete account"
           }
         }
       }
@@ -8011,6 +8281,16 @@
         }
       }
     },
+    "Returns the full width to the chapter" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Returns the full width to the chapter"
+          }
+        }
+      }
+    },
     "Review" : {
       "localizations" : {
         "en" : {
@@ -8227,6 +8507,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved to Notebook"
+          }
+        }
+      }
+    },
+    "Saved under another account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved under another account"
+          }
+        }
+      }
+    },
+    "Saved, still clearing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved, still clearing"
           }
         }
       }
@@ -8551,6 +8851,16 @@
         }
       }
     },
+    "Share text or a link to ChapterFlow from any app, and it will be waiting here the next time you open it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share text or a link to ChapterFlow from any app, and it will be waiting here the next time you open it."
+          }
+        }
+      }
+    },
     "Share the Gift of Learning" : {
       "localizations" : {
         "en" : {
@@ -8841,6 +9151,16 @@
         }
       }
     },
+    "Some saved items can't be read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some saved items can't be read"
+          }
+        }
+      }
+    },
     "Source" : {
       "localizations" : {
         "en" : {
@@ -9017,6 +9337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stop Editing"
+          }
+        }
+      }
+    },
+    "Stopped part way" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopped part way"
           }
         }
       }
@@ -9581,16 +9911,6 @@
         }
       }
     },
-    "Temporarily pauses your account. You can reactivate by signing in." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Temporarily pauses your account. You can reactivate by signing in."
-          }
-        }
-      }
-    },
     "Terms of Service" : {
       "localizations" : {
         "en" : {
@@ -9731,12 +10051,42 @@
         }
       }
     },
+    "These are in your captures. ChapterFlow hasn't been able to clear them from the share queue yet and will try again — they won't be added twice." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These are in your captures. ChapterFlow hasn't been able to clear them from the share queue yet and will try again — they won't be added twice."
+          }
+        }
+      }
+    },
+    "These are still on this device. Sign in and ChapterFlow will file them into your account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These are still on this device. Sign in and ChapterFlow will file them into your account."
+          }
+        }
+      }
+    },
     "These settings control what a reading partner sees on your public profile. All fields are hidden by default." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "These settings control what a reading partner sees on your public profile. All fields are hidden by default."
+          }
+        }
+      }
+    },
+    "These were captured while a different account was signed in. They stay with that account and will be filed the next time it opens ChapterFlow here." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These were captured while a different account was signed in. They stay with that account and will be filed the next time it opens ChapterFlow here."
           }
         }
       }
@@ -9811,6 +10161,16 @@
         }
       }
     },
+    "This device has ^[%lld unsynced change](inflect: true) that will be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device has ^[%lld unsynced change](inflect: true) that will be lost."
+          }
+        }
+      }
+    },
     "This device still holds ^[%lld grade](inflect: true) that couldn't be sent." : {
       "localizations" : {
         "en" : {
@@ -9867,6 +10227,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This quiz is complete on the server."
+          }
+        }
+      }
+    },
+    "This version of ChapterFlow doesn't recognise them. They're left exactly as they are — nothing was deleted — and a later version may be able to open them." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version of ChapterFlow doesn't recognise them. They're left exactly as they are — nothing was deleted — and a later version may be able to open them."
           }
         }
       }
@@ -10401,12 +10771,52 @@
         }
       }
     },
+    "Waiting for you to sign in" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for you to sign in"
+          }
+        }
+      }
+    },
+    "Waiting for your account to open" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for your account to open"
+          }
+        }
+      }
+    },
     "Waiting to download" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Waiting to download"
+          }
+        }
+      }
+    },
+    "We could not check what is downloaded on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We could not check what is downloaded on this device."
+          }
+        }
+      }
+    },
+    "We could not check whether anything on this device is still waiting to sync." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We could not check whether anything on this device is still waiting to sync."
           }
         }
       }
@@ -10597,6 +11007,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "When enabled, the audio player opens automatically with each chapter."
+          }
+        }
+      }
+    },
+    "Where should these go?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Where should these go?"
           }
         }
       }
@@ -10971,12 +11391,32 @@
         }
       }
     },
-    "Your account will be paused. Sign in again to reactivate it." : {
+    "Your account changed while ChapterFlow was filing these, so it stopped rather than put them in the wrong place. Nothing was lost — trying again picks up the same items." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your account will be paused. Sign in again to reactivate it."
+            "value" : "Your account changed while ChapterFlow was filing these, so it stopped rather than put them in the wrong place. Nothing was lost — trying again picks up the same items."
+          }
+        }
+      }
+    },
+    "Your account is paused and you are signed out. Sign in again to reactivate it. Nothing is deleted. A subscription bought on the web stops renewing at the end of the current period; an App Store subscription is managed in the App Store." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account is paused and you are signed out. Sign in again to reactivate it. Nothing is deleted. A subscription bought on the web stops renewing at the end of the current period; an App Store subscription is managed in the App Store."
+          }
+        }
+      }
+    },
+    "Your captures are full, so ChapterFlow left these exactly as they were — nothing was lost. Remove a few items from your captures above to make room, then try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your captures are full, so ChapterFlow left these exactly as they were — nothing was lost. Remove a few items from your captures above to make room, then try again."
           }
         }
       }
@@ -11121,12 +11561,52 @@
         }
       }
     },
+    "^[%lld capture](inflect: true) saved to ChapterFlow" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld capture](inflect: true) saved to ChapterFlow"
+          }
+        }
+      }
+    },
+    "^[%lld capture](inflect: true) saved · ^[%lld waiting](inflect: true)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%1$lld capture](inflect: true) saved · ^[%2$lld waiting](inflect: true)"
+          }
+        }
+      }
+    },
+    "^[%lld capture](inflect: true) waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld capture](inflect: true) waiting"
+          }
+        }
+      }
+    },
     "^[%lld card](inflect: true) due today" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld card](inflect: true) due today"
+          }
+        }
+      }
+    },
+    "^[%lld downloaded book](inflect: true) (%@) will be removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%1$lld downloaded book](inflect: true) (%2$@) will be removed."
           }
         }
       }
@@ -11191,22 +11671,22 @@
         }
       }
     },
-    "^[%lld item](inflect: true) saved to Notebook" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld item](inflect: true) saved to Notebook"
-          }
-        }
-      }
-    },
     "^[%lld minute](inflect: true) to your %lld-minute goal." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%1$lld minute](inflect: true) to your %2$lld-minute goal."
+          }
+        }
+      }
+    },
+    "^[%lld saved item](inflect: true) can't be read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld saved item](inflect: true) can't be read"
           }
         }
       }

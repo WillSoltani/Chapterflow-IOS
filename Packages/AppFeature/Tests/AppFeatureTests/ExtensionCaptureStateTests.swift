@@ -327,6 +327,57 @@ struct HeldCaptureStateTests {
         #expect(failed.allSatisfy { $0.isRetryable })
     }
 
+    /// A control that appears to do something must actually do it.
+    ///
+    /// `.importFailed(.inboxUnreadable)` used to be retryable like every other
+    /// import failure, which put a "Try Again" under captures whose retry
+    /// re-reads the same undecodable bytes and refuses for the same reason —
+    /// guaranteed to fail on every tap, forever, with nothing on any screen able
+    /// to repair it.
+    @Test("no retry is offered for the one failure a retry could never resolve")
+    func unresolvableFailureOffersNoRetry() {
+        let unreadable = HeldCaptureGroup.grouped([held("a", .importFailed(.inboxUnreadable))])
+
+        #expect(unreadable.count == 1)
+        #expect(unreadable.allSatisfy { !$0.isRetryable })
+        #expect(unreadable[0].captures.map(\.id) == ["a"])
+    }
+
+    /// The same group, told the truth about what a retry needs first. A full
+    /// inbox is recoverable — the reader can remove captures — but only if the
+    /// sentence says so; "trying again picks up the same item" implied a
+    /// recovery that, before the removal seam existed, the build did not offer.
+    @Test("a full inbox is explained differently from an ordinary refusal")
+    func fullInboxSaysWhatARetryNeedsFirst() {
+        let full = HeldCaptureGroup.grouped([held("a", .importFailed(.inboxFull))])
+        let tooLarge = HeldCaptureGroup.grouped([held("a", .importFailed(.inboxTooLarge))])
+        let ordinary = HeldCaptureGroup.grouped([held("a", .importFailed(.encodingFailed))])
+        let unreadable = HeldCaptureGroup.grouped([held("a", .importFailed(.inboxUnreadable))])
+
+        #expect(full[0].explanation != ordinary[0].explanation)
+        #expect(tooLarge[0].explanation == full[0].explanation)
+        #expect(unreadable[0].explanation != ordinary[0].explanation)
+        #expect(unreadable[0].explanation != full[0].explanation)
+        // A full inbox still offers the retry: the reader can make room now.
+        #expect(full.allSatisfy { $0.isRetryable })
+    }
+
+    /// A mixed group keeps the general sentence — it has at least one member a
+    /// plain retry can still resolve, so a targeted instruction would be wrong
+    /// for the rest.
+    @Test("a mixed failure group keeps the general explanation and its retry")
+    func mixedFailureGroupKeepsTheGeneralSentence() {
+        let mixed = HeldCaptureGroup.grouped([
+            held("full", .importFailed(.inboxFull)),
+            held("encode", .importFailed(.encodingFailed)),
+        ])
+        let ordinary = HeldCaptureGroup.grouped([held("a", .importFailed(.encodingFailed))])
+
+        #expect(mixed.count == 1)
+        #expect(mixed[0].explanation == ordinary[0].explanation)
+        #expect(mixed[0].isRetryable)
+    }
+
     @Test("nothing is grouped when nothing is held")
     func noHeldCapturesMeansNoGroups() {
         #expect(HeldCaptureGroup.grouped([]).isEmpty)

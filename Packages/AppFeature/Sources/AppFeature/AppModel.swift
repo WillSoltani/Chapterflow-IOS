@@ -213,6 +213,24 @@ public final class AppModel {
         // finds nothing to replay (exactly-once).
         consumeQuickAction()
         consumeFocusFilter()
+        // The staged extension captures, for the same reason and on the same
+        // seam. The drain ran only from two `.onChange` handlers — `scenePhase`
+        // and `sessionScopePhase` — and both need a TRANSITION. On a cold launch
+        // where no scope ever activates (signed out, or a scope that failed to
+        // build) neither fired, so nothing looked at the outbox, the captures
+        // banner never rose, and the banner is the only route to the captures
+        // screen. The two states this app draws for exactly that reader —
+        // "Waiting for you to sign in" and "Waiting for your account to open" —
+        // were unreachable in the states they describe, and the share sheet's
+        // promise that ChapterFlow "will add it to your captures the next time
+        // you open the app" was not kept on that open. A signed-out capture is
+        // also the most common source of an unattributed row, the one row
+        // D2-EXTENSION-ATTRIBUTION requires to be put in front of the reader.
+        //
+        // Safe to run alongside the later `.active` / scope-activation passes:
+        // a drain places only what it confirms and clears only what it placed,
+        // so a repeat finds the capture already held rather than filing it twice.
+        Task { await importStagedCaptures() }
         Task { await environment.appConfigService.refresh() }
         Task(priority: .utility) {
             IntentDonationManager.update()

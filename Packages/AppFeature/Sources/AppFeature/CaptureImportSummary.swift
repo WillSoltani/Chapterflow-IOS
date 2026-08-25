@@ -68,9 +68,16 @@ public struct HeldCapture: Sendable, Equatable, Identifiable {
     }
 
     /// Whether an identical retry is available and would be worth taking.
+    ///
+    /// Not every import failure qualifies. `.importFailed(.inboxUnreadable)`
+    /// said `true` here, which put a "Try Again" button under a capture whose
+    /// retry re-reads the same undecodable bytes and refuses for the same
+    /// reason — a control guaranteed to fail on every tap, forever. See
+    /// ``CaptureImportFailure/isRetryableNow``.
     public var isRetryable: Bool {
         switch reason {
-        case .importFailed, .clearFailed, .scopeClosedMidDrain: return true
+        case .importFailed(let failure): return failure.isRetryableNow
+        case .clearFailed, .scopeClosedMidDrain: return true
         case .noSignedInAccount, .accountNotReady, .capturedForAnotherAccount, .unattributed:
             return false
         }

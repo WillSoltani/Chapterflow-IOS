@@ -61,22 +61,22 @@
         }
       }
     },
-    "ChapterFlow will add it to your captures the next time you open the app." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ChapterFlow will add it to your captures the next time you open the app."
-          }
-        }
-      }
-    },
     "ChapterFlow keeps this question with your other captures so you don't lose it." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow keeps this question with your other captures so you don't lose it."
+          }
+        }
+      }
+    },
+    "ChapterFlow will add it to your captures the next time you open the app." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow will add it to your captures the next time you open the app."
           }
         }
       }

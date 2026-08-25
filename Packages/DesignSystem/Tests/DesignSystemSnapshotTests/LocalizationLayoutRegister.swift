@@ -256,6 +256,25 @@ enum LocalizationLayoutRegister {
                 + "granted an allowance"
         ),
         .init(
+            id: "app.extensionInboxBanner",
+            file: "Packages/AppFeature/Sources/AppFeature/AppRootView+Banners.swift",
+            shipped: #"^[\(summary.importedCount) capture](inflect: true) saved to ChapterFlow"#,
+            replaced: #"\(count) items saved to Notebook"#,
+            container: .singleLine,
+            allowance: 1.26,
+            reason: "registered by WP-L10N-02 as unchanged (the inflection rewrite of "
+                + "\"N items saved to Notebook\" rendered identically). WP-EXT-02 replaced the "
+                + "surface: the banner now reports what a drain of the extension outbox actually "
+                + "measured, and its direct successor for the same state — captures reached the "
+                + "account — names the destination the reader recognises instead of a Notebook "
+                + "the capture never went to. Longer by four characters. Absolute fit is decided "
+                + "by SwiftUI on a device: the pill is a top overlay that sizes to its content "
+                + "and the label carries no clipping modifier, so expansion costs width and then "
+                + "wraps (UNEVALUABLE here, D2-RUNTIME-ENVIRONMENT). What is measurable is the "
+                + "growth against the copy it replaced: measured 1.255× accented and 1.244× bidi at "
+                + "13 pt, 1.257× / 1.246× at 44 pt (accessibility5)"
+        ),
+        .init(
             id: "widget.streakAccessoryInline",
             file: "ChapterflowWidgets/StreakWidget.swift",
             shipped: #"^[\(snapshot.streakDays) day](inflect: true) streak ⚠️"#,
@@ -294,12 +313,6 @@ enum LocalizationLayoutRegister {
             file: "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewSessionView.swift",
             shipped: #"Reviewed ^[\(reviewed) card](inflect: true)"#,
             replaced: #"Reviewed \(reviewed) \(reviewed == 1 ? "card" : "cards")"#
-        ),
-        .init(
-            id: "app.extensionInboxBanner",
-            file: "Packages/AppFeature/Sources/AppFeature/AppRootView+Banners.swift",
-            shipped: #"^[\(count) item](inflect: true) saved to Notebook"#,
-            replaced: #"\(count) items saved to Notebook"#
         ),
         .init(
             id: "engagement.streakUnitLabel",
