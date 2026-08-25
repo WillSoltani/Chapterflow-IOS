@@ -118,6 +118,29 @@ extension AppModel {
         showCapturedItems = true
     }
 
+    /// Drops the last drain's measurement because the account it was measured
+    /// against is not the account looking now.
+    ///
+    /// A drain that ran before this device had an open account held every row
+    /// with ``HeldCapture/Reason/noSignedInAccount`` — true when it was
+    /// measured, and a false statement the instant a reader signs in. Without
+    /// this, the captures screen tells somebody who IS signed in to sign in,
+    /// and the banner counts rows against a destination that no longer exists,
+    /// until the re-drain publishes. Returning to "nothing measured yet" is the
+    /// honest intermediate state, and it is the one the loading body exists to
+    /// draw.
+    ///
+    /// Presentation only. The staged rows and the account's own capture store
+    /// are untouched — they are the reader's work — and an open captures sheet
+    /// stays open and shows its loading state rather than being yanked shut
+    /// under the reader's hand.
+    func invalidateCaptureMeasurement() {
+        guard captureImport != nil else { return }
+        captureImport = nil
+        capturedItems = []
+        showCaptureBanner = false
+    }
+
     /// Retries the captures a previous pass could not place, exactly as they
     /// were staged. A retry may only claim what THIS attempt confirmed, so it
     /// runs the whole import again rather than reusing the last verdict.

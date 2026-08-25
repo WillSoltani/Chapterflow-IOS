@@ -190,6 +190,12 @@ private func captureSignedInSession(subject: String) throws -> SessionManager {
 /// next time you open the app" was not kept on that open. Only a
 /// background→foreground cycle recovered it.
 ///
+/// The drain is one half of that fix. The other half is WHERE the surface is
+/// mounted: this suite proves the model looked and asked for the banner, and
+/// `CaptureSurfaceReachabilityTests` proves the banner and the sheet are
+/// applied on the root chain rather than inside the signed-in tab shell, which
+/// is not on screen in either of the states above.
+///
 /// `.serialized`: these drive the real App Group defaults suite
 /// (`AppGroup.identifier`) through the production `ExtensionOutbox`.
 @Suite("Cold-launch capture drain", .serialized)
@@ -242,8 +248,11 @@ struct ColdLaunchCaptureDrainTests {
         let summary = model.captureImport
         #expect(summary?.held.count == 1)
         #expect(summary?.importedCount == 0)
-        // The banner is the only route to the captures screen. Without it the
-        // designed held-capture states cannot be reached at all.
+        // The drain asks for the banner. Asking is all this can prove — a flag
+        // is not a mounted view, and while both routes to the surface lived
+        // inside `mainTabView` this flag was set on a cold launch with nothing
+        // on screen able to read it. The mount itself is pinned separately, by
+        // `CaptureSurfaceReachabilityTests.surfaceIsMountedAboveTheAuthGate`.
         #expect(model.showCaptureBanner)
         #expect(summary?.needsAttention == true)
     }

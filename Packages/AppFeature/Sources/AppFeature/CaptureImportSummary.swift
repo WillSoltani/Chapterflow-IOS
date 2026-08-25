@@ -67,6 +67,47 @@ public struct HeldCapture: Sendable, Equatable, Identifiable {
         return false
     }
 
+    /// Whether this capture's own words may be put in front of whoever is
+    /// looking at the screen right now.
+    ///
+    /// The import machinery is careful never to WRITE a capture into the wrong
+    /// account's store. Nothing used to consider DISPLAY, and holding a row is
+    /// not the same as hiding it: the captures screen rendered `text` and
+    /// `sourceTitle` for EVERY held group, so the §15 matrix row "account A →
+    /// sign out → account B" ended with B reading A's passage under a heading
+    /// that said, correctly, that it belonged to somebody else. A row held
+    /// because no account is open leaked the same way, and more widely — a
+    /// drain with no destination holds every staged row regardless of who
+    /// captured it.
+    ///
+    /// So content is shown only where this pass ESTABLISHED that the capture is
+    /// the looking account's to see:
+    ///
+    /// - ``Reason/importFailed`` and ``Reason/clearFailed`` are produced only
+    ///   inside a commit into an open account, for rows that passed the
+    ///   attribution gate or were already in that account's own store.
+    /// - ``Reason/unattributed`` is produced only against an open account too,
+    ///   and it is the one state whose whole purpose is a decision the reader
+    ///   cannot make blind (D2-EXTENSION-ATTRIBUTION). Nothing observed an
+    ///   account for it, so nothing can withhold it from one.
+    ///
+    /// Everything else is counted and explained, never quoted:
+    ///
+    /// - ``Reason/capturedForAnotherAccount`` is, by its own definition, not
+    ///   this reader's.
+    /// - ``Reason/noSignedInAccount`` and ``Reason/accountNotReady`` are held
+    ///   with no account open at all, so no attribution was ever compared.
+    /// - ``Reason/scopeClosedMidDrain`` is held because the account changed
+    ///   underneath the import — the reader on screen may be the next one.
+    public var mayShowContent: Bool {
+        switch reason {
+        case .unattributed, .importFailed, .clearFailed:
+            return true
+        case .noSignedInAccount, .accountNotReady, .scopeClosedMidDrain, .capturedForAnotherAccount:
+            return false
+        }
+    }
+
     /// Whether an identical retry is available and would be worth taking.
     ///
     /// Not every import failure qualifies. `.importFailed(.inboxUnreadable)`

@@ -237,22 +237,32 @@ struct CapturedItemsView: View {
     @ViewBuilder
     private func heldSection(_ group: HeldCaptureGroup) -> some View {
         Section {
-            ForEach(group.captures) { held in
-                VStack(alignment: .leading, spacing: .cfSpacing8) {
-                    CapturedItemRow(
-                        kind: held.kind,
-                        text: held.text,
-                        userNote: nil,
-                        sourceTitle: held.sourceTitle,
-                        capturedAt: held.capturedAt
-                    )
-                    if held.awaitsConfirmation, hasSignedInAccount {
-                        Button("Add to this account") { onPlaceConfirmed(held.id) }
-                            .font(.cfFootnote.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityHint("Files this capture into the account signed in now.")
+            // A held capture always needs to be COUNTED and explained. Its
+            // words are a separate question, and one this screen used not to
+            // ask at all: every group rendered its text and its source title,
+            // including "Saved under another account" — which is the app
+            // reading somebody else's passage out to whoever is signed in now.
+            // See ``HeldCapture/mayShowContent``.
+            if group.showsCapturedContent {
+                ForEach(group.captures) { held in
+                    VStack(alignment: .leading, spacing: .cfSpacing8) {
+                        CapturedItemRow(
+                            kind: held.kind,
+                            text: held.text,
+                            userNote: nil,
+                            sourceTitle: held.sourceTitle,
+                            capturedAt: held.capturedAt
+                        )
+                        if held.awaitsConfirmation, hasSignedInAccount {
+                            Button("Add to this account") { onPlaceConfirmed(held.id) }
+                                .font(.cfFootnote.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityHint("Files this capture into the account signed in now.")
+                        }
                     }
                 }
+            } else {
+                withheldRow(group)
             }
             if group.isRetryable {
                 Button("Try Again", action: onRetry)
@@ -265,6 +275,36 @@ struct CapturedItemsView: View {
             Text(group.explanation)
         }
     }
+
+    /// A withheld group: how many, and why their words are not on screen.
+    ///
+    /// The count is the whole point of holding a row rather than dropping it —
+    /// the reader still learns the capture exists, still gets the reason, and
+    /// still gets the retry where one means anything. What they do not get is
+    /// somebody else's passage, link or question.
+    private func withheldRow(_ group: HeldCaptureGroup) -> some View {
+        HStack(alignment: .top, spacing: .cfSpacing12) {
+            Image(systemName: "eye.slash")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfContentSecondary)
+                .frame(width: .cfSpacing20)
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Text("^[\(group.captures.count) capture](inflect: true) waiting")
+                    .font(.cfBody)
+                Text(Self.withheldExplanation)
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfContentSecondary)
+            }
+        }
+        .padding(.vertical, .cfSpacing4)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Says that the omission is deliberate. Without it a count with no rows
+    /// under it reads as captures that arrived empty, which would be its own
+    /// false statement.
+    private static let withheldExplanation: LocalizedStringKey =
+        "ChapterFlow only shows what a capture says to the account it belongs to, so these are counted here and nothing more."
 
     // MARK: - Quarantine
 
@@ -380,6 +420,11 @@ struct HeldCaptureGroup: Identifiable {
     let explanation: LocalizedStringKey
     let captures: [HeldCapture]
     let isRetryable: Bool
+    /// Whether this group's captures may have their words shown to whoever is
+    /// looking now. Read from the members rather than from the ``Kind``, and
+    /// with `allSatisfy` rather than `contains`, so the safe answer is the one
+    /// a disagreement produces. See ``HeldCapture/mayShowContent``.
+    let showsCapturedContent: Bool
 
     static func grouped(_ held: [HeldCapture]) -> [HeldCaptureGroup] {
         Kind.allCases.compactMap { kind in
@@ -390,7 +435,8 @@ struct HeldCaptureGroup: Identifiable {
                 title: title(kind),
                 explanation: explanation(kind, members),
                 captures: members,
-                isRetryable: members.contains(where: \.isRetryable)
+                isRetryable: members.contains(where: \.isRetryable),
+                showsCapturedContent: members.allSatisfy(\.mayShowContent)
             )
         }
     }

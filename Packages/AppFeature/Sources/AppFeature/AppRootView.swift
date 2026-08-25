@@ -51,6 +51,16 @@ public struct AppRootView: View {
             .shakeToDebug(model: model)
             #endif
             .environment(model.reachability)
+            // The captures banner and the screen it opens (defined in
+            // `CapturedItemsView.swift`; this file is at the 600-line ceiling).
+            // On the ROOT chain, never inside `mainTabView`: "Waiting for you
+            // to sign in" and "Waiting for your account to open" describe a
+            // device showing the auth flow, the guest shell or the transition
+            // progress view — so mounted in the signed-in shell those two states
+            // cannot be seen in the states they describe, and setting the banner
+            // flag with nothing on screen to draw it is a flag, not a route.
+            // Pinned by `CaptureSurfaceReachabilityTests`.
+            .capturesSurface(model: model)
             .task {
                 model.startRootServices()
             }
@@ -108,8 +118,15 @@ public struct AppRootView: View {
                 model.replayPendingNavigationRequest()
                 // A cold launch reaches `.active` before the account's scope
                 // does, so that pass had no account to import into and held
-                // every row. Drain again the moment there IS one, or a capture
-                // made while the app was closed waits for a second foreground.
+                // every row — with the reason it observed then, which was
+                // "nobody is signed in". That measurement stops being about
+                // this reader the moment an account opens, and leaving it up
+                // tells somebody who has just signed IN to sign in. Drop it
+                // first, synchronously, so the window is not one main-actor hop
+                // wide; the screen falls back to "checking", which is what is
+                // true. Then drain again, or a capture made while the app was
+                // closed waits for a second foreground.
+                model.invalidateCaptureMeasurement()
                 Task { await model.importStagedCaptures() }
                 presentHandoffIfReady()   // replays a Handoff queued before scope was active
                 if !model.pendingAuthIntent.isNone {
@@ -445,9 +462,6 @@ public struct AppRootView: View {
         }
         // Queued-action confirmation toast shown when an offline write is enqueued.
         .offlineQueuedToast(isPresented: $showQueuedToast)
-        // The captures banner and the screen it opens. Defined in
-        // `CapturedItemsView.swift`: this file is at the 600-line ceiling.
-        .capturesSurface(model: model)
         // Notification inbox — presented by the bell button in the Home toolbar
         // or by a chapterflow://notifications deep link.
         .sheet(isPresented: Binding(
