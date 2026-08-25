@@ -15,11 +15,24 @@ private final class ImportFakeStorage: ExtensionOutboxStorage, @unchecked Sendab
 
     private let lock = NSLock()
     private var data: Data?
+    private var accesses = 0
     private let behavior: Behavior
 
     init(_ behavior: Behavior = .keeps) { self.behavior = behavior }
 
     var isAvailable: Bool { behavior != .unavailable }
+
+    /// How many times the store was read, written or removed. The cost ceiling
+    /// a batched drain has to hold to is measured here rather than described.
+    var accessCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return accesses
+    }
+
+    func resetCounts() {
+        lock.lock(); defer { lock.unlock() }
+        accesses = 0
+    }
 
     func seed(_ newData: Data) {
         lock.lock(); defer { lock.unlock() }
@@ -28,11 +41,13 @@ private final class ImportFakeStorage: ExtensionOutboxStorage, @unchecked Sendab
 
     func readOutboxData() -> Data? {
         lock.lock(); defer { lock.unlock() }
+        accesses += 1
         return data
     }
 
     func writeOutboxData(_ newData: Data) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        accesses += 1
         guard behavior == .keeps else { return false }
         data = newData
         return true
@@ -40,6 +55,7 @@ private final class ImportFakeStorage: ExtensionOutboxStorage, @unchecked Sendab
 
     func removeOutboxData() {
         lock.lock(); defer { lock.unlock() }
+        accesses += 1
         guard behavior == .keeps else { return }
         data = nil
     }
@@ -183,6 +199,174 @@ struct ExtensionOutboxImportTests {
             == .refused(.sharedStorageUnavailable))
     }
 
+    /// The other half of that refusal, and the half that was missing.
+    ///
+    /// `removeImported` has always refused an unaddressable store. The READ
+    /// path answered it with no rows and no flags — indistinguishable from an
+    /// outbox nobody ever wrote — so an importer built on it reported an empty
+    /// summary, the screen drew "Nothing captured yet", and a reader the share
+    /// sheet told "Saved" minutes earlier was told their capture is not there.
+    @Test("a read of a store this process cannot address is not an empty outbox")
+    func unavailableStorageReadsAsUnanswerable() {
+        let unavailable = ExtensionOutbox(storage: ImportFakeStorage(.unavailable)).readForImport()
+
+        #expect(unavailable.storageIsUnavailable)
+        #expect(unavailable.isUnanswerable)
+        #expect(unavailable.rows.isEmpty)
+        // And every other answer stays what it is: this is not a decode failure
+        // and not a quarantine, it is a store that was never reached.
+        #expect(!unavailable.payloadIsUnreadable)
+        #expect(unavailable.unreadableRowCount == 0)
+
+        // The three states are three states.
+        let empty = ExtensionOutbox(storage: ImportFakeStorage()).readForImport()
+        #expect(!empty.storageIsUnavailable)
+        let corrupt = ImportFakeStorage()
+        corrupt.seed(Data("{".utf8))
+        let unreadable = ExtensionOutbox(storage: corrupt).readForImport()
+        #expect(unreadable.payloadIsUnreadable)
+        #expect(!unreadable.storageIsUnavailable)
+        #expect(empty != unavailable)
+        #expect(unreadable != unavailable)
+    }
+
+    // MARK: - Batched removal
+
+    @Test("a batch removal drops exactly the named rows and confirms each one")
+    func batchRemovalDropsNamedRows() {
+        let storage = ImportFakeStorage()
+        seedRows(storage, [row(id: "a"), row(id: "b"), row(id: "c")])
+        let outbox = ExtensionOutbox(storage: storage)
+
+        let outcome = outbox.removeImported(ids: ["a", "c"])
+
+        #expect(outcome["a"] == .removed)
+        #expect(outcome["c"] == .removed)
+        #expect(outbox.readForImport().rows.map(\.id) == ["b"])
+    }
+
+    @Test("a batch removal answers per id, including for a row that is not staged")
+    func batchRemovalAnswersPerID() {
+        let storage = ImportFakeStorage()
+        seedRows(storage, [row(id: "a")])
+        let outcome = ExtensionOutbox(storage: storage).removeImported(ids: ["a", "never-staged"])
+
+        #expect(outcome["a"] == .removed)
+        #expect(outcome["never-staged"] == .notStaged)
+        #expect(outcome.count == 2)
+    }
+
+    @Test("a batch removal carries across the rows this build cannot decode")
+    func batchRemovalPreservesUndecodableRows() {
+        let storage = ImportFakeStorage()
+        let mine = try! JSONSerialization.jsonObject(with: try! JSONEncoder().encode(row(id: "mine")))
+        let alien: [String: Any] = ["id": "alien", "kind": "podcast", "text": "theirs"]
+        storage.seed(try! JSONSerialization.data(withJSONObject: [mine, alien]))
+
+        #expect(ExtensionOutbox(storage: storage).removeImported(ids: ["mine"])["mine"] == .removed)
+
+        let after = try! JSONSerialization.jsonObject(with: storage.readOutboxData()!) as! [[String: Any]]
+        #expect(after.map { $0["id"] as? String } == ["alien"])
+    }
+
+    @Test("a batch removal a store would not take is a refusal for every id in it")
+    func batchRemovalRefusesWholesale() {
+        let storage = ImportFakeStorage(.refuses)
+        seedRows(storage, [row(id: "a"), row(id: "b"), row(id: "c")])
+        let outcome = ExtensionOutbox(storage: storage).removeImported(ids: ["a", "b"])
+
+        #expect(outcome["a"] == .refused(.notConfirmed))
+        #expect(outcome["b"] == .refused(.notConfirmed))
+        #expect(ExtensionOutbox(storage: storage).readForImport().rows.count == 3)
+    }
+
+    /// The cost the batch exists for, asserted rather than described.
+    ///
+    /// Removing rows one at a time parsed the payload, serialised it and parsed
+    /// it again PER ROW. This pins that the store is touched a constant number
+    /// of times whatever the batch size — the property that stops a foreground
+    /// drain from being quadratic.
+    @Test("a batch removal touches the store a constant number of times")
+    func batchRemovalCostDoesNotGrowWithRowCount() {
+        func passes(forRows count: Int) -> Int {
+            let storage = ImportFakeStorage()
+            seedRows(storage, (0..<count).map { row(id: "cap-\($0)") })
+            storage.resetCounts()
+            _ = ExtensionOutbox(storage: storage).removeImported(
+                ids: (0..<count).map { "cap-\($0)" }
+            )
+            return storage.accessCount
+        }
+
+        let small = passes(forRows: 1)
+        let large = passes(forRows: ExtensionCaptureLimits.maxStagedRows)
+        #expect(small == large, "the batch removal's store cost grows with the row count")
+        #expect(large <= 6, "one batched removal should be a handful of passes, not \(large)")
+    }
+
+    // MARK: - Account-narrowed purge
+
+    /// Erasing one account must not take another's captures with it.
+    ///
+    /// The rows carry a ``CaptureAttribution``, so the payload can be narrowed —
+    /// and until it was, deleting account A destroyed every row stamped for a
+    /// different account still signed in on the device and every row no account
+    /// could be named for: work a share sheet had already reported kept.
+    @Test("purging one account's rows leaves the other account's and the unattributed")
+    func purgeKeepsOtherAccountsRows() {
+        let accountA = String(repeating: "a", count: 64)
+        let accountB = String(repeating: "b", count: 64)
+        let storage = ImportFakeStorage()
+        seedRows(storage, [
+            row(id: "a1", attribution: .account(fingerprint: accountA)),
+            row(id: "b1", attribution: .account(fingerprint: accountB)),
+            row(id: "orphan", attribution: .unattributed(.noPublishedIdentity)),
+            row(id: "a2", attribution: .account(fingerprint: accountA)),
+        ])
+        let outbox = ExtensionOutbox(storage: storage)
+
+        #expect(outbox.purgeRows(attributedTo: accountA) == .purged)
+
+        #expect(outbox.readForImport().rows.map(\.id) == ["b1", "orphan"])
+    }
+
+    @Test("purging an account with nothing staged is already the wanted end state")
+    func purgeWithNoMatchingRowsIsPurged() {
+        let accountA = String(repeating: "a", count: 64)
+        let storage = ImportFakeStorage()
+        seedRows(storage, [row(id: "b1", attribution: .account(fingerprint: String(repeating: "b", count: 64)))])
+        let outbox = ExtensionOutbox(storage: storage)
+
+        #expect(outbox.purgeRows(attributedTo: accountA) == .purged)
+        #expect(outbox.readForImport().rows.map(\.id) == ["b1"])
+    }
+
+    @Test("purging the last row clears the key outright")
+    func purgeOfEveryRowClearsTheKey() {
+        let accountA = String(repeating: "a", count: 64)
+        let storage = ImportFakeStorage()
+        seedRows(storage, [row(id: "a1", attribution: .account(fingerprint: accountA))])
+
+        #expect(ExtensionOutbox(storage: storage).purgeRows(attributedTo: accountA) == .purged)
+        #expect(storage.readOutboxData() == nil)
+    }
+
+    @Test("a payload this build cannot walk is never rewritten by a purge")
+    func purgeRefusesAnUnreadablePayload() {
+        let storage = ImportFakeStorage()
+        storage.seed(Data("{".utf8))
+
+        #expect(ExtensionOutbox(storage: storage).purgeRows(attributedTo: "whoever")
+            == .refused(.payloadUnreadable))
+        #expect(storage.readOutboxData() == Data("{".utf8))
+    }
+
+    @Test("a purge through a store this process cannot address refuses")
+    func purgeRefusesAnUnavailableStore() {
+        #expect(ExtensionOutbox(storage: ImportFakeStorage(.unavailable))
+            .purgeRows(attributedTo: "whoever") == .refused(.sharedStorageUnavailable))
+    }
+
     /// The whole outbox contract in one pass: a capture staged by the extension
     /// is still readable by the app, and only the imported one leaves.
     @Test("a committed capture is the same capture the app reads and removes")
@@ -278,6 +462,74 @@ struct ImportedCaptureInboxTests {
         #expect(accountA.insert(capture("a")) == .imported)
         #expect(accountB.all().isEmpty)
         #expect(!accountB.contains(id: "a"))
+    }
+
+    // MARK: - Batched insert
+
+    @Test("a batch insert stores every capture that fits and confirms each one")
+    func batchInsertStoresEveryCapture() {
+        let (inbox, _) = makeInbox()
+        let outcome = inbox.insert(contentsOf: (0..<5).map { capture("cap-\($0)") })
+
+        #expect(outcome.count == 5)
+        #expect(outcome.values.allSatisfy { $0 == .imported })
+        #expect(Set(inbox.all().map(\.id)) == Set((0..<5).map { "cap-\($0)" }))
+    }
+
+    @Test("a batch insert answers per capture, holding the already-held apart")
+    func batchInsertAnswersPerCapture() {
+        let (inbox, _) = makeInbox()
+        #expect(inbox.insert(capture("held", text: "original")) == .imported)
+
+        let outcome = inbox.insert(contentsOf: [capture("held", text: "mangled"), capture("new")])
+
+        #expect(outcome["held"] == .alreadyImported)
+        #expect(outcome["new"] == .imported)
+        // The stored copy is the one whose durability was confirmed.
+        #expect(inbox.all().first(where: { $0.id == "held" })?.text == "original")
+    }
+
+    @Test("a batch insert into a full inbox refuses the overflow and keeps the rest")
+    func batchInsertRefusesOverflowOnly() {
+        let (inbox, _) = makeInbox()
+        let room = 3
+        _ = inbox.insert(contentsOf:
+            (0..<(ImportedCaptureLimits.maxCaptures - room)).map { capture("filler-\($0)") }
+        )
+
+        let outcome = inbox.insert(contentsOf: (0..<(room + 2)).map { capture("new-\($0)") })
+
+        #expect((0..<room).allSatisfy { outcome["new-\($0)"] == .imported })
+        #expect(outcome["new-\(room)"] == .failed(.inboxFull))
+        #expect(outcome["new-\(room + 1)"] == .failed(.inboxFull))
+        #expect(inbox.all().count == ImportedCaptureLimits.maxCaptures)
+    }
+
+    @Test("a batch insert into an unreadable inbox refuses every capture and writes nothing")
+    func batchInsertRefusesUnreadableInbox() {
+        let suite = UserDefaults(suiteName: "test.captures.\(UUID().uuidString)")!
+        let key = "account.ns.\(ImportedCaptureInbox.storeKey)"
+        suite.set(Data("not a capture list".utf8), forKey: key)
+        let inbox = ImportedCaptureInbox(store: KeyValueStore(defaults: suite, keyPrefix: "account.ns."))
+
+        let outcome = inbox.insert(contentsOf: [capture("a"), capture("b")])
+
+        #expect(outcome["a"] == .failed(.inboxUnreadable))
+        #expect(outcome["b"] == .failed(.inboxUnreadable))
+        #expect(suite.data(forKey: key) == Data("not a capture list".utf8))
+    }
+
+    @Test("storedIDs reports unreadable bytes as unknown, never as an empty inbox")
+    func storedIDsKeepsUnknownApartFromEmpty() {
+        let (empty, _) = makeInbox()
+        #expect(empty.storedIDs() == [])
+
+        let suite = UserDefaults(suiteName: "test.captures.\(UUID().uuidString)")!
+        suite.set(Data("not a capture list".utf8), forKey: "account.ns.\(ImportedCaptureInbox.storeKey)")
+        let unreadable = ImportedCaptureInbox(
+            store: KeyValueStore(defaults: suite, keyPrefix: "account.ns.")
+        )
+        #expect(unreadable.storedIDs() == nil)
     }
 
     @Test("only a confirmed outcome lets the staged row be dropped")

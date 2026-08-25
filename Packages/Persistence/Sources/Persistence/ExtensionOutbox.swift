@@ -209,15 +209,29 @@ public struct ExtensionOutbox: @unchecked Sendable {
         /// The whole payload is bytes this build cannot walk as a JSON array.
         /// Nothing can be read from it and nothing may be written over it.
         public let payloadIsUnreadable: Bool
+        /// This process cannot address the App Group at all, so NOTHING was
+        /// read — not the rows, not their absence.
+        ///
+        /// The third state, and the one whose absence made the other two a lie.
+        /// ``removeImported(id:)`` has always refused an unaddressable store
+        /// with ``RowRemovalRefusal/sharedStorageUnavailable``; the read path
+        /// answered the same store with `rows: []`, which an importer cannot
+        /// tell from an outbox nobody ever wrote. A reader who was told "Saved"
+        /// by the share sheet minutes earlier would then be shown "Nothing
+        /// captured yet" — the exact unknown-reported-as-empty failure this
+        /// type exists to prevent.
+        public let storageIsUnavailable: Bool
 
         public init(
             rows: [PendingExtensionItem],
             unreadableRowCount: Int,
-            payloadIsUnreadable: Bool
+            payloadIsUnreadable: Bool,
+            storageIsUnavailable: Bool = false
         ) {
             self.rows = rows
             self.unreadableRowCount = unreadableRowCount
             self.payloadIsUnreadable = payloadIsUnreadable
+            self.storageIsUnavailable = storageIsUnavailable
         }
 
         /// Whether anything is staged that this build could not place — the
@@ -225,6 +239,11 @@ public struct ExtensionOutbox: @unchecked Sendable {
         public var hasQuarantinedRows: Bool {
             unreadableRowCount > 0 || payloadIsUnreadable
         }
+
+        /// Whether this read answered nothing at all. An importer may not treat
+        /// it as an empty outbox, and a caller may not rewrite what it could
+        /// not read.
+        public var isUnanswerable: Bool { storageIsUnavailable }
     }
 
     /// Why one row could not be dropped after its import committed.
@@ -253,15 +272,41 @@ public struct ExtensionOutbox: @unchecked Sendable {
         case refused(RowRemovalRefusal)
     }
 
-    /// Reads the staged rows for import, keeping "undecodable" apart from "none".
+    /// Reads the staged rows for import, keeping "undecodable" and
+    /// "unaddressable" apart from "none".
     public func readForImport() -> StagedCaptures {
-        guard let elements = stagedElements() else {
+        // Asked BEFORE the payload, because a store this process cannot open
+        // returns no bytes for the same reason an empty one does, and the two
+        // answers mean opposite things to an importer.
+        guard storage.isAvailable else {
+            return StagedCaptures(
+                rows: [],
+                unreadableRowCount: 0,
+                payloadIsUnreadable: false,
+                storageIsUnavailable: true
+            )
+        }
+        return Self.stagedCaptures(in: storage.readOutboxData())
+    }
+
+    /// The same read, over raw payload bytes.
+    ///
+    /// For a caller that holds the App Group suite itself rather than an
+    /// ``ExtensionOutboxStorage`` — the account erasure — so it reads the staged
+    /// rows by the one rule this file states rather than by a second copy of it.
+    /// A `nil` payload is an outbox nobody ever wrote, which IS empty; a caller
+    /// that cannot address the store at all must not reach this at all.
+    static func stagedCaptures(in data: Data?) -> StagedCaptures {
+        guard let data else {
+            return StagedCaptures(rows: [], unreadableRowCount: 0, payloadIsUnreadable: false)
+        }
+        guard let elements = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             return StagedCaptures(rows: [], unreadableRowCount: 0, payloadIsUnreadable: true)
         }
         var rows: [PendingExtensionItem] = []
         var unreadable = 0
         for element in elements {
-            if let row = Self.decodeRow(element) {
+            if let row = decodeRow(element) {
                 rows.append(row)
             } else {
                 unreadable += 1
@@ -288,42 +333,128 @@ public struct ExtensionOutbox: @unchecked Sendable {
     /// would quietly delete somebody else's capture that a newer build wrote,
     /// while reporting a clean removal.
     public func removeImported(id: String) -> RowRemoval {
-        guard storage.isAvailable else { return .refused(.sharedStorageUnavailable) }
-        guard let elements = stagedElements() else { return .refused(.payloadUnreadable) }
+        removeImported(ids: [id])[id] ?? .refused(.notConfirmed)
+    }
+
+    /// Drops every row `ids` names in ONE rewrite, and confirms the drop by one
+    /// re-read.
+    ///
+    /// Same contract as ``removeImported(id:)``, answered per id, and it exists
+    /// for a cost reason rather than a convenience one. Removing rows one at a
+    /// time parsed the payload, re-serialised it, and parsed it again PER ROW —
+    /// three passes over up to ``ExtensionCaptureLimits/maxOutboxBytes`` for
+    /// each of up to ``ExtensionCaptureLimits/maxStagedRows`` captures, on the
+    /// main actor, during a foreground transition. This is three passes for the
+    /// whole batch, whatever its size.
+    ///
+    /// The order the drain uses is unchanged and is what makes a kill
+    /// survivable: every id handed here has already been confirmed present in
+    /// the account's own store, so a process that dies before the rewrite
+    /// leaves those rows staged and the next open re-imports them into a
+    /// destination that refuses a second copy.
+    public func removeImported(ids: [String]) -> [String: RowRemoval] {
+        let requested = Set(ids)
+        guard !requested.isEmpty else { return [:] }
+        func refuseAll(_ refusal: RowRemovalRefusal) -> [String: RowRemoval] {
+            Dictionary(uniqueKeysWithValues: requested.map { ($0, RowRemoval.refused(refusal)) })
+        }
+        guard storage.isAvailable else { return refuseAll(.sharedStorageUnavailable) }
+        guard let elements = stagedElements() else { return refuseAll(.payloadUnreadable) }
 
         var kept: [Any] = []
         var keptIDs: [String] = []
-        var found = false
+        var dropped: Set<String> = []
         for element in elements {
             let row = Self.decodeRow(element)
-            if let row, row.id == id {
-                found = true
+            if let row, requested.contains(row.id) {
+                dropped.insert(row.id)
                 continue
             }
             if let row { keptIDs.append(row.id) }
             kept.append(element)
         }
-        guard found else { return .notStaged }
 
+        var outcome: [String: RowRemoval] = [:]
+        for id in requested where !dropped.contains(id) { outcome[id] = .notStaged }
+        guard !dropped.isEmpty else { return outcome }
+
+        func refuseDropped(_ refusal: RowRemovalRefusal) -> [String: RowRemoval] {
+            for id in dropped { outcome[id] = .refused(refusal) }
+            return outcome
+        }
         if kept.isEmpty {
             storage.removeOutboxData()
         } else {
             guard let payload = try? JSONSerialization.data(withJSONObject: kept) else {
-                return .refused(.encodingFailed)
+                return refuseDropped(.encodingFailed)
             }
-            guard storage.writeOutboxData(payload) else { return .refused(.notConfirmed) }
+            guard storage.writeOutboxData(payload) else { return refuseDropped(.notConfirmed) }
         }
 
-        // Confirm from the store. Absence of the removed row is half of it; the
-        // other half is that nothing else went with it.
+        // Confirm from the store. Absence of each removed row is half of it; the
+        // other half is that nothing else went with it — measured once for the
+        // whole batch, which is the same evidence the per-row path gathered.
         let after = readForImport()
         guard !after.payloadIsUnreadable,
-              !after.rows.contains(where: { $0.id == id }),
+              !after.storageIsUnavailable,
               keptIDs.allSatisfy({ keptID in after.rows.contains { $0.id == keptID } })
         else {
-            return .refused(.notConfirmed)
+            return refuseDropped(.notConfirmed)
         }
-        return .removed
+        let remaining = Set(after.rows.map(\.id))
+        for id in dropped {
+            outcome[id] = remaining.contains(id) ? .refused(.notConfirmed) : .removed
+        }
+        return outcome
+    }
+
+    // MARK: - Account erasure seam
+
+    /// What ``purgeRows(attributedTo:)`` did.
+    public enum AttributedRowPurge: Sendable, Equatable {
+        /// A re-read found no row stamped for that account. Rows stamped for
+        /// ANOTHER account, and rows no account could be named for, are still
+        /// staged — they are not this account's to destroy.
+        case purged
+        /// Nothing was removed, for this reason. The account's rows are still
+        /// staged and the erasure that asked is not complete.
+        case refused(RowRemovalRefusal)
+    }
+
+    /// Removes only the rows stamped for `fingerprint`.
+    ///
+    /// The erasure of one account used to delete this whole key. Rows carry a
+    /// ``CaptureAttribution`` now, so that took every row stamped for a DIFFERENT
+    /// account still signed in on the device, and every row no account could be
+    /// named for — captures a share sheet had already told somebody were kept,
+    /// and that this app promises to add the next time it opens.
+    ///
+    /// Elements this build cannot decode are CARRIED ACROSS, exactly as
+    /// ``removeImported(ids:)`` carries them. It cannot read whose they are, and
+    /// the choice is between possibly destroying another account's capture and
+    /// possibly leaving one of this account's. It leaves them: the same rule the
+    /// rest of this file follows, and the residue is stated on
+    /// ``AppGroupAccountKeys/extensionStaging`` rather than hidden.
+    public func purgeRows(attributedTo fingerprint: String) -> AttributedRowPurge {
+        guard storage.isAvailable else { return .refused(.sharedStorageUnavailable) }
+        guard let rewrite = StagedCapturePurge.removingRows(
+            attributedTo: fingerprint,
+            from: storage.readOutboxData()
+        ) else {
+            return .refused(.payloadUnreadable)
+        }
+        guard rewrite.removedAny else { return .purged }
+
+        if let payload = rewrite.payload {
+            guard storage.writeOutboxData(payload) else { return .refused(.notConfirmed) }
+        } else {
+            storage.removeOutboxData()
+        }
+        return StagedCapturePurge.confirm(
+            rewrite,
+            attributedTo: fingerprint,
+            in: readForImport()
+        ) ? .purged : .refused(.notConfirmed)
     }
 
     // MARK: - Raw payload
@@ -344,7 +475,7 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
     /// One raw element decoded into a capture, or `nil` when it is not one this
     /// build can read.
-    private static func decodeRow(_ element: Any) -> PendingExtensionItem? {
+    static func decodeRow(_ element: Any) -> PendingExtensionItem? {
         guard JSONSerialization.isValidJSONObject([element]),
               let data = try? JSONSerialization.data(withJSONObject: element, options: .fragmentsAllowed)
         else { return nil }

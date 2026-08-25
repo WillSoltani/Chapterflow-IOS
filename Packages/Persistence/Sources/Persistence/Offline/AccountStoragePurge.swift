@@ -62,7 +62,15 @@ public struct AccountStoragePurge {
     /// `false` means the debt is still owed and must be kept: settling on "the
     /// calls ran" is exactly the mistake that let an unfinished purge be
     /// forgotten in the first place.
-    public func purge(storageNamespace: String) async -> Bool {
+    /// - Parameters:
+    ///   - storageNamespace: the account's private namespace directory and key
+    ///     prefix.
+    ///   - accountID: the deleted account's server subject, recorded on the
+    ///     purge debt alongside the namespace. It is here for one reason: the
+    ///     staged extension captures in the shared App Group are stamped per
+    ///     account, and without it this purge would empty the whole outbox and
+    ///     destroy whatever another account on this device had staged.
+    public func purge(storageNamespace: String, accountID: String) async -> Bool {
         // The same validation the loader applies before it will open a
         // namespace. A value this rejects addresses no directory of ours, and
         // removing whatever it does address is not this type's business.
@@ -84,7 +92,9 @@ public struct AccountStoragePurge {
             namespace: storageNamespace,
             suites: defaultsSuites
         )
-        let appGroupCleared = await appGroup.purge().isComplete
+        let appGroupCleared = await appGroup.purge(
+            accountFingerprint: AccountFingerprint.of(accountSubject: accountID)
+        ).isComplete
         return directoryCleared && defaultsCleared && appGroupCleared
     }
 }

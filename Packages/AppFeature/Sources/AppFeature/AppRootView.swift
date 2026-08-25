@@ -68,7 +68,10 @@ public struct AppRootView: View {
                     model.consumeQuickAction()
                     model.consumeFocusFilter()
                     model.triggerForegroundSync()
-                    model.importStagedCaptures()
+                    // Off the transition itself: the drain is bounded and
+                    // yielding, but a scene-phase handler is not the place to
+                    // start file and JSON work at all (AGENTS §9).
+                    Task { await model.importStagedCaptures() }
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
                 case .background:
                     model.scheduleBackgroundTasks()
@@ -107,7 +110,7 @@ public struct AppRootView: View {
                 // does, so that pass had no account to import into and held
                 // every row. Drain again the moment there IS one, or a capture
                 // made while the app was closed waits for a second foreground.
-                model.importStagedCaptures()
+                Task { await model.importStagedCaptures() }
                 presentHandoffIfReady()   // replays a Handoff queued before scope was active
                 if !model.pendingAuthIntent.isNone {
                     Task { await model.replayPendingIntent { readingFlow = $0 } }

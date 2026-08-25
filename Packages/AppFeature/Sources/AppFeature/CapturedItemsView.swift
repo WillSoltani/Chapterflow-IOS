@@ -49,11 +49,14 @@ struct CapturedItemsView: View {
     private var content: some View {
         if summary == nil {
             loadingBody
+        } else if summary?.sharedStorageIsUnavailable == true, captures.isEmpty {
+            unreachableBody
         } else if captures.isEmpty, summary?.needsAttention != true {
             emptyBody
         } else {
             List {
                 if !captures.isEmpty { capturesSection }
+                if summary?.sharedStorageIsUnavailable == true { unreachableSection }
                 ForEach(HeldCaptureGroup.grouped(summary?.held ?? [])) { group in
                     heldSection(group)
                 }
@@ -66,6 +69,58 @@ struct CapturedItemsView: View {
             #endif
         }
     }
+
+    // MARK: - Shared storage unreachable
+
+    /// The state that says "we could not look", and never "there is nothing".
+    ///
+    /// Reading the outbox through a container this process cannot open returns
+    /// no rows for the same reason an empty one does. Showing ``emptyBody`` for
+    /// it told a reader "Nothing captured yet" minutes after the share sheet
+    /// told them "Saved" — the unknown-as-empty failure the whole import seam
+    /// is built to refuse. Nothing was read, so nothing is claimed, and the
+    /// only offer is to look again.
+    private var unreachableBody: some View {
+        VStack(spacing: .cfSpacing12) {
+            Image(systemName: "questionmark.folder")
+                .font(.cfTitle1)
+                .foregroundStyle(Color.cfContentTertiary)
+            Text("Can't check your saved items")
+                .font(.cfHeadline)
+            Text(Self.unreachableExplanation)
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfContentSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, .cfSpacing32)
+            Button("Try Again", action: onRetry)
+                .font(.cfFootnote.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The same fact, beside captures this account already holds.
+    private var unreachableSection: some View {
+        Section {
+            Label {
+                Text("Can't check your saved items").font(.cfFootnote)
+            } icon: {
+                Image(systemName: "questionmark.folder")
+            }
+            Button("Try Again", action: onRetry)
+                .font(.cfFootnote.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+        } header: {
+            Text("Not checked")
+        } footer: {
+            Text(Self.unreachableExplanation)
+        }
+    }
+
+    /// Says what was observed — the shared area could not be opened — and stops
+    /// short of any claim about what is in it.
+    private static let unreachableExplanation: LocalizedStringKey =
+        "ChapterFlow couldn't open the shared area the Share sheet saves into, so it doesn't know whether anything is waiting there. Nothing was changed or removed."
 
     // MARK: - Loading
 
@@ -252,6 +307,12 @@ struct HeldCaptureGroup: Identifiable {
 
     enum Kind: String, CaseIterable {
         case signedOut
+        /// A session exists but its account is not open on this device yet.
+        /// Its own state because the sentence that fits ``signedOut`` — sign in
+        /// and these get filed — is false here and never stops being false.
+        case accountNotReady
+        /// The account's scope closed while the drain was running.
+        case interrupted
         case otherAccount
         case unattributed
         case failed
@@ -285,6 +346,8 @@ struct HeldCaptureGroup: Identifiable {
     private static func classify(_ held: HeldCapture) -> Kind {
         switch held.reason {
         case .noSignedInAccount: return .signedOut
+        case .accountNotReady: return .accountNotReady
+        case .scopeClosedMidDrain: return .interrupted
         case .capturedForAnotherAccount: return .otherAccount
         case .unattributed: return .unattributed
         case .importFailed: return .failed
@@ -295,6 +358,8 @@ struct HeldCaptureGroup: Identifiable {
     private static func title(_ kind: Kind) -> LocalizedStringKey {
         switch kind {
         case .signedOut: return "Waiting for you to sign in"
+        case .accountNotReady: return "Waiting for your account to open"
+        case .interrupted: return "Stopped part way"
         case .otherAccount: return "Saved under another account"
         case .unattributed: return "Where should these go?"
         case .failed: return "Not filed yet"
@@ -306,6 +371,14 @@ struct HeldCaptureGroup: Identifiable {
         switch kind {
         case .signedOut:
             return "These are still on this device. Sign in and ChapterFlow will file them into your account."
+        case .accountNotReady:
+            // States the observation and nothing past it. Telling this reader
+            // to sign in was the bug: their session can be perfectly valid
+            // while the account fails to open, and the instruction would then
+            // never come true.
+            return "ChapterFlow hasn't finished opening your account on this device, so it hasn't filed these yet. They're still here, and it will try again."
+        case .interrupted:
+            return "Your account changed while ChapterFlow was filing these, so it stopped rather than put them in the wrong place. Nothing was lost — trying again picks up the same items."
         case .otherAccount:
             return "These were captured while a different account was signed in. They stay with that account and will be filed the next time it opens ChapterFlow here."
         case .unattributed:
@@ -355,8 +428,8 @@ extension View {
                 summary: model.captureImport,
                 captures: model.capturedItems,
                 hasSignedInAccount: model.hasActiveMatchingSessionScope,
-                onPlaceConfirmed: { model.placeConfirmedCapture(id: $0) },
-                onRetry: { model.retryHeldCaptures() },
+                onPlaceConfirmed: { id in Task { await model.placeConfirmedCapture(id: id) } },
+                onRetry: { Task { await model.retryHeldCaptures() } },
                 onDone: { model.showCapturedItems = false }
             )
         }

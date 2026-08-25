@@ -112,13 +112,21 @@ struct ExtensionInboxBanner: View {
     }
 
     private var symbol: String {
-        summary.needsAttention ? "tray.full" : "square.and.arrow.down"
+        if summary.sharedStorageIsUnavailable { return "questionmark.folder" }
+        return summary.needsAttention ? "tray.full" : "square.and.arrow.down"
     }
 
     /// Says only what the drain measured. A capture that is held is never
     /// reported as saved, and a drain that saved nothing does not imply it did.
     private var message: LocalizedStringKey {
         let waiting = summary.held.count + summary.quarantinedRowCount
+        // Nothing was read, so no count exists to state. "0 captures waiting"
+        // would be a number this drain never measured — and, on the one path
+        // where the App Group could not be opened at all, the exact false
+        // reassurance the import seam is built to refuse.
+        if summary.sharedStorageIsUnavailable, waiting == 0, summary.importedCount == 0 {
+            return "Couldn't check your saved items"
+        }
         if summary.importedCount > 0 && waiting > 0 {
             return "^[\(summary.importedCount) capture](inflect: true) saved · ^[\(waiting) waiting](inflect: true)"
         }

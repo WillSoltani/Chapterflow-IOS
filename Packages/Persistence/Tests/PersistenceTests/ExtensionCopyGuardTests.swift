@@ -118,6 +118,51 @@ struct ExtensionCopyGuardTests {
         )
     }
 
+    /// A store this process could not open is not an empty one, and the screen
+    /// must have somewhere to say so.
+    ///
+    /// The read path used to answer an unaddressable App Group with no rows and
+    /// no flag, so the captures screen drew its EMPTY state — "Nothing captured
+    /// yet" — for a reader the share sheet had told "Saved". The state that
+    /// replaces it is pinned here beside the copy it displaces, because a
+    /// designed state that quietly goes away is the bug coming back.
+    @Test("the app has a state for a shared store it could not read")
+    func unreadableSharedStorageHasItsOwnState() throws {
+        let screen = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/AppFeature/Sources/AppFeature/CapturedItemsView.swift"
+        )
+        #expect(
+            screen.contains("Can't check your saved items"),
+            "an App Group the app could not open has no state of its own on the captures screen"
+        )
+        #expect(
+            screen.contains("sharedStorageIsUnavailable"),
+            "the captures screen no longer distinguishes an unreachable store from an empty one"
+        )
+        // And the two states are not the same state.
+        #expect(screen.contains("Nothing captured yet"))
+    }
+
+    /// A capture held because the account is not open yet must not be described
+    /// as one waiting for a sign-in.
+    ///
+    /// `UnattributedCaptureReason.noPublishedIdentity` is documented at length
+    /// for refusing exactly this inference; the screen made it anyway, for a
+    /// session that is merely still preparing and — persistently — for one whose
+    /// scope failed to build.
+    @Test("nothing tells a reader to sign in for an account that is merely not open")
+    func accountNotReadyIsNotDescribedAsSignedOut() throws {
+        let screen = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/AppFeature/Sources/AppFeature/CapturedItemsView.swift"
+        )
+        #expect(
+            screen.contains("Waiting for your account to open"),
+            "an account that has not opened yet is still shown as a sign-in problem"
+        )
+        #expect(screen.contains("hasn't finished opening your account on this device"))
+        #expect(screen.contains("Waiting for you to sign in"))
+    }
+
     /// An absent published fingerprint is not an observation that nobody is
     /// signed in — the extension cannot see sign-in state at all — so no screen
     /// may say so, and the reason itself is named for what was read.

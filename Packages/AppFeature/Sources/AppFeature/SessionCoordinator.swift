@@ -574,6 +574,27 @@ final class SessionCoordinator {
         )
     }
 
+    /// Where a staged capture may go, or the OBSERVED reason there is nowhere.
+    ///
+    /// ``activeCaptureDestination`` alone could not say which: it is `nil` when
+    /// the reader is signed out, and equally `nil` while a scope is preparing
+    /// and — persistently — when one failed to build. Every one of those was
+    /// reported to the reader as "Waiting for you to sign in", which for a valid
+    /// session whose scope failed is an inference the package forbids one file
+    /// away (``UnattributedCaptureReason/noPublishedIdentity``). Only the
+    /// signed-out case is read from the session state itself.
+    var captureDestinationState: CaptureDestinationState {
+        if let destination = activeCaptureDestination { return .ready(destination) }
+        switch environment.session.authState {
+        case .signedOut:
+            return .signedOut
+        case .signedIn, .reauthRequired, .reconnecting, .unknown:
+            // A session exists (or has not been determined) but its account is
+            // not open here. That is all this can honestly say.
+            return .accountNotReady
+        }
+    }
+
     var hasActiveMatchingSessionScope: Bool {
         activeMatchingScope != nil
     }

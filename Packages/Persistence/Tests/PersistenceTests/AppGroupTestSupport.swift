@@ -20,6 +20,15 @@ final class WidgetRefreshSpy: WidgetSurfaceRefreshing {
     }
 }
 
+/// The account every App Group purge test erases.
+///
+/// One constant so a test that seeds a staged capture and a test that purges
+/// are talking about the same account — which is now load-bearing: the purge
+/// narrows the capture outbox to the rows stamped for THIS fingerprint and
+/// leaves every other account's alone.
+let erasedAccountSubject = "account-a"
+let erasedAccountFingerprint = AccountFingerprint.of(accountSubject: erasedAccountSubject)
+
 // MARK: - HermeticAppGroup
 
 /// One App Group that belongs to a single test: its own `UserDefaults` suite,

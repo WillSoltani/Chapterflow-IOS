@@ -96,7 +96,7 @@ struct WidgetArtworkPolicyTests {
         #expect(isReadable(staged))
         #expect(group.artwork.artwork(for: identity) == Self.cover)
 
-        let outcome = await group.purge.purge()
+        let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
 
         // The account is gone. Its cover art is imagery of what it was
         // reading; leaving it in the shared container leaves it renderable

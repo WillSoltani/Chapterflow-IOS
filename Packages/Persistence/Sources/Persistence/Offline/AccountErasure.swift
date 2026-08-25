@@ -288,7 +288,13 @@ public final class LiveAccountErasure: AccountErasing {
         // must read the device this erasure finished with, not the one it was
         // halfway through. Measured the same way — key by key and file by file,
         // then re-read.
-        let appGroupOutcome = await appGroup.purge()
+        // The fingerprint, not the subject: the staged capture rows carry the
+        // one-way digest, and it is what lets this account's captures be taken
+        // without taking another signed-in account's, or the ones no account
+        // could be named for.
+        let appGroupOutcome = await appGroup.purge(
+            accountFingerprint: AccountFingerprint.of(accountSubject: accountID)
+        )
         erased.append(contentsOf: appGroupOutcome.erased)
         failed.append(contentsOf: appGroupOutcome.failed)
 

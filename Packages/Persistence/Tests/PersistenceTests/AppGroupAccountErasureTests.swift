@@ -153,6 +153,96 @@ struct AppGroupAccountErasureTests {
         #expect(stagedAtReload == 0)
     }
 
+    // MARK: - Whose captures the erasure may take
+
+    /// Deleting account A must not destroy account B's staged captures, or the
+    /// ones no account could be named for.
+    ///
+    /// The purge deleted the whole `extension.outbox` key. Rows carry a
+    /// ``CaptureAttribution``, so it was capable of narrowing and did not:
+    /// erasing A silently took every row stamped for another account still
+    /// signed in on the device and every unattributed row — captures the Share
+    /// extension had already told the reader were kept, and that this app
+    /// promises to add the next time it opens.
+    @Test("erasing one account leaves the other account's staged captures alone")
+    func purgeTakesOnlyTheErasedAccountsCaptures() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let otherAccount = AccountFingerprint.of(accountSubject: "account-b")
+        let key = ExtensionOutbox.outboxKey
+        group.suite.set(
+            try JSONEncoder().encode([
+                PendingExtensionItem(
+                    id: "a1",
+                    kind: .text,
+                    text: "the erased account's passage",
+                    attribution: .account(fingerprint: erasedAccountFingerprint)
+                ),
+                PendingExtensionItem(
+                    id: "b1",
+                    kind: .text,
+                    text: "the other account's passage",
+                    attribution: .account(fingerprint: otherAccount)
+                ),
+                PendingExtensionItem(
+                    id: "orphan",
+                    kind: .link,
+                    text: "https://example.com/kept",
+                    attribution: .unattributed(.noPublishedIdentity)
+                ),
+            ]),
+            forKey: key
+        )
+
+        let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
+
+        #expect(outcome.isComplete)
+        #expect(outcome.erased.contains(.appGroupExtensionStaging))
+        let remaining = ExtensionOutbox.stagedCaptures(in: group.suite.data(forKey: key))
+        #expect(remaining.rows.map(\.id) == ["b1", "orphan"])
+        #expect(remaining.rows.map(\.text) == [
+            "the other account's passage",
+            "https://example.com/kept",
+        ])
+        // The keys that ARE this account's alone still go outright.
+        #expect(group.suite.object(forKey: SharedCaptureIdentityStore.fingerprintKey) == nil)
+    }
+
+    @Test("erasing an account whose captures are the only ones staged clears the key")
+    func purgeClearsTheOutboxWhenNothingElseIsStaged() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        group.suite.set(
+            try JSONEncoder().encode([
+                PendingExtensionItem(
+                    id: "a1",
+                    kind: .text,
+                    text: "only this account's",
+                    attribution: .account(fingerprint: erasedAccountFingerprint)
+                ),
+            ]),
+            forKey: ExtensionOutbox.outboxKey
+        )
+
+        #expect(await group.purge.purge(accountFingerprint: erasedAccountFingerprint).isComplete)
+        #expect(group.suite.object(forKey: ExtensionOutbox.outboxKey) == nil)
+    }
+
+    /// Bytes this build cannot walk are never rewritten, and never reported
+    /// erased. The purge debt that named the store stays owed.
+    @Test("a staged payload this build cannot read is refused, not overwritten")
+    func purgeRefusesAnUnreadableStagedPayload() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        group.suite.set(Data("{".utf8), forKey: ExtensionOutbox.outboxKey)
+
+        let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
+
+        #expect(outcome.failed.contains(.appGroupExtensionStaging))
+        #expect(!outcome.isComplete)
+        #expect(group.suite.data(forKey: ExtensionOutbox.outboxKey) == Data("{".utf8))
+    }
+
     @Test("the widget's continue-reading row is deleted, not only its keys")
     func continueRecordRowsAreDeleted() async throws {
         let group = try HermeticAppGroup()
@@ -169,7 +259,7 @@ struct AppGroupAccountErasureTests {
             FetchDescriptor<AppGroupContinueRecord>()
         ) == 1)
 
-        let outcome = await group.purge.purge()
+        let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
 
         #expect(outcome.isComplete)
         #expect(try container.mainContext.fetchCount(
@@ -204,7 +294,7 @@ struct AppGroupAccountErasureTests {
         ))
         try context.save()
 
-        let outcome = await group.purge.purge()
+        let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
         #expect(outcome.isComplete)
 
         // Still on disk.
@@ -250,7 +340,7 @@ struct AppGroupAccountErasureTests {
             continueBookTitle: "Deep Work", continueChapterNumber: 7
         ))
 
-        #expect(await purge.purge().isComplete)
+        #expect(await purge.purge(accountFingerprint: erasedAccountFingerprint).isComplete)
 
         // The pending flush is cancelled, and a publish that lands afterwards —
         // the Task that was already scheduled — writes nothing.
@@ -294,7 +384,7 @@ struct AppGroupAccountErasureTests {
             widgets: WidgetRefreshSpy()
         )
 
-        let outcome = await unreachable.purge()
+        let outcome = await unreachable.purge(accountFingerprint: erasedAccountFingerprint)
         #expect(!outcome.isComplete)
         #expect(Set(outcome.failed) == Set(AccountErasureRegistry.appGroupBacked))
         #expect(outcome.erased.isEmpty)
@@ -361,7 +451,7 @@ struct AppGroupAccountErasureTests {
             "a writer with no artwork slot is not what clears the staged cover"
         )
 
-        let outcome = await purge.purge()
+        let outcome = await purge.purge(accountFingerprint: erasedAccountFingerprint)
 
         #expect(
             (try? Data(contentsOf: file)) == nil,

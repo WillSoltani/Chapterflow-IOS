@@ -30,10 +30,20 @@ extension AppModel {
     /// their reason. Signing out retains every row: they are the reader's work,
     /// not the session's.
     ///
+    /// ### Cost
+    ///
+    /// Asynchronous, chunked and yielding. It used to be a synchronous call
+    /// straight out of `.onChange(of: scenePhase)` that did four full JSON
+    /// passes over the account's inbox and three over the outbox PER capture —
+    /// tens of seconds of blocked main thread at the declared bounds, and
+    /// several hundred milliseconds at ordinary ones, on every foreground
+    /// transition (AGENTS §9). Each chunk is now a fixed number of passes
+    /// whatever its size, and the main actor is yielded between chunks.
+    ///
     /// Nothing here logs captured content, a source URL or a capture id.
-    public func importStagedCaptures() {
+    public func importStagedCaptures() async {
         let importer = ExtensionCaptureImporter(outbox: ExtensionOutbox())
-        let summary = importer.drain(into: sessionCoordinator.activeCaptureDestination)
+        let summary = await importer.drain(into: sessionCoordinator.captureDestinationState)
         publish(summary)
     }
 
@@ -44,17 +54,17 @@ extension AppModel {
     /// capture and never inferred from a session (D2-EXTENSION-ATTRIBUTION).
     /// Does nothing when no account is signed in — there would be nowhere to
     /// put it and nothing to ask.
-    public func placeConfirmedCapture(id: String) {
+    public func placeConfirmedCapture(id: String) async {
         guard let destination = sessionCoordinator.activeCaptureDestination else { return }
         let importer = ExtensionCaptureImporter(outbox: ExtensionOutbox())
-        publish(importer.placeConfirmed(captureID: id, into: destination))
+        publish(await importer.placeConfirmed(captureID: id, into: destination))
     }
 
     /// Retries the captures a previous pass could not place, exactly as they
     /// were staged. A retry may only claim what THIS attempt confirmed, so it
     /// runs the whole import again rather than reusing the last verdict.
-    public func retryHeldCaptures() {
-        importStagedCaptures()
+    public func retryHeldCaptures() async {
+        await importStagedCaptures()
     }
 
     /// Records what the drain measured, and opens the captures screen when
@@ -69,7 +79,8 @@ extension AppModel {
             """
             Extension capture drain: imported \(summary.importedCount, privacy: .public), \
             held \(summary.held.count, privacy: .public), \
-            quarantined \(summary.quarantinedRowCount, privacy: .public)
+            quarantined \(summary.quarantinedRowCount, privacy: .public), \
+            sharedStorageUnavailable \(summary.sharedStorageIsUnavailable, privacy: .public)
             """
         )
     }

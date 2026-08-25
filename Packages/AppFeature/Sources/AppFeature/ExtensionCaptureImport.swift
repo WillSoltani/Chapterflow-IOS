@@ -23,100 +23,49 @@ struct CaptureImportDestination {
     let permit: SessionWorkPermit
 }
 
-// MARK: - HeldCapture
+// MARK: - CaptureDestinationState
 
-/// A staged capture the app did not place, and the reason it did not.
+/// Where a drain may put a capture, or the observed reason there is nowhere.
 ///
-/// Every one of these still exists in the App Group outbox. None of them is a
-/// failure the reader may be left to guess at: the whole point of holding a row
-/// rather than dropping it is that it can be shown, explained, and retried.
-public struct HeldCapture: Sendable, Equatable, Identifiable {
+/// An optional destination could not carry this. `nil` meant "signed out" to
+/// every caller, and it was returned just as readily for a session that is
+/// still opening its account and for one whose scope failed to build — which is
+/// how a reader with a live session came to be told, indefinitely, to sign in.
+@MainActor
+enum CaptureDestinationState {
+    /// An account is open and may be written into.
+    case ready(CaptureImportDestination)
+    /// The session was read as signed out.
+    case signedOut
+    /// A session exists but its account is not open on this device: preparing,
+    /// failed to build, or not yet determined. Not an observation about sign-in.
+    case accountNotReady
 
-    /// Why this capture is still waiting.
-    public enum Reason: Sendable, Equatable {
-        /// No account is signed in on this device, so there is no store to put
-        /// it in. Sign-out RETAINS captures — they are the reader's work, not
-        /// the session's.
-        case noSignedInAccount
-        /// Captured while a different account was signed in. It waits for that
-        /// account and is never handed to whoever is signed in now.
-        case capturedForAnotherAccount
-        /// The extension could not name an account when it was captured. Per
-        /// D2-EXTENSION-ATTRIBUTION the reader decides where it lands; nothing
-        /// assigns it.
-        case unattributed(UnattributedCaptureReason)
-        /// The import was attempted and refused. The row is kept exactly as it
-        /// was, so a retry is the same unit of work rather than a second copy.
-        case importFailed(CaptureImportFailure)
-        /// The capture IS in the account's store — that write was confirmed —
-        /// but the staged row could not be dropped afterwards. The next open
-        /// finds it already imported and retries only the removal.
-        case clearFailed(ExtensionOutbox.RowRemovalRefusal)
-    }
-
-    /// The capture id the extension minted.
-    public let id: String
-    public let kind: PendingExtensionItem.Kind
-    /// The captured content. Shown to the reader so they can recognise it;
-    /// never logged.
-    public let text: String
-    public let sourceTitle: String?
-    public let capturedAt: Date
-    public let reason: Reason
-
-    /// Whether the reader can choose this capture's destination now.
-    public var awaitsConfirmation: Bool {
-        if case .unattributed = reason { return true }
-        return false
-    }
-
-    /// Whether an identical retry is available and would be worth taking.
-    public var isRetryable: Bool {
-        switch reason {
-        case .importFailed, .clearFailed: return true
-        case .noSignedInAccount, .capturedForAnotherAccount, .unattributed: return false
+    /// The reason a capture is held when this is not a destination.
+    var heldReason: HeldCapture.Reason? {
+        switch self {
+        case .ready: return nil
+        case .signedOut: return .noSignedInAccount
+        case .accountNotReady: return .accountNotReady
         }
-    }
-
-    public init(staged: PendingExtensionItem, reason: Reason) {
-        self.id = staged.id
-        self.kind = staged.kind
-        self.text = staged.text
-        self.sourceTitle = staged.sourceTitle
-        self.capturedAt = staged.createdAt
-        self.reason = reason
     }
 }
 
-// MARK: - CaptureImportSummary
+// MARK: - Limits
 
-/// What one drain of the extension outbox actually did.
-///
-/// Measured, never assumed: `importedCount` counts captures whose presence in
-/// the account's store was confirmed by a re-read, and every row that is still
-/// staged appears in `held` with the reason it is.
-public struct CaptureImportSummary: Sendable, Equatable {
-    /// Captures this pass confirmed into the account's store.
-    public var importedCount: Int = 0
-    /// Rows still staged, each with its reason.
-    public var held: [HeldCapture] = []
-    /// Elements in the payload this build could not decode into a capture.
-    /// Left exactly where they are — quarantined, never rewritten away.
-    public var quarantinedRowCount: Int = 0
-    /// The whole payload is bytes this build cannot walk. Nothing was read and
-    /// nothing was written over it.
-    public var payloadIsUnreadable: Bool = false
-
-    /// Whether the drain found nothing at all — a genuinely empty outbox, which
-    /// is not the same as an unreadable one.
-    public var isEmpty: Bool {
-        importedCount == 0 && held.isEmpty && quarantinedRowCount == 0 && !payloadIsUnreadable
-    }
-
-    /// Whether anything here is worth putting in front of the reader.
-    public var needsAttention: Bool {
-        !held.isEmpty || quarantinedRowCount > 0 || payloadIsUnreadable
-    }
+/// What one pass of the import is allowed to cost.
+public enum ExtensionCaptureImportLimits {
+    /// Captures placed per chunk before the drain yields the main actor.
+    ///
+    /// The drain runs on `.active` and on the first scope activation, and it is
+    /// main-actor work by necessity: the account's store and the work permit
+    /// that makes an account switch safe are both main-actor, and
+    /// ``SessionWorkPermit/commit(_:_:)`` is non-suspending on purpose. So the
+    /// cost is bounded two ways instead. Each chunk is a FIXED number of passes
+    /// over the payload — one batched insert and one batched removal, not four
+    /// per capture — and between chunks the drain yields, so a foreground
+    /// transition is never held for the whole outbox at once.
+    public static let maxCapturesPerPass = 25
 }
 
 // MARK: - ExtensionCaptureImporter
@@ -153,14 +102,33 @@ struct ExtensionCaptureImporter {
     // MARK: - Drain
 
     /// Imports everything this account may claim and holds the rest.
-    func drain(into destination: CaptureImportDestination?) -> CaptureImportSummary {
+    ///
+    /// Chunked: ``ExtensionCaptureImportLimits/maxCapturesPerPass`` captures are
+    /// placed inside one permit commit, then the main actor is yielded before
+    /// the next chunk. Nothing is left unattempted — the whole outbox is
+    /// drained — it is simply not drained in one uninterruptible block.
+    func drain(into destination: CaptureDestinationState) async -> CaptureImportSummary {
         let staged = outbox.readForImport()
         var summary = CaptureImportSummary(
             quarantinedRowCount: staged.unreadableRowCount,
-            payloadIsUnreadable: staged.payloadIsUnreadable
+            payloadIsUnreadable: staged.payloadIsUnreadable,
+            sharedStorageIsUnavailable: staged.storageIsUnavailable
         )
-        for row in staged.rows {
-            apply(place(row, into: destination, confirmed: false), for: row, to: &summary)
+        guard case .ready(let ready) = destination else {
+            // No account to write into. Every row is retained and says which of
+            // the three observations that was — never "sign in" for a session
+            // that is merely still opening.
+            let reason = destination.heldReason ?? .accountNotReady
+            summary.held = staged.rows.map { HeldCapture(staged: $0, reason: reason) }
+            return summary
+        }
+        let chunks = stride(from: 0, to: staged.rows.count, by: ExtensionCaptureImportLimits.maxCapturesPerPass)
+            .map { start in
+                Array(staged.rows[start..<min(start + ExtensionCaptureImportLimits.maxCapturesPerPass, staged.rows.count)])
+            }
+        for (index, chunk) in chunks.enumerated() {
+            if index > 0 { await Task.yield() }
+            place(chunk, into: ready, confirmedIDs: [], to: &summary)
         }
         return summary
     }
@@ -174,84 +142,147 @@ struct ExtensionCaptureImporter {
     func placeConfirmed(
         captureID: String,
         into destination: CaptureImportDestination
-    ) -> CaptureImportSummary {
+    ) async -> CaptureImportSummary {
         let staged = outbox.readForImport()
         guard let row = staged.rows.first(where: { $0.id == captureID }) else {
-            return drain(into: destination)
+            return await drain(into: .ready(destination))
         }
-        _ = place(row, into: destination, confirmed: true)
-        return drain(into: destination)
+        var confirmed = CaptureImportSummary()
+        place([row], into: destination, confirmedIDs: [captureID], to: &confirmed)
+        var summary = await drain(into: .ready(destination))
+
+        // The confirmed placement's own outcome, folded in. Discarding it is how
+        // the control came to be able to fail in silence: the drain that follows
+        // re-classifies the still-staged row as unattributed, so a full inbox,
+        // an unreadable one, or a write that did not read back all came back as
+        // "Where should these go?" — the row exactly where it was, no reason
+        // stated, and the banner that would have said so behind the sheet.
+        if let refused = confirmed.held.first(where: { $0.id == captureID }),
+           let index = summary.held.firstIndex(where: { $0.id == captureID }) {
+            summary.held[index] = refused
+        }
+        // Counted here only when the drain did not also count it: a placement
+        // that committed and could not clear its staged row is one capture, and
+        // the drain that found it already held reports it.
+        if confirmed.importedCount > 0, !summary.held.contains(where: { $0.id == captureID }) {
+            summary.importedCount += confirmed.importedCount
+        }
+        return summary
     }
 
-    // MARK: - One capture
+    // MARK: - One chunk
 
-    /// The outcome of one capture: `nil` when it is fully placed and cleared.
+    /// Places what this account may claim out of `rows`, in one permit commit,
+    /// and records every other row's reason.
     private func place(
-        _ row: PendingExtensionItem,
-        into destination: CaptureImportDestination?,
-        confirmed: Bool
-    ) -> HeldCapture.Reason? {
-        guard let destination else { return .noSignedInAccount }
-        switch row.attribution {
-        case .account(let fingerprint) where fingerprint != destination.fingerprint:
-            return .capturedForAnotherAccount
-        case .unattributed(let reason) where !confirmed:
-            return .unattributed(reason)
-        default:
-            break
+        _ rows: [PendingExtensionItem],
+        into destination: CaptureImportDestination,
+        confirmedIDs: Set<String>,
+        to summary: inout CaptureImportSummary
+    ) {
+        guard !rows.isEmpty else { return }
+        // One read of the account's store for the whole chunk, and the answer to
+        // a question the attribution gate cannot ask by itself.
+        let alreadyHeld = destination.inbox.storedIDs() ?? []
+        var reasons: [String: HeldCapture.Reason] = [:]
+        var placeable: [PendingExtensionItem] = []
+
+        for row in rows {
+            if alreadyHeld.contains(row.id) {
+                // This capture is ALREADY in this account's store. Whatever its
+                // attribution says, the question "where should this go?" has
+                // been answered, and asking it again is how one capture reaches
+                // two accounts: the reader confirms it into A, the clear is
+                // refused, the next drain re-asks, and answering it while B is
+                // signed in commits the same capture into B as well. Fall
+                // straight through to the removal retry the row is actually
+                // owed.
+                placeable.append(row)
+                continue
+            }
+            switch row.attribution {
+            case .account(let fingerprint) where fingerprint != destination.fingerprint:
+                reasons[row.id] = .capturedForAnotherAccount
+            case .unattributed(let reason) where !confirmedIDs.contains(row.id):
+                reasons[row.id] = .unattributed(reason)
+            default:
+                placeable.append(row)
+            }
         }
-        return commit(row, into: destination)
+
+        var durable: Set<String> = []
+        if !placeable.isEmpty {
+            commit(placeable, into: destination, reasons: &reasons, durable: &durable)
+        }
+
+        for row in rows {
+            guard let reason = reasons[row.id] else {
+                if durable.contains(row.id) { summary.importedCount += 1 }
+                continue
+            }
+            if case .clearFailed = reason {
+                // The capture reached the account's store; only the staged row
+                // is still there. Both facts are true and both are reported.
+                summary.importedCount += 1
+            }
+            summary.held.append(HeldCapture(staged: row, reason: reason))
+        }
     }
 
     /// Insert, confirm, clear — atomically with respect to the scope closing.
     ///
     /// The permit is what makes an account switch mid-drain safe: a scope that
-    /// quiesced between reading the row and writing it throws here, and the row
-    /// stays staged for the account it belongs to.
+    /// quiesced between reading the rows and writing them throws here, and they
+    /// stay staged for the account they belong to.
     private func commit(
-        _ row: PendingExtensionItem,
-        into destination: CaptureImportDestination
-    ) -> HeldCapture.Reason? {
-        let capture = ImportedCapture(staged: row, importedAt: now())
+        _ rows: [PendingExtensionItem],
+        into destination: CaptureImportDestination,
+        reasons: inout [String: HeldCapture.Reason],
+        durable: inout Set<String>
+    ) {
+        let captures = rows.map { ImportedCapture(staged: $0, importedAt: now()) }
         do {
             let ticket = try destination.permit.begin()
-            return try destination.permit.commit(ticket) {
-                let outcome = destination.inbox.insert(capture)
-                guard outcome.isDurable else {
-                    if case .failed(let failure) = outcome {
-                        return HeldCapture.Reason.importFailed(failure)
+            let outcome = try destination.permit.commit(ticket) {
+                () -> (reasons: [String: HeldCapture.Reason], durable: Set<String>) in
+                var failures: [String: HeldCapture.Reason] = [:]
+                var confirmed: [String] = []
+                let outcomes = destination.inbox.insert(contentsOf: captures)
+                for row in rows {
+                    switch outcomes[row.id] {
+                    case .imported, .alreadyImported:
+                        confirmed.append(row.id)
+                    case .failed(let failure):
+                        failures[row.id] = .importFailed(failure)
+                    case nil:
+                        // No outcome for a capture that was submitted. Nothing
+                        // measured it stored, so nothing may claim it is.
+                        failures[row.id] = .importFailed(.notReadableBack)
                     }
-                    return nil
                 }
-                switch outbox.removeImported(id: row.id) {
-                case .removed, .notStaged:
-                    return nil
-                case .refused(let refusal):
-                    return .clearFailed(refusal)
+                // Clear only what the store was measured to hold, and only now.
+                let removals = outbox.removeImported(ids: confirmed)
+                for id in confirmed {
+                    switch removals[id] {
+                    case .removed, .notStaged:
+                        break
+                    case .refused(let refusal):
+                        failures[id] = .clearFailed(refusal)
+                    case nil:
+                        failures[id] = .clearFailed(.notConfirmed)
+                    }
                 }
+                return (failures, Set(confirmed))
             }
+            reasons.merge(outcome.reasons) { _, new in new }
+            durable.formUnion(outcome.durable)
         } catch {
-            // The scope closed under this capture. Not a failure of the
-            // capture, and certainly not a placement: the row is still owed.
-            return .noSignedInAccount
+            // The scope closed under this chunk. Not a failure of the captures,
+            // and certainly not a placement: the rows are still owed, and they
+            // say that rather than telling the reader to sign in.
+            for row in rows where reasons[row.id] == nil {
+                reasons[row.id] = .scopeClosedMidDrain
+            }
         }
-    }
-
-    /// Folds one capture's outcome into the running summary.
-    private func apply(
-        _ reason: HeldCapture.Reason?,
-        for row: PendingExtensionItem,
-        to summary: inout CaptureImportSummary
-    ) {
-        guard let reason else {
-            summary.importedCount += 1
-            return
-        }
-        if case .clearFailed = reason {
-            // The capture reached the account's store; only the staged row is
-            // still there. Both facts are true and both are reported.
-            summary.importedCount += 1
-        }
-        summary.held.append(HeldCapture(staged: row, reason: reason))
     }
 }

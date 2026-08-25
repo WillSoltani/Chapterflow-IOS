@@ -29,8 +29,31 @@ public enum AppGroupAccountKeys {
     /// The fingerprint is a one-way digest, but it is still this account's — it
     /// is what identifies its captures — and an account that is gone leaves no
     /// name on the device for a later capture to be stamped with.
+    ///
+    /// ### The outbox key is NARROWED, not removed
+    ///
+    /// ``ExtensionOutbox/outboxKey`` is the one key here that is not this
+    /// account's alone. Every row in it carries a ``CaptureAttribution``, so the
+    /// same value can hold captures stamped for a DIFFERENT account signed in on
+    /// this device and captures no account could be named for — work a share
+    /// sheet already told somebody was kept. Deleting the key took all of them.
+    /// ``AppGroupAccountPurge`` rewrites the payload through
+    /// ``ExtensionOutbox/purgeRows(attributedTo:)`` instead, keeping every row
+    /// that is not this account's, and only the keys in
+    /// ``removedWholesale`` are deleted outright.
+    ///
+    /// What that leaves behind, stated rather than hidden: an element the build
+    /// cannot decode is carried across, because nothing can read whose capture
+    /// it is, and destroying another account's work is the worse of the two
+    /// errors. Its content is unreadable to this build either way.
     public static var extensionStaging: [String] {
-        [ExtensionOutbox.outboxKey, SharedCaptureIdentityStore.fingerprintKey] + intentArtifacts
+        removedWholesale + [ExtensionOutbox.outboxKey]
+    }
+
+    /// The staging keys that are this account's outright, and are deleted as a
+    /// whole. Everything in ``extensionStaging`` except the capture outbox.
+    public static var removedWholesale: [String] {
+        [SharedCaptureIdentityStore.fingerprintKey] + intentArtifacts
     }
 
     /// The App-Intent artifacts: accumulated reading minutes, the Control
@@ -226,7 +249,14 @@ public struct AppGroupAccountPurge {
 
     /// Removes every App Group store this account owns and reports, store by
     /// store, which of them a re-read found gone.
-    public func purge() async -> AppGroupPurgeOutcome {
+    ///
+    /// - Parameter accountFingerprint: the erased account's
+    ///   ``AccountFingerprint`` — the same one-way digest the extensions stamp
+    ///   their rows with. It is what lets the capture outbox be narrowed to
+    ///   this account instead of emptied; there is no default, because a caller
+    ///   that got one for free would be silently destroying whatever the other
+    ///   accounts on the device had staged.
+    public func purge(accountFingerprint: String) async -> AppGroupPurgeOutcome {
         var erased: [AccountLocalStore] = []
         var failed: [AccountLocalStore] = []
         func record(_ store: AccountLocalStore, cleared: Bool) {
@@ -254,9 +284,15 @@ public struct AppGroupAccountPurge {
             cleared: valuesCleared && snapshotStoreCleared && artworkCleared
         )
 
+        // The account's own staging keys go outright; the capture outbox is
+        // rewritten to drop this account's rows and keep everyone else's. Both
+        // halves are ANDed: a narrowed rewrite that could not be confirmed is
+        // not a cleared store, and neither is a key that would not go.
+        let stagingKeysCleared = removeKeys(AppGroupAccountKeys.removedWholesale)
+        let capturesCleared = purgeStagedCaptures(of: accountFingerprint)
         record(
             .appGroupExtensionStaging,
-            cleared: removeKeys(AppGroupAccountKeys.extensionStaging)
+            cleared: stagingKeysCleared && capturesCleared
         )
 
         // The shared download tree, and only that. `ChapterFlow.store` is in
@@ -279,6 +315,40 @@ public struct AppGroupAccountPurge {
         widgets.reloadWidgetSurfaces()
 
         return AppGroupPurgeOutcome(erased: erased.sorted(), failed: failed.sorted())
+    }
+
+    /// Drops the staged captures stamped for this account and keeps the rest.
+    ///
+    /// Returns whether a re-read confirmed no row of this account's remains. A
+    /// store this process cannot address answers `false` for the same reason
+    /// ``removeKeys(_:)`` does: unanswerable is never cleared.
+    private func purgeStagedCaptures(of fingerprint: String) -> Bool {
+        guard let staging else { return false }
+        let key = ExtensionOutbox.outboxKey
+        guard let rewrite = StagedCapturePurge.removingRows(
+            attributedTo: fingerprint,
+            from: staging.data(forKey: key)
+        ) else {
+            // Bytes this build cannot walk. Rewriting them would destroy every
+            // capture in them, including other accounts'. Refused, and reported
+            // as an unerased store so the purge debt that named it stays owed.
+            return false
+        }
+        guard rewrite.removedAny else { return true }
+        if let payload = rewrite.payload {
+            staging.set(payload, forKey: key)
+        } else {
+            staging.removeObject(forKey: key)
+        }
+        // Confirmed by re-reading the suite, exactly as ``removeKeys(_:)``
+        // confirms its own removals — not by `synchronize()`, which no longer
+        // carries a flush contract and reports failure on hosts where the write
+        // plainly landed.
+        return StagedCapturePurge.confirm(
+            rewrite,
+            attributedTo: fingerprint,
+            in: ExtensionOutbox.stagedCaptures(in: staging.data(forKey: key))
+        )
     }
 
     /// Removes keys from the App Group suite and returns whether a RE-READ
