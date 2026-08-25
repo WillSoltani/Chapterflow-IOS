@@ -21,6 +21,47 @@ public enum GiftClaimPhase: Equatable {
     case error(String)
 }
 
+/// A safety action the gift screen can be asked to perform.
+///
+/// Carried so a REFUSED one can be re-run. A block, unblock or report that was
+/// refused outright wrote nothing down, so there is no journal row to re-arm and
+/// nothing to re-read — the only honest retry is the action itself, which means
+/// the surface has to remember what it was. Without this, a "Try Again" beside
+/// the failure could only clear the message: a control that appears to do
+/// something and does not (AGENTS §14).
+///
+/// The report carries its reason and details for the same reason. The sheet the
+/// user typed them into is gone by the time they retry, and re-filing a report
+/// with a reason the user did not choose would be worse than not offering it.
+public enum GiftSafetyAction: Equatable, Sendable {
+    case block
+    case unblock
+    case report(reason: ReportReason, details: String)
+
+    /// What the surface calls this failure, so the user is told which of their
+    /// taps did not take rather than being handed a bare transport message in
+    /// the middle of a gift screen.
+    ///
+    /// `String(localized:)` and not a bare literal: the strip hands this to
+    /// `CFInlineState.title`, which is a `String` parameter rendered verbatim,
+    /// so a literal written at that call site reaches no catalog and no
+    /// translator — the defect `LocalizationComponentGuardTests` R7b exists to
+    /// catch, and the reason its three siblings in `Views/Safety` are carried in
+    /// a debt register. Resolved here instead, where the extractor can see it.
+    /// The block and report wordings are the sheets' own, verbatim, so one fact
+    /// does not acquire two voices.
+    public var failureTitle: String {
+        switch self {
+        case .block:
+            return String(localized: "Block not applied")
+        case .unblock:
+            return String(localized: "Unblock not applied")
+        case .report:
+            return String(localized: "Report not sent")
+        }
+    }
+}
+
 // MARK: - GiftModel
 
 /// Observable model that drives both the gift-send and gift-claim flows.
@@ -50,9 +91,20 @@ public final class GiftModel {
     /// back on this screen by sending a gift code.
     public private(set) var blockedUserIds: Set<String> = []
 
-    /// Set when a block or report could not be recorded durably. Nothing is
-    /// hidden and nothing is claimed while this is non-nil.
+    /// Set when a block, unblock or report could not be recorded durably.
+    /// Nothing is hidden and nothing is claimed while this is non-nil.
+    ///
+    /// Rendered by the two safety sheets AND, since WP-SAFE-03 round 3, by the
+    /// screen's own safety strip — an unblock has no sheet to fail into, so
+    /// before that a refused one set this and the user saw nothing at all.
     public private(set) var safetyError: String?
+
+    /// Which action ``safetyError`` belongs to, so its retry re-runs the work.
+    /// `nil` whenever there is no failure outstanding.
+    public private(set) var failedSafetyAction: GiftSafetyAction?
+
+    /// What the screen calls the outstanding failure. `nil` with no failure.
+    public var safetyFailureTitle: String? { failedSafetyAction?.failureTitle }
 
     /// Drives the block confirmation sheet's loading state.
     public private(set) var isSubmittingBlock: Bool = false
@@ -146,7 +198,7 @@ public final class GiftModel {
         claimPhase = .idle
         codeInput = ""
         previewedGift = nil
-        safetyError = nil
+        clearSafetyFailure()
     }
 
     // MARK: - Safety
@@ -203,7 +255,7 @@ public final class GiftModel {
             return false
         }
         isSubmittingBlock = true
-        safetyError = nil
+        clearSafetyFailure()
         defer { isSubmittingBlock = false }
         do {
             await repository.rememberBlockedPerson(
@@ -213,10 +265,8 @@ public final class GiftModel {
             blockedUserIds.insert(userID)
             isPresentingBlock = false
             return true
-        } catch let appError as AppError {
-            safetyError = appError.errorDescription ?? appError.code
         } catch {
-            safetyError = error.localizedDescription
+            recordSafetyFailure(.block, error)
         }
         return false
     }
@@ -229,16 +279,17 @@ public final class GiftModel {
             return false
         }
         isSubmittingBlock = true
-        safetyError = nil
+        clearSafetyFailure()
         defer { isSubmittingBlock = false }
         do {
             try await repository.unblockUser(userId: userID)
             blockedUserIds.remove(userID)
             return true
-        } catch let appError as AppError {
-            safetyError = appError.errorDescription ?? appError.code
         } catch {
-            safetyError = error.localizedDescription
+            // The only one of the three with no sheet of its own. It fails onto
+            // the screen's safety strip or it fails silently, and it used to
+            // fail silently.
+            recordSafetyFailure(.unblock, error)
         }
         return false
     }
@@ -257,7 +308,7 @@ public final class GiftModel {
     public func reportGift(reason: ReportReason, details: String) async -> Bool {
         guard let gift = previewedGift, !isSubmittingReport else { return false }
         isSubmittingReport = true
-        safetyError = nil
+        clearSafetyFailure()
         defer { isSubmittingReport = false }
         do {
             let key = try await repository.submitReport(
@@ -271,12 +322,28 @@ public final class GiftModel {
             lastReportState = await repository.reportDeliveryState(reportKey: key)
             isPresentingReport = false
             return true
-        } catch let appError as AppError {
-            safetyError = appError.errorDescription ?? appError.code
         } catch {
-            safetyError = error.localizedDescription
+            recordSafetyFailure(.report(reason: reason, details: details), error)
         }
         return false
+    }
+
+    /// Re-runs the safety work that failed, whatever it was.
+    ///
+    /// Deliberately the action and not a re-read: a refusal here means nothing
+    /// reached the journal, so there is no held row whose verdict could have
+    /// changed. Does nothing when no failure is outstanding, which is also when
+    /// no retry is on screen.
+    public func retryFailedSafetyAction() async {
+        guard let action = failedSafetyAction else { return }
+        switch action {
+        case .block:
+            await blockSender()
+        case .unblock:
+            await unblockSender()
+        case .report(let reason, let details):
+            await reportGift(reason: reason, details: details)
+        }
     }
 
     /// Re-reads what the server said about the report filed from here.
@@ -293,9 +360,27 @@ public final class GiftModel {
         lastReportState = await repository.reportDeliveryState(reportKey: key)
     }
 
-    public func dismissSafetyError() { safetyError = nil }
+    /// Retires the failure and the retry together. A "Try Again" left standing
+    /// beside a dismissed message would have no work to re-run.
+    public func dismissSafetyError() { clearSafetyFailure() }
 
     // MARK: - Helpers
+
+    private func clearSafetyFailure() {
+        safetyError = nil
+        failedSafetyAction = nil
+    }
+
+    /// Records a refusal in the two places the screen reads it: the message, and
+    /// the work the retry has to re-run.
+    private func recordSafetyFailure(_ action: GiftSafetyAction, _ error: any Error) {
+        if let appError = error as? AppError {
+            safetyError = appError.errorDescription ?? appError.code
+        } else {
+            safetyError = error.localizedDescription
+        }
+        failedSafetyAction = action
+    }
 
     /// Strips whitespace and uppercases the code for consistent server calls.
     private func normalized(_ code: String) -> String {

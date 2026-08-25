@@ -72,8 +72,11 @@ public struct GiftClaimView: View {
                 onCancel: { model.isPresentingReport = false; model.dismissSafetyError() }
             )
         }
-        // The block sheet is what answers for a failed block: it stays open and
-        // says so. Nothing else on this screen renders `safetyError`.
+        // A failed block keeps this sheet open and says so, where the user is
+        // looking. It is not the only place: `safetyStrip` renders the same
+        // failure in content, which is what catches a sheet swiped away without
+        // its Cancel handler running, and the actions that raise no sheet at
+        // all.
         .sheet(isPresented: $model.isPresentingBlock) {
             BlockConfirmationView(
                 displayName: model.senderDisplayNameOnScreen,
@@ -87,8 +90,56 @@ public struct GiftClaimView: View {
 
     // MARK: - State routing
 
-    @ViewBuilder
+    /// The screen: what it owes the user about safety, then whatever the claim
+    /// is doing.
+    ///
+    /// The strip is ABOVE the phase switch and inside none of its branches, and
+    /// that placement is the whole point. Reporting a gift's sender does not
+    /// hide the gift — the same rule ``PublicProfileView`` states for a profile
+    /// — so the outcome of the report has to be visible on the surface it was
+    /// filed from, and this surface does not stand still: the user files the
+    /// report from the preview and then claims the gift, enters a different
+    /// code, or hits an expired one. A banner living in the preview branch says
+    /// what happened for exactly as long as the user stays on the preview,
+    /// which is the one phase they have no reason to stay in.
+    ///
+    /// The failure half is here for the sibling reason: a refused block or
+    /// report has a sheet to be shown on and a refused UNBLOCK has none — it is
+    /// a menu item that opens nothing — so before this it set `safetyError` and
+    /// the tap simply did nothing.
     private var content: some View {
+        VStack(spacing: 0) {
+            safetyStrip
+            phaseContent
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.cfGroupedBackground)
+    }
+
+    /// The two safety facts this screen answers for, in content, in every phase.
+    ///
+    /// The retry re-runs the work rather than re-reading its verdict. Nothing
+    /// was written down when a block, unblock or report was refused outright, so
+    /// there is no verdict to re-read and a button that only cleared the message
+    /// would be a control that appears to do something and does not (AGENTS §14).
+    @ViewBuilder
+    private var safetyStrip: some View {
+        let strip = SafetySurfaceStrip(
+            error: model.safetyError,
+            errorTitle: model.safetyFailureTitle,
+            reportState: model.lastReportState,
+            onRetryAction: { Task { await model.retryFailedSafetyAction() } },
+            onRetryReport: { Task { await model.retryLastReport() } }
+        )
+        if !strip.isEmpty {
+            strip
+                .padding(.horizontal, .cfSpacing16)
+                .padding(.top, .cfSpacing12)
+        }
+    }
+
+    @ViewBuilder
+    private var phaseContent: some View {
         switch model.claimPhase {
         case .idle:
             entryView
@@ -220,14 +271,6 @@ public struct GiftClaimView: View {
                     senderSection
                 }
 
-                if Self.showsReportBanner(model.lastReportState) {
-                    SafetyDeliveryBanner(
-                        state: model.lastReportState,
-                        subject: "Report",
-                        onRetry: { Task { await model.retryLastReport() } }
-                    )
-                }
-
                 giftPreviewCard(gift)
 
                 // Expiry warning
@@ -268,85 +311,6 @@ public struct GiftClaimView: View {
             .padding(.vertical, .cfSpacing32)
         }
         .background(Color.cfGroupedBackground)
-    }
-
-    // MARK: - Who it is from
-
-    /// Which of the three sentences the preview shows about the sender.
-    ///
-    /// The DECISION is a value and the COPY is not. A helper that returned the
-    /// finished sentence as `String` would be handed to `Text(_:)`, which
-    /// resolves to the verbatim initialiser — the copy renders in English and
-    /// reaches no string catalog, ever (`LocalizationGuardTests` R6, and
-    /// AGENTS §14 requires localized strings). So the sentences live below as
-    /// `Text("…")` literals the compiler extracts, and `From %@` — already a
-    /// committed key — is reused rather than orphaned.
-    ///
-    /// Splitting the decision out does not cost the safety rule its proof, it
-    /// strengthens it. ``from`` is the only case that carries a name, so a test
-    /// pinning `senderLine(for:) == .blocked` proves the name of somebody the
-    /// user blocked is not on the screen — and the branches of
-    /// ``senderHeadline(for:)`` that render the other two cases have no name in
-    /// scope to print, which the compiler enforces and no test has to. A test
-    /// that read only the model would pass over a view that still printed it.
-    enum SenderLine: Equatable {
-
-        /// The preview prints this display name.
-        case from(String)
-
-        /// The sender is somebody this account blocked. No name is printed.
-        case blocked
-
-        /// No name this device may print: either the gift carries no sender
-        /// identity to check, or it names one whose display name is empty.
-        case unnamed
-    }
-
-    static func senderLine(for attribution: GiftSenderAttribution) -> SenderLine {
-        if let name = attribution.renderableDisplayName { return .from(name) }
-        return attribution.isBlocked ? .blocked : .unnamed
-    }
-
-    /// The sentence under the headline, when the screen owes the user an
-    /// explanation for a name it did not print. `nil` when there is nothing to
-    /// explain.
-    ///
-    /// Returns `Text`, not `String`: the literal stays at the `Text("…")` sink
-    /// where the extractor and `LocalizationGuardTests` R1 both see it, while
-    /// the optionality stays assertable — a screen that drops a name and says
-    /// nothing about why is the defect this exists to prevent.
-    static func senderNote(for line: SenderLine) -> Text? {
-        switch line {
-        case .from:
-            return nil
-        case .blocked:
-            return Text("Their name is hidden because you blocked them. You can unblock them in Settings › Blocked People.")
-        case .unnamed:
-            // Says what is true of this device, not of the company: the server
-            // knows who sent it and declines to say, so no name is shown here.
-            return Text("Gift codes don't identify their sender, so no name is shown here.")
-        }
-    }
-
-    /// The headline itself, one `Text` literal per branch — where the copy is,
-    /// so the compiler extracts it and `From %@` is reused rather than
-    /// orphaned. The ``SenderLine/blocked`` and ``SenderLine/unnamed`` branches
-    /// carry no associated name, so neither one can print one.
-    static func senderHeadline(for line: SenderLine) -> Text {
-        switch line {
-        case .from(let name):
-            return Text("From \(name)")
-        case .blocked:
-            return Text("From someone you blocked")
-        case .unnamed:
-            return Text("From a ChapterFlow reader")
-        }
-    }
-
-    /// Whether the report banner is on screen for a given delivery state.
-    /// A function of the state so the rule is checkable without rendering.
-    static func showsReportBanner(_ state: SafetyDeliveryState) -> Bool {
-        state != .unknown
     }
 
     private var senderSection: some View {

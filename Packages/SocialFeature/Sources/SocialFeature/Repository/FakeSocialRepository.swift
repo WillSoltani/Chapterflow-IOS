@@ -56,6 +56,14 @@ public actor FakeSocialRepository: SocialRepository {
     /// Reports submitted via ``submitReport`` (for test assertions).
     public private(set) var recordedReports: [(targetUserId: String?, reason: ReportReason)] = []
 
+    /// Every safety WRITE this fake was ASKED to perform, recorded before it can
+    /// fail — `"block:<id>"`, `"unblock:<id>"`, `"report:<subject>"`.
+    ///
+    /// ``recordedReports`` and the blocked set only ever grow on success, so
+    /// neither can tell a retry that genuinely re-ran refused work from a button
+    /// that cleared a message. This can.
+    public private(set) var attemptedSafetyWrites: [String] = []
+
     /// What each report named as CONTENT, in the same order.
     ///
     /// Separate from ``recordedReports`` so the surfaces that report a piece of
@@ -316,6 +324,7 @@ public actor FakeSocialRepository: SocialRepository {
     // MARK: - Safety
 
     public func blockUser(userId: String) async throws {
+        attemptedSafetyWrites.append("block:\(userId)")
         if let err = forcedError ?? safetyError { throw err }
         blockedUserIds.insert(userId)
         unsettledUnblocks.remove(userId)
@@ -323,6 +332,7 @@ public actor FakeSocialRepository: SocialRepository {
     }
 
     public func unblockUser(userId: String) async throws {
+        attemptedSafetyWrites.append("unblock:\(userId)")
         if let err = forcedError ?? safetyError { throw err }
         blockedUserIds.remove(userId)
         blockStates[userId] = simulatedServerAnswer
@@ -383,6 +393,7 @@ public actor FakeSocialRepository: SocialRepository {
         reason: ReportReason,
         details: String?
     ) async throws -> String {
+        attemptedSafetyWrites.append("report:\(targetUserId ?? contentId ?? "-")")
         if let err = forcedError ?? safetyError { throw err }
         recordedReports.append((targetUserId: targetUserId, reason: reason))
         recordedReportContent.append((contentId: contentId, contentType: contentType))

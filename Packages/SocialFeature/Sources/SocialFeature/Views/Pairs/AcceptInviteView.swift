@@ -34,6 +34,10 @@ public struct AcceptInviteView: View {
     /// with minutes ago.
     @State private var didAccept = false
     @Environment(\.dismiss) private var dismiss
+    /// A report filed from the confirmation is settled by a drain this screen
+    /// never observes, and it may well finish while the app is backgrounded, so
+    /// every return to the foreground re-asks what became of it.
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(model: PairsModel, initialCode: String) {
         self.model = model
@@ -43,6 +47,7 @@ public struct AcceptInviteView: View {
     public var body: some View {
         ScrollView {
             VStack(spacing: .cfSpacing32) {
+                safetyStrip
                 headerSection
                 codeEntrySection
                 if let error = model.operationError {
@@ -67,6 +72,38 @@ public struct AcceptInviteView: View {
         .sheet(isPresented: successSheetBinding) {
             successSheet
         }
+        .task { await model.refreshSafetyState() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await model.refreshSafetyState() }
+        }
+    }
+
+    /// What became of the safety work filed from this screen — on the screen it
+    /// was filed from, in every state that screen can be in.
+    ///
+    /// Reporting the partner named by the confirmation does not un-pair them and
+    /// does not close the confirmation, so the outcome has to be visible here
+    /// rather than only inside a sheet the user has since dismissed — the rule
+    /// ``PublicProfileView`` states and this screen did not keep. The
+    /// confirmation sheet carries its own copy of the strip: a sheet covers this
+    /// content, so an outcome that only lived behind it would be invisible for
+    /// exactly as long as the sheet is up.
+    ///
+    /// No retry is offered for the FAILURE half here, and that is deliberate.
+    /// Both of this screen's failable actions — block and report — are filed
+    /// from a sheet that stays open on a refusal with its own control to try
+    /// again, and once the confirmation is gone there is nobody a retry could be
+    /// addressed to. The delivery banner's retry is a different thing and is
+    /// offered: it re-arms a report the journal is still holding.
+    @ViewBuilder
+    private var safetyStrip: some View {
+        let strip = SafetySurfaceStrip(
+            error: model.safetyError,
+            reportState: model.lastReportState,
+            onRetryReport: { Task { await model.retryLastReport() } }
+        )
+        if !strip.isEmpty { strip }
     }
 
     /// The confirmation is on screen exactly while the model has somebody to
@@ -227,9 +264,7 @@ public struct AcceptInviteView: View {
                 }
             }
 
-            if let error = model.safetyError {
-                errorBanner(error)
-            }
+            safetyStrip
 
             Button("Done") {
                 didAccept = false
