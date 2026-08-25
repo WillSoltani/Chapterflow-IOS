@@ -20,20 +20,18 @@ import XCTest
 /// in the catalog it is tapping from. It passes whether or not detail opens.
 /// That test is left exactly as it is; this file adds the depth it never had.
 ///
-/// **Status: still blocked, by one defect — and no longer a reader one.**
-/// Every reader step of this journey now runs: WP-READER-STALL-01 cleared
-/// `READER-SCROLL-STALL`, so the drag carries the reader through the whole
-/// chapter — to the CTA at 85 percent read and on to the chapter's last block —
-/// and ``ReaderPositionPathsJourneyTests`` asserts exactly that,
-/// unconditionally, in this lane. What this journey still cannot get past is the
-/// **quiz**: its sticky control offers `Refresh quiz from the server` in every
-/// state of the attempt, so it never offers the unanswered-attempt state the
-/// journey asserts. That is **AX-02-F6** (docs/ACCESSIBILITY-MATRIX.md), owned
-/// by `ChapterFlow/TestSupport` — the hermetic stub serves a quiz session no
-/// client can submit — and it was already filed and measured before this
-/// journey met it. The journey is kept whole and reports as
-/// skipped-with-the-defect-named rather than sitting red or being trimmed to
-/// the part that passes.
+/// **Status: runs end to end, and this is the first revision at which it does.**
+/// The reader steps were unblocked first — WP-READER-SEEK-01 fixed the position
+/// defects and WP-READER-STALL-01 cleared `READER-SCROLL-STALL`, so the drag
+/// carries the reader through the whole chapter, to the CTA at 85 percent read
+/// and on to the chapter's last block. What remained was the **quiz**, and it
+/// was never the quiz screen: **AX-02-F6** (docs/ACCESSIBILITY-MATRIX.md), the
+/// hermetic stub serving a quiz session no client could submit. Its owner —
+/// `ChapterFlow/TestSupport`, `CFStubRoutes` — has now made both quiz fixtures
+/// contract-faithful to the deployed routes, so the attempt this journey
+/// answers carries the server's own attempt identity and the grade it comes
+/// back with carries the server's own counts. Nothing here is skipped, and
+/// nothing here is trimmed to the part that passes.
 final class CentralLoopJourneyTests: JourneyTestCase {
 
     /// First use: the server says this book has not been started, so the journey
@@ -45,9 +43,6 @@ final class CentralLoopJourneyTests: JourneyTestCase {
     /// Populated first-use path: nothing has been read, so detail offers the
     /// start action, and the loop runs to a server-graded pass.
     func testDiscoverToDetailToReaderActionToGradedQuiz() throws {
-        try skipBlockedByAX02F6(
-            "submitting the chapter quiz the reader has just been carried to"
-        )
         robot.waitForShell()
         robot.openBookFromCatalog()
 
