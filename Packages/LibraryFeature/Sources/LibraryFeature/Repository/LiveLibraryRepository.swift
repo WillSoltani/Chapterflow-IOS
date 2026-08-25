@@ -270,3 +270,26 @@ public actor LiveLibraryRepository: LibraryRepository {
         try ctx.save()
     }
 }
+
+// MARK: - Cached cover lookup (WP-COVER-03)
+
+extension LiveLibraryRepository: CachedCoverCatalog {
+
+    /// The cover URL this device already has on file for `bookId`.
+    ///
+    /// Reads the SAME cached catalog `loadCatalog()` serves, stale copies
+    /// included, and stops there. It never fetches and never kicks off the
+    /// background revalidation `loadCatalog()` would: the caller is the widget
+    /// publish, which runs on a schedule the user cannot see, and a cover is
+    /// not worth a request they did not ask for (D2-WIDGET-ARTWORK). No cached
+    /// catalog, no row, or a row with no artwork all answer `nil`, and `nil`
+    /// means the widget draws its generated cover.
+    public func cachedCoverImageURL(for bookId: String) async -> String? {
+        guard !bookId.isEmpty else { return nil }
+        guard let books = try? loadCachedCatalog(allowStale: true) else { return nil }
+        guard let url = books.first(where: { $0.bookId == bookId })?.coverImageURL else {
+            return nil
+        }
+        return url.isEmpty ? nil : url
+    }
+}

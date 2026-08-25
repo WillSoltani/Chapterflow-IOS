@@ -193,24 +193,42 @@ struct WidgetArtworkPolicyTests {
         defer { group.tearDown() }
 
         let identity = try Self.identity("deep-work")
-        try stageArtwork(group, for: identity)
+        // WP-COVER-02 staged this out of band and handed the fingerprint to the
+        // writer in the snapshot, because there was no producer to ask.
+        // WP-COVER-03 supplied one, and made the fingerprint the WRITER's to
+        // fill in from what it actually staged — a card can no longer claim a
+        // cover nobody put in the slot. The property under test is unchanged
+        // and is now reached the way the app reaches it.
+        let producer = StubCoverProducer(.cover(
+            StagedWidgetCover(fingerprint: "cover-v1", data: Self.cover)
+        ))
+        await group.writer.configure(coverProducer: producer)
 
         // Progress moves; the book does not. Dropping the cover here would
         // make the widget flicker back to the generated placeholder on every
         // dashboard refresh.
+        var stagedAt: [Date] = []
         for progress in [0.42, 0.55, 0.61] {
             await group.writer.publishImmediately(SharedAppStateSnapshot(
                 continueBookId: "deep-work",
                 continueBookTitle: "Deep Work",
                 continueBookCoverEmoji: "\u{1F9E0}",
                 continueBookCoverColor: "#3A86FF",
-                continueBookArtworkFingerprint: "cover-v1",
                 continueChapterNumber: 7,
                 continueProgress: progress,
                 lastUpdated: Date()
             ))
+            let file = group.url(Self.artworkDirectory).appending(path: WidgetArtworkStore.fileName)
+            stagedAt.append(try #require(
+                FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.modificationDate]
+                    as? Date
+            ))
         }
         #expect(group.artwork.artwork(for: identity) == Self.cover)
+        // And the same bytes were not re-written on every refresh. The slot is
+        // replaced when the cover CHANGES; a dashboard poll is not a change.
+        #expect(Set(stagedAt).count == 1, "the unchanged cover was re-written: \(stagedAt)")
+        #expect(await producer.requests.count == 3)
 
         let read = group.reader.load()
         #expect(read.continueBookId == "deep-work")
@@ -475,93 +493,17 @@ struct WidgetArtworkPolicyTests {
         #expect(!body.contains("readStagedCard"))
     }
 
-    // MARK: - What ships, and what is deferred
-
-    @Test("nothing in the shipping app stages a cover, and the code says so")
-    func stagingIsDeferredAndDisclosed() throws {
-        // This package ships the READ, the PRUNE and the ERASURE of staged
-        // artwork. It does not ship the producer: no shipping code path puts
-        // bytes in the slot, so `continueBookArtworkFingerprint` is never set
-        // and every user sees the generated cover. That is the honest
-        // placeholder — but it is not D2-WIDGET-ARTWORK's first clause, and a
-        // half nothing calls is the kind of thing a later reader mistakes for
-        // live. So WP-COVER-02 claims the tear-proofing and the prune/erase
-        // seams, keeps the staging half internal, and pins both here: this test
-        // fails the day either stops being true.
-        let store = "Packages/Persistence/Sources/Persistence/WidgetArtworkStore.swift"
-        let snapshot = "Packages/Persistence/Sources/Persistence/SharedAppStateSnapshot.swift"
-
-        // 1. There is no producer. `WidgetArtworkIdentity` is the only way to
-        //    reach `stage(_:for:)`, and outside this suite it is named by
-        //    exactly the two files that MODEL it — neither of which calls it.
-        let identityUsers = try AppGroupSurfaceGuardTests.filesContaining(["WidgetArtworkIdentity"])
-        #expect(
-            identityUsers == Set([store, snapshot]),
-            """
-            A production source now names WidgetArtworkIdentity: \(identityUsers.sorted()).
-            If that is the WP-COVER-03 producer, delete the deferral notes in \(store), \
-            \(snapshot), SharedStateWriter.swift, WidgetDataReader.swift and \
-            ContinueReadingWidget.swift — they claim the slot is always empty.
-            """
-        )
-
-        // 2. And nothing that publishes to the App Group names an asset.
-        let publishers = try AppGroupSurfaceGuardTests.filesContaining(["SharedStateWriter.shared"])
-        // A scan matching nothing is not a pass: the real publisher has to be
-        // in the set for its silence to mean anything.
-        #expect(publishers.count >= 4)
-        #expect(publishers.contains(
-            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/EngagementRepository.swift"
-        ))
-        for path in publishers.sorted() {
-            let text = try AppGroupSurfaceGuardTests.source(at: path)
-            #expect(
-                !text.contains("continueBookArtworkFingerprint:"),
-                "\(path) now publishes an artwork fingerprint; the deferral notes are stale"
-            )
-        }
-
-        // 3. And the staging half is not API. Publishing a symbol states
-        //    that callers may build on it; the only exercise this one has is
-        //    its own suite, through `@testable`. Making it `public` again is
-        //    how "deferred to WP-COVER-03" quietly becomes "shipped".
-        let storeText = try AppGroupSurfaceGuardTests.source(at: store)
-        for declaration in [
-            "public struct WidgetArtworkIdentity",
-            "public func stage(",
-            "public func artwork(",
-            "public func retain(",
-            "public func reclaim(",
-        ] {
-            #expect(
-                !storeText.contains(declaration),
-                "\(declaration) is public with no production caller"
-            )
-        }
-        // Named, so the guard cannot be satisfied by renaming them away.
-        #expect(storeText.contains("struct WidgetArtworkIdentity"))
-        #expect(storeText.contains("func stage(_ data: Data, for identity: WidgetArtworkIdentity)"))
-        #expect(storeText.contains("func artwork(for identity: WidgetArtworkIdentity)"))
-        #expect(try AppGroupSurfaceGuardTests.source(at: snapshot)
-            .contains("var continueArtworkIdentity: WidgetArtworkIdentity?"))
-        // What DOES ship as API: the slot, and the production handle the
-        // composition root attaches so publishes prune and deletions reclaim.
-        #expect(storeText.contains("public struct WidgetArtworkStore"))
-        #expect(storeText.contains("public static func production()"))
-
-        // 4. Every place a reader would look says so, and names the package
-        //    that owes the producer.
-        for path in [
-            store,
-            snapshot,
-            "Packages/Persistence/Sources/Persistence/SharedStateWriter.swift",
-            "ChapterflowWidgets/WidgetDataReader.swift",
-            "ChapterflowWidgets/ContinueReadingWidget.swift",
-        ] {
-            let text = try AppGroupSurfaceGuardTests.source(at: path)
-            #expect(text.contains("WP-COVER-03"), "\(path) does not disclose the staging deferral")
-        }
-    }
+    // MARK: - What ships
+    //
+    // WP-COVER-02's `stagingIsDeferredAndDisclosed` lived here: it pinned that
+    // NOTHING staged a cover, that the staging half was not API, and that every
+    // file said so. WP-COVER-03 supplied the producer, so that test was flipped
+    // to pin the opposite — that the producer exists, is reached from the one
+    // production publish path, cannot fetch, and left no file still claiming
+    // the slot is empty. It moved to `WidgetCoverStagingTests`
+    // (`stagingIsWiredIntoTheProductionPublish`), beside the behaviour it
+    // guards, because this file is at its 600-line budget and a guard split
+    // from what it guards is a guard nobody reads.
 
     // MARK: - No network in a timeline
 

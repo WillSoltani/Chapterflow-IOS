@@ -40,9 +40,10 @@ struct BookCoverView: View {
     /// The staged cover asset, already proved to belong to the book this view
     /// is drawn beside. `nil` draws the generated cover.
     ///
-    /// Always `nil` in shipping builds — nothing stages a cover yet, and the
-    /// producer is deferred to WP-COVER-03 (see ``WidgetStagedArtwork``). The
-    /// generated cover below is therefore what every user sees today.
+    /// `nil` when the app had no cached cover to stage for this book — the
+    /// producer (WP-COVER-03, see ``WidgetStagedArtwork``) reuses cached assets
+    /// and never fetches, so the generated cover below is what a reader whose
+    /// shelf has not loaded this cover yet still sees.
     var artwork: Data?
 
     private var bgColor: Color {

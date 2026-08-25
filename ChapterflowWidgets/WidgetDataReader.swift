@@ -43,15 +43,14 @@ private let defaultGoalMinutes = 10
 /// `nil`, which the widget draws as the generated cover rather than as a
 /// spinner or a stale image.
 ///
-/// ### Nothing stages a cover yet — WP-COVER-03
-/// Read this slot as EMPTY. No shipping code path writes into it: the app-side
-/// producer is deferred, and `WidgetArtworkStore` in Persistence records what
-/// it owes and why. ``data(bookId:fingerprint:containerRoot:)`` therefore
-/// returns `nil` in every build shipped today, so the widget draws its
-/// generated cover — the honest placeholder, not a degraded one. The reader is
-/// written and tested now so the policy is already true at the seam on the day
-/// a producer exists, rather than being written then against a widget nobody
-/// can test.
+/// ### What fills the slot — WP-COVER-03
+/// The app stages one cover here on every App Group publish: `SharedStateWriter`
+/// asks `LibraryFeature`'s `WidgetCoverProducer` for the cover the app has
+/// ALREADY cached for the continue-reading book, and stages what comes back.
+/// A book with no cached cover stages nothing and publishes no fingerprint, so
+/// ``data(bookId:fingerprint:containerRoot:)`` answers `nil` and the widget
+/// draws its generated cover — still the honest placeholder, now the exception
+/// rather than the rule.
 enum WidgetStagedArtwork {
     static let directoryName = "WidgetArtwork"
     static let fileName = "continue-cover"
@@ -154,7 +153,7 @@ struct WidgetSnapshot: Sendable {
     /// to it. `nil` means the widget draws the generated cover — the honest
     /// placeholder, because a widget timeline never fetches (D2-WIDGET-ARTWORK).
     ///
-    /// Always `nil` in shipping builds: nothing stages a cover yet
+    /// `nil` whenever the app had no cached cover to stage for this book
     /// (WP-COVER-03 — see ``WidgetStagedArtwork``).
     var continueArtwork: Data? = nil
     var dueReviewCount: Int

@@ -166,6 +166,15 @@ final class SessionPrivateGraph {
     let apiClient: any APIClientProtocol
     let persistence: AccountPersistenceResources
     let libraryRepository: any LibraryRepository
+    /// The same live repository as ``libraryRepository``, held under the
+    /// narrower contract the widget-cover producer needs (WP-COVER-03).
+    ///
+    /// Separate because the producer must read the cached catalog and NOTHING
+    /// else — no fetch, no revalidation. Only a repository that really owns a
+    /// local catalog can answer that, so the type says so rather than a
+    /// defaulted protocol method letting every wrapper and double answer "no
+    /// cover" in silence.
+    let widgetCoverCatalog: any CachedCoverCatalog
     let bookDetailRepository: any BookDetailRepository
     let socialRepository: any SocialRepository
     let aiRepository: any AIRepository
@@ -248,11 +257,14 @@ final class SessionPrivateGraph {
         self.preferences = preferences
         dailyGoalStore = presentationStores.dailyGoalStore
 
-        libraryRepository = LiveLibraryRepository(
+        let liveLibraryRepository = LiveLibraryRepository(
             client: client,
             container: container,
             reachability: reachability
         )
+        libraryRepository = liveLibraryRepository
+        // One repository, two contracts — not a second catalog cache.
+        widgetCoverCatalog = liveLibraryRepository
         bookDetailRepository = LiveBookDetailRepository(client: client)
         socialRepository = try LiveSocialRepository(
             client: client,

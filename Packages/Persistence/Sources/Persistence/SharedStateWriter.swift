@@ -95,10 +95,30 @@ public actor SharedStateWriter {
     private let defaults: UserDefaults
     private var snapshotContainer: ModelContainer?
     private var artworkStore: WidgetArtworkStore?
+    private var coverProducer: (any WidgetCoverProducing)?
     private let debounceInterval: TimeInterval
+
+    /// How long a publish will wait for a cover before publishing without one.
+    ///
+    /// The producer reads local caches, so this is not a network budget — it is
+    /// the promise that artwork can never hold up the values the widget is
+    /// actually about. An overrun publishes the card with no fingerprint and
+    /// stages nothing: the reader sees a generated cover, which is true, rather
+    /// than a card delayed behind a decode.
+    static let artworkDeadline: Duration = .seconds(2)
 
     private var pendingSnapshot: SharedAppStateSnapshot = SharedAppStateSnapshot()
     private var debounceTask: Task<Void, Never>?
+
+    /// The flush currently running or queued, so the next one waits for it.
+    ///
+    /// Before WP-COVER-03 a flush had no suspension point in it: an actor
+    /// method that never awaits runs to completion without another call getting
+    /// in, so ordering came for free. Producing a cover is an `await`, which
+    /// opens this actor to reentrancy — two flushes could suspend together and
+    /// resume in the other order, leaving the App Group holding the OLDER
+    /// card. Chaining restores the ordering the writes always had.
+    private var flushChain: Task<Void, Never>?
 
     /// Set by ``eraseSharedState()`` and cleared by ``resumePublishing()``.
     /// While it is set this writer publishes nothing — see ``eraseSharedState()``.
@@ -115,14 +135,20 @@ public actor SharedStateWriter {
     ///     default — stages no artwork at all, which is the honest state for a
     ///     process that has not been pointed at an App Group container: the
     ///     widget draws its generated cover instead of an image nobody wrote.
+    ///   - coverProducer: Where the cover bytes come from. `nil` — the default
+    ///     — is the same honest state from the other end: nothing to stage, so
+    ///     no fingerprint is published and the widget draws its generated
+    ///     cover.
     public init(
         suiteName: String? = nil,
         debounceInterval: TimeInterval = 0.5,
-        artworkStore: WidgetArtworkStore? = nil
+        artworkStore: WidgetArtworkStore? = nil,
+        coverProducer: (any WidgetCoverProducing)? = nil
     ) {
         self.defaults = UserDefaults(suiteName: suiteName ?? AppGroup.identifier) ?? .standard
         self.debounceInterval = debounceInterval
         self.artworkStore = artworkStore
+        self.coverProducer = coverProducer
     }
 
     // MARK: - Configuration
@@ -142,13 +168,31 @@ public actor SharedStateWriter {
     /// process that publishes without this cannot leave a stale cover behind,
     /// because it never wrote one.
     ///
-    /// This writer does not stage either: no production code does yet
-    /// (WP-COVER-03 — see ``WidgetArtworkStore``). What the attached store buys
-    /// today is the prune in ``flush()`` and the reclaim in
-    /// ``eraseSharedState()``, both of which are correct against an empty slot
-    /// and stay correct against a full one.
+    /// This is one of the two halves staging needs: the slot to write into, and
+    /// — via ``configure(coverProducer:)`` — something that can say what to
+    /// write. With only this half attached, every publish prunes and reclaims
+    /// and stages nothing.
     public func configure(artworkStore: WidgetArtworkStore?) {
         self.artworkStore = artworkStore
+    }
+
+    /// Attaches the source of the cover bytes this writer stages (WP-COVER-03).
+    ///
+    /// Call from session composition with `LibraryFeature`'s
+    /// `WidgetCoverProducer`, built on that session's library repository — the
+    /// producer resolves a book against the CACHED catalog, so it must be the
+    /// catalog this session can read. A later session replaces it.
+    ///
+    /// Passing `nil` stops staging. It does not empty the slot; the next
+    /// publish does that, because the identity it publishes will no longer
+    /// match what is staged.
+    ///
+    /// What is deliberately NOT here: any way for the caller to name the asset.
+    /// The producer hands over bytes and a fingerprint of those bytes, and this
+    /// writer pairs them with the book it is publishing. So the fingerprint the
+    /// widget reads always names bytes this process proved it wrote.
+    public func configure(coverProducer: (any WidgetCoverProducing)?) {
+        self.coverProducer = coverProducer
     }
 
     // MARK: - Publish API
@@ -273,22 +317,110 @@ public actor SharedStateWriter {
         }
     }
 
+    /// Runs `performFlush()` after every flush already queued, and returns once
+    /// this one has been written.
+    ///
+    /// A caller that awaits this — `publishImmediately(_:)` on a background
+    /// deadline, `updateGoalState` — is told the App Group holds its values, or
+    /// newer ones, not that a write was scheduled.
     private func flush() async {
-        let snapshot = pendingSnapshot
-        // Before the identity that would pair with it is published: a cover
-        // staged for the book the reader has LEFT is an image of something they
-        // are no longer reading, and the widget must never be able to read it
-        // under the new title.
+        let previous = flushChain
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.performFlush()
+        }
+        flushChain = task
+        await task.value
+    }
+
+    private func performFlush() async {
+        // The erasure may have sealed this writer while this flush waited its
+        // turn. Republishing here would put a deleted account's card back into
+        // the group the purge just reported clear.
+        guard !isSealed else { return }
+        var snapshot = pendingSnapshot
+        // The fingerprint is NOT the caller's to supply. Whatever the snapshot
+        // arrived holding, what gets published is what THIS publish actually
+        // put in the slot and read back out — nil when it staged nothing. A
+        // card can therefore never claim a cover the widget will not find.
+        snapshot.continueBookArtworkFingerprint = await stageContinueCover(
+            for: snapshot.continueBookId
+        )
+        // Then prune, before the identity that pairs with it is published: a
+        // cover staged for the book the reader has LEFT is an image of
+        // something they are no longer reading, and the widget must never be
+        // able to read it under the new title. Staging above already replaced
+        // the slot when there was something to replace it with; this empties it
+        // when there was not.
         //
-        // `continueArtworkIdentity` is nil in every shipping build, because
-        // nothing stages a cover yet (WP-COVER-03), so today this reclaims an
-        // always-empty slot. The ordering — prune BEFORE the keys, commit the
-        // stamp LAST — is what has to be right on the day a producer lands, and
-        // it is what the artwork-policy suite drives.
+        // The ordering — stage, prune, then the keys, with the stamp LAST — is
+        // what the artwork-policy suite drives.
+        //
+        // And the seal again, because producing a cover is the one place this
+        // flush gave up the actor: an erasure that landed during it has already
+        // swept the group, so anything staged just now is a deleted account's
+        // book and goes with it.
+        guard !isSealed else {
+            artworkStore?.reclaim()
+            return
+        }
         artworkStore?.retain(snapshot.continueArtworkIdentity)
         writeToUserDefaults(snapshot)
         writeToSwiftData(snapshot)
         triggerWidgetReload()
+    }
+
+    // MARK: - Staging (WP-COVER-03)
+
+    /// Stages the continue book's cached cover and returns the fingerprint of
+    /// what landed in the slot, or `nil` when nothing did.
+    ///
+    /// Every `nil` here is an honest miss, not a failure worth reporting: no
+    /// slot attached, no producer attached, no continue book, no cached cover
+    /// for it, a fingerprint that will not survive the file's framing, or a
+    /// write whose re-read did not agree. All of them mean the same thing to
+    /// the widget — draw the generated cover.
+    private func stageContinueCover(for bookId: String?) async -> String? {
+        guard !isSealed else { return nil }
+        guard let artworkStore, let coverProducer, let bookId, !bookId.isEmpty else { return nil }
+        guard let cover = await boundedCover(for: bookId, from: coverProducer) else { return nil }
+        guard let identity = WidgetArtworkIdentity(
+            bookId: bookId,
+            fingerprint: cover.fingerprint
+        ) else { return nil }
+        // Already there, byte for byte, verified by a read on THIS attempt —
+        // not a memo from a previous one. Re-writing an identical file would
+        // buy nothing and cost a full-size write on every debounce tick.
+        if artworkStore.artwork(for: identity) == cover.data { return cover.fingerprint }
+        guard artworkStore.stage(cover.data, for: identity) else { return nil }
+        return cover.fingerprint
+    }
+
+    /// Asks `producer` for a cover, and gives up after ``artworkDeadline``.
+    ///
+    /// A producer that answers late does not get to stage late: the cover it
+    /// eventually found belongs to a card that may already have been written,
+    /// or replaced. Losing the race is simply no cover for this publish, and
+    /// the next publish asks again.
+    private func boundedCover(
+        for bookId: String,
+        from producer: any WidgetCoverProducing
+    ) async -> StagedWidgetCover? {
+        await withTaskGroup(of: StagedWidgetCover?.self) { group in
+            group.addTask {
+                await producer.stagedCover(
+                    for: bookId,
+                    byteBudget: WidgetArtworkStore.byteCapacity
+                )
+            }
+            group.addTask {
+                try? await Task.sleep(for: Self.artworkDeadline)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     // MARK: - UserDefaults write

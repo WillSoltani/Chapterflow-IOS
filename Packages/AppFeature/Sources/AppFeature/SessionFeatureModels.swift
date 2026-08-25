@@ -27,10 +27,26 @@ final class SessionFeatureModels {
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
+        // WP-COVER-03: what the home-screen widget draws its cover FROM. The
+        // producer joins the continue book against THIS session's cached
+        // catalog and the process-wide cover cache the shelves fill — two
+        // caches, no network — so it is built per session, from this session's
+        // repository, and replaced when the next one begins.
+        //
+        // Attached BEFORE the seal is lifted, and in the same task, so the
+        // first publish of this session already has somewhere to get a cover.
+        // The order is what Swift guarantees between two `await`s in one task
+        // and guarantees nothing about between two sibling tasks.
+        //
         // A previous account's deletion SEALS the shared-state writer so a
         // publish already in flight cannot republish what the purge removed.
         // This session is a different account, and its widgets are its own.
-        Task { await SharedStateWriter.shared.resumePublishing() }
+        Task { [catalog = graph.widgetCoverCatalog] in
+            await SharedStateWriter.shared.configure(
+                coverProducer: WidgetCoverProducer.production(catalog: catalog)
+            )
+            await SharedStateWriter.shared.resumePublishing()
+        }
         reviews = ReviewsModel(
             repository: graph.reviewsRepository,
             workPermit: graph.permit,
