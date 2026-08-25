@@ -485,8 +485,9 @@ struct WidgetArtworkPolicyTests {
         // and every user sees the generated cover. That is the honest
         // placeholder — but it is not D2-WIDGET-ARTWORK's first clause, and a
         // half nothing calls is the kind of thing a later reader mistakes for
-        // live. So the disclosure is pinned here, and this test fails the day
-        // it stops being true.
+        // live. So WP-COVER-02 claims the tear-proofing and the prune/erase
+        // seams, keeps the staging half internal, and pins both here: this test
+        // fails the day either stops being true.
         let store = "Packages/Persistence/Sources/Persistence/WidgetArtworkStore.swift"
         let snapshot = "Packages/Persistence/Sources/Persistence/SharedAppStateSnapshot.swift"
 
@@ -520,7 +521,35 @@ struct WidgetArtworkPolicyTests {
             )
         }
 
-        // 3. Every place a reader would look says so, and names the package
+        // 3. And the staging half is not API. Publishing a symbol states
+        //    that callers may build on it; the only exercise this one has is
+        //    its own suite, through `@testable`. Making it `public` again is
+        //    how "deferred to WP-COVER-03" quietly becomes "shipped".
+        let storeText = try AppGroupSurfaceGuardTests.source(at: store)
+        for declaration in [
+            "public struct WidgetArtworkIdentity",
+            "public func stage(",
+            "public func artwork(",
+            "public func retain(",
+            "public func reclaim(",
+        ] {
+            #expect(
+                !storeText.contains(declaration),
+                "\(declaration) is public with no production caller"
+            )
+        }
+        // Named, so the guard cannot be satisfied by renaming them away.
+        #expect(storeText.contains("struct WidgetArtworkIdentity"))
+        #expect(storeText.contains("func stage(_ data: Data, for identity: WidgetArtworkIdentity)"))
+        #expect(storeText.contains("func artwork(for identity: WidgetArtworkIdentity)"))
+        #expect(try AppGroupSurfaceGuardTests.source(at: snapshot)
+            .contains("var continueArtworkIdentity: WidgetArtworkIdentity?"))
+        // What DOES ship as API: the slot, and the production handle the
+        // composition root attaches so publishes prune and deletions reclaim.
+        #expect(storeText.contains("public struct WidgetArtworkStore"))
+        #expect(storeText.contains("public static func production()"))
+
+        // 4. Every place a reader would look says so, and names the package
         //    that owes the producer.
         for path in [
             store,

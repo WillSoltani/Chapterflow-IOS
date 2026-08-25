@@ -115,5 +115,18 @@ struct AppGroupErasureContractTests {
         )
         let body = try #require(activate.components(separatedBy: "\n    }").first)
         #expect(body.contains("configure(artworkStore: .production())"))
+
+        // And BEFORE the owed purge, which erases THROUGH that publisher. Two
+        // unstructured tasks have no order between them: a purge that ran first
+        // would reach `eraseSharedState()` with no slot attached, where the
+        // artwork half of the answer is vacuously true. Persistence's
+        // `artworkIsRemovedEvenWhenThePublisherHasNoSlot` proves the purge
+        // clears the directory anyway; this stops the app depending on that.
+        let attached = try #require(body.range(of: "configure(artworkStore: .production())"))
+        let settled = try #require(body.range(of: "settleOwedPurge()"))
+        #expect(
+            attached.upperBound < settled.lowerBound,
+            "the staged-cover slot is attached after the purge that erases through it"
+        )
     }
 }

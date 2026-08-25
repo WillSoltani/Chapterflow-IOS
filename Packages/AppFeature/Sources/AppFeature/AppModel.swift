@@ -150,13 +150,25 @@ public final class AppModel {
         environment.session.registerBackgroundRefresh()
         environment.platform.backgroundSyncCoordinator.registerBackgroundTasks()
         #endif
-        // WP-COVER-02: point the App Group publisher at the staged-cover slot
-        // the widgets read. It is what PRUNES that slot — a cover staged for a
-        // book the reader has left is an image of something they are no longer
-        // reading — so a process that publishes without it could leave one
-        // standing. Attached here, once, for the life of the process.
-        Task { await SharedStateWriter.shared.configure(artworkStore: .production()) }
         Task { [weak self] in
+            // WP-COVER-02: point the App Group publisher at the staged-cover
+            // slot the widgets read. It is what PRUNES that slot — a cover
+            // staged for a book the reader has left is an image of something
+            // they are no longer reading — so a process that publishes without
+            // it could leave one standing. Attached here, once, for the life of
+            // the process.
+            //
+            // FIRST in this task, and in the SAME task as the purge below,
+            // because the purge erases through that same publisher. Two
+            // unstructured tasks would have no order between them: the purge
+            // could reach `eraseSharedState()` before the slot was attached,
+            // where the artwork half of its answer is vacuously true. Ordering
+            // them is not what makes the erasure correct — `AppGroupAccountPurge`
+            // removes the directory through the container it was handed, which
+            // is what covers a publisher that was never configured at all, and
+            // `artworkIsRemovedEvenWhenThePublisherHasNoSlot` drives exactly
+            // that. This just stops the app relying on that redundancy.
+            await SharedStateWriter.shared.configure(artworkStore: .production())
             // Before any session is reconciled: a purge owed by a deletion that
             // was interrupted belongs to an account that is already gone, and
             // nothing may hold its store while the directory is removed.

@@ -14,19 +14,23 @@ import Foundation
 /// No production code constructs one, so a shipping snapshot's
 /// ``SharedAppStateSnapshot/continueArtworkIdentity`` is always nil. See
 /// ``WidgetArtworkStore`` — the producer is deferred to WP-COVER-03.
-public struct WidgetArtworkIdentity: Hashable, Sendable {
-    public let bookId: String
+///
+/// INTERNAL, deliberately. A type nothing outside this module can name is a
+/// type no caller can mistake for a shipped capability; the suite reaches it
+/// through `@testable`. It becomes API when WP-COVER-03 gives it a producer.
+struct WidgetArtworkIdentity: Hashable, Sendable {
+    let bookId: String
     /// What would distinguish this asset from another of the same book — the
     /// source URL the app already cached, normalised by the caller, once a
     /// producer exists. Any stable, non-empty token works; the store only
     /// compares it.
-    public let fingerprint: String
+    let fingerprint: String
 
     /// Fails for an identity that cannot be written and read back unchanged:
     /// an empty part, or one carrying the separators the header is framed
     /// with. Refusing is the honest outcome — a mangled header would make a
     /// real cover unreadable, or worse, make two different books compare equal.
-    public init?(bookId: String, fingerprint: String) {
+    init?(bookId: String, fingerprint: String) {
         guard !bookId.isEmpty, !fingerprint.isEmpty else { return nil }
         let framing = CharacterSet(charactersIn: "\(WidgetArtworkStore.identitySeparator)\(WidgetArtworkStore.headerTerminator)")
         guard bookId.rangeOfCharacter(from: framing) == nil,
@@ -59,6 +63,17 @@ public struct WidgetArtworkIdentity: Hashable, Sendable {
 /// always draws its generated cover. That is an honest placeholder rather than
 /// a degraded one — but it is NOT the first clause of D2-WIDGET-ARTWORK, which
 /// this package does not deliver.
+///
+/// So WP-COVER-02 claims what it actually ships, and no more: the
+/// continue-reading card is tear-proofed, and the staged slot has a read, a
+/// prune and an erasure. "Reuse existing cached cover assets" is WP-COVER-03's,
+/// and the staging half stays INTERNAL until then — ``stage(_:for:)``,
+/// ``artwork(for:)``, ``retain(_:)``, ``reclaim()`` and
+/// ``WidgetArtworkIdentity`` are reachable only from this module and its
+/// `@testable` suite. A module does not publish a symbol whose only exercise is
+/// its own test: that states a capability callers may build on, and there is
+/// none to build on yet. `stagingIsDeferredAndDisclosed` fails if any of them
+/// becomes `public` while the producer is still missing.
 ///
 /// What a producer still owes, and why it is a package of its own rather than a
 /// line here:
@@ -109,7 +124,7 @@ public struct WidgetArtworkStore: Sendable {
     /// The directory inside the App Group container. Mirrored by
     /// `ChapterflowWidgets/WidgetDataReader.swift`, which has no way to import
     /// this package; `WidgetArtworkPolicyTests` pins the two together.
-    public static let directoryName = "WidgetArtwork"
+    static let directoryName = "WidgetArtwork"
 
     /// The single slot. Fixed rather than derived from the book, so a stale
     /// asset is overwritten in place instead of accumulating beside its
@@ -118,21 +133,21 @@ public struct WidgetArtworkStore: Sendable {
     /// Deliberately undotted: `AppGroupSurfaceGuardTests` reads dotted literals
     /// in the widget source as stored KEYS, and a file name that looks like a
     /// key would be reported as one the purge leaves behind.
-    public static let fileName = "continue-cover"
+    static let fileName = "continue-cover"
 
     /// Frames the two halves of the identity header.
-    public static let identitySeparator: Character = "\u{1F}"
+    static let identitySeparator: Character = "\u{1F}"
     /// Ends the identity header; everything after it is image bytes.
-    public static let headerTerminator: Character = "\u{1E}"
+    static let headerTerminator: Character = "\u{1E}"
 
     // MARK: Ceiling
 
     /// The width the Continue Reading widget draws its cover at, in points.
-    public static let coverPointWidth = 56.0
+    static let coverPointWidth = 56.0
     /// Height ÷ width for that cover.
-    public static let coverAspect = 1.3
+    static let coverAspect = 1.3
     /// The densest display the asset has to look right on.
-    public static let maximumDisplayScale = 3.0
+    static let maximumDisplayScale = 3.0
 
     /// The ceiling on a staged asset, in bytes.
     ///
@@ -140,7 +155,7 @@ public struct WidgetArtworkStore: Sendable {
     /// this widget actually shows, at the densest scale, four bytes each. An
     /// ENCODED cover is smaller than its decoded form, so this is a generous
     /// bound on a legitimate asset and a tight one on anything else.
-    public static let byteCapacity: Int = {
+    static let byteCapacity: Int = {
         let width = (coverPointWidth * maximumDisplayScale).rounded(.up)
         let height = (coverPointWidth * coverAspect * maximumDisplayScale).rounded(.up)
         return Int(width * height * 4)
@@ -154,7 +169,7 @@ public struct WidgetArtworkStore: Sendable {
     private let directory: URL?
 
     /// Roots a store at `<containerRoot>/WidgetArtwork`. `nil` disables it.
-    public init(containerRoot: URL?) {
+    init(containerRoot: URL?) {
         directory = containerRoot?.appending(path: Self.directoryName, directoryHint: .isDirectory)
     }
 
@@ -177,9 +192,10 @@ public struct WidgetArtworkStore: Sendable {
     /// Stages `data` as the cover of `identity`, replacing whatever the slot
     /// held, and returns whether a RE-READ found the new asset there.
     ///
-    /// **No production caller.** This is the write half of a policy whose read,
-    /// prune and erase halves ship; the app-side producer that would call it is
-    /// deferred to WP-COVER-03, for the reasons in the type doc above. It is
+    /// **No production caller, and not API.** This is the write half of a
+    /// policy whose read, prune and erase halves ship; the app-side producer
+    /// that would call it is deferred to WP-COVER-03, for the reasons in the
+    /// type doc above. It stays internal until that producer exists, and is
     /// exercised only by `WidgetArtworkPolicyTests`, which needs the SHIPPED
     /// spelling of the file format to prove the reader against — a format the
     /// tests wrote themselves would prove nothing about this one.
@@ -188,7 +204,7 @@ public struct WidgetArtworkStore: Sendable {
     /// atomic, so a reader sees either the whole previous asset or the whole
     /// new one — never a header from one and pixels from another.
     @discardableResult
-    public func stage(_ data: Data, for identity: WidgetArtworkIdentity) -> Bool {
+    func stage(_ data: Data, for identity: WidgetArtworkIdentity) -> Bool {
         guard let directory, let file else { return false }
         guard !data.isEmpty, data.count <= Self.byteCapacity else { return false }
         var payload = Data("\(identity.header)\(Self.headerTerminator)".utf8)
@@ -209,7 +225,7 @@ public struct WidgetArtworkStore: Sendable {
     /// Every one of those is the same answer to the widget: draw the designed
     /// placeholder, because there is no image this app can prove belongs to the
     /// book it is naming.
-    public func artwork(for identity: WidgetArtworkIdentity) -> Data? {
+    func artwork(for identity: WidgetArtworkIdentity) -> Data? {
         guard let staged = read(), staged.identity == identity else { return nil }
         return staged.payload
     }
@@ -222,7 +238,7 @@ public struct WidgetArtworkStore: Sendable {
     /// no longer reading, and `nil` — no continue book at all — is when it
     /// becomes an image of nothing.
     @discardableResult
-    public func retain(_ identity: WidgetArtworkIdentity?) -> Bool {
+    func retain(_ identity: WidgetArtworkIdentity?) -> Bool {
         guard directory != nil else { return false }
         if let identity, artwork(for: identity) != nil { return true }
         return reclaim()
@@ -236,7 +252,7 @@ public struct WidgetArtworkStore: Sendable {
     /// The release path a bounded cache owes: the account purge calls it, and
     /// so does every publish whose identity no longer matches what is staged.
     @discardableResult
-    public func reclaim() -> Bool {
+    func reclaim() -> Bool {
         guard let directory else { return false }
         let manager = FileManager.default
         let path = directory.path(percentEncoded: false)

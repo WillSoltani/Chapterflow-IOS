@@ -151,7 +151,11 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
     /// ``continueBookArtworkFingerprint`` (WP-COVER-03). The publish-time prune
     /// that reads this therefore reclaims an already-empty slot on every
     /// publish — correct, and currently a no-op.
-    public var continueArtworkIdentity: WidgetArtworkIdentity? {
+    ///
+    /// Internal while that is true: it names ``WidgetArtworkIdentity``, which
+    /// this module does not publish until there is a producer to publish it
+    /// for.
+    var continueArtworkIdentity: WidgetArtworkIdentity? {
         guard let bookId = continueBookId, let fingerprint = continueBookArtworkFingerprint else {
             return nil
         }

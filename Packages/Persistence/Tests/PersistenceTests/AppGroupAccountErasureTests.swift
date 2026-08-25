@@ -310,6 +310,70 @@ struct AppGroupAccountErasureTests {
         #expect(Set(receipt.failed) == Set(AccountErasureRegistry.appGroupBacked))
     }
 
+    /// WP-COVER-02 — the removal the artwork actually rests on.
+    ///
+    /// A deleted account's cover is a picture of what it was reading, and it
+    /// has TWO removers: ``SharedStateWriter/eraseSharedState()`` reclaims
+    /// through the artwork slot it was configured with, and this purge removes
+    /// the directory through the container root it was handed. The first one is
+    /// not always there. A writer built without a slot — the default — answers
+    /// `artworkStore.map { $0.reclaim() } ?? true`: cleared, without touching
+    /// the container. `AppModel` attaches the slot before it settles an owed
+    /// purge, but the erasure must not DEPEND on that ordering, on the
+    /// attachment having completed, or on the purge being handed the process's
+    /// configured publisher at all.
+    ///
+    /// So this drives the exact combination the ordering is protecting
+    /// against: artwork staged, a publisher with no slot, a purge. Deleting the
+    /// artwork removal from ``AppGroupAccountPurge/purge()`` fails here — and
+    /// nowhere else, because every other test that stages artwork publishes
+    /// through a configured writer.
+    @Test("a purge whose publisher has no artwork slot still removes the artwork")
+    func artworkIsRemovedEvenWhenThePublisherHasNoSlot() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+
+        // The publisher as it exists before `configure(artworkStore:)` lands.
+        let unconfigured = SharedStateWriter(suiteName: group.suiteName, debounceInterval: 0)
+        let purge = AppGroupAccountPurge(
+            sharedState: unconfigured,
+            staging: group.suite,
+            containerRoot: group.containerRoot,
+            widgets: group.widgets
+        )
+
+        let identity = try #require(
+            WidgetArtworkIdentity(bookId: "deep-work", fingerprint: "cover-v1")
+        )
+        let cover = Data(repeating: 0xAB, count: 4_096)
+        #expect(group.artwork.stage(cover, for: identity))
+        let file = group.url(AppGroupContainerPaths.widgetArtworkDirectory)
+            .appending(path: WidgetArtworkStore.fileName)
+        #expect((try? Data(contentsOf: file)) != nil)
+
+        // The publisher's own erasure reports success — and leaves the imagery
+        // exactly where it was. That is the window, stated as an assertion
+        // rather than as a comment.
+        #expect(await unconfigured.eraseSharedState())
+        #expect(
+            (try? Data(contentsOf: file)) != nil,
+            "a writer with no artwork slot is not what clears the staged cover"
+        )
+
+        let outcome = await purge.purge()
+
+        #expect(
+            (try? Data(contentsOf: file)) == nil,
+            "a deleted account's cover survived a purge whose publisher had no artwork slot"
+        )
+        #expect(group.artwork.artwork(for: identity) == nil)
+        #expect(!group.exists(AppGroupContainerPaths.widgetArtworkDirectory))
+        // And the store the artwork belongs to is still reported erased: a
+        // purge that removed it must say so, and one that could not must not.
+        #expect(outcome.erased.contains(.appGroupWidgetSnapshot))
+        #expect(outcome.isComplete)
+    }
+
     /// The hermetic groups above prove the purge works; this proves the
     /// production one is pointed at the App Group the widgets and extensions
     /// actually share, rather than at a suite only the tests can see.
