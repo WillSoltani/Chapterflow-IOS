@@ -9,6 +9,20 @@ protocol BookArtworkLoading: Sendable {
     func image(for rawURL: String, pixelSize: CGSize) async -> CGImage?
 }
 
+/// Reads cover artwork this device ALREADY has, and never fetches.
+///
+/// Separate from ``BookArtworkLoading`` on purpose. That protocol's `image` is
+/// allowed to go to the network, which is right for a shelf a person is looking
+/// at and wrong for anything that runs on a schedule nobody asked about — the
+/// widget publish (D2-WIDGET-ARTWORK). A caller that must not fetch depends on
+/// this narrower contract instead, and `WidgetCoverProducerTests` proves the
+/// production conformer keeps it: a miss stays a miss.
+protocol CachedBookArtworkReading: Sendable {
+    /// The cached cover for `rawURL` decoded to `pixelSize`, or `nil` when this
+    /// device has no bytes for it. Never performs I/O beyond local caches.
+    func cachedImage(for rawURL: String, pixelSize: CGSize) async -> CGImage?
+}
+
 struct BookArtworkURL: Hashable, Sendable {
     let url: URL
 
@@ -196,6 +210,40 @@ actor BookArtworkLoader: BookArtworkLoading {
             }
             return nil
         }
+    }
+
+    /// The cover this loader ALREADY holds bytes for, decoded to `pixelSize`.
+    ///
+    /// `nil` on every miss — an unusable URL, nothing in the encoded cache,
+    /// bytes that will not decode. **Never fetches**, which is the whole
+    /// difference from ``image(for:pixelSize:)``: this is what the widget
+    /// publish calls, and a widget's cover is reuse of an asset the app already
+    /// has or it is the generated placeholder (D2-WIDGET-ARTWORK).
+    ///
+    /// A hit is NOT inserted into the decoded store. That store is sized for
+    /// the covers on screen (``DecodedCoverWorkingSet``); a widget-sized
+    /// thumbnail nothing is rendering would evict one that is. The cost of
+    /// leaving it out is one decode per publish, off the main actor, minutes
+    /// apart — and it keeps budget P-2's working set the thing it was derived
+    /// from.
+    func cachedImage(for rawURL: String, pixelSize: CGSize) -> CGImage? {
+        guard let artworkURL = BookArtworkURL(rawURL),
+              pixelSize.width > 0,
+              pixelSize.height > 0 else {
+            return nil
+        }
+        // The already-decoded thumbnail, when some on-screen cover happens to
+        // want exactly these bounds. Reading it is free and cannot be stale:
+        // the key carries the URL and the size.
+        if let image = decoded.value(for: DecodedThumbnailKey(url: artworkURL, pixelSize: pixelSize)) {
+            return image
+        }
+        guard let cached = cache.cachedResponse(
+            for: Self.makeRequest(for: artworkURL.url)
+        ) else {
+            return nil
+        }
+        return Self.downsample(cached.data, to: pixelSize)
     }
 
     // MARK: - Release path
@@ -510,3 +558,7 @@ private final class BookArtworkSessionDelegate: NSObject, URLSessionDataDelegate
         }
     }
 }
+
+// MARK: - Cached-only reads
+
+extension BookArtworkLoader: CachedBookArtworkReading {}

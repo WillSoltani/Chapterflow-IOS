@@ -28,12 +28,13 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
     /// no cached cover for it. Names an asset in ``WidgetArtworkStore``; it is
     /// never a URL the widget could fetch (D2-WIDGET-ARTWORK).
     ///
-    /// **Never set in shipping builds.** No production publisher fills it in —
-    /// `EngagementRepository.publishSharedState`, the only one, builds from a
-    /// dashboard contract whose `Cover` is an emoji and a colour. So the
-    /// `shared.continueBookArtworkFingerprint` key is always absent and the
-    /// widget always draws its generated cover. The producer is deferred to
-    /// WP-COVER-03; ``WidgetArtworkStore`` records what it owes.
+    /// **Set by the writer, not by the publisher** (WP-COVER-03).
+    /// ``SharedStateWriter/flush()`` overwrites whatever a caller put here with
+    /// what that publish actually staged — nil when it staged nothing. So this
+    /// field never names an asset the slot does not hold, and a publisher such
+    /// as `EngagementRepository.publishSharedState`, whose dashboard contract
+    /// carries only an emoji and a colour, does not have to know about covers
+    /// at all.
     public var continueBookArtworkFingerprint: String?
     /// Chapter number the user was last reading.
     public var continueChapterNumber: Int?
@@ -147,14 +148,14 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
 
     /// The staged artwork this card claims, or `nil` when it claims none.
     ///
-    /// Always `nil` today, because nothing sets
-    /// ``continueBookArtworkFingerprint`` (WP-COVER-03). The publish-time prune
-    /// that reads this therefore reclaims an already-empty slot on every
-    /// publish — correct, and currently a no-op.
+    /// Read by the publish-time prune: a slot holding anything else is emptied,
+    /// so the previous book's cover cannot be read under this book's title.
+    /// Since WP-COVER-03 filled in ``continueBookArtworkFingerprint``, this is
+    /// non-nil exactly when the publish staged a cover.
     ///
-    /// Internal while that is true: it names ``WidgetArtworkIdentity``, which
-    /// this module does not publish until there is a producer to publish it
-    /// for.
+    /// Internal: it names ``WidgetArtworkIdentity``, which stays inside this
+    /// module — the producer hands over ``StagedWidgetCover`` and never names
+    /// an identity of its own.
     var continueArtworkIdentity: WidgetArtworkIdentity? {
         guard let bookId = continueBookId, let fingerprint = continueBookArtworkFingerprint else {
             return nil

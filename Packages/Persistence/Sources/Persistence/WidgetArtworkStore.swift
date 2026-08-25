@@ -11,13 +11,16 @@ import Foundation
 /// book's cover cannot be handed a different book's by a partial write, a
 /// rename, or a file that outlived the publish that put it there.
 ///
-/// No production code constructs one, so a shipping snapshot's
-/// ``SharedAppStateSnapshot/continueArtworkIdentity`` is always nil. See
-/// ``WidgetArtworkStore`` — the producer is deferred to WP-COVER-03.
+/// Built by ``SharedStateWriter`` on every publish that has a cover to stage,
+/// from the continue book's id and the fingerprint the producer computed FROM
+/// the bytes it handed over (WP-COVER-03).
 ///
-/// INTERNAL, deliberately. A type nothing outside this module can name is a
-/// type no caller can mistake for a shipped capability; the suite reaches it
-/// through `@testable`. It becomes API when WP-COVER-03 gives it a producer.
+/// Still INTERNAL after that producer landed, and deliberately so: the producer
+/// hands this module `StagedWidgetCover` — bytes plus a token — and the module
+/// pairs it with the book itself. Nothing outside Persistence needs to name an
+/// identity, so nothing outside Persistence can mint one that disagrees with
+/// the card being published. `WidgetArtworkPolicyTests` pins which files may
+/// name it.
 struct WidgetArtworkIdentity: Hashable, Sendable {
     let bookId: String
     /// What would distinguish this asset from another of the same book — the
@@ -55,47 +58,43 @@ struct WidgetArtworkIdentity: Hashable, Sendable {
 /// when it has nothing. A widget process cannot reach the app's `URLCache`, so
 /// anything it renders would have to be staged into the App Group by the app.
 ///
-/// ### NOTHING STAGES ARTWORK TODAY — the producer is deferred to WP-COVER-03
-/// Read this slot as permanently empty in shipping builds, because it is.
-/// ``stage(_:for:)`` and ``WidgetArtworkIdentity`` have no caller outside this
-/// package's tests, so `continueBookArtworkFingerprint` is never set, the
-/// `shared.continueBookArtworkFingerprint` key is never present, and the widget
-/// always draws its generated cover. That is an honest placeholder rather than
-/// a degraded one — but it is NOT the first clause of D2-WIDGET-ARTWORK, which
-/// this package does not deliver.
+/// ### WHO FILLS IT — WP-COVER-03
+/// ``SharedStateWriter/flush()`` stages, on every publish, and it is the only
+/// thing that does. It asks the attached ``WidgetCoverProducing`` for the cover
+/// the app has ALREADY cached for the continue book; `LibraryFeature`'s
+/// `WidgetCoverProducer` answers by joining that book against the cached
+/// catalog and re-encoding the cached cover to the geometry below. A miss at
+/// any step — no cached catalog row, no cached bytes, an image that will not
+/// encode inside the budget — is `nil`, and `nil` stages NOTHING and publishes
+/// no fingerprint. The widget then draws its generated cover, which is the
+/// honest state rather than a degraded one (D2-WIDGET-ARTWORK).
 ///
-/// So WP-COVER-02 claims what it actually ships, and no more: the
-/// continue-reading card is tear-proofed, and the staged slot has a read, a
-/// prune and an erasure. "Reuse existing cached cover assets" is WP-COVER-03's,
-/// and the staging half stays INTERNAL until then — ``stage(_:for:)``,
+/// Nothing here ever fetches. The producer reads caches; a cache miss is a
+/// missing cover, never a download.
+///
+/// The staging half stays INTERNAL even now — ``stage(_:for:)``,
 /// ``artwork(for:)``, ``retain(_:)``, ``reclaim()`` and
 /// ``WidgetArtworkIdentity`` are reachable only from this module and its
-/// `@testable` suite. A module does not publish a symbol whose only exercise is
-/// its own test: that states a capability callers may build on, and there is
-/// none to build on yet. `stagingIsDeferredAndDisclosed` fails if any of them
-/// becomes `public` while the producer is still missing.
+/// `@testable` suite, because the producer needs none of them: it hands over
+/// ``StagedWidgetCover`` and this module does the pairing. What WP-COVER-03
+/// widened is exactly what a producer cannot compute without — the pixel bounds
+/// the widget draws at (``coverPixelWidth``/``coverPixelHeight``) and the
+/// ``WidgetCoverProducing`` contract itself.
+/// `WidgetCoverProducerWiringTests` pins that the producer exists, is reached
+/// from the publish seam, is attached and detached by the session that owns it,
+/// and cannot fetch.
 ///
-/// What a producer still owes, and why it is a package of its own rather than a
-/// line here:
-/// - The publish seam has no cover identity to name. The only production
-///   publisher of a ``SharedAppStateSnapshot`` is
-///   `EngagementRepository.publishSharedState`, and the dashboard contract it
-///   builds from carries a `Cover` of an emoji and a colour — no image at all.
-///   Naming an asset means joining the continue book against the catalog, from
-///   a cache, without turning a widget publish into a network fetch.
-/// - The bytes live somewhere else. `LibraryFeature`'s `BookArtworkLoader`
-///   holds the cached covers, in a package this one cannot import.
-/// - A cached original does not fit. It is the full-size encoded cover, so it
-///   is routinely larger than ``byteCapacity`` — which is sized for what the
-///   WIDGET draws — and a producer therefore owes a downsample-and-re-encode
-///   step, not a copy.
+/// ### The fingerprint names the bytes that were staged
+/// `continueBookArtworkFingerprint` is filled in by the WRITER, from what THIS
+/// publish actually put in the slot — never by the caller handing over a
+/// snapshot. A publish that staged nothing publishes no fingerprint, so the
+/// widget can never be told an asset is there when it is not.
 ///
-/// The halves that ARE live are the pruning (``retain(_:)``, called by every
-/// publish) and the release (``reclaim()``, called by the account purge and by
-/// ``SharedStateWriter/eraseSharedState()``). They run against an empty slot
-/// today and are correct the moment one is not.
-/// `WidgetArtworkPolicyTests.stagingIsDeferredAndDisclosed` fails the day a
-/// producer lands, so this note cannot quietly go stale.
+/// The pruning (``retain(_:)``, called by every publish) and the release
+/// (``reclaim()``, called by the account purge and by
+/// ``SharedStateWriter/eraseSharedState()``) are unchanged: the moment the
+/// continue book changes, the previous book's cover stops matching and the slot
+/// is emptied.
 ///
 /// ### One slot
 /// There is exactly one file, holding exactly one book's cover. A widget that
@@ -149,17 +148,25 @@ public struct WidgetArtworkStore: Sendable {
     /// The densest display the asset has to look right on.
     static let maximumDisplayScale = 3.0
 
+    /// The pixel bounds the widget's cover occupies at the densest scale.
+    ///
+    /// PUBLIC because the producer cannot do its job without them: decoding the
+    /// cached original at any other size either wastes bytes the slot does not
+    /// have or hands the widget an image softer than what it draws. Nothing
+    /// else about staging is published — see the type doc.
+    public static let coverPixelWidth = Int((coverPointWidth * maximumDisplayScale).rounded(.up))
+    /// Companion to ``coverPixelWidth``.
+    public static let coverPixelHeight = Int(
+        (coverPointWidth * coverAspect * maximumDisplayScale).rounded(.up)
+    )
+
     /// The ceiling on a staged asset, in bytes.
     ///
     /// Derived like ``DecodedCoverWorkingSet`` in LibraryFeature: the pixels
     /// this widget actually shows, at the densest scale, four bytes each. An
     /// ENCODED cover is smaller than its decoded form, so this is a generous
     /// bound on a legitimate asset and a tight one on anything else.
-    static let byteCapacity: Int = {
-        let width = (coverPointWidth * maximumDisplayScale).rounded(.up)
-        let height = (coverPointWidth * coverAspect * maximumDisplayScale).rounded(.up)
-        return Int(width * height * 4)
-    }()
+    static let byteCapacity: Int = coverPixelWidth * coverPixelHeight * 4
 
     // MARK: State
 
@@ -192,13 +199,14 @@ public struct WidgetArtworkStore: Sendable {
     /// Stages `data` as the cover of `identity`, replacing whatever the slot
     /// held, and returns whether a RE-READ found the new asset there.
     ///
-    /// **No production caller, and not API.** This is the write half of a
-    /// policy whose read, prune and erase halves ship; the app-side producer
-    /// that would call it is deferred to WP-COVER-03, for the reasons in the
-    /// type doc above. It stays internal until that producer exists, and is
-    /// exercised only by `WidgetArtworkPolicyTests`, which needs the SHIPPED
-    /// spelling of the file format to prove the reader against — a format the
-    /// tests wrote themselves would prove nothing about this one.
+    /// Called by ``SharedStateWriter/flush()`` — the one production caller, and
+    /// still not API: a producer outside this module hands over
+    /// ``StagedWidgetCover`` and never names an identity, so no other module
+    /// can put bytes in this slot under a book of its own choosing.
+    ///
+    /// The `Bool` is the whole point. It is a RE-READ, not "the write call did
+    /// not throw", so a caller may only publish a fingerprint for an asset it
+    /// has just proved is readable back out of the slot.
     ///
     /// Refuses empty payloads and payloads over ``byteCapacity``. The write is
     /// atomic, so a reader sees either the whole previous asset or the whole
@@ -284,4 +292,68 @@ public struct WidgetArtworkStore: Sendable {
         guard !payload.isEmpty, payload.count <= Self.byteCapacity else { return nil }
         return (identity, payload)
     }
+}
+
+// MARK: - The producer contract
+
+/// One book's cover, as bytes that are ALREADY on this device, sized for the
+/// widget slot.
+///
+/// The fingerprint is computed FROM `data` by whoever produced it, so it can
+/// never name pixels other than the ones being handed over. That is what makes
+/// it safe for ``SharedStateWriter`` to publish as the card's
+/// `continueBookArtworkFingerprint`: the widget matches the fingerprint it read
+/// against the one written into the staged file, and a mismatch is no cover.
+public struct StagedWidgetCover: Sendable, Equatable {
+    /// Which asset of the book this is. Any stable, non-empty token that
+    /// changes when the pixels change.
+    public let fingerprint: String
+    /// The encoded image. Must be non-empty and within the byte budget the
+    /// producer was given; ``WidgetArtworkStore/stage(_:for:)`` refuses
+    /// anything else rather than truncating it.
+    public let data: Data
+
+    public init(fingerprint: String, data: Data) {
+        self.fingerprint = fingerprint
+        self.data = data
+    }
+}
+
+/// Where ``SharedStateWriter`` gets the cover it stages for the widget.
+///
+/// Implemented in `LibraryFeature`, which owns the cached cover bytes; this
+/// module states the contract because it owns the slot. The session graph
+/// attaches the production conformer with
+/// ``SharedStateWriter/configure(coverProducer:owner:)``, and takes it away
+/// again when that session ends.
+///
+/// ### The two rules a conformer may not break
+/// 1. **Cached only.** D2-WIDGET-ARTWORK: a widget's cover is reuse of an asset
+///    the app already has. A conformer that fetches turns every publish — and
+///    therefore every widget refresh — into network traffic the user did not
+///    ask for, on a schedule they cannot see. Answer `nil` instead; the widget
+///    draws its generated cover, which is the honest state.
+/// 2. **Bounded and prompt.** `nil` is always available, so there is never a
+///    reason to make the publish wait. The writer does not take that on trust:
+///    it stops waiting at ``SharedStateWriter/artworkDeadline`` and publishes
+///    without a cover, ABANDONING the call rather than awaiting it — so an
+///    overrun costs the reader nothing but a generated cover. What a slow
+///    conformer does cost is its own wasted work, which is why a conformer
+///    should check `Task.isCancelled` between its steps: it is asked to stop.
+///    Bytes that arrive after the card was written are never staged, because
+///    they belong to a card that may already be gone.
+public protocol WidgetCoverProducing: Sendable {
+    /// The cover the app has already cached for `bookId`, re-encoded to fit
+    /// `byteBudget`, or `nil` when there is nothing to stage.
+    ///
+    /// `nil` covers every honest miss: an unknown book, a book whose cover was
+    /// never loaded, a cache that has since been evicted, an image that cannot
+    /// be re-encoded inside the budget. None of them is an error worth
+    /// surfacing — each one means the widget draws its generated cover.
+    ///
+    /// - Parameter byteBudget: the largest encoded payload the slot accepts.
+    ///   A result over it is refused by the store, so producing one is the same
+    ///   as producing nothing; return `nil` rather than a payload that will be
+    ///   dropped.
+    func stagedCover(for bookId: String, byteBudget: Int) async -> StagedWidgetCover?
 }
