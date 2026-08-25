@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 import WidgetKit
@@ -17,14 +18,120 @@ private enum Keys {
     static let continueBookTitle       = "shared.continueBookTitle"
     static let continueBookCoverEmoji  = "shared.continueBookCoverEmoji"
     static let continueBookCoverColor  = "shared.continueBookCoverColor"
+    static let continueBookArtworkFingerprint = "shared.continueBookArtworkFingerprint"
     static let continueChapterNumber   = "shared.continueChapterNumber"
     static let continueProgress        = "shared.continueProgress"
     static let lastUpdated             = "shared.lastUpdated"
+    static let continueIdentityStamp   = "shared.continueIdentityStamp"
 }
 
 private let appGroupID = "group.com.chapterflow"
 private let goalTiers = [10, 20, 30]
 private let defaultGoalMinutes = 10
+
+// MARK: - Staged cover artwork
+
+/// Reads the one cover asset the app staged into the App Group.
+///
+/// Mirrors `WidgetArtworkStore` in the Persistence module — the widget target
+/// links no local packages, so the layout is spelled out twice and
+/// `WidgetArtworkPolicyTests` fails when the two spellings drift.
+///
+/// A widget timeline NEVER fetches (D2-WIDGET-ARTWORK). Everything here is a
+/// file read of bytes the app already had cached, and every failure — nothing
+/// staged, a different book's cover, an unreadable or oversized file — returns
+/// `nil`, which the widget draws as the generated cover rather than as a
+/// spinner or a stale image.
+///
+/// ### Nothing stages a cover yet — WP-COVER-03
+/// Read this slot as EMPTY. No shipping code path writes into it: the app-side
+/// producer is deferred, and `WidgetArtworkStore` in Persistence records what
+/// it owes and why. ``data(bookId:fingerprint:containerRoot:)`` therefore
+/// returns `nil` in every build shipped today, so the widget draws its
+/// generated cover — the honest placeholder, not a degraded one. The reader is
+/// written and tested now so the policy is already true at the seam on the day
+/// a producer exists, rather than being written then against a widget nobody
+/// can test.
+enum WidgetStagedArtwork {
+    static let directoryName = "WidgetArtwork"
+    static let fileName = "continue-cover"
+    static let identitySeparator: Character = "\u{1F}"
+    static let headerTerminator: Character = "\u{1E}"
+
+    /// Must equal `WidgetArtworkStore.byteCapacity`: the Continue Reading
+    /// cover, at the densest scale, four bytes a pixel.
+    static let byteCapacity: Int = {
+        let width: Double = (56.0 * 3.0).rounded(.up)
+        let height: Double = (56.0 * 1.3 * 3.0).rounded(.up)
+        return Int(width * height * 4.0)
+    }()
+
+    /// The staged cover of `bookId`/`fingerprint`, or `nil`.
+    ///
+    /// The identity is stored INSIDE the file, so a cover staged for one book
+    /// cannot be handed back for another however the slot came to hold it.
+    static func data(bookId: String?, fingerprint: String?, containerRoot: URL?) -> Data? {
+        guard let bookId, !bookId.isEmpty,
+              let fingerprint, !fingerprint.isEmpty,
+              let file = containerRoot?
+                  .appending(path: directoryName, directoryHint: .isDirectory)
+                  .appending(path: fileName),
+              let raw = try? Data(contentsOf: file),
+              let terminator = raw.firstIndex(of: headerTerminator.asciiValue ?? 0x1E),
+              let header = String(data: raw[raw.startIndex..<terminator], encoding: .utf8)
+        else { return nil }
+
+        let parts = header.split(separator: identitySeparator, omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == bookId, parts[1] == fingerprint else { return nil }
+
+        let payload = Data(raw[raw.index(after: terminator)...])
+        guard !payload.isEmpty, payload.count <= byteCapacity else { return nil }
+        return payload
+    }
+
+    /// The real App Group container, or `nil` when this process cannot reach it.
+    static var containerRoot: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+    }
+
+    /// The continue-reading card, as ONE value.
+    ///
+    /// Grouped rather than passed field by field so the digest below cannot be
+    /// computed from two of them transposed — seven positional arguments is
+    /// exactly the shape a caller gets wrong once and never notices, because a
+    /// transposed canonical string still hashes and the widget just goes quiet.
+    /// Mirrors the seven fields `SharedAppStateSnapshot` stamps.
+    struct Card {
+        var bookId: String
+        var title: String?
+        var emoji: String?
+        var color: String?
+        var fingerprint: String?
+        var chapter: Int?
+        var progress: Double?
+
+        /// The digest the app committed this card with.
+        ///
+        /// Mirrors `SharedAppStateSnapshot.continueIdentityStamp`: the same
+        /// seven fields, in the same order, joined by the same separator. The
+        /// order is part of the contract — swapping two fields would still
+        /// hash, and would silently reject every card the app writes.
+        var identityStamp: String {
+            let canonical = [
+                bookId,
+                title ?? "",
+                emoji ?? "",
+                color ?? "",
+                fingerprint ?? "",
+                chapter.map(String.init) ?? "",
+                progress.map { String(format: "%.6f", $0) } ?? "",
+            ].joined(separator: String(identitySeparator))
+            return SHA256.hash(data: Data(canonical.utf8))
+                .map { String(format: "%02x", $0) }
+                .joined()
+        }
+    }
+}
 
 // MARK: - WidgetSnapshot
 
@@ -43,6 +150,13 @@ struct WidgetSnapshot: Sendable {
     var continueBookCoverColor: String?
     var continueChapterNumber: Int?
     var continueProgress: Double?
+    /// The staged cover asset for ``continueBookId``, already proved to belong
+    /// to it. `nil` means the widget draws the generated cover — the honest
+    /// placeholder, because a widget timeline never fetches (D2-WIDGET-ARTWORK).
+    ///
+    /// Always `nil` in shipping builds: nothing stages a cover yet
+    /// (WP-COVER-03 — see ``WidgetStagedArtwork``).
+    var continueArtwork: Data? = nil
     var dueReviewCount: Int
     var dailyGoalMinutes: Int
     var goalProgressMinutes: Int
@@ -64,6 +178,83 @@ struct WidgetSnapshot: Sendable {
         // untouched for WP-ID-01B, but never display or deep-link them under the
         // account that happens to be active when WidgetKit asks for a timeline.
         .ownerlessQuarantined
+    }
+
+    /// The card the App Group actually holds, read under the rules that make it
+    /// safe to draw.
+    ///
+    /// NOT reachable from ``load()``: WP-ID-01A quarantined these values
+    /// because nothing proves which account wrote them, and WP-COVER-02 does
+    /// not lift that. It exists, and is tested, so the artwork policy is
+    /// already true at the seam on the day WP-ID-01B gives the values an owner
+    /// — rather than being written then, against a widget nobody can test.
+    ///
+    /// Two rules, both refusals — see the bodies below.
+    static func readStagedCard(
+        defaults: UserDefaults? = UserDefaults(suiteName: appGroupID),
+        containerRoot: URL? = WidgetStagedArtwork.containerRoot
+    ) -> WidgetSnapshot {
+        guard let defaults else { return .ownerlessQuarantined }
+        let bookId = defaults.string(forKey: Keys.continueBookId)
+        let title = defaults.string(forKey: Keys.continueBookTitle)
+        let emoji = defaults.string(forKey: Keys.continueBookCoverEmoji)
+        let color = defaults.string(forKey: Keys.continueBookCoverColor)
+        let fingerprint = defaults.string(forKey: Keys.continueBookArtworkFingerprint)
+        let chapter = defaults.object(forKey: Keys.continueChapterNumber) as? Int
+        let progress = defaults.object(forKey: Keys.continueProgress) as? Double
+
+        // Rule 1. A card is drawn only when the digest the app committed still
+        // agrees with the fields around it. A stamp that disagrees is a write
+        // this process arrived in the middle of, or one a suspended app never
+        // finished; either way the fields do not belong to one another. No
+        // stamp at all is a card no writer ever committed. Both answer the
+        // same: there is no card, and the widget shows its empty state rather
+        // than a title over the previous book's cover.
+        let expected = bookId.map {
+            WidgetStagedArtwork.Card(
+                bookId: $0,
+                title: title,
+                emoji: emoji,
+                color: color,
+                fingerprint: fingerprint,
+                chapter: chapter,
+                progress: progress
+            ).identityStamp
+        }
+        let committed = expected != nil
+            && defaults.string(forKey: Keys.continueIdentityStamp) == expected
+
+        // Rule 2. Imagery only for a committed card, and only when the staged
+        // file names THIS book and THIS asset. Anything else is the generated
+        // cover — the honest placeholder, since a timeline cannot go and fetch
+        // a better one (D2-WIDGET-ARTWORK).
+        let artwork = committed
+            ? WidgetStagedArtwork.data(
+                bookId: bookId,
+                fingerprint: fingerprint,
+                containerRoot: containerRoot
+              )
+            : nil
+
+        return WidgetSnapshot(
+            streakDays: max(0, defaults.integer(forKey: Keys.streakDays)),
+            longestStreak: max(0, defaults.integer(forKey: Keys.longestStreak)),
+            streakShieldsHeld: max(0, defaults.integer(forKey: Keys.streakShieldsHeld)),
+            streakAtRisk: defaults.bool(forKey: Keys.streakAtRisk),
+            continueBookId: committed ? bookId : nil,
+            continueBookTitle: committed ? title : nil,
+            continueBookCoverEmoji: committed ? emoji : nil,
+            continueBookCoverColor: committed ? color : nil,
+            continueChapterNumber: committed ? chapter : nil,
+            continueProgress: committed ? progress.map { max(0, min(1, $0)) } : nil,
+            continueArtwork: artwork,
+            dueReviewCount: max(0, defaults.integer(forKey: Keys.dueReviewCount)),
+            dailyGoalMinutes: (defaults.object(forKey: Keys.dailyGoalMinutes) as? Int)
+                .map { goalTiers.contains($0) ? $0 : defaultGoalMinutes } ?? defaultGoalMinutes,
+            goalProgressMinutes: max(0, defaults.integer(forKey: Keys.goalProgressMinutes)),
+            lastUpdated: (defaults.object(forKey: Keys.lastUpdated) as? Double)
+                .map { Date(timeIntervalSince1970: $0) } ?? .distantPast
+        )
     }
 
     static let ownerlessQuarantined = WidgetSnapshot(

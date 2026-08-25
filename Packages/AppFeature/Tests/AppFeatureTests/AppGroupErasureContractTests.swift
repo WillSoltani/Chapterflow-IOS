@@ -88,4 +88,32 @@ struct AppGroupErasureContractTests {
         // stay empty for the life of the process.
         #expect(code.contains(unseal))
     }
+
+    /// WP-COVER-02 — the staged-cover slot has a writer attached in production.
+    ///
+    /// `SharedStateWriter.configure(snapshotContainer:)` shows what happens
+    /// when it does not: that seam exists, is tested, and no shipping code path
+    /// calls it, so the SwiftData half of the App Group snapshot has never been
+    /// written by the app. The artwork slot must not join it. This reads the
+    /// composition root and fails if the attachment goes.
+    @Test("the staged-cover slot is attached at app startup")
+    func artworkStoreIsWiredAtStartup() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // AppFeatureTests
+            .deletingLastPathComponent()   // Tests
+            .deletingLastPathComponent()   // AppFeature (package)
+            .appending(path: "Sources/AppFeature/AppModel.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        #expect(text.contains("SharedStateWriter.shared.configure(artworkStore: .production())"))
+
+        // And it is attached where process-long services are, not inside a
+        // session: the slot has to be pruned by every publish, including the
+        // ones a signed-out process makes.
+        let activate = try #require(
+            text.components(separatedBy: "func activateRequiredServices() {")
+                .dropFirst().first
+        )
+        let body = try #require(activate.components(separatedBy: "\n    }").first)
+        #expect(body.contains("configure(artworkStore: .production())"))
+    }
 }

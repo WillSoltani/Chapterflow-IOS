@@ -40,31 +40,48 @@ public struct SharedStateReader: @unchecked Sendable { // UserDefaults is thread
             DailyGoalStore.tiers.contains($0) ? $0 : DailyGoalStore.defaultGoalMinutes
         } ?? DailyGoalStore.defaultGoalMinutes
         let goalProgressMinutes = max(0, defaults.integer(forKey: SharedStateKeys.goalProgressMinutes))
-        let continueBookId = defaults.string(forKey: SharedStateKeys.continueBookId)
-        let continueBookTitle = defaults.string(forKey: SharedStateKeys.continueBookTitle)
-        let continueBookCoverEmoji = defaults.string(forKey: SharedStateKeys.continueBookCoverEmoji)
-        let continueBookCoverColor = defaults.string(forKey: SharedStateKeys.continueBookCoverColor)
-        let continueChapterNumber = defaults.object(forKey: SharedStateKeys.continueChapterNumber) as? Int
-        let continueProgress = (defaults.object(forKey: SharedStateKeys.continueProgress) as? Double)
-            .map { max(0, min(1, $0)) }
         let rawTimestamp = defaults.object(forKey: SharedStateKeys.lastUpdated) as? Double
         let lastUpdated = rawTimestamp.map { Date(timeIntervalSince1970: $0) } ?? .distantPast
 
-        return SharedAppStateSnapshot(
+        // Read the card as it was STORED, before any clamping: the stamp the
+        // writer committed covers the stored values, so recomputing it from
+        // corrected ones would fail an intact card.
+        var snapshot = SharedAppStateSnapshot(
             streakDays: streakDays,
             longestStreak: longestStreak,
             streakShieldsHeld: streakShieldsHeld,
             streakAtRisk: streakAtRisk,
-            continueBookId: continueBookId,
-            continueBookTitle: continueBookTitle,
-            continueBookCoverEmoji: continueBookCoverEmoji,
-            continueBookCoverColor: continueBookCoverColor,
-            continueChapterNumber: continueChapterNumber,
-            continueProgress: continueProgress,
+            continueBookId: defaults.string(forKey: SharedStateKeys.continueBookId),
+            continueBookTitle: defaults.string(forKey: SharedStateKeys.continueBookTitle),
+            continueBookCoverEmoji: defaults.string(forKey: SharedStateKeys.continueBookCoverEmoji),
+            continueBookCoverColor: defaults.string(forKey: SharedStateKeys.continueBookCoverColor),
+            continueBookArtworkFingerprint: defaults.string(
+                forKey: SharedStateKeys.continueBookArtworkFingerprint
+            ),
+            continueChapterNumber: defaults.object(
+                forKey: SharedStateKeys.continueChapterNumber
+            ) as? Int,
+            continueProgress: defaults.object(forKey: SharedStateKeys.continueProgress) as? Double,
             dueReviewCount: dueReviewCount,
             dailyGoalMinutes: dailyGoalMinutes,
             goalProgressMinutes: goalProgressMinutes,
             lastUpdated: lastUpdated
         )
+
+        // A stamp that disagrees with the fields around it means those fields
+        // do not belong to one another — a write this reader arrived in the
+        // middle of, or one a suspended process never finished. The values are
+        // individually well-formed and jointly a lie, so the card goes rather
+        // than the widget rendering a title over the previous book's cover.
+        //
+        // No stamp at all is a snapshot written before this key existed. It is
+        // read as it always was; the widget treats an unstamped card as having
+        // no artwork, so the worst it can show is the generated cover.
+        if let stored = defaults.string(forKey: SharedStateKeys.continueIdentityStamp),
+           stored != snapshot.continueIdentityStamp {
+            snapshot.dropContinueIdentity()
+        }
+        snapshot.continueProgress = snapshot.continueProgress.map { max(0, min(1, $0)) }
+        return snapshot
     }
 }

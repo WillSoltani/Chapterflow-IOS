@@ -20,9 +20,14 @@ public enum SharedStateKeys {
     public static let continueBookTitle       = "shared.continueBookTitle"
     public static let continueBookCoverEmoji  = "shared.continueBookCoverEmoji"
     public static let continueBookCoverColor  = "shared.continueBookCoverColor"
+    public static let continueBookArtworkFingerprint = "shared.continueBookArtworkFingerprint"
     public static let continueChapterNumber   = "shared.continueChapterNumber"
     public static let continueProgress        = "shared.continueProgress"
     public static let lastUpdated             = "shared.lastUpdated"
+    /// Commits the continue-reading card. Written last, so a reader that
+    /// arrives mid-write finds it disagreeing with the fields around it — see
+    /// ``SharedAppStateSnapshot/continueIdentityStamp``.
+    public static let continueIdentityStamp   = "shared.continueIdentityStamp"
 
     /// Every key ``SharedStateWriter`` can write.
     ///
@@ -45,7 +50,9 @@ public enum SharedStateKeys {
         continueBookCoverColor,
         continueChapterNumber,
         continueProgress,
+        continueBookArtworkFingerprint,
         lastUpdated,
+        continueIdentityStamp,
     ]
 }
 
@@ -87,6 +94,7 @@ public actor SharedStateWriter {
 
     private let defaults: UserDefaults
     private var snapshotContainer: ModelContainer?
+    private var artworkStore: WidgetArtworkStore?
     private let debounceInterval: TimeInterval
 
     private var pendingSnapshot: SharedAppStateSnapshot = SharedAppStateSnapshot()
@@ -103,9 +111,18 @@ public actor SharedStateWriter {
     /// - Parameters:
     ///   - suiteName: Override for tests/previews; uses the App Group suite by default.
     ///   - debounceInterval: Seconds to wait before flushing. Default 0.5 s.
-    public init(suiteName: String? = nil, debounceInterval: TimeInterval = 0.5) {
+    ///   - artworkStore: Where staged widget cover assets live. `nil` — the
+    ///     default — stages no artwork at all, which is the honest state for a
+    ///     process that has not been pointed at an App Group container: the
+    ///     widget draws its generated cover instead of an image nobody wrote.
+    public init(
+        suiteName: String? = nil,
+        debounceInterval: TimeInterval = 0.5,
+        artworkStore: WidgetArtworkStore? = nil
+    ) {
         self.defaults = UserDefaults(suiteName: suiteName ?? AppGroup.identifier) ?? .standard
         self.debounceInterval = debounceInterval
+        self.artworkStore = artworkStore
     }
 
     // MARK: - Configuration
@@ -116,6 +133,22 @@ public actor SharedStateWriter {
     /// Passing `nil` disables SwiftData writes (UserDefaults still updates).
     public func configure(snapshotContainer: ModelContainer?) {
         self.snapshotContainer = snapshotContainer
+    }
+
+    /// Attaches the staged-artwork slot the widgets read.
+    ///
+    /// Call once at app startup with ``WidgetArtworkStore/production()``. Until
+    /// it is called nothing stages artwork, and nothing PRUNES it either — so a
+    /// process that publishes without this cannot leave a stale cover behind,
+    /// because it never wrote one.
+    ///
+    /// This writer does not stage either: no production code does yet
+    /// (WP-COVER-03 — see ``WidgetArtworkStore``). What the attached store buys
+    /// today is the prune in ``flush()`` and the reclaim in
+    /// ``eraseSharedState()``, both of which are correct against an empty slot
+    /// and stay correct against a full one.
+    public func configure(artworkStore: WidgetArtworkStore?) {
+        self.artworkStore = artworkStore
     }
 
     // MARK: - Publish API
@@ -189,10 +222,15 @@ public actor SharedStateWriter {
             defaults.removeObject(forKey: key)
         }
         let recordsCleared = eraseContinueRecords()
+        // The cover art too. It is a picture of what this account was reading;
+        // a store with no artwork slot attached staged none through this
+        // instance, and the DIRECTORY is removed by ``AppGroupAccountPurge``,
+        // which reaches the container without needing one.
+        let artworkCleared = artworkStore.map { $0.reclaim() } ?? true
         let keysCleared = SharedStateKeys.all.allSatisfy {
             defaults.object(forKey: $0) == nil
         }
-        return keysCleared && recordsCleared
+        return keysCleared && recordsCleared && artworkCleared
     }
 
     /// Lets this writer publish again, for a session that is not the erased
@@ -237,6 +275,17 @@ public actor SharedStateWriter {
 
     private func flush() async {
         let snapshot = pendingSnapshot
+        // Before the identity that would pair with it is published: a cover
+        // staged for the book the reader has LEFT is an image of something they
+        // are no longer reading, and the widget must never be able to read it
+        // under the new title.
+        //
+        // `continueArtworkIdentity` is nil in every shipping build, because
+        // nothing stages a cover yet (WP-COVER-03), so today this reclaims an
+        // always-empty slot. The ordering — prune BEFORE the keys, commit the
+        // stamp LAST — is what has to be right on the day a producer lands, and
+        // it is what the artwork-policy suite drives.
+        artworkStore?.retain(snapshot.continueArtworkIdentity)
         writeToUserDefaults(snapshot)
         writeToSwiftData(snapshot)
         triggerWidgetReload()
@@ -256,6 +305,10 @@ public actor SharedStateWriter {
         defaults.set(snapshot.continueBookTitle, forKey: SharedStateKeys.continueBookTitle)
         defaults.set(snapshot.continueBookCoverEmoji, forKey: SharedStateKeys.continueBookCoverEmoji)
         defaults.set(snapshot.continueBookCoverColor, forKey: SharedStateKeys.continueBookCoverColor)
+        defaults.set(
+            snapshot.continueBookArtworkFingerprint,
+            forKey: SharedStateKeys.continueBookArtworkFingerprint
+        )
         if let chapter = snapshot.continueChapterNumber {
             defaults.set(chapter, forKey: SharedStateKeys.continueChapterNumber)
         } else {
@@ -267,6 +320,14 @@ public actor SharedStateWriter {
             defaults.removeObject(forKey: SharedStateKeys.continueProgress)
         }
         defaults.set(snapshot.lastUpdated.timeIntervalSince1970, forKey: SharedStateKeys.lastUpdated)
+        // LAST, always — this is the commit. Every write above is visible to
+        // the widget process the instant it lands, so until this agrees with
+        // them the card they form is one the reader refuses.
+        if let stamp = snapshot.continueIdentityStamp {
+            defaults.set(stamp, forKey: SharedStateKeys.continueIdentityStamp)
+        } else {
+            defaults.removeObject(forKey: SharedStateKeys.continueIdentityStamp)
+        }
     }
 
     // MARK: - SwiftData write

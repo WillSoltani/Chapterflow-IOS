@@ -53,6 +53,11 @@ struct AppGroupSurfaceGuardTests {
             .erasedBy(.appGroupWidgetSnapshot),
         "Packages/Persistence/Sources/Persistence/AppGroupSnapshotContainer.swift":
             .erasedBy(.appGroupWidgetSnapshot),
+        // The staged cover asset (WP-COVER-02). Part of the widget snapshot,
+        // not a store of its own: a snapshot cleared of everything but its
+        // artwork is not cleared.
+        "Packages/Persistence/Sources/Persistence/WidgetArtworkStore.swift":
+            .erasedBy(.appGroupWidgetSnapshot),
         "Packages/Persistence/Sources/Persistence/SharedStateReader.swift": .readsOnly,
         "ChapterflowWidgets/WidgetDataReader.swift": .readsOnly,
 
@@ -125,6 +130,13 @@ struct AppGroupSurfaceGuardTests {
             [(AppGroupContainerPaths.sharedMainStore, .excluded(.appGroupSharedAppStore))],
         "Packages/Persistence/Sources/Persistence/FileStore.swift":
             [(AppGroupContainerPaths.sharedDownloadsDirectory, .removed)],
+        "Packages/Persistence/Sources/Persistence/WidgetArtworkStore.swift":
+            [(AppGroupContainerPaths.widgetArtworkDirectory, .removed)],
+        // The widget READS the staged asset out of the same directory. It is a
+        // call site all the same, and it is here so the enumeration stays the
+        // enumeration.
+        "ChapterflowWidgets/WidgetDataReader.swift":
+            [(AppGroupContainerPaths.widgetArtworkDirectory, .removed)],
     ]
 
     /// What a product source does with the app-level persistence bundle — the
@@ -280,6 +292,7 @@ struct AppGroupSurfaceGuardTests {
         let removed = Set([
             AppGroupContainerPaths.widgetSnapshotStore,
             AppGroupContainerPaths.sharedDownloadsDirectory,
+            AppGroupContainerPaths.widgetArtworkDirectory,
         ])
         for (path, entries) in Self.containerCallSites {
             let text = try Self.source(at: path)

@@ -150,6 +150,12 @@ public final class AppModel {
         environment.session.registerBackgroundRefresh()
         environment.platform.backgroundSyncCoordinator.registerBackgroundTasks()
         #endif
+        // WP-COVER-02: point the App Group publisher at the staged-cover slot
+        // the widgets read. It is what PRUNES that slot — a cover staged for a
+        // book the reader has left is an image of something they are no longer
+        // reading — so a process that publishes without it could leave one
+        // standing. Attached here, once, for the life of the process.
+        Task { await SharedStateWriter.shared.configure(artworkStore: .production()) }
         Task { [weak self] in
             // Before any session is reconciled: a purge owed by a deletion that
             // was interrupted belongs to an account that is already gone, and

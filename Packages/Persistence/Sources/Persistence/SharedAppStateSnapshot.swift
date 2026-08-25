@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A compact, Codable snapshot of the user's current reading state.
@@ -23,6 +24,17 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
     public var continueBookCoverEmoji: String?
     /// Hex/CSS colour string for the cover gradient background.
     public var continueBookCoverColor: String?
+    /// Which staged cover asset this book's artwork is, or nil when the app has
+    /// no cached cover for it. Names an asset in ``WidgetArtworkStore``; it is
+    /// never a URL the widget could fetch (D2-WIDGET-ARTWORK).
+    ///
+    /// **Never set in shipping builds.** No production publisher fills it in —
+    /// `EngagementRepository.publishSharedState`, the only one, builds from a
+    /// dashboard contract whose `Cover` is an emoji and a colour. So the
+    /// `shared.continueBookArtworkFingerprint` key is always absent and the
+    /// widget always draws its generated cover. The producer is deferred to
+    /// WP-COVER-03; ``WidgetArtworkStore`` records what it owes.
+    public var continueBookArtworkFingerprint: String?
     /// Chapter number the user was last reading.
     public var continueChapterNumber: Int?
     /// Overall book-completion fraction (0–1): completedChapters / totalChapters.
@@ -45,6 +57,7 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         continueBookTitle: String? = nil,
         continueBookCoverEmoji: String? = nil,
         continueBookCoverColor: String? = nil,
+        continueBookArtworkFingerprint: String? = nil,
         continueChapterNumber: Int? = nil,
         continueProgress: Double? = nil,
         dueReviewCount: Int = 0,
@@ -60,6 +73,7 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         self.continueBookTitle = continueBookTitle
         self.continueBookCoverEmoji = continueBookCoverEmoji
         self.continueBookCoverColor = continueBookCoverColor
+        self.continueBookArtworkFingerprint = continueBookArtworkFingerprint
         self.continueChapterNumber = continueChapterNumber
         self.continueProgress = continueProgress
         self.dueReviewCount = dueReviewCount
@@ -74,6 +88,7 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         case streakDays, longestStreak, streakShieldsHeld, streakAtRisk
         case continueBookId, continueBookTitle
         case continueBookCoverEmoji, continueBookCoverColor
+        case continueBookArtworkFingerprint
         case continueChapterNumber, continueProgress
         case dueReviewCount, dailyGoalMinutes, goalProgressMinutes, lastUpdated
     }
@@ -88,12 +103,77 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         continueBookTitle   = try? c.decode(String.self, forKey: .continueBookTitle)
         continueBookCoverEmoji  = try? c.decode(String.self, forKey: .continueBookCoverEmoji)
         continueBookCoverColor  = try? c.decode(String.self, forKey: .continueBookCoverColor)
+        continueBookArtworkFingerprint = try? c.decode(
+            String.self, forKey: .continueBookArtworkFingerprint
+        )
         continueChapterNumber   = try? c.decode(Int.self,    forKey: .continueChapterNumber)
         continueProgress        = try? c.decode(Double.self, forKey: .continueProgress)
         dueReviewCount      = (try? c.decode(Int.self, forKey: .dueReviewCount))      ?? 0
         dailyGoalMinutes    = (try? c.decode(Int.self, forKey: .dailyGoalMinutes))    ?? DailyGoalStore.defaultGoalMinutes
         goalProgressMinutes = (try? c.decode(Int.self, forKey: .goalProgressMinutes)) ?? 0
         lastUpdated         = (try? c.decode(Date.self, forKey: .lastUpdated))         ?? .distantPast
+    }
+
+    // MARK: - Continue-reading identity
+
+    /// The identity of the continue-reading card as ONE value.
+    ///
+    /// The card is six separate `UserDefaults` keys plus, when there is real
+    /// artwork, a file. They are written one after another by a process the
+    /// system may suspend between any two writes, and read by a DIFFERENT
+    /// process that can look at any moment in between. Without something that
+    /// binds them, a widget could pair the title it read after a write with the
+    /// cover it read before one, and render a book that does not exist.
+    ///
+    /// So the writer commits this digest LAST, and the reader recomputes it
+    /// from what it actually read. A mismatch means the values do not belong to
+    /// one another, and the honest answer is no card at all — never a new title
+    /// over an old cover.
+    ///
+    /// `nil` when there is no continue-reading book to identify.
+    public var continueIdentityStamp: String? {
+        guard let bookId = continueBookId else { return nil }
+        let canonical = [
+            bookId,
+            continueBookTitle ?? "",
+            continueBookCoverEmoji ?? "",
+            continueBookCoverColor ?? "",
+            continueBookArtworkFingerprint ?? "",
+            continueChapterNumber.map(String.init) ?? "",
+            continueProgress.map { String(format: "%.6f", $0) } ?? "",
+        ].joined(separator: "\u{1F}")
+        return Self.digest(of: canonical)
+    }
+
+    /// The staged artwork this card claims, or `nil` when it claims none.
+    ///
+    /// Always `nil` today, because nothing sets
+    /// ``continueBookArtworkFingerprint`` (WP-COVER-03). The publish-time prune
+    /// that reads this therefore reclaims an already-empty slot on every
+    /// publish — correct, and currently a no-op.
+    public var continueArtworkIdentity: WidgetArtworkIdentity? {
+        guard let bookId = continueBookId, let fingerprint = continueBookArtworkFingerprint else {
+            return nil
+        }
+        return WidgetArtworkIdentity(bookId: bookId, fingerprint: fingerprint)
+    }
+
+    /// Forgets the continue-reading card, keeping the streak and goal fields
+    /// that are not part of it. Used when the card fails its own stamp.
+    mutating func dropContinueIdentity() {
+        continueBookId = nil
+        continueBookTitle = nil
+        continueBookCoverEmoji = nil
+        continueBookCoverColor = nil
+        continueBookArtworkFingerprint = nil
+        continueChapterNumber = nil
+        continueProgress = nil
+    }
+
+    static func digest(of canonical: String) -> String {
+        SHA256.hash(data: Data(canonical.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
     }
 
     // MARK: - Derived
