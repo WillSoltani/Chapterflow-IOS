@@ -27,6 +27,20 @@ private final class FakeOutboxStorage: ExtensionOutboxStorage, @unchecked Sendab
 
     var isAvailable: Bool { behavior != .unavailable }
 
+    /// The bytes the store is holding right now — what a suite would have under
+    /// the outbox key.
+    var currentData: Data? {
+        lock.lock(); defer { lock.unlock() }
+        return data
+    }
+
+    /// Puts bytes in the store without going through the writer, the way a
+    /// build that is no longer running left them there.
+    func seed(_ newData: Data) {
+        lock.lock(); defer { lock.unlock() }
+        data = newData
+    }
+
     func readOutboxData() -> Data? {
         lock.lock(); defer { lock.unlock() }
         return data
@@ -70,13 +84,24 @@ struct ExtensionCaptureTests {
     private var fingerprintA: String { AccountFingerprint.of(accountSubject: Self.subjectA) }
     private var fingerprintB: String { AccountFingerprint.of(accountSubject: Self.subjectB) }
 
-    private func makeSuite() -> (ExtensionOutbox, UserDefaults) {
-        let name = "test.capture.\(UUID().uuidString)"
-        return (ExtensionOutbox(suiteName: name), UserDefaults(suiteName: name)!)
+    /// An outbox over a store that keeps what it is given, and the store itself
+    /// so a test can read the bytes that were staged or put bytes there.
+    ///
+    /// The seam, not a real `UserDefaults` suite. Everything asserted through
+    /// this helper is a property of the row and of the writer — the wire shape
+    /// the main app decodes, the attribution it carries, one staged row per unit
+    /// of the reader's work, a legacy row left alone — and none of it is a
+    /// property of the host's preferences daemon. Running it against a real
+    /// suite made all of it depend on whether THIS machine can persist a
+    /// preferences domain, which is a question `AppGroupOutboxStorageTests` asks
+    /// directly and answers there.
+    private func makeSuite() -> (ExtensionOutbox, FakeOutboxStorage) {
+        let storage = FakeOutboxStorage(.keeps)
+        return (ExtensionOutbox(storage: storage), storage)
     }
 
-    private func stagedJSON(_ defaults: UserDefaults) throws -> [[String: Any]] {
-        let data = try #require(defaults.data(forKey: ExtensionOutbox.outboxKey))
+    private func stagedJSON(_ staged: FakeOutboxStorage) throws -> [[String: Any]] {
+        let data = try #require(staged.currentData)
         return try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
     }
 
@@ -92,13 +117,13 @@ struct ExtensionCaptureTests {
 
     @Test("a staged row names the account that captured it")
     func stagedRowCarriesAttribution() throws {
-        let (outbox, defaults) = makeSuite()
+        let (outbox, staged) = makeSuite()
         let outcome = outbox.commit(
             capture(text: "captured while A was signed in", attribution: .account(fingerprint: fingerprintA))
         )
         #expect(outcome == .committed)
 
-        let rows = try stagedJSON(defaults)
+        let rows = try stagedJSON(staged)
         #expect(rows.count == 1)
         // Without this an importer has no ground on which to refuse account B.
         let attribution = try #require(rows[0]["attribution"] as? [String: Any])
@@ -110,10 +135,10 @@ struct ExtensionCaptureTests {
     @Test("a capture nobody could be named for says so, and says why")
     func unattributedRowStatesItsReason() throws {
         for reason in UnattributedCaptureReason.allCases {
-            let (outbox, defaults) = makeSuite()
+            let (outbox, staged) = makeSuite()
             #expect(outbox.commit(capture(attribution: .unattributed(reason))) == .committed)
 
-            let attribution = try #require(try stagedJSON(defaults)[0]["attribution"] as? [String: Any])
+            let attribution = try #require(try stagedJSON(staged)[0]["attribution"] as? [String: Any])
             #expect(attribution["kind"] as? String == CaptureAttribution.Wire.unattributed)
             #expect(attribution["reason"] as? String == reason.rawValue)
             // And it is not, under any reading, an account.
@@ -237,12 +262,12 @@ struct ExtensionCaptureTests {
 
     @Test("a row staged before attribution existed decodes as unattributed, not as anyone")
     func legacyRowIsExplicitlyUnattributed() throws {
-        let (outbox, defaults) = makeSuite()
+        let (outbox, staged) = makeSuite()
         let legacy = """
         [{"id":"legacy-1","kind":"link","text":"https://example.com/saved-before-the-update",\
         "sourceTitle":"Safari","createdAt":760000000}]
         """
-        defaults.set(Data(legacy.utf8), forKey: ExtensionOutbox.outboxKey)
+        staged.seed(Data(legacy.utf8))
 
         let rows = outbox.readAll()
         #expect(rows.count == 1)
@@ -255,11 +280,11 @@ struct ExtensionCaptureTests {
 
     @Test("a new capture beside a legacy row leaves the legacy row alone")
     func legacyRowSurvivesANewCapture() throws {
-        let (outbox, defaults) = makeSuite()
+        let (outbox, staged) = makeSuite()
         let legacy = """
         [{"id":"legacy-1","kind":"text","text":"older","createdAt":760000000}]
         """
-        defaults.set(Data(legacy.utf8), forKey: ExtensionOutbox.outboxKey)
+        staged.seed(Data(legacy.utf8))
         #expect(outbox.commit(capture(text: "newer", attribution: .account(fingerprint: fingerprintA))) == .committed)
 
         let rows = outbox.readAll()
@@ -280,24 +305,24 @@ struct ExtensionCaptureTests {
 
     @Test("a staged payload this build cannot decode is refused, never written over")
     func unreadableStagedRowsAreRefusedNotOverwritten() throws {
-        let (outbox, defaults) = makeSuite()
+        let (outbox, staged) = makeSuite()
         // Bytes under the outbox key that no `[PendingExtensionItem]` decode can
         // read. They are somebody's captures as far as anyone here knows.
         let stored = Data("[{\"id\":\"staged-by-a-future-build\",\"kind\":".utf8)
-        defaults.set(stored, forKey: ExtensionOutbox.outboxKey)
+        staged.seed(stored)
 
         let outcome = outbox.commit(capture(text: "newer", attribution: .unattributed(.noPublishedIdentity)))
 
         // Refused, and said so — the alternative is claiming a save while
         // rewriting the rows that could not be read out of the way.
         #expect(outcome == .notCommitted(.stagedRowsUnreadable))
-        #expect(defaults.data(forKey: ExtensionOutbox.outboxKey) == stored)
+        #expect(staged.currentData == stored)
     }
 
     @Test("an undecodable payload is not reported as an empty outbox")
     func unreadableStagedRowsAreNotEmptiness() throws {
-        let (outbox, defaults) = makeSuite()
-        defaults.set(Data("not json at all".utf8), forKey: ExtensionOutbox.outboxKey)
+        let (outbox, staged) = makeSuite()
+        staged.seed(Data("not json at all".utf8))
         guard case .unreadable = outbox.readStagedRows() else {
             Issue.record("undecodable bytes read back as rows")
             return

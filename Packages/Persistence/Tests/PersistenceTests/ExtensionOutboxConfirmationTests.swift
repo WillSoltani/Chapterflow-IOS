@@ -137,6 +137,16 @@ struct ExtensionOutboxConfirmationTests {
     /// which a real capture takes from `Date()` rather than from a round
     /// number. If that did not survive the encode and decode a commit puts it
     /// through, every real save would report itself refused.
+    ///
+    /// Run over the storage seam, and with the store that decodes and re-encodes
+    /// what it holds, so every iteration puts the stamp through the same JSON
+    /// round trip a device does. The property is about `Date` surviving that
+    /// round trip and nothing else: driving 200 iterations through 200 real
+    /// `UserDefaults` suites made it depend on whether the host can persist a
+    /// preferences domain, so a machine whose preferences daemon stopped taking
+    /// suite writes reported 200 lossy timestamps instead of one unusable host.
+    /// Whether the real suite round-trips at all is asked directly, once, in
+    /// `AppGroupOutboxStorageTests`.
     @Test("a capture stamped with an arbitrary instant still confirms")
     func arbitraryTimestampsRoundTrip() {
         var generator = SystemRandomNumberGenerator()
@@ -145,15 +155,14 @@ struct ExtensionOutboxConfirmationTests {
                 timeIntervalSinceReferenceDate: Double.random(in: 0...2_000_000_000,
                                                               using: &generator)
             )
-            let outbox = ExtensionOutbox(suiteName: "test.confirm.\(UUID().uuidString)")
+            let outbox = ExtensionOutbox(storage: MangledReadbackStorage { $0 })
             #expect(
                 outbox.commit(item(createdAt: stamp)) == .committed,
                 "a capture stamped \(stamp.timeIntervalSinceReferenceDate) did not confirm"
             )
-            outbox.clear()
         }
-        let outbox = ExtensionOutbox(suiteName: "test.confirm.\(UUID().uuidString)")
+        // And the instant a real capture is stamped with.
+        let outbox = ExtensionOutbox(storage: MangledReadbackStorage { $0 })
         #expect(outbox.commit(item(createdAt: Date())) == .committed)
-        outbox.clear()
     }
 }
