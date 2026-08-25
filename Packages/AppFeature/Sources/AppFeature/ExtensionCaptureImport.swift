@@ -1,3 +1,4 @@
+import AuthKit
 import CoreKit
 import Foundation
 import Persistence
@@ -48,6 +49,76 @@ enum CaptureDestinationState {
         case .signedOut: return .noSignedInAccount
         case .accountNotReady: return .accountNotReady
         }
+    }
+}
+
+// MARK: - CaptureMeasurementIdentity
+
+/// The session a capture measurement was taken against.
+///
+/// A drain is asynchronous; a sign-out is not. The account can change between
+/// the moment the outbox is measured and the moment the result is painted, and
+/// the two halves have very different protection. The DURABLE half is already
+/// safe: every commit runs inside the scope's ``SessionWorkPermit``, so a
+/// sign-out landing mid-drain writes nothing into the account that follows. The
+/// PRESENTED half had no such guard, so a drain that started under A and
+/// returned under B published A's held reasons, A's counts and A's banner onto
+/// the screen B is looking at.
+///
+/// This is the identity of the session the drain measured against. It is taken
+/// before the measurement and compared against the live value before the
+/// publish; any difference means the measurement describes a session that is
+/// over, and a measurement of a session that is over is published NOWHERE. The
+/// state the next account sees comes only from a drain run against that
+/// account — which the scope activation and the next `.active` transition both
+/// ask for, and which the staged rows survive to be measured by, because the
+/// import clears nothing it did not confirm.
+///
+/// The same re-validate-before-publish discipline the reading heartbeat uses:
+/// it re-checks its permit on every tick rather than trusting the one the
+/// session started with, so account A's reading time is never posted under
+/// account B.
+struct CaptureMeasurementIdentity: Equatable {
+    /// Who the session layer answers with. `.signedIn(A)` and `.signedIn(B)`
+    /// are different sessions, and so are signed-out and not-yet-determined —
+    /// the three observations ``CaptureDestinationState`` is built on.
+    let authState: AuthState
+    /// The open scope instance. A sign-out followed by a sign-in back into the
+    /// SAME account is a different session, and a measurement taken before that
+    /// round trip is no more current than one taken for another account.
+    let openScopeID: UUID?
+    /// The account a capture could have been written into, or `nil` when there
+    /// was none. Separates a scope whose account was not open yet from the same
+    /// scope once it is — a held-because-not-ready measurement must not be
+    /// painted over an account that has since opened.
+    let openAccountFingerprint: String?
+}
+
+// MARK: - CaptureMeasurement
+
+/// One drain's result, together with the session it was measured against.
+///
+/// The pair travels together because publishing the summary without the
+/// identity is exactly the defect: a summary alone cannot say whether it is
+/// still about anybody.
+struct CaptureMeasurement {
+    let summary: CaptureImportSummary
+    let identity: CaptureMeasurementIdentity
+}
+
+extension SessionCoordinator {
+
+    /// The session that a measurement taken right now would be measured
+    /// against.
+    ///
+    /// Reads the same authorities ``captureDestinationState`` does, so an
+    /// identity and a destination read back to back describe one moment.
+    var captureMeasurementIdentity: CaptureMeasurementIdentity {
+        CaptureMeasurementIdentity(
+            authState: environment.session.authState,
+            openScopeID: activeScopeInstanceID,
+            openAccountFingerprint: activeCaptureDestination?.fingerprint
+        )
     }
 }
 

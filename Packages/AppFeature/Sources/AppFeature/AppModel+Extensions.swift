@@ -53,9 +53,30 @@ extension AppModel {
     /// concurrently see each other's rows, and the resulting failure looks like
     /// a flake rather than the collision it is.
     func importStagedCaptures(from outbox: ExtensionOutbox) async {
+        publish(await measureStagedCaptures(from: outbox))
+    }
+
+    /// Drains the outbox and records WHICH session the result describes,
+    /// without painting anything.
+    ///
+    /// Split from the publish because the two happen at different times and
+    /// the account can change in between — and because a test can only land a
+    /// COMPLETED sign-out between a measurement and its publish if the two are
+    /// separately callable. Racing them through one `await` and hoping the
+    /// interleaving falls the right way under `--parallel` proves nothing on
+    /// the run where it does not.
+    ///
+    /// The destination and the identity are read back to back with no
+    /// suspension between them, so the identity names exactly the session the
+    /// drain is about to measure against.
+    func measureStagedCaptures(from outbox: ExtensionOutbox) async -> CaptureMeasurement {
+        let destination = sessionCoordinator.captureDestinationState
+        let identity = sessionCoordinator.captureMeasurementIdentity
         let importer = ExtensionCaptureImporter(outbox: outbox)
-        let summary = await importer.drain(into: sessionCoordinator.captureDestinationState)
-        publish(summary)
+        return CaptureMeasurement(
+            summary: await importer.drain(into: destination),
+            identity: identity
+        )
     }
 
     /// Files one unattributed capture into the signed-in account, because the
@@ -67,8 +88,15 @@ extension AppModel {
     /// put it and nothing to ask.
     public func placeConfirmedCapture(id: String) async {
         guard let destination = sessionCoordinator.activeCaptureDestination else { return }
+        // Taken before the await, for the same reason the drain takes it
+        // before the drain: this is the session the placement is measured
+        // against, and it is the one the publish must still find.
+        let identity = sessionCoordinator.captureMeasurementIdentity
         let importer = ExtensionCaptureImporter(outbox: ExtensionOutbox())
-        publish(await importer.placeConfirmed(captureID: id, into: destination))
+        publish(CaptureMeasurement(
+            summary: await importer.placeConfirmed(captureID: id, into: destination),
+            identity: identity
+        ))
     }
 
     /// Drops one capture the reader chose to remove, and redraws from the store.
@@ -149,8 +177,29 @@ extension AppModel {
     }
 
     /// Records what the drain measured, and opens the captures screen when
-    /// something is waiting on the reader.
-    private func publish(_ summary: CaptureImportSummary) {
+    /// something is waiting on the reader — unless the session it measured
+    /// against has ended, in which case it records nothing at all.
+    ///
+    /// Work measured against one session is never published after that session
+    /// ends. The drain's durable writes were already held to this by the
+    /// scope's permit; this holds its PRESENTATION to it too, so a drain that
+    /// raced a sign-out cannot paint the previous account's held-capture text,
+    /// counts or banner into the screen the next account is looking at.
+    ///
+    /// Nothing is lost by refusing. The import clears only what it confirmed,
+    /// so every staged row a discarded measurement described is still staged,
+    /// and the drain the next account's scope activation runs measures them
+    /// again — against that account.
+    ///
+    /// Internal rather than private so a test can drive it after a completed
+    /// sign-out; see ``measureStagedCaptures(from:)``.
+    func publish(_ measurement: CaptureMeasurement) {
+        guard sessionCoordinator.captureMeasurementIdentity == measurement.identity else {
+            // Not even counts: they were counted for somebody else.
+            log.notice("Extension capture drain discarded: the session it measured against ended")
+            return
+        }
+        let summary = measurement.summary
         captureImport = summary
         capturedItems = sessionCoordinator.activeCaptureDestination?.inbox.all() ?? []
         showCaptureBanner = !summary.isEmpty
