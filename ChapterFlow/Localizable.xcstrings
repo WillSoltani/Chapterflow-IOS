@@ -2193,6 +2193,16 @@
         }
       }
     },
+    "ChapterFlow only shows what a capture says to the account it belongs to, so these are counted here and nothing more." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow only shows what a capture says to the account it belongs to, so these are counted here and nothing more."
+          }
+        }
+      }
+    },
     "ChapterFlow turns non-fiction into a personal\nlearning experience — at your depth, your pace." : {
       "localizations" : {
         "en" : {
