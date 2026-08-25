@@ -8,6 +8,12 @@ import XCTest
 /// rendering under. That makes it a measurement rather than a restatement of the
 /// command the lane script ran — the difference between "Reduce Motion was
 /// requested" and "Reduce Motion is on".
+///
+/// Main-actor isolated because `UIAccessibility` and `UITraitCollection.current`
+/// are: reading them off the main actor is what the SDK forbids, and the
+/// matrix's whole claim is that these values are *measured* on the device the
+/// app is rendering on.
+@MainActor
 enum AXEnvironmentProbe {
 
     /// Setting name (as the lane declares it) → whether the device is in it.
@@ -96,8 +102,15 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
 
     override var extraLaunchArguments: [String] { typeSize.launchArguments }
 
-    override func setUp() {
-        super.setUp()
+    /// The `async` fixture hook — see ``CFUITestCase/setUp()``.
+    ///
+    /// It carries what used to be two hooks, `setUpWithError()` and `setUp()`,
+    /// in the order XCTest ran them: the certifiability check FIRST, because a
+    /// matrix run that is going to skip must skip before the app is launched,
+    /// then the inherited launch, then this class's own allowance.
+    override func setUp() async throws {
+        try requireCertifiableEnvironment()
+        try await super.setUp()
         // Two full passes over a surface group, each with its own 240 s journey
         // budget. This is the harness-level stop for the case the budget cannot
         // see, and it is a bound that fails rather than hangs.
@@ -116,8 +129,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
     /// verifies that each of its runs actually emitted the expected number of
     /// certificates and fails the lane when it did not — so a matrix lane whose
     /// binding failed to propagate is red, not green-and-empty.
-    override func setUpWithError() throws {
-        try super.setUpWithError()
+    private func requireCertifiableEnvironment() throws {
         guard !Self.certifiedRevision.isEmpty else {
             throw XCTSkip(
                 """
@@ -134,7 +146,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
         assertDeclaredEnvironmentIsTheObservedOne()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         if !captures.isEmpty && !didFinish {
             XCTFail(
                 "A matrix test captured surfaces and never called "
@@ -142,7 +154,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
                     + "certificate would both have been skipped."
             )
         }
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Binding assertions
@@ -186,7 +198,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
     /// size it started with while the test believed otherwise.
     func pass(
         _ size: AXTypeSize,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line,
         _ body: () throws -> Void
     ) rethrows {
@@ -230,7 +242,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
     func certify(
         _ surface: String,
         of element: XCUIElement? = nil,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         guard checkBudget(for: surface, file: file, line: line) else { return }
@@ -271,7 +283,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
     ///
     /// Must be called by every matrix test; ``tearDown()`` fails the test when it
     /// was not, so a surface cannot be captured and then quietly not certified.
-    func certifyAcrossTypeSizes(file: StaticString = #file, line: UInt = #line) {
+    func certifyAcrossTypeSizes(file: StaticString = #filePath, line: UInt = #line) {
         didFinish = true
         // Navigation is over, so every remaining assertion is a report rather
         // than a step: they all run, and the certificate names all of them.

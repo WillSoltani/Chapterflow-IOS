@@ -139,10 +139,26 @@ final class BootstrapPrecedenceUITests: CFUITestCase {
 ///
 /// Override ``needsAuth`` to control the auth seeding and
 /// ``extraLaunchEnvironment`` to pass additional env vars.
+///
+/// ## Why this class is `@MainActor`
+///
+/// `XCUIApplication` and `XCUIElement` are main-actor isolated in the Xcode 26
+/// SDK, and XCTest drives a UI test case — `setUp`, the test method, `tearDown`
+/// — on the main thread. Before WP-XCUI-CONC-01 that fact lived in a comment,
+/// so the compiler saw every `app.…` in this target as a nonisolated read of
+/// main-actor state and said so 799 times. A comment is not a guarantee: it
+/// cannot stop the next helper from being called off the main thread, and the
+/// noise it left behind is exactly the volume in which a *real* isolation
+/// defect goes unnoticed.
+///
+/// Declaring the isolation instead makes the compiler enforce what the comment
+/// asserted. Subclasses inherit it, so every flow and journey case in this
+/// target is checked without repeating the annotation, and anything that ever
+/// does try to touch `app` from another executor is a build error here rather
+/// than a race in the lane.
+@MainActor
 class CFUITestCase: XCTestCase {
 
-    // XCTest always calls setUp/tearDown on the main thread so accessing
-    // XCUIApplication here is safe at runtime despite compiler actor warnings.
     private(set) var app: XCUIApplication! // swiftlint:disable:this implicitly_unwrapped_optional
 
     /// Return `true` (default) to launch with the triple-gated synthetic session.
@@ -161,8 +177,26 @@ class CFUITestCase: XCTestCase {
     /// nothing that ran before this existed launches differently.
     var extraLaunchArguments: [String] { [] }
 
-    override func setUp() {
-        super.setUp()
+    /// ## Why the fixture hooks are the `async` ones
+    ///
+    /// `XCTestCase.setUp()` and `tearDown()` come from Objective-C XCTest and
+    /// are `nonisolated`. A synchronous override cannot add isolation — Swift
+    /// rejects an override whose isolation differs from the declaration it
+    /// overrides — so a sync `setUp()` in this class would keep launching the
+    /// app from a nonisolated context and keep emitting the warnings this
+    /// package removes. Hopping inside it does not work either: `self` is
+    /// task-isolated and non-`Sendable` there, so handing it to a main-actor
+    /// closure is a `sending 'self' risks causing data races` error.
+    ///
+    /// `setUp() async throws` and `tearDown() async throws` are the hooks that
+    /// CAN carry the class's isolation, because the caller awaits them. XCTest
+    /// runs them for every test in the documented order (async setUp, then
+    /// `setUpWithError()`, then sync `setUp()`; teardown in reverse), and every
+    /// override in this target uses the async pair so the whole fixture chain
+    /// runs in one declared, compiler-checked place. Ordering inside the chain
+    /// is unchanged from the synchronous version it replaced.
+    override func setUp() async throws {
+        try await super.setUp()
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment[TestEnv.stubServer] = "1"
@@ -177,9 +211,9 @@ class CFUITestCase: XCTestCase {
         app.launch()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         app.terminate()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Convenience assertions
@@ -195,7 +229,7 @@ class CFUITestCase: XCTestCase {
         _ element: XCUIElement,
         message: String = "",
         timeout: TimeInterval = 15,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let msg = message.isEmpty ? "\(element.description) should exist" : message
@@ -203,7 +237,7 @@ class CFUITestCase: XCTestCase {
     }
 
     /// Asserts the main tab bar is visible (confirms the app reached the shell).
-    func assertShellLoaded(file: StaticString = #file, line: UInt = #line) {
+    func assertShellLoaded(file: StaticString = #filePath, line: UInt = #line) {
         assertExists(app.tabBars.firstMatch, message: "Main tab bar should appear", file: file, line: line)
     }
 }

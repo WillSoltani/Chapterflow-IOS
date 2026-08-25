@@ -15,7 +15,7 @@ extension JourneyRobot {
     func openBookFromCatalog(
         titled title: String = JourneyRobot.bookTitle,
         excluding excluded: String = JourneyRobot.otherBookTitle,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         tap(primaryTabControl("Library"), "the Library tab", file: file, line: line)
@@ -51,7 +51,7 @@ extension JourneyRobot {
     /// app-wide, so it cannot resolve to some other element that happens to be
     /// called Search.
     private func activatedCatalogSearchField(
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIElement {
         let field = app.searchFields.firstMatch

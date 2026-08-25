@@ -15,7 +15,7 @@ extension JourneyRobot {
     /// The chapter title is a reader-only string: it is not on the detail screen
     /// or in the catalog, so asserting it proves the reader opened and resolved
     /// its chapter rather than proving a cover was pushed.
-    func startReading(file: StaticString = #file, line: UInt = #line) {
+    func startReading(file: StaticString = #filePath, line: UInt = #line) {
         tap(detailPrimaryAction, "the detail primary action", file: file, line: line)
         waitUntil("the reader to load its chapter", timeout: 40, file: file, line: line) {
             self.app.staticTexts[JourneyRobot.chapterTitle].exists
@@ -120,7 +120,7 @@ extension JourneyRobot {
     /// chapter in the committed lane.
     func readForward(
         swipes: Int = 3,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let before = positionValue
@@ -159,7 +159,7 @@ extension JourneyRobot {
     /// so an exhausted journey tells the next reader what it was looking at.
     func readForward(
         until description: String,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line,
         condition: @escaping () -> Bool
     ) {
@@ -217,7 +217,7 @@ extension JourneyRobot {
     @discardableResult
     func dragToTheEndOfTheColumn(
         ceiling: Int,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) -> Int {
         let content = readingColumn
@@ -305,7 +305,7 @@ extension JourneyRobot {
     /// and was observed to leave the reader's position untouched. This drag is
     /// anchored in the text band between the progress bar and the toolbar —
     /// where a reader's thumb actually goes.
-    private func dragContentUp(file: StaticString = #file, line: UInt = #line) {
+    private func dragContentUp(file: StaticString = #filePath, line: UInt = #line) {
         guard checkBudget("dragging the reading column up", file: file, line: line) else { return }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
@@ -314,7 +314,7 @@ extension JourneyRobot {
 
     /// Dismisses the reader through its own Done affordance, which is the exit
     /// path that commits the reader's position, reading time and cursor.
-    func closeReader(file: StaticString = #file, line: UInt = #line) {
+    func closeReader(file: StaticString = #filePath, line: UInt = #line) {
         tap(app.buttons["Close reader"], "the reader's Done button", file: file, line: line)
         waitUntil("the reader to dismiss", file: file, line: line) {
             !self.positionScrubber.exists
@@ -338,7 +338,7 @@ extension JourneyRobot {
     /// The wait is on the toggle having flipped to offering the *other* mode,
     /// which is the product saying it changed mode — not on the tap having been
     /// delivered.
-    func switchToPaginatedReading(file: StaticString = #file, line: UInt = #line) {
+    func switchToPaginatedReading(file: StaticString = #filePath, line: UInt = #line) {
         tap(switchToPagesButton, "the reader's reading-mode toggle", file: file, line: line)
         waitUntil("the reader to be in paginated mode", file: file, line: line) {
             self.switchToScrollButton.exists
@@ -349,7 +349,7 @@ extension JourneyRobot {
     ///
     /// A horizontal swipe is what a reader does to a `TabView(.page)`; it does
     /// not touch the scrolling column's layout at all.
-    func turnPageForward(file: StaticString = #file, line: UInt = #line) {
+    func turnPageForward(file: StaticString = #filePath, line: UInt = #line) {
         guard checkBudget("turning a page forward", file: file, line: line) else { return }
         app.swipeLeft()
     }
@@ -374,7 +374,7 @@ extension JourneyRobot {
     /// follow it back. It is also the honest half of the paging proof: a page
     /// that is no longer on screen must stop claiming the reader, which a
     /// forward-only journey cannot tell apart from every page claiming them.
-    func turnPageBackward(file: StaticString = #file, line: UInt = #line) {
+    func turnPageBackward(file: StaticString = #filePath, line: UInt = #line) {
         guard checkBudget("turning a page back", file: file, line: line) else { return }
         app.swipeRight()
     }

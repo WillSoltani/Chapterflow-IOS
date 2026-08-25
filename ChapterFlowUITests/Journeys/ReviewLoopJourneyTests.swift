@@ -135,6 +135,10 @@ final class ReviewLoopJourneyTests: JourneyTestCase {
 /// the completion face. Both journeys below query them through here so the
 /// green journey's absence assertion and the refused journey's presence
 /// assertion are provably about the same elements.
+///
+/// Main-actor isolated: it hands back `XCUIElement` queries, which the SDK
+/// isolates to the main actor.
+@MainActor
 enum ReviewSyncSurfaces {
 
     /// "N grades saved on this device, waiting to sync."

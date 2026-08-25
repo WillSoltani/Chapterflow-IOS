@@ -15,6 +15,11 @@ import XCTest
 ///     -destination 'platform=iOS Simulator,name=iPhone 16' \
 ///     -only-testing:ChapterFlowUITests/SmokeLaneTests
 /// ```
+/// Main-actor isolated for the same reason as ``CFUITestCase``: the SDK
+/// isolates `XCUIApplication` to the main actor. This lane does not inherit
+/// from `CFUITestCase` because it must NOT launch with the stub server, so the
+/// annotation is carried explicitly.
+@MainActor
 final class SmokeLaneTests: XCTestCase {
 
     // MARK: - Guard

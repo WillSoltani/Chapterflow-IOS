@@ -56,17 +56,17 @@ import XCTest
 ///   it on iPad. That end-to-end proof is what this file still owes.
 final class IPadContextJourneyTests: JourneyTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         XCUIDevice.shared.orientation = .portrait
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         // Orientation is simulator-wide state, so a journey that left the device
         // in landscape would silently change the context every later test runs
-        // in.
+        // in. (`async` fixture pair — see ``CFUITestCase/setUp()``.)
         XCUIDevice.shared.orientation = .portrait
-        super.tearDown()
+        try await super.tearDown()
     }
 
     /// Stops a journey whose subject does not exist on this device.

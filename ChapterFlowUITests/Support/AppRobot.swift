@@ -5,8 +5,12 @@ import XCTest
 /// Each method performs a navigation action or assertion and returns `self`
 /// to support call-chaining. All waits use generous timeouts to handle
 /// stub-server latency on CI runners.
-// XCTest always dispatches UI interaction on the main thread, so no actor
-// annotation is needed here despite XCUIElement being @MainActor in Xcode 26.
+///
+/// Main-actor isolated: `XCUIElement` is main-actor isolated in the Xcode 26
+/// SDK, and this robot exists only to drive it. Declaring the isolation is what
+/// makes "XCTest dispatches UI interaction on the main thread" a checked fact
+/// rather than a comment that a future off-main caller could quietly falsify.
+@MainActor
 struct AppRobot {
     let app: XCUIApplication
 
@@ -25,7 +29,7 @@ struct AppRobot {
     }
 
     @discardableResult
-    func goToSettings(file: StaticString = #file, line: UInt = #line) -> Self {
+    func goToSettings(file: StaticString = #filePath, line: UInt = #line) -> Self {
         let settingsTab = app.tabBars.buttons["Settings"]
         let settingsTabExists = settingsTab.waitForExistence(timeout: 10)
         XCTAssertTrue(
@@ -67,7 +71,7 @@ struct AppRobot {
     @discardableResult
     func waitForTabBar(
         timeout: TimeInterval = 20,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) -> Self {
         XCTAssertTrue(
@@ -81,7 +85,7 @@ struct AppRobot {
 
     // MARK: - Assertions
 
-    func assertTabBarVisible(file: StaticString = #file, line: UInt = #line) {
+    func assertTabBarVisible(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssert(
             app.tabBars.firstMatch.waitForExistence(timeout: 20),
             "Tab bar should be visible",
@@ -89,7 +93,7 @@ struct AppRobot {
         )
     }
 
-    func assertNoErrorState(file: StaticString = #file, line: UInt = #line) {
+    func assertNoErrorState(file: StaticString = #filePath, line: UInt = #line) {
         // Give the UI a moment to settle before checking for error states.
         _ = app.tabBars.firstMatch.waitForExistence(timeout: 5)
         XCTAssertFalse(

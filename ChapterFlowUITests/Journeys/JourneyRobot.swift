@@ -20,6 +20,14 @@ import XCTest
 /// It also never selects content by position. Books are reached by filtering the
 /// catalog to a known title, so a catalog re-ordering cannot change which book a
 /// journey opened.
+///
+/// Main-actor isolated because every member here drives `XCUIApplication` /
+/// `XCUIElement`, which the Xcode 26 SDK isolates to the main actor, and the
+/// XCTest cases that own the robot are `@MainActor` for the same reason. The
+/// isolation is declared rather than assumed so the compiler — not a comment —
+/// is what keeps the driving on the executor the SDK requires. The extensions
+/// in `JourneyRobot+Catalog/Reader/Annotations/IPad.swift` inherit it.
+@MainActor
 struct JourneyRobot {
     let app: XCUIApplication
     /// The journey's wall-clock bound. Checked before every wait and every
@@ -81,7 +89,7 @@ struct JourneyRobot {
     func waitUntil(
         _ description: String,
         timeout: TimeInterval = 20,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line,
         _ condition: @escaping () -> Bool
     ) -> Bool {
@@ -113,7 +121,7 @@ struct JourneyRobot {
     @discardableResult
     func checkBudget(
         _ step: String,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) -> Bool {
         guard budget.isExhausted else { return true }
@@ -135,7 +143,7 @@ struct JourneyRobot {
         _ element: XCUIElement,
         _ description: String,
         timeout: TimeInterval = 20,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         guard waitUntil(
@@ -160,7 +168,7 @@ struct JourneyRobot {
         _ element: XCUIElement,
         _ description: String,
         timeout: TimeInterval = 20,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         guard waitUntil(
@@ -182,7 +190,7 @@ struct JourneyRobot {
     /// The reader-driven way to make a screen re-read its own state. Used where
     /// a journey must assert on a value the screen recomputes on refresh rather
     /// than on one it happened to publish mid-flight.
-    func pullToRefresh(file: StaticString = #file, line: UInt = #line) {
+    func pullToRefresh(file: StaticString = #filePath, line: UInt = #line) {
         guard checkBudget("pulling to refresh", file: file, line: line) else { return }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
@@ -247,7 +255,7 @@ struct JourneyRobot {
     /// 2026-08-14: it returned at t = 3.5 s against a "Library" button while
     /// `TabBar` did not yet exist, i.e. it changed iPhone behaviour in a file
     /// every committed journey suite shares.
-    func waitForShell(file: StaticString = #file, line: UInt = #line) {
+    func waitForShell(file: StaticString = #filePath, line: UInt = #line) {
         waitUntil("the tab shell to appear", timeout: 60, file: file, line: line) {
             self.app.tabBars.firstMatch.exists || self.publishesPrimaryTabRow()
         }

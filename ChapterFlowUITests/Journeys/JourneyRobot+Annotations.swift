@@ -18,7 +18,7 @@ extension JourneyRobot {
         return button.exists ? button : app.menuItems[label]
     }
 
-    func longPressReaderParagraph(file: StaticString = #file, line: UInt = #line) {
+    func longPressReaderParagraph(file: StaticString = #filePath, line: UInt = #line) {
         let paragraph = app.staticTexts[JourneyRobot.readerParagraph]
         waitUntil("the reader paragraph to be on screen", file: file, line: line) {
             paragraph.exists && paragraph.isHittable
@@ -31,7 +31,7 @@ extension JourneyRobot {
     /// Used after the reader has scrolled, where the specific opening paragraph
     /// is no longer on screen — every fixture block shares the `Atomic journey`
     /// prefix, and the block context menu is mounted on all of them.
-    func longPressVisibleReaderBlock(file: StaticString = #file, line: UInt = #line) {
+    func longPressVisibleReaderBlock(file: StaticString = #filePath, line: UInt = #line) {
         let blocks = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Atomic journey")
         )
@@ -51,7 +51,7 @@ extension JourneyRobot {
     /// relaunch cannot be one an earlier run left behind.
     func addNote(
         _ body: String? = nil,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let body = body ?? noteBody
@@ -74,7 +74,7 @@ extension JourneyRobot {
     }
 
     /// Opens the reader's own annotations list.
-    func openAnnotationsList(file: StaticString = #file, line: UInt = #line) {
+    func openAnnotationsList(file: StaticString = #filePath, line: UInt = #line) {
         longPressVisibleReaderBlock(file: file, line: line)
         waitUntil("the block context menu to offer My Highlights", file: file, line: line) {
             self.contextAction("My Highlights").exists
@@ -86,7 +86,7 @@ extension JourneyRobot {
         }
     }
 
-    func closeAnnotationsList(file: StaticString = #file, line: UInt = #line) {
+    func closeAnnotationsList(file: StaticString = #filePath, line: UInt = #line) {
         tap(
             app.navigationBars["My Highlights"].buttons["Done"],
             "the annotations list Done button",
@@ -114,7 +114,7 @@ extension JourneyRobot {
     /// helper's — see ``ReaderPositionPathsJourneyTests``.
     func jumpToNoteFromAnnotationsList(
         _ body: String? = nil,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         tap(noteRow(body), "the note's row in the annotations list", file: file, line: line)
