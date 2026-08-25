@@ -460,15 +460,18 @@ extension JourneyRobot {
         }
     }
 
-    /// Dismisses the sheet by dragging its grabber down, which is how a person
-    /// closes a detented sheet that has no Done button.
+    /// Dismisses the sheet by tapping the dimmed area above it, which is how a
+    /// person closes a detented sheet that has no Done button.
+    ///
+    /// Deliberately not a downward drag from inside the sheet: the panel scrolls
+    /// (it has to, or its last control is clipped at accessibility text sizes),
+    /// so a drag that starts inside it scrolls the content instead of moving the
+    /// sheet. The tap lands well above any detent this sheet offers.
     func closeReadingAppearance(file: StaticString = #filePath, line: UInt = #line) {
         guard checkBudget("closing the reading-appearance sheet", file: file, line: line) else {
             return
         }
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
-        start.press(forDuration: 0.1, thenDragTo: end)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         waitUntil("the reading-appearance sheet to close", file: file, line: line) {
             !self.themeOption("Sepia").exists
         }

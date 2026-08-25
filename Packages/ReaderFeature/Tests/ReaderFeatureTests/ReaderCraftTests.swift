@@ -186,6 +186,20 @@ struct ReaderCitationJumpTests {
         #expect(jump.washedBlockIndex == 4)
     }
 
+    /// And a citation one paragraph from the reading line washes the **cited**
+    /// block, not the one the reader happens to be at.
+    ///
+    /// There is no carrying here and so no landing to measure — the passage is
+    /// already on screen. Arming on the measured block instead would point at
+    /// the paragraph next to the answer's source and then never correct itself,
+    /// because the request is closed and no crossing is coming.
+    @Test("a citation a paragraph away washes the cited block, not the current one")
+    func citingOneParagraphAwayWashesTheCitedBlock() {
+        var jump = ReaderCitationJump()
+        jump.request(target: 4, measuredBlockIndex: 3)
+        #expect(jump.washedBlockIndex == 4)
+    }
+
     /// The fade-out is `.task(id: washToken)`. Re-jumping to the block already
     /// washed has to restart those two seconds, and a token that did not move
     /// would leave the second wash inheriting the tail of the first one's timer.

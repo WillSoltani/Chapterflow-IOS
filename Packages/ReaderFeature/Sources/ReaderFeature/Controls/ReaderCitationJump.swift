@@ -90,12 +90,20 @@ public struct ReaderCitationJump: Equatable, Sendable {
     /// right now.
     ///
     /// When the reader is *already* within tolerance of the cited block the wash
-    /// is armed immediately and no request is left open: the column has nothing
-    /// to carry, so there is no landing report coming and a request waiting for
-    /// one would expire silently.
+    /// is armed immediately and no request is left open: the column has at most
+    /// a paragraph to carry, so the position rule may never report a crossing,
+    /// and a request waiting for a landing that is not coming would expire
+    /// silently and wash nothing.
+    ///
+    /// It arms on the **cited** block here, not on the measured one, and that is
+    /// not a contradiction of the rule above. ``observe(measuredBlockIndex:)``
+    /// washes the measured block because the reader was *carried* and where they
+    /// came to rest is the only honest answer. Here they were not carried: the
+    /// cited passage is within a paragraph of the reading line, on screen, and
+    /// it is the thing the citation is pointing at.
     public mutating func request(target: Int, measuredBlockIndex: Int) {
         if abs(measuredBlockIndex - target) <= Self.paragraphTolerance {
-            arm(on: measuredBlockIndex)
+            arm(on: target)
             self.target = nil
             reportsRemaining = 0
             return

@@ -50,7 +50,24 @@ public struct ReadingAppearancePanel: View {
 
     // MARK: - Main content
 
+    /// Scrollable, and offered a `.large` detent by its host, because this panel
+    /// grew a fourth control.
+    ///
+    /// Three rows fitted a `.medium` sheet at the default text size and only
+    /// there: at an accessibility size the stack was already taller than the
+    /// detent, and a fourth row makes that true at more sizes. A fixed-height
+    /// sheet over a stack that does not scroll does not shrink its content — it
+    /// clips it, so the last control simply is not reachable for the people who
+    /// most need the reading controls (AGENTS §14: Dynamic Type through
+    /// accessibility sizes; no control hidden rather than shrunk).
     private var content: some View {
+        ScrollView {
+            rows
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: .cfSpacing24) {
             fontSizeRow
             Divider().padding(.horizontal, .cfSpacing20)

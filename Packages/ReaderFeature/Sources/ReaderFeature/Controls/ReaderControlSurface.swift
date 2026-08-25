@@ -132,7 +132,11 @@ public struct ReaderControlSurface: View {
                 preferences: model.preferences,
                 typography: model.typography
             )
-                .presentationDetents([.medium])
+                // `.large` as well as `.medium` since WP-READER-03 added the
+                // typeface control: at an accessibility text size the panel is
+                // taller than a medium sheet, and a detent that cannot grow
+                // clips the last control rather than shrinking it.
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(
