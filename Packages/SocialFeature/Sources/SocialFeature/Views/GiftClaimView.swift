@@ -14,6 +14,7 @@ public struct GiftClaimView: View {
 
     @State private var model: GiftModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var fieldFocused: Bool
 
     private let onClaimed: (() -> Void)?
@@ -40,20 +41,105 @@ public struct GiftClaimView: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
-                .toolbar { closeButton }
+                .toolbar {
+                    closeButton
+                    safetyMenu
+                }
         }
         .task {
             // Auto-preview when launched from a deep link with a code.
             if !model.codeInput.isEmpty {
                 await model.previewGift(code: model.codeInput)
+            } else {
+                await model.refreshSafetyState()
             }
+        }
+        // The drain that settles a report runs outside this sheet and finishes
+        // without telling it, so coming back to the foreground is the moment to
+        // ask again — and a block placed on another screen has to take effect
+        // here too.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await model.refreshSafetyState() }
+        }
+        .sheet(isPresented: $model.isPresentingReport) {
+            ReportView(
+                displayName: model.senderDisplayNameOnScreen,
+                errorMessage: model.safetyError,
+                onSubmit: { reason, details in
+                    await model.reportGift(reason: reason, details: details)
+                },
+                onCancel: { model.isPresentingReport = false; model.dismissSafetyError() }
+            )
+        }
+        // A failed block keeps this sheet open and says so, where the user is
+        // looking. It is not the only place: `safetyStrip` renders the same
+        // failure in content, which is what catches a sheet swiped away without
+        // its Cancel handler running, and the actions that raise no sheet at
+        // all.
+        .sheet(isPresented: $model.isPresentingBlock) {
+            BlockConfirmationView(
+                displayName: model.senderDisplayNameOnScreen,
+                errorMessage: model.safetyError,
+                isLoading: model.isSubmittingBlock,
+                onBlock: { Task { await model.blockSender() } },
+                onCancel: { model.isPresentingBlock = false; model.dismissSafetyError() }
+            )
         }
     }
 
     // MARK: - State routing
 
-    @ViewBuilder
+    /// The screen: what it owes the user about safety, then whatever the claim
+    /// is doing.
+    ///
+    /// The strip is ABOVE the phase switch and inside none of its branches, and
+    /// that placement is the whole point. Reporting a gift's sender does not
+    /// hide the gift — the same rule ``PublicProfileView`` states for a profile
+    /// — so the outcome of the report has to be visible on the surface it was
+    /// filed from, and this surface does not stand still: the user files the
+    /// report from the preview and then claims the gift, enters a different
+    /// code, or hits an expired one. A banner living in the preview branch says
+    /// what happened for exactly as long as the user stays on the preview,
+    /// which is the one phase they have no reason to stay in.
+    ///
+    /// The failure half is here for the sibling reason: a refused block or
+    /// report has a sheet to be shown on and a refused UNBLOCK has none — it is
+    /// a menu item that opens nothing — so before this it set `safetyError` and
+    /// the tap simply did nothing.
     private var content: some View {
+        VStack(spacing: 0) {
+            safetyStrip
+            phaseContent
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.cfGroupedBackground)
+    }
+
+    /// The two safety facts this screen answers for, in content, in every phase.
+    ///
+    /// The retry re-runs the work rather than re-reading its verdict. Nothing
+    /// was written down when a block, unblock or report was refused outright, so
+    /// there is no verdict to re-read and a button that only cleared the message
+    /// would be a control that appears to do something and does not (AGENTS §14).
+    @ViewBuilder
+    private var safetyStrip: some View {
+        let strip = SafetySurfaceStrip(
+            error: model.safetyError,
+            errorTitle: model.safetyFailureTitle,
+            reportState: model.lastReportState,
+            onRetryAction: { Task { await model.retryFailedSafetyAction() } },
+            onRetryReport: { Task { await model.retryLastReport() } }
+        )
+        if !strip.isEmpty {
+            strip
+                .padding(.horizontal, .cfSpacing16)
+                .padding(.top, .cfSpacing12)
+        }
+    }
+
+    @ViewBuilder
+    private var phaseContent: some View {
         switch model.claimPhase {
         case .idle:
             entryView
@@ -182,11 +268,7 @@ public struct GiftClaimView: View {
                         .font(.cfTitle2)
                         .foregroundStyle(Color.cfLabel)
 
-                    if let sender = gift.senderDisplayName {
-                        Text("From \(sender)")
-                            .font(.cfBody)
-                            .foregroundStyle(Color.cfSecondaryLabel)
-                    }
+                    senderSection
                 }
 
                 giftPreviewCard(gift)
@@ -229,6 +311,64 @@ public struct GiftClaimView: View {
             .padding(.vertical, .cfSpacing32)
         }
         .background(Color.cfGroupedBackground)
+    }
+
+    private var senderSection: some View {
+        let line = Self.senderLine(for: model.senderAttribution)
+        return VStack(spacing: .cfSpacing4) {
+            Self.senderHeadline(for: line)
+                .font(.cf(.body))
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .multilineTextAlignment(.center)
+
+            if let note = Self.senderNote(for: line) {
+                note
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfTertiaryLabel)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        // The same two affordances the pairs list carries, on the surface that
+        // renders this person's content: a context menu for discovery and touch,
+        // and the VoiceOver actions that reach them without one.
+        //
+        // The labels are the SAFE-02 sibling's verbatim — "Block" / "Unblock" /
+        // "Report", the same keys `SafetyMenuButton` and the pairs list ship.
+        // Divergence would cost twice: a second vocabulary for one action, and a
+        // literal in no committed catalog (`LocalizationGuardTests` R1), which is
+        // what a surface-specific "Report this gift" was.
+        .contextMenu { safetyMenuItems }
+        .accessibilityActions {
+            if model.canBlockSender {
+                Button("Block") { model.isPresentingBlock = true }
+            }
+            if model.isSenderBlocked {
+                Button("Unblock") { Task { await model.unblockSender() } }
+            }
+            Button("Report") { model.isPresentingReport = true }
+        }
+    }
+
+    @ViewBuilder
+    private var safetyMenuItems: some View {
+        if model.isSenderBlocked {
+            Button {
+                Task { await model.unblockSender() }
+            } label: {
+                Label("Unblock", systemImage: "person.badge.plus")
+            }
+        } else if model.canBlockSender {
+            Button(role: .destructive) {
+                model.isPresentingBlock = true
+            } label: {
+                Label("Block", systemImage: "hand.raised")
+            }
+        }
+        Button(role: .destructive) {
+            model.isPresentingReport = true
+        } label: {
+            Label("Report", systemImage: "flag")
+        }
     }
 
     private func giftPreviewCard(_ gift: Gift) -> some View {
@@ -351,6 +491,25 @@ public struct GiftClaimView: View {
                 .accessibilityLabel("Close gift redemption sheet")
         }
     }
+
+    /// The remedy this surface owes for rendering a stranger's content, in the
+    /// place every other full screen in the package puts it.
+    @ToolbarContentBuilder
+    private var safetyMenu: some ToolbarContent {
+        if model.showsSafetyMenu {
+            ToolbarItem(placement: .primaryAction) {
+                SafetyMenuButton(
+                    displayName: model.senderDisplayNameOnScreen,
+                    isBlocked: model.isSenderBlocked,
+                    canBlock: model.canBlockSender,
+                    isLoading: model.isSubmittingBlock,
+                    onBlockTapped: { model.isPresentingBlock = true },
+                    onUnblockTapped: { Task { await model.unblockSender() } },
+                    onReportTapped: { model.isPresentingReport = true }
+                )
+            }
+        }
+    }
 }
 
 // MARK: - Previews
@@ -372,6 +531,14 @@ public struct GiftClaimView: View {
 
 #Preview("GiftClaimView — deep link (code pre-filled)") {
     GiftClaimView(code: "GIFT0001", repository: FakeSocialRepository.withPendingGift)
+}
+
+#Preview("GiftClaimView — from a blocked sender (anonymised)") {
+    GiftClaimView(code: "GIFT0001", repository: FakeSocialRepository.withGiftFromBlockedSender)
+}
+
+#Preview("GiftClaimView — sender not identified by the server") {
+    GiftClaimView(code: "ANON0001", repository: FakeSocialRepository.withUnattributedGift)
 }
 
 #Preview("GiftClaimView — already claimed") {

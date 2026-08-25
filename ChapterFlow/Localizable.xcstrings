@@ -1582,6 +1582,16 @@
         }
       }
     },
+    "Block not applied" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Block not applied"
+          }
+        }
+      }
+    },
     "Blocked" : {
       "localizations" : {
         "en" : {
@@ -4326,6 +4336,26 @@
         }
       }
     },
+    "From a ChapterFlow reader" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From a ChapterFlow reader"
+          }
+        }
+      }
+    },
+    "From someone you blocked" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From someone you blocked"
+          }
+        }
+      }
+    },
     "From the Community" : {
       "localizations" : {
         "en" : {
@@ -4542,6 +4572,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gift code: %@"
+          }
+        }
+      }
+    },
+    "Gift codes don't identify their sender, so no name is shown here." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gift codes don't identify their sender, so no name is shown here."
           }
         }
       }
@@ -7711,6 +7751,16 @@
         }
       }
     },
+    "Report not sent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Report not sent"
+          }
+        }
+      }
+    },
     "Reports are reviewed" : {
       "localizations" : {
         "en" : {
@@ -9651,6 +9701,16 @@
         }
       }
     },
+    "Their name is hidden because you blocked them. You can unblock them in Settings › Blocked People." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Their name is hidden because you blocked them. You can unblock them in Settings › Blocked People."
+          }
+        }
+      }
+    },
     "Then" : {
       "localizations" : {
         "en" : {
@@ -10067,6 +10127,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unblock %@?"
+          }
+        }
+      }
+    },
+    "Unblock not applied" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unblock not applied"
           }
         }
       }

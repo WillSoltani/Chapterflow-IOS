@@ -92,4 +92,30 @@ struct SocialRenderGuardTests {
             }
         }
     }
+
+    /// The strip that WP-SAFE-03 puts in content on the gift and invite screens
+    /// carries two stacked banners and a retry button, which is the shape most
+    /// likely to break at accessibility type sizes and under RTL — and it is now
+    /// on screen in every phase of both surfaces, so a layout trap in it is a
+    /// layout trap everywhere.
+    @Test("the safety strip renders across the matrix, failure and outcome together")
+    func safetyStripMatrix() {
+        assertMatrix("Safety strip (failure + outcome)") {
+            SafetySurfaceStrip(
+                error: "You appear to be offline.",
+                reportState: .failed,
+                onRetryAction: {},
+                onRetryReport: {}
+            )
+            .padding()
+        }
+    }
+
+    @Test("the safety strip renders the outcome on its own")
+    func safetyStripOutcomeOnlyMatrix() {
+        assertMatrix("Safety strip (outcome only)") {
+            SafetySurfaceStrip(error: nil, reportState: .queued)
+                .padding()
+        }
+    }
 }
