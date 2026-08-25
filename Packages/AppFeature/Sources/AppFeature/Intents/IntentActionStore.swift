@@ -64,3 +64,68 @@ public final class IntentActionStore {
     /// Start audio at this book/chapter. Cleared by AppRootView after dispatch.
     public var pendingAudioPlay: AudioPlayRequest?
 }
+
+// MARK: - IntentStoreScope
+
+/// Resolves the store an App Intent publishes into.
+///
+/// Production always resolves to ``IntentActionStore/shared`` — there is one
+/// mailbox and one app process, and nothing binds ``override`` outside tests.
+///
+/// ## Why this exists
+///
+/// `IntentActionStore.shared` is process-wide, and PRODUCTION code nulls it:
+/// `SessionCoordinator.clearAccountPresentationState()` clears the pending
+/// route on every sign-out and every account switch, which is correct — one
+/// reader's queued destination must not survive into the next account. But it
+/// means a test that drives a real `perform()` and then reads `.shared` back is
+/// racing every other suite that signs out, and several do. `.serialized`
+/// orders tests WITHIN a suite; it gives no isolation from another suite
+/// running in parallel, so that read was a coin flip under
+/// `swift test --parallel`.
+///
+/// A task-local fixes it where the problem is — the assertion's dependency on
+/// process-wide state — without loosening what is asserted: the intent's real
+/// body still runs, still hops to the main actor, still writes through the same
+/// `prepare…(in:)` seam. The binding is scoped to the task that awaits
+/// `perform()`, so a concurrent teardown has nothing of this test's to clear.
+enum IntentStoreScope {
+
+    /// Bound by tests, for the duration of one `perform()`. Never bound in
+    /// production: no product code calls `withValue`.
+    @TaskLocal static var override: IntentActionStore?
+
+    /// The store `perform()` writes into.
+    @MainActor
+    static var current: IntentActionStore { override ?? .shared }
+}
+
+// MARK: - AppModel drain
+
+extension AppModel {
+
+    /// Consumes a typed route an App Intent published BEFORE the root view first
+    /// evaluated its body.
+    ///
+    /// `AppRootView` observes ``IntentActionStore/pendingRoute`` with
+    /// `.onChange`, and `.onChange` does not deliver a value that was already
+    /// present at the first body pass. For an `openAppWhenRun` intent the system
+    /// launches the app and THEN calls `perform()`; when that write lands before
+    /// the first render — the ordering a Siri-initiated cold launch produces —
+    /// the route was never observed and never routed. Siri had already said
+    /// "Opening your library" and the app opened to Home: the half-working Siri
+    /// surface WP-INTENTS-01 exists to remove.
+    ///
+    /// Exactly the failure this app already knows: the quick action (#6) and the
+    /// Reading Focus flag (#7b) are consumed from ``startRootServices`` for the
+    /// same reason, because the initial `.active` never arrives as a *change*.
+    /// Entry #7 shipped without the equivalent. This is it.
+    ///
+    /// Consume-and-clear, so running here AND from the `.onChange` that follows
+    /// routes the destination exactly once; a second pass finds an empty mailbox.
+    public func consumePendingIntentRoute(from store: IntentActionStore = .shared) {
+        guard let route = store.pendingRoute else { return }
+        store.pendingRoute = nil
+        handle(intentRoute: route)
+    }
+}

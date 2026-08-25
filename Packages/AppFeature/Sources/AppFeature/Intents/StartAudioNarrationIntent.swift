@@ -31,7 +31,7 @@ public struct StartAudioNarrationIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         await MainActor.run {
-            Self.prepareNeutralLibraryNavigation(in: .shared)
+            Self.prepareNeutralLibraryNavigation(in: IntentStoreScope.current)
         }
         return .result(dialog: "Opening your library. Select a book to listen to.")
     }

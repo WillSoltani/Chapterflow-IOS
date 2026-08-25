@@ -46,6 +46,19 @@ enum TestEnv {
 /// lands before the account's session scope is active, so its typed route is
 /// preserved and replayed when scope opens; the warm one routes immediately.
 /// Both are asserted on the tab the app actually ends up showing.
+///
+/// ## What this lane does NOT prove
+///
+/// `HermeticIntentInvocation.consumeNext()` fires from `startRootServices`, so
+/// its "cold" invocation always lands AFTER the root view's first body pass has
+/// installed the `.onChange` observer. That is one ordering a cold launch can
+/// produce, not the only one: Siri launches the app and then calls `perform()`,
+/// which can land the route BEFORE the first body pass — and `.onChange` never
+/// delivers a value that was already there. This lane cannot construct that
+/// ordering, because the seam it uses to stand in for Siri is itself on the
+/// activation path. `ColdLaunchIntentRouteTests` in `AppFeatureTests` is what
+/// covers it, against `AppModel.consumePendingIntentRoute(from:)` — the drain
+/// added on the same seam as the quick action (#6) and the Focus flag (#7b).
 final class ShortcutInvocationUITests: CFUITestCase {
     override var extraLaunchEnvironment: [String: String] {
         [TestEnv.intentSequence: "startReview,openLibrary"]

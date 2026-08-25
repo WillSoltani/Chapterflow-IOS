@@ -31,7 +31,7 @@ public struct StartDailyReadingIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         await MainActor.run {
-            Self.prepareNeutralLibraryNavigation(in: .shared)
+            Self.prepareNeutralLibraryNavigation(in: IntentStoreScope.current)
         }
         // Says only what it is about to do. Nothing account-derived is spoken,
         // so a locked or signed-out device hears the same sentence as an open

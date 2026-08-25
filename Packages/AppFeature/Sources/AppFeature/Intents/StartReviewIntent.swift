@@ -26,7 +26,7 @@ public struct StartReviewIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         await MainActor.run {
-            Self.prepareReviewNavigation(in: .shared)
+            Self.prepareReviewNavigation(in: IntentStoreScope.current)
         }
         // No count, no book title, no due-card content: the number of reviews
         // waiting is account-private and Siri may be speaking to a locked room.

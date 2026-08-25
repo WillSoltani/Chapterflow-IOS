@@ -206,12 +206,18 @@ public final class AppModel {
         didStartRootServices = true
         wirePushRouting()
         // Cold-launch replay seam: App Intents / AppDelegate write a pending
-        // quick action (entry #6) and the Reading Focus flag (entry #7b) BEFORE
-        // the scene reaches `.active`, so the `scenePhase` change never fires for
-        // the initial value. Consume both here on first render — both are
-        // consume-and-clear / idempotent, so the later `.active` foreground pass
-        // finds nothing to replay (exactly-once).
+        // quick action (entry #6), an App Intent route (entry #7) and the Reading
+        // Focus flag (entry #7b) BEFORE the scene reaches `.active`, so the
+        // `scenePhase` change never fires for the initial value. Entry #7 has the
+        // same shape for a second reason: `AppRootView` reads its route through
+        // `.onChange`, which does not deliver a value that was already present at
+        // the first body pass — and a Siri cold launch can land `perform()`
+        // before that pass, which silently dropped the route the phrase named.
+        // Consume all three here on first render — each is consume-and-clear /
+        // idempotent, so the later `.active` foreground pass and the `.onChange`
+        // that follows find nothing to replay (exactly-once).
         consumeQuickAction()
+        consumePendingIntentRoute()
         consumeFocusFilter()
         consumeHermeticIntentInvocation()
         // The staged extension captures, for the same reason and on the same

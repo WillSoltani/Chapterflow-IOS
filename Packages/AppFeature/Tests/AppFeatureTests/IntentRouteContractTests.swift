@@ -174,6 +174,39 @@ struct IntentTypedRouteTests {
         #expect(model.pendingNavigationRequest == nil)
     }
 
+    // MARK: Cold launch — the seam is wired
+    //
+    // The two behavioural cold-launch assertions live in `SiriIntentTests`
+    // alongside the other tests that drive a real `perform()`; this file keeps
+    // the one that pins the seam being CALLED.
+
+    /// The seam is worth nothing unless it is CALLED on the cold-launch pass.
+    /// Entries #6 and #7b are consumed from `startRootServices` precisely because
+    /// the initial value never arrives as a change; #7 shipped without the
+    /// equivalent, which IS the defect. Asserted on the source because driving
+    /// `startRootServices` from here would read the process-wide singleton this
+    /// file deliberately does not depend on (see ``IntentStoreScope``).
+    @Test("the cold-launch pass consumes the pending intent route")
+    func startRootServicesConsumesThePendingIntentRoute() throws {
+        let text = try String(
+            contentsOf: IntentSources.sourcesRoot().appending(path: "AppModel.swift"),
+            encoding: .utf8
+        )
+        let declaration = try #require(text.range(of: "func startRootServices()"))
+        let rest = text[declaration.upperBound...]
+        let end = rest.range(of: "\n    }")?.lowerBound ?? rest.endIndex
+        let body = String(rest[rest.startIndex..<end])
+
+        // The two that already had it, so a body that stopped matching this
+        // shape fails loudly here instead of silently passing the line below.
+        #expect(body.contains("consumeQuickAction()"))
+        #expect(body.contains("consumeFocusFilter()"))
+        #expect(
+            body.contains("consumePendingIntentRoute()"),
+            "startRootServices does not drain the App Intent route, so a Siri cold launch that lands perform() before the first body pass opens the wrong screen"
+        )
+    }
+
     // MARK: The public catalogue keeps its own classification
 
     @Test("an untargeted library link still opens the public catalogue")
@@ -201,9 +234,18 @@ private extension AppModel {
 @Suite("WP-INTENTS-01 — intent metadata audit")
 struct IntentMetadataAuditTests {
 
-    /// The committed roster. Every App Intent this package declares must appear
-    /// here, and ``everyDeclaredIntentIsAudited`` reads the sources to make sure
-    /// a new one cannot be added without being audited.
+    /// The committed roster. Every App Intent **declared under
+    /// `Packages/AppFeature/Sources/AppFeature`** must appear here, and
+    /// ``everyDeclaredIntentIsAudited`` reads those sources to make sure a new
+    /// one cannot be added without being audited.
+    ///
+    /// That root is the whole scope, and the guarantee is no wider. The app also
+    /// declares intents this scan never sees — `ChapterflowWidgets`
+    /// (`ToggleAudioControlIntent`) and `ChapterFlow/LiveActivities`
+    /// (`PauseAudioIntent`, `ResumeAudioIntent`) — which are other targets and
+    /// outside this WP's write ceiling. They are unaudited, and saying so here
+    /// is the honest version: a test whose message claims the app has no
+    /// half-declared intent, while scanning one directory, is a false success.
     private static let audited: Set<String> = [
         "StartDailyReadingIntent",
         "StartAudioNarrationIntent",
@@ -220,18 +262,56 @@ struct IntentMetadataAuditTests {
         "StartReviewIntent",
     ]
 
-    @Test("every intent declared in the package is on the audited roster")
+    @Test("every intent declared in AppFeature is on the audited roster")
     func everyDeclaredIntentIsAudited() throws {
         let declared = try IntentSources.declaredIntentTypeNames()
         #expect(!declared.isEmpty)
         #expect(
             declared == Self.audited,
             """
-            An App Intent was added or removed without updating this audit. A new \
-            intent must be given a title, a phrase set and a parameter summary — \
-            a half-declared intent is a Siri surface that reads as broken.
+            An App Intent was added to or removed from Packages/AppFeature/Sources/AppFeature \
+            without updating this audit. A new intent must be given a title, a phrase set and \
+            a parameter summary — a half-declared intent is a Siri surface that reads as \
+            broken. (Scope: this scan reads that directory only; the widget and Live Activity \
+            targets declare intents it does not see.)
             """
         )
+    }
+
+    /// The roster is only as good as the scan that builds it, and every guard in
+    /// this file is built on the roster — so a declaration the scan misses is
+    /// not a failure, it is a silent pass. These are the spellings that used to
+    /// be missed: a conformance wrapped onto a continuation line, and the intent
+    /// protocols that are not literally `AppIntent`. One of them ships in this
+    /// app today (`ToggleAudioControlIntent: SetValueIntent`, `@Parameter`, no
+    /// summary), so this is not a hypothetical shape.
+    @Test(
+        "the roster scan sees every intent spelling, not just the two in use",
+        arguments: [
+            ("struct Wrapped:\n    AppIntent {\n}", "Wrapped"),
+            ("public struct Toggled: SetValueIntent {\n}", "Toggled"),
+            ("struct Live: LiveActivityIntent, Sendable {\n}", "Live"),
+            ("struct Opener: OpenIntent {\n}", "Opener"),
+            ("struct Ctrl:\n    ControlConfigurationIntent {\n}", "Ctrl"),
+            ("final class Boxed: AppIntent {\n}", "Boxed"),
+        ]
+    )
+    func rosterScanSeesEveryIntentSpelling(source: String, expected: String) throws {
+        #expect(try IntentSources.intentTypeNames(in: source) == [expected])
+    }
+
+    /// …and does not invent one. A plain type is not an intent, and prose naming
+    /// a conformance in a doc comment is not a declaration.
+    @Test(
+        "the roster scan claims nothing that is not an intent",
+        arguments: [
+            "struct Plain: Sendable, Equatable {\n}",
+            "/// struct Ghost: AppIntent {\n",
+            "struct Query: EntityQuery {\n}",
+        ]
+    )
+    func rosterScanRecognisesNoNonIntent(source: String) throws {
+        #expect(try IntentSources.intentTypeNames(in: source).isEmpty)
     }
 
     @Test("every intent has a non-empty title and description")
@@ -346,6 +426,10 @@ struct IntentSurfaceGuardTests {
 /// Reads the package's own sources. Same idiom as `AppGroupErasureContractTests`
 /// and `CaptureEntryPointTests`: the claims above are claims about the code, so
 /// a new file that breaks them has to fail here rather than pass unnoticed.
+///
+/// **Root: `Packages/AppFeature/Sources/AppFeature` only.** Every guard in this
+/// file is scoped to what ``sourcesRoot()`` walks; intents declared in the
+/// widget, Live Activity or extension targets are not read and not covered.
 private enum IntentSources {
 
     static func sourcesRoot() -> URL {
@@ -375,7 +459,7 @@ private enum IntentSources {
         var result: [String: String] = [:]
         for file in try allSourceFiles() {
             let text = try String(contentsOf: file, encoding: .utf8)
-            for name in intentTypeNames(in: text) { result[name] = text }
+            for name in try intentTypeNames(in: text) { result[name] = text }
         }
         return result
     }
@@ -408,23 +492,65 @@ private enum IntentSources {
             .joined(separator: "\n")
     }
 
-    private static func intentTypeNames(in text: String) -> [String] {
-        let conformances = ["AppIntent", "SetFocusFilterIntent"]
+    /// Every protocol that makes a type an App Intent, not just the two this
+    /// package happens to use.
+    ///
+    /// The system surfaces a `SetValueIntent`, a `LiveActivityIntent`, a
+    /// `ControlConfigurationIntent`, an `AudioPlaybackIntent` or an `OpenIntent`
+    /// in the Shortcuts editor exactly like an `AppIntent`, so an unaudited one
+    /// is the same half-declared Siri surface. A roster that recognised only
+    /// `AppIntent` and `SetFocusFilterIntent` did not fail on those — it passed
+    /// silently, which is the worse of the two ways to be wrong. This app
+    /// already contains an instance of the missed class:
+    /// `ChapterflowWidgets/ControlWidgetIntents.swift` declares
+    /// `ToggleAudioControlIntent: SetValueIntent` with a `@Parameter` and no
+    /// `parameterSummary`. It is outside this scan's root (see
+    /// ``sourcesRoot()``) and outside this WP's write ceiling, but a new one
+    /// arriving *inside* `Sources/AppFeature` must not slip through the same gap.
+    static let intentConformances: Set<String> = [
+        "AppIntent",
+        "SetFocusFilterIntent",
+        "SetValueIntent",
+        "OpenIntent",
+        "LiveActivityIntent",
+        "ControlConfigurationIntent",
+        "AudioPlaybackIntent",
+        "AudioStartingIntent",
+        "AudioRecordingIntent",
+        "CameraCaptureIntent",
+        "SnippetIntent",
+        "ForegroundContinuableIntent",
+        "ProgressReportingIntent",
+        "WidgetConfigurationIntent",
+    ]
+
+    /// Type names declaring an App Intent conformance.
+    ///
+    /// Matched over the comment-stripped source with newlines flattened, so a
+    /// declaration whose conformance sits on a continuation line — the ordinary
+    /// result of a long generic or a `swiftlint` line-length wrap — is seen. The
+    /// previous line-at-a-time scan required `struct`, the colon and the
+    /// conformance to share one physical line, so wrapping a declaration was
+    /// enough to leave a new intent unaudited.
+    static func intentTypeNames(in text: String) throws -> [String] {
+        let flattened = code(of: text).replacingOccurrences(of: "\n", with: " ")
+        let pattern = try NSRegularExpression(
+            pattern: #"\b(?:struct|enum|(?:final\s+)?class)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>{]*>)?\s*:([^{]*)\{"#
+        )
+        let range = NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)
         var names: [String] = []
-        for line in code(of: text).components(separatedBy: .newlines) {
-            guard line.contains("struct ") else { continue }
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let inherited = line[colon...]
-                .dropFirst()
-                .replacingOccurrences(of: "{", with: "")
+        for match in pattern.matches(in: flattened, range: range) {
+            guard let nameRange = Range(match.range(at: 1), in: flattened),
+                  let inheritedRange = Range(match.range(at: 2), in: flattened) else { continue }
+            // A `where` clause is a constraint, never a conformance.
+            let inherited = String(flattened[inheritedRange])
+                .components(separatedBy: " where ")[0]
                 .split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
-            guard inherited.contains(where: { conformances.contains($0) }) else { continue }
-            let head = line[line.startIndex..<colon]
-            guard let structRange = head.range(of: "struct ") else { continue }
-            names.append(
-                String(head[structRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-            )
+                // `Foo<Bar>` conforms to `Foo`.
+                .map { String($0.split(separator: "<")[0]) }
+            guard inherited.contains(where: { intentConformances.contains($0) }) else { continue }
+            names.append(String(flattened[nameRange]))
         }
         return names
     }
