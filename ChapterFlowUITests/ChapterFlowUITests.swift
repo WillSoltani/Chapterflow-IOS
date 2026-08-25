@@ -29,6 +29,14 @@ enum TestEnv {
     /// it a durability journey can be satisfied by the *previous* run's data,
     /// and one journey's outbox residue is counted by the next one.
     static let resetAccountState = "CF_UITEST_RESET_ACCOUNT_STATE"
+    /// Set to "1", with the hermetic bypass, to leave the account's onboarding
+    /// flag UNSET so the first-run flow is actually presented — see
+    /// ``CFAppLaunchSupport.seedHermeticAccountPreferencesIfNeeded``, which
+    /// otherwise marks onboarding complete for every hermetic launch. The
+    /// WP-ONB-03 first-run journey is the only lane that asks for it; without
+    /// it no XCUITest in this target has ever seen the first thirty seconds of
+    /// the product.
+    static let firstRun = "CF_UITEST_FIRST_RUN"
 }
 
 // MARK: - Bootstrap state machine

@@ -35,7 +35,11 @@ struct DailyGoalStepView: View {
 
             Spacer(minLength: 0)
 
-            continueButton(label: "Continue", isEnabled: true) {
+            continueButton(
+                label: "Continue",
+                isEnabled: true,
+                identifier: "onboarding-daily-goal-continue"
+            ) {
                 applyReminderDate()
                 Task { await model.advance() }
             }
@@ -77,9 +81,14 @@ struct DailyGoalStepView: View {
                 VStack(alignment: .leading, spacing: .cfSpacing4) {
                     Text("Remind me at")
                         .font(.cfHeadline)
-                    Text("We'll send a gentle nudge to keep your streak.")
-                        .font(.cfFootnote)
-                        .foregroundStyle(.secondary)
+                    // Not "we'll send you a nudge": no daily
+                    // `UNCalendarNotificationTrigger` is scheduled on any
+                    // current path (see ``NotificationsStepView``), and the very
+                    // next screen says so. Two adjacent screens must not
+                    // disagree about what the app will do tonight.
+                    Text("This becomes your daily reminder setting.")
+                        .cfTextStyle(.footnote)
+                        .foregroundStyle(Color.cfContentSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 

@@ -14,6 +14,7 @@
 		19AB713E33095AB194B6483F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 17BE303DCA845DE04BECEA02 /* PrivacyInfo.xcprivacy */; };
 		236EFD36ECB2C27CFDF7A0E4 /* SmokeLaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23EAB3CE617CB627A5CD649 /* SmokeLaneTests.swift */; };
 		2407C1347F9A7DADCB0E9201 /* ChapterflowWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8EA7DDEFAE3D456CE7B77F71 /* ChapterflowWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		2491DC7565B0F20AC5DC4B57 /* FirstRunJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 001354957FF85052D7C07A92 /* FirstRunJourneyTests.swift */; };
 		2BD5E37F2BBBA9704C85C1F5 /* ControlWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A897D0478E40E975C85C69 /* ControlWidgets.swift */; };
 		30E7D87BAA23C5A45C9D952B /* ActionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EADD29ED1B48239602880F9B /* ActionView.swift */; };
 		32041AA85AE3AEEF25AF6C1E /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF8CF3538352B95B12E9D393 /* UIKit.framework */; };
@@ -161,6 +162,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		001354957FF85052D7C07A92 /* FirstRunJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FirstRunJourneyTests.swift; sourceTree = "<group>"; };
 		016E977DC8E592B02DF6568A /* ExtensionOutboxWriter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExtensionOutboxWriter.swift; sourceTree = "<group>"; };
 		01BF66985E4B1ED2CC4984CF /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		039D7E03E5FFEAB14D70F50D /* JourneyRobot+Catalog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "JourneyRobot+Catalog.swift"; sourceTree = "<group>"; };
@@ -350,6 +352,7 @@
 				C134C7537C25354A88E069E7 /* ReaderPositionPathsJourneyTests.swift */,
 				72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */,
 				7B53315D1A4CCACBEE3B06AB /* IPadContextJourneyTests.swift */,
+				001354957FF85052D7C07A92 /* FirstRunJourneyTests.swift */,
 			);
 			name = Journeys;
 			path = Journeys;
@@ -839,6 +842,7 @@
 				446C5C647E6327449032ABB3 /* AccessibilityExactnessSelfTests.swift in Sources */,
 				B2062F9FDA19502F53667C79 /* JourneyRobot+IPad.swift in Sources */,
 				CA91253A47A6DA70D826E829 /* IPadContextJourneyTests.swift in Sources */,
+				2491DC7565B0F20AC5DC4B57 /* FirstRunJourneyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
