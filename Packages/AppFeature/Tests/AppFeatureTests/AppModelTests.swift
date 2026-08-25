@@ -508,8 +508,11 @@ private func assertConsumed(_ request: AppNavigationRequest, by model: AppModel)
         #expect(model.showNotificationInbox)
     case .paywall:
         #expect(model.showPaywall)
-    case .book, .chapter:
-        Issue.record("Private-route table must not include book/chapter")
+    case .library(.personal):
+        #expect(model.selectedTab == .library)
+        #expect(model.libraryRouter.isAtRoot)
+    case .book, .chapter, .library(.browse):
+        Issue.record("Private-route table must not include book/chapter or the public catalogue")
     }
 }
 

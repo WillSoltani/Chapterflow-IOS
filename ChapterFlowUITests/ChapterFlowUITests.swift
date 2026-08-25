@@ -29,6 +29,66 @@ enum TestEnv {
     /// it a durability journey can be satisfied by the *previous* run's data,
     /// and one journey's outbox residue is counted by the next one.
     static let resetAccountState = "CF_UITEST_RESET_ACCOUNT_STATE"
+    /// Comma-separated App Intent names, consumed one per activation, with the
+    /// hermetic flags. Stands in for Siri: a UI test cannot ask Siri to run a
+    /// shortcut and cannot hand a URL to an app that is already running, so the
+    /// lane names the invocations at launch and the app performs the REAL
+    /// intent on each activation. See ``HermeticIntentInvocation``.
+    static let intentSequence = "CF_UITEST_INTENT_SEQUENCE"
+}
+
+// MARK: - WP-INTENTS-01 — shortcut invocation
+
+/// A donated shortcut opens the exact screen it names — from a cold launch (Siri
+/// launched the app) and from a warm one (Siri brought it to the front).
+///
+/// Cold and warm are genuinely different code paths here: the cold invocation
+/// lands before the account's session scope is active, so its typed route is
+/// preserved and replayed when scope opens; the warm one routes immediately.
+/// Both are asserted on the tab the app actually ends up showing.
+final class ShortcutInvocationUITests: CFUITestCase {
+    override var extraLaunchEnvironment: [String: String] {
+        [TestEnv.intentSequence: "startReview,openLibrary"]
+    }
+
+    func testDonatedShortcutOpensTheNamedScreenColdThenWarm() {
+        assertShellLoaded()
+
+        // Cold: the app was launched by "Review now".
+        assertTabSelected(AppTabTitle.reviews)
+
+        // Warm: already running, then "Open my library".
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        assertTabSelected(AppTabTitle.library)
+    }
+
+    /// Bounded, and it FAILS rather than hangs: `wait(for:timeout:)` records a
+    /// failure when the predicate never becomes true.
+    private func assertTabSelected(
+        _ title: String,
+        timeout: TimeInterval = 20,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let tab = app.tabBars.buttons[title]
+        XCTAssertTrue(
+            tab.waitForExistence(timeout: timeout),
+            "The \(title) tab never appeared",
+            file: file,
+            line: line
+        )
+        let selected = expectation(
+            for: NSPredicate(format: "isSelected == true"),
+            evaluatedWith: tab
+        )
+        wait(for: [selected], timeout: timeout)
+    }
+
+    private enum AppTabTitle {
+        static let reviews = "Reviews"
+        static let library = "Library"
+    }
 }
 
 // MARK: - Bootstrap state machine

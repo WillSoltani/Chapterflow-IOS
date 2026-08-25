@@ -213,6 +213,7 @@ public final class AppModel {
         // finds nothing to replay (exactly-once).
         consumeQuickAction()
         consumeFocusFilter()
+        consumeHermeticIntentInvocation()
         // The staged extension captures, for the same reason and on the same
         // seam. The drain ran only from two `.onChange` handlers — `scenePhase`
         // and `sessionScopePhase` — and both need a TRANSITION. On a cold launch
@@ -427,19 +428,32 @@ public final class AppModel {
     }
 
     public func handle(deepLink: DeepLink) {
-        let authIsSignedOutOrUnknown: Bool
-        switch environment.session.authState {
-        case .unknown, .signedOut:
-            authIsSignedOutOrUnknown = true
-        case .signedIn, .reauthRequired, .reconnecting:
-            authIsSignedOutOrUnknown = false
-        }
         router.handle(
             deepLink: deepLink,
             hasActiveScope: hasActiveMatchingSessionScope,
             currentAccountID: environment.session.currentIdentity?.subject,
             authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
         )
+    }
+
+    /// Routes one App Intent destination — the same forward, with the same
+    /// session facts, as a deep link. Entry #7 of the WP-NAV-02 catalog.
+    public func handle(intentRoute: IntentRoute) {
+        router.handle(
+            intentRoute: intentRoute,
+            hasActiveScope: hasActiveMatchingSessionScope,
+            currentAccountID: environment.session.currentIdentity?.subject,
+            authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+        )
+    }
+
+    private var authIsSignedOutOrUnknown: Bool {
+        switch environment.session.authState {
+        case .unknown, .signedOut:
+            return true
+        case .signedIn, .reauthRequired, .reconnecting:
+            return false
+        }
     }
 
     // MARK: - Push notification routing

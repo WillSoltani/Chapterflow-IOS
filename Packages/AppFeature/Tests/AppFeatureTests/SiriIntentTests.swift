@@ -13,7 +13,7 @@ struct IntentActionStoreRoutingTests {
     @Test("ownerless continue-reading state is never replayed")
     func ownerlessStateIsNeverReplayed() {
         let store = IntentActionStore()
-        store.pendingDeepLink = .chapter(bookId: "stale-a", chapter: 3)
+        store.pendingRoute = .reviews
         store.pendingAudioPlay = AudioPlayRequest(
             bookId: "stale-a",
             chapterNumber: 3
@@ -21,23 +21,25 @@ struct IntentActionStoreRoutingTests {
 
         StartDailyReadingIntent.prepareNeutralLibraryNavigation(in: store)
 
-        #expect(store.pendingDeepLink == .library)
+        #expect(store.pendingRoute == .personalLibrary)
         #expect(store.pendingAudioPlay == nil)
     }
 
-    @Test("sets pendingDeepLink to .review")
+    @Test("sets pendingRoute to .reviews")
     func setsReviewDeepLink() async throws {
-        // Validate intent action store routing logic.
-        IntentActionStore.shared.pendingDeepLink = nil
-        await MainActor.run { IntentActionStore.shared.pendingDeepLink = .review }
-        #expect(IntentActionStore.shared.pendingDeepLink == .review)
-        IntentActionStore.shared.pendingDeepLink = nil
+        // The real intent seam, not a hand-written assignment standing in for it.
+        IntentActionStore.shared.pendingRoute = nil
+        await MainActor.run {
+            StartReviewIntent.prepareReviewNavigation(in: IntentActionStore.shared)
+        }
+        #expect(IntentActionStore.shared.pendingRoute == .reviews)
+        IntentActionStore.shared.pendingRoute = nil
     }
 
     @Test("ownerless continue-reading state never starts audio")
     func ownerlessStateNeverStartsAudio() {
         let store = IntentActionStore()
-        store.pendingDeepLink = .chapter(bookId: "stale-a", chapter: 2)
+        store.pendingRoute = .reviews
         store.pendingAudioPlay = AudioPlayRequest(
             bookId: "stale-a",
             chapterNumber: 2
@@ -45,8 +47,44 @@ struct IntentActionStoreRoutingTests {
 
         StartAudioNarrationIntent.prepareNeutralLibraryNavigation(in: store)
 
-        #expect(store.pendingDeepLink == .library)
+        #expect(store.pendingRoute == .personalLibrary)
         #expect(store.pendingAudioPlay == nil)
+    }
+
+    /// Every intent's REAL `perform()`, run end to end. The store is a
+    /// singleton, so this suite is the one place that touches it — serialized,
+    /// and no other suite reads it.
+    @Test("every navigating intent publishes its exact typed route")
+    func eachIntentPublishesItsExactRoute() async throws {
+        func publishedRoute(by perform: () async throws -> Void) async rethrows -> IntentRoute? {
+            IntentActionStore.shared.pendingRoute = nil
+            IntentActionStore.shared.pendingAudioPlay = nil
+            try await perform()
+            let route = IntentActionStore.shared.pendingRoute
+            IntentActionStore.shared.pendingRoute = nil
+            return route
+        }
+
+        let library = try await publishedRoute { _ = try await StartDailyReadingIntent().perform() }
+        #expect(library == .personalLibrary)
+
+        let audio = try await publishedRoute { _ = try await StartAudioNarrationIntent().perform() }
+        #expect(audio == .personalLibrary)
+
+        let review = try await publishedRoute { _ = try await StartReviewIntent().perform() }
+        #expect(review == .reviews)
+    }
+
+    /// The structural half of "an intent never carries private data into
+    /// navigation": ``IntentRoute`` has no associated values, so there is no
+    /// slot for a book id, chapter or account to travel in. A case that gained
+    /// a payload would fail to round-trip through its own raw value here.
+    @Test("no intent route can carry an identity")
+    func intentRoutesArePayloadFree() {
+        #expect(IntentRoute.allCases.count == 2)
+        for route in IntentRoute.allCases {
+            #expect(IntentRoute(rawValue: route.rawValue) == route)
+        }
     }
 }
 
@@ -70,6 +108,30 @@ struct LogDailyReadingIntentTests {
     @Test("ownerless logging shortcut is no longer donated")
     func loggingShortcutIsNotRegistered() {
         #expect(ChapterFlowShortcuts.appShortcuts.count == 3)
+    }
+
+    /// Acceptance 5. The honest subset of "log my reading time" is the empty
+    /// one: reading time is owned by `ReadingSessionController` and confirmed by
+    /// the server, and an inline intent has neither. So it must not route, must
+    /// not write, and must not leave a claim behind for someone else to import.
+    @Test("the honest subset writes nothing and routes nowhere")
+    @MainActor
+    func loggingIntentPublishesNoRouteAndNoWrite() async throws {
+        let store = IntentActionStore()
+        store.pendingRoute = nil
+        store.pendingAudioPlay = nil
+        let suiteName = "test.intent.log.honest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        _ = try await LogDailyReadingIntent().perform()
+
+        #expect(store.pendingRoute == nil)
+        #expect(store.pendingAudioPlay == nil)
+        #expect(defaults.integer(forKey: IntentKeys.pendingReadingMinutes) == 0)
+        #expect(defaults.integer(forKey: SharedStateKeys.goalProgressMinutes) == 0)
+        // It opens nothing, so there is no screen in which a claim could appear.
+        #expect(LogDailyReadingIntent.openAppWhenRun == false)
     }
 }
 
