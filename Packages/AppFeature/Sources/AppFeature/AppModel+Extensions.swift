@@ -4,28 +4,72 @@ import Persistence
 
 private let log = Logger(subsystem: "com.chapterflow", category: "extensions")
 
-// MARK: - Extension outbox pickup
+// MARK: - Extension outbox import
 
 extension AppModel {
 
-    /// Preserves the legacy ownerless extension outbox for WP-ID-01B attribution.
+    /// Imports every capture the Share and Action extensions staged, then
+    /// clears only the rows whose import was confirmed.
     ///
-    /// Call when `scenePhase` transitions to `.active`.
+    /// Called on each `.active` transition and on the first render after a cold
+    /// launch, so a capture made while the app was not running reaches the
+    /// account on the next open.
     ///
-    /// 01A must not guess that an ownerless item belongs to the active account and
-    /// must not clear it as though import succeeded.
+    /// ### Import before clear
     ///
-    /// This hold is also what the Share and Action destination copy is written
-    /// against: while nothing here places a row, neither screen may tell a
-    /// reader where their capture will appear. `ExtensionCopyGuardTests` pins
-    /// the two together and fails on THIS function changing, so the importer
-    /// (WP-EXT-02) and the sentence that becomes true with it land together.
-    public func drainExtensionOutbox() {
-        let outbox = ExtensionOutbox()
-        let items = outbox.readAll()
-        guard !items.isEmpty else { return }
-        log.notice("Extension outbox contains ownerless legacy items; preserving for account attribution")
-        extensionInboxCount = 0
-        showExtensionInboxBanner = false
+    /// Each row is written into the signed-in account's own store, that write is
+    /// confirmed by a re-read, and only then is the staged row dropped. A
+    /// process killed mid-import leaves the row staged and the next open runs
+    /// the same sequence; the destination is keyed by the capture id, so the
+    /// repeat is refused as already held rather than filed twice.
+    ///
+    /// ### What is NOT imported
+    ///
+    /// A row stamped for another account, a row no account could be named for,
+    /// and a row whose import was refused all stay staged and are surfaced with
+    /// their reason. Signing out retains every row: they are the reader's work,
+    /// not the session's.
+    ///
+    /// Nothing here logs captured content, a source URL or a capture id.
+    public func importStagedCaptures() {
+        let importer = ExtensionCaptureImporter(outbox: ExtensionOutbox())
+        let summary = importer.drain(into: sessionCoordinator.activeCaptureDestination)
+        publish(summary)
+    }
+
+    /// Files one unattributed capture into the signed-in account, because the
+    /// reader said so.
+    ///
+    /// The confirmation is what an unattributed row lacks; it is granted per
+    /// capture and never inferred from a session (D2-EXTENSION-ATTRIBUTION).
+    /// Does nothing when no account is signed in — there would be nowhere to
+    /// put it and nothing to ask.
+    public func placeConfirmedCapture(id: String) {
+        guard let destination = sessionCoordinator.activeCaptureDestination else { return }
+        let importer = ExtensionCaptureImporter(outbox: ExtensionOutbox())
+        publish(importer.placeConfirmed(captureID: id, into: destination))
+    }
+
+    /// Retries the captures a previous pass could not place, exactly as they
+    /// were staged. A retry may only claim what THIS attempt confirmed, so it
+    /// runs the whole import again rather than reusing the last verdict.
+    public func retryHeldCaptures() {
+        importStagedCaptures()
+    }
+
+    /// Records what the drain measured, and opens the captures screen when
+    /// something is waiting on the reader.
+    private func publish(_ summary: CaptureImportSummary) {
+        captureImport = summary
+        capturedItems = sessionCoordinator.activeCaptureDestination?.inbox.all() ?? []
+        // Counts only. A capture's content, its source and its id are the
+        // reader's; none of them goes to the log.
+        log.notice(
+            """
+            Extension capture drain: imported \(summary.importedCount, privacy: .public), \
+            held \(summary.held.count, privacy: .public), \
+            quarantined \(summary.quarantinedRowCount, privacy: .public)
+            """
+        )
     }
 }

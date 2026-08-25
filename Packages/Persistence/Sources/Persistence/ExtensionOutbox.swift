@@ -8,8 +8,11 @@ import Foundation
 /// the reader the capture was saved: it is `committed` when, and only when, a
 /// fresh read of the persisted store found the row.
 ///
-/// **Reader** — the main app — calls ``readAll()`` then ``clear()`` to drain the
-/// outbox and place pending items.
+/// **Reader** — the main app — calls ``readForImport()``, places each row in the
+/// signed-in account's store, and calls ``removeImported(id:)`` for each one it
+/// confirmed. Import BEFORE clear, one row at a time: a row is dropped only on
+/// evidence that its capture reached a destination, so a kill or a refusal
+/// leaves the capture owed rather than gone.
 ///
 /// **RF4 compliance**: No SwiftData store is opened.  The entire outbox lives in App
 /// Group `UserDefaults`, which is safe for extension processes to access concurrently
@@ -178,8 +181,173 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
     /// Removes all items from the outbox.
     ///
-    /// Call after successfully processing the items returned by ``readAll()``.
+    /// Erases the whole payload, imported rows and unimportable ones alike, so
+    /// it is NOT how a drain clears what it placed — see ``removeImported(id:)``.
+    /// It remains for the callers whose subject is the key itself: an account
+    /// erasure, and a test resetting a suite.
     public func clear() {
         storage.removeOutboxData()
+    }
+
+    // MARK: - Import seam
+
+    /// What the app found staged, with the rows it could not read counted
+    /// rather than dropped.
+    ///
+    /// ``readAll()`` answers the same question with one word missing: a payload
+    /// it cannot decode and an outbox nobody ever wrote both come back empty. An
+    /// importer may not treat those as the same thing. A row it cannot decode is
+    /// somebody's capture that this build cannot place, and the honest handling
+    /// is to hold it, count it, and say so — never to rewrite the payload
+    /// without it.
+    public struct StagedCaptures: Sendable, Equatable {
+        /// The rows this build decoded, in staged order.
+        public let rows: [PendingExtensionItem]
+        /// Elements present in the payload that did not decode into a capture.
+        /// Held in place; quarantined, not discarded.
+        public let unreadableRowCount: Int
+        /// The whole payload is bytes this build cannot walk as a JSON array.
+        /// Nothing can be read from it and nothing may be written over it.
+        public let payloadIsUnreadable: Bool
+
+        public init(
+            rows: [PendingExtensionItem],
+            unreadableRowCount: Int,
+            payloadIsUnreadable: Bool
+        ) {
+            self.rows = rows
+            self.unreadableRowCount = unreadableRowCount
+            self.payloadIsUnreadable = payloadIsUnreadable
+        }
+
+        /// Whether anything is staged that this build could not place — the
+        /// reader is owed a visible account of these.
+        public var hasQuarantinedRows: Bool {
+            unreadableRowCount > 0 || payloadIsUnreadable
+        }
+    }
+
+    /// Why one row could not be dropped after its import committed.
+    public enum RowRemovalRefusal: String, Sendable, Equatable, CaseIterable {
+        /// This process cannot address the App Group at all.
+        case sharedStorageUnavailable
+        /// The payload is not a JSON array this build can walk. Rewriting it
+        /// would destroy every row in it, so nothing is written.
+        case payloadUnreadable
+        /// The remaining rows could not be re-encoded.
+        case encodingFailed
+        /// The store took the write and a re-read still finds the row, or finds
+        /// a sibling row gone. Either way the removal did not happen as asked.
+        case notConfirmed
+    }
+
+    /// What ``removeImported(id:)`` did.
+    public enum RowRemoval: Sendable, Equatable {
+        /// The row is gone and a re-read confirmed it, with every sibling row
+        /// still present.
+        case removed
+        /// No row with that id is staged. A drain that already removed it and
+        /// was killed before it could say so lands here on the next pass.
+        case notStaged
+        /// Nothing was removed, for this reason. The row is still owed.
+        case refused(RowRemovalRefusal)
+    }
+
+    /// Reads the staged rows for import, keeping "undecodable" apart from "none".
+    public func readForImport() -> StagedCaptures {
+        guard let elements = stagedElements() else {
+            return StagedCaptures(rows: [], unreadableRowCount: 0, payloadIsUnreadable: true)
+        }
+        var rows: [PendingExtensionItem] = []
+        var unreadable = 0
+        for element in elements {
+            if let row = Self.decodeRow(element) {
+                rows.append(row)
+            } else {
+                unreadable += 1
+            }
+        }
+        return StagedCaptures(
+            rows: rows,
+            unreadableRowCount: unreadable,
+            payloadIsUnreadable: false
+        )
+    }
+
+    /// Drops exactly the row `id` names, and confirms the drop by re-reading.
+    ///
+    /// This is the second half of an import and it runs only after the first
+    /// half committed. The order — import, confirm, then remove — is what makes
+    /// a kill survivable: a process that dies before this call leaves the row
+    /// staged and the next open imports it again, which is safe because the
+    /// destination is keyed by the capture id and refuses a second copy.
+    ///
+    /// Every element the payload holds that this build could NOT decode is
+    /// carried across verbatim. That is the whole reason this works on the raw
+    /// JSON rather than on decoded rows: re-encoding `[PendingExtensionItem]`
+    /// would quietly delete somebody else's capture that a newer build wrote,
+    /// while reporting a clean removal.
+    public func removeImported(id: String) -> RowRemoval {
+        guard storage.isAvailable else { return .refused(.sharedStorageUnavailable) }
+        guard let elements = stagedElements() else { return .refused(.payloadUnreadable) }
+
+        var kept: [Any] = []
+        var keptIDs: [String] = []
+        var found = false
+        for element in elements {
+            let row = Self.decodeRow(element)
+            if let row, row.id == id {
+                found = true
+                continue
+            }
+            if let row { keptIDs.append(row.id) }
+            kept.append(element)
+        }
+        guard found else { return .notStaged }
+
+        if kept.isEmpty {
+            storage.removeOutboxData()
+        } else {
+            guard let payload = try? JSONSerialization.data(withJSONObject: kept) else {
+                return .refused(.encodingFailed)
+            }
+            guard storage.writeOutboxData(payload) else { return .refused(.notConfirmed) }
+        }
+
+        // Confirm from the store. Absence of the removed row is half of it; the
+        // other half is that nothing else went with it.
+        let after = readForImport()
+        guard !after.payloadIsUnreadable,
+              !after.rows.contains(where: { $0.id == id }),
+              keptIDs.allSatisfy({ keptID in after.rows.contains { $0.id == keptID } })
+        else {
+            return .refused(.notConfirmed)
+        }
+        return .removed
+    }
+
+    // MARK: - Raw payload
+
+    /// The payload's elements as raw JSON values, or `nil` when the bytes are
+    /// not a JSON array at all.
+    ///
+    /// An outbox that was never written is `[]` — never written and empty are
+    /// the same thing. Raw rather than decoded so a rewrite can preserve an
+    /// element this build does not understand.
+    private func stagedElements() -> [Any]? {
+        guard let data = storage.readOutboxData() else { return [] }
+        guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+            return nil
+        }
+        return array
+    }
+
+    /// One raw element decoded into a capture, or `nil` when it is not one this
+    /// build can read.
+    private static func decodeRow(_ element: Any) -> PendingExtensionItem? {
+        guard JSONSerialization.isValidJSONObject([element]),
+              let data = try? JSONSerialization.data(withJSONObject: element, options: .fragmentsAllowed)
+        else { return nil }
+        return try? JSONDecoder().decode(PendingExtensionItem.self, from: data)
     }
 }

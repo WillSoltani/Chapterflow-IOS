@@ -59,11 +59,17 @@ public final class AppModel {
     /// on every foreground activation. `AppRootView` uses this to overlay non-reading tabs.
     public var isReadingFocusActive: Bool = false
 
-    /// Number of items drained from the extension outbox on the last foreground cycle.
-    public var extensionInboxCount: Int = 0
+    /// What the last extension-outbox drain measured. `nil` before the first
+    /// drain of this launch — which is "not yet looked", not "nothing there".
+    public internal(set) var captureImport: CaptureImportSummary?
 
-    /// `true` while the "Saved to Notebook" confirmation banner is visible.
-    public var showExtensionInboxBanner: Bool = false
+    /// The captures the signed-in account holds, newest first. Read back from
+    /// the account's own store after each drain, so it shows what is stored
+    /// rather than what the drain believed it stored.
+    public internal(set) var capturedItems: [ImportedCapture] = []
+
+    /// `true` while the captures screen is presented.
+    public var showCapturedItems: Bool = false
 
     /// Completes a local purge a confirmed account deletion owed but did not
     /// finish. Read once per launch, before the session is reconciled.
@@ -204,12 +210,17 @@ public final class AppModel {
         }
     }
 
-    /// Resets the extension-inbox banner presentation state owned by the
-    /// composition root. Invoked by ``SessionCoordinator`` during account
-    /// teardown so private presentation state cannot leak across accounts.
+    /// Drops every trace of the previous account's captures from presentation
+    /// state. Invoked by ``SessionCoordinator`` during account teardown so one
+    /// reader's captured text cannot still be on screen for the next.
+    ///
+    /// This clears what is DISPLAYED, never what is stored: the account's own
+    /// capture store and the staged rows in the App Group both survive a
+    /// sign-out untouched, because they are the reader's work.
     func resetExtensionInboxPresentation() {
-        extensionInboxCount = 0
-        showExtensionInboxBanner = false
+        captureImport = nil
+        capturedItems = []
+        showCapturedItems = false
     }
 
     // MARK: - Session-lifecycle forwards

@@ -11,16 +11,22 @@ import Testing
 /// the App Group outbox and a re-read found it there. This suite guards the
 /// sentence that comes after it — the destination — against the same failure in
 /// the other direction. Naming a destination is a claim about the app, not about
-/// the outbox, and the app currently performs no placement: the only production
-/// consumer of `extension.outbox` reads the rows, keeps them for WP-EXT-02 to
-/// attribute, and shows nothing. Copy that promises a Notebook entry or a
-/// which-account question on the next open states a checkable outcome this build
-/// does not produce, and a reader who checks finds nothing.
+/// the outbox.
 ///
-/// The guard is deliberately two-sided. It fails if the copy promises placement
-/// while nothing places, AND it fails when an importer lands, because the
-/// held-on-this-device wording is written for a build that places nothing and
-/// must be revisited in the same change that makes placement real.
+/// WP-EXT-02 changed what the app does, so it changed what the copy may say.
+/// The app now imports each staged row into the signed-in account's own capture
+/// store on the next open, and surfaces a row it could not attribute for the
+/// reader to place. Both screens therefore name that destination, and this
+/// guard requires the sentences that state it — pinned in the source AND in the
+/// catalog that ships them, because a screen and its strings can drift apart.
+///
+/// What is still forbidden is what the build still does not do: nothing lands
+/// in a Notebook. A book-scoped notebook entry needs a book and a chapter, which
+/// a capture from another app does not carry, and D2-NOTEBOOK-SCOPE's safe
+/// default is to preserve the content rather than send an incompatible write.
+///
+/// The guard remains two-sided: it fails if the copy outruns the app again, and
+/// it fails if the importer is removed while the copy still promises placement.
 @Suite("Extension destination copy")
 struct ExtensionCopyGuardTests {
 
@@ -37,31 +43,34 @@ struct ExtensionCopyGuardTests {
         "ActionExtension/Localizable.xcstrings",
     ]
 
-    /// What both screens say instead: where the capture actually is right now.
-    private static let heldForAccount =
-        "ChapterFlow is holding it on this device for the account signed in here, "
-        + "until it can place it."
+    /// What both screens say: the destination the app actually reaches.
+    private static let placedOnNextOpen =
+        "ChapterFlow will add it to your captures the next time you open the app."
 
-    /// The same fact for a capture no account could be named for. It does not
-    /// say the reader is signed out, because the extension cannot see that.
-    private static let heldUnattributed =
+    /// The same promise for a capture no account could be named for: it is
+    /// held, and the reader is asked. It still does not say the reader is
+    /// signed out, because the extension cannot see that.
+    private static let asksOnNextOpen =
         "ChapterFlow couldn't tell which account is signed in, so it's holding this "
-        + "capture on this device rather than filing it under the wrong account."
+        + "capture on this device and will ask where it belongs the next time you open the app."
 
     /// Outcomes no surface may state while nothing in the app performs them.
+    ///
+    /// Shorter than it was, and only because the app grew: "next time you open"
+    /// and the which-account question are now things the importer does, and are
+    /// required above rather than forbidden here. The Notebook entries are not,
+    /// and stay forbidden.
     private static let unperformedPromises = [
         "in your Notebook",
         "Saved to Notebook",
-        "will ask which account",
-        "next time you open",
-        "ask it within the app",
+        "filed into a book automatically",
     ]
 
     // MARK: - Guards
 
     @Test("no extension screen promises a placement the app does not perform")
     func destinationCopyStatesOnlyWhatTheBuildDoes() throws {
-        try requireTheOutboxIsStillOnlyHeld()
+        try requireTheAppImportsStagedCaptures()
 
         for path in Self.screens + Self.catalogs {
             let text = try AppGroupSurfaceGuardTests.source(at: path)
@@ -74,19 +83,39 @@ struct ExtensionCopyGuardTests {
         }
     }
 
-    @Test("both screens say what is true instead: the capture is held here")
+    @Test("both screens name the destination the app actually reaches")
     func destinationCopySaysWhereTheCaptureActuallyIs() throws {
-        try requireTheOutboxIsStillOnlyHeld()
+        try requireTheAppImportsStagedCaptures()
 
         // A reader is owed a destination; it just has to be the real one. Both
         // sentences are pinned exactly, in the source AND in the catalog that
         // ships them, because a screen and its strings can drift apart.
         for path in Self.screens + Self.catalogs {
             let text = try AppGroupSurfaceGuardTests.source(at: path)
-            for sentence in [Self.heldForAccount, Self.heldUnattributed] {
+            for sentence in [Self.placedOnNextOpen, Self.asksOnNextOpen] {
                 #expect(text.contains(sentence), "\(path) no longer says: \(sentence)")
             }
         }
+    }
+
+    /// The other half of the promise: the app has the surface that fulfils it.
+    ///
+    /// Both screens now tell the reader they will be ASKED where an
+    /// unattributed capture belongs. That sentence is only true while a screen
+    /// exists that asks, so the question is pinned here next to the promise.
+    @Test("the app has the screen the unattributed promise commits it to")
+    func theAppAsksWhereAnUnattributedCaptureBelongs() throws {
+        let screen = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/AppFeature/Sources/AppFeature/CapturedItemsView.swift"
+        )
+        #expect(
+            screen.contains("Where should these go?"),
+            "Nothing in the app asks where an unattributed capture belongs."
+        )
+        #expect(
+            screen.contains("Add to this account"),
+            "The reader is asked but given no way to answer."
+        )
     }
 
     /// An absent published fingerprint is not an observation that nobody is
@@ -109,22 +138,22 @@ struct ExtensionCopyGuardTests {
 
     // MARK: - The precondition the copy is written for
 
-    /// Fails once anything imports a staged row.
+    /// Fails if the importer goes away while the copy still promises placement.
     ///
-    /// If you are here because you just wrote the importer (WP-EXT-02): that is
-    /// the change that makes a destination sentence sayable. Update the Share
-    /// and Action copy and the catalogs in the same commit, then update this
-    /// guard to require the new sentence rather than forbid the old one.
-    private func requireTheOutboxIsStillOnlyHeld() throws {
+    /// The inverse of the guard this replaced. That one fired when an importer
+    /// LANDED, because the copy then described a build that no longer existed;
+    /// this one fires when the importer LEAVES, for exactly the same reason.
+    /// Either way the sentence and the behaviour move together.
+    private func requireTheAppImportsStagedCaptures() throws {
         let drain = try AppGroupSurfaceGuardTests.source(
             at: "Packages/AppFeature/Sources/AppFeature/AppModel+Extensions.swift"
         )
         #expect(
-            drain.contains("preserving for account attribution"),
+            drain.contains("importStagedCaptures"),
             """
-            The extension outbox is no longer merely held for attribution. \
-            The Share and Action destination copy is written for a build that \
-            places nothing and must be revisited in the same change.
+            Nothing in the app imports a staged capture any more, but the Share \
+            and Action copy still tells the reader their capture will be added \
+            to their captures on the next open.
             """
         )
     }

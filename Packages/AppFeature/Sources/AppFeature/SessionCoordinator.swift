@@ -557,6 +557,23 @@ final class SessionCoordinator {
         activeMatchingScope?.graph
     }
 
+    /// The account a staged extension capture may be imported into right now.
+    ///
+    /// `nil` whenever no active matching scope exists — signed out, mid
+    /// teardown, or a scope built for another environment. A capture is HELD
+    /// then rather than placed: an import writes into one account's own store,
+    /// and with no account named there is nothing to write into and nobody to
+    /// ask. Reads the same `activeMatchingScope` every other private
+    /// dependency does, so it can never vend the previous account's graph.
+    var activeCaptureDestination: CaptureImportDestination? {
+        guard let scope = activeMatchingScope, let graph = scope.graph else { return nil }
+        return CaptureImportDestination(
+            fingerprint: AccountFingerprint.of(accountSubject: scope.context.accountID),
+            inbox: ImportedCaptureInbox(store: graph.keyValueStore),
+            permit: scope.permit
+        )
+    }
+
     var hasActiveMatchingSessionScope: Bool {
         activeMatchingScope != nil
     }

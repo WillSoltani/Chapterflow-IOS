@@ -68,7 +68,7 @@ public struct AppRootView: View {
                     model.consumeQuickAction()
                     model.consumeFocusFilter()
                     model.triggerForegroundSync()
-                    model.drainExtensionOutbox()
+                    model.importStagedCaptures()
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
                 case .background:
                     model.scheduleBackgroundTasks()
@@ -437,19 +437,30 @@ public struct AppRootView: View {
         }
         // Queued-action confirmation toast shown when an offline write is enqueued.
         .offlineQueuedToast(isPresented: $showQueuedToast)
-        // Extension inbox banner: shown when the Share/Action extension saved items.
+        // Captures banner: what the last extension-outbox drain actually did.
+        // Tapping it opens the screen where each capture's standing is stated.
         .overlay(alignment: .top) {
-            if model.showExtensionInboxBanner {
-                ExtensionInboxBanner(count: model.extensionInboxCount)
+            if let summary = model.captureImport, !summary.isEmpty {
+                ExtensionInboxBanner(summary: summary) { model.showCapturedItems = true }
                     .padding(.top, .cfSpacing8)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                    .task {
-                        try? await Task.sleep(for: .seconds(3))
-                        withAnimation(.spring) { model.showExtensionInboxBanner = false }
-                    }
             }
         }
-        .animation(.spring, value: model.showExtensionInboxBanner)
+        .animation(.spring, value: model.captureImport)
+        // Captures: imported captures plus every row still held, and why.
+        .sheet(isPresented: Binding(
+            get: { model.showCapturedItems },
+            set: { model.showCapturedItems = $0 }
+        )) {
+            CapturedItemsView(
+                summary: model.captureImport,
+                captures: model.capturedItems,
+                hasSignedInAccount: model.hasActiveMatchingSessionScope,
+                onPlaceConfirmed: { model.placeConfirmedCapture(id: $0) },
+                onRetry: { model.retryHeldCaptures() },
+                onDone: { model.showCapturedItems = false }
+            )
+        }
         // Notification inbox — presented by the bell button in the Home toolbar
         // or by a chapterflow://notifications deep link.
         .sheet(isPresented: Binding(

@@ -1,0 +1,306 @@
+import DesignSystem
+import Persistence
+import SwiftUI
+
+// MARK: - CapturedItemsView
+
+/// Everything the Share and Action extensions captured, and the exact standing
+/// of each one.
+///
+/// The screen exists because holding a capture back is only honest if the
+/// reader can SEE it held. A capture waiting for another account, a capture no
+/// account could be named for, and a capture whose import was refused are three
+/// different facts, and each is stated as itself with the action — if any — that
+/// resolves it.
+///
+/// Nothing here claims a destination the app has not reached. A capture listed
+/// under "In your captures" was read back out of this account's own store after
+/// it was written; a capture under any other heading is still in the share
+/// sheet's outbox and says so.
+struct CapturedItemsView: View {
+
+    /// What the last drain measured. `nil` means no drain has run yet this
+    /// launch — not that the outbox is empty.
+    let summary: CaptureImportSummary?
+    /// The captures this account holds, newest first.
+    let captures: [ImportedCapture]
+    /// Whether an account is signed in to import into at all.
+    let hasSignedInAccount: Bool
+    let onPlaceConfirmed: (String) -> Void
+    let onRetry: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle("Captures")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", action: onDone).fontWeight(.semibold)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if summary == nil {
+            loadingBody
+        } else if captures.isEmpty, summary?.needsAttention != true {
+            emptyBody
+        } else {
+            List {
+                if !captures.isEmpty { capturesSection }
+                ForEach(HeldCaptureGroup.grouped(summary?.held ?? [])) { group in
+                    heldSection(group)
+                }
+                if let summary, summary.quarantinedRowCount > 0 || summary.payloadIsUnreadable {
+                    quarantineSection(summary)
+                }
+            }
+            #if os(iOS)
+            .listStyle(.insetGrouped)
+            #endif
+        }
+    }
+
+    // MARK: - Loading
+
+    /// Before the first drain. It says what it knows — nothing yet — rather
+    /// than drawing an empty list that would read as "you have no captures".
+    private var loadingBody: some View {
+        VStack(spacing: .cfSpacing12) {
+            ProgressView()
+            Text("Checking what you saved to ChapterFlow…")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfContentSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Empty
+
+    private var emptyBody: some View {
+        VStack(spacing: .cfSpacing12) {
+            Image(systemName: "tray")
+                .font(.cfTitle1)
+                .foregroundStyle(Color.cfContentTertiary)
+            Text("Nothing captured yet")
+                .font(.cfHeadline)
+            Text("Share text or a link to ChapterFlow from any app, and it will be waiting here the next time you open it.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfContentSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, .cfSpacing32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Imported
+
+    private var capturesSection: some View {
+        Section {
+            ForEach(captures) { capture in
+                CapturedItemRow(
+                    kind: capture.kind,
+                    text: capture.text,
+                    userNote: capture.userNote,
+                    sourceTitle: capture.sourceTitle,
+                    capturedAt: capture.capturedAt
+                )
+            }
+        } header: {
+            Text("In your captures")
+        } footer: {
+            Text("Saved to this account on this device. Open one to file it into a book.")
+        }
+    }
+
+    // MARK: - Held
+
+    @ViewBuilder
+    private func heldSection(_ group: HeldCaptureGroup) -> some View {
+        Section {
+            ForEach(group.captures) { held in
+                VStack(alignment: .leading, spacing: .cfSpacing8) {
+                    CapturedItemRow(
+                        kind: held.kind,
+                        text: held.text,
+                        userNote: nil,
+                        sourceTitle: held.sourceTitle,
+                        capturedAt: held.capturedAt
+                    )
+                    if held.awaitsConfirmation, hasSignedInAccount {
+                        Button("Add to this account") { onPlaceConfirmed(held.id) }
+                            .font(.cfFootnote.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityHint("Files this capture into the account signed in now.")
+                    }
+                }
+            }
+            if group.isRetryable {
+                Button("Try Again", action: onRetry)
+                    .font(.cfFootnote.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+        } header: {
+            Text(group.title)
+        } footer: {
+            Text(group.explanation)
+        }
+    }
+
+    // MARK: - Quarantine
+
+    /// Rows this build could not read. Counted and explained rather than
+    /// deleted: they are somebody's captures, and an app that cannot understand
+    /// one has no business destroying it.
+    private func quarantineSection(_ summary: CaptureImportSummary) -> some View {
+        Section {
+            Label(
+                summary.payloadIsUnreadable
+                    ? "Some saved items can't be read"
+                    : "^[\(summary.quarantinedRowCount) saved item](inflect: true) can't be read",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(.cfFootnote)
+        } header: {
+            Text("Kept, not readable")
+        } footer: {
+            Text("This version of ChapterFlow doesn't recognise them. They're left exactly as they are — nothing was deleted — and a later version may be able to open them.")
+        }
+    }
+}
+
+// MARK: - CapturedItemRow
+
+/// One capture, in the same shape whether it was imported or is still held.
+private struct CapturedItemRow: View {
+    let kind: PendingExtensionItem.Kind
+    let text: String
+    let userNote: String?
+    let sourceTitle: String?
+    let capturedAt: Date
+
+    var body: some View {
+        HStack(alignment: .top, spacing: .cfSpacing12) {
+            Image(systemName: symbol)
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfContentSecondary)
+                .frame(width: .cfSpacing20)
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                if let sourceTitle, !sourceTitle.isEmpty {
+                    Text(sourceTitle)
+                        .font(.cfCaption)
+                        .foregroundStyle(Color.cfContentSecondary)
+                        .lineLimit(1)
+                }
+                Text(text)
+                    .font(.cfBody)
+                    .lineLimit(4)
+                if let userNote, !userNote.isEmpty {
+                    Text(userNote)
+                        .font(.cfFootnote)
+                        .foregroundStyle(Color.cfContentSecondary)
+                        .lineLimit(3)
+                }
+                Text(capturedAt, format: .relative(presentation: .named))
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfContentTertiary)
+            }
+        }
+        .padding(.vertical, .cfSpacing4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .text: return "text.quote"
+        case .link: return "link"
+        case .askQuery: return "questionmark.bubble"
+        }
+    }
+}
+
+// MARK: - HeldCaptureGroup
+
+/// Held captures gathered under the one sentence that explains all of them.
+///
+/// Grouped by reason rather than listed flat because the reason IS the
+/// information: a reader looking at a held capture needs to know whether to
+/// sign in, to wait, to choose, or to retry, and those are four different
+/// answers.
+struct HeldCaptureGroup: Identifiable {
+
+    enum Kind: String, CaseIterable {
+        case signedOut
+        case otherAccount
+        case unattributed
+        case failed
+        /// Imported and confirmed, but the staged row could not be dropped.
+        /// Its own group because it is the opposite fact from ``failed``: the
+        /// capture IS saved, and saying "couldn't file this" about it would be
+        /// the false statement running the other way.
+        case stillClearing
+    }
+
+    let id: String
+    let title: LocalizedStringKey
+    let explanation: LocalizedStringKey
+    let captures: [HeldCapture]
+    let isRetryable: Bool
+
+    static func grouped(_ held: [HeldCapture]) -> [HeldCaptureGroup] {
+        Kind.allCases.compactMap { kind in
+            let members = held.filter { classify($0) == kind }
+            guard !members.isEmpty else { return nil }
+            return HeldCaptureGroup(
+                id: kind.rawValue,
+                title: title(kind),
+                explanation: explanation(kind),
+                captures: members,
+                isRetryable: members.contains(where: \.isRetryable)
+            )
+        }
+    }
+
+    private static func classify(_ held: HeldCapture) -> Kind {
+        switch held.reason {
+        case .noSignedInAccount: return .signedOut
+        case .capturedForAnotherAccount: return .otherAccount
+        case .unattributed: return .unattributed
+        case .importFailed: return .failed
+        case .clearFailed: return .stillClearing
+        }
+    }
+
+    private static func title(_ kind: Kind) -> LocalizedStringKey {
+        switch kind {
+        case .signedOut: return "Waiting for you to sign in"
+        case .otherAccount: return "Saved under another account"
+        case .unattributed: return "Where should these go?"
+        case .failed: return "Not filed yet"
+        case .stillClearing: return "Saved, still clearing"
+        }
+    }
+
+    private static func explanation(_ kind: Kind) -> LocalizedStringKey {
+        switch kind {
+        case .signedOut:
+            return "These are still on this device. Sign in and ChapterFlow will file them into your account."
+        case .otherAccount:
+            return "These were captured while a different account was signed in. They stay with that account and will be filed the next time it opens ChapterFlow here."
+        case .unattributed:
+            return "ChapterFlow couldn't tell which account was signed in when these were captured, so it won't guess. Add one to the account signed in now, or leave it and decide later."
+        case .failed:
+            return "ChapterFlow couldn't file these yet, so it left them exactly as they were. Nothing was lost and nothing was duplicated — trying again picks up the same item."
+        case .stillClearing:
+            return "These are in your captures. ChapterFlow hasn't been able to clear them from the share queue yet and will try again — they won't be added twice."
+        }
+    }
+}
