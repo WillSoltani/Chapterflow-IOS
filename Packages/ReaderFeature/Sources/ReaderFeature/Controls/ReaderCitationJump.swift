@@ -79,19 +79,65 @@ public struct ReaderCitationJump: Equatable, Sendable {
     public private(set) var washToken = 0
 
     /// Whether a wash is on screen.
-    public var isWashing: Bool { washedBlockIndex != nil }
+    public var isWashing: Bool { wash.isWashing }
 
     /// The accessibility identifier the reading column carries while this is the
-    /// state — the wash's state, said in the accessibility tree so a UI lane can
-    /// assert it without reading pixels.
+    /// state.
+    public var columnAccessibilityIdentifier: String { wash.columnAccessibilityIdentifier }
+
+    /// The part of this state a reader can **see**, and the only part the view
+    /// layer is given.
     ///
-    /// Deliberately on the *column* rather than on the washed block: the block's
-    /// own identifier is how `JourneyRobot.placement(of:)` finds a chapter block
-    /// by its text, and overwriting it would break the position journeys to
-    /// decorate a highlight.
-    public var columnAccessibilityIdentifier: String {
-        isWashing ? "reader.column.wash.on" : "reader.column.wash.off"
+    /// ## Why it is split out at all
+    ///
+    /// ``target`` and ``reportsRemaining`` move on **every measured position the
+    /// reader crosses** — ``observe(measuredBlockIndex:)`` is called once per
+    /// block, for as long as somebody is reading — while ``washedBlockIndex``
+    /// moves at most twice per citation jump, and in the shipping app never (see
+    /// ``ReaderControlsModel/jumpToCitation(blockIndex:)``).
+    ///
+    /// Held as one value on the reader's `@Observable` model, that difference
+    /// disappears. A `mutating` call goes through the macro's generated `_modify`
+    /// accessor, which notifies observers around the mutation **without comparing
+    /// anything** — so a budget decrement, or a call that returns at its first
+    /// `guard` because no request is open, invalidates every view that read the
+    /// whole value. The reading column was one of those views, it is deliberately
+    /// non-lazy, and rebuilding it once per block crossed is precisely the cost
+    /// `WP-READER-STALL-01` measured and removed (`READER-WASH-WEDGE`,
+    /// docs/PerfBudget.md).
+    ///
+    /// So the model keeps the request outside the observable surface and
+    /// publishes **this** — small, `Equatable`, and written only when it actually
+    /// changes.
+    public struct Wash: Equatable, Sendable {
+
+        /// No wash, and no jump has ever armed one.
+        public static let none = Wash(blockIndex: nil, token: 0)
+
+        /// The block the wash is painted on, or `nil` for no wash.
+        public let blockIndex: Int?
+
+        /// Increments each time a wash is armed — see ``ReaderCitationJump/washToken``.
+        public let token: Int
+
+        /// Whether a wash is on screen.
+        public var isWashing: Bool { blockIndex != nil }
+
+        /// The accessibility identifier the reading column carries while this is
+        /// the state — the wash's state, said in the accessibility tree so a UI
+        /// lane can assert it without reading pixels.
+        ///
+        /// Deliberately on the *column* rather than on the washed block: the
+        /// block's own identifier is how `JourneyRobot.placement(of:)` finds a
+        /// chapter block by its text, and overwriting it would break the
+        /// position journeys to decorate a highlight.
+        public var columnAccessibilityIdentifier: String {
+            isWashing ? "reader.column.wash.on" : "reader.column.wash.off"
+        }
     }
+
+    /// This state's visible half. See ``Wash``.
+    public var wash: Wash { Wash(blockIndex: washedBlockIndex, token: washToken) }
 
     /// Opens a request for `target`, given where the reader is measured to be
     /// right now.

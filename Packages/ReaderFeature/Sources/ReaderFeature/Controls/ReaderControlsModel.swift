@@ -105,9 +105,28 @@ public final class ReaderControlsModel {
     /// See ``ReaderTypographySettings``.
     public let typography: ReaderTypographySettings
 
-    /// "Take me to the passage that answer cited", and the wash that tells the
-    /// reader where they landed. See ``ReaderCitationJump``.
-    public private(set) var citationJump = ReaderCitationJump()
+    /// The open "take me to the passage that answer cited" request — the cited
+    /// block and the report budget it is waiting through. See
+    /// ``ReaderCitationJump``.
+    ///
+    /// **Outside the observable surface, deliberately.** This value moves on
+    /// every block the reader crosses, because ``reportVisibleTopBlock(_:)``
+    /// feeds each measured position to it; observed, that would invalidate every
+    /// view that read it once per block, for as long as somebody is reading. The
+    /// reading column is such a view and it is deliberately non-lazy, so the cost
+    /// is a full rebuild of every row and every geometry probe per block
+    /// (`READER-WASH-WEDGE`, docs/PerfBudget.md). Nothing renders from it; what
+    /// renders is ``citationWash``.
+    @ObservationIgnored private(set) var citationRequest = ReaderCitationJump()
+
+    /// The armed citation wash — the **only** part of a citation jump the view
+    /// layer observes, and the only part it needs. See
+    /// ``ReaderCitationJump/Wash``.
+    ///
+    /// Written exclusively by ``publishCitationWash()``, by **assignment** and
+    /// never by an in-place mutation — which is the distinction the whole fix
+    /// turns on. See that method.
+    public private(set) var citationWash = ReaderCitationJump.Wash.none
 
     /// Whether the book-preferences sheet should be presented.
     /// The host (AppFeature) observes this to show ``BookPreferencesSheet``.
@@ -155,8 +174,11 @@ public final class ReaderControlsModel {
         currentTopBlockIndex = clamped
         // A citation jump is waiting on a *measured* landing, not on the seek it
         // asked for. This is the one place a landing exists, so it is the one
-        // place the wash can honestly be armed.
-        citationJump.observe(measuredBlockIndex: clamped)
+        // place the wash can honestly be armed. The request itself is not
+        // observable, so the overwhelmingly common case — no jump open, `observe`
+        // returns at its first `guard` — invalidates nothing at all.
+        citationRequest.observe(measuredBlockIndex: clamped)
+        publishCitationWash()
     }
 
     /// Where the reader has been measured to be, **and in how much chapter**.
@@ -352,25 +374,80 @@ public final class ReaderControlsModel {
     /// deliberately publishes no position of its own: the wash is armed from the
     /// measured landing in ``reportVisibleTopBlock(_:)``, never from this ask.
     ///
+    /// ## REPORTED CONFLICT — nothing in the shipping app calls this
+    ///
+    /// Stated here because WP-READER-03's own commit described "citation jump,
+    /// and a wash that does not lie" without saying so, which reads as shipped
+    /// behaviour. It is not: this method, ``abandonCitationJump()`` and the wash
+    /// they arm have **no production caller**. The acceptance criterion they
+    /// serve ("a citation jump lands within ±1 paragraph of target; the highlight
+    /// wash is asserted via accessibility identifier state") is therefore
+    /// **partially met** — the rule is implemented and pinned against the value
+    /// type and against a rendered block, and no user can reach it.
+    ///
+    /// Why it was not simply wired: the product's citation path is
+    /// `CitationChipView` → `AskMessageView.onJumpToChapter` →
+    /// `AskTheBookModel.jumpToChapter(_ number: Int)` →
+    /// `LibraryFeature/Views/BookDetailView.swift`. That is **chapter-level**
+    /// navigation and carries no block identity, so there is no block index for a
+    /// jump to open a request with; producing one would mean either inventing a
+    /// backend contract field or resolving a citation to a paragraph by text
+    /// search, and neither is this package's decision to make. This lane's write
+    /// root in `AIFeature` is the mini-player presentation only.
+    ///
+    /// A second, narrower gap in the same criterion: the paginated presentation
+    /// (``ReaderPaginatedView``) is not handed a wash source at all, so even a
+    /// wired jump would wash nothing in pages mode.
+    ///
     /// - Parameter blockIndex: the cited block. Clamped into the chapter;
     ///   ignored entirely when the chapter has no blocks.
     public func jumpToCitation(blockIndex: Int) {
         guard !blocks.isEmpty else { return }
         let clamped = max(0, min(blockIndex, blocks.count - 1))
-        citationJump.request(target: clamped, measuredBlockIndex: currentTopBlockIndex)
+        citationRequest.request(target: clamped, measuredBlockIndex: currentTopBlockIndex)
+        publishCitationWash()
         pendingScrollAnchor = clamped
     }
 
     /// Takes the citation wash off after ``ReaderCitationJump/washDuration``.
     /// Called by the view that timed it — nothing here runs a clock.
     public func clearCitationWash() {
-        citationJump.clearWash()
+        citationRequest.clearWash()
+        publishCitationWash()
     }
 
     /// Closes any open citation jump and removes any wash — for a reader who has
     /// left the chapter the citation pointed into.
     public func abandonCitationJump() {
-        citationJump.abandon()
+        citationRequest.abandon()
+        publishCitationWash()
+    }
+
+    /// Copies the request's visible half onto the observable surface — and only
+    /// when it has actually moved.
+    ///
+    /// **An assignment, deliberately, and never an in-place mutation.** That is
+    /// the distinction `READER-WASH-WEDGE` turned on, and it was measured rather
+    /// than assumed (Swift 6, macOS 26 host): the `@Observable` macro's generated
+    /// `_modify` accessor notifies observers around **every** in-place mutation
+    /// without comparing anything, while its `set` accessor does not notify when
+    /// an `Equatable` value is assigned unchanged. `citationRequest.observe(...)`
+    /// is a `mutating` call — an `_modify` — so held on the observable surface it
+    /// republished on every block the reader crossed, including the calls that
+    /// return at their first `guard` because no jump is open.
+    ///
+    /// The guard below is therefore belt-and-braces rather than the load-bearing
+    /// part: with ``ReaderCitationJump/Wash`` `Equatable`, the framework already
+    /// declines to notify on an unchanged assignment. It is kept because it makes
+    /// the invariant local and true independently of both of those facts — a
+    /// `Wash` that stopped being `Equatable` would otherwise start republishing
+    /// silently. What actually holds the invariant is
+    /// `ReaderColumnObservationTests`, which asks the framework what the column's
+    /// body registered rather than trusting either rule.
+    private func publishCitationWash() {
+        let wash = citationRequest.wash
+        guard wash != citationWash else { return }
+        citationWash = wash
     }
 
     // MARK: - Depth / tone labels

@@ -457,6 +457,15 @@ struct ReaderPositionSignalTests {
     /// Move the `onChange(of: controlsModel.measuredPosition)` back onto
     /// `ReaderView` and this is red while the test above stays green — which is
     /// the pair, because the position still has to be observed *somewhere*.
+    ///
+    /// **What it cannot see, said out loud.** This is a type-directed walk of one
+    /// view's reflected tree, so it only answers "does `ReaderView.body` hold a
+    /// `ReaderPosition`". A per-report observable read of a *different* type, one
+    /// level lower, in the column itself, is invisible to it — and that is not
+    /// hypothetical: `READER-WASH-WEDGE` (docs/PerfBudget.md) is exactly that,
+    /// shipped past this test, leaving only an `Int` and a `String` in the tree.
+    /// ``ReaderColumnObservationTests`` covers that half by asking the framework
+    /// what a body registered instead of what it stores.
     @MainActor
     @Test("the screen that builds the reading column does not observe the position")
     func readerScreenDoesNotObserveThePositionItBuildsTheColumnFrom() async throws {
@@ -504,93 +513,5 @@ struct ReaderPositionSignalTests {
         #expect(model.readPercent > 0)
     }
 
-    // MARK: - Fixtures
-
-    /// The reader's pager on an iPhone 17 Pro, in the window: full width, below
-    /// the progress bar and the navigation bar.
-    private static let pager = CGRect(x: 0, y: 141.3, width: 402, height: 732.7)
-
-    /// The `n`th page of that pager, laid out contiguously beside it. `0` is the
-    /// page on screen, `1` the page still to the right, `-1` the page behind.
-    private static func page(_ index: CGFloat) -> CGRect {
-        pager.offsetBy(dx: index * pager.width, dy: 0)
-    }
-
-    /// Three heading-delimited sections: 2, 3 and 3 blocks.
-    private static var sectionedBlocks: [ReaderBlock] {
-        [
-            .heading("Chapter", isChapterTitle: true),
-            .paragraph("Opening paragraph."),
-            .heading("Key Takeaways"),
-            .bullet("One."),
-            .bullet("Two."),
-            .heading("Recap"),
-            .paragraph("Recap paragraph."),
-            .paragraph("Closing paragraph."),
-        ]
-    }
-
-    @MainActor
-    private static func makeModel(_ name: String) throws -> ReaderControlsModel {
-        let key = "test.readerposition.\(name)"
-        let defaults = try #require(UserDefaults(suiteName: key))
-        defaults.removePersistentDomain(forName: key)
-        let model = ReaderControlsModel(
-            chapter: previewChapterRaw,
-            bookId: "b-atomic-habits",
-            variantFamily: .emh,
-            preferences: AppPreferences(defaults: defaults),
-            store: KeyValueStore(defaults: defaults)
-        )
-        #expect(model.blocks.count > 1, "the fixture must have blocks to move between")
-        return model
-    }
-
-    /// A reader that has finished loading its chapter, for reading the view tree
-    /// the screen actually builds. Same construction as `ReaderViewMountingTests`.
-    @MainActor
-    private static func loadedReader(_ suite: String) async -> ReaderModel {
-        let model = ReaderModel(
-            bookId: "b-atomic-habits",
-            chapterNumber: 1,
-            variantFamily: .emh,
-            repository: FakeReaderRepository(),
-            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)),
-            isConnected: { true }
-        )
-        model.load()
-        await waitUntil(timeout: .seconds(5)) {
-            if case .loading = model.phase { return false }
-            return true
-        }
-        // The model is being inspected, not lived in: stop the poll so nothing
-        // moves under the tree being read.
-        model.stopConnectivityWatch()
-        return model
-    }
-
-    /// The first view of type `T` in `value`'s reflected tree, if any.
-    ///
-    /// Same walk as `ReaderViewMountingTests`: SwiftUI containers store the
-    /// views they were built with, so a view that stops being mounted stops
-    /// being findable.
-    private static func firstView<T>(_ type: T.Type, in value: Any, depth: Int = 0) -> T? {
-        firstValue(type, in: value, depth: depth)
-    }
-
-    /// The first value of type `T` anywhere in `value`'s reflected tree.
-    ///
-    /// Not only views: a `.onChange(of:)` modifier stores the value it observes,
-    /// so a distinctly-typed observed value is findable exactly when the screen
-    /// is really observing it. The depth bound keeps a pathological structure
-    /// from turning a failed search into a hang — the reader's tree is wide but
-    /// shallow, and a modifier chain adds one level per modifier.
-    private static func firstValue<T>(_ type: T.Type, in value: Any, depth: Int = 0) -> T? {
-        if let match = value as? T { return match }
-        guard depth < 64 else { return nil }
-        for child in Mirror(reflecting: value).children {
-            if let match = firstValue(type, in: child.value, depth: depth + 1) { return match }
-        }
-        return nil
-    }
+    // Fixtures: ReaderPositionSignalFixtures.swift.
 }

@@ -11,6 +11,7 @@
 import CoreKit
 import Foundation
 import Models
+import os
 import Persistence
 import SwiftUI
 import Testing
@@ -248,15 +249,15 @@ struct ReaderCitationJumpTests {
             "a citation jump must move the reader through the one seek seam"
         )
         #expect(
-            model.citationJump.isWashing == (target == model.currentTopBlockIndex),
+            model.citationWash.isWashing == (target == model.currentTopBlockIndex),
             "nothing may be washed before the column has reported a landing"
         )
 
         model.reportVisibleTopBlock(target)
-        #expect(model.citationJump.washedBlockIndex == target)
+        #expect(model.citationWash.blockIndex == target)
 
         model.clearCitationWash()
-        #expect(model.citationJump.isWashing == false)
+        #expect(model.citationWash.isWashing == false)
     }
 
     /// A jump past the end of the chapter is clamped like every other seek —
@@ -270,7 +271,69 @@ struct ReaderCitationJumpTests {
         model.jumpToCitation(blockIndex: 9_999)
         #expect(model.pendingScrollAnchor == last)
         model.reportVisibleTopBlock(last)
-        #expect(model.citationJump.washedBlockIndex == last)
+        #expect(model.citationWash.blockIndex == last)
+    }
+
+    /// **`READER-WASH-WEDGE`, the model half.** Reading a chapter must not move
+    /// the wash the view layer observes.
+    ///
+    /// The open request moves on every block the reader crosses — that is what
+    /// ``ReaderCitationJump/reportBudget`` is counted in — and it used to live on
+    /// the model as one plain `@Observable` property together with the wash. A
+    /// `mutating` call on such a property goes through the macro's `_modify`
+    /// accessor, which notifies without comparing and does not care that
+    /// ``ReaderCitationJump/observe(measuredBlockIndex:)`` returns at its first
+    /// `guard` when no jump is open. Every crossing report published, and the
+    /// reading column — which read the value to find the washed block — was
+    /// re-created once per block, non-lazily, for as long as somebody read.
+    ///
+    /// **The bound on this test, stated.** It grades the property the view layer
+    /// is given, ``ReaderControlsModel/citationWash``. It does *not* see a view
+    /// reaching past that for something noisier; that is
+    /// `ReaderColumnObservationTests`, which asks the framework what the column's
+    /// body actually registered. Neither covers the other.
+    @MainActor
+    @Test("crossing blocks with no citation open publishes nothing")
+    func anOrdinaryScrollDoesNotPublishTheWash() throws {
+        let model = try ReaderCraftFixtures.controlsModel(suite: "craft.citation.wedge")
+        try #require(model.blocks.count > 2, "the fixture must have blocks to cross")
+
+        let scrollPublished = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.citationWash
+        } onChange: {
+            scrollPublished.withLock { $0 = true }
+        }
+
+        for index in 1 ..< model.blocks.count {
+            model.reportVisibleTopBlock(index)
+        }
+        #expect(
+            scrollPublished.withLock { $0 } == false,
+            "an ordinary scroll invalidated every observer of the wash"
+        )
+
+        // Not vacuous: the same tracking, on the same property, sees a wash that
+        // really is armed. Without this the assertion above would also pass on a
+        // model that had stopped publishing the wash at all.
+        let armPublished = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.citationWash
+        } onChange: {
+            armPublished.withLock { $0 = true }
+        }
+
+        let target = 0
+        try #require(
+            abs(model.currentTopBlockIndex - target) > ReaderCitationJump.paragraphTolerance,
+            "the reader must be far enough away that the jump has a landing to wait for"
+        )
+        model.jumpToCitation(blockIndex: target)
+        model.reportVisibleTopBlock(target)
+        #expect(
+            armPublished.withLock { $0 },
+            "arming the wash published nothing — this lane proves nothing"
+        )
     }
 }
 

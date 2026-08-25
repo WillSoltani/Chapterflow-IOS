@@ -34,13 +34,27 @@ import DesignSystem
 ///
 /// ## What it must not do
 ///
-/// It draws inside the gutter's existing frame and adds nothing to it. The
-/// gutter's height is the number `READER-CHAPTER-TAIL-UNREACHABLE` and its
-/// over-corrected first fix both turn on, and it stays a call to
-/// ``ReaderEndGutter/height(forColumnHeight:)`` — the mark is an overlay, so it
-/// cannot grow the row, move the last block, or change where that block comes
-/// to rest relative to the reading line. `ReaderEndGutterTests` and
-/// `ReaderPositionPathsJourneyTests` both still hold, unchanged.
+/// **It must not touch the row's height, and it must not draw on the prose.**
+///
+/// The height first: the last row's height is the number
+/// `READER-CHAPTER-TAIL-UNREACHABLE` and its over-corrected first fix both turn
+/// on. This mark is a third subview of ``ReaderLastRowLayout``, and that layout
+/// computes the row from the gutter and the block *by index* — the mark is not
+/// an input to `sizeThatFits` at all, so it cannot grow the row, move the last
+/// block, or change where that block comes to rest relative to the reading line.
+/// `ReaderEndGutterTests` and `ReaderPositionPathsJourneyTests` both still hold.
+///
+/// The prose second, and this is why it is a sibling rather than the overlay on
+/// the gutter it shipped as. `ReaderLastRowLayout` places the gutter and the
+/// block **both at the row's top edge**, so a mark centred in the gutter's own
+/// frame sat roughly half a column below the last block's *top* — inside the
+/// block's vertical extent whenever the block was taller than about half a
+/// column, which a long closing paragraph at an accessibility text size
+/// comfortably is. Blocks carry no opaque background (the page colour is on the
+/// column), so it showed through between the lines. Placed by the layout, the
+/// mark starts ``ReaderEndGutter/markClearance`` below the block's measured
+/// bottom edge instead — see
+/// ``ReaderEndGutter/markTop(rowHeight:lastBlockHeight:markHeight:)``.
 ///
 /// Every colour comes from the active ``ReadingAppearance``, so the mark is a
 /// different mark in each of the reader's themes rather than one grey ornament

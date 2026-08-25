@@ -12,7 +12,7 @@
 // committed. A failure here means two things that must look different have
 // stopped looking different — never that a picture drifted.
 //
-// Four questions, and the reason each is asked of pixels rather than a model:
+// Five questions, and the reason each is asked of pixels rather than a model:
 //
 // 1. **Four themes and two reading sizes, eight pictures.** `ReadingThemeTokens`
 //    proves each theme is a distinct *token set* and `AppearanceTests` proves the
@@ -34,6 +34,12 @@
 //    blank page at the end of every chapter — disclosed in `ReaderEndGutter`'s
 //    own documentation as "Not reviewed against DESIGN_LANGUAGE_SPEC", and this
 //    is the lane that closes it.
+// 5. **And the mark is not drawn through the prose.** The first version of it was
+//    an overlay centred in the gutter's frame, and the gutter starts at the same
+//    y as the last block — so past a last block of about half a column the
+//    asterism fell inside the paragraph, behind text that has no opaque
+//    background of its own. `ReaderEndGutterTests` grades the placement rule that
+//    replaced it; only pixels can say that the composition really calls it.
 //
 // Determinism: locale, calendar, time zone, layout direction, colour scheme and
 // render scale all come from `CFSnapshotVariant`. No clock, no network, no
@@ -113,11 +119,11 @@ struct ReaderCraftSnapshotTests {
     /// one.
     ///
     /// The comparison is the shipped composition — `ReaderLastRowLayout` over
-    /// the gutter and the last block — against the same composition with the
-    /// gutter replaced by a plain spacer of the identical height. Those two are
-    /// the same picture exactly when the gutter draws nothing, which is what
-    /// `ReaderEndGutter` shipped as: `Color.clear`, a full column of empty page
-    /// after the last word of every chapter.
+    /// the gutter, the last block and the chapter-end mark — against the same
+    /// composition with the mark left out, which reserves the identical height
+    /// and draws nothing in it. Those two are the same picture exactly when the
+    /// tail is blank, which is what `ReaderEndGutter` shipped as: `Color.clear`,
+    /// a full column of empty page after the last word of every chapter.
     ///
     /// Deliberately stated as a *distinction from blank* rather than as a
     /// reference image: it survives a restyle of the mark, and it cannot be
@@ -127,10 +133,10 @@ struct ReaderCraftSnapshotTests {
         try await runner().assertRendersDistinctly(
             [
                 CFSnapshotCase("chapter-tail-as-shipped") {
-                    Self.chapterTail(gutter: { AnyView(ReaderEndGutter()) })
+                    Self.chapterTail(drawsMark: true)
                 },
                 CFSnapshotCase("chapter-tail-as-blank-column") {
-                    Self.chapterTail(gutter: { AnyView(Self.blankGutter) })
+                    Self.chapterTail(drawsMark: false)
                 },
             ],
             variant: .light,
@@ -193,25 +199,141 @@ struct ReaderCraftSnapshotTests {
     /// so a lane built on it would have passed on the day the mark was deleted.
     /// The fixed frame stands in for the scrolling column, and
     /// `containerRelativeFrame` resolves against it.
-    private static func chapterTail(gutter: () -> AnyView) -> some View {
+    private static func chapterTail(drawsMark: Bool) -> some View {
         ReaderLastRowLayout {
-            gutter()
+            ReaderEndGutter()
             Text(verbatim: "…and that is how a small habit compounds.")
                 .padding(.horizontal, .cfSpacing24)
+            if drawsMark { ReaderChapterEndMark() }
         }
         .frame(width: columnSize.width, height: columnSize.height)
         .environment(\.readerAppearance, appearance(for: .paper))
         .background(ReadingThemeTokens.tokens(for: .paper).pageBg)
     }
 
-    /// A gutter that reserves exactly the shipped height and draws nothing —
-    /// the "blank column" this lane exists to rule out.
-    private static var blankGutter: some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .containerRelativeFrame(.vertical) { columnHeight, _ in
-                ReaderEndGutter.height(forColumnHeight: columnHeight)
+    // MARK: - A tall last block, and the prose the mark used to be drawn through
+
+    /// A closing paragraph of a height a real one reaches at an accessibility
+    /// text size: taller than half the column, which is the threshold past which
+    /// a mark centred in the gutter's own frame falls inside the block.
+    private static let tallLastBlockHeight: CGFloat = 300
+
+    /// The shipped tail with a `tallLastBlockHeight` last block, and — when
+    /// `markCentredInTheGutter` — the composition this replaced: the mark as an
+    /// overlay on the gutter, centred in the gutter's frame, with the block laid
+    /// over it from the same top edge.
+    ///
+    /// The second one is a **regression witness**, not a second design. It is
+    /// here so the lane below has something to be different *from*: restore the
+    /// overlay and the two stop differing.
+    private static func tallChapterTail(markCentredInTheGutter: Bool) -> some View {
+        Group {
+            if markCentredInTheGutter {
+                ZStack(alignment: .top) {
+                    ReaderEndGutter().overlay { ReaderChapterEndMark() }
+                    tallLastBlock
+                }
+            } else {
+                ReaderLastRowLayout {
+                    ReaderEndGutter()
+                    tallLastBlock
+                    ReaderChapterEndMark()
+                }
             }
+        }
+        .frame(width: columnSize.width, height: columnSize.height, alignment: .top)
+        .environment(\.readerAppearance, appearance(for: .paper))
+        .background(ReadingThemeTokens.tokens(for: .paper).pageBg)
+    }
+
+    /// Prose that really fills its `tallLastBlockHeight`, rather than a spacer of
+    /// that height: the defect is ink drawn *between the lines* of a paragraph,
+    /// so the paragraph has to have lines.
+    private static var tallLastBlock: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            ForEach(0 ..< 12, id: \.self) { line in
+                Text(verbatim: "the closing paragraph, line \(line)")
+            }
+        }
+        .frame(width: columnSize.width - CGFloat.cfSpacing24 * 2, height: tallLastBlockHeight, alignment: .top)
+        .padding(.horizontal, .cfSpacing24)
+    }
+
+    /// A tall last block must not have the chapter-end mark drawn through it.
+    ///
+    /// **The defect, rendered.** `ReaderLastRowLayout` places the gutter and the
+    /// block both at the row's top edge, so a mark centred in the gutter's own
+    /// frame sits roughly `height(forColumnHeight:) / 2` below the last block's
+    /// *top* — inside the block whenever the block is taller than about half a
+    /// column, which a nine-line closing paragraph at an accessibility text size
+    /// clears comfortably. Subview order draws it behind the prose, and blocks
+    /// carry no opaque background (the page colour is on the column), so it shows
+    /// through between the lines. This lane's acceptance names AX3 and "no
+    /// clipped/overlapping text".
+    ///
+    /// **Why it is stated as a distinction from the old composition.** The frame
+    /// is cropped to the prose band — the block's own `tallLastBlockHeight` — so
+    /// what is compared is *what is drawn on the paragraph*. The shipped
+    /// composition draws nothing there; the overlay composition draws the
+    /// asterism and its rule there. Restore the overlay and the two become one
+    /// picture.
+    ///
+    /// It is the rendered half. The exact half is
+    /// `ReaderEndGutterTests.theEndMarkStaysBelowTheLastBlock`, which runs the
+    /// production placement rule over a sweep of block heights; neither is
+    /// sufficient alone, because arithmetic cannot see a composition change and
+    /// two renders cannot cover every height.
+    @Test("the chapter-end mark is not drawn through a tall last block")
+    func theEndMarkStaysOffTheProseOfATallLastBlock() async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("tall-tail-prose-band-as-shipped") {
+                    Self.tallChapterTail(markCentredInTheGutter: false)
+                        .frame(width: Self.columnSize.width, height: Self.tallLastBlockHeight, alignment: .top)
+                        .clipped()
+                },
+                CFSnapshotCase("tall-tail-prose-band-with-the-mark-over-it") {
+                    Self.tallChapterTail(markCentredInTheGutter: true)
+                        .frame(width: Self.columnSize.width, height: Self.tallLastBlockHeight, alignment: .top)
+                        .clipped()
+                },
+            ],
+            variant: .light,
+            size: CGSize(width: Self.columnSize.width, height: Self.tallLastBlockHeight),
+            // The same floor, and for the same reason, as
+            // ``chapterTailIsDesignedRatherThanBlank``: what separates these two
+            // is one printer's mark, ~130 px of ink at this harness's 1x scale,
+            // and the standard bar would be asking an ornament to cover a percent
+            // of a page.
+            minimumDivergence: 0.0005
+        )
+    }
+
+    /// And the other side of it: pushing the mark off the prose must not be a
+    /// quiet way of deleting it. With the same tall block, the shipped tail still
+    /// differs from a tail with no mark at all — so the mark is drawn, below the
+    /// last line, inside the row.
+    @Test("a tall last block still gets a chapter-end mark, below its last line")
+    func theEndMarkIsStillDrawnBelowATallLastBlock() async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("tall-tail-as-shipped") {
+                    Self.tallChapterTail(markCentredInTheGutter: false)
+                },
+                CFSnapshotCase("tall-tail-with-no-mark") {
+                    ReaderLastRowLayout {
+                        ReaderEndGutter()
+                        Self.tallLastBlock
+                    }
+                    .frame(width: Self.columnSize.width, height: Self.columnSize.height, alignment: .top)
+                    .environment(\.readerAppearance, Self.appearance(for: .paper))
+                    .background(ReadingThemeTokens.tokens(for: .paper).pageBg)
+                },
+            ],
+            variant: .light,
+            size: Self.columnSize,
+            minimumDivergence: 0.0005
+        )
     }
 
     // MARK: - Four themes, two sizes, eight different pages
@@ -348,7 +470,7 @@ struct ReaderCraftSnapshotTests {
         return ReaderBlockListView(
             blocks: Array(sampleBlocks.prefix(3)),
             appearance: appearance,
-            washedBlockIndex: washedBlockIndex
+            wash: .fixed(washedBlockIndex)
         )
         .environment(\.readerAppearance, appearance)
         .background(ReadingThemeTokens.tokens(for: .light).pageBg)
