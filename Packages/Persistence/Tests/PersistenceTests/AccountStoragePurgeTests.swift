@@ -43,7 +43,11 @@ struct AccountStoragePurgeTests {
         suite.set("granted", forKey: AccountErasureRegistry.analyticsConsentKey(namespace: namespace))
         suite.set("other", forKey: "account.some-other-namespace.readerTheme")
 
-        let purge = AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite])
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
+        )
         let cleared = await purge.purge(storageNamespace: namespace)
 
         #expect(cleared)
@@ -72,7 +76,11 @@ struct AccountStoragePurgeTests {
         let suite = try #require(
             UserDefaults(suiteName: "test.storagepurge.iso.\(UUID().uuidString)")
         )
-        let purge = AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite])
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
+        )
         #expect(await purge.purge(storageNamespace: "account-v1-gone"))
 
         let keptRoot = root.appending(path: "account-v1-kept", directoryHint: .isDirectory)
@@ -88,12 +96,83 @@ struct AccountStoragePurgeTests {
         let suite = try #require(
             UserDefaults(suiteName: "test.storagepurge.invalid.\(UUID().uuidString)")
         )
-        let purge = AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite])
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
+        )
 
         // Refused, and reported as still owed rather than quietly settled.
         #expect(await purge.purge(storageNamespace: "../escape") == false)
         #expect(await purge.purge(storageNamespace: "") == false)
         #expect(FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))
+    }
+
+    /// The namespace directory is not the whole account. What the account
+    /// published into the shared App Group is addressed by the group
+    /// identifier, so a launch that removed only the namespace left the widget
+    /// snapshot — the streak, the due-review count, the continue-reading book —
+    /// on a device whose owner had been told the account was deleted.
+    @Test("the purge a launch inherits clears the App Group too")
+    func inheritedPurgeClearsTheAppGroup() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespace = "account-v1-appgroup"
+        let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
+        _ = try await loader.load(storageNamespace: namespace)
+
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        await group.writer.publishImmediately(SharedAppStateSnapshot(
+            streakDays: 12,
+            continueBookId: "atomic-habits",
+            continueBookTitle: "Atomic Habits",
+            continueChapterNumber: 3,
+            dueReviewCount: 7
+        ))
+        group.outbox.write(PendingExtensionItem(kind: .text, text: "a saved passage"))
+        #expect(group.reader.load().continueBookTitle == "Atomic Habits")
+
+        let suite = try #require(
+            UserDefaults(suiteName: "test.storagepurge.appgroup.\(UUID().uuidString)")
+        )
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
+        )
+        #expect(await purge.purge(storageNamespace: namespace))
+
+        #expect(group.reader.load().continueBookId == nil)
+        #expect(group.reader.load().streakDays == 0)
+        #expect(group.reader.load().dueReviewCount == 0)
+        #expect(group.outbox.readAll().isEmpty)
+        #expect(group.widgets.reloadCount == 1)
+    }
+
+    /// The debt is settled on a measurement of the WHOLE account. An App Group
+    /// this launch cannot address is not an App Group it cleared, so the debt
+    /// stays owed and the next launch tries again.
+    @Test("an unreachable App Group keeps the purge owed")
+    func unreachableAppGroupKeepsTheDebtOwed() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = try #require(
+            UserDefaults(suiteName: "test.storagepurge.unreachable.\(UUID().uuidString)")
+        )
+        let unreachable = AppGroupAccountPurge(
+            sharedState: SharedStateWriter(
+                suiteName: "test.storagepurge.unreachable.writer.\(UUID().uuidString)",
+                debounceInterval: 0
+            ),
+            staging: nil,
+            containerRoot: nil,
+            widgets: WidgetRefreshSpy()
+        )
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [suite], appGroup: unreachable
+        )
+
+        #expect(await purge.purge(storageNamespace: "account-v1-unreachable") == false)
     }
 
     @Test("a namespace with nothing left on disk is clear, not owed forever")
@@ -104,7 +183,11 @@ struct AccountStoragePurgeTests {
         let suite = try #require(
             UserDefaults(suiteName: "test.storagepurge.clean.\(UUID().uuidString)")
         )
-        let purge = AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite])
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
+        )
         #expect(await purge.purge(storageNamespace: "account-v1-never-existed"))
     }
 }

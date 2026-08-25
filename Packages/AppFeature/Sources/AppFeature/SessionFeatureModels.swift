@@ -27,6 +27,10 @@ final class SessionFeatureModels {
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
+        // A previous account's deletion SEALS the shared-state writer so a
+        // publish already in flight cannot republish what the purge removed.
+        // This session is a different account, and its widgets are its own.
+        Task { await SharedStateWriter.shared.resumePublishing() }
         reviews = ReviewsModel(
             repository: graph.reviewsRepository,
             workPermit: graph.permit,
@@ -58,7 +62,14 @@ final class SessionFeatureModels {
             // `UserDefaults` namespace — and can reach no other account's.
             accountErasure: LiveAccountErasure(
                 resources: graph.persistence,
-                downloads: graph.downloadManager
+                downloads: graph.downloadManager,
+                // WP-ACCOUNT-02 round 3: the stores the namespace does NOT
+                // address — the App Group the widgets and the Share/Action
+                // extensions share with the app. Without this the purge left a
+                // deleted account's streak, next review and continue-reading
+                // book in the group, and the home-screen widget could go on
+                // rendering them.
+                appGroup: .production()
             ),
             // Carries the confirmed outcome across the sign-out boundary to the
             // signed-out entry surface, which `AuthFlowModel` reads once.

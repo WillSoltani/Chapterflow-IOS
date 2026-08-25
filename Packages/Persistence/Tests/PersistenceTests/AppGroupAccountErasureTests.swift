@@ -1,0 +1,280 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import Persistence
+
+/// WP-ACCOUNT-02 round 3 — the App Group half of a deletion the app called
+/// complete.
+///
+/// The purge swept the account's `storageNamespace`: its private store, its
+/// downloads, its `account.<namespace>.` defaults. None of that addresses the
+/// App Group, and the App Group is where the account's reading data goes to be
+/// READ BY THE HOME SCREEN — the streak, the due-review count, the daily goal
+/// ring and the book, chapter and progress of the continue-reading card, plus
+/// whatever the Share and Action extensions staged for import. So a deletion
+/// the user confirmed, and that reported "its data removed from this device",
+/// left that content in place with a widget still able to render it.
+@Suite("App Group account erasure")
+@MainActor
+struct AppGroupAccountErasureTests {
+
+    private func makeRoot() -> URL {
+        FileManager.default.temporaryDirectory.appending(
+            path: "cf-appgroup-erasure-\(UUID().uuidString)"
+        )
+    }
+
+    /// The account's App Group content, written the way the app writes it.
+    private func fillAppGroup(_ group: HermeticAppGroup) async throws {
+        await group.writer.publishImmediately(SharedAppStateSnapshot(
+            streakDays: 41,
+            longestStreak: 60,
+            streakShieldsHeld: 2,
+            streakAtRisk: true,
+            continueBookId: "deep-work",
+            continueBookTitle: "Deep Work",
+            continueBookCoverEmoji: "🧠",
+            continueBookCoverColor: "#3A86FF",
+            continueChapterNumber: 7,
+            continueProgress: 0.42,
+            dueReviewCount: 9,
+            dailyGoalMinutes: 30,
+            goalProgressMinutes: 12,
+            lastUpdated: Date(timeIntervalSince1970: 1_800_000_000)
+        ))
+        group.outbox.write(PendingExtensionItem(
+            kind: .link,
+            text: "https://example.com/an-article-the-reader-saved",
+            userNote: "read this next",
+            sourceTitle: "Saved from Safari"
+        ))
+        for key in AppGroupAccountKeys.intentArtifacts {
+            group.suite.set(11, forKey: key)
+        }
+        for name in AppGroupContainerPaths.storeFiles(
+            AppGroupContainerPaths.widgetSnapshotStore
+        ) + AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.sharedMainStore) {
+            try Data("rows".utf8).write(to: group.url(name))
+        }
+        let downloads = group.url(AppGroupContainerPaths.sharedDownloadsDirectory)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: downloads.appending(path: "chapter-7.m4a"))
+    }
+
+    // MARK: - The purge
+
+    @Test("a confirmed deletion leaves the account nothing in the App Group")
+    func deletionClearsEveryAppGroupSurface() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
+        let resources = try await loader.load(storageNamespace: "appgroup-erasure-a")
+        try await fillAppGroup(group)
+
+        // The content really is there before the purge, so what follows is a
+        // measurement and not an empty App Group asserting about itself.
+        #expect(group.reader.load().continueBookTitle == "Deep Work")
+        #expect(group.outbox.readAll().count == 1)
+
+        // What the widgets could still read at the moment the erasure asked the
+        // system to re-render them.
+        var atReload: SharedAppStateSnapshot?
+        var stagedAtReload: Int?
+        group.widgets.onReload = {
+            atReload = group.reader.load()
+            stagedAtReload = group.outbox.readAll().count
+        }
+
+        let erasure = LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloadsForAppGroup(),
+            appGroup: group.purge,
+            defaultsSuites: [group.suite]
+        )
+        let receipt = await erasure.eraseAccountData(accountID: "account-a")
+
+        #expect(receipt.isComplete)
+        #expect(Set(receipt.erased).isSuperset(of: Set(AccountErasureRegistry.appGroupBacked)))
+        #expect(receipt.failed.isEmpty)
+
+        // The widget snapshot.
+        let after = group.reader.load()
+        #expect(after.continueBookId == nil)
+        #expect(after.continueBookTitle == nil)
+        #expect(after.continueChapterNumber == nil)
+        #expect(after.continueProgress == nil)
+        #expect(after.streakDays == 0)
+        #expect(after.longestStreak == 0)
+        #expect(after.dueReviewCount == 0)
+        #expect(after.goalProgressMinutes == 0)
+        #expect(after.dailyGoalMinutes == DailyGoalStore.defaultGoalMinutes)
+        #expect(after.lastUpdated == .distantPast)
+        for key in SharedStateKeys.all {
+            #expect(group.suite.object(forKey: key) == nil)
+        }
+
+        // What the extensions and the external surfaces staged.
+        #expect(group.outbox.readAll().isEmpty)
+        for key in AppGroupAccountKeys.intentArtifacts {
+            #expect(group.suite.object(forKey: key) == nil)
+        }
+
+        // The files.
+        #expect(!group.exists(AppGroupContainerPaths.widgetSnapshotStore))
+        #expect(!group.exists("\(AppGroupContainerPaths.widgetSnapshotStore)-wal"))
+        #expect(!group.exists("\(AppGroupContainerPaths.widgetSnapshotStore)-shm"))
+        #expect(!group.exists(AppGroupContainerPaths.sharedMainStore))
+        #expect(!group.exists("\(AppGroupContainerPaths.sharedMainStore)-wal"))
+        #expect(!group.exists(AppGroupContainerPaths.sharedDownloadsDirectory))
+
+        // The widget was told to re-render — once — and by then there was
+        // nothing of this account left for it to render. A reload asked for
+        // before the removals would have put the deleted account's book back on
+        // the home screen for another timeline.
+        #expect(group.widgets.reloadCount == 1)
+        #expect(atReload?.continueBookId == nil)
+        #expect(atReload?.streakDays == 0)
+        #expect(stagedAtReload == 0)
+    }
+
+    @Test("the widget's continue-reading row is deleted, not only its keys")
+    func continueRecordRowsAreDeleted() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let container = try AppGroupSnapshotContainer.make(inMemory: true)
+        await group.writer.configure(snapshotContainer: container)
+        await group.writer.publishImmediately(SharedAppStateSnapshot(
+            continueBookId: "b1",
+            continueBookTitle: "Book One",
+            continueChapterNumber: 4,
+            continueProgress: 0.25
+        ))
+        #expect(try container.mainContext.fetchCount(
+            FetchDescriptor<AppGroupContinueRecord>()
+        ) == 1)
+
+        let outcome = await group.purge.purge()
+
+        #expect(outcome.isComplete)
+        #expect(try container.mainContext.fetchCount(
+            FetchDescriptor<AppGroupContinueRecord>()
+        ) == 0)
+    }
+
+    /// The window the sweep alone could not close. `EngagementRepository` hands
+    /// a fresh snapshot to an unstructured `Task` as soon as a dashboard fetch
+    /// succeeds, and `publish(_:)` holds it behind a half-second debounce — so a
+    /// fetch that completed just before the user confirmed the deletion could
+    /// republish the deleted account's streak and book into the App Group after
+    /// the purge had reported it clear, and the widget would render it.
+    @Test("a publish in flight cannot put the deleted account's book back")
+    func aLatePublishCannotRepublishTheDeletedAccount() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let debounced = SharedStateWriter(suiteName: group.suiteName, debounceInterval: 60)
+        let purge = AppGroupAccountPurge(
+            sharedState: debounced,
+            staging: group.suite,
+            containerRoot: group.containerRoot,
+            widgets: group.widgets
+        )
+        // The publish the dashboard fetch made, still pending.
+        await debounced.publish(SharedAppStateSnapshot(
+            streakDays: 41, continueBookId: "deep-work",
+            continueBookTitle: "Deep Work", continueChapterNumber: 7
+        ))
+
+        #expect(await purge.purge().isComplete)
+
+        // The pending flush is cancelled, and a publish that lands afterwards —
+        // the Task that was already scheduled — writes nothing.
+        await debounced.publishImmediately(SharedAppStateSnapshot(
+            streakDays: 41, continueBookId: "deep-work",
+            continueBookTitle: "Deep Work", continueChapterNumber: 7
+        ))
+        await debounced.updateGoalState(goalMinutes: 30, progressMinutes: 12)
+
+        let after = group.reader.load()
+        #expect(after.continueBookId == nil)
+        #expect(after.continueBookTitle == nil)
+        #expect(after.streakDays == 0)
+        #expect(after.goalProgressMinutes == 0)
+
+        // And the next account publishes normally: the seal belongs to the
+        // deleted account, not to the app.
+        await debounced.resumePublishing()
+        await debounced.publishImmediately(SharedAppStateSnapshot(
+            streakDays: 1, continueBookId: "next-account-book",
+            continueBookTitle: "A New Book", continueChapterNumber: 1
+        ))
+        #expect(group.reader.load().continueBookId == "next-account-book")
+    }
+
+    /// The same rule the download store is held to: a store this process cannot
+    /// ask about is never reported as a store it cleared.
+    @Test("an App Group this process cannot address is reported unerased")
+    func anUnreachableAppGroupIsNotReportedErased() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
+        let resources = try await loader.load(storageNamespace: "appgroup-erasure-unreachable")
+        let unreachable = AppGroupAccountPurge(
+            sharedState: SharedStateWriter(
+                suiteName: "test.appgroup.unreachable.\(UUID().uuidString)",
+                debounceInterval: 0
+            ),
+            staging: nil,
+            containerRoot: nil,
+            widgets: WidgetRefreshSpy()
+        )
+
+        let outcome = await unreachable.purge()
+        #expect(!outcome.isComplete)
+        #expect(Set(outcome.failed) == Set(AccountErasureRegistry.appGroupBacked))
+        #expect(outcome.erased.isEmpty)
+
+        let receipt = await LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloadsForAppGroup(),
+            appGroup: unreachable,
+            defaultsSuites: [try #require(
+                UserDefaults(suiteName: "test.appgroup.unreachable.suite.\(UUID().uuidString)")
+            )]
+        ).eraseAccountData(accountID: "account-a")
+        #expect(!receipt.isComplete)
+        #expect(Set(receipt.failed) == Set(AccountErasureRegistry.appGroupBacked))
+    }
+
+    /// The hermetic groups above prove the purge works; this proves the
+    /// production one is pointed at the App Group the widgets and extensions
+    /// actually share, rather than at a suite only the tests can see.
+    @Test("the production purge addresses the real App Group")
+    func productionPurgeAddressesTheRealGroup() throws {
+        let staging = try #require(AppGroupAccountPurge.productionStagingSuite())
+        let probe = "test.appgroup.production-probe.\(UUID().uuidString)"
+        let direct = try #require(UserDefaults(suiteName: AppGroup.identifier))
+        direct.set("visible", forKey: probe)
+        defer { direct.removeObject(forKey: probe) }
+
+        #expect(staging.string(forKey: probe) == "visible")
+        if let root = AppGroupAccountPurge.productionContainerRoot() {
+            #expect(root.path(percentEncoded: false).contains(AppGroup.identifier))
+        }
+    }
+}
+
+// MARK: - Stub
+
+/// Downloads that are already gone: this suite is about the App Group, and a
+/// download store that answered otherwise would fail the receipt for a reason
+/// these tests are not making.
+private final class StubDownloadsForAppGroup: DownloadInfoProviding, @unchecked Sendable {
+    func downloadedBooks(userId: String) async -> [DownloadedBookInfo] { [] }
+    func storedDownloads(userId: String) async -> [DownloadedBookInfo] { [] }
+    func totalUsedBytes(userId: String) async -> Int64 { 0 }
+    func isDownloaded(bookId: String, userId: String) async -> Bool { false }
+    func deleteBookDownload(bookId: String, userId: String) async throws {}
+    func deleteAllBookDownloads(userId: String) async throws {}
+}

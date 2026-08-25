@@ -26,7 +26,9 @@ struct AccountErasureTests {
 
     @Test("every account-owned store is claimed by exactly one erasure mechanism")
     func everyStoreHasAnEraser() {
-        let claimed = AccountErasureRegistry.storeBacked + AccountErasureRegistry.externallyBacked
+        let claimed = AccountErasureRegistry.storeBacked
+            + AccountErasureRegistry.externallyBacked
+            + AccountErasureRegistry.appGroupBacked
         #expect(Set(claimed) == Set(AccountLocalStore.allCases))
         #expect(claimed.count == AccountLocalStore.allCases.count)
     }
@@ -128,9 +130,12 @@ struct AccountErasureTests {
         ))
         try context.save()
 
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
         let erasure = LiveAccountErasure(
             resources: resources,
             downloads: StubDownloads(),
+            appGroup: group.purge,
             defaultsSuites: [try #require(UserDefaults(suiteName: "test.erasure.count"))]
         )
         #expect(erasure.unsyncedWriteCount(accountID: "account-a") == 3)
@@ -149,8 +154,13 @@ struct AccountErasureTests {
         defaults.set("granted", forKey: AccountErasureRegistry.analyticsConsentKey(namespace: namespace))
         defaults.set("other", forKey: "account.some-other-namespace.readerTheme")
 
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
         let ok = LiveAccountErasure(
-            resources: resources, downloads: StubDownloads(), defaultsSuites: [defaults]
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [defaults]
         )
         let receipt = await ok.eraseAccountData(accountID: "account-a")
         #expect(receipt.isComplete)
@@ -164,7 +174,10 @@ struct AccountErasureTests {
         #expect(defaults.string(forKey: "account.some-other-namespace.readerTheme") == "other")
 
         let failing = LiveAccountErasure(
-            resources: resources, downloads: StubDownloads(failing: true), defaultsSuites: [defaults]
+            resources: resources,
+            downloads: StubDownloads(failing: true),
+            appGroup: group.purge,
+            defaultsSuites: [defaults]
         )
         let partial = await failing.eraseAccountData(accountID: "account-a")
         #expect(!partial.isComplete)
@@ -179,9 +192,13 @@ struct AccountErasureTests {
     /// one suite left the other account's reading tone, theme, font scale, audio
     /// speed and daily goal on the device — while reporting a cleared one.
     ///
-    /// Nothing is injected here on purpose: the stores are built exactly as a
-    /// session builds them, and the erasure exactly as the composition root
-    /// builds it.
+    /// Nothing about the DEFAULTS is injected here on purpose: the stores are
+    /// built exactly as a session builds them, and the erasure resolves its
+    /// suites exactly as the composition root leaves it to. The App Group is
+    /// hermetic — a test must not erase the real device's widget snapshot — and
+    /// the production App Group wiring is pinned separately by
+    /// `AppGroupAccountErasureTests.productionPurgeAddressesTheRealGroup` and by
+    /// AppFeature's composition guard.
     @Test("the production erasure reaches the defaults the account really writes")
     @MainActor
     func productionErasureReachesTheRealDefaultsSuite() async throws {
@@ -217,7 +234,13 @@ struct AccountErasureTests {
         // by SettingsFeature's `AccountLifecycleWireContractTests`.
         UserDefaults.standard.set("granted", forKey: consentKey)
 
-        let erasure = LiveAccountErasure(resources: resources, downloads: StubDownloads())
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let erasure = LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge
+        )
         let receipt = await erasure.eraseAccountData(accountID: "account-a")
 
         // Re-read through the same stores a next session would use.
@@ -247,8 +270,13 @@ struct AccountErasureTests {
         )
         stubborn.set("kept", forKey: "account.\(namespace).readerTheme")
 
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
         let erasure = LiveAccountErasure(
-            resources: resources, downloads: StubDownloads(), defaultsSuites: [stubborn]
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [stubborn]
         )
         let receipt = await erasure.eraseAccountData(accountID: "account-a")
 
@@ -271,9 +299,12 @@ struct AccountErasureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
         let resources = try await loader.load(storageNamespace: "account-erasure-dl")
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
         let erasure = LiveAccountErasure(
             resources: resources,
             downloads: SilentlyFailingDownloads(),
+            appGroup: group.purge,
             defaultsSuites: [try #require(
                 UserDefaults(suiteName: "test.erasure.dl.\(UUID().uuidString)")
             )]
@@ -293,9 +324,12 @@ struct AccountErasureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
         let resources = try await loader.load(storageNamespace: "account-erasure-nodl")
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
         let erasure = LiveAccountErasure(
             resources: resources,
             downloads: nil,
+            appGroup: group.purge,
             defaultsSuites: [try #require(UserDefaults(suiteName: "test.erasure.nodl"))]
         )
         let receipt = await erasure.eraseAccountData(accountID: "account-a")

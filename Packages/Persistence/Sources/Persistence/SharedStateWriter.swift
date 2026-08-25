@@ -23,6 +23,30 @@ public enum SharedStateKeys {
     public static let continueChapterNumber   = "shared.continueChapterNumber"
     public static let continueProgress        = "shared.continueProgress"
     public static let lastUpdated             = "shared.lastUpdated"
+
+    /// Every key ``SharedStateWriter`` can write.
+    ///
+    /// An account erasure removes this list, so it has to BE the list: a
+    /// `shared.` key declared above and left out here would survive a deletion
+    /// that told the user the device was cleared, and the widget that reads it
+    /// would go on rendering the deleted account's data.
+    /// `AppGroupSurfaceGuardTests` fails when the two disagree.
+    public static let all: [String] = [
+        streakDays,
+        longestStreak,
+        streakShieldsHeld,
+        streakAtRisk,
+        dueReviewCount,
+        dailyGoalMinutes,
+        goalProgressMinutes,
+        continueBookId,
+        continueBookTitle,
+        continueBookCoverEmoji,
+        continueBookCoverColor,
+        continueChapterNumber,
+        continueProgress,
+        lastUpdated,
+    ]
 }
 
 // MARK: - SharedStateWriter
@@ -68,6 +92,10 @@ public actor SharedStateWriter {
     private var pendingSnapshot: SharedAppStateSnapshot = SharedAppStateSnapshot()
     private var debounceTask: Task<Void, Never>?
 
+    /// Set by ``eraseSharedState()`` and cleared by ``resumePublishing()``.
+    /// While it is set this writer publishes nothing — see ``eraseSharedState()``.
+    private var isSealed = false
+
     // MARK: Init
 
     /// Creates a writer backed by the given `UserDefaults` suite name.
@@ -97,6 +125,7 @@ public actor SharedStateWriter {
     /// Rapid successive calls within ``debounceInterval`` are coalesced into a
     /// single flush.
     public func publish(_ snapshot: SharedAppStateSnapshot) {
+        guard !isSealed else { return }
         pendingSnapshot = snapshot
         scheduleDebouncedFlush()
     }
@@ -108,6 +137,7 @@ public actor SharedStateWriter {
     /// triggering a full dashboard refresh. Uses an immediate flush (no debounce)
     /// because goal changes are infrequent and must be reflected in widgets at once.
     public func updateGoalState(goalMinutes: Int, progressMinutes: Int) async {
+        guard !isSealed else { return }
         let snapped = DailyGoalStore.tiers.min(by: { abs($0 - goalMinutes) < abs($1 - goalMinutes) })
             ?? DailyGoalStore.defaultGoalMinutes
         pendingSnapshot.dailyGoalMinutes = snapped
@@ -123,10 +153,74 @@ public actor SharedStateWriter {
     /// Use for app-resign-active or background-task deadlines where you must
     /// persist before the process is suspended.
     public func publishImmediately(_ snapshot: SharedAppStateSnapshot) async {
+        guard !isSealed else { return }
         pendingSnapshot = snapshot
         debounceTask?.cancel()
         debounceTask = nil
         await flush()
+    }
+
+    // MARK: - Account erasure
+
+    /// Removes every value this writer publishes, and stops it publishing them
+    /// again until a new session begins.
+    ///
+    /// Called by the App Group half of an account erasure. Removing the keys is
+    /// not enough on its own: `publish(_:)` holds the last snapshot in memory
+    /// behind a half-second debounce, and `EngagementRepository` hands a fresh
+    /// snapshot to an unstructured `Task` the moment a dashboard fetch
+    /// succeeds. Either one landing after the sweep would put the deleted
+    /// account's book, streak and goal straight back into the App Group the
+    /// purge had just reported clear. So this cancels the pending flush, drops
+    /// the snapshot it was holding, and seals the writer.
+    ///
+    /// The seal is lifted by ``resumePublishing()``, which session composition
+    /// calls when it builds the models for a new account — so the account after
+    /// this one publishes normally.
+    ///
+    /// Returns whether a RE-READ found the values gone, not whether the removal
+    /// loop ran.
+    public func eraseSharedState() -> Bool {
+        debounceTask?.cancel()
+        debounceTask = nil
+        pendingSnapshot = SharedAppStateSnapshot()
+        isSealed = true
+        for key in SharedStateKeys.all {
+            defaults.removeObject(forKey: key)
+        }
+        let recordsCleared = eraseContinueRecords()
+        let keysCleared = SharedStateKeys.all.allSatisfy {
+            defaults.object(forKey: $0) == nil
+        }
+        return keysCleared && recordsCleared
+    }
+
+    /// Lets this writer publish again, for a session that is not the erased
+    /// account's.
+    public func resumePublishing() {
+        isSealed = false
+    }
+
+    /// Deletes the continue-reading rows this writer wrote, and re-reads.
+    ///
+    /// A writer with no configured container wrote no rows through this
+    /// instance; the store FILE is removed by ``AppGroupAccountPurge``, which
+    /// does not need the container to be configured to reach it.
+    private func eraseContinueRecords() -> Bool {
+        guard let container = snapshotContainer else { return true }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        guard let existing = try? context.fetch(
+            FetchDescriptor<AppGroupContinueRecord>()
+        ) else {
+            return false
+        }
+        for record in existing {
+            context.delete(record)
+        }
+        guard (try? context.save()) != nil else { return false }
+        let remaining = try? context.fetch(FetchDescriptor<AppGroupContinueRecord>())
+        return remaining?.isEmpty ?? false
     }
 
     // MARK: - Private

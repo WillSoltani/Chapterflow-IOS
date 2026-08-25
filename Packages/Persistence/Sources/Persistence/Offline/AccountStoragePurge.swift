@@ -15,8 +15,15 @@ import Foundation
 /// So this takes the one path that needs none of them: the account's whole
 /// namespace directory — its private SwiftData store and its Downloads file
 /// store, and therefore every row and every byte in them — is removed outright,
-/// followed by the `UserDefaults` keys the namespace owns. That covers every
-/// case of ``AccountLocalStore``.
+/// followed by the `UserDefaults` keys the namespace owns.
+///
+/// The namespace is not the whole account, though. What the account published
+/// into the shared App Group — the widget snapshot, and what the Share/Action
+/// extensions staged — is addressed by the group identifier, not by the
+/// namespace, so a directory removal cannot reach it and an interrupted
+/// deletion would leave the home-screen widget rendering the deleted account's
+/// book. ``AppGroupAccountPurge`` runs here too, and its result is ANDed in:
+/// between the two, every case of ``AccountLocalStore`` is covered.
 ///
 /// Nothing here decides that an account was deleted. It runs only against a
 /// debt recorded after the server confirmed one.
@@ -24,18 +31,29 @@ import Foundation
 public struct AccountStoragePurge {
     private let accountsRoot: @Sendable () throws -> URL
     private let defaultsSuites: [UserDefaults]
+    private let appGroup: AppGroupAccountPurge
 
     /// The production purge: the same accounts root the account loader opens,
-    /// and the same suites the in-session erasure sweeps.
+    /// the same suites the in-session erasure sweeps, and the same App Group
+    /// the in-session erasure clears.
     public init() {
         self.accountsRoot = DefaultAccountPersistenceLoader.productionAccountsRoot
         self.defaultsSuites = AccountDefaultsPurge.productionSuites()
+        self.appGroup = .production()
     }
 
-    /// A purge rooted at an explicit directory and suite list, for tests.
-    public init(accountsRoot: URL, defaultsSuites: [UserDefaults]) {
+    /// A purge rooted at an explicit directory, suite list and App Group, for
+    /// tests. The App Group has no default for the reason
+    /// ``LiveAccountErasure/init(resources:downloads:appGroup:defaultsSuites:)``
+    /// gives.
+    public init(
+        accountsRoot: URL,
+        defaultsSuites: [UserDefaults],
+        appGroup: AppGroupAccountPurge
+    ) {
         self.accountsRoot = { accountsRoot }
         self.defaultsSuites = defaultsSuites
+        self.appGroup = appGroup
     }
 
     /// Removes everything the namespace owns and reports whether a RE-READ found
@@ -59,13 +77,15 @@ public struct AccountStoragePurge {
         }
         let directory = root.appending(path: storageNamespace, directoryHint: .isDirectory)
         let directoryCleared = await removeAccountDirectory(at: directory)
-        // Both halves run: a directory that refused to go is no reason to leave
-        // the account's preferences and consent decision on the device.
+        // Every half runs: a directory that refused to go is no reason to leave
+        // the account's preferences and consent decision on the device, or to
+        // leave its streak and continue-reading card on the home screen.
         let defaultsCleared = AccountDefaultsPurge.purge(
             namespace: storageNamespace,
             suites: defaultsSuites
         )
-        return directoryCleared && defaultsCleared
+        let appGroupCleared = await appGroup.purge().isComplete
+        return directoryCleared && defaultsCleared && appGroupCleared
     }
 }
 

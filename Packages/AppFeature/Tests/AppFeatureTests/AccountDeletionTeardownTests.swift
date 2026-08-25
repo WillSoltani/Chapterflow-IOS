@@ -92,9 +92,15 @@ struct AccountDeletionTeardownTests {
         let suite = try #require(UserDefaults(suiteName: "test.appfeature.owedpurge.\(UUID().uuidString)"))
         suite.set("sepia", forKey: "account.account-v1-settle.readerTheme")
 
+        // Hermetic: a launch-path test must not erase the developer's real
+        // App Group. What the App Group purge itself does is proved in
+        // `PersistenceTests.AppGroupAccountErasureTests`.
+        let appGroup = try makeHermeticAppGroupPurge()
         let settlement = LiveAccountPurgeDebtSettlement(
             debts: debts,
-            purge: AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite])
+            purge: AccountStoragePurge(
+                accountsRoot: root, defaultsSuites: [suite], appGroup: appGroup.purge
+            )
         )
         await settlement.settleOwedPurge()
 
@@ -107,9 +113,36 @@ struct AccountDeletionTeardownTests {
         stubborn.record(AccountPurgeDebt(accountID: "a", storageNamespace: "not a namespace"))
         await LiveAccountPurgeDebtSettlement(
             debts: stubborn,
-            purge: AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite])
+            purge: AccountStoragePurge(
+                accountsRoot: root, defaultsSuites: [suite], appGroup: appGroup.purge
+            )
         ).settleOwedPurge()
         #expect(stubborn.pending() != nil)
+        appGroup.tearDown()
+    }
+
+    /// One App Group that belongs to this test: its own suite, its own
+    /// container directory and its own publisher.
+    @MainActor
+    private func makeHermeticAppGroupPurge(
+        _ label: String = #function
+    ) throws -> (purge: AppGroupAccountPurge, tearDown: @MainActor () -> Void) {
+        let id = "\(label.prefix(while: { $0 != "(" }))-\(UUID().uuidString)"
+        let suiteName = "test.appfeature.appgroup.\(id)"
+        let suite = try #require(UserDefaults(suiteName: suiteName))
+        let container = FileManager.default.temporaryDirectory
+            .appending(path: "cf-appfeature-appgroup-\(id)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        let purge = AppGroupAccountPurge(
+            sharedState: SharedStateWriter(suiteName: suiteName, debounceInterval: 0),
+            staging: suite,
+            containerRoot: container,
+            widgets: NoopWidgetSurfaceRefresh()
+        )
+        return (purge, {
+            suite.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: container)
+        })
     }
 
     /// The settlement is only worth writing if the launch path runs it, and runs

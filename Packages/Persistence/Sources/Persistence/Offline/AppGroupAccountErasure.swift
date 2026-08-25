@@ -1,0 +1,266 @@
+import Foundation
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+// MARK: - Keys
+
+/// Every App Group `UserDefaults` key this app puts account content under.
+///
+/// The App Group suite is not addressed by an account's
+/// `account.<storageNamespace>.` prefix, so ``AccountDefaultsPurge`` — which
+/// sweeps by that prefix — cannot reach any of these. They are the account's
+/// content all the same: the streak, the due-review count, the daily goal and
+/// the book, chapter and progress the home-screen widgets render, plus what the
+/// Share and Action extensions staged for the app to import.
+public enum AppGroupAccountKeys {
+    /// What the widgets read. Written by ``SharedStateWriter`` on every
+    /// dashboard refresh, and by ``SharedStateWriter/updateGoalState(goalMinutes:progressMinutes:)``
+    /// when the goal changes.
+    public static var widgetSnapshot: [String] { SharedStateKeys.all }
+
+    /// What an external surface staged for the app: the Share/Action extension
+    /// outbox (``ExtensionOutbox/outboxKey`` — the text, links and Ask queries
+    /// the reader saved into ChapterFlow) and the App-Intent artifacts below.
+    public static var extensionStaging: [String] {
+        [ExtensionOutbox.outboxKey] + intentArtifacts
+    }
+
+    /// The App-Intent artifacts: accumulated reading minutes, the Control
+    /// Center audio command and its optimistic playing state, and the pending
+    /// control navigation.
+    ///
+    /// The shipping app has no writer for these — `AppModel` only PRESERVES
+    /// them, because WP-ID-01A found them ownerless and WP-ID-01B has not yet
+    /// given them an owner. They are erased here anyway: an account that is
+    /// gone must not leave its reading minutes on the device for a later
+    /// migration to credit to whoever signs in next.
+    ///
+    /// Spelled out rather than imported: `IntentKeys` lives in AppFeature,
+    /// which sits above this package. AppFeature's
+    /// `AccountDeletionCompositionTests` sees both and pins them together, so
+    /// the two cannot drift apart silently.
+    public static let intentArtifacts: [String] = [
+        "appIntent.pendingReadingMinutes",
+        "audioControlCommand",
+        "controlIntent.pendingAction",
+        "controlIntent.isAudioPlaying",
+    ]
+}
+
+/// The files this app puts in the App Group container.
+///
+/// One name per `containerURL(forSecurityApplicationGroupIdentifier:)` call
+/// site in the app: ``AppGroupSnapshotContainer`` (the widget's continue-reading
+/// store), ``PersistenceController`` opened with `StorageMode.appGroup` (the
+/// shared main store), and ``FileStore/appGroup(subdirectory:)`` (the shared
+/// download tree). `AppGroupSurfaceGuardTests` fails if a fourth call site
+/// lands without an entry here.
+public enum AppGroupContainerPaths {
+    /// ``AppGroupSnapshotContainer/storeFileName`` — the `AppGroupContinueRecord`
+    /// row that names the book, chapter and progress a widget shows.
+    public static let widgetSnapshotStore = AppGroupSnapshotContainer.storeFileName
+
+    /// The store a `PersistenceController(storage: .appGroup)` opens: cached
+    /// books, chapters, notes and highlights, in the shared container rather
+    /// than under an account namespace.
+    public static let sharedMainStore = "ChapterFlow.store"
+
+    /// The tree ``FileStore/appGroup(subdirectory:)`` roots at: downloaded
+    /// audio and chapter payloads in the shared container.
+    public static let sharedDownloadsDirectory = "Downloads"
+
+    /// A SQLite store plus the two sidecars it writes beside itself. Removing
+    /// the store alone would leave the account's rows readable from the
+    /// write-ahead log.
+    public static func storeFiles(_ name: String) -> [String] {
+        [name, "\(name)-wal", "\(name)-shm"]
+    }
+}
+
+// MARK: - Widget surfaces
+
+/// Asks the system to re-render the surfaces that read this app's App Group
+/// content.
+///
+/// A seam rather than a direct call so a purge can be proved to invalidate the
+/// widgets AFTER it removed what they read, not before.
+@MainActor
+public protocol WidgetSurfaceRefreshing: Sendable {
+    func reloadWidgetSurfaces()
+}
+
+/// The production refresh: WidgetKit timelines and, on iOS 18, Control Center
+/// controls.
+@MainActor
+public struct LiveWidgetSurfaceRefresh: WidgetSurfaceRefreshing {
+    public init() {}
+
+    public func reloadWidgetSurfaces() {
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
+        #endif
+        #endif
+    }
+}
+
+/// Refreshes nothing: the default for call sites with no widget surface of
+/// their own (previews, and tests whose subject is not the reload).
+@MainActor
+public struct NoopWidgetSurfaceRefresh: WidgetSurfaceRefreshing {
+    public init() {}
+
+    public func reloadWidgetSurfaces() {}
+}
+
+// MARK: - Outcome
+
+/// What an App Group purge removed, and what it could not.
+public struct AppGroupPurgeOutcome: Sendable, Equatable {
+    public let erased: [AccountLocalStore]
+    public let failed: [AccountLocalStore]
+
+    public init(erased: [AccountLocalStore], failed: [AccountLocalStore]) {
+        self.erased = erased
+        self.failed = failed
+    }
+
+    /// True only when every App Group store was measured gone.
+    public var isComplete: Bool { failed.isEmpty }
+}
+
+// MARK: - AppGroupAccountPurge
+
+/// The App Group half of an account erasure.
+///
+/// The account's private stores live under its own `storageNamespace`; these do
+/// not. The App Group is shared with the widgets and the Share/Action
+/// extensions, and the signed-in account's content is published into it
+/// unnamespaced — which is why it survived a purge that swept only the
+/// namespace, and why the home-screen widget could go on rendering a deleted
+/// account's book, streak and progress ring.
+///
+/// Every removal is followed by a re-read: a key or a file this could not
+/// remove is reported as an unerased store rather than counted as removed. An
+/// App Group this process cannot address at all — no suite, or no container URL
+/// — is reported UNERASED for the same reason ``LiveAccountErasure`` reports an
+/// unanswerable download store: an unanswerable store is never a cleared one,
+/// and the purge debt that names it stays owed.
+@MainActor
+public struct AppGroupAccountPurge {
+    private let sharedState: SharedStateWriter
+    private let staging: UserDefaults?
+    private let containerRoot: URL?
+    private let widgets: any WidgetSurfaceRefreshing
+
+    public init(
+        sharedState: SharedStateWriter,
+        staging: UserDefaults?,
+        containerRoot: URL?,
+        widgets: any WidgetSurfaceRefreshing = LiveWidgetSurfaceRefresh()
+    ) {
+        self.sharedState = sharedState
+        self.staging = staging
+        self.containerRoot = containerRoot
+        self.widgets = widgets
+    }
+
+    /// The production purge: the one publisher the app actually writes through,
+    /// the real App Group suite, and the real container.
+    public static func production() -> AppGroupAccountPurge {
+        AppGroupAccountPurge(
+            sharedState: .shared,
+            staging: productionStagingSuite(),
+            containerRoot: productionContainerRoot()
+        )
+    }
+
+    /// The real App Group `UserDefaults` suite — the one the extensions write
+    /// and the widgets read.
+    public static func productionStagingSuite() -> UserDefaults? {
+        UserDefaults(suiteName: AppGroup.identifier)
+    }
+
+    /// The real App Group container directory, or `nil` when this process
+    /// cannot address it.
+    public static func productionContainerRoot() -> URL? {
+        FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: AppGroup.identifier
+        )
+    }
+
+    /// Removes every App Group store this account owns and reports, store by
+    /// store, which of them a re-read found gone.
+    public func purge() async -> AppGroupPurgeOutcome {
+        var erased: [AccountLocalStore] = []
+        var failed: [AccountLocalStore] = []
+        func record(_ store: AccountLocalStore, cleared: Bool) {
+            if cleared { erased.append(store) } else { failed.append(store) }
+        }
+
+        // The widget snapshot, and the publisher that could put it back.
+        // `eraseSharedState` cancels a debounced flush and seals further
+        // publishes, so a dashboard fetch that completed moments before the
+        // deletion cannot republish the deleted account's book afterwards.
+        let valuesCleared = await sharedState.eraseSharedState()
+        let snapshotStoreCleared = removeContainerItems(
+            AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.widgetSnapshotStore)
+        )
+        record(.appGroupWidgetSnapshot, cleared: valuesCleared && snapshotStoreCleared)
+
+        record(
+            .appGroupExtensionStaging,
+            cleared: removeKeys(AppGroupAccountKeys.extensionStaging)
+        )
+
+        let sharedStoreCleared = removeContainerItems(
+            AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.sharedMainStore)
+        )
+        let downloadsCleared = removeContainerItems(
+            [AppGroupContainerPaths.sharedDownloadsDirectory]
+        )
+        record(.appGroupSharedFileStores, cleared: sharedStoreCleared && downloadsCleared)
+
+        // Last, and only here. WidgetKit re-renders from what it can read now;
+        // asking for that before the removals would have re-rendered the
+        // deleted account's data instead of the widget's empty state.
+        widgets.reloadWidgetSurfaces()
+
+        return AppGroupPurgeOutcome(erased: erased.sorted(), failed: failed.sorted())
+    }
+
+    /// Removes keys from the App Group suite and returns whether a RE-READ
+    /// found them gone. No suite means this process cannot see the App Group at
+    /// all, which is not the same as its being empty.
+    private func removeKeys(_ keys: [String]) -> Bool {
+        guard let staging else { return false }
+        for key in keys {
+            staging.removeObject(forKey: key)
+        }
+        return keys.allSatisfy { staging.object(forKey: $0) == nil }
+    }
+
+    /// Removes named items from the App Group container and returns whether a
+    /// RE-READ found every one of them gone. An item that was never there is
+    /// gone; a container this process cannot resolve is not answerable.
+    private func removeContainerItems(_ names: [String]) -> Bool {
+        guard let containerRoot else { return false }
+        let manager = FileManager.default
+        var cleared = true
+        for name in names {
+            let url = containerRoot.appending(path: name)
+            let path = url.path(percentEncoded: false)
+            if manager.fileExists(atPath: path) {
+                try? manager.removeItem(at: url)
+            }
+            if manager.fileExists(atPath: path) {
+                cleared = false
+            }
+        }
+        return cleared
+    }
+}

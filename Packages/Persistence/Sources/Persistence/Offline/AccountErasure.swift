@@ -37,6 +37,23 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// `.standard`; the consent store writes to `.standard`. Both are swept, and
     /// the store is reported erased only when a re-read finds nothing left.
     case accountDefaults
+    /// The App Group snapshot the home-screen widgets read: the `shared.*`
+    /// `UserDefaults` values ``SharedStateWriter`` publishes — streak, due
+    /// reviews, daily goal and the book, chapter and progress of the
+    /// continue-reading card — and the `AppGroupContinueRecord` row in
+    /// `AppGroupSnapshot.store`. Unnamespaced, so the `account.<namespace>.`
+    /// sweep never touched it.
+    case appGroupWidgetSnapshot
+    /// What an external surface staged for this account in the App Group: the
+    /// Share/Action extension outbox — saved text, links and Ask queries — and
+    /// the App-Intent artifacts (accumulated reading minutes, the Control
+    /// Center audio command and its playing state, the pending control action).
+    case appGroupExtensionStaging
+    /// The files this app roots in the App Group container outside the widget
+    /// snapshot: the shared main store a `PersistenceController(storage:
+    /// .appGroup)` opens, and the shared download tree
+    /// ``FileStore/appGroup(subdirectory:)`` writes.
+    case appGroupSharedFileStores
 
     public static func < (lhs: AccountLocalStore, rhs: AccountLocalStore) -> Bool {
         lhs.rawValue < rhs.rawValue
@@ -48,6 +65,11 @@ public enum AccountErasureExclusion: String, Sendable, CaseIterable {
     /// Session tokens live in the Keychain and are cleared by sign-out, which
     /// runs after this erasure. Clearing them here would end the session before
     /// the erasure that needs it had finished.
+    ///
+    /// This covers the App Group Keychain (`group.com.chapterflow`) that the
+    /// extensions are entitled to read as well: nothing of this account is put
+    /// there — `KeychainEntitlementTests` pins the token store to the app's own
+    /// access group — so there is nothing in it for an erasure to remove.
     case keychainSessionTokens
     /// Another account's private store. Each account's SwiftData store and
     /// download directory live under its own `storageNamespace`, so this
@@ -56,8 +78,19 @@ public enum AccountErasureExclusion: String, Sendable, CaseIterable {
     /// Guest state, which belongs to no account and survives every account's
     /// deletion.
     case guestState
-    /// Device-level settings that describe the device rather than the account.
+    /// Device-level settings that describe the device rather than the account,
+    /// including the App Group's `focusFilter.isReadingFocusActive` — the state
+    /// of a system Focus this device is in, written by `ReadingFocusFilterIntent`
+    /// and cleared by the system when the Focus ends.
     case deviceLevelSettings
+    /// The widget timelines WidgetKit has already rendered. The App Group
+    /// content behind them IS erased (``AccountLocalStore/appGroupWidgetSnapshot``)
+    /// and the erasure asks the system to re-render through
+    /// ``WidgetSurfaceRefreshing``, but the drawn timeline itself belongs to
+    /// WidgetKit: the reload is a request the system schedules, not a deletion
+    /// this app performs. What a re-render reads is empty, and the widget's own
+    /// fail-closed state is what it then shows.
+    case renderedWidgetTimelines
 }
 
 // MARK: - Receipt
@@ -126,6 +159,7 @@ public final class LiveAccountErasure: AccountErasing {
     private let resources: AccountPersistenceResources
     private let downloads: (any DownloadInfoProviding)?
     private let defaultsSuites: [UserDefaults]
+    private let appGroup: AppGroupAccountPurge
 
     /// Every `UserDefaults` suite this account's keys can actually be in.
     ///
@@ -139,13 +173,21 @@ public final class LiveAccountErasure: AccountErasing {
         AccountDefaultsPurge.productionSuites()
     }
 
+    /// - Parameter appGroup: the purge for the stores the account's namespace
+    ///   does not address — the widget snapshot and the extension staging in
+    ///   the shared App Group. Deliberately has no default: a caller that got
+    ///   one for free would not notice it was erasing the real device's App
+    ///   Group, and a test that got one for free would not notice it was
+    ///   erasing nothing.
     public init(
         resources: AccountPersistenceResources,
         downloads: (any DownloadInfoProviding)?,
+        appGroup: AppGroupAccountPurge,
         defaultsSuites: [UserDefaults] = LiveAccountErasure.productionDefaultsSuites()
     ) {
         self.resources = resources
         self.downloads = downloads
+        self.appGroup = appGroup
         self.defaultsSuites = defaultsSuites
     }
 
@@ -192,6 +234,14 @@ public final class LiveAccountErasure: AccountErasing {
         } else {
             failed.append(.accountDefaults)
         }
+
+        // Last, because it ends by asking WidgetKit to re-render: the widgets
+        // must read the device this erasure finished with, not the one it was
+        // halfway through. Measured the same way — key by key and file by file,
+        // then re-read.
+        let appGroupOutcome = await appGroup.purge()
+        erased.append(contentsOf: appGroupOutcome.erased)
+        failed.append(contentsOf: appGroupOutcome.failed)
 
         return AccountErasureReceipt(erased: erased.sorted(), failed: failed.sorted())
     }
@@ -344,6 +394,19 @@ public enum AccountErasureRegistry {
 
     /// Stores removed outside the SwiftData sweep.
     public static let externallyBacked: [AccountLocalStore] = [.downloads, .accountDefaults]
+
+    /// Stores removed from the shared App Group by ``AppGroupAccountPurge``.
+    ///
+    /// Separate from ``externallyBacked`` because they are the one group whose
+    /// contents are NOT addressed by the account's `storageNamespace`: the
+    /// widgets and the extensions read them through the group identifier, so
+    /// the namespace sweeps cannot reach them and a purge that ran only those
+    /// sweeps left a deleted account's reading data on the home screen.
+    public static let appGroupBacked: [AccountLocalStore] = [
+        .appGroupWidgetSnapshot,
+        .appGroupExtensionStaging,
+        .appGroupSharedFileStores,
+    ]
 
     /// The analytics-consent key `UserDefaultsAnalyticsConsentStore` writes.
     /// Spelled out here rather than imported because CoreKit sits above this
