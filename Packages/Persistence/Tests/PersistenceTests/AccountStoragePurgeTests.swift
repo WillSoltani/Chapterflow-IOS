@@ -48,7 +48,7 @@ struct AccountStoragePurgeTests {
         let purge = AccountStoragePurge(
             accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
         )
-        let cleared = await purge.purge(storageNamespace: namespace)
+        let cleared = await purge.purge(storageNamespace: namespace, accountID: erasedAccountSubject)
 
         #expect(cleared)
         let namespaceRoot = root.appending(path: namespace, directoryHint: .isDirectory)
@@ -81,7 +81,7 @@ struct AccountStoragePurgeTests {
         let purge = AccountStoragePurge(
             accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
         )
-        #expect(await purge.purge(storageNamespace: "account-v1-gone"))
+        #expect(await purge.purge(storageNamespace: "account-v1-gone", accountID: erasedAccountSubject))
 
         let keptRoot = root.appending(path: "account-v1-kept", directoryHint: .isDirectory)
         #expect(FileManager.default.fileExists(atPath: keptRoot.path(percentEncoded: false)))
@@ -103,8 +103,8 @@ struct AccountStoragePurgeTests {
         )
 
         // Refused, and reported as still owed rather than quietly settled.
-        #expect(await purge.purge(storageNamespace: "../escape") == false)
-        #expect(await purge.purge(storageNamespace: "") == false)
+        #expect(await purge.purge(storageNamespace: "../escape", accountID: erasedAccountSubject) == false)
+        #expect(await purge.purge(storageNamespace: "", accountID: erasedAccountSubject) == false)
         #expect(FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))
     }
 
@@ -139,7 +139,7 @@ struct AccountStoragePurgeTests {
         let purge = AccountStoragePurge(
             accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
         )
-        #expect(await purge.purge(storageNamespace: namespace))
+        #expect(await purge.purge(storageNamespace: namespace, accountID: erasedAccountSubject))
 
         #expect(group.reader.load().continueBookId == nil)
         #expect(group.reader.load().streakDays == 0)
@@ -172,7 +172,7 @@ struct AccountStoragePurgeTests {
             accountsRoot: root, defaultsSuites: [suite], appGroup: unreachable
         )
 
-        #expect(await purge.purge(storageNamespace: "account-v1-unreachable") == false)
+        #expect(await purge.purge(storageNamespace: "account-v1-unreachable", accountID: erasedAccountSubject) == false)
     }
 
     @Test("a namespace with nothing left on disk is clear, not owed forever")
@@ -188,6 +188,6 @@ struct AccountStoragePurgeTests {
         let purge = AccountStoragePurge(
             accountsRoot: root, defaultsSuites: [suite], appGroup: group.purge
         )
-        #expect(await purge.purge(storageNamespace: "account-v1-never-existed"))
+        #expect(await purge.purge(storageNamespace: "account-v1-never-existed", accountID: erasedAccountSubject))
     }
 }

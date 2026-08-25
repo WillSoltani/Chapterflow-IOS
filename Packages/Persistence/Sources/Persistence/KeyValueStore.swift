@@ -34,6 +34,25 @@ public struct KeyValueStore {
         defaults.set(data, forKey: storageKey(for: key))
     }
 
+    /// The raw bytes stored for `key`, undecoded.
+    ///
+    /// For the caller that needs the SIZE of what is stored without paying to
+    /// decode it, and that writes back bytes it has already encoded once.
+    /// ``ImportedCaptureInbox`` is that caller: a drain that encoded the inbox
+    /// a second time just to measure it did four full passes over a 4 MB value
+    /// per capture, on the main actor, during a foreground transition.
+    func data(forKey key: String) -> Data? {
+        defaults.data(forKey: storageKey(for: key))
+    }
+
+    /// Stores already-encoded bytes for `key`.
+    ///
+    /// The caller owns the encoding, and therefore owns the guarantee that the
+    /// bytes decode back to the type it will read them as.
+    func setData(_ data: Data, forKey key: String) {
+        defaults.set(data, forKey: storageKey(for: key))
+    }
+
     /// Removes any value stored for `key`.
     public func removeValue(forKey key: String) {
         defaults.removeObject(forKey: storageKey(for: key))

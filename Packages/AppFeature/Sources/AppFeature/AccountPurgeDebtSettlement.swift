@@ -40,7 +40,10 @@ struct LiveAccountPurgeDebtSettlement: AccountPurgeDebtSettling {
         // Settled on a measurement, never on the calls having run: a namespace
         // that could not be removed keeps its debt, and the next launch tries
         // again rather than forgetting it.
-        if await purge.purge(storageNamespace: debt.storageNamespace) {
+        if await purge.purge(
+            storageNamespace: debt.storageNamespace,
+            accountID: debt.accountID
+        ) {
             debts.settle()
         }
     }

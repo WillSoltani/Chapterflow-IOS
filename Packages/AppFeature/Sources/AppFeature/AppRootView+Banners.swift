@@ -78,25 +78,62 @@ struct ReadingFocusOverlayView: View {
 
 // MARK: - Extension inbox banner
 
-/// A floating confirmation pill shown when the Share or Action extension saved items.
+/// A floating pill stating what the last extension-outbox drain did.
+///
+/// It used to say "N items saved to Notebook" — for a build that placed nothing
+/// in a Notebook and never showed the banner at all, since the drain set its
+/// count to zero on every pass. It now reports the counts the drain measured,
+/// distinguishes captures that were filed from captures that are waiting, and
+/// opens the screen where each one's standing is stated.
 struct ExtensionInboxBanner: View {
-    let count: Int
+    let summary: CaptureImportSummary
+    let onOpen: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: "square.and.arrow.down")
-                .font(.cfCaption.weight(.semibold))
-                .foregroundStyle(Color.cfAccent)
-            Text("^[\(count) item](inflect: true) saved to Notebook")
-                .font(.cfFootnote)
+        Button(action: onOpen) {
+            HStack(spacing: .cfSpacing8) {
+                Image(systemName: symbol)
+                    .font(.cfCaption.weight(.semibold))
+                    .foregroundStyle(Color.cfAccent)
+                Text(message)
+                    .font(.cfFootnote)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, .cfSpacing16)
+            .padding(.vertical, .cfSpacing8)
+            .frame(minHeight: 44)
+            .background(bannerBackground, in: Capsule())
+            .padding(.top, .cfSpacing8)
         }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, .cfSpacing16)
-        .padding(.vertical, .cfSpacing8)
-        .background(bannerBackground, in: Capsule())
-        .padding(.top, .cfSpacing8)
-        .accessibilityLabel("^[\(count) item](inflect: true) saved to Notebook")
+        .buttonStyle(.plain)
+        .accessibilityLabel(message)
+        .accessibilityHint("Opens your captures.")
+    }
+
+    private var symbol: String {
+        if summary.sharedStorageIsUnavailable { return "questionmark.folder" }
+        return summary.needsAttention ? "tray.full" : "square.and.arrow.down"
+    }
+
+    /// Says only what the drain measured. A capture that is held is never
+    /// reported as saved, and a drain that saved nothing does not imply it did.
+    private var message: LocalizedStringKey {
+        let waiting = summary.held.count + summary.quarantinedRowCount
+        // Nothing was read, so no count exists to state. "0 captures waiting"
+        // would be a number this drain never measured — and, on the one path
+        // where the App Group could not be opened at all, the exact false
+        // reassurance the import seam is built to refuse.
+        if summary.sharedStorageIsUnavailable, waiting == 0, summary.importedCount == 0 {
+            return "Couldn't check your saved items"
+        }
+        if summary.importedCount > 0 && waiting > 0 {
+            return "^[\(summary.importedCount) capture](inflect: true) saved · ^[\(waiting) waiting](inflect: true)"
+        }
+        if summary.importedCount > 0 {
+            return "^[\(summary.importedCount) capture](inflect: true) saved to ChapterFlow"
+        }
+        return "^[\(waiting) capture](inflect: true) waiting"
     }
 
     private var bannerBackground: some ShapeStyle {

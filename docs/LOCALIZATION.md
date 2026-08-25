@@ -688,6 +688,7 @@ evidence; ratio = shipped ÷ replaced):
 | `reviews.startBlockedMessage` | 1.00 | 1.00 | 0.93 | 1.00 |
 | `session.doneWaitingToSync` | 1.00 | 1.00 | 1.00 | 1.00 |
 | `widget.streakAccessoryInline` | 1.047 | — (fixed 13 pt) | 1.082 @13 pt | 1.09 |
+| `app.extensionInboxBanner` | 1.255 | 1.257 | 1.246 | 1.26 |
 
 **It found something.** The done state's pending line was first reworded to
 `This device still holds ^[N grade](inflect: true) waiting to sync`, which
@@ -697,9 +698,22 @@ was shortened to `^[N grade](inflect: true) still waiting to sync`, which keeps
 the plural rule, removes the verb agreement the base had, and is *shorter* than
 what shipped. The register records that rather than granting an allowance.
 
-The one allowance above 1.00 is `widget.streakAccessoryInline`: both branches of
+Two allowances are above 1.00. `widget.streakAccessoryInline`: both branches of
 the base ternary were `"day"`, so that accessory read "12 day streak" forever.
 The corrected plural costs one grapheme (1.047× accented, 1.082× bidi).
+
+`app.extensionInboxBanner` joined the measured set in WP-EXT-02. WP-L10N-02 had
+registered it as **unchanged** — its inflection rewrite of "N items saved to
+Notebook" rendered identically — but that surface no longer ships: the banner now
+reports what a drain of the extension outbox actually measured, and the direct
+successor for the same state is `^[N capture](inflect: true) saved to
+ChapterFlow`, which names the destination the reader recognises rather than a
+Notebook the capture never went to. Four characters longer: 1.255× accented and
+1.244× bidi at 13 pt, 1.257× / 1.246× at 44 pt. It is `.singleLine` here for the
+same reason the widget accessory is — the pill is a top overlay that SwiftUI
+sizes to its content on a device, so absolute fit is UNEVALUABLE on this lane
+(D2-RUNTIME-ENVIRONMENT) and only the growth against what it replaced is
+claimed.
 
 **Not truncation, by construction — for four surfaces, within a stated scope.**
 `wrappingSurfacesDoNotClip` asserts that none of the **four** registered wrapping

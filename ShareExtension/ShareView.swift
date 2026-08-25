@@ -33,13 +33,13 @@ struct SharedCapture: Equatable {
 /// be named is staged as explicitly unattributed rather than dropped or handed
 /// to whoever signs in next (D2-EXTENSION-ATTRIBUTION).
 ///
-/// The destination sentence is held to the same rule as the "Saved" one. This
-/// build stages a row and nothing places it: the only production consumer of the
-/// outbox keeps the rows for WP-EXT-02 to attribute and shows nothing. So the
-/// screen says where the capture IS — held on this device — and does not name a
-/// Notebook entry or a question on the next open, neither of which happens.
-/// `ExtensionCopyGuardTests` fails if this copy outruns the app again, and fails
-/// again when the importer lands and the sentence becomes sayable.
+/// The destination sentence is held to the same rule as the "Saved" one. The
+/// app imports each staged row into the signed-in account's captures on the
+/// next open (WP-EXT-02), and asks where an unattributed one belongs rather
+/// than guessing, so the screen names exactly those two outcomes. It still does
+/// not name a Notebook entry: that needs a book and a chapter this capture does
+/// not carry. `ExtensionCopyGuardTests` fails if this copy outruns the app
+/// again, and fails if the importer is removed while the copy still promises it.
 struct ShareView: View {
 
     // MARK: - Phase
@@ -232,12 +232,13 @@ struct ShareView: View {
 
     // MARK: - Destination
 
-    /// Where this capture IS, in the same words before and after saving.
+    /// Where this capture goes, in the same words before and after saving.
     ///
-    /// Present tense on purpose. The row is committed to the App Group outbox on
-    /// this device and re-read; that much is measured. Where it goes afterwards
-    /// is the app's business and the app does not yet do it, so this says the
-    /// part that is true and stops.
+    /// The row is committed to the App Group outbox on this device and re-read;
+    /// that much is measured here. The rest is what the app then does with it —
+    /// imports it into the account's captures on the next open, or asks — and
+    /// the sentence stops there, because filing it into a book is a choice the
+    /// reader has not made yet.
     ///
     /// Every unattributed reason gets the same sentence because they are the
     /// same fact to a reader: no account could be named. In particular an absent
@@ -248,9 +249,9 @@ struct ShareView: View {
     private var destinationNote: some View {
         switch session.attribution {
         case .account:
-            Text("ChapterFlow is holding it on this device for the account signed in here, until it can place it.")
+            Text("ChapterFlow will add it to your captures the next time you open the app.")
         case .unattributed:
-            Text("ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account.")
+            Text("ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app.")
         }
     }
 

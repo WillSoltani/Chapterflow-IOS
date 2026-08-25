@@ -215,20 +215,21 @@ struct ActionView: View {
 
     // MARK: - Destination
 
-    /// Where this question IS, in the same words before and after staging.
+    /// Where this question goes, in the same words before and after staging.
     ///
-    /// Present tense, and the same sentences the Share extension uses: the row
-    /// is committed to the App Group outbox on this device and read back, which
-    /// is measured, and nothing beyond that is claimed. An absent published
-    /// fingerprint is not a reader who is signed out — this process cannot see
-    /// sign-in state (D2-AUTH-KEYCHAIN) — so it is never described as one.
+    /// The same sentences the Share extension uses: the row is committed to the
+    /// App Group outbox on this device and read back, which is measured here,
+    /// and the app imports it into the account's captures on the next open
+    /// (WP-EXT-02) or asks where it belongs. An absent published fingerprint is
+    /// not a reader who is signed out — this process cannot see sign-in state
+    /// (D2-AUTH-KEYCHAIN) — so it is never described as one.
     @ViewBuilder
     private var destinationNote: some View {
         switch session.attribution {
         case .account:
-            Text("ChapterFlow is holding it on this device for the account signed in here, until it can place it.")
+            Text("ChapterFlow will add it to your captures the next time you open the app.")
         case .unattributed:
-            Text("ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account.")
+            Text("ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app.")
         }
     }
 

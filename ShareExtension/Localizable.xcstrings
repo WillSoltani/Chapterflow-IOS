@@ -41,12 +41,12 @@
         }
       }
     },
-    "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account." : {
+    "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account."
+            "value" : "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app."
           }
         }
       }
@@ -71,12 +71,12 @@
         }
       }
     },
-    "ChapterFlow is holding it on this device for the account signed in here, until it can place it." : {
+    "ChapterFlow will add it to your captures the next time you open the app." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ChapterFlow is holding it on this device for the account signed in here, until it can place it."
+            "value" : "ChapterFlow will add it to your captures the next time you open the app."
           }
         }
       }

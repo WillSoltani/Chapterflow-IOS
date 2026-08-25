@@ -51,6 +51,16 @@ public struct AppRootView: View {
             .shakeToDebug(model: model)
             #endif
             .environment(model.reachability)
+            // The captures banner and the screen it opens (defined in
+            // `CapturedItemsView.swift`; this file is at the 600-line ceiling).
+            // On the ROOT chain, never inside `mainTabView`: "Waiting for you
+            // to sign in" and "Waiting for your account to open" describe a
+            // device showing the auth flow, the guest shell or the transition
+            // progress view — so mounted in the signed-in shell those two states
+            // cannot be seen in the states they describe, and setting the banner
+            // flag with nothing on screen to draw it is a flag, not a route.
+            // Pinned by `CaptureSurfaceReachabilityTests`.
+            .capturesSurface(model: model)
             .task {
                 model.startRootServices()
             }
@@ -68,7 +78,10 @@ public struct AppRootView: View {
                     model.consumeQuickAction()
                     model.consumeFocusFilter()
                     model.triggerForegroundSync()
-                    model.drainExtensionOutbox()
+                    // Off the transition itself: the drain is bounded and
+                    // yielding, but a scene-phase handler is not the place to
+                    // start file and JSON work at all (AGENTS §9).
+                    Task { await model.importStagedCaptures() }
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
                 case .background:
                     model.scheduleBackgroundTasks()
@@ -103,6 +116,18 @@ public struct AppRootView: View {
                     return
                 }
                 model.replayPendingNavigationRequest()
+                // A cold launch reaches `.active` before the account's scope
+                // does, so that pass had no account to import into and held
+                // every row — with the reason it observed then, which was
+                // "nobody is signed in". That measurement stops being about
+                // this reader the moment an account opens, and leaving it up
+                // tells somebody who has just signed IN to sign in. Drop it
+                // first, synchronously, so the window is not one main-actor hop
+                // wide; the screen falls back to "checking", which is what is
+                // true. Then drain again, or a capture made while the app was
+                // closed waits for a second foreground.
+                model.invalidateCaptureMeasurement()
+                Task { await model.importStagedCaptures() }
                 presentHandoffIfReady()   // replays a Handoff queued before scope was active
                 if !model.pendingAuthIntent.isNone {
                     Task { await model.replayPendingIntent { readingFlow = $0 } }
@@ -437,19 +462,6 @@ public struct AppRootView: View {
         }
         // Queued-action confirmation toast shown when an offline write is enqueued.
         .offlineQueuedToast(isPresented: $showQueuedToast)
-        // Extension inbox banner: shown when the Share/Action extension saved items.
-        .overlay(alignment: .top) {
-            if model.showExtensionInboxBanner {
-                ExtensionInboxBanner(count: model.extensionInboxCount)
-                    .padding(.top, .cfSpacing8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task {
-                        try? await Task.sleep(for: .seconds(3))
-                        withAnimation(.spring) { model.showExtensionInboxBanner = false }
-                    }
-            }
-        }
-        .animation(.spring, value: model.showExtensionInboxBanner)
         // Notification inbox — presented by the bell button in the Home toolbar
         // or by a chapterflow://notifications deep link.
         .sheet(isPresented: Binding(

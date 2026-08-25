@@ -59,11 +59,26 @@ public final class AppModel {
     /// on every foreground activation. `AppRootView` uses this to overlay non-reading tabs.
     public var isReadingFocusActive: Bool = false
 
-    /// Number of items drained from the extension outbox on the last foreground cycle.
-    public var extensionInboxCount: Int = 0
+    /// What the last extension-outbox drain measured. `nil` before the first
+    /// drain of this launch — which is "not yet looked", not "nothing there".
+    public internal(set) var captureImport: CaptureImportSummary?
 
-    /// `true` while the "Saved to Notebook" confirmation banner is visible.
-    public var showExtensionInboxBanner: Bool = false
+    /// The captures the signed-in account holds, newest first. Read back from
+    /// the account's own store after each drain, so it shows what is stored
+    /// rather than what the drain believed it stored.
+    public internal(set) var capturedItems: [ImportedCapture] = []
+
+    /// `true` while the captures screen is presented.
+    public var showCapturedItems: Bool = false
+
+    /// `true` while the banner reporting the last drain is on screen.
+    ///
+    /// It is the only way into the captures screen this package owns, so it
+    /// does not time out while something is waiting on the reader — a held
+    /// capture that flashed past for four seconds would be a capture they never
+    /// learn about. A drain that only imported does time out: that one is a
+    /// receipt, not a request.
+    public var showCaptureBanner: Bool = false
 
     /// Completes a local purge a confirmed account deletion owed but did not
     /// finish. Read once per launch, before the session is reconciled.
@@ -198,18 +213,42 @@ public final class AppModel {
         // finds nothing to replay (exactly-once).
         consumeQuickAction()
         consumeFocusFilter()
+        // The staged extension captures, for the same reason and on the same
+        // seam. The drain ran only from two `.onChange` handlers — `scenePhase`
+        // and `sessionScopePhase` — and both need a TRANSITION. On a cold launch
+        // where no scope ever activates (signed out, or a scope that failed to
+        // build) neither fired, so nothing looked at the outbox, the captures
+        // banner never rose, and the banner is the only route to the captures
+        // screen. The two states this app draws for exactly that reader —
+        // "Waiting for you to sign in" and "Waiting for your account to open" —
+        // were unreachable in the states they describe, and the share sheet's
+        // promise that ChapterFlow "will add it to your captures the next time
+        // you open the app" was not kept on that open. A signed-out capture is
+        // also the most common source of an unattributed row, the one row
+        // D2-EXTENSION-ATTRIBUTION requires to be put in front of the reader.
+        //
+        // Safe to run alongside the later `.active` / scope-activation passes:
+        // a drain places only what it confirms and clears only what it placed,
+        // so a repeat finds the capture already held rather than filing it twice.
+        Task { await importStagedCaptures() }
         Task { await environment.appConfigService.refresh() }
         Task(priority: .utility) {
             IntentDonationManager.update()
         }
     }
 
-    /// Resets the extension-inbox banner presentation state owned by the
-    /// composition root. Invoked by ``SessionCoordinator`` during account
-    /// teardown so private presentation state cannot leak across accounts.
+    /// Drops every trace of the previous account's captures from presentation
+    /// state. Invoked by ``SessionCoordinator`` during account teardown so one
+    /// reader's captured text cannot still be on screen for the next.
+    ///
+    /// This clears what is DISPLAYED, never what is stored: the account's own
+    /// capture store and the staged rows in the App Group both survive a
+    /// sign-out untouched, because they are the reader's work.
     func resetExtensionInboxPresentation() {
-        extensionInboxCount = 0
-        showExtensionInboxBanner = false
+        captureImport = nil
+        capturedItems = []
+        showCapturedItems = false
+        showCaptureBanner = false
     }
 
     // MARK: - Session-lifecycle forwards
