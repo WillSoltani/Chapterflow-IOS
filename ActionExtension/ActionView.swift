@@ -25,8 +25,15 @@ struct AskCapture: Equatable {
 /// and a retry, and the app is not opened at all.
 ///
 /// A question captured while no account can be named is staged as explicitly
-/// unattributed, and the screen says ChapterFlow will ask where it belongs
-/// (D2-EXTENSION-ATTRIBUTION). It is never handed to whoever signs in next.
+/// unattributed (D2-EXTENSION-ATTRIBUTION) and is never handed to whoever signs
+/// in next.
+///
+/// The screen says where the question IS — staged on this device — and not where
+/// it will appear. Nothing in this build places a staged row: the app's only
+/// consumer of the outbox keeps the rows for WP-EXT-02 to attribute and shows
+/// nothing, and there is no `ask` deep-link route, so opening the app does not
+/// surface the question either. `ExtensionCopyGuardTests` holds the copy to
+/// that, in both directions.
 struct ActionView: View {
 
     // MARK: - Phase
@@ -121,7 +128,7 @@ struct ActionView: View {
 
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("ChapterFlow will save this question and you can ask it within the app when you're reading a related book.")
+                    Text("ChapterFlow keeps this question with your other captures so you don't lose it.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
@@ -208,15 +215,20 @@ struct ActionView: View {
 
     // MARK: - Destination
 
+    /// Where this question IS, in the same words before and after staging.
+    ///
+    /// Present tense, and the same sentences the Share extension uses: the row
+    /// is committed to the App Group outbox on this device and read back, which
+    /// is measured, and nothing beyond that is claimed. An absent published
+    /// fingerprint is not a reader who is signed out — this process cannot see
+    /// sign-in state (D2-AUTH-KEYCHAIN) — so it is never described as one.
     @ViewBuilder
     private var destinationNote: some View {
         switch session.attribution {
         case .account:
-            Text("It'll appear in your Notebook the next time you open ChapterFlow.")
-        case .unattributed(.noStoredSession):
-            Text("Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it.")
+            Text("ChapterFlow is holding it on this device for the account signed in here, until it can place it.")
         case .unattributed:
-            Text("ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it.")
+            Text("ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account.")
         }
     }
 
@@ -295,10 +307,10 @@ private let previewSignedInSession = CaptureSession(
     )
 }
 
-#Preview("Nobody signed in") {
+#Preview("No published identity") {
     ActionView(
         capture: AskCapture(text: "What makes a habit stick?", sourceTitle: nil),
-        session: CaptureSession(attribution: .unattributed(.noStoredSession)),
+        session: CaptureSession(attribution: .unattributed(.noPublishedIdentity)),
         onStaged: { _ in },
         onCancel: {}
     )

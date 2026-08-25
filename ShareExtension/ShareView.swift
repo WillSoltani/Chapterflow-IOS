@@ -30,10 +30,16 @@ struct SharedCapture: Equatable {
 /// on the truth.
 ///
 /// Signing in is not required to capture. A capture made while no account can
-/// be named is staged as explicitly unattributed and the screen says where it
-/// will land — ChapterFlow asks who it belongs to on the next open, rather than
-/// dropping it or handing it to whoever signs in next
-/// (D2-EXTENSION-ATTRIBUTION).
+/// be named is staged as explicitly unattributed rather than dropped or handed
+/// to whoever signs in next (D2-EXTENSION-ATTRIBUTION).
+///
+/// The destination sentence is held to the same rule as the "Saved" one. This
+/// build stages a row and nothing places it: the only production consumer of the
+/// outbox keeps the rows for WP-EXT-02 to attribute and shows nothing. So the
+/// screen says where the capture IS — held on this device — and does not name a
+/// Notebook entry or a question on the next open, neither of which happens.
+/// `ExtensionCopyGuardTests` fails if this copy outruns the app again, and fails
+/// again when the importer lands and the sentence becomes sayable.
 struct ShareView: View {
 
     // MARK: - Phase
@@ -176,7 +182,7 @@ struct ShareView: View {
         statusBody(
             symbol: "checkmark.circle.fill",
             tint: .green,
-            title: Text("Saved to Notebook"),
+            title: Text("Saved"),
             detail: destinationNote
         )
     }
@@ -226,16 +232,25 @@ struct ShareView: View {
 
     // MARK: - Destination
 
-    /// Where this capture lands, in the same words before and after saving.
+    /// Where this capture IS, in the same words before and after saving.
+    ///
+    /// Present tense on purpose. The row is committed to the App Group outbox on
+    /// this device and re-read; that much is measured. Where it goes afterwards
+    /// is the app's business and the app does not yet do it, so this says the
+    /// part that is true and stops.
+    ///
+    /// Every unattributed reason gets the same sentence because they are the
+    /// same fact to a reader: no account could be named. In particular an absent
+    /// published fingerprint is NOT a reader who is signed out — the extension
+    /// cannot observe sign-in state at all (D2-AUTH-KEYCHAIN) — so it is never
+    /// reported as one.
     @ViewBuilder
     private var destinationNote: some View {
         switch session.attribution {
         case .account:
-            Text("It'll appear in your Notebook the next time you open ChapterFlow.")
-        case .unattributed(.noStoredSession):
-            Text("Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it.")
+            Text("ChapterFlow is holding it on this device for the account signed in here, until it can place it.")
         case .unattributed:
-            Text("ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it.")
+            Text("ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account.")
         }
     }
 
@@ -318,14 +333,14 @@ private let previewSignedInSession = CaptureSession(
     )
 }
 
-#Preview("Composing — nobody signed in") {
+#Preview("Composing — no published identity") {
     ShareView(
         capture: SharedCapture(
             text: nil,
             url: "https://example.com/article",
             sourceTitle: "Example Article"
         ),
-        session: CaptureSession(attribution: .unattributed(.noStoredSession)),
+        session: CaptureSession(attribution: .unattributed(.noPublishedIdentity)),
         onFinish: {},
         onCancel: {}
     )

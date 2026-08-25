@@ -30,12 +30,27 @@ public enum AccountFingerprint {
 
 /// Why a staged capture names no account.
 ///
-/// Each case is a different thing the extension found, and they are kept apart
-/// because the reader is told a different thing in each: an unreadable session
-/// is not the same as no session, and neither is a guess.
+/// Each case is a different thing the extension READ, and they are kept apart
+/// because they are not the same fact: an unreadable container is not an absent
+/// identity, and neither of them is a statement about who is signed in — the
+/// extension cannot see that (D2-AUTH-KEYCHAIN). None is a guess.
 public enum UnattributedCaptureReason: String, Codable, Sendable, Equatable, CaseIterable {
-    /// Nobody was signed in on this device when the capture was made.
-    case noStoredSession
+    /// No account identity was published in the App Group when the capture was
+    /// made.
+    ///
+    /// Named for what was READ, not for what it might mean. An extension cannot
+    /// observe sign-in state at all — it is deliberately not entitled to the
+    /// Keychain group the tokens live in (D2-AUTH-KEYCHAIN) — so absence of the
+    /// published fingerprint is an observation about one key, never a finding
+    /// that nobody is signed in. It is absent in states where the reader IS
+    /// signed in: an app upgraded to a build that publishes and not yet cold
+    /// launched has published nothing, and a session whose scope failed to build
+    /// clears the fingerprint while its session is still valid.
+    ///
+    /// Fail-closed either way — the row is held, never guessed — and the reader
+    /// is told what was observed ("couldn't tell which account is signed in"),
+    /// never that they are signed out.
+    case noPublishedIdentity
     /// A session exists but this process could not read or decode it. Unknown
     /// is not empty: the capture is held, not assigned.
     case sessionUnreadable

@@ -41,12 +41,12 @@
         }
       }
     },
-    "ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it." : {
+    "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it."
+            "value" : "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account."
           }
         }
       }
@@ -71,32 +71,22 @@
         }
       }
     },
+    "ChapterFlow is holding it on this device for the account signed in here, until it can place it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow is holding it on this device for the account signed in here, until it can place it."
+          }
+        }
+      }
+    },
     "Done" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Done"
-          }
-        }
-      }
-    },
-    "It'll appear in your Notebook the next time you open ChapterFlow." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It'll appear in your Notebook the next time you open ChapterFlow."
-          }
-        }
-      }
-    },
-    "Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it."
           }
         }
       }
@@ -162,12 +152,12 @@
         }
       }
     },
-    "Saved to Notebook" : {
+    "Saved" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saved to Notebook"
+            "value" : "Saved"
           }
         }
       }

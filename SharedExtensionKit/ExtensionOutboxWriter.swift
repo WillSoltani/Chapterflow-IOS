@@ -46,7 +46,9 @@ enum ExtensionCaptureLimits {
 
 /// Why a staged capture names no account.
 enum UnattributedCaptureReason: String, Codable {
-    case noStoredSession
+    /// Nothing was published in the App Group. Named for what was read: this
+    /// process cannot see sign-in state, so it is not a signed-out reader.
+    case noPublishedIdentity
     case sessionUnreadable
     case sessionWithoutSubject
     case legacyUnstamped

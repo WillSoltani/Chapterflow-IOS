@@ -14,6 +14,12 @@ extension AppModel {
     ///
     /// 01A must not guess that an ownerless item belongs to the active account and
     /// must not clear it as though import succeeded.
+    ///
+    /// This hold is also what the Share and Action destination copy is written
+    /// against: while nothing here places a row, neither screen may tell a
+    /// reader where their capture will appear. `ExtensionCopyGuardTests` pins
+    /// the two together and fails on THIS function changing, so the importer
+    /// (WP-EXT-02) and the sentence that becomes true with it land together.
     public func drainExtensionOutbox() {
         let outbox = ExtensionOutbox()
         let items = outbox.readAll()

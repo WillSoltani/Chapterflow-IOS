@@ -39,19 +39,27 @@ struct CaptureSession {
 /// Resolves who the active app-group session belongs to, at capture time.
 ///
 /// The three unattributed outcomes are kept apart because they are three
-/// different facts: nobody is signed in, a shared container this process could
-/// not open, and a published value that names no account this build recognises.
+/// different READS: no fingerprint published, a shared container this process
+/// could not open, and a published value that names no account this build
+/// recognises. None of them is a statement about who is signed in — this
+/// process cannot see that — and none may be reported to the reader as one.
 /// None of them is an account, and none is allowed to become one by default — a
 /// row that cannot be attributed is held and placed by asking, never assigned to
 /// whoever signs in next.
 func resolveCaptureSession() -> CaptureSession {
     guard let defaults = UserDefaults(suiteName: captureAppGroupIdentifier) else {
         // Unanswerable is not empty: this process cannot see the App Group at
-        // all, which is a different thing from nobody being signed in.
+        // all, which is a different thing from finding nothing published in it.
         return CaptureSession(attribution: .unattributed(.sessionUnreadable))
     }
     guard let published = defaults.object(forKey: captureFingerprintKey) else {
-        return CaptureSession(attribution: .unattributed(.noStoredSession))
+        // Nothing published. That is all this process knows: it cannot see
+        // sign-in state, and the key is also absent for a reader who IS signed
+        // in — on a build that publishes but has not been cold-launched yet, or
+        // after a scope failure cleared it under a still-valid session. So the
+        // reason is named for the read, and the screen says what was observed
+        // rather than declaring the reader signed out.
+        return CaptureSession(attribution: .unattributed(.noPublishedIdentity))
     }
     guard let fingerprint = published as? String else {
         return CaptureSession(attribution: .unattributed(.sessionUnreadable))

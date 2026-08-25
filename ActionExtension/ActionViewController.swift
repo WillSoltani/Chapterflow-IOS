@@ -96,8 +96,13 @@ final class ActionViewController: UIViewController {
 
     /// Opens the main app on a question that is already staged.
     ///
-    /// The deep link pre-fills the Ask field; the copy of record is the outbox
-    /// row, so a link the system refuses to open loses nothing.
+    /// Be exact about what this does today, because the screen is worded from
+    /// it: `DeepLink` has no `ask` route, so `chapterflow://ask?text=…` parses as
+    /// `.unknown` and the app simply opens where it would have opened anyway.
+    /// The copy of record is the outbox row, which is why a link the system
+    /// refuses to open loses nothing — and why no copy here says the question
+    /// will be waiting on screen. When a route exists to receive it, this is
+    /// where it arrives.
     private func openApp(query: String) {
         var urlString = "chapterflow://home"
         if !query.isEmpty,

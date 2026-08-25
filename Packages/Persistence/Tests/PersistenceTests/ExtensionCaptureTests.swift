@@ -158,7 +158,7 @@ struct ExtensionCaptureTests {
     @Test("tapping save twice on one capture stages one row")
     func repeatedSaveStagesOneRow() {
         let (outbox, _) = makeSuite()
-        let one = capture(text: "one passage, two taps", attribution: .unattributed(.noStoredSession))
+        let one = capture(text: "one passage, two taps", attribution: .unattributed(.noPublishedIdentity))
         #expect(outbox.commit(one) == .committed)
         #expect(outbox.commit(one) == .alreadyCommitted)
 
@@ -174,7 +174,7 @@ struct ExtensionCaptureTests {
         let storage = FakeOutboxStorage(.acceptsAndLoses)
         let outbox = ExtensionOutbox(storage: storage)
 
-        let outcome = outbox.commit(capture(attribution: .unattributed(.noStoredSession)))
+        let outcome = outbox.commit(capture(attribution: .unattributed(.noPublishedIdentity)))
         #expect(outcome == .notCommitted(.notReadableBack))
         #expect(storage.writeCount == 1)
         #expect(outbox.readAll().isEmpty)
@@ -184,7 +184,7 @@ struct ExtensionCaptureTests {
     func refusedWriteIsNotCommitted() {
         let outbox = ExtensionOutbox(storage: FakeOutboxStorage(.refuses))
         #expect(
-            outbox.commit(capture(attribution: .unattributed(.noStoredSession)))
+            outbox.commit(capture(attribution: .unattributed(.noPublishedIdentity)))
                 == .notCommitted(.notReadableBack)
         )
     }
@@ -194,7 +194,7 @@ struct ExtensionCaptureTests {
         let storage = FakeOutboxStorage(.unavailable)
         let outbox = ExtensionOutbox(storage: storage)
         #expect(
-            outbox.commit(capture(attribution: .unattributed(.noStoredSession)))
+            outbox.commit(capture(attribution: .unattributed(.noPublishedIdentity)))
                 == .notCommitted(.sharedStorageUnavailable)
         )
         // Nothing was even attempted: unanswerable is reported, not written past.
@@ -208,7 +208,7 @@ struct ExtensionCaptureTests {
         let (outbox, _) = makeSuite()
         let huge = String(repeating: "x", count: ExtensionCaptureLimits.maxRowBytes + 1)
         #expect(
-            outbox.commit(capture(text: huge, attribution: .unattributed(.noStoredSession)))
+            outbox.commit(capture(text: huge, attribution: .unattributed(.noPublishedIdentity)))
                 == .notCommitted(.captureTooLarge)
         )
         // Refused means nothing landed — not a truncated copy of the reader's
@@ -222,12 +222,12 @@ struct ExtensionCaptureTests {
         for index in 0..<ExtensionCaptureLimits.maxStagedRows {
             #expect(
                 outbox.commit(
-                    capture(text: "row \(index)", attribution: .unattributed(.noStoredSession))
+                    capture(text: "row \(index)", attribution: .unattributed(.noPublishedIdentity))
                 ) == .committed
             )
         }
         #expect(
-            outbox.commit(capture(attribution: .unattributed(.noStoredSession)))
+            outbox.commit(capture(attribution: .unattributed(.noPublishedIdentity)))
                 == .notCommitted(.outboxFull)
         )
         #expect(outbox.readAll().count == ExtensionCaptureLimits.maxStagedRows)
@@ -286,7 +286,7 @@ struct ExtensionCaptureTests {
         let stored = Data("[{\"id\":\"staged-by-a-future-build\",\"kind\":".utf8)
         defaults.set(stored, forKey: ExtensionOutbox.outboxKey)
 
-        let outcome = outbox.commit(capture(text: "newer", attribution: .unattributed(.noStoredSession)))
+        let outcome = outbox.commit(capture(text: "newer", attribution: .unattributed(.noPublishedIdentity)))
 
         // Refused, and said so — the alternative is claiming a save while
         // rewriting the rows that could not be read out of the way.
@@ -319,7 +319,7 @@ struct ExtensionCaptureTests {
         var refusal: ExtensionCaptureCommit?
         for index in 0..<ExtensionCaptureLimits.maxStagedRows where refusal == nil {
             let outcome = outbox.commit(
-                capture(text: "\(index)-\(filler)", attribution: .unattributed(.noStoredSession))
+                capture(text: "\(index)-\(filler)", attribution: .unattributed(.noPublishedIdentity))
             )
             if outcome != .committed { refusal = outcome }
         }
@@ -338,11 +338,11 @@ struct ExtensionCaptureTests {
     @Test("a refused oversize payload leaves the rows already staged alone")
     func aggregateRefusalPreservesStagedRows() {
         let outbox = ExtensionOutbox(storage: FakeOutboxStorage(.keeps))
-        let kept = capture(text: "a passage already saved", attribution: .unattributed(.noStoredSession))
+        let kept = capture(text: "a passage already saved", attribution: .unattributed(.noPublishedIdentity))
         #expect(outbox.commit(kept) == .committed)
         let huge = String(repeating: "y", count: ExtensionCaptureLimits.maxOutboxBytes)
         #expect(
-            outbox.commit(capture(text: huge, attribution: .unattributed(.noStoredSession)))
+            outbox.commit(capture(text: huge, attribution: .unattributed(.noPublishedIdentity)))
                 == .notCommitted(.captureTooLarge)
         )
         #expect(outbox.readAll().map(\.id) == [kept.id])
@@ -540,7 +540,7 @@ struct ExtensionCaptureTests {
         // Every unattributed reason the extension can reach is a reason it can
         // state: absent, unreadable, and present-but-not-an-account.
         for reason in [
-            UnattributedCaptureReason.noStoredSession,
+            UnattributedCaptureReason.noPublishedIdentity,
             .sessionUnreadable,
             .sessionWithoutSubject,
         ] {
@@ -557,12 +557,12 @@ struct ExtensionCaptureTests {
         "sourceTitle":"Safari","createdAt":760000000,"schemaVersion":2,\
         "attribution":{"kind":"account","accountFingerprint":"\(fingerprintA)"}},
         {"id":"cap-2","kind":"link","text":"https://example.com","createdAt":760000001,\
-        "schemaVersion":2,"attribution":{"kind":"unattributed","reason":"noStoredSession"}}]
+        "schemaVersion":2,"attribution":{"kind":"unattributed","reason":"noPublishedIdentity"}}]
         """
         let rows = try JSONDecoder().decode([PendingExtensionItem].self, from: Data(wire.utf8))
         #expect(rows.count == 2)
         #expect(rows[0].kind == .askQuery)
         #expect(rows[0].attribution == .account(fingerprint: fingerprintA))
-        #expect(rows[1].attribution == .unattributed(.noStoredSession))
+        #expect(rows[1].attribution == .unattributed(.noPublishedIdentity))
     }
 }

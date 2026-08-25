@@ -79,7 +79,7 @@ struct ExtensionOutboxTests {
         let kinds: [PendingExtensionItem.Kind] = [.text, .link, .askQuery]
         #expect(kinds.count == 3)
         for kind in kinds {
-            let item = PendingExtensionItem(kind: kind, text: "test", attribution: .unattributed(.noStoredSession))
+            let item = PendingExtensionItem(kind: kind, text: "test", attribution: .unattributed(.noPublishedIdentity))
             let outbox = makeOutbox()
             outbox.write(item)
             let read = outbox.readAll().first

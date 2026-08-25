@@ -31,7 +31,14 @@ import Foundation
 /// that put it there: a stale one would let an extension stamp a capture with an
 /// account nobody is signed into, which is the guess D2-EXTENSION-ATTRIBUTION
 /// forbids. Absence is the fail-closed state — the capture is staged
-/// unattributed and the app asks on import.
+/// unattributed, to be placed by asking on import (WP-EXT-02) and never by
+/// assignment.
+///
+/// Absence is not evidence of a signed-out reader, and nothing may report it as
+/// one: publishing happens when a scope activates, so the key is also missing on
+/// a build that has never been cold-launched since upgrading and after a scope
+/// failure clears it under a still-valid session. See
+/// ``UnattributedCaptureReason/noPublishedIdentity``.
 public struct SharedCaptureIdentityStore: Sendable {
 
     /// The App Group `UserDefaults` key. `SharedExtensionKit/ExtensionTokenCheck.swift`
