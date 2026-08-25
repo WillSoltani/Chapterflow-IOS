@@ -211,8 +211,19 @@ class CFUITestCase: XCTestCase {
         app.launch()
     }
 
+    /// Optional-chained, and that is load-bearing rather than defensive habit.
+    ///
+    /// The async teardown hook runs even when `setUp` threw — which is how a
+    /// subclass's `XCTSkip` reaches here (``AccessibilityMatrixTestCase``
+    /// declines to certify an unnamed revision, so it skips in every generic
+    /// lane). A skipped test never launched, so there is nothing to terminate;
+    /// force-unwrapping `app` there killed the runner process, and XCTest
+    /// restarted the whole bundle and re-ran from the crash point, which cost
+    /// the lane 31 of its 114 tests while every suite still reported "0
+    /// failures". A crash in teardown must not be able to delete other tests'
+    /// results.
     override func tearDown() async throws {
-        app.terminate()
+        app?.terminate()
         try await super.tearDown()
     }
 
