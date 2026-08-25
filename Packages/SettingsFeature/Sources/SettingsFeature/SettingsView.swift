@@ -67,6 +67,20 @@ public struct SettingsView: View {
     /// all (AGENTS §14).
     let onShowBlockedPeople: (() -> Void)?
 
+    // MARK: Captures (WP-EXT-02)
+
+    /// How many captures the last import measured as still waiting on the
+    /// reader — held, refused, or captured with no account to name. `nil` means
+    /// no import has run yet this launch, which is not the same as zero.
+    let capturesWaitingCount: Int?
+
+    /// Called when the user taps "Captures" — present the captures surface.
+    ///
+    /// Optional, and the row is offered ONLY when it is wired, for the reason
+    /// the blocked-people row is: this is the only permanent route to that
+    /// screen, and an unwired row would be a door onto nothing.
+    let onShowCaptures: (() -> Void)?
+
     // MARK: Notification preferences (P9.2)
 
     let notificationSettingsModel: NotificationSettingsModel?
@@ -119,6 +133,8 @@ public struct SettingsView: View {
         onRetryPushRegistration: (() async -> Void)? = nil,
         onShowPrivacySettings: (() -> Void)? = nil,
         onShowBlockedPeople: (() -> Void)? = nil,
+        capturesWaitingCount: Int? = nil,
+        onShowCaptures: (() -> Void)? = nil,
         notificationSettingsModel: NotificationSettingsModel? = nil,
         settingsModel: SettingsModel? = nil,
         syncStatus: SyncStatus? = nil,
@@ -138,6 +154,8 @@ public struct SettingsView: View {
         self.onRetryPushRegistration = onRetryPushRegistration
         self.onShowPrivacySettings = onShowPrivacySettings
         self.onShowBlockedPeople = onShowBlockedPeople
+        self.capturesWaitingCount = capturesWaitingCount
+        self.onShowCaptures = onShowCaptures
         self.notificationSettingsModel = notificationSettingsModel
         self.settingsModel = settingsModel
         self.syncStatus = syncStatus
@@ -157,6 +175,7 @@ public struct SettingsView: View {
                     pushSection
                 }
                 downloadsSection
+                capturesSection
                 syncSection
                 privacyLegalSection
                 dataSection

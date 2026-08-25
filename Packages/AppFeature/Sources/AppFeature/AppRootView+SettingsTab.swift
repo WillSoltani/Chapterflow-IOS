@@ -41,6 +41,13 @@ extension AppRootView {
             // app's one Unblock control lives on. SettingsFeature cannot see
             // SocialFeature, so the route is composed here.
             onShowBlockedPeople: { model.showBlockedPeople = true },
+            // The permanent route to the captures surface. The drain banner is
+            // a receipt that fades; this row does not, so a capture imported
+            // while the reader was elsewhere is still reachable tomorrow. The
+            // count is whatever the last drain MEASURED as waiting — `nil`
+            // before any drain, which draws no badge rather than a made-up zero.
+            capturesWaitingCount: model.capturesWaitingCount,
+            onShowCaptures: { model.presentCapturedItems() },
             notificationSettingsModel: model.sessionCoordinator.notificationSettingsModel,
             settingsModel: model.requiredSessionFeatureModels.settings,
             syncStatus: model.sessionCoordinator.syncStatus,

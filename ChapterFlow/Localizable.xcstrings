@@ -1923,6 +1923,16 @@
         }
       }
     },
+    "Captures, %lld waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Captures, %lld waiting"
+          }
+        }
+      }
+    },
     "Ch. %@" : {
       "localizations" : {
         "en" : {
@@ -9001,6 +9011,16 @@
         }
       }
     },
+    "Shows everything you saved to ChapterFlow from other apps" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows everything you saved to ChapterFlow from other apps"
+          }
+        }
+      }
+    },
     "Shows the latest features in this release" : {
       "localizations" : {
         "en" : {
@@ -9927,6 +9947,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tests your understanding of %@"
+          }
+        }
+      }
+    },
+    "Text and links you send to ChapterFlow from other apps wait here, on this device, under your account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text and links you send to ChapterFlow from other apps wait here, on this device, under your account."
           }
         }
       }

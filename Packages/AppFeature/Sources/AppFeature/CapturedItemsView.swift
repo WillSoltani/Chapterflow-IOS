@@ -48,15 +48,53 @@ struct CapturedItemsView: View {
         }
     }
 
+    /// Which of the four top-level bodies the screen is showing.
+    ///
+    /// A named value rather than a chain of `if`s inside the `ViewBuilder`
+    /// because the choice IS the behaviour, and a `ViewBuilder` branch can only
+    /// be checked by rendering. The held groups below were pinned this way from
+    /// the start (`HeldCaptureGroup.grouped`); ``loading`` had nothing but its
+    /// source to vouch for it, so a refactor that collapsed "not looked yet"
+    /// into "nothing there" — the exact failure this whole seam exists to
+    /// refuse — would have passed every test in the package.
+    enum Phase: String, Equatable, CaseIterable {
+        /// No drain has run yet. Not an empty outbox: nothing has been read.
+        case loading
+        /// The shared area could not be opened, and this account holds nothing
+        /// to show beside that fact.
+        case unreachable
+        /// A drain ran, read everything, and there was nothing.
+        case empty
+        /// Something to show: captures held by this account, held rows, or
+        /// quarantined ones.
+        case list
+    }
+
+    /// The phase for one pair of observations.
+    ///
+    /// Total and pure, so every branch — `loading` included — is drivable
+    /// without a renderer.
+    static func phase(summary: CaptureImportSummary?, hasCaptures: Bool) -> Phase {
+        guard let summary else { return .loading }
+        if summary.sharedStorageIsUnavailable, !hasCaptures { return .unreachable }
+        if !hasCaptures, !summary.needsAttention { return .empty }
+        return .list
+    }
+
+    private var phase: Phase {
+        Self.phase(summary: summary, hasCaptures: !captures.isEmpty)
+    }
+
     @ViewBuilder
     private var content: some View {
-        if summary == nil {
+        switch phase {
+        case .loading:
             loadingBody
-        } else if summary?.sharedStorageIsUnavailable == true, captures.isEmpty {
+        case .unreachable:
             unreachableBody
-        } else if captures.isEmpty, summary?.needsAttention != true {
+        case .empty:
             emptyBody
-        } else {
+        case .list:
             List {
                 if !captures.isEmpty { capturesSection }
                 if summary?.sharedStorageIsUnavailable == true { unreachableSection }

@@ -42,7 +42,18 @@ extension AppModel {
     ///
     /// Nothing here logs captured content, a source URL or a capture id.
     public func importStagedCaptures() async {
-        let importer = ExtensionCaptureImporter(outbox: ExtensionOutbox())
+        await importStagedCaptures(from: ExtensionOutbox())
+    }
+
+    /// The same drain over an explicit outbox.
+    ///
+    /// The seam exists so a test can drive the WHOLE production path — drain,
+    /// publish, waiting count, banner, list — without reaching for the one
+    /// process-wide App Group defaults suite. Two suites seeding that suite
+    /// concurrently see each other's rows, and the resulting failure looks like
+    /// a flake rather than the collision it is.
+    func importStagedCaptures(from outbox: ExtensionOutbox) async {
+        let importer = ExtensionCaptureImporter(outbox: outbox)
         let summary = await importer.drain(into: sessionCoordinator.captureDestinationState)
         publish(summary)
     }
@@ -79,6 +90,32 @@ extension AppModel {
             destination.inbox.remove(id: id)
         }
         capturedItems = destination.inbox.all()
+    }
+
+    // MARK: - The durable entry
+
+    /// How many captures the last drain measured as still waiting on the reader
+    /// — held, refused, or captured with no account to name.
+    ///
+    /// `nil` until a drain has run, and that distinction is the whole point:
+    /// before anything has been measured there is no count, and rendering a
+    /// zero for it would be the app claiming an observation it never made. The
+    /// captures already imported are NOT in this number — they are filed, not
+    /// waiting, and badging them would ask the reader to act on work that is
+    /// finished.
+    public var capturesWaitingCount: Int? { captureImport?.held.count }
+
+    /// Opens the captures screen from a permanent entry point.
+    ///
+    /// The banner was the only route in, and it is drawn once per drain and
+    /// fades after five seconds when the drain only imported. So a capture that
+    /// arrived while the reader was looking elsewhere reached a screen with no
+    /// way to navigate to it. This is the way that does not expire; it takes the
+    /// banner down with it, because the reader is now looking at the thing the
+    /// banner was pointing at.
+    public func presentCapturedItems() {
+        showCaptureBanner = false
+        showCapturedItems = true
     }
 
     /// Retries the captures a previous pass could not place, exactly as they
