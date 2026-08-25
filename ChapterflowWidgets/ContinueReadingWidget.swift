@@ -1,5 +1,8 @@
-import WidgetKit
 import SwiftUI
+import WidgetKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - Timeline Entry
 
@@ -34,6 +37,13 @@ struct BookCoverView: View {
     let emoji: String?
     let color: String?
     let size: CGFloat
+    /// The staged cover asset, already proved to belong to the book this view
+    /// is drawn beside. `nil` draws the generated cover.
+    ///
+    /// Always `nil` in shipping builds — nothing stages a cover yet, and the
+    /// producer is deferred to WP-COVER-03 (see ``WidgetStagedArtwork``). The
+    /// generated cover below is therefore what every user sees today.
+    var artwork: Data?
 
     private var bgColor: Color {
         Color(hexString: color) ?? Color.cfWidgetAccent.opacity(0.8)
@@ -41,12 +51,36 @@ struct BookCoverView: View {
 
     var body: some View {
         ZStack {
+            // The generated cover is always the ground: it is what shows when
+            // nothing is staged, and it is what shows through if a staged asset
+            // turns out not to be a decodable image. A widget timeline cannot
+            // go and get a better one, so there is no loading state to show —
+            // this IS the answer, not a wait for one.
             RoundedRectangle(cornerRadius: size * 0.14)
                 .fill(bgColor)
             Text(emoji ?? "📖")
                 .font(.system(size: size * 0.52))
+            if let image = stagedImage {
+                image
+                    .resizable()
+                    .scaledToFill()
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.14))
+            }
         }
         .frame(width: size, height: size * 1.3)
+        // Decorative: the title beside it is what VoiceOver reads. An image
+        // whose only description would be the title it sits next to adds a
+        // second stop for the same information.
+        .accessibilityHidden(true)
+    }
+
+    private var stagedImage: Image? {
+        #if canImport(UIKit)
+        guard let artwork, let decoded = UIImage(data: artwork) else { return nil }
+        return Image(uiImage: decoded)
+        #else
+        return nil
+        #endif
     }
 }
 
@@ -95,7 +129,8 @@ struct ContinueMediumView: View {
             BookCoverView(
                 emoji: snapshot.continueBookCoverEmoji,
                 color: snapshot.continueBookCoverColor,
-                size: 56
+                size: 56,
+                artwork: snapshot.continueArtwork
             )
             .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
 

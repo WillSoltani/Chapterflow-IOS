@@ -81,6 +81,11 @@ public enum AppGroupContainerPaths {
     /// reason is in ``AccountErasureExclusion/appGroupSharedAppStore``.
     public static let sharedMainStore = "ChapterFlow.store"
 
+    /// ``WidgetArtworkStore/directoryName`` — the staged cover asset the
+    /// widget draws over the generated placeholder. Pictures of what this
+    /// account was reading, so it goes with the account.
+    public static let widgetArtworkDirectory = WidgetArtworkStore.directoryName
+
     /// The tree ``FileStore/appGroup(subdirectory:)`` roots at: downloaded
     /// audio and chapter payloads in the shared container.
     public static let sharedDownloadsDirectory = "Downloads"
@@ -229,7 +234,18 @@ public struct AppGroupAccountPurge {
         let snapshotStoreCleared = removeContainerItems(
             AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.widgetSnapshotStore)
         )
-        record(.appGroupWidgetSnapshot, cleared: valuesCleared && snapshotStoreCleared)
+        // And the cover art. The keys name the book; this is the PICTURE of it,
+        // and leaving it is leaving imagery of a deleted account's reading in a
+        // container the next account's widgets read from. It is ANDed into the
+        // same store because a snapshot cleared of everything but its artwork
+        // is not a cleared snapshot.
+        let artworkCleared = removeContainerItems(
+            [AppGroupContainerPaths.widgetArtworkDirectory]
+        )
+        record(
+            .appGroupWidgetSnapshot,
+            cleared: valuesCleared && snapshotStoreCleared && artworkCleared
+        )
 
         record(
             .appGroupExtensionStaging,

@@ -88,4 +88,94 @@ struct AppGroupErasureContractTests {
         // stay empty for the life of the process.
         #expect(code.contains(unseal))
     }
+
+    /// WP-COVER-02 — the staged-cover slot has a writer attached in production.
+    ///
+    /// `SharedStateWriter.configure(snapshotContainer:)` shows what happens
+    /// when it does not: that seam exists, is tested, and no shipping code path
+    /// calls it, so the SwiftData half of the App Group snapshot has never been
+    /// written by the app. The artwork slot must not join it. This reads the
+    /// composition root and fails if the attachment goes.
+    @Test("the staged-cover slot is attached at app startup")
+    func artworkStoreIsWiredAtStartup() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // AppFeatureTests
+            .deletingLastPathComponent()   // Tests
+            .deletingLastPathComponent()   // AppFeature (package)
+            .appending(path: "Sources/AppFeature/AppModel.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        #expect(text.contains("SharedStateWriter.shared.configure(artworkStore: .production())"))
+
+        // And it is attached where process-long services are, not inside a
+        // session: the slot has to be pruned by every publish, including the
+        // ones a signed-out process makes.
+        let activate = try #require(
+            text.components(separatedBy: "func activateRequiredServices() {")
+                .dropFirst().first
+        )
+        let body = try #require(activate.components(separatedBy: "\n    }").first)
+        #expect(body.contains("configure(artworkStore: .production())"))
+
+        // And BEFORE the owed purge, which erases THROUGH that publisher. Two
+        // unstructured tasks have no order between them: a purge that ran first
+        // would reach `eraseSharedState()` with no slot attached, where the
+        // artwork half of the answer is vacuously true. Persistence's
+        // `artworkIsRemovedEvenWhenThePublisherHasNoSlot` proves the purge
+        // clears the directory anyway; this stops the app depending on that.
+        let attached = try #require(body.range(of: "configure(artworkStore: .production())"))
+        let settled = try #require(body.range(of: "settleOwedPurge()"))
+        #expect(
+            attached.upperBound < settled.lowerBound,
+            "the staged-cover slot is attached after the purge that erases through it"
+        )
+
+        // The two assertions above pin only which call comes FIRST IN THE FILE,
+        // and appearing first in a file is not happening first. Splitting the
+        // body back into two unstructured `Task`s — the attachment in one, the
+        // purge in the other, in that written order — leaves both of them true
+        // while restoring exactly the race the comment above them disclaims.
+        // What carries the order is the SHAPE: two `await`s, in sequence,
+        // inside ONE task. Swift orders those; it orders nothing between two
+        // sibling tasks. So the shape is what this pins.
+        let statements = body
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("//") }
+        let configureLine = try #require(
+            statements.firstIndex { $0.contains("configure(artworkStore: .production())") }
+        )
+        let settleLine = try #require(statements.firstIndex { $0.contains("settleOwedPurge()") })
+        #expect(configureLine < settleLine)
+
+        // Each is awaited where it stands. `Task { await configure(...) }` on
+        // one line reads in the right order and runs in no order at all.
+        #expect(
+            statements[configureLine].hasPrefix("await "),
+            "the staged-cover attachment is not awaited in the line it appears on"
+        )
+        #expect(
+            statements[settleLine].hasPrefix("await "),
+            "the owed purge is not awaited in the line it appears on"
+        )
+
+        // And no closure closes between them: if the attachment's enclosing
+        // task ends before the purge is reached, the purge is in a DIFFERENT
+        // task and the sequence is gone. A brace depth that goes negative in
+        // the span between the two calls is precisely that closing.
+        var depth = 0
+        var enclosingClosureEndedBetween = false
+        for statement in statements[(configureLine + 1)..<settleLine] {
+            for character in statement {
+                if character == "{" { depth += 1 }
+                if character == "}" {
+                    depth -= 1
+                    if depth < 0 { enclosingClosureEndedBetween = true }
+                }
+            }
+        }
+        #expect(
+            !enclosingClosureEndedBetween,
+            "the attachment and the owed purge are in separate tasks, which Swift does not order"
+        )
+    }
 }

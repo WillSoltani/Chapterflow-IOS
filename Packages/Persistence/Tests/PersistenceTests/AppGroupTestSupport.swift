@@ -47,7 +47,11 @@ final class HermeticAppGroup {
             at: containerRoot,
             withIntermediateDirectories: true
         )
-        writer = SharedStateWriter(suiteName: suiteName, debounceInterval: 0)
+        writer = SharedStateWriter(
+            suiteName: suiteName,
+            debounceInterval: 0,
+            artworkStore: WidgetArtworkStore(containerRoot: containerRoot)
+        )
     }
 
     var purge: AppGroupAccountPurge {
@@ -60,6 +64,9 @@ final class HermeticAppGroup {
     }
 
     var reader: SharedStateReader { SharedStateReader(suiteName: suiteName) }
+
+    /// The staged-artwork slot this group's publisher writes through.
+    var artwork: WidgetArtworkStore { WidgetArtworkStore(containerRoot: containerRoot) }
 
     var outbox: ExtensionOutbox { ExtensionOutbox(suiteName: suiteName) }
 
