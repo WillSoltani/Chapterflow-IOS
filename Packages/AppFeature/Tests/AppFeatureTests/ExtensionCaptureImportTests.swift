@@ -465,3 +465,68 @@ private final class RefusingAfterSeed: ExtensionOutboxStorage, @unchecked Sendab
 
     func removeOutboxData() {}
 }
+
+// MARK: - HeldCaptureStateTests
+
+/// The designed states the captures screen renders (G-3).
+///
+/// Grouping is where a held capture becomes a sentence the reader can act on,
+/// so the classification is tested rather than eyeballed: putting a capture that
+/// IS saved under "couldn't file this" would be a false statement dressed as a
+/// layout detail.
+@MainActor
+@Suite("Held capture states")
+struct HeldCaptureStateTests {
+
+    private func held(_ id: String, _ reason: HeldCapture.Reason) -> HeldCapture {
+        HeldCapture(staged: staged(id: id), reason: reason)
+    }
+
+    @Test("every reason a capture can be held for lands in exactly one designed state")
+    func everyReasonIsClassified() {
+        let reasons: [HeldCapture.Reason] = [
+            .noSignedInAccount,
+            .capturedForAnotherAccount,
+            .unattributed(.noPublishedIdentity),
+            .importFailed(.inboxFull),
+            .clearFailed(.notConfirmed),
+        ]
+        let groups = HeldCaptureGroup.grouped(
+            reasons.enumerated().map { held("cap-\($0.offset)", $0.element) }
+        )
+
+        #expect(groups.count == reasons.count)
+        #expect(groups.flatMap(\.captures).count == reasons.count)
+        #expect(Set(groups.map(\.id)).count == reasons.count)
+    }
+
+    /// A capture that reached the account's store must never be described as
+    /// one that did not.
+    @Test("a clear failure is its own state, never grouped with a failed import")
+    func clearFailureIsNotGroupedWithFailures() {
+        let groups = HeldCaptureGroup.grouped([
+            held("saved", .clearFailed(.notConfirmed)),
+            held("refused", .importFailed(.inboxFull)),
+        ])
+
+        let saved = groups.first { $0.captures.contains { $0.id == "saved" } }
+        let refused = groups.first { $0.captures.contains { $0.id == "refused" } }
+        #expect(saved?.id != refused?.id)
+        #expect(saved?.id == HeldCaptureGroup.Kind.stillClearing.rawValue)
+        #expect(refused?.id == HeldCaptureGroup.Kind.failed.rawValue)
+    }
+
+    @Test("a group offers a retry only when something in it is retryable")
+    func retryIsOfferedOnlyWhereItMeansSomething() {
+        let waiting = HeldCaptureGroup.grouped([held("theirs", .capturedForAnotherAccount)])
+        #expect(waiting.allSatisfy { !$0.isRetryable })
+
+        let failed = HeldCaptureGroup.grouped([held("refused", .importFailed(.encodingFailed))])
+        #expect(failed.allSatisfy { $0.isRetryable })
+    }
+
+    @Test("nothing is grouped when nothing is held")
+    func noHeldCapturesMeansNoGroups() {
+        #expect(HeldCaptureGroup.grouped([]).isEmpty)
+    }
+}
