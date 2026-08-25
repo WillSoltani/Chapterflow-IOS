@@ -130,7 +130,7 @@ struct AccountStoragePurgeTests {
             continueChapterNumber: 3,
             dueReviewCount: 7
         ))
-        group.outbox.write(PendingExtensionItem(kind: .text, text: "a saved passage"))
+        group.outbox.write(PendingExtensionItem(kind: .text, text: "a saved passage", attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a"))))
         #expect(group.reader.load().continueBookTitle == "Atomic Habits")
 
         let suite = try #require(

@@ -59,6 +59,10 @@ struct AppGroupSurfaceGuardTests {
         // — Staged by extensions and external surfaces
         "Packages/Persistence/Sources/Persistence/ExtensionOutbox.swift":
             .erasedBy(.appGroupExtensionStaging),
+        // The storage behind that key: it opens the App Group suite and writes
+        // the staged rows the extensions commit through it.
+        "Packages/Persistence/Sources/Persistence/ExtensionCapture.swift":
+            .erasedBy(.appGroupExtensionStaging),
         "SharedExtensionKit/ExtensionOutboxWriter.swift":
             .erasedBy(.appGroupExtensionStaging),
         "Packages/AppFeature/Sources/AppFeature/AppModel+P89.swift": .readsOnly,

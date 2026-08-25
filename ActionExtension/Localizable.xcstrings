@@ -21,12 +21,42 @@
         }
       }
     },
+    "ChapterFlow couldn't reach its shared storage, so nothing was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't reach its shared storage, so nothing was kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it."
+          }
+        }
+      }
+    },
     "ChapterFlow will save this question and you can ask it within the app when you're reading a related book." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow will save this question and you can ask it within the app when you're reading a related book."
+          }
+        }
+      }
+    },
+    "It'll appear in your Notebook the next time you open ChapterFlow." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It'll appear in your Notebook the next time you open ChapterFlow."
           }
         }
       }
@@ -41,22 +71,42 @@
         }
       }
     },
-    "Open ChapterFlow" : {
+    "Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open ChapterFlow"
+            "value" : "Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it."
           }
         }
       }
     },
-    "Open ChapterFlow and sign in to use Ask ChapterFlow." : {
+    "Not saved" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open ChapterFlow and sign in to use Ask ChapterFlow."
+            "value" : "Not saved"
+          }
+        }
+      }
+    },
+    "Reading your selection…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading your selection…"
+          }
+        }
+      }
+    },
+    "Select a passage and try again — there's nothing here to ask about." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a passage and try again — there's nothing here to ask about."
           }
         }
       }
@@ -71,12 +121,62 @@
         }
       }
     },
-    "Sign in Required" : {
+    "The save didn't stick — nothing was kept. Try again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in Required"
+            "value" : "The save didn't stick — nothing was kept. Try again."
+          }
+        }
+      }
+    },
+    "This item couldn't be prepared for saving, so nothing was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item couldn't be prepared for saving, so nothing was kept."
+          }
+        }
+      }
+    },
+    "This selection is too large to save. Share a shorter passage." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This selection is too large to save. Share a shorter passage."
+          }
+        }
+      }
+    },
+    "Too many saved items are waiting. Open ChapterFlow to import them, then try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many saved items are waiting. Open ChapterFlow to import them, then try again."
+          }
+        }
+      }
+    },
+    "Try Again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
+          }
+        }
+      }
+    },
+    "Your session has expired. Open ChapterFlow and sign in again to sync this." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your session has expired. Open ChapterFlow and sign in again to sync this."
           }
         }
       }

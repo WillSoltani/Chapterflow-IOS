@@ -1,64 +1,119 @@
 import SwiftUI
 
+// MARK: - AskCapture
+
+/// The passage the host app handed this extension.
+struct AskCapture: Equatable {
+    var text: String?
+    var sourceTitle: String?
+
+    var query: String {
+        (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isEmpty: Bool { query.isEmpty }
+}
+
 // MARK: - ActionView
 
 /// The SwiftUI content of the Action Extension ("Ask ChapterFlow about this").
 ///
-/// Shows the selected text, a brief explanation, and an "Ask ChapterFlow" button
-/// that saves the query to the App Group outbox and opens the main app.
-/// When not signed in, replaces the action button with an "Open ChapterFlow" prompt.
+/// The button opens the main app only after ``commitToOutbox(_:)`` reported the
+/// question durably staged. Opening first and staging afterwards is how a
+/// question could be acknowledged and then never arrive; here a refused write
+/// keeps the reader on this screen with the reason and a retry, and the app is
+/// not opened at all.
+///
+/// A question captured while no account can be named is staged as explicitly
+/// unattributed, and the screen says ChapterFlow will ask where it belongs
+/// (D2-EXTENSION-ATTRIBUTION). It is never handed to whoever signs in next.
 struct ActionView: View {
+
+    // MARK: - Phase
+
+    enum Phase: Equatable {
+        case composing
+        case opening
+        case failed(ExtensionCaptureFailure)
+    }
 
     // MARK: - Input
 
-    let selectedText: String?
-    let sourceTitle: String?
-    let onAsk: () -> Void
+    /// `nil` while the host's selection is still being read.
+    let capture: AskCapture?
+    /// Resolved once for this extension launch — the capture-time session.
+    let session: CaptureSession
+    /// Called with the staged question once, and only once, it is durable.
+    let onStaged: (String) -> Void
     let onCancel: () -> Void
-    let onOpenApp: () -> Void
 
     // MARK: - State
 
-    @State private var isLoading: Bool = false
+    @State private var phase: Phase = .composing
+    /// One question, one id: a second tap stages the same row, not a second.
+    @State private var captureID: String = UUID().uuidString
 
-    // MARK: - Auth
-
-    private var signedIn: Bool { isSignedIn() }
-
-    // MARK: - Derived
-
-    private var hasContent: Bool {
-        !(selectedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Body
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if signedIn {
-                    signedInBody
-                } else {
-                    signedOutBody
+            content
+                .navigationTitle("Ask ChapterFlow")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", action: onCancel)
+                    }
                 }
-            }
-            .navigationTitle("Ask ChapterFlow")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-            }
         }
     }
 
-    // MARK: - Signed-in body
-
     @ViewBuilder
-    private var signedInBody: some View {
+    private var content: some View {
+        if let capture {
+            if capture.isEmpty {
+                emptyBody
+            } else {
+                switch phase {
+                case .composing, .opening: composeBody(capture)
+                case .failed(let failure): failedBody(failure, capture)
+                }
+            }
+        } else {
+            loadingBody
+        }
+    }
+
+    // MARK: - Loading
+
+    private var loadingBody: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("Reading your selection…").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Empty
+
+    private var emptyBody: some View {
+        statusBody(
+            symbol: "text.quote",
+            tint: .secondary,
+            title: Text("No text selected"),
+            detail: Text("Select a passage and try again — there's nothing here to ask about.")
+        )
+    }
+
+    // MARK: - Compose
+
+    private func composeBody(_ capture: AskCapture) -> some View {
         Form {
             Section {
-                selectedTextPreview
+                selectionPreview(capture)
             } header: {
                 Text("Selected text")
             }
@@ -69,154 +124,196 @@ struct ActionView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
-                    Button(action: {
-                        isLoading = true
-                        onAsk()
-                    }) {
+                    Button { stage(capture) } label: {
                         HStack {
-                            if isLoading {
+                            if phase == .opening {
                                 ProgressView()
-                                    .scaleEffect(0.8)
                             } else {
                                 Image(systemName: "brain.head.profile")
                             }
-                            Text("Ask ChapterFlow")
-                                .fontWeight(.semibold)
+                            Text("Ask ChapterFlow").fontWeight(.semibold)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
                         .foregroundStyle(.white)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!hasContent || isLoading)
-                    .opacity(hasContent ? 1 : 0.5)
+                    .disabled(phase == .opening)
+
+                    destinationNote
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 4)
             }
         }
     }
 
-    // MARK: - Selected text preview
-
-    @ViewBuilder
-    private var selectedTextPreview: some View {
+    private func selectionPreview(_ capture: AskCapture) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let title = sourceTitle, !title.isEmpty {
+            if let title = capture.sourceTitle, !title.isEmpty {
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            if let text = selectedText, !text.isEmpty {
-                Text(text)
-                    .font(.body)
-                    .lineLimit(8)
-            } else {
-                Text("No text selected")
-                    .font(.body)
-                    .foregroundStyle(.tertiary)
-                    .italic()
-            }
+            Text(capture.query)
+                .font(.body)
+                .lineLimit(8)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Failed
+
+    private func failedBody(_ failure: ExtensionCaptureFailure, _ capture: AskCapture) -> some View {
+        VStack(spacing: 20) {
+            statusBody(
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange,
+                title: Text("Not saved"),
+                detail: failureDetail(failure)
+            )
+            Button("Try Again") { stage(capture) }
+                .fontWeight(.semibold)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func failureDetail(_ failure: ExtensionCaptureFailure) -> some View {
+        switch failure {
+        case .sharedStorageUnavailable:
+            Text("ChapterFlow couldn't reach its shared storage, so nothing was kept.")
+        case .captureTooLarge:
+            Text("This selection is too large to save. Share a shorter passage.")
+        case .outboxFull:
+            Text("Too many saved items are waiting. Open ChapterFlow to import them, then try again.")
+        case .encodingFailed:
+            Text("This item couldn't be prepared for saving, so nothing was kept.")
+        case .notReadableBack:
+            Text("The save didn't stick — nothing was kept. Try again.")
         }
     }
 
-    // MARK: - Signed-out body
+    // MARK: - Destination
 
     @ViewBuilder
-    private var signedOutBody: some View {
-        VStack(spacing: 24) {
-            Spacer()
+    private var destinationNote: some View {
+        switch session.attribution {
+        case .account where session.isSessionExpired:
+            Text("Your session has expired. Open ChapterFlow and sign in again to sync this.")
+        case .account:
+            Text("It'll appear in your Notebook the next time you open ChapterFlow.")
+        case .unattributed(.noStoredSession):
+            Text("Nobody is signed in on this device, so ChapterFlow will ask which account this belongs to the next time you open it.")
+        case .unattributed:
+            Text("ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it.")
+        }
+    }
 
-            Image(systemName: "lock.fill")
-                .font(.system(size: 40, weight: .light))
+    // MARK: - Status scaffold
+
+    private func statusBody(
+        symbol: String,
+        tint: Color,
+        title: Text,
+        detail: some View
+    ) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.largeTitle)
+                .foregroundStyle(tint)
+            title.font(.headline)
+            detail
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-
-            VStack(spacing: 8) {
-                Text("Sign in Required")
-                    .font(.headline)
-
-                Text("Open ChapterFlow and sign in to use Ask ChapterFlow.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-
-            Button(action: onOpenApp) {
-                Label("Open ChapterFlow", systemImage: "arrow.up.right.app")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 32)
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Stage
+
+    /// Stages the question, and hands it on ONLY once the outbox confirmed it.
+    private func stage(_ capture: AskCapture) {
+        let item = ExtensionItem(
+            id: captureID,
+            kind: .askQuery,
+            text: capture.query,
+            userNote: nil,
+            sourceTitle: capture.sourceTitle,
+            sourceURL: nil,
+            createdAt: Date(),
+            attribution: session.attribution
+        )
+
+        let outcome = commitToOutbox(item)
+        switch outcome {
+        case .committed, .alreadyCommitted:
+            setPhase(.opening)
+            onStaged(capture.query)
+        case .notCommitted(let failure):
+            setPhase(.failed(failure))
+        }
+    }
+
+    private func setPhase(_ next: Phase) {
+        if reduceMotion {
+            phase = next
+        } else {
+            withAnimation { phase = next }
+        }
     }
 }
 
 // MARK: - Previews
 
-#Preview("With text — signed in") {
+private let previewSignedInSession = CaptureSession(
+    attribution: .account(fingerprint: String(repeating: "a", count: 64)),
+    isSessionExpired: false
+)
+
+#Preview("With a selection") {
     ActionView(
-        selectedText: "Atomic habits are the compound interest of self-improvement.",
-        sourceTitle: "James Clear — Atomic Habits",
-        onAsk: {},
-        onCancel: {},
-        onOpenApp: {}
+        capture: AskCapture(
+            text: "Atomic habits are the compound interest of self-improvement.",
+            sourceTitle: "James Clear — Atomic Habits"
+        ),
+        session: previewSignedInSession,
+        onStaged: { _ in },
+        onCancel: {}
     )
 }
 
-#Preview("No text") {
+#Preview("Nobody signed in") {
     ActionView(
-        selectedText: nil,
-        sourceTitle: nil,
-        onAsk: {},
-        onCancel: {},
-        onOpenApp: {}
+        capture: AskCapture(text: "What makes a habit stick?", sourceTitle: nil),
+        session: CaptureSession(
+            attribution: .unattributed(.noStoredSession),
+            isSessionExpired: false
+        ),
+        onStaged: { _ in },
+        onCancel: {}
     )
 }
 
-#Preview("Signed out") {
-    _ActionSignedOutPreview()
+#Preview("Still reading the selection") {
+    ActionView(capture: nil, session: previewSignedInSession, onStaged: { _ in }, onCancel: {})
 }
 
-private struct _ActionSignedOutPreview: View {
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 24) {
-                Spacer()
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 40, weight: .light))
-                    .foregroundStyle(.secondary)
-                VStack(spacing: 8) {
-                    Text("Sign in Required")
-                        .font(.headline)
-                    Text("Open ChapterFlow and sign in to use Ask ChapterFlow.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
-                Button {} label: {
-                    Label("Open ChapterFlow", systemImage: "arrow.up.right.app")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 32)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-            }
-            .navigationTitle("Ask ChapterFlow")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
+#Preview("Nothing selected") {
+    ActionView(
+        capture: AskCapture(text: nil, sourceTitle: nil),
+        session: previewSignedInSession,
+        onStaged: { _ in },
+        onCancel: {}
+    )
 }

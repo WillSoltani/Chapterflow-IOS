@@ -7,21 +7,45 @@ import UniformTypeIdentifiers
 /// Embeds `ShareView` (SwiftUI) inside a `UIHostingController`.  Receives the
 /// shared `NSExtensionItem` payloads (text, URL, web page) and passes them to the
 /// SwiftUI layer.  Never imports or opens the main SwiftData store (RF4).
+///
+/// Two things are decided here rather than in the view. The session is resolved
+/// once, at launch, so every capture in this launch is stamped with the account
+/// that was active when the reader invoked the extension. And the host's
+/// payload is loaded under a deadline: a provider that never calls back leaves
+/// the reader on a spinner forever, so an unanswered load resolves to the empty
+/// state instead.
 final class ShareViewController: UIViewController {
 
     private var hostingController: UIHostingController<ShareView>?
 
+    /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
+    private lazy var session: CaptureSession = resolveCaptureSession()
+
+    /// How long a host provider gets before its payload is treated as absent.
+    private static let payloadDeadline: TimeInterval = 5
+
+    private var hasResolvedPayload = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // Draw the loading state before asking for anything, so the reader
+        // never faces a blank sheet.
+        present(capture: nil)
         loadSharedContent()
     }
 
     // MARK: - Shared content extraction
 
     private func loadSharedContent() {
+        // A bound that fails to the empty state rather than hanging: whatever
+        // the host does or does not do, this resolves.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.payloadDeadline) { [weak self] in
+            self?.resolve(SharedCapture(text: nil, url: nil, sourceTitle: nil))
+        }
+
         guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            presentShareView(text: nil, url: nil, sourceTitle: nil)
+            resolve(SharedCapture(text: nil, url: nil, sourceTitle: nil))
             return
         }
 
@@ -46,29 +70,36 @@ final class ShareViewController: UIViewController {
                     urlString = nil
                 }
                 DispatchQueue.main.async {
-                    self?.presentShareView(text: nil, url: urlString, sourceTitle: title)
+                    self?.resolve(SharedCapture(text: nil, url: urlString, sourceTitle: title))
                 }
             }
         } else if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(textType) }) {
             textProvider.loadItem(forTypeIdentifier: textType) { [weak self] item, _ in
                 let text = item as? String
                 DispatchQueue.main.async {
-                    self?.presentShareView(text: text, url: nil, sourceTitle: title)
+                    self?.resolve(SharedCapture(text: text, url: nil, sourceTitle: title))
                 }
             }
         } else {
-            presentShareView(text: nil, url: nil, sourceTitle: title)
+            resolve(SharedCapture(text: nil, url: nil, sourceTitle: title))
         }
     }
 
-    private func presentShareView(text: String?, url: String?, sourceTitle: String?) {
+    /// Accepts the first payload to arrive and ignores the rest, so a provider
+    /// that answers after the deadline cannot replace what the reader is
+    /// already editing.
+    private func resolve(_ capture: SharedCapture) {
+        guard !hasResolvedPayload else { return }
+        hasResolvedPayload = true
+        present(capture: capture)
+    }
+
+    private func present(capture: SharedCapture?) {
         let shareView = ShareView(
-            sharedText: text,
-            sharedURL: url,
-            sourceTitle: sourceTitle,
-            onSave: { [weak self] in self?.dismiss(saved: true) },
-            onCancel: { [weak self] in self?.dismiss(saved: false) },
-            onOpenApp: { [weak self] in self?.openApp() }
+            capture: capture,
+            session: session,
+            onFinish: { [weak self] in self?.finish() },
+            onCancel: { [weak self] in self?.finish() }
         )
 
         if let existing = hostingController {
@@ -87,17 +118,9 @@ final class ShareViewController: UIViewController {
 
     // MARK: - Actions
 
-    private func dismiss(saved: Bool) {
+    /// Dismisses the sheet. Nothing is claimed here: whether the capture was
+    /// kept was decided by ``commitToOutbox(_:)`` and already shown.
+    private func finish() {
         extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-    }
-
-    private func openApp() {
-        guard let url = URL(string: "chapterflow://notebook") else {
-            extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-            return
-        }
-        extensionContext?.open(url) { [weak self] _ in
-            self?.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-        }
     }
 }
