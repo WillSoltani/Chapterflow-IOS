@@ -168,6 +168,11 @@ public final class AppModel {
             // is what covers a publisher that was never configured at all, and
             // `artworkIsRemovedEvenWhenThePublisherHasNoSlot` drives exactly
             // that. This just stops the app relying on that redundancy.
+            //
+            // `artworkStoreIsWiredAtStartup` holds this shape, not merely this
+            // written order: it fails if either call stops being awaited where
+            // it stands, or if a closure closes between them — which is what
+            // splitting these back into two sibling tasks looks like.
             await SharedStateWriter.shared.configure(artworkStore: .production())
             // Before any session is reconciled: a purge owed by a deletion that
             // was interrupted belongs to an account that is already gone, and
