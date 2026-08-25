@@ -218,10 +218,10 @@ class CFUITestCase: XCTestCase {
     /// declines to certify an unnamed revision, so it skips in every generic
     /// lane). A skipped test never launched, so there is nothing to terminate;
     /// force-unwrapping `app` there killed the runner process, and XCTest
-    /// restarted the whole bundle and re-ran from the crash point, which cost
-    /// the lane 31 of its 114 tests while every suite still reported "0
-    /// failures". A crash in teardown must not be able to delete other tests'
-    /// results.
+    /// restarted the whole bundle and resumed from the crash point: the lane
+    /// executed 83 of its 98 tests, and every suite line still read "0
+    /// failures" while a trailing "Failing tests:" block named the four. A
+    /// crash in teardown must not be able to delete other tests' results.
     override func tearDown() async throws {
         app?.terminate()
         try await super.tearDown()
