@@ -1672,6 +1672,16 @@
         }
       }
     },
+    "Book typeface" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Book typeface"
+          }
+        }
+      }
+    },
     "Book: %@" : {
       "localizations" : {
         "en" : {
@@ -4485,6 +4495,16 @@
         }
       }
     },
+    "Font Size" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Font Size"
+          }
+        }
+      }
+    },
     "Font scale: %lld percent" : {
       "localizations" : {
         "en" : {
@@ -5527,6 +5547,16 @@
         }
       }
     },
+    "Line Spacing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Line Spacing"
+          }
+        }
+      }
+    },
     "Loading" : {
       "localizations" : {
         "en" : {
@@ -5813,6 +5843,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Minutes read"
+          }
+        }
+      }
+    },
+    "Modern" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modern"
+          }
+        }
+      }
+    },
+    "Modern typeface" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modern typeface"
           }
         }
       }
@@ -10071,6 +10121,16 @@
         }
       }
     },
+    "Theme" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Theme"
+          }
+        }
+      }
+    },
     "Then" : {
       "localizations" : {
         "en" : {
@@ -10507,6 +10567,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Type delete my account to confirm"
+          }
+        }
+      }
+    },
+    "Typeface" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typeface"
           }
         }
       }

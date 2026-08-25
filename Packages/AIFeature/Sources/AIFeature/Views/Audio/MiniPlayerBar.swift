@@ -132,12 +132,25 @@ public struct MiniPlayerBar: View {
                 transportButton
             }
         }
-        .padding(.horizontal, .cfSpacing16)
+        .padding(.horizontal, .cfSpacing12)
         .padding(.vertical, .cfSpacing8)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) {
-            Divider()
+        // A capsule on `.regularMaterial`, floating clear of the tab bar
+        // (DESIGN_LANGUAGE_SPEC §Reader: "persistent mini-player (capsule,
+        // .regularMaterial) above the tab bar"). It replaced a full-bleed bar
+        // with a hairline divider, which read as a second toolbar rather than
+        // as something playing.
+        //
+        // The hairline stays, as the capsule's own edge: elevation in this
+        // design language is materials plus hairlines, never a shadow stack,
+        // and a material capsule with no edge dissolves into a light page.
+        .background(.regularMaterial, in: CFCornerRadius.capsuleShape)
+        .overlay {
+            CFCornerRadius.capsuleShape
+                .strokeBorder(Color.cfSeparator, lineWidth: 0.5)
         }
+        .cfCardShadow()
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.bottom, .cfSpacing4)
     }
 
     /// Play/pause. The only in-app transport control there is, so it is shown in
@@ -152,6 +165,11 @@ public struct MiniPlayerBar: View {
             Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                 .font(Font.cf(.headline))
                 .foregroundStyle(Color.cfLabel)
+                // Play and pause exchange glyphs rather than cross-fading
+                // (DESIGN_LANGUAGE_SPEC §Motion). SwiftUI collapses a symbol
+                // effect to a plain change under Reduce Motion itself, so this
+                // needs no branch of its own.
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)

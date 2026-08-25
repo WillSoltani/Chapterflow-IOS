@@ -784,12 +784,33 @@ production, run, and reverted:
 
 Green after each, restored: **16 of 16**.
 
-**NOT reviewed against DESIGN_LANGUAGE_SPEC.** The gutter is a visible change to
-the reading surface — every chapter in scroll mode now ends with roughly a
-column of empty page below its last block. No designer has reviewed that against
-DESIGN_LANGUAGE_SPEC, and no pixel pin or visual-QA reference covers it. It was
-sized by the reachability argument above and by nothing else. Disclosed, not
-settled.
+**NOT reviewed against DESIGN_LANGUAGE_SPEC — CLOSED by WP-READER-03.** As
+shipped by WP-READER-STALL-01 the gutter was a visible change to the reading
+surface that nobody had designed: every chapter in scroll mode ended with roughly
+a column of empty page below its last block, sized by the reachability argument
+above and by nothing else. Disclosed rather than settled, and the disclosure is
+kept here because it is what the fix was owed.
+
+WP-READER-03 paid it. The space now carries `ReaderChapterEndMark` — an asterism
+over a short rule, in the active reading theme's own tones, which is the
+typographic convention for the end of a text (DESIGN_LANGUAGE_SPEC §Reader,
+§Identity: chrome is monochrome plus one accent, and the chapter-end call to
+action stays the only affordance). It is an **overlay inside the gutter's
+existing frame**: the row's height is still
+`ReaderEndGutter.lastRowHeight(gutterHeight:lastBlockHeight:)` over
+`height(forColumnHeight:)`, the last block is placed exactly where it was, and
+every number in this section is unchanged. `ReaderEndGutterTests` and
+`ReaderPositionPathsJourneyTests` were not touched and both still hold.
+
+There is still **no committed pixel reference**, deliberately: there is no
+owner-approved image to pin against, and the reader's layout moves across OS
+releases, which is the surface SNAPSHOT-01 says a bitmap must not fix. What
+covers it instead is a pair of self-consistency lanes in
+`ReaderCraftSnapshotTests`, compared in-process with nothing committed —
+`chapterTailIsDesignedRatherThanBlank` renders the shipped composition against
+the same composition with a drawing-nothing gutter of identical height (that
+comparison measured **0.000 %** before the mark existed), and
+`theEndMarkHasRealInk` grades the mark itself at the harness's standard bar.
 
 **What holds each half, stated as what each lane actually runs.**
 
@@ -879,12 +900,15 @@ and the halves have different owners:
 "the reader is fixed" is therefore true, and "the central loop runs end to end"
 is not.
 
-**Two further open items** are stated where they belong rather than here: no lane
+**One further open item** is stated where it belongs rather than here: no lane
 bounds how large a chapter the now-eager column may be asked to lay out (see
-`READER-SCROLL-STALL`, "OPEN RISK"), and the end-of-chapter gutter is a visible
-change to the reading surface that no designer has reviewed and no pixel pin
-covers (see `READER-CHAPTER-TAIL-UNREACHABLE`, "NOT reviewed against
-DESIGN_LANGUAGE_SPEC").
+`READER-SCROLL-STALL`, "OPEN RISK").
+
+The second one — the end-of-chapter gutter being a visible change no designer had
+reviewed — was **closed by WP-READER-03**, which gave the space a designed mark
+without moving any number in this document (see
+`READER-CHAPTER-TAIL-UNREACHABLE`, "NOT reviewed against DESIGN_LANGUAGE_SPEC —
+CLOSED by WP-READER-03").
 
 ---
 

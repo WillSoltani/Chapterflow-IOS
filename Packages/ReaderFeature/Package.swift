@@ -33,6 +33,7 @@ let package = Package(
             dependencies: [
                 "ReaderFeature",
                 .product(name: "CoreKit", package: "CoreKit"),
+                .product(name: "DesignSystemSnapshotSupport", package: "DesignSystem"),
                 .product(name: "Models", package: "Models"),
                 .product(name: "Networking", package: "Networking"),
                 .product(name: "Persistence", package: "Persistence"),

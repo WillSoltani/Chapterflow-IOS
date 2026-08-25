@@ -52,6 +52,13 @@ struct ReaderBlockListView: View {
     /// `ReaderContentView`, a paginated page), which have no position to report
     /// and no column to measure against.
     var onBlockCrossedTop: ((Int) -> Void)?
+    /// The block a citation jump has landed the reader on, which wears the
+    /// highlight wash until it fades. `nil` for no wash — which is every list
+    /// that is not the reader's own column, and the column itself most of the
+    /// time.
+    var washedBlockIndex: Int?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -81,6 +88,7 @@ struct ReaderBlockListView: View {
     private func row(index: Int) -> some View {
         let block = blockRow(index: index, block: blocks[index])
             .padding(.horizontal, .cfSpacing24)
+            .citationWash(isOn: washedBlockIndex == index, reduceMotion: reduceMotion)
             .id(index)
             .reportsTopBlock(index: index, report: onBlockCrossedTop)
 
@@ -175,6 +183,52 @@ struct ReaderBlockListView: View {
     }
 }
 
+// MARK: - The citation highlight wash
+
+private extension View {
+    /// The accent-tinted wash that tells a reader arriving from a citation
+    /// *where they landed* (DESIGN_LANGUAGE_SPEC §Reader).
+    ///
+    /// Drawn **behind** the prose rather than over it: a tint on top of body
+    /// text lowers its contrast for the two seconds a reader is most likely to
+    /// be reading it, which would be an accessibility regression bought with a
+    /// flourish. Behind it, the block reads as a highlighted passage in a book.
+    ///
+    /// Under Reduce Motion the wash cross-fades instead of scaling in
+    /// (``ReaderMotion/washTransition(reduceMotion:)``), and both curves come
+    /// from ``ReaderMotion`` so the branch is assertable without rendering.
+    @ViewBuilder
+    func citationWash(isOn: Bool, reduceMotion: Bool) -> some View {
+        self.background {
+            if isOn {
+                CitationWashBackground()
+                    .transition(ReaderMotion.washTransition(reduceMotion: reduceMotion))
+            }
+        }
+        .animation(ReaderMotion.wash(reduceMotion: reduceMotion), value: isOn)
+    }
+}
+
+/// The wash itself: the theme's own accent at reading strength, on the card
+/// radius the rest of the reader's surfaces use.
+private struct CitationWashBackground: View {
+
+    @Environment(\.readerAppearance) private var appearance
+
+    /// Strong enough to find at a glance, light enough that body text over it
+    /// keeps its contrast. Every theme's accent is tuned for 4.5:1 against its
+    /// page, so a low-alpha wash of that accent stays comfortably readable.
+    private static let tintOpacity: Double = 0.14
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: CFCornerRadius.card, style: .continuous)
+            .fill(appearance.colors.accent.opacity(Self.tintOpacity))
+            .padding(.horizontal, .cfSpacing8)
+            .padding(.vertical, -.cfSpacing4)
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - End-of-chapter gutter
 
 /// The empty column below the last block of a chapter, so that **every** block
@@ -259,10 +313,25 @@ struct ReaderBlockListView: View {
 /// without it the resting position lands on exactly `columnTopInset`, i.e. on
 /// the bound itself.
 ///
-/// **Not reviewed against DESIGN_LANGUAGE_SPEC.** The gutter is a visible change
-/// to the reading surface — a chapter now ends with empty column below its last
-/// block — and no designer has reviewed it and no pixel pin covers it. Disclosed
-/// here and in docs/PerfBudget.md rather than presented as settled.
+/// ## What the reader is looking at while they are in it
+///
+/// The gutter shipped as `Color.clear` and disclosed itself as *"not reviewed
+/// against DESIGN_LANGUAGE_SPEC"*: a correctness fix that put a full screen of
+/// empty page after the last word of every chapter. WP-READER-03 pays that
+/// debt. The space now carries ``ReaderChapterEndMark`` — an asterism over a
+/// short rule, in the active theme's own tones — which is the typographic
+/// convention for the end of a text and the only thing drawn there.
+///
+/// It is an **overlay inside this view's existing frame**, so it changes
+/// nothing this type is graded on: the row's height is still
+/// ``lastRowHeight(gutterHeight:lastBlockHeight:)`` over
+/// ``height(forColumnHeight:)``, the last block is placed exactly where it was,
+/// and it comes to rest exactly as far above the reading line as before.
+/// `ReaderEndGutterTests` and `ReaderPositionPathsJourneyTests` are unchanged
+/// and both still hold. What is now also held is that the space is not blank:
+/// `ReaderCraftSnapshotTests.chapterTailIsDesignedRatherThanBlank` renders the
+/// shipped composition against the same composition with a drawing-nothing
+/// gutter of identical height, and fails when they are the same picture.
 ///
 /// ## What holds each half, and where
 ///
@@ -305,10 +374,20 @@ struct ReaderEndGutter: View {
 
     var body: some View {
         Color.clear
-            .frame(width: 0)
+            // Full width, where this used to be `width: 0`. The row's width is
+            // taken from the *block* by
+            // ``ReaderLastRowLayout/sizeThatFits(proposal:subviews:cache:)``, so
+            // this cannot widen the row; it only gives the mark a measure to be
+            // centred in. Height is untouched and still resolves through
+            // ``height(forColumnHeight:)``.
+            .frame(maxWidth: .infinity)
             .containerRelativeFrame(.vertical) { columnHeight, _ in
                 ReaderEndGutter.height(forColumnHeight: columnHeight)
             }
+            // Centred rather than at the foot of the gutter: at maximum scroll
+            // the foot of the gutter is where `ChapterEndCTA` floats, and a mark
+            // underneath a panel is a mark nobody sees.
+            .overlay { ReaderChapterEndMark() }
             .accessibilityHidden(true)
     }
 
@@ -402,8 +481,12 @@ struct ReaderEndGutter: View {
 ///
 /// Exactly two subviews, in this order: the gutter, then the block. Both are
 /// placed at the row's top-leading corner, which is what the
-/// `ZStack(alignment: .top)` this replaced did — the gutter is zero-width, so
-/// the stack's centring had nothing to centre.
+/// `ZStack(alignment: .top)` this replaced did.
+///
+/// The row's **width** is the block's, deliberately and not incidentally: the
+/// gutter is full-width since WP-READER-03 gave it a mark to centre, and taking
+/// the width from `sizes.last` would let a decorative overlay decide how wide a
+/// chapter's last row is.
 ///
 /// A `Layout` rather than that `ZStack` for one reason. The row's height is the
 /// number both `READER-CHAPTER-TAIL-UNREACHABLE` and its over-corrected first

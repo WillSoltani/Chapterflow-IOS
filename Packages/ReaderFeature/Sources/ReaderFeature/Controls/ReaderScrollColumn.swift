@@ -31,6 +31,8 @@ struct ReaderScrollColumn: View {
     let appearance: ReadingAppearance
     var annotationModel: AnnotationModel?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// Where a measured position goes. Held as a stored property rather than
     /// built inline so a test can prove the column really is wired to the
     /// reader's position sink instead of merely rendering.
@@ -39,6 +41,10 @@ struct ReaderScrollColumn: View {
     var body: some View {
         let currentVariant = model.selectedVariant.rawValue
         let currentTone = model.selectedTone.rawValue
+        // The wash the citation jump armed, on the block it was *measured* to
+        // land on. Read here rather than inside the list so the identifier and
+        // the tint come from one value.
+        let citation = model.citationJump
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -50,8 +56,25 @@ struct ReaderScrollColumn: View {
                         model.switchVariant(VariantKey(rawValue: vk), currentTopIndex: model.currentTopBlockIndex)
                         model.switchTone(ToneKey(rawValue: tk), currentTopIndex: model.currentTopBlockIndex)
                     },
-                    onBlockCrossedTop: reportTopBlock
+                    onBlockCrossedTop: reportTopBlock,
+                    washedBlockIndex: citation.washedBlockIndex
                 )
+            }
+            // The wash's state, in the accessibility tree, on the column — not
+            // on the washed block, whose identifier is how the position
+            // journeys find a chapter block by its text.
+            .accessibilityIdentifier(citation.columnAccessibilityIdentifier)
+            // Two seconds, then it fades (DESIGN_LANGUAGE_SPEC §Reader). Keyed
+            // on the arm token so a second jump to the same block restarts the
+            // wait instead of inheriting the tail of the first one. `.task` is
+            // cancelled with the view, so nothing survives the reader closing.
+            .task(id: citation.washToken) {
+                guard citation.isWashing else { return }
+                try? await Task.sleep(for: ReaderCitationJump.washDuration)
+                guard !Task.isCancelled else { return }
+                withTransaction(ReaderMotion.washTransaction(reduceMotion: reduceMotion)) {
+                    model.clearCitationWash()
+                }
             }
             // Names the space every block's reading-line test resolves in, so a
             // block's offset below the line is computed in the same layout pass

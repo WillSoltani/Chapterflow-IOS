@@ -24,6 +24,16 @@ public struct ReaderControlSurface: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The reading column's width, for ``ReaderTapZone``.
+    ///
+    /// Written from `onGeometryChange` on the content area, which fires on a
+    /// *width* change — a rotation, a split-view resize — and not on scrolling.
+    /// That distinction is the whole point: a `@State` written from the column's
+    /// scroll geometry rebuilds this non-lazy column on every frame of every
+    /// move (`READER-CLOSE-WEDGE`, docs/PerfBudget.md). A width changes when the
+    /// window does, which is exactly when a rebuild is correct anyway.
+    @State private var columnWidth: CGFloat = 0
+
     /// When non-nil, highlights, notes, and bookmarks are enabled for this chapter.
     var annotationModel: AnnotationModel?
 
@@ -79,20 +89,29 @@ public struct ReaderControlSurface: View {
 
     public var body: some View {
         @Bindable var m = model
-        let appearance = ReadingAppearance(preferences: model.preferences)
+        let appearance = ReadingAppearance(
+            preferences: model.preferences,
+            typeface: model.typography.typeface
+        )
 
         ZStack(alignment: .bottom) {
             contentArea(appearance: appearance)
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !model.isFocusModeActive else {
-                        withAnimation(.easeInOut(duration: 0.3)) {
-                            model.toggleFocusMode()
-                        }
-                        return
-                    }
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        model.toggleToolbar()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    columnWidth = width
+                }
+                // Tap-centre is immersion; the side bands toggle the toolbar
+                // only — and while chrome is hidden every tap brings it back, so
+                // a reader in immersion is never left with no way out
+                // (``ReaderTapAction``). The rule lives in ``ReaderTapZone`` /
+                // ``ReaderTapAction`` so it is graded without a rendered column;
+                // this is only where it is applied.
+                .onTapGesture(coordinateSpace: .local) { location in
+                    withAnimation(ReaderMotion.chrome(reduceMotion: reduceMotion)) {
+                        _ = model.handleReadingSurfaceTap(
+                            atX: location.x,
+                            columnWidth: columnWidth
+                        )
                     }
                 }
 
@@ -109,7 +128,10 @@ public struct ReaderControlSurface: View {
             model.pendingScrollAnchor = model.currentTopBlockIndex
         }
         .sheet(isPresented: $m.isAppearancePanelPresented) {
-            ReadingAppearancePanel(preferences: model.preferences)
+            ReadingAppearancePanel(
+                preferences: model.preferences,
+                typography: model.typography
+            )
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }

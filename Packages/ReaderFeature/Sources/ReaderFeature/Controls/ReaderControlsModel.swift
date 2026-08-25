@@ -101,6 +101,14 @@ public final class ReaderControlsModel {
     /// Whether the appearance panel sheet is currently presented.
     public var isAppearancePanelPresented = false
 
+    /// The reader's typeface choice — durable, account-scoped, one owner.
+    /// See ``ReaderTypographySettings``.
+    public let typography: ReaderTypographySettings
+
+    /// "Take me to the passage that answer cited", and the wash that tells the
+    /// reader where they landed. See ``ReaderCitationJump``.
+    public private(set) var citationJump = ReaderCitationJump()
+
     /// Whether the book-preferences sheet should be presented.
     /// The host (AppFeature) observes this to show ``BookPreferencesSheet``.
     public var isBookPreferencesPanelPresented = false
@@ -145,6 +153,10 @@ public final class ReaderControlsModel {
         let clamped = max(0, min(index, blocks.count - 1))
         guard clamped != currentTopBlockIndex else { return }
         currentTopBlockIndex = clamped
+        // A citation jump is waiting on a *measured* landing, not on the seek it
+        // asked for. This is the one place a landing exists, so it is the one
+        // place the wash can honestly be armed.
+        citationJump.observe(measuredBlockIndex: clamped)
     }
 
     /// Where the reader has been measured to be, **and in how much chapter**.
@@ -214,6 +226,10 @@ public final class ReaderControlsModel {
         self.workPermit = workPermit
         self.resolver = ChapterContentResolver()
         self.builder = ReaderContentBuilder()
+        // The same account-scoped store and the same permit the per-book depth
+        // and tone selections are written through: one durability story for the
+        // reader's settings, not two.
+        self.typography = ReaderTypographySettings(store: store, workPermit: workPermit)
 
         // Per-book saved prefs take priority; fall back to global prefs.
         let saved = store.value(
@@ -303,6 +319,58 @@ public final class ReaderControlsModel {
     /// Signals that the view has consumed `pendingScrollAnchor`.
     public func clearPendingAnchor() {
         pendingScrollAnchor = nil
+    }
+
+    /// Handles a tap on the reading surface at `x` in a column of `width`.
+    ///
+    /// The rule itself is ``ReaderTapAction``; this is only where it is applied,
+    /// so the rule stays gradeable without a rendered column. Wrap the call in
+    /// `withAnimation(ReaderMotion.chrome(reduceMotion:))` from the view.
+    ///
+    /// - Returns: what the tap did, so a caller can animate the right thing.
+    @discardableResult
+    public func handleReadingSurfaceTap(atX x: CGFloat, columnWidth: CGFloat) -> ReaderTapAction {
+        let action = ReaderTapAction.action(
+            for: ReaderTapZone.zone(atX: x, width: columnWidth),
+            chromeHidden: isFocusModeActive
+        )
+        switch action {
+        case .toggleChrome:  toggleFocusMode()
+        case .toggleToolbar: toggleToolbar()
+        }
+        return action
+    }
+
+    // MARK: - Citation jump
+
+    /// Carries the reader to the block a citation named, and arms the wash that
+    /// will tell them where they landed.
+    ///
+    /// The move goes through ``pendingScrollAnchor``, the same one currency
+    /// every seek in this reader speaks, so a citation jump is carried, clamped
+    /// and *measured* exactly like the chapter scrubber and the jump-to-note. It
+    /// deliberately publishes no position of its own: the wash is armed from the
+    /// measured landing in ``reportVisibleTopBlock(_:)``, never from this ask.
+    ///
+    /// - Parameter blockIndex: the cited block. Clamped into the chapter;
+    ///   ignored entirely when the chapter has no blocks.
+    public func jumpToCitation(blockIndex: Int) {
+        guard !blocks.isEmpty else { return }
+        let clamped = max(0, min(blockIndex, blocks.count - 1))
+        citationJump.request(target: clamped, measuredBlockIndex: currentTopBlockIndex)
+        pendingScrollAnchor = clamped
+    }
+
+    /// Takes the citation wash off after ``ReaderCitationJump/washDuration``.
+    /// Called by the view that timed it — nothing here runs a clock.
+    public func clearCitationWash() {
+        citationJump.clearWash()
+    }
+
+    /// Closes any open citation jump and removes any wash — for a reader who has
+    /// left the chapter the citation pointed into.
+    public func abandonCitationJump() {
+        citationJump.abandon()
     }
 
     // MARK: - Depth / tone labels

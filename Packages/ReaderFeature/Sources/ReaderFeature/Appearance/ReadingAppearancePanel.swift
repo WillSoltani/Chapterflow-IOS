@@ -7,10 +7,21 @@ import Persistence
 /// Bind this to a sheet or overlay; it writes directly to `AppPreferences` so
 /// changes persist and propagate to the reader instantly via the environment.
 public struct ReadingAppearancePanel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private let preferences: AppPreferences
 
-    public init(preferences: AppPreferences) {
+    /// The reader's typeface owner. `nil` on the surfaces that have none —
+    /// previews — and the typeface control is then not drawn at all rather than
+    /// drawn dead (AGENTS §14: no visible control that is unwired).
+    private let typography: ReaderTypographySettings?
+
+    public init(
+        preferences: AppPreferences,
+        typography: ReaderTypographySettings? = nil
+    ) {
         self.preferences = preferences
+        self.typography = typography
     }
 
     public var body: some View {
@@ -43,6 +54,10 @@ public struct ReadingAppearancePanel: View {
         VStack(alignment: .leading, spacing: .cfSpacing24) {
             fontSizeRow
             Divider().padding(.horizontal, .cfSpacing20)
+            if typography != nil {
+                typefaceRow
+                Divider().padding(.horizontal, .cfSpacing20)
+            }
             lineSpacingRow
             Divider().padding(.horizontal, .cfSpacing20)
             themeRow
@@ -85,9 +100,9 @@ public struct ReadingAppearancePanel: View {
         } label: {
             VStack(spacing: .cfSpacing4) {
                 Image(systemName: imageName)
-                    .font(.cfBody)
+                    .font(Font.cf(.body))
                 Text(label)
-                    .font(.cfCaption)
+                    .font(Font.cf(.caption))
             }
             .foregroundStyle(Color.cfLabel)
             .frame(width: 52, height: 44)
@@ -99,6 +114,62 @@ public struct ReadingAppearancePanel: View {
         .disabled(step < 0
             ? currentFontStep == FontSizeStep.allCases.first
             : currentFontStep == FontSizeStep.allCases.last)
+    }
+
+    // MARK: - Typeface
+
+    /// The face prose is set in — DESIGN_LANGUAGE_SPEC §Reader's third
+    /// typography control, next to size and line spacing.
+    ///
+    /// Each option is its own specimen: the "Aa" is rendered **in the face it
+    /// selects**, so the control shows the choice rather than describing it.
+    /// That is also why the two labels are "Book" and "Modern" rather than "New
+    /// York" and "SF Pro" — the specimen carries the information, and a font's
+    /// trade name is jargon on a reading sheet.
+    @ViewBuilder
+    private var typefaceRow: some View {
+        if let typography {
+            VStack(alignment: .leading, spacing: .cfSpacing12) {
+                sectionHeader("Typeface")
+                HStack(spacing: .cfSpacing8) {
+                    ForEach(ReaderTypeface.allCases, id: \.self) { face in
+                        typefaceButton(face: face, typography: typography)
+                    }
+                }
+            }
+        }
+    }
+
+    private func typefaceButton(
+        face: ReaderTypeface,
+        typography: ReaderTypographySettings
+    ) -> some View {
+        let isActive = typography.typeface == face
+        return Button {
+            // Reduce Motion collapses this to the cross-fade curve, like every
+            // other named transition in the reader (DESIGN_LANGUAGE_SPEC
+            // §Motion).
+            withAnimation(Motion.resolved(Motion.standard, reduceMotion: reduceMotion)) {
+                _ = typography.select(face)
+            }
+        } label: {
+            VStack(spacing: .cfSpacing4) {
+                Text(verbatim: ReaderTypeface.specimen)
+                    .font(Font.cf(.title, serif: face == .serif))
+                    .foregroundStyle(isActive ? Color.cfAccent : Color.cfLabel)
+                Text(face.displayName)
+                    .font(Font.cf(.caption))
+                    .foregroundStyle(isActive ? Color.cfAccent : Color.cfSecondaryLabel)
+            }
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background(
+                RoundedRectangle(cornerRadius: .cfRadius8)
+                    .fill(isActive ? Color.cfAccent.opacity(0.10) : Color.cfSecondaryFill)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(face.accessibilityName)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Line Spacing
@@ -123,10 +194,10 @@ public struct ReadingAppearancePanel: View {
         } label: {
             VStack(spacing: .cfSpacing4) {
                 Image(systemName: option.systemImage)
-                    .font(.cfBody)
+                    .font(Font.cf(.body))
                     .foregroundStyle(isActive ? Color.cfAccent : Color.cfLabel)
                 Text(option.label)
-                    .font(.cfCaption)
+                    .font(Font.cf(.caption))
                     .foregroundStyle(isActive ? Color.cfAccent : Color.cfSecondaryLabel)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
@@ -147,7 +218,7 @@ public struct ReadingAppearancePanel: View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
             sectionHeader("Theme")
             HStack(spacing: .cfSpacing8) {
-                ForEach(ReadingTheme.allCases, id: \.self) { theme in
+                ForEach(ReaderThemeCatalog.selectableThemes, id: \.self) { theme in
                     themeButton(theme: theme)
                 }
             }
@@ -174,12 +245,12 @@ public struct ReadingAppearancePanel: View {
                                     lineWidth: isActive ? 2.5 : 1
                                 )
                         }
-                    Text("Aa")
-                        .font(.system(size: 11, weight: .medium, design: .serif))
+                    Text(verbatim: ReaderTypeface.specimen)
+                        .font(Font.cf(.caption, serif: true))
                         .foregroundStyle(tokens.primaryText)
                 }
                 Text(theme.displayName)
-                    .font(.cfCaption2)
+                    .font(Font.cf(.caption))
                     .foregroundStyle(isActive ? Color.cfLabel : Color.cfSecondaryLabel)
             }
             .frame(maxWidth: .infinity)
@@ -193,10 +264,18 @@ public struct ReadingAppearancePanel: View {
 
     // MARK: - Helpers
 
+    /// A `LocalizedStringKey`, not a `String`.
+    ///
+    /// The `String` form is invisible to the extractor and to
+    /// `LocalizationGuardTests.R1`: `Text(someString)` picks the verbatim
+    /// `StringProtocol` overload, so the copy never becomes a key and no
+    /// translator ever sees it. This panel's three headers were exactly that
+    /// (grandfathered by `LocalizationComponentGuardTests`); they are keys now,
+    /// which is why the fourth one could be added without growing that register.
     @ViewBuilder
-    private func sectionHeader(_ title: String) -> some View {
+    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
-            .font(.cfSubheadline)
+            .font(Font.cf(.subhead))
             .foregroundStyle(Color.cfSecondaryLabel)
     }
 
