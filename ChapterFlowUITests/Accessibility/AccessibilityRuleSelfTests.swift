@@ -539,7 +539,7 @@ final class AccessibilityRuleSelfTests: XCTestCase {
     private func assertOnly(
         _ rule: AXRule,
         in tree: AXNode,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let findings = AccessibilityRules.evaluate(tree, surface: surface)

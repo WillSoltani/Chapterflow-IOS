@@ -83,11 +83,17 @@ class JourneyTestCase: CFUITestCase {
 
     var robot: JourneyRobot { JourneyRobot(app: app, budget: budget, noteBody: noteBody) }
 
-    override func setUp() {
+    /// The `async` fixture hook — see ``CFUITestCase/setUp()`` for why this
+    /// target uses that pair. The order is load-bearing and unchanged: the
+    /// allowance and the note body are set BEFORE `super.setUp()` launches the
+    /// app, because the launch reads ``extraLaunchEnvironment``, and the budget
+    /// starts only once the app is up so the journey is not charged for the
+    /// launch.
+    override func setUp() async throws {
         // Enforced by the lanes' `-test-timeouts-enabled YES`.
         executionTimeAllowance = 300
         noteBody = "Journey note \(UUID().uuidString.prefix(8))"
-        super.setUp()
+        try await super.setUp()
         budget.start()
     }
 

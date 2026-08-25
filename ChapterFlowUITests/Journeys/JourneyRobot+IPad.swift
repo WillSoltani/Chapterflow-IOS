@@ -36,7 +36,7 @@ extension JourneyRobot {
     func rotate(
         to orientation: UIDeviceOrientation,
         named description: String,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         guard checkBudget("rotating to \(description)", file: file, line: line) else { return }
@@ -63,7 +63,7 @@ extension JourneyRobot {
     /// the shortcut was supposed to do.
     func pressCommand(
         _ key: String,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line
     ) {
         guard checkBudget("pressing ⌘\(key.uppercased())", file: file, line: line) else { return }
@@ -88,7 +88,7 @@ extension JourneyRobot {
 
     /// Opens the reader's contents beside the chapter — the regular-width
     /// layout change this package exists to keep the reader's place across.
-    func openReaderContents(file: StaticString = #file, line: UInt = #line) {
+    func openReaderContents(file: StaticString = #filePath, line: UInt = #line) {
         tap(
             tableOfContentsButton,
             "the reader's Table of Contents button",
@@ -111,7 +111,7 @@ extension JourneyRobot {
     /// sheet, so there is no Done button and no swipe-to-dismiss. Whichever
     /// control the product offers, this asserts the contents actually left the
     /// screen rather than that a tap was delivered.
-    func closeReaderContents(file: StaticString = #file, line: UInt = #line) {
+    func closeReaderContents(file: StaticString = #filePath, line: UInt = #line) {
         let dismiss = app.buttons["Hide Contents"]
         let control = dismiss.exists ? dismiss : tableOfContentsButton
         tap(control, "the reader's control for putting the contents away", file: file, line: line)
@@ -142,7 +142,7 @@ extension JourneyRobot {
     func requireHolds(
         _ description: String,
         for duration: TimeInterval = 3,
-        file: StaticString = #file,
+        file: StaticString = #filePath,
         line: UInt = #line,
         _ condition: () -> Bool
     ) {

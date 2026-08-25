@@ -291,11 +291,17 @@ struct AXNode: Sendable {
     /// spacers, `UIKeyboardLayoutStar` containers) are neither this app's
     /// layout nor this app's semantics, and measuring them would fill the
     /// certificate with findings no ChapterFlow package can act on.
+    @MainActor
     private static func isSystemKeyboard(_ snapshot: XCUIElementSnapshot) -> Bool {
         snapshot.elementType == .keyboard
             || snapshot.identifier.hasPrefix("UIKeyboard")
     }
 
+    /// Main-actor isolated because `XCUIElementSnapshot`'s accessors are, and
+    /// this walk runs inside ``capture(_:)``'s `MainActor.assumeIsolated` block.
+    /// Declaring it keeps the assumption checked at the one place that makes it,
+    /// instead of re-asserting it implicitly at every property read below.
+    @MainActor
     private static func node(
         from snapshot: XCUIElementSnapshot,
         path: [Int],
