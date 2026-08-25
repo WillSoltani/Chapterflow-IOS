@@ -13,12 +13,19 @@ import Foundation
 /// on the requested block would be the app pointing confidently at a paragraph
 /// the reader is not looking at.
 ///
-/// So this type never washes a block on request. It holds the request open,
-/// watches the measured positions the column reports, and arms the wash on the
-/// **measured** block — and only when that block is within
-/// ``paragraphTolerance`` of the one that was cited. A landing further away than
-/// that is not the cited passage, and the honest response is no wash at all:
-/// the reader has still been moved, and nothing claims otherwise.
+/// So when a jump *carries* the reader, this type does not wash anything on
+/// request. It holds the request open, watches the measured positions the column
+/// reports, and arms the wash on the **measured** block — and only when that
+/// block is within ``paragraphTolerance`` of the one that was cited. A landing
+/// further away than that is not the cited passage, and the honest response is
+/// no wash at all: the reader has still been moved, and nothing claims
+/// otherwise.
+///
+/// The one case that does not go through a landing is the one where there is no
+/// carrying to measure: the cited passage is already within a paragraph of the
+/// reading line. ``request(target:measuredBlockIndex:)`` arms on the cited block
+/// there and closes the request, because the column may never report a crossing
+/// and a request waiting for a landing that is not coming would expire silently.
 ///
 /// ## The bound
 ///

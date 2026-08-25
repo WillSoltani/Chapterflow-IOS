@@ -12,17 +12,23 @@
 // committed. A failure here means two things that must look different have
 // stopped looking different — never that a picture drifted.
 //
-// Three questions, and the reason each is asked of pixels rather than a model:
+// Four questions, and the reason each is asked of pixels rather than a model:
 //
-// 1. **Four themes, four pictures.** `ReadingThemeTokens` proves each theme is a
-//    distinct *token set*. It cannot prove the tokens reach the page: a block
-//    view that hardcodes `Color.cfLabel` instead of `appearance.colors.primaryText`
-//    still passes every token test while rendering Light and Sepia identically.
+// 1. **Four themes and two reading sizes, eight pictures.** `ReadingThemeTokens`
+//    proves each theme is a distinct *token set* and `AppearanceTests` proves the
+//    size multiplier reaches `ReadingAppearance`. Neither can prove either one
+//    reaches the page: a block view that reached for `Color.cfLabel` instead of
+//    `appearance.colors.primaryText`, or text pinned to a point size, passes
+//    every one of those tests while rendering two states as one picture.
 // 2. **Chrome hidden is chrome hidden.** `ReaderControlsModel` proves the flag
 //    flips. It cannot prove the chrome actually left the screen — immersion that
 //    changes a Bool and nothing else is precisely the unwired control AGENTS §3
 //    forbids.
-// 3. **The chapter tail is designed.** `ReaderEndGutterTests` grades the gutter's
+// 3. **The citation wash is visible.** `ReaderCitationJumpTests` proves the wash
+//    is armed on the right block. Whether the reader can SEE it is a question
+//    about ink, which is the whole product promise ("the user must SEE where
+//    they landed").
+// 4. **The chapter tail is designed.** `ReaderEndGutterTests` grades the gutter's
 //    *size*, and says so. Nothing graded what the reader is looking AT once they
 //    have scrolled into it. Shipped as `Color.clear`, that was a full column of
 //    blank page at the end of every chapter — disclosed in `ReaderEndGutter`'s
