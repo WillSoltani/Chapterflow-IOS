@@ -200,3 +200,206 @@ final class FirstRunJourneyTests: JourneyTestCase {
         return !alert.exists && !app.alerts.firstMatch.exists
     }
 }
+
+// MARK: - The same first run, at an accessibility type size
+
+/// WP-ONB-03 acceptance 1's `default + AX3` half, on a device.
+///
+/// ### Why this lane had to be written
+///
+/// The package-level pins in `FirstRunExperienceTests` render the value props
+/// and the shelf at `.accessibility3`, but they run on the macOS package host,
+/// where `dynamicTypeSize` does not resize a `Font.TextStyle`: the AX render
+/// there is byte-identical to the default one, and those tests say so. The two
+/// device lanes that were named as covering the gap do not:
+///
+/// - `AccessibilityMatrixTestCase` pins the type size by launch argument, but it
+///   never sets `TestEnv.firstRun`, so the hermetic launch marks onboarding
+///   complete and none of its four surface groups is a first-run surface;
+/// - ``FirstRunJourneyTests`` walks the whole first run, but at whatever size the
+///   simulator happens to be at — in practice the shipping default.
+///
+/// So no lane rendered the value props, the pre-prompt or the first shelf at an
+/// accessibility size. These are `Spacer`-based `VStack`s with no `ScrollView`,
+/// which is exactly the shape that clips when the type ramp grows, and a clipped
+/// primary CTA is a first run a user cannot finish.
+///
+/// ### Why it launches twice
+///
+/// A launch argument that was *asked for* is not a size that *took effect*, and
+/// a lane that cannot tell the difference certifies nothing. So the first launch
+/// is pinned at the shipping default and the primary CTA is measured; the second
+/// is pinned at AX5 and measured again; and the AX pass is only allowed to make
+/// claims after the measurement proves the ramp actually moved. The relaunch
+/// resumes rather than restarts — nothing has been answered yet, so the flow
+/// comes back at the first value-prop screen.
+final class FirstRunJourneyAccessibilityTests: JourneyTestCase {
+
+    /// `UICTContentSizeCategoryAccessibilityXXXL` — AX5, the largest size iOS
+    /// offers, and the same size the WP-AX-02 matrix certifies through. The
+    /// acceptance criterion names AX3; certifying at AX5 covers it.
+    private static let accessibilityCategory = "UICTContentSizeCategoryAccessibilityXXXL"
+
+    /// `UICTContentSizeCategoryL` — the shipping default, pinned rather than
+    /// inherited so the "before" half of the measurement is a known size.
+    private static let defaultCategory = "UICTContentSizeCategoryL"
+
+    override var journeyLaunchEnvironment: [String: String] {
+        [TestEnv.firstRun: "1"]
+    }
+
+    override var extraLaunchArguments: [String] {
+        ["-UIPreferredContentSizeCategoryName", Self.defaultCategory]
+    }
+
+    /// This lane launches the app twice and walks the whole first run in the
+    /// second launch, so the inherited 300 s allowance is not enough. Still a
+    /// bound that fails rather than hangs, and it only takes effect under the
+    /// lane's `-test-timeouts-enabled YES` — same as ``JourneyTestCase``'s.
+    override func setUp() async throws {
+        try await super.setUp()
+        executionTimeAllowance = 600
+    }
+
+    // MARK: - The lane
+
+    func testFirstRunStaysUsableAtAccessibilityTypeSize() {
+        let robot = self.robot
+
+        // ── The default-size measurement ─────────────────────────────────────
+        XCTAssertTrue(
+            robot.waitUntil("the first-run value-prop sequence to appear", timeout: 45) {
+                self.app.buttons["onboarding-valueprop-continue"].exists
+            },
+            "the first screen after auth must be the value-prop sequence"
+        )
+        let defaultCTAHeight = app.buttons["onboarding-valueprop-continue"].frame.height
+        XCTAssertGreaterThan(defaultCTAHeight, 0, "the default-size CTA must have been measured")
+
+        // ── The AX5 relaunch, and the proof it took ──────────────────────────
+        relaunch(pinnedAt: Self.accessibilityCategory)
+        XCTAssertTrue(
+            robot.waitUntil("the value-prop sequence at AX5", timeout: 45) {
+                self.app.buttons["onboarding-valueprop-continue"].exists
+            },
+            "the first run must come back at the value-prop sequence after the relaunch"
+        )
+        let accessibilityCTAHeight = app.buttons["onboarding-valueprop-continue"].frame.height
+        XCTAssertGreaterThan(
+            accessibilityCTAHeight,
+            defaultCTAHeight,
+            """
+            the accessibility type size did not take effect: the primary CTA is \
+            \(accessibilityCTAHeight) pt at \(Self.accessibilityCategory) and \
+            \(defaultCTAHeight) pt at \(Self.defaultCategory). Everything below \
+            this line would then be a default-size run wearing an AX label.
+            """
+        )
+
+        // ── 1–3. The value props ─────────────────────────────────────────────
+        for index in 1...3 {
+            robot.waitUntil("value-prop screen \(index) at AX5") {
+                self.app.descendants(matching: .any)["onboarding-valueprop-\(index)"].exists
+            }
+            requireUsable(app.buttons["onboarding-valueprop-continue"], "value-prop \(index) CTA")
+            requireUsable(app.buttons["onboarding-valueprop-skip"], "value-prop \(index) skip")
+            robot.tap(app.buttons["onboarding-valueprop-continue"], "value-prop \(index) continue")
+        }
+
+        // ── 4–5. Interests ───────────────────────────────────────────────────
+        robot.waitUntil("the interests step at AX5") { self.app.buttons["Psychology"].exists }
+        requireUsable(app.buttons["Psychology"], "a topic chip")
+        robot.tap(app.buttons["Psychology"], "a topic chip")
+        requireUsable(app.buttons["onboarding-interests-continue"], "the interests CTA")
+        robot.tap(app.buttons["onboarding-interests-continue"], "interests continue")
+
+        // ── 6. Reading preferences ───────────────────────────────────────────
+        robot.waitUntil("the reading-preferences step at AX5") {
+            self.app.buttons["onboarding-reading-prefs-continue"].exists
+        }
+        requireUsable(app.buttons["onboarding-reading-prefs-continue"], "the reading-prefs CTA")
+        robot.tap(app.buttons["onboarding-reading-prefs-continue"], "reading-prefs continue")
+
+        // ── 7. Daily goal ────────────────────────────────────────────────────
+        robot.waitUntil("the daily-goal step at AX5") {
+            self.app.buttons["onboarding-daily-goal-continue"].exists
+        }
+        requireUsable(app.buttons["onboarding-daily-goal-continue"], "the daily-goal CTA")
+        robot.tap(app.buttons["onboarding-daily-goal-continue"], "daily-goal continue")
+
+        // ── 8. The pre-prompt: both answers have to be reachable ─────────────
+        // A pre-prompt whose decline has been pushed off screen at an
+        // accessibility size is not a choice, and the one-shot system dialog is
+        // what sits behind the other button.
+        robot.waitUntil("the streak reminders pre-prompt at AX5") {
+            self.app.descendants(matching: .any)["onboarding-streak-preprompt"].exists
+        }
+        requireUsable(app.buttons["onboarding-preprompt-accept"], "the pre-prompt accept")
+        requireUsable(app.buttons["onboarding-preprompt-decline"], "the pre-prompt decline")
+        robot.tap(app.buttons["onboarding-preprompt-decline"], "the pre-prompt decline")
+
+        // ── 9. The first shelf ───────────────────────────────────────────────
+        robot.waitUntil("the personalised first shelf at AX5") {
+            self.app.descendants(matching: .any)["onboarding-first-shelf"].exists
+        }
+        XCTAssertTrue(
+            robot.waitUntil("the chosen topic on the shelf at AX5", timeout: 10) {
+                self.app.descendants(matching: .any)["onboarding-first-shelf-topic-Psychology"].exists
+            },
+            "the first shelf must still name the topic this run chose at AX5"
+        )
+        requireUsable(app.buttons["onboarding-first-shelf-start"], "the first-shelf CTA")
+        robot.tap(app.buttons["onboarding-first-shelf-start"], "start reading")
+        robot.waitForShell()
+    }
+
+    // MARK: - Helpers
+
+    /// Terminates and relaunches with the content-size category pinned.
+    ///
+    /// `UIPreferredContentSizeCategoryName` is read at launch, so the size can
+    /// only be changed by launching again. The account reset is dropped for the
+    /// same reason ``JourneyTestCase/relaunchApp()`` drops it: this relaunch is
+    /// meant to resume the run in progress, not hand the app a blank disk.
+    private func relaunch(pinnedAt category: String) {
+        app.launchEnvironment.removeValue(forKey: TestEnv.resetAccountState)
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
+        app.terminate()
+        robot.waitUntil("the app to terminate", timeout: 30) {
+            self.app.state == .notRunning
+        }
+        app.launch()
+        robot.waitUntil("the app to be running again", timeout: 60) {
+            self.app.state == .runningForeground
+        }
+        // The journey budget is per-launch here: the second pass is a second
+        // walk, not a continuation of the first, and charging it for the first
+        // launch would fail this lane on the budget rather than on the app.
+        budget.start()
+    }
+
+    /// A control the user must be able to reach: it exists, it is hittable, and
+    /// its frame is inside the window.
+    ///
+    /// The frame check is the one that catches the AX failure mode. `isHittable`
+    /// is true for a control whose centre is on screen even when its edges have
+    /// been pushed past the bottom of the display, which is precisely what a
+    /// `Spacer`-based column does as the type ramp grows.
+    private func requireUsable(
+        _ element: XCUIElement,
+        _ name: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertTrue(element.exists, "\(name) must exist at AX5", file: file, line: line)
+        guard element.exists else { return }
+        XCTAssertTrue(element.isHittable, "\(name) must be reachable at AX5", file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(
+            window.contains(element.frame),
+            "\(name) is off screen at AX5: \(element.frame) is not inside \(window)",
+            file: file,
+            line: line
+        )
+    }
+}

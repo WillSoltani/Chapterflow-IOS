@@ -25,8 +25,6 @@ import DesignSystem
 struct FirstShelfView: View {
     @Bindable var model: OnboardingModel
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     /// The chosen categories, in catalogue order so the list is stable across
     /// launches rather than in `Set` iteration order.
     private var chosenTopics: [InterestCategory] {
@@ -34,6 +32,31 @@ struct FirstShelfView: View {
     }
 
     var body: some View {
+        // Scrolls only when it has to; the CTA stays pinned below the scroll
+        // region — see ``ValuePropSequenceView`` for both measurements. The
+        // landing beat is the last thing standing between a first run and the
+        // app, so its CTA has to be reachable at every type size.
+        VStack(spacing: 0) {
+            ViewThatFits(in: .vertical) {
+                summaryRegion
+                ScrollView { summaryRegion }
+            }
+
+            actions
+                .padding(.horizontal, .cfSpacing24)
+                .padding(.bottom, .cfSpacing40)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding-first-shelf")
+        // The milestone reveal is applied by ``OnboardingFlowView`` at the
+        // insertion point, not here. A `.transition` here as well nested two
+        // transitions on the same inserted subtree, so which one the shelf
+        // actually got was not decidable — and the flow is the only place that
+        // knows the arrival is a milestone rather than another page.
+    }
+
+    /// The scrolling region: what this account is now set up with.
+    private var summaryRegion: some View {
         VStack(spacing: 0) {
             Spacer(minLength: .cfSpacing32)
 
@@ -45,14 +68,7 @@ struct FirstShelfView: View {
                 .padding(.horizontal, .cfSpacing24)
 
             Spacer(minLength: .cfSpacing24)
-
-            actions
-                .padding(.horizontal, .cfSpacing24)
-                .padding(.bottom, .cfSpacing40)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("onboarding-first-shelf")
-        .transition(OnboardingTransition.shelfReveal(reduceMotion: reduceMotion))
     }
 
     // MARK: Sections
@@ -88,7 +104,7 @@ struct FirstShelfView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.cfSpacing20)
-        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: .cfRadius16))
+        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: CFCornerRadius.card))
     }
 
     @ViewBuilder
@@ -193,33 +209,56 @@ struct FirstShelfView: View {
 private struct FirstShelfTopicRow: View {
     let topics: [InterestCategory]
 
+    /// Two per row, in catalogue order.
+    private var rows: [[InterestCategory]] {
+        stride(from: 0, to: topics.count, by: 2).map { start in
+            Array(topics[start..<min(start + 2, topics.count)])
+        }
+    }
+
     var body: some View {
-        // `Layout`-free wrapping: a fixed-column grid keeps the row deterministic
-        // for the snapshot pins and readable at accessibility type sizes, where
-        // a single line of chips would clip.
-        LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: .cfSpacing8),
-                      GridItem(.flexible(), spacing: .cfSpacing8)],
-            alignment: .leading,
-            spacing: .cfSpacing8
-        ) {
-            ForEach(topics) { topic in
+        // Eager rows, not a `LazyVGrid`, and that is a correctness fix rather
+        // than a preference: inside the shelf's scroll region a `LazyVGrid` does
+        // not instantiate what is below the fold, so at an accessibility type
+        // size the chips this screen is *about* were missing from the
+        // accessibility tree entirely — measured on iPhone 17 / iOS 26.5 at
+        // `UICTContentSizeCategoryAccessibilityXXXL`,
+        // `onboarding-first-shelf-topic-Psychology` did not exist. A handful of
+        // chips is not a list that needs laziness. Fixed columns keep the row
+        // deterministic for the snapshot pins and readable at accessibility type
+        // sizes, where a single line of chips would clip.
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: .cfSpacing8) {
-                    Image(systemName: topic.systemImage)
-                        .accessibilityHidden(true)
-                    Text(topic.title)
-                        .lineLimit(1)
+                    ForEach(row) { topic in
+                        chip(topic)
+                    }
+                    // Keeps a trailing odd chip at one column's width rather
+                    // than letting it stretch across the row.
+                    if row.count == 1 {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
                 }
-                .cfTextStyle(.subhead)
-                .foregroundStyle(Color.cfAccent)
-                .padding(.vertical, .cfSpacing8)
-                .padding(.horizontal, .cfSpacing12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.cfAccent.opacity(0.1), in: Capsule())
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("onboarding-first-shelf-topic-\(topic.title)")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chip(_ topic: InterestCategory) -> some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: topic.systemImage)
+                .accessibilityHidden(true)
+            Text(topic.title)
+                .lineLimit(1)
+        }
+        .cfTextStyle(.subhead)
+        .foregroundStyle(Color.cfAccent)
+        .padding(.vertical, .cfSpacing8)
+        .padding(.horizontal, .cfSpacing12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.cfAccent.opacity(0.1), in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("onboarding-first-shelf-topic-\(topic.title)")
     }
 }
 

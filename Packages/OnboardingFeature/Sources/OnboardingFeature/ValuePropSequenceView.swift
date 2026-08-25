@@ -129,6 +129,37 @@ struct ValuePropSequenceView: View {
     @State private var screen: OnboardingValueProp = .understand
 
     var body: some View {
+        // The actions stay pinned below the scroll region rather than inside it,
+        // which is ``ReadingPrefsStepView``'s shape and the half of it that
+        // matters: wrapping the whole column made the CTA reachable only after
+        // a scroll the screen gives no reason to expect. Measured at AX5 before
+        // this: the sequence pushed its own "Skip setup" button to y = 843…902 pt
+        // in an 874 pt window; then, with the CTA inside the scroll region, the
+        // primary button was on screen but not hittable.
+        //
+        // `ViewThatFits` rather than an unconditional `ScrollView` because
+        // `ImageRenderer` does not rasterise one (measured: a ScrollView-wrapped
+        // screen renders as a blank canvas), so wrapping unconditionally would
+        // blank every snapshot pin in `FirstRunExperienceTests` while they went
+        // on passing.
+        VStack(spacing: 0) {
+            ViewThatFits(in: .vertical) {
+                pages
+                ScrollView { pages }
+            }
+
+            pageIndicator
+
+            actions
+                .padding(.horizontal, .cfSpacing24)
+                .padding(.top, .cfSpacing32)
+                .padding(.bottom, .cfSpacing40)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The scrolling region: whichever screen is current, centred.
+    private var pages: some View {
         VStack(spacing: 0) {
             Spacer(minLength: .cfSpacing24)
 
@@ -143,15 +174,7 @@ struct ValuePropSequenceView: View {
             .animation(OnboardingTransition.pageAnimation(reduceMotion: reduceMotion), value: screen)
 
             Spacer(minLength: .cfSpacing24)
-
-            pageIndicator
-
-            actions
-                .padding(.horizontal, .cfSpacing24)
-                .padding(.top, .cfSpacing32)
-                .padding(.bottom, .cfSpacing40)
         }
-        .accessibilityElement(children: .contain)
     }
 
     // MARK: Sections

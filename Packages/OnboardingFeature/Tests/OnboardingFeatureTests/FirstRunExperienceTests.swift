@@ -157,6 +157,50 @@ struct FirstRunExperienceTests {
         _ = OnboardingTransition.shelfReveal(reduceMotion: false)
     }
 
+    /// The named curves above are only evidence if the flow actually spends
+    /// them, and one of them did not: `shelfAnimation` had no production caller
+    /// — the shelf arrived on the flow's own `.easeInOut(duration: 0.35)`, a
+    /// custom curve DESIGN_LANGUAGE_SPEC §Motion forbids in feature code, so
+    /// `Motion.celebrate` was asserted here and never reached the screen.
+    ///
+    /// This asserts the seam the flow reads for every step, so a milestone that
+    /// stops being a milestone, or a curve that stops being a token, fails.
+    @Test("the flow spends the named curves — the milestone one included")
+    func flowStepCurvesAreTheNamedTokens() {
+        #expect(
+            OnboardingFlowView.stepAnimation(arrivingAt: .completed, reduceMotion: false)
+                == Motion.celebrate,
+            "arriving at the first shelf is the milestone, not another page"
+        )
+        for step in OnboardingStep.allCases where step != .completed {
+            #expect(
+                OnboardingFlowView.stepAnimation(arrivingAt: step, reduceMotion: false)
+                    == Motion.standard,
+                "step \(step.rawValue) must arrive on the page curve"
+            )
+        }
+        // No custom curves in feature code: every step resolves to a token.
+        let tokens = [Motion.standard, Motion.quick, Motion.celebrate]
+        for step in OnboardingStep.allCases {
+            let curve = OnboardingFlowView.stepAnimation(arrivingAt: step, reduceMotion: false)
+            #expect(
+                tokens.contains { $0 == curve },
+                "step \(step.rawValue) arrives on a curve that is not a Motion token"
+            )
+        }
+        // Reduce Motion drops the step animation for every step, milestone
+        // included — a celebration is exactly what Reduce Motion is asking not
+        // to be shown.
+        for step in OnboardingStep.allCases {
+            #expect(OnboardingFlowView.stepAnimation(arrivingAt: step, reduceMotion: true) == nil)
+        }
+        // Transition values are opaque; assert the per-step seam exists.
+        for step in OnboardingStep.allCases {
+            _ = OnboardingFlowView.stepTransition(arrivingAt: step, reduceMotion: true)
+            _ = OnboardingFlowView.stepTransition(arrivingAt: step, reduceMotion: false)
+        }
+    }
+
     // MARK: - Snapshot pins, per screen, light/dark × default/AX3
 
     /// The pin matrix. Three assertions per appearance, each of which fails on a
@@ -227,10 +271,19 @@ struct FirstRunExperienceTests {
         // These package tests run on macOS, where `dynamicTypeSize` does not
         // resize `Font.TextStyle` — the AX3 render is byte-identical to the
         // default one (measured drift exactly 0.0). So AX3 is pinned here for
-        // rasterisation and state-distinctness, and it is the device lanes
-        // (`ChapterFlowUITests/Accessibility` and the first-run journey) that
-        // prove the layout actually holds at accessibility sizes. Asserting a
-        // difference here would be asserting something this host cannot show.
+        // rasterisation and state-distinctness only. Asserting a difference here
+        // would be asserting something this host cannot show.
+        //
+        // The device half is `FirstRunJourneyAccessibilityTests`, and it had to
+        // be written for this: `AccessibilityMatrixTestCase` pins the type size
+        // but never sets `CF_UITEST_FIRST_RUN`, so onboarding is suppressed for
+        // it by construction and none of its four surfaces is a first-run one;
+        // `FirstRunJourneyTests` walks the flow but at the shipping default
+        // size. That lane launches the same first run at
+        // `UICTContentSizeCategoryAccessibilityXXXL`, proves the pin took effect
+        // by measuring the layout against the default-size launch, and then
+        // requires every control on the value props, the pre-prompt and the
+        // shelf to still be hittable and on screen.
         #expect(lightAX3.count == light.count, "the AX3 pin must rasterise at the same canvas")
     }
 
@@ -358,5 +411,68 @@ struct FirstRunExperienceTests {
         #expect(drift(welcomePixels, blankPixels) > 0.01, "the first screen after auth must not be blank")
         #expect(drift(shelfPixels, blankPixels) > 0.01, "the first shelf must not be blank")
         #expect(drift(welcomePixels, shelfPixels) > 0.01, "the two ends of the flow must not look alike")
+    }
+
+    /// Acceptance 1's landing claim, guarded where it actually lives: the flow's
+    /// routing of `.completed`.
+    ///
+    /// ``flowPresentsBothEnds`` cannot carry this and a red-team proved it.
+    /// `OnboardingFlowView`'s ZStack / `safeAreaInset` / `ignoresSafeArea`
+    /// wrapper differs from a raw `Color.cfBackground` on ~75% of samples
+    /// whatever the step mounts, so both of its "must not be blank" assertions
+    /// and its welcome-vs-shelf distinctness assertion still passed with
+    /// `case .completed` reverted to `Color.clear` — the literal prior
+    /// regression its own docstring names. Above the wrapper's noise floor,
+    /// "the flow at `.completed` is not blank" is not a measurable claim.
+    ///
+    /// So this compares the flow at `.completed` against **itself with different
+    /// answers**. The wrapper is then common mode and cancels, and what is left
+    /// is only what the mounted screen drew: anything answer-independent at
+    /// `.completed` — `Color.clear`, a fixed illustration, another step's screen
+    /// — draws the same image twice and fails. The control render makes the
+    /// threshold meaningful rather than a number that happens to clear noise.
+    ///
+    /// Measured on this host: control 0.0 exactly, different answers 0.0629, and
+    /// with `case .completed` reverted to `Color.clear` the difference collapses
+    /// to 0.0 and this test — and only this test — goes red.
+    @Test("the flow routes completed to the personalised shelf and not to a blank")
+    func flowRoutesCompletedToTheShelf() {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+
+        // Two runs that answered differently at every question the shelf reads:
+        // topics, and the streak pre-prompt (which also decides whether the
+        // "iOS will ask you next" notice is drawn).
+        let rich = Self.model(env, interests: ["psychology", "business", "science"], step: .notifications)
+        rich.acceptNotificationPrePrompt()
+        let richAgain = Self.model(env, interests: ["psychology", "business", "science"], step: .notifications)
+        richAgain.acceptNotificationPrePrompt()
+        let sparse = Self.model(env, interests: [], step: .notifications)
+        sparse.declineNotificationPrePrompt()
+
+        #expect(rich.currentStep == .completed, "the pre-prompt is the last question before the shelf")
+        #expect(sparse.currentStep == .completed)
+
+        guard
+            let richPixels = pixels(OnboardingFlowView(model: rich), size: Self.flowCanvas),
+            let controlPixels = pixels(OnboardingFlowView(model: richAgain), size: Self.flowCanvas),
+            let sparsePixels = pixels(OnboardingFlowView(model: sparse), size: Self.flowCanvas)
+        else {
+            Issue.record("the onboarding flow must rasterise at .completed")
+            return
+        }
+
+        // The control: the same answers through the same wrapper are the same
+        // picture, so the difference below cannot be attributed to the wrapper.
+        #expect(
+            drift(richPixels, controlPixels) < 0.001,
+            "the same answers must draw the same flow twice"
+        )
+        #expect(
+            drift(richPixels, sparsePixels) > 0.005,
+            """
+            the flow at .completed must draw the answers this run gave; a step that \
+            mounts anything answer-independent draws these two identically
+            """
+        )
     }
 }

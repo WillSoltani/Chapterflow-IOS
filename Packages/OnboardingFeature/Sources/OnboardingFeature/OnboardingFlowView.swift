@@ -73,23 +73,59 @@ public struct OnboardingFlowView: View {
 
     // MARK: Motion
 
-    private var stepTransition: AnyTransition { Self.stepTransition(reduceMotion: reduceMotion) }
-
-    private var stepAnimation: Animation? { Self.stepAnimation(reduceMotion: reduceMotion) }
-
-    /// Reduce Motion replaces the horizontal slide with a plain cross-fade.
-    static func stepTransition(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
-                removal: .move(edge: .leading).combined(with: .opacity)
-            )
+    /// The step change is where the flow's Named Transitions are actually spent,
+    /// so both seams are keyed on the step being **arrived at**.
+    ///
+    /// `.animation(_:value:)` and `.transition(_:)` are both read from the body
+    /// SwiftUI builds for the new value, so keying them on `model.currentStep`
+    /// means the insertion of `.completed` carries the milestone curve while
+    /// every other step carries the page curve. Before this, the shelf's own
+    /// `.transition` was nested inside this one on the same inserted subtree and
+    /// `shelfAnimation` had no production caller at all — the milestone curve was
+    /// asserted in a test and never reached the screen.
+    private var stepTransition: AnyTransition {
+        Self.stepTransition(arrivingAt: model.currentStep, reduceMotion: reduceMotion)
     }
 
-    /// Reduce Motion drops the step animation entirely rather than shortening it.
+    private var stepAnimation: Animation? {
+        Self.stepAnimation(arrivingAt: model.currentStep, reduceMotion: reduceMotion)
+    }
+
+    /// The transition for arriving at `step`: the first shelf is a milestone
+    /// reveal, every other step is a page move. Both are the named transitions
+    /// from ``OnboardingTransition``, which carry their own Reduce Motion
+    /// cross-fade fallback.
+    static func stepTransition(arrivingAt step: OnboardingStep, reduceMotion: Bool) -> AnyTransition {
+        step == .completed
+            ? OnboardingTransition.shelfReveal(reduceMotion: reduceMotion)
+            : OnboardingTransition.page(reduceMotion: reduceMotion)
+    }
+
+    /// The curve for arriving at `step`.
+    ///
+    /// Named tokens only: DESIGN_LANGUAGE_SPEC §Motion forbids custom curves in
+    /// feature code, and the `.easeInOut(duration: 0.35)` that used to live here
+    /// was one. `.completed` is the milestone (`Motion.celebrate` via
+    /// ``OnboardingTransition/shelfAnimation(reduceMotion:)``); everything else
+    /// is the page curve (`Motion.standard`).
+    static func stepAnimation(arrivingAt step: OnboardingStep, reduceMotion: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        return step == .completed
+            ? OnboardingTransition.shelfAnimation(reduceMotion: false)
+            : OnboardingTransition.pageAnimation(reduceMotion: false)
+    }
+
+    /// The page case of ``stepTransition(arrivingAt:reduceMotion:)`` — every step
+    /// except the first shelf. Reduce Motion replaces the horizontal slide with a
+    /// plain cross-fade.
+    static func stepTransition(reduceMotion: Bool) -> AnyTransition {
+        stepTransition(arrivingAt: .welcome, reduceMotion: reduceMotion)
+    }
+
+    /// The page case of ``stepAnimation(arrivingAt:reduceMotion:)``. Reduce
+    /// Motion drops the step animation entirely rather than shortening it.
     static func stepAnimation(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.35)
+        stepAnimation(arrivingAt: .welcome, reduceMotion: reduceMotion)
     }
 
     // MARK: Completion feedback

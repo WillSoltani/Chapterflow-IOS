@@ -34,6 +34,26 @@ struct NotificationsStepView: View {
     @Bindable var model: OnboardingModel
 
     var body: some View {
+        // Scrolls only when it has to; both answers stay pinned below the scroll
+        // region — see ``ValuePropSequenceView`` for both measurements. A decline
+        // the user cannot reach is not a choice, and the one-shot system dialog
+        // is what sits behind the other button.
+        VStack(spacing: 0) {
+            ViewThatFits(in: .vertical) {
+                explanation
+                ScrollView { explanation }
+            }
+
+            actions
+                .padding(.horizontal, .cfSpacing24)
+                .padding(.bottom, .cfSpacing40)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding-streak-preprompt")
+    }
+
+    /// The scrolling region: what the pre-prompt is asking for, and why.
+    private var explanation: some View {
         VStack(spacing: 0) {
             Spacer(minLength: .cfSpacing64)
 
@@ -44,13 +64,7 @@ struct NotificationsStepView: View {
             benefitsList
 
             Spacer()
-
-            actions
-                .padding(.horizontal, .cfSpacing24)
-                .padding(.bottom, .cfSpacing40)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("onboarding-streak-preprompt")
     }
 
     // MARK: Sections
