@@ -79,7 +79,10 @@ public struct PendingExtensionItem: Codable, Sendable, Equatable, Identifiable {
 
     // MARK: - Codable
 
-    private enum CodingKeys: String, CodingKey {
+    /// Enumerable on purpose: `ExtensionOutboxConfirmationTests` requires a
+    /// mangled-field case for every key here, so a field added to the row
+    /// cannot quietly fall outside what a commit confirms.
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case id, kind, text, userNote, sourceTitle, sourceURL, createdAt
         case schemaVersion, attribution
     }

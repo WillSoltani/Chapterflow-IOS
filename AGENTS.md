@@ -155,7 +155,7 @@ NotificationService/       Notification service extension
 NotificationContent/       Notification content extension
 ShareExtension/            Share extension
 ActionExtension/           Action extension
-SharedExtensionKit/        Extension-safe shared helpers
+SharedExtensionKit/        Extension-safe shared sources; also a Swift package
 Config/                    Plists, entitlements, xcconfig
 scripts/                   CI and validation scripts
 docs/                      Architecture, contracts, QA and plans
@@ -576,6 +576,13 @@ Audited main CI package suites:
 Models CoreKit Networking Fixtures DesignSystem AIFeature AuthKit
 EngagementFeature LibraryFeature NotificationsFeature OnboardingFeature
 PaywallFeature Persistence QuizFeature ReaderFeature SettingsFeature SocialFeature
+```
+
+The Share and Action extension sources are a package of their own, outside
+`Packages/` because the extension TARGETS compile those files directly:
+
+```sh
+swift test --package-path SharedExtensionKit --parallel
 ```
 
 Reinspect `.github/workflows/pr.yml`; it is authoritative.

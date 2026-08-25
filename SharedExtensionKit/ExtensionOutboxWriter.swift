@@ -7,8 +7,19 @@ import Foundation
 // Persistence/ExtensionOutbox.swift + ExtensionCapture.swift. The JSON keys,
 // the `kind` raw values, the attribution wire shape, the schema version and the
 // limits below MUST stay identical to their counterparts there —
-// `ExtensionCaptureTests.sharedWriterMirrorsTheStagedRowContract` reads both
-// files and fails when they drift.
+// `Persistence/SharedWriterDriftGuardTests` reads both files and fails when
+// they drift.
+//
+// This file is the one that runs on a device. It is compiled into the Share and
+// Action extension targets by the Xcode project, and it is ALSO the source of
+// the `SharedExtensionKit` package next to it, so `swift test --package-path
+// SharedExtensionKit` executes this `commitToOutbox` — not a copy of it, and
+// not the Persistence implementation it mirrors. That matters because the
+// textual drift guard is a floor, not a proof: it read both files and still
+// missed a confirm check here that compared two of a staged row's fields while
+// the Persistence one compared five, so a store that handed back a DIFFERENT
+// row under the same id was reported to the reader as "Saved". The behaviour
+// tests live in `Tests/SharedExtensionKitTests`.
 
 /// The App Group container identifier shared with the main app.
 private let appGroupIdentifier = "group.com.chapterflow"
@@ -112,7 +123,7 @@ enum CaptureAttribution: Codable, Equatable {
 ///
 /// The JSON representation must be identical to `Persistence.PendingExtensionItem`
 /// so the main app can decode it with its own type.
-struct ExtensionItem: Codable {
+struct ExtensionItem: Codable, Equatable {
     enum Kind: String, Codable {
         case text
         case link
@@ -150,7 +161,10 @@ struct ExtensionItem: Codable {
         self.attribution = attribution
     }
 
-    private enum CodingKeys: String, CodingKey {
+    /// Enumerable on purpose: `ExtensionOutboxWriterTests` requires a
+    /// mangled-field case for every key here, so a field added to the row
+    /// cannot quietly fall outside what a commit confirms.
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case id, kind, text, userNote, sourceTitle, sourceURL, createdAt
         case schemaVersion, attribution
     }
@@ -197,6 +211,63 @@ enum ExtensionCaptureCommit: Equatable {
     case notCommitted(ExtensionCaptureFailure)
 }
 
+// MARK: - Storage (mirrors Persistence.ExtensionOutboxStorage)
+
+/// The store a commit writes through.
+///
+/// The extension only ever writes the real App Group suite; the seam exists so
+/// a test can run THIS `commitToOutbox` against a store that behaves the way a
+/// device does on a bad day — one that accepts a write and keeps nothing
+/// because the process was killed before the flush, one that refuses, one that
+/// cannot be opened, one that hands back a different row than it was given.
+/// None of those are reachable through `UserDefaults` from a test.
+///
+/// Deliberately smaller than `Persistence.ExtensionOutboxStorage`: there is no
+/// `removeOutboxData`. Draining the outbox is the main app's job, and an
+/// extension that could clear it could destroy captures it never read.
+protocol ExtensionOutboxStorage {
+    /// Whether this process can address the backing store at all. A store it
+    /// cannot open is unanswerable, which is not the same as empty.
+    var isAvailable: Bool { get }
+    /// The currently stored payload, read fresh.
+    func readOutboxData() -> Data?
+    /// Stores `data` and asks the backing store to persist it. Returns whether
+    /// the store reported the write as persisted.
+    func writeOutboxData(_ data: Data) -> Bool
+}
+
+/// The production storage: the App Group `UserDefaults` suite the main app
+/// drains and `AppGroupAccountPurge` erases.
+///
+/// Every access opens the suite again rather than holding one instance. Be
+/// exact about what that establishes: `UserDefaults(suiteName:)` returns a
+/// facade over the SAME per-process CFPreferences cache the `set` populated, so
+/// re-opening it does not reach past that cache to the container, and
+/// `synchronize()` no longer carries a flush contract. A confirmed commit means
+/// the row is in the shared defaults for this App Group and the payload decodes
+/// back to the row that was written. It is not an fsync-level claim, and the UI
+/// must not be written as though it were.
+struct AppGroupOutboxStorage: ExtensionOutboxStorage {
+    private let suiteName: String
+
+    init(suiteName: String = appGroupIdentifier) {
+        self.suiteName = suiteName
+    }
+
+    private func suite() -> UserDefaults? { UserDefaults(suiteName: suiteName) }
+
+    var isAvailable: Bool { suite() != nil }
+
+    func readOutboxData() -> Data? { suite()?.data(forKey: outboxKey) }
+
+    func writeOutboxData(_ data: Data) -> Bool {
+        guard let defaults = suite() else { return false }
+        defaults.set(data, forKey: outboxKey)
+        // The strongest signal this API still offers that the write was taken.
+        return defaults.synchronize()
+    }
+}
+
 // MARK: - Writer
 
 /// Stages `item` in the App Group outbox and reports whether it is there.
@@ -207,15 +278,22 @@ enum ExtensionCaptureCommit: Equatable {
 /// show the reader — the capture was not kept, and they still have the source in
 /// front of them.
 ///
-/// Be exact about what `committed` proves, because the reader is told "Saved" on
-/// it: the row is in the shared defaults for this App Group and the payload
-/// decodes back to what was staged. Re-opening the suite does not reach past the
-/// per-process CFPreferences cache the `set` populated, and `synchronize()` no
-/// longer carries a flush contract, so this is not an fsync-level claim and the
-/// UI must not be written as though it were. It rules out the failures it can
-/// see: a row that never encoded, never fit, or came back as something else.
-func commitToOutbox(_ item: ExtensionItem) -> ExtensionCaptureCommit {
-    guard let defaults = UserDefaults(suiteName: appGroupIdentifier) else {
+/// Be exact about what `committed` proves, because the reader is told "Saved"
+/// on it — see ``AppGroupOutboxStorage`` for what a confirmed write through the
+/// shipping store does and does not establish. It is not an fsync-level claim.
+/// It rules out the failures it can see: a row that never encoded, never fit,
+/// was never taken, or came back as something other than what was staged.
+///
+/// - Parameters:
+///   - item: the capture to stage.
+///   - storage: the store to write through. The default is the App Group suite
+///     the extensions ship against; a test passes its own so that the failures
+///     a device can produce are reachable.
+func commitToOutbox(
+    _ item: ExtensionItem,
+    into storage: some ExtensionOutboxStorage = AppGroupOutboxStorage()
+) -> ExtensionCaptureCommit {
+    guard storage.isAvailable else {
         return .notCommitted(.sharedStorageUnavailable)
     }
 
@@ -232,7 +310,7 @@ func commitToOutbox(_ item: ExtensionItem) -> ExtensionCaptureCommit {
     // saved, gone, while this call went on to say the new one was kept. Refuse
     // instead, and write nothing.
     var items: [ExtensionItem]
-    switch readStagedItems(defaults) {
+    switch storage.readStagedItems() {
     case .unreadable: return .notCommitted(.stagedRowsUnreadable)
     case .rows(let staged): items = staged
     }
@@ -250,16 +328,19 @@ func commitToOutbox(_ item: ExtensionItem) -> ExtensionCaptureCommit {
     guard payload.count <= ExtensionCaptureLimits.maxOutboxBytes else {
         return .notCommitted(.outboxTooLarge)
     }
-    defaults.set(payload, forKey: outboxKey)
-    // The strongest signal this API still offers that the write was taken.
-    guard defaults.synchronize() else { return .notCommitted(.notReadableBack) }
+    guard storage.writeOutboxData(payload) else { return .notCommitted(.notReadableBack) }
 
-    // Confirm against the store rather than against the write's return value.
-    guard let fresh = UserDefaults(suiteName: appGroupIdentifier),
-          case .rows(let confirmed) = readStagedItems(fresh),
+    // Confirm against the store rather than against the write's return value,
+    // and confirm the WHOLE row rather than a chosen few of its fields. This
+    // compared `text` and `attribution` only, so a store that handed the row
+    // back with a different `kind`, note, source or schema version was reported
+    // to the reader as "Saved" — a capture they would find changed, or would
+    // not find at all. Comparing the row itself is also the only form of this
+    // check that cannot rot: a field added to `ExtensionItem` is confirmed the
+    // day it is added, with nothing to remember to update here.
+    guard case .rows(let confirmed) = storage.readStagedItems(),
           let stored = confirmed.first(where: { $0.id == item.id }),
-          stored.text == item.text,
-          stored.attribution == item.attribution
+          stored == item
     else {
         return .notCommitted(.notReadableBack)
     }
@@ -275,10 +356,13 @@ enum StagedItems {
     case unreadable
 }
 
-private func readStagedItems(_ defaults: UserDefaults) -> StagedItems {
-    guard let data = defaults.data(forKey: outboxKey) else { return .rows([]) }
-    guard let rows = try? JSONDecoder().decode([ExtensionItem].self, from: data) else {
-        return .unreadable
+extension ExtensionOutboxStorage {
+    /// Reads the staged rows, keeping "undecodable" apart from "none".
+    func readStagedItems() -> StagedItems {
+        guard let data = readOutboxData() else { return .rows([]) }
+        guard let rows = try? JSONDecoder().decode([ExtensionItem].self, from: data) else {
+            return .unreadable
+        }
+        return .rows(rows)
     }
-    return .rows(rows)
 }

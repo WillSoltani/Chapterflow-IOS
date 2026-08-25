@@ -550,6 +550,19 @@ jobs:
           COREKIT_RELEASE_SCRATCH_PATH: ${{ runner.temp }}/spm-corekit-release
         run: scripts/verify-wp-dev-01-compile-boundaries.sh
 
+      - name: Test the extension-safe shared sources
+        id: shared-extension-kit
+        if: ${{ needs.plan.outputs.run_app_build == 'true' }}
+        shell: bash
+        # `SharedExtensionKit/` is compiled into the Share and Action extension
+        # targets AND is a Swift package, so these are the writers that ship,
+        # under test. The lane runs here rather than in the package matrix
+        # because the planner selects this job for every `SharedExtensionKit/`
+        # change (APP_EXTENSION_PREFIXES) and the matrix only knows `Packages/`.
+        # Bounded by the job timeout and by SwiftPM's own exit — nothing here
+        # waits on a resource.
+        run: swift test --package-path SharedExtensionKit --parallel
+
       - name: Verify semantic local-package graph
         id: graph
         run: python3 scripts/ci/generate_package_graph.py --check

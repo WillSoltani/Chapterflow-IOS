@@ -92,13 +92,15 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
         // Confirm from the store, not from the return of the write. See
         // ``AppGroupOutboxStorage`` for exactly what that establishes.
+        //
+        // The WHOLE row, not a chosen few of its fields. A field list has to be
+        // remembered every time the row grows, and it was not: this compared
+        // five fields while the extension mirror compared two, and neither
+        // confirmed `sourceTitle`, `createdAt` or `schemaVersion` at all.
+        // Comparing the row itself confirms a new field the day it is added.
         guard case .rows(let confirmed) = readStagedRows(),
               let stored = confirmed.first(where: { $0.id == item.id }),
-              stored.kind == item.kind,
-              stored.text == item.text,
-              stored.userNote == item.userNote,
-              stored.sourceURL == item.sourceURL,
-              stored.attribution == item.attribution
+              stored == item
         else {
             return .notCommitted(.notReadableBack)
         }
