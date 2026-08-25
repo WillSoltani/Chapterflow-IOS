@@ -69,6 +69,11 @@ final class SessionCoordinator {
     @ObservationIgnored
     private let sessionFeatureModelsBuilder:
         @MainActor (SessionScope, AppModel) -> SessionFeatureModels
+    /// Publishes into the App Group the one thing the Share and Action
+    /// extensions need to name a capture's account, and takes it away again
+    /// when the session ends (D2-EXTENSION-ATTRIBUTION). Injectable so a test
+    /// writes a hermetic suite rather than the group the device shares.
+    @ObservationIgnored private let captureIdentity: SharedCaptureIdentityStore
 
     // MARK: - Session-transition state machine
 
@@ -96,11 +101,13 @@ final class SessionCoordinator {
         environment: AppEnvironment,
         router: AppRouter,
         sessionFeatureModelsBuilder:
-            @escaping @MainActor (SessionScope, AppModel) -> SessionFeatureModels
+            @escaping @MainActor (SessionScope, AppModel) -> SessionFeatureModels,
+        captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore()
     ) {
         self.environment = environment
         self.router = router
         self.sessionFeatureModelsBuilder = sessionFeatureModelsBuilder
+        self.captureIdentity = captureIdentity
     }
 
     /// Binds the composition root and starts observing session transitions.
@@ -417,6 +424,14 @@ final class SessionCoordinator {
             hydrateDisplayName()
             router.showAuthGate = false
             router.isGuestMode = false
+            // D2-EXTENSION-ATTRIBUTION. The extensions are separate processes
+            // with no access to this account's tokens, and must not guess: with
+            // nothing published they stage a capture as explicitly unattributed
+            // and the app asks on import. Published here — from an ACTIVATED
+            // scope, so it names an account this device is really signed into —
+            // and removed by `clearAccountPresentationState()` on every path
+            // out, so a fingerprint cannot outlive its session.
+            captureIdentity.publish(accountSubject: context.accountID)
             scope.graph?.analytics.track(.appOpen)
             startSpotlightIndexing()
         } catch is CancellationError {
@@ -481,6 +496,11 @@ final class SessionCoordinator {
         // Navigation surface (tabs, stacks, modal, pending route, auth gate) is
         // owned by the router; reset it there.
         router.clearNavigationState(preservingPendingNavigation: preservingPendingNavigation)
+        // The name the Share and Action extensions stamp captures with. It is
+        // this account's, so it goes when this account's session does: a
+        // fingerprint left behind would let an extension attribute a capture to
+        // somebody nobody is signed in as.
+        captureIdentity.clear()
         // Non-navigation presentation state owned by the composition root.
         showsSignOutFailure = false
         appModel?.resetExtensionInboxPresentation()

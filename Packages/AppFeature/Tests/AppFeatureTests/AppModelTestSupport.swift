@@ -46,7 +46,10 @@ func makeTestValidatedConfig() -> ValidatedAppConfig {
 func makeTestAppModel(
     session: SessionManager,
     scopeBuilder: @escaping @MainActor (AccountContext) async throws -> SessionScope,
-    sessionFeatureModelsBuilder: (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil
+    sessionFeatureModelsBuilder: (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil,
+    captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore(
+        suiteName: "cf-capture-identity-\(UUID().uuidString)"
+    )
 ) -> AppModel {
     let validated = makeTestValidatedConfig()
     do {
@@ -63,7 +66,8 @@ func makeTestAppModel(
             session: session,
             accountPersistenceLoader: loader,
             scopeBuilder: scopeBuilder,
-            sessionFeatureModelsBuilder: sessionFeatureModelsBuilder ?? makeTestSessionFeatureModels
+            sessionFeatureModelsBuilder: sessionFeatureModelsBuilder ?? makeTestSessionFeatureModels,
+            captureIdentity: captureIdentity
         )
     } catch {
         preconditionFailure("Test persistence must initialize: \(error)")

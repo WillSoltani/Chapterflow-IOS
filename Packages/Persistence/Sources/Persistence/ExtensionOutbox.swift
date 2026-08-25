@@ -43,7 +43,7 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
     // MARK: - Extension-side API
 
-    /// Stages `item` and reports whether it is durably there.
+    /// Stages `item` and reports whether a read of the store found it there.
     ///
     /// The steps are in this order on purpose. The row is sized before anything
     /// is written, because an extension's memory allowance is small and a
@@ -64,7 +64,16 @@ public struct ExtensionOutbox: @unchecked Sendable {
             return .notCommitted(.captureTooLarge)
         }
 
-        var items = readAll()
+        // Read what is staged with the strict reader, not the lenient one. A
+        // commit rewrites the WHOLE payload, so rows it could not decode would
+        // be rewritten away — captures somebody was already told were saved,
+        // gone, while this call went on to report the new one as kept. Refuse
+        // instead: nothing is written and the caller says so.
+        var items: [PendingExtensionItem]
+        switch readStagedRows() {
+        case .unreadable: return .notCommitted(.stagedRowsUnreadable)
+        case .rows(let staged): items = staged
+        }
         if items.contains(where: { $0.id == item.id }) { return .alreadyCommitted }
         guard items.count < ExtensionCaptureLimits.maxStagedRows else {
             return .notCommitted(.outboxFull)
@@ -74,10 +83,17 @@ public struct ExtensionOutbox: @unchecked Sendable {
         guard let payload = try? encoder.encode(items) else {
             return .notCommitted(.encodingFailed)
         }
+        // The bound on what this process must hold, measured on the bytes it is
+        // about to write rather than inferred from a row count.
+        guard payload.count <= ExtensionCaptureLimits.maxOutboxBytes else {
+            return .notCommitted(.outboxTooLarge)
+        }
         guard storage.writeOutboxData(payload) else { return .notCommitted(.notReadableBack) }
 
-        // Confirm from the store, not from the return of the write.
-        guard let stored = readAll().first(where: { $0.id == item.id }),
+        // Confirm from the store, not from the return of the write. See
+        // ``AppGroupOutboxStorage`` for exactly what that establishes.
+        guard case .rows(let confirmed) = readStagedRows(),
+              let stored = confirmed.first(where: { $0.id == item.id }),
               stored.kind == item.kind,
               stored.text == item.text,
               stored.userNote == item.userNote,
@@ -87,6 +103,29 @@ public struct ExtensionOutbox: @unchecked Sendable {
             return .notCommitted(.notReadableBack)
         }
         return .committed
+    }
+
+    /// What the outbox key holds right now.
+    ///
+    /// Separate from ``readAll()`` because the two callers want opposite things
+    /// from a payload this build cannot decode. A reader draining the outbox
+    /// degrades to nothing; a WRITER about to rewrite the payload must not,
+    /// because rewriting it is what destroys the rows.
+    enum StagedRows {
+        /// The rows the payload decoded to. An outbox that was never written is
+        /// `.rows([])` — never written and empty are the same thing here.
+        case rows([PendingExtensionItem])
+        /// Bytes are stored that this build could not decode. NOT empty.
+        case unreadable
+    }
+
+    /// Reads the staged rows, keeping "undecodable" apart from "none".
+    func readStagedRows() -> StagedRows {
+        guard let data = storage.readOutboxData() else { return .rows([]) }
+        guard let rows = try? JSONDecoder().decode([PendingExtensionItem].self, from: data) else {
+            return .unreadable
+        }
+        return .rows(rows)
     }
 
     /// Stages `item`, discarding the outcome.
@@ -102,10 +141,15 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
     /// Returns all pending items in insertion order.
     ///
-    /// Returns an empty array if the outbox has never been written or is corrupt.
+    /// Returns an empty array if the outbox has never been written or holds a
+    /// payload this build cannot decode. That leniency is for READING only: a
+    /// caller that is about to rewrite the payload must use ``readStagedRows()``
+    /// and refuse, or it will overwrite rows it could not see.
     public func readAll() -> [PendingExtensionItem] {
-        guard let data = storage.readOutboxData() else { return [] }
-        return (try? JSONDecoder().decode([PendingExtensionItem].self, from: data)) ?? []
+        switch readStagedRows() {
+        case .rows(let rows): return rows
+        case .unreadable: return []
+        }
     }
 
     /// Removes all items from the outbox.

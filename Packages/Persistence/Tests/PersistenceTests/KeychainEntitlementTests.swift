@@ -94,35 +94,37 @@ struct KeychainEntitlementTests {
         let appGroups = try #require(keychainGroups("Config/ChapterFlow.entitlements"))
         let tokenGroupSuffix = try #require(appGroups.first)
 
-        // REQUIRED ROUTED FOLLOW-UP (finding CF2-018 side effect, outside write roots):
-        // Under NO_EXTENSION_TOKEN_SHARING the token triple now lives ONLY in the
-        // application-identifier group above; the App Group Keychain
-        // ("group.com.chapterflow") that ShareExtension / ActionExtension are entitled
-        // to read holds NO token. Consequently SharedExtensionKit/ExtensionTokenCheck.swift
-        // (which SecItemCopyMatching's kSecAttrAccessGroup="group.com.chapterflow",
-        // service="com.chapterflow.tokens", account="auth.tokens") is now dead: it will
-        // always return nil, so ShareView.swift:29 / ActionView.swift:26 render the
-        // signed-out state for every authenticated user. This is fail-closed (no leak)
-        // and intended, but the extension-side token read + the "required to read the
-        // shared auth token" entitlement comments MUST be removed / repointed to a
-        // token-free signed-in signal in a routed follow-up. Those files are outside
-        // this package's write roots (Packages/AuthKit, Packages/Persistence, Config/),
-        // so they are not edited here — this note surfaces the follow-up in the diff.
-
-        // Extensions live outside this package's write roots; we read (never write)
-        // their entitlements to prove the token group is unreachable from them.
+        // CF2-018 follow-up, DONE in WP-EXT-01. Under NO_EXTENSION_TOKEN_SHARING the
+        // token triple lives ONLY in the application-identifier group above, so the
+        // App Group Keychain ("group.com.chapterflow") the extensions used to declare
+        // held no token and the read it enabled — SecItemCopyMatching with
+        // kSecAttrAccessGroup="group.com.chapterflow", service="com.chapterflow.tokens"
+        // — could only ever fail, rendering the signed-out state for every
+        // authenticated user. The extensions now name a capture's account from a
+        // fingerprint the app publishes into the App Group *UserDefaults*
+        // (SharedCaptureIdentityStore), and declare NO Keychain group at all.
+        //
+        // So the assertion is now the stronger one: not "the extensions are not
+        // entitled to the token group" but "the extensions are entitled to no
+        // Keychain group whatsoever". A group reappearing here is a route for the
+        // tokens to travel, whatever it is named.
         for ext in [
             "ShareExtension/ShareExtension.entitlements",
             "ActionExtension/ActionExtension.entitlements",
         ] {
-            if let extGroups = keychainGroups(ext) {
-                #expect(
-                    !extGroups.contains(tokenGroupSuffix),
-                    "\(ext) must not be entitled to the app-private token group"
-                )
-                // Sanity: extensions are still scoped to the App Group Keychain only.
-                #expect(extGroups.allSatisfy { $0.contains("group.com.chapterflow") })
-            }
+            let plist = try #require(
+                entitlements(ext),
+                "\(ext) must exist and parse — a missing plist would pass vacuously"
+            )
+            #expect(plist["keychain-access-groups"] == nil, "\(ext) declares a Keychain group")
+            // The App Group itself stays: it is how the outbox and the published
+            // capture fingerprint are shared.
+            let appGroups = plist["com.apple.security.application-groups"] as? [String]
+            #expect(appGroups == [appGroupKeychain])
+            // And the token group is not named anywhere in the file — not under
+            // another key, not in a comment that a later edit could promote.
+            let text = try AppGroupSurfaceGuardTests.source(at: ext)
+            #expect(!text.contains(tokenGroupSuffix))
         }
     }
 }

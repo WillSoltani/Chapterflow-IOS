@@ -278,6 +278,76 @@ struct ExtensionCaptureTests {
         }
     }
 
+    @Test("a staged payload this build cannot decode is refused, never written over")
+    func unreadableStagedRowsAreRefusedNotOverwritten() throws {
+        let (outbox, defaults) = makeSuite()
+        // Bytes under the outbox key that no `[PendingExtensionItem]` decode can
+        // read. They are somebody's captures as far as anyone here knows.
+        let stored = Data("[{\"id\":\"staged-by-a-future-build\",\"kind\":".utf8)
+        defaults.set(stored, forKey: ExtensionOutbox.outboxKey)
+
+        let outcome = outbox.commit(capture(text: "newer", attribution: .unattributed(.noStoredSession)))
+
+        // Refused, and said so — the alternative is claiming a save while
+        // rewriting the rows that could not be read out of the way.
+        #expect(outcome == .notCommitted(.stagedRowsUnreadable))
+        #expect(defaults.data(forKey: ExtensionOutbox.outboxKey) == stored)
+    }
+
+    @Test("an undecodable payload is not reported as an empty outbox")
+    func unreadableStagedRowsAreNotEmptiness() throws {
+        let (outbox, defaults) = makeSuite()
+        defaults.set(Data("not json at all".utf8), forKey: ExtensionOutbox.outboxKey)
+        guard case .unreadable = outbox.readStagedRows() else {
+            Issue.record("undecodable bytes read back as rows")
+            return
+        }
+        // An outbox that was never written IS empty, and says so differently.
+        let (fresh, _) = makeSuite()
+        guard case .rows(let rows) = fresh.readStagedRows() else {
+            Issue.record("a never-written outbox read back as unreadable")
+            return
+        }
+        #expect(rows.isEmpty)
+    }
+
+    @Test("the whole staged payload is bounded, not only the row count")
+    func aggregatePayloadCeilingIsEnforced() {
+        let outbox = ExtensionOutbox(storage: FakeOutboxStorage(.keeps))
+        // Rows well inside the per-row ceiling, and far inside the row count.
+        let filler = String(repeating: "x", count: 60 * 1024)
+        var refusal: ExtensionCaptureCommit?
+        for index in 0..<ExtensionCaptureLimits.maxStagedRows where refusal == nil {
+            let outcome = outbox.commit(
+                capture(text: "\(index)-\(filler)", attribution: .unattributed(.noStoredSession))
+            )
+            if outcome != .committed { refusal = outcome }
+        }
+
+        // 200 x 64 KiB is 12.8 MB, and a commit holds it three times over. An
+        // extension is killed long before that, and being killed here is being
+        // killed mid-claim.
+        #expect(refusal == .notCommitted(.outboxTooLarge))
+        let staged = outbox.readAll()
+        #expect(!staged.isEmpty)
+        #expect(staged.count < ExtensionCaptureLimits.maxStagedRows)
+        // Refused, not truncated: every row that IS staged is still whole.
+        #expect(staged.allSatisfy { $0.text.hasSuffix(filler) })
+    }
+
+    @Test("a refused oversize payload leaves the rows already staged alone")
+    func aggregateRefusalPreservesStagedRows() {
+        let outbox = ExtensionOutbox(storage: FakeOutboxStorage(.keeps))
+        let kept = capture(text: "a passage already saved", attribution: .unattributed(.noStoredSession))
+        #expect(outbox.commit(kept) == .committed)
+        let huge = String(repeating: "y", count: ExtensionCaptureLimits.maxOutboxBytes)
+        #expect(
+            outbox.commit(capture(text: huge, attribution: .unattributed(.noStoredSession)))
+                == .notCommitted(.captureTooLarge)
+        )
+        #expect(outbox.readAll().map(\.id) == [kept.id])
+    }
+
     // MARK: - Truthful success in the extensions
 
     /// The staging call sites, and the files that must not stage at all.
@@ -373,14 +443,109 @@ struct ExtensionCaptureTests {
         #expect(mirror.contains("maxStagedRows = \(ExtensionCaptureLimits.maxStagedRows)"))
         #expect(owned.contains("maxStagedRows = \(ExtensionCaptureLimits.maxStagedRows)"))
 
-        // The fingerprint domain. A drift here silently makes every staged row
-        // unrecognisable to the account that captured it.
-        #expect(session.contains("\"\(AccountFingerprint.domain)\""))
-        #expect(owned.contains("\"\(AccountFingerprint.domain)\""))
+        #expect(mirror.contains("maxOutboxBytes = 1024 * 1024"))
+        #expect(owned.contains("maxOutboxBytes = 1024 * 1024"))
+        #expect(mirror.contains("legacyVersion = \(ExtensionCaptureSchema.legacyVersion)"))
+        #expect(owned.contains("legacyVersion = \(ExtensionCaptureSchema.legacyVersion)"))
+
+        // The tolerant decode, statement for statement. The mirror is the ONLY
+        // writer that runs in production, and a synthesised decoder there
+        // applies no property default: a row staged before attribution existed
+        // throws, the whole array throws with it, and the next capture writes
+        // over every one of them while reporting itself saved. The behaviour is
+        // proved on this side by `legacyRowIsExplicitlyUnattributed`; this is
+        // what carries it across the tree boundary.
+        let decoded = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/Persistence/Sources/Persistence/PendingExtensionItem.swift"
+        )
+        for statement in [
+            "id = try container.decode(String.self, forKey: .id)",
+            "kind = try container.decode(Kind.self, forKey: .kind)",
+            "text = try container.decode(String.self, forKey: .text)",
+            "userNote = try container.decodeIfPresent(String.self, forKey: .userNote)",
+            "sourceTitle = try container.decodeIfPresent(String.self, forKey: .sourceTitle)",
+            "sourceURL = try container.decodeIfPresent(String.self, forKey: .sourceURL)",
+            "createdAt = try container.decode(Date.self, forKey: .createdAt)",
+            "schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)",
+            "?? ExtensionCaptureSchema.legacyVersion",
+            "attribution = try container.decodeIfPresent(CaptureAttribution.self, forKey: .attribution)",
+            "?? .unattributed(.legacyUnstamped)",
+        ] {
+            #expect(decoded.contains(statement), "Persistence no longer decodes: \(statement)")
+            #expect(mirror.contains(statement), "the mirror no longer decodes: \(statement)")
+        }
+
+        // And neither writer may read an undecodable payload as an empty one:
+        // both rewrite the WHOLE array, so treating "cannot read" as "nothing
+        // there" is how rows already reported saved are destroyed.
+        let outbox = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/Persistence/Sources/Persistence/ExtensionOutbox.swift"
+        )
+        for writer in [mirror, outbox] {
+            #expect(!writer.contains("?? []"))
+            #expect(writer.contains("case .unreadable"))
+            #expect(writer.contains(ExtensionCaptureFailure.stagedRowsUnreadable.rawValue))
+        }
 
         // And the mirror confirms by re-read rather than by the write's return.
         #expect(mirror.contains("ExtensionCaptureCommit"))
         #expect(mirror.contains("readStagedItems(fresh)"))
+    }
+
+    /// Attribution has to reach a real device, not just compile.
+    ///
+    /// The extensions are entitled to `group.com.chapterflow` and NOT to the
+    /// app-private Keychain group the tokens live in (D2-AUTH-KEYCHAIN =
+    /// NO_EXTENSION_TOKEN_SHARING). A Keychain read from an extension therefore
+    /// cannot succeed for anybody — it returned "nobody is signed in" to every
+    /// signed-in reader — and the fix is not to widen the Keychain but to read
+    /// what the app publishes into the group both processes already share.
+    @Test("the extension names the account from the App Group, not from the Keychain")
+    func attributionComesFromThePublishedAppGroupIdentity() throws {
+        let session = try AppGroupSurfaceGuardTests.source(
+            at: "SharedExtensionKit/ExtensionTokenCheck.swift"
+        )
+        for keychainSymbol in [
+            "kSecAttrAccessGroup", "SecItemCopyMatching", "kSecClassGenericPassword",
+            "import Security",
+        ] {
+            #expect(!session.contains(keychainSymbol), "the extension still reads \(keychainSymbol)")
+        }
+        // Nor may it be re-entitled to one: the entitlement that made the dead
+        // read look plausible is gone, and must stay gone.
+        for entitlements in [
+            "ShareExtension/ShareExtension.entitlements",
+            "ActionExtension/ActionExtension.entitlements",
+        ] {
+            #expect(!(try AppGroupSurfaceGuardTests.source(at: entitlements))
+                .contains("<key>keychain-access-groups</key>"))
+        }
+
+        // The key both trees spell, and the one the purge erases.
+        #expect(session.contains("\"\(SharedCaptureIdentityStore.fingerprintKey)\""))
+        let published = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/Persistence/Sources/Persistence/SharedCaptureIdentity.swift"
+        )
+        #expect(published.contains("\"\(SharedCaptureIdentityStore.fingerprintKey)\""))
+
+        // The subject is hashed by the app and never enters the extension, so
+        // the hashing domain is no longer spelled twice — it is spelled once.
+        #expect(!session.contains(AccountFingerprint.domain))
+        #expect(!session.contains("import CryptoKit"))
+        let owned = try AppGroupSurfaceGuardTests.source(
+            at: "Packages/Persistence/Sources/Persistence/ExtensionCapture.swift"
+        )
+        #expect(owned.contains("\"\(AccountFingerprint.domain)\""))
+
+        // Every unattributed reason the extension can reach is a reason it can
+        // state: absent, unreadable, and present-but-not-an-account.
+        for reason in [
+            UnattributedCaptureReason.noStoredSession,
+            .sessionUnreadable,
+            .sessionWithoutSubject,
+        ] {
+            #expect(session.contains(".unattributed(.\(reason.rawValue))"))
+        }
     }
 
     /// The mirrored row has to decode with the app's own type — the guard above

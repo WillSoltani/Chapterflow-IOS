@@ -21,9 +21,16 @@ public enum AppGroupAccountKeys {
 
     /// What an external surface staged for the app: the Share/Action extension
     /// outbox (``ExtensionOutbox/outboxKey`` — the text, links and Ask queries
-    /// the reader saved into ChapterFlow) and the App-Intent artifacts below.
+    /// the reader saved into ChapterFlow), the capture-attribution fingerprint
+    /// the extensions read to name the signed-in account
+    /// (``SharedCaptureIdentityStore/fingerprintKey``), and the App-Intent
+    /// artifacts below.
+    ///
+    /// The fingerprint is a one-way digest, but it is still this account's — it
+    /// is what identifies its captures — and an account that is gone leaves no
+    /// name on the device for a later capture to be stamped with.
     public static var extensionStaging: [String] {
-        [ExtensionOutbox.outboxKey] + intentArtifacts
+        [ExtensionOutbox.outboxKey, SharedCaptureIdentityStore.fingerprintKey] + intentArtifacts
     }
 
     /// The App-Intent artifacts: accumulated reading minutes, the Control

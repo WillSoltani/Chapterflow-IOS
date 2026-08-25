@@ -19,10 +19,10 @@ struct AskCapture: Equatable {
 /// The SwiftUI content of the Action Extension ("Ask ChapterFlow about this").
 ///
 /// The button opens the main app only after ``commitToOutbox(_:)`` reported the
-/// question durably staged. Opening first and staging afterwards is how a
-/// question could be acknowledged and then never arrive; here a refused write
-/// keeps the reader on this screen with the reason and a retry, and the app is
-/// not opened at all.
+/// question staged and read back out of the shared outbox. Opening first and
+/// staging afterwards is how a question could be acknowledged and then never
+/// arrive; here a refused write keeps the reader on this screen with the reason
+/// and a retry, and the app is not opened at all.
 ///
 /// A question captured while no account can be named is staged as explicitly
 /// unattributed, and the screen says ChapterFlow will ask where it belongs
@@ -43,7 +43,8 @@ struct ActionView: View {
     let capture: AskCapture?
     /// Resolved once for this extension launch — the capture-time session.
     let session: CaptureSession
-    /// Called with the staged question once, and only once, it is durable.
+    /// Called with the staged question once, and only once the outbox has
+    /// confirmed the row by reading it back.
     let onStaged: (String) -> Void
     let onCancel: () -> Void
 
@@ -193,7 +194,11 @@ struct ActionView: View {
         case .captureTooLarge:
             Text("This selection is too large to save. Share a shorter passage.")
         case .outboxFull:
-            Text("Too many saved items are waiting. Open ChapterFlow to import them, then try again.")
+            Text("ChapterFlow is already holding as many saved items as it can, so this one wasn't kept.")
+        case .outboxTooLarge:
+            Text("The items already saved here leave no room for this one, so it wasn't kept.")
+        case .stagedRowsUnreadable:
+            Text("ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept.")
         case .encodingFailed:
             Text("This item couldn't be prepared for saving, so nothing was kept.")
         case .notReadableBack:
@@ -206,8 +211,6 @@ struct ActionView: View {
     @ViewBuilder
     private var destinationNote: some View {
         switch session.attribution {
-        case .account where session.isSessionExpired:
-            Text("Your session has expired. Open ChapterFlow and sign in again to sync this.")
         case .account:
             Text("It'll appear in your Notebook the next time you open ChapterFlow.")
         case .unattributed(.noStoredSession):
@@ -277,8 +280,7 @@ struct ActionView: View {
 // MARK: - Previews
 
 private let previewSignedInSession = CaptureSession(
-    attribution: .account(fingerprint: String(repeating: "a", count: 64)),
-    isSessionExpired: false
+    attribution: .account(fingerprint: String(repeating: "a", count: 64))
 )
 
 #Preview("With a selection") {
@@ -296,10 +298,7 @@ private let previewSignedInSession = CaptureSession(
 #Preview("Nobody signed in") {
     ActionView(
         capture: AskCapture(text: "What makes a habit stick?", sourceTitle: nil),
-        session: CaptureSession(
-            attribution: .unattributed(.noStoredSession),
-            isSessionExpired: false
-        ),
+        session: CaptureSession(attribution: .unattributed(.noStoredSession)),
         onStaged: { _ in },
         onCancel: {}
     )

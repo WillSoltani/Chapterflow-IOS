@@ -24,9 +24,10 @@ struct SharedCapture: Equatable {
 /// The SwiftUI content of the Share Extension.
 ///
 /// The one rule this screen exists to keep: it says "Saved" only after
-/// ``commitToOutbox(_:)`` reported the row durably staged. A refused write is
-/// shown as a refusal, with the reason and a retry, because the reader still
-/// has the source in front of them and can act on the truth.
+/// ``commitToOutbox(_:)`` reported the row staged and read back out of the
+/// shared outbox. A refused write is shown as a refusal, with the reason and a
+/// retry, because the reader still has the source in front of them and can act
+/// on the truth.
 ///
 /// Signing in is not required to capture. A capture made while no account can
 /// be named is staged as explicitly unattributed and the screen says where it
@@ -211,7 +212,11 @@ struct ShareView: View {
         case .captureTooLarge:
             Text("This selection is too large to save. Share a shorter passage.")
         case .outboxFull:
-            Text("Too many saved items are waiting. Open ChapterFlow to import them, then try again.")
+            Text("ChapterFlow is already holding as many saved items as it can, so this one wasn't kept.")
+        case .outboxTooLarge:
+            Text("The items already saved here leave no room for this one, so it wasn't kept.")
+        case .stagedRowsUnreadable:
+            Text("ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept.")
         case .encodingFailed:
             Text("This item couldn't be prepared for saving, so nothing was kept.")
         case .notReadableBack:
@@ -225,8 +230,6 @@ struct ShareView: View {
     @ViewBuilder
     private var destinationNote: some View {
         switch session.attribution {
-        case .account where session.isSessionExpired:
-            Text("Your session has expired. Open ChapterFlow and sign in again to sync this.")
         case .account:
             Text("It'll appear in your Notebook the next time you open ChapterFlow.")
         case .unattributed(.noStoredSession):
@@ -299,8 +302,7 @@ struct ShareView: View {
 // MARK: - Previews
 
 private let previewSignedInSession = CaptureSession(
-    attribution: .account(fingerprint: String(repeating: "a", count: 64)),
-    isSessionExpired: false
+    attribution: .account(fingerprint: String(repeating: "a", count: 64))
 )
 
 #Preview("Composing — text") {
@@ -323,10 +325,7 @@ private let previewSignedInSession = CaptureSession(
             url: "https://example.com/article",
             sourceTitle: "Example Article"
         ),
-        session: CaptureSession(
-            attribution: .unattributed(.noStoredSession),
-            isSessionExpired: false
-        ),
+        session: CaptureSession(attribution: .unattributed(.noStoredSession)),
         onFinish: {},
         onCancel: {}
     )

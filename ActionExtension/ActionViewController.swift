@@ -96,7 +96,7 @@ final class ActionViewController: UIViewController {
 
     /// Opens the main app on a question that is already staged.
     ///
-    /// The deep link pre-fills the Ask field; the durable copy is the outbox
+    /// The deep link pre-fills the Ask field; the copy of record is the outbox
     /// row, so a link the system refuses to open loses nothing.
     private func openApp(query: String) {
         var urlString = "chapterflow://home"

@@ -132,6 +132,18 @@ public enum ExtensionCaptureLimits {
     public static let maxRowBytes = 64 * 1024
     /// How many captures may wait for the app to drain them.
     public static let maxStagedRows = 200
+    /// The encoded ceiling for the WHOLE outbox.
+    ///
+    /// A row ceiling and a row count are not a memory bound: 200 rows of 64 KiB
+    /// is 12.8 MB, and every commit holds that payload three times over — the
+    /// decode of what is already staged, the re-encode with the new row
+    /// appended, and the decode of the confirming re-read. A Share or Action
+    /// extension is jetsammed well before that, and being killed there is being
+    /// killed mid-claim: the sheet dies with no verdict shown, which is the
+    /// outcome this package exists to prevent. So the bound is on what the
+    /// process must actually hold, checked against the encoded payload before
+    /// it is written, and a capture that would cross it is refused whole.
+    public static let maxOutboxBytes = 1024 * 1024
 }
 
 // MARK: - Outcome
@@ -147,6 +159,13 @@ public enum ExtensionCaptureFailure: String, Sendable, Equatable, CaseIterable {
     case outboxFull
     /// The row could not be encoded.
     case encodingFailed
+    /// Adding this row would push the outbox past
+    /// ``ExtensionCaptureLimits/maxOutboxBytes``.
+    case outboxTooLarge
+    /// Rows are already staged that this build cannot decode. They are somebody's
+    /// captures, already reported saved; a commit would have to rewrite the whole
+    /// payload and would take them with it. Refused instead.
+    case stagedRowsUnreadable
     /// The store accepted the write and a re-read did not find it. The only
     /// honest reading of that is that the capture is not kept.
     case notReadableBack
@@ -186,9 +205,22 @@ public protocol ExtensionOutboxStorage: Sendable {
 /// write and ``AppGroupAccountPurge`` erases under
 /// ``AccountLocalStore/appGroupExtensionStaging``.
 ///
-/// Every access opens the suite again rather than holding one instance, so the
-/// re-read that confirms a commit is a fresh read of the persisted database and
-/// not the same in-memory cache that just accepted the write.
+/// ### What a confirmed commit here does and does not prove
+///
+/// Every access opens the suite again rather than holding one instance. That is
+/// worth doing — it keeps no stale handle — but be exact about what it
+/// establishes: `UserDefaults(suiteName:)` returns a facade over the SAME
+/// per-process CFPreferences cache the `set` populated, so re-opening it does
+/// not reach past that cache to the container. `synchronize()` is deprecated
+/// and no longer carries a flush contract either.
+///
+/// So a `committed` outcome from this store means: the row is in the shared
+/// defaults for this App Group, the suite reported the write as accepted, and
+/// the payload decodes back to the row that was written. It is NOT a proof that
+/// bytes reached the container — this store cannot make an fsync-level claim,
+/// and nothing in this package makes one on its behalf. What it does rule out
+/// is the failure the extension is about to speak on: a row that never encoded,
+/// never fit, or came back as something other than what was staged.
 public struct AppGroupOutboxStorage: ExtensionOutboxStorage {
     private let suiteName: String
     private let key: String
@@ -207,9 +239,9 @@ public struct AppGroupOutboxStorage: ExtensionOutboxStorage {
     public func writeOutboxData(_ data: Data) -> Bool {
         guard let defaults = suite() else { return false }
         defaults.set(data, forKey: key)
-        // An extension process can be terminated the moment its UI dismisses.
-        // `synchronize()` is the one signal available that the defaults
-        // database was written out rather than left in this process's cache.
+        // The strongest signal this API still offers that the write was taken.
+        // `synchronize()` no longer promises a flush, so a `true` here says the
+        // suite accepted the value, not that the container holds it.
         return defaults.synchronize()
     }
 

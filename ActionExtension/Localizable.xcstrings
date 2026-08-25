@@ -31,12 +31,32 @@
         }
       }
     },
+    "ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept."
+          }
+        }
+      }
+    },
     "ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow couldn't tell which account is signed in, so it will ask you the next time you open it."
+          }
+        }
+      }
+    },
+    "ChapterFlow is already holding as many saved items as it can, so this one wasn't kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow is already holding as many saved items as it can, so this one wasn't kept."
           }
         }
       }
@@ -121,6 +141,16 @@
         }
       }
     },
+    "The items already saved here leave no room for this one, so it wasn't kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The items already saved here leave no room for this one, so it wasn't kept."
+          }
+        }
+      }
+    },
     "The save didn't stick — nothing was kept. Try again." : {
       "localizations" : {
         "en" : {
@@ -151,32 +181,12 @@
         }
       }
     },
-    "Too many saved items are waiting. Open ChapterFlow to import them, then try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Too many saved items are waiting. Open ChapterFlow to import them, then try again."
-          }
-        }
-      }
-    },
     "Try Again" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try Again"
-          }
-        }
-      }
-    },
-    "Your session has expired. Open ChapterFlow and sign in again to sync this." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your session has expired. Open ChapterFlow and sign in again to sync this."
           }
         }
       }
