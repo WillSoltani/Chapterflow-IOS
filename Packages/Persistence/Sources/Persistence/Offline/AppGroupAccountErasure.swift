@@ -53,17 +53,32 @@ public enum AppGroupAccountKeys {
 /// One name per `containerURL(forSecurityApplicationGroupIdentifier:)` call
 /// site in the app: ``AppGroupSnapshotContainer`` (the widget's continue-reading
 /// store), ``PersistenceController`` opened with `StorageMode.appGroup` (the
-/// shared main store), and ``FileStore/appGroup(subdirectory:)`` (the shared
-/// download tree). `AppGroupSurfaceGuardTests` fails if a fourth call site
-/// lands without an entry here.
+/// app-level shared store), and ``FileStore/appGroup(subdirectory:)`` (the
+/// shared download tree). `AppGroupSurfaceGuardTests` fails if a fourth call
+/// site lands without an entry here.
+///
+/// Naming a path is not a promise to remove it. Two of the three are removed
+/// by ``AppGroupAccountPurge``; the app-level store is named so the enumeration
+/// can say what it is and why an account's deletion leaves it standing — see
+/// ``AccountErasureExclusion/appGroupSharedAppStore``.
 public enum AppGroupContainerPaths {
     /// ``AppGroupSnapshotContainer/storeFileName`` — the `AppGroupContinueRecord`
     /// row that names the book, chapter and progress a widget shows.
     public static let widgetSnapshotStore = AppGroupSnapshotContainer.storeFileName
 
-    /// The store a `PersistenceController(storage: .appGroup)` opens: cached
-    /// books, chapters, notes and highlights, in the shared container rather
-    /// than under an account namespace.
+    /// The store a `PersistenceController(storage: .appGroup)` opens — the
+    /// app's own, not an account's, and NOT removed by the purge.
+    ///
+    /// `DefaultAppPersistenceLoader` opens it at bootstrap and the process
+    /// holds that single connection for its whole life: the signed-out browse
+    /// caches the catalog and the search index through it, and the sign-out
+    /// that follows a confirmed deletion deletes and saves through it. Account
+    /// rows are somewhere else entirely, under
+    /// `accounts/<storageNamespace>/ChapterFlow.private.store`.
+    ///
+    /// Named here because the guard reads this list against the call sites, and
+    /// because an erasure has to be able to say what it leaves and why. The
+    /// reason is in ``AccountErasureExclusion/appGroupSharedAppStore``.
     public static let sharedMainStore = "ChapterFlow.store"
 
     /// The tree ``FileStore/appGroup(subdirectory:)`` roots at: downloaded
@@ -144,6 +159,10 @@ public struct AppGroupPurgeOutcome: Sendable, Equatable {
 /// namespace, and why the home-screen widget could go on rendering a deleted
 /// account's book, streak and progress ring.
 ///
+/// Shared does not mean the account's, though: the same container holds the
+/// app's own store, `ChapterFlow.store`, which this purge leaves standing. See
+/// ``AppGroupContainerPaths/sharedMainStore``.
+///
 /// Every removal is followed by a re-read: a key or a file this could not
 /// remove is reported as an unerased store rather than counted as removed. An
 /// App Group this process cannot address at all — no suite, or no container URL
@@ -217,13 +236,19 @@ public struct AppGroupAccountPurge {
             cleared: removeKeys(AppGroupAccountKeys.extensionStaging)
         )
 
-        let sharedStoreCleared = removeContainerItems(
-            AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.sharedMainStore)
+        // The shared download tree, and only that. `ChapterFlow.store` is in
+        // this container too and is deliberately left where it is: it holds the
+        // guest catalog and search index rather than this account's rows, and
+        // this process has it OPEN — the sign-out that runs next on the
+        // deletion path deletes and saves through that same connection.
+        // Removing a SQLite file together with its `-wal` and `-shm` under a
+        // live connection corrupts the database, and the re-read below would
+        // have reported the file gone without answering that. See
+        // ``AccountErasureExclusion/appGroupSharedAppStore``.
+        record(
+            .appGroupSharedDownloads,
+            cleared: removeContainerItems([AppGroupContainerPaths.sharedDownloadsDirectory])
         )
-        let downloadsCleared = removeContainerItems(
-            [AppGroupContainerPaths.sharedDownloadsDirectory]
-        )
-        record(.appGroupSharedFileStores, cleared: sharedStoreCleared && downloadsCleared)
 
         // Last, and only here. WidgetKit re-renders from what it can read now;
         // asking for that before the removals would have re-rendered the

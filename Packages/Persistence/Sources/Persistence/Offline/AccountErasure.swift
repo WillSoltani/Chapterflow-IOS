@@ -49,11 +49,25 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// the App-Intent artifacts (accumulated reading minutes, the Control
     /// Center audio command and its playing state, the pending control action).
     case appGroupExtensionStaging
-    /// The files this app roots in the App Group container outside the widget
-    /// snapshot: the shared main store a `PersistenceController(storage:
-    /// .appGroup)` opens, and the shared download tree
-    /// ``FileStore/appGroup(subdirectory:)`` writes.
-    case appGroupSharedFileStores
+    /// The one file tree in the App Group container an account can own outside
+    /// the widget snapshot: the shared download directory
+    /// ``FileStore/appGroup(subdirectory:)`` roots at.
+    ///
+    /// The app-level `ChapterFlow.store` sits in the same container and is NOT
+    /// here. It is not an account's store — account rows live under
+    /// `accounts/<storageNamespace>/ChapterFlow.private.store` — and it is not
+    /// idle: the process opens it at bootstrap and holds that connection for
+    /// its whole life. It is named in
+    /// ``AccountErasureExclusion/appGroupSharedAppStore`` with the reason,
+    /// because a purge that unlinked it destroyed the guest state this erasure
+    /// promises to leave and pulled the database out from under a connection
+    /// the sign-out on this same path writes through moments later.
+    ///
+    /// No shipping caller writes the shared download tree today —
+    /// `FileStore.appGroup(subdirectory:)` has none — so what this removes is
+    /// an empty tree until one lands. `AppGroupSurfaceGuardTests` is what
+    /// notices when one does.
+    case appGroupSharedDownloads
 
     public static func < (lhs: AccountLocalStore, rhs: AccountLocalStore) -> Bool {
         lhs.rawValue < rhs.rawValue
@@ -75,8 +89,43 @@ public enum AccountErasureExclusion: String, Sendable, CaseIterable {
     /// download directory live under its own `storageNamespace`, so this
     /// erasure cannot reach one even by mistake.
     case otherAccountStores
+    /// The app-level SwiftData store in the App Group, `ChapterFlow.store`.
+    ///
+    /// It is not this account's store. Account rows live under
+    /// `accounts/<storageNamespace>/ChapterFlow.private.store`, opened from
+    /// `AccountPersistenceResources`; what the shared store holds is the GUEST
+    /// library cache — the catalog and the search index the signed-out browse
+    /// writes through `LiveLibraryRepository` — which ``guestState`` says
+    /// survives every account's deletion.
+    ///
+    /// It also cannot be removed as a file. `DefaultAppPersistenceLoader` opens
+    /// it at bootstrap and the process holds that one connection for its whole
+    /// life; the sign-out that follows a confirmed deletion writes through it
+    /// (``UserDataWipe/wipeCacheRetainingUnsyncedWrites(userId:context:)``),
+    /// and the signed-out entry surface browses through it again straight
+    /// after. Unlinking a SQLite database — with its write-ahead log and
+    /// shared-memory index — from under a live connection is the documented
+    /// corruption path, and a `fileExists == false` re-read taken at that
+    /// instant reports a file gone while saying nothing about the connection
+    /// still holding it.
+    ///
+    /// The first half of that is a claim about the code, so a test keeps it
+    /// true: `AppGroupSurfaceGuardTests` enumerates every product source that
+    /// can reach this bundle, and a new consumer fails it until someone says
+    /// which it is. An account-scoped writer landing here would make this
+    /// exclusion false and would have to change the store's disposition, not
+    /// this comment.
+    case appGroupSharedAppStore
     /// Guest state, which belongs to no account and survives every account's
     /// deletion.
+    ///
+    /// Named here because it is REACHABLE, not because it is far away: the
+    /// signed-out browse caches its catalog and search index through
+    /// `LiveLibraryRepository` into the App Group's `ChapterFlow.store` — the
+    /// same container as the widget snapshot this erasure does remove. The
+    /// purge removes container items by name and that name is not among them;
+    /// see ``appGroupSharedAppStore``, which is the promise this exclusion
+    /// depends on.
     case guestState
     /// Device-level settings that describe the device rather than the account,
     /// including the App Group's `focusFilter.isReadingFocusActive` — the state
@@ -405,7 +454,7 @@ public enum AccountErasureRegistry {
     public static let appGroupBacked: [AccountLocalStore] = [
         .appGroupWidgetSnapshot,
         .appGroupExtensionStaging,
-        .appGroupSharedFileStores,
+        .appGroupSharedDownloads,
     ]
 
     /// The analytics-consent key `UserDefaultsAnalyticsConsentStore` writes.

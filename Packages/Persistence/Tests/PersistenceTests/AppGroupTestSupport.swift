@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Persistence
 
@@ -63,6 +64,38 @@ final class HermeticAppGroup {
     var outbox: ExtensionOutbox { ExtensionOutbox(suiteName: suiteName) }
 
     func url(_ name: String) -> URL { containerRoot.appending(path: name) }
+
+    /// The app-level store, opened the way bootstrap opens it: one live
+    /// connection at `ChapterFlow.store` inside this group's container, held
+    /// open for as long as the caller holds the returned controller.
+    ///
+    /// Placeholder bytes cannot catch what this exists for. A purge that
+    /// unlinks a file nothing has open looks exactly like a purge that unlinks
+    /// the database the app is running on — the difference only shows when a
+    /// real connection is still there to keep reading and writing afterwards.
+    func openSharedAppStore() throws -> PersistenceController {
+        try PersistenceController.makeDefault(
+            storage: .privateStore(url(AppGroupContainerPaths.sharedMainStore))
+        )
+    }
+
+    /// The guest browse cache the way `LiveLibraryRepository` writes it: the
+    /// catalog and the search index, keyed by neither account nor namespace.
+    func seedGuestBrowseCache(in controller: PersistenceController) throws {
+        let context = controller.mainContext
+        context.insert(CachedKeyValue(key: "library.catalog.v1", value: "{\"books\":[]}"))
+        context.insert(CachedKeyValue(key: "library.searchIndex.v1", value: "{\"entries\":[]}"))
+        try context.save()
+    }
+
+    /// How many guest browse rows the shared store can still be read for.
+    func guestBrowseRowCount(in controller: PersistenceController) throws -> Int {
+        try controller.mainContext.fetchCount(
+            FetchDescriptor<CachedKeyValue>(
+                predicate: #Predicate { $0.key.starts(with: "library.") }
+            )
+        )
+    }
 
     func exists(_ name: String) -> Bool {
         FileManager.default.fileExists(atPath: url(name).path(percentEncoded: false))

@@ -66,11 +66,14 @@ struct AppGroupSurfaceGuardTests {
 
         // — Files in the shared container
         "Packages/Persistence/Sources/Persistence/FileStore.swift":
-            .erasedBy(.appGroupSharedFileStores),
+            .erasedBy(.appGroupSharedDownloads),
+        // The app's own store, in the same container and deliberately left: it
+        // holds the guest browse cache rather than an account's rows, and the
+        // process holds it open for its whole life.
         "Packages/Persistence/Sources/Persistence/SwiftDataStack.swift":
-            .erasedBy(.appGroupSharedFileStores),
+            .excluded(.appGroupSharedAppStore),
         "Packages/Persistence/Sources/Persistence/StoreRecoveryManager.swift":
-            .erasedBy(.appGroupSharedFileStores),
+            .excluded(.appGroupSharedAppStore),
 
         // — Account-prefixed presentation keys that happen to live in the group
         //   suite. Swept by `AccountDefaultsPurge` under `account.<namespace>.`.
@@ -95,18 +98,66 @@ struct AppGroupSurfaceGuardTests {
             .documentationOnly,
     ]
 
-    /// The container paths the purge removes, and the file that puts each one
-    /// there. Every `containerURL(forSecurityApplicationGroupIdentifier:)` call
-    /// site in the app is here or is the erasure itself.
-    static let containerCallSites: [String: [String]] = [
+    /// What an account's deletion does about one path in the App Group
+    /// container.
+    enum PathDisposition {
+        /// ``AppGroupAccountPurge`` removes it.
+        case removed
+        /// The purge leaves it standing, for this documented reason.
+        case excluded(AccountErasureExclusion)
+    }
+
+    /// The container paths, the file that puts each one there, and what the
+    /// deletion does about it. Every
+    /// `containerURL(forSecurityApplicationGroupIdentifier:)` call site in the
+    /// app is here or is the erasure itself.
+    ///
+    /// Naming a path was once the same as removing it, and that is how the
+    /// purge came to unlink `ChapterFlow.store` — the app's own store, open for
+    /// the life of the process — along with the account's surfaces. A path now
+    /// has to say which it is.
+    static let containerCallSites: [String: [(String, PathDisposition)]] = [
         "Packages/Persistence/Sources/Persistence/AppGroupSnapshotContainer.swift":
-            [AppGroupContainerPaths.widgetSnapshotStore],
+            [(AppGroupContainerPaths.widgetSnapshotStore, .removed)],
         "Packages/Persistence/Sources/Persistence/SwiftDataStack.swift":
-            [AppGroupContainerPaths.sharedMainStore],
+            [(AppGroupContainerPaths.sharedMainStore, .excluded(.appGroupSharedAppStore))],
         "Packages/Persistence/Sources/Persistence/StoreRecoveryManager.swift":
-            [AppGroupContainerPaths.sharedMainStore],
+            [(AppGroupContainerPaths.sharedMainStore, .excluded(.appGroupSharedAppStore))],
         "Packages/Persistence/Sources/Persistence/FileStore.swift":
-            [AppGroupContainerPaths.sharedDownloadsDirectory],
+            [(AppGroupContainerPaths.sharedDownloadsDirectory, .removed)],
+    ]
+
+    /// What a product source does with the app-level persistence bundle — the
+    /// one live connection to the App Group's `ChapterFlow.store`.
+    enum SharedStoreUse {
+        /// Declares, opens or carries the bundle; writes no rows of its own.
+        case bootstrapOnly
+        /// Writes the signed-out browse cache: the guest catalog and search
+        /// index, owned by no account.
+        case guestBrowsingCache
+        /// Deletes through it — the sign-out wiper that retains unsynced
+        /// writes.
+        case signOutRetentionWiper
+    }
+
+    /// Every product source that can reach `AppPersistenceResources`, and what
+    /// it does with the store behind it.
+    ///
+    /// ``AccountErasureExclusion/appGroupSharedAppStore`` makes two claims: the
+    /// shared store holds guest state, and no account writes account-scoped
+    /// rows into it. Both are claims about this list. A new consumer fails this
+    /// suite until someone says which it is — and an account-scoped writer
+    /// landing here would make the exclusion false, which is a change to the
+    /// store's disposition, not to a comment.
+    static let appLevelPersistenceConsumers: [String: SharedStoreUse] = [
+        "Packages/Persistence/Sources/Persistence/AppPersistenceBootstrap.swift":
+            .bootstrapOnly,
+        "Packages/AppFeature/Sources/AppFeature/AppModel.swift": .bootstrapOnly,
+        "Packages/AppFeature/Sources/AppFeature/AppBootstrapDebugSupport.swift":
+            .bootstrapOnly,
+        "Packages/AppFeature/Sources/AppFeature/AppEnvironment.swift": .guestBrowsingCache,
+        "Packages/AppFeature/Sources/AppFeature/ConfiguredAppRootView.swift":
+            .signOutRetentionWiper,
     ]
 
     static let containerEraser =
@@ -221,24 +272,58 @@ struct AppGroupSurfaceGuardTests {
         #expect(appGroupBacked.isDisjoint(with: namespaceBacked))
     }
 
-    @Test("every App Group container call site writes a path the purge removes")
+    @Test("every App Group container call site is removed by the purge, or excluded by name")
     func containerCallSitesAreCovered() throws {
         let found = try Self.filesContaining(["forSecurityApplicationGroupIdentifier"])
         #expect(found == Set(Self.containerCallSites.keys).union([Self.containerEraser]))
 
         let removed = Set([
             AppGroupContainerPaths.widgetSnapshotStore,
-            AppGroupContainerPaths.sharedMainStore,
             AppGroupContainerPaths.sharedDownloadsDirectory,
         ])
-        for (path, names) in Self.containerCallSites {
+        for (path, entries) in Self.containerCallSites {
             let text = try Self.source(at: path)
-            for name in names {
+            for (name, disposition) in entries {
                 // The mapping is read out of the file, not asserted about it.
                 #expect(text.contains("\"\(name)\""), "\(path) no longer writes \(name)")
-                #expect(removed.contains(name))
+                switch disposition {
+                case .removed:
+                    #expect(removed.contains(name))
+                case .excluded(let exclusion):
+                    // A path the purge leaves must be named as left, with a
+                    // reason a reader can check — and must not also be claimed
+                    // as removed.
+                    #expect(AccountErasureExclusion.allCases.contains(exclusion))
+                    #expect(!removed.contains(name), "\(name) is both left and removed")
+                }
             }
         }
+    }
+
+    /// The exclusion's own claim, guarded. `ChapterFlow.store` is left standing
+    /// because it is the app's store and not an account's — which is only true
+    /// while nothing account-scoped is wired to the bundle that opens it.
+    @Test("the shared app store has only the consumers its exclusion names")
+    func appLevelStoreConsumersAreEnumerated() throws {
+        let found = try Self.filesContaining(["AppPersistenceResources"])
+        #expect(!found.isEmpty)
+        // A new consumer of the app-level bundle. Say what it does with the
+        // store: browse cache, sign-out wiper, or neither.
+        #expect(found == Set(Self.appLevelPersistenceConsumers.keys))
+        #expect(AccountErasureExclusion.allCases.contains(.appGroupSharedAppStore))
+
+        // The one consumer that writes through it writes GUEST rows: the
+        // repository it builds is handed straight to the guest wrapper.
+        let environment = try Self.source(
+            at: "Packages/AppFeature/Sources/AppFeature/AppEnvironment.swift"
+        )
+        #expect(environment.contains("GuestPublicLibraryRepository(base: publicRepository)"))
+        // And an account's own rows are opened from the account loader instead,
+        // under its namespace — never from the bundle above.
+        let scope = try Self.source(
+            at: "Packages/AppFeature/Sources/AppFeature/SessionScope.swift"
+        )
+        #expect(scope.contains("let persistence: AccountPersistenceResources"))
     }
 
     @Test("every shared-state key the writer declares is a key the erasure removes")

@@ -53,7 +53,7 @@ struct AppGroupAccountErasureTests {
         }
         for name in AppGroupContainerPaths.storeFiles(
             AppGroupContainerPaths.widgetSnapshotStore
-        ) + AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.sharedMainStore) {
+        ) {
             try Data("rows".utf8).write(to: group.url(name))
         }
         let downloads = group.url(AppGroupContainerPaths.sharedDownloadsDirectory)
@@ -71,6 +71,10 @@ struct AppGroupAccountErasureTests {
         defer { group.tearDown() }
         let loader = DefaultAccountPersistenceLoader(accountsRoot: root)
         let resources = try await loader.load(storageNamespace: "appgroup-erasure-a")
+        // The app's own store in the same container, open the way production
+        // keeps it open: one connection, held for the life of the process.
+        let sharedStore = try group.openSharedAppStore()
+        try group.seedGuestBrowseCache(in: sharedStore)
         try await fillAppGroup(group)
 
         // The content really is there before the purge, so what follows is a
@@ -125,9 +129,18 @@ struct AppGroupAccountErasureTests {
         #expect(!group.exists(AppGroupContainerPaths.widgetSnapshotStore))
         #expect(!group.exists("\(AppGroupContainerPaths.widgetSnapshotStore)-wal"))
         #expect(!group.exists("\(AppGroupContainerPaths.widgetSnapshotStore)-shm"))
-        #expect(!group.exists(AppGroupContainerPaths.sharedMainStore))
-        #expect(!group.exists("\(AppGroupContainerPaths.sharedMainStore)-wal"))
         #expect(!group.exists(AppGroupContainerPaths.sharedDownloadsDirectory))
+
+        // And the one file in this container the purge must NOT remove: the
+        // app's own store, which this process has open. Removing it took the
+        // guest catalog `AccountErasureExclusion.guestState` promises to keep,
+        // and unlinked a SQLite database — with its `-wal` and `-shm` — from
+        // under a live connection the sign-out writes through moments later.
+        #expect(group.exists(AppGroupContainerPaths.sharedMainStore))
+        #expect(try group.guestBrowseRowCount(in: sharedStore) == 2)
+        // And the receipt says so out loud rather than leaving it unmentioned.
+        #expect(receipt.excluded.contains(.appGroupSharedAppStore))
+        #expect(receipt.excluded.contains(.guestState))
 
         // The widget was told to re-render — once — and by then there was
         // nothing of this account left for it to render. A reload asked for
@@ -161,6 +174,56 @@ struct AppGroupAccountErasureTests {
         #expect(try container.mainContext.fetchCount(
             FetchDescriptor<AppGroupContinueRecord>()
         ) == 0)
+    }
+
+    /// What placeholder bytes could never have shown. The App Group holds the
+    /// app's OWN store, `ChapterFlow.store`, and the app has it open:
+    /// `DefaultAppPersistenceLoader` opens it at bootstrap and the process
+    /// keeps that one connection. The deletion path writes through it straight
+    /// after this purge — `signOutAfterAccountDeletion` runs the retention
+    /// wiper against `persistence.controller.mainContext`, and the signed-out
+    /// entry surface browses through it again — so a purge that removed the
+    /// file with its write-ahead log and shared-memory index was unlinking a
+    /// live database and reporting an erased store, while a `fileExists`
+    /// re-read said nothing about the connection still holding it.
+    @Test("the store the app holds open survives the purge, and stays usable")
+    func theOpenSharedAppStoreSurvivesAndStaysUsable() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let sharedStore = try group.openSharedAppStore()
+        try group.seedGuestBrowseCache(in: sharedStore)
+        let context = sharedStore.mainContext
+        // A previously signed-out identity's retained unsynced write: what the
+        // sign-out policy deliberately keeps in this store. Not this account's,
+        // and not this purge's to remove.
+        context.insert(PendingMutation(
+            userId: "someone-else",
+            kindRaw: "progress",
+            payloadJSON: "{}"
+        ))
+        try context.save()
+
+        let outcome = await group.purge.purge()
+        #expect(outcome.isComplete)
+
+        // Still on disk.
+        #expect(group.exists(AppGroupContainerPaths.sharedMainStore))
+        // Still readable through the connection that was open throughout —
+        // including the guest catalog and search index the exclusion promises.
+        #expect(try group.guestBrowseRowCount(in: sharedStore) == 2)
+        #expect(try context.fetchCount(FetchDescriptor<PendingMutation>()) == 1)
+
+        // Still writable: the retention wiper the deletion path runs next, then
+        // the guest browse the signed-out entry surface makes right after.
+        _ = try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+            userId: "account-a",
+            context: context
+        )
+        context.insert(CachedKeyValue(key: "library.catalog.v2", value: "{}"))
+        try context.save()
+        #expect(try context.fetchCount(FetchDescriptor<CachedKeyValue>()) == 3)
+        // And the other identity's retained write survived both.
+        #expect(try context.fetchCount(FetchDescriptor<PendingMutation>()) == 1)
     }
 
     /// The window the sweep alone could not close. `EngagementRepository` hands
