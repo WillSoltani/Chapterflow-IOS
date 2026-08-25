@@ -42,12 +42,14 @@ struct ReaderScrollColumn: View {
     /// The column itself is ``ReaderScrollColumnContent``, a child rather than
     /// this body, and that split is what makes the column's observation
     /// **assertable**. `ScrollViewReader`'s content closure is `@escaping`, so
-    /// nothing written inside it is evaluated when this `body` runs — a test that
-    /// wrapped `ReaderScrollColumn().body` in `withObservationTracking` would
-    /// register the two lines above it and report a serene green no matter what
-    /// the column read. `ReaderColumnObservationTests` proves that is not what is
-    /// happening, with a positive control that fails if the tracking sees
-    /// nothing.
+    /// nothing written inside it is evaluated when this `body` runs — this body
+    /// registers **no** observation at all, and a test that wrapped it in
+    /// `withObservationTracking` would report a serene green no matter what the
+    /// column read. Not a hypothetical: the first version of that guard was
+    /// written against this body and its positive control failed immediately,
+    /// which is how the blindness was found. `ReaderColumnObservationTests`
+    /// evaluates ``ReaderScrollColumnContent/body`` instead, and keeps the
+    /// positive control so it cannot go quietly vacuous again.
     var body: some View {
         ScrollViewReader { proxy in
             ReaderScrollColumnContent(

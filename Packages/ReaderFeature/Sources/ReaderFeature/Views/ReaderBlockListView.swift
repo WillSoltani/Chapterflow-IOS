@@ -60,8 +60,9 @@ struct ReaderBlockListView: View {
     /// non-lazy: read here, in the body that builds every row, arming or fading
     /// a wash re-creates all N rows and re-arms all N geometry probes
     /// (`READER-CLOSE-WEDGE`). The source is carried down untouched and resolved
-    /// inside ``CitationWashLayer``, a leaf behind one block, so only that leaf
-    /// is invalidated. See ``ReaderCitationWashSource``.
+    /// inside ``CitationWashLayer``, a leaf behind one block, so what a wash
+    /// invalidates is the leaves and not the rows. See
+    /// ``ReaderCitationWashSource``.
     var wash: ReaderCitationWashSource = .fixed(nil)
 
     var body: some View {
@@ -211,12 +212,20 @@ struct ReaderBlockListView: View {
 /// **The reason this is a source and not a `Bool`.** `citationWash` is
 /// observable, and whatever body reads it is rebuilt when it changes. The
 /// reading column's block list is deliberately non-lazy, so a read in
-/// ``ReaderBlockListView/body`` or in ``ReaderScrollColumn/body`` rebuilds every
-/// row and re-arms every geometry probe (`READER-CLOSE-WEDGE`, and see
+/// ``ReaderBlockListView/body`` or in ``ReaderScrollColumnContent/body`` rebuilds
+/// every row and re-arms every geometry probe (`READER-CLOSE-WEDGE`, and see
 /// `READER-WASH-WEDGE` in docs/PerfBudget.md for the same cost arriving through
 /// this exact door). Carried as a value and resolved inside
-/// ``CitationWashLayer``, the read happens in a leaf behind one block and
-/// invalidates only that leaf.
+/// ``CitationWashLayer``, the read happens in a leaf behind one block instead.
+///
+/// **What that does and does not buy, exactly.** Every row's layer observes the
+/// same property, so arming or fading a wash still invalidates all N of them —
+/// what it no longer invalidates is the rows themselves, so nothing is
+/// re-created and no `onGeometryChange` probe is re-armed. That trade is
+/// one-sided because of *when* each happens: a wash arms at most twice per
+/// citation jump, and in the shipping app never
+/// (``ReaderControlsModel/jumpToCitation(blockIndex:)``), whereas the read this
+/// replaced fired once per block crossed, for as long as somebody read.
 enum ReaderCitationWashSource {
     case fixed(Int?)
     case live(ReaderControlsModel)
