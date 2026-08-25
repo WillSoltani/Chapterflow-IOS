@@ -92,16 +92,25 @@ import DesignSystem
 /// short rule, in the active theme's own tones — which is the typographic
 /// convention for the end of a text and the only thing drawn there.
 ///
-/// It is an **overlay inside this view's existing frame**, so it changes
-/// nothing this type is graded on: the row's height is still
+/// The mark is **not** drawn by this view. It is a sibling — a third subview of
+/// ``ReaderLastRowLayout``, placed at
+/// ``markTop(rowHeight:lastBlockHeight:markHeight:)`` — because only the layout
+/// knows the last block's measured height, and an overlay centred in this
+/// view's own frame lands *inside* a tall last block rather than below it
+/// (`READER-ENDMARK-OVER-PROSE`, docs/PerfBudget.md). This view draws nothing at
+/// all; it reserves height.
+///
+/// Either way it changes nothing this type is graded on: the mark is not an
+/// input to `ReaderLastRowLayout.sizeThatFits`, so the row's height is still
 /// ``lastRowHeight(gutterHeight:lastBlockHeight:)`` over
 /// ``height(forColumnHeight:)``, the last block is placed exactly where it was,
 /// and it comes to rest exactly as far above the reading line as before.
 /// `ReaderEndGutterTests` and `ReaderPositionPathsJourneyTests` are unchanged
 /// and both still hold. What is now also held is that the space is not blank:
 /// `ReaderCraftSnapshotTests.chapterTailIsDesignedRatherThanBlank` renders the
-/// shipped composition against the same composition with a drawing-nothing
-/// gutter of identical height, and fails when they are the same picture.
+/// shipped composition against the same composition with the mark left out, and
+/// fails when they are the same picture — and
+/// `theEndMarkStaysOffTheProseOfATallLastBlock` holds where it is drawn.
 ///
 /// ## What holds each half, and where
 ///
@@ -130,7 +139,7 @@ import DesignSystem
 ///   padding after the last block — the form this replaced — that assertion goes
 ///   red.
 ///
-/// The three rules are `nonisolated` because they are arithmetic and have two
+/// The four rules are `nonisolated` because they are arithmetic and have two
 /// callers off the main actor: ``ReaderLastRowLayout``, whose `Layout`
 /// requirements are nonisolated, and this package's tests. Not an escape hatch —
 /// no shared mutable state is reached, and nothing is `nonisolated(unsafe)`.

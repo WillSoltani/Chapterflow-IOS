@@ -35,11 +35,20 @@ struct ReaderColumnObservationTests {
     /// column.
     ///
     /// Read `model.citationWash` (or the whole request) from
-    /// ``ReaderScrollColumn/body`` again and this is red — including via the
-    /// `.task(id:)` and `.accessibilityIdentifier` the wash used to be carried
-    /// on, because a modifier argument is evaluated in the body that applies it.
-    /// The read belongs in `ReaderCitationWashState` and in `CitationWashLayer`,
-    /// both leaves.
+    /// ``ReaderScrollColumnContent/body`` again and this is red — including via
+    /// the `.task(id:)` and `.accessibilityIdentifier` the wash used to be
+    /// carried on, because a modifier argument is evaluated in the body that
+    /// applies it. The read belongs in `ReaderCitationWashState` and in
+    /// `CitationWashLayer`, both leaves.
+    ///
+    /// **`ReaderScrollColumnContent`, precisely, and not its wrapper.** A read
+    /// added to `ReaderScrollColumn.body` — the four lines that build a
+    /// `ScrollViewReader` — is *not* caught here, and could not be by any
+    /// tracking assertion: that body registers what those four lines read and
+    /// nothing else. It is also not where anything would plausibly be added,
+    /// because nothing about the column is written there. The split exists so
+    /// that the body which does the work is one a test can evaluate at all; see
+    /// ``ReaderScrollColumn/body``.
     @Test("building the reading column does not observe the citation wash")
     func theColumnDoesNotObserveTheCitationWash() throws {
         let model = try ReaderPositionSignalTests.makeModel("column.observation.wash")
