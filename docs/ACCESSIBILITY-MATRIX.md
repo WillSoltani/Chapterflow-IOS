@@ -557,7 +557,7 @@ is on any lane; the revision it was last done at belongs in this section.
 | Reader — paginated mode | reader's own reading-mode toggle | populated, first page measured |
 | Reader — chapter end | paging to ≥ 85 % read | chapter-end CTA offered |
 | Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only — AX-02-F4) |
-| Quiz — server-graded result | submit | **NOT CERTIFIED on this lane — see AX-02-F6** |
+| Quiz — server-graded result | submit | **NOT CERTIFIED at the revision this table binds to — see AX-02-F6, which is closed at `c936214`; closing a finding is not running the lane, so this row is re-measured by the next matrix run** |
 | Review — hub / question face / revealed face | Reviews tab with a due deck | populated, pre-reveal, post-reveal |
 | **Audio controls** | — | **NOT CERTIFIED — see AX-02-F2** |
 
@@ -748,6 +748,11 @@ too, which is why the commands above pin one directory to one protocol.
 
 ### AX-02-F6 — the hermetic stub serves a quiz session no client can submit
 
+**CLOSED at `c936214`**, by the owner it was routed to. The record below is kept
+whole rather than trimmed to the fix: the failing expectation, the cause and
+both measurements that established it are unchanged, and the closure is
+stated after them with a measurement of its own.
+
 - **Surface:** Quiz — server-graded result.
 - **Owner:** `ChapterFlow/TestSupport` — `CFStubRoutes.quiz`
   (`CFStubRoutes.swift:220`), with `Packages/QuizFeature` owning the behaviour
@@ -777,9 +782,12 @@ too, which is why the commands above pin one directory to one protocol.
   earlier — for the sticky control to read `Submit — 0 of 2 answered` on a
   freshly loaded, unanswered attempt. Neither can hold: `.refresh` is chosen
   before the answers are consulted, so the attempt is never in a submittable
-  state at all, answered or not. That journey **is now blocked by this finding**
-  and names it (`JourneyTestCase.skipBlockedByAX02F6`); it was previously
-  skipped under `READER-SCROLL-STALL`, which WP-READER-STALL-01 has since fixed.
+  state at all, answered or not. That journey was therefore **skipped under this
+  finding's name** (`JourneyTestCase.skipBlockedByAX02F6`), having previously
+  been skipped under `READER-SCROLL-STALL`, which WP-READER-STALL-01 fixed. At
+  `c936214` the gate is gone: the journey runs unconditionally, and the helper
+  and its constant were deleted with it rather than left behind as an API
+  nothing calls (AGENTS §3).
 - **Widened, not duplicated.** WP-READER-STALL-01 measured the unanswered half
   independently — iPhone 17 Pro / iOS 26.5, this lane, failing at **25.4 s** at
   `CentralLoopJourneyTests.swift:171` —
@@ -789,9 +797,59 @@ too, which is why the commands above pin one directory to one protocol.
   branch on this fixture. The failing expectation above is therefore the wider
   one: on a lane that controls the server, an attempt reaches a submittable
   state at all.
-- **Effect on this package:** the graded surface is recorded as not certified
-  with the measurement and this route, in every certificate. Fixing the fixture
-  is `ChapterFlow/TestSupport`'s change, not this package's.
+- **What closed it.** `CFStubRoutes.quiz` now emits what the deployed route
+  emits. Read from the backend at `ef6f6a7ee`
+  (`app/app/api/book/books/[bookId]/chapters/[chapterNumber]/quiz/route.ts`,
+  which answers with `buildQuizClientSession`), a fresh unanswered attempt is
+  `status: "ready"`, `attemptNumber: 1`, `nextAttemptNumber: 1`,
+  `attemptsCount: 0`, `failureStreak: 0`, `cooldownSeconds: 0`,
+  `nextAttemptAvailableAt: null`, `highestScorePercent: 0`,
+  `unlockedNextChapter: false`, questions whose `selectedChoiceId` is `null`
+  with the answer key withheld, `result: null` and an empty `history` — and no
+  `sessionId`, `bookId` or `tone`, none of which that route sends and none of
+  which the client reads. The fixture is the deployed shape, not the three
+  fields that flip `sessionCanSubmit`: a payload carrying only those three
+  would have kept lying about everything else, which is how this one drifted.
+- **Proof, measured on this lane** — iPhone 17 Pro / iOS 26.5, hermetic,
+  `-only-testing:ChapterFlowUITests -parallel-testing-enabled NO
+  -test-timeouts-enabled YES`. On base `466ec5b`, with the skip lifted and
+  nothing else changed — the fixture still the one described above —
+  `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`
+  failed at **27.3 s** on `CentralLoopJourneyTests.swift:195`, "An unanswered
+  quiz must not offer a submittable action" — the same assertion, the same
+  branch and the same fixture as the 25.4 s measurement above, reproduced on
+  this tree before anything was changed. At `c936214` that test **passes in
+  31.5 s**, having driven Discover → Book Detail → Reader → the whole chapter
+  by dragging → the chapter-end CTA at 85 percent read → both questions
+  answered → an enabled `Submit Quiz` → the server's graded summary,
+  `Quiz passed. Score: 100 percent. 2 of 2 correct. Next chapter unlocked`.
+  The full `ChapterFlowUITests` lane at `c936214`, run alone: 98 tests,
+  83 passed, 15 skipped, 0 failures, no runner restart, 630.7 s, exit 0 —
+  and not one of those 15 skips names this finding.
+- **What the fix surfaced one step further on, and who owned that too.** The
+  journey had never run past the submit, so nothing had ever read what the stub
+  answers a submit with. `CFStubRoutes.quizResult` served the **flat legacy
+  result shape** — `passed`, `scorePercent`, `questionResults`,
+  `cooldownSeconds`, `nextEligibleAttemptAt`, `unlockedNextChapter` — which
+  `QuizAttemptResult` still decodes, but which carries **no `correctCount` and
+  no `totalQuestions`**. Both therefore defaulted to `0`, and
+  `QuizResultView.scoreSummaryA11yLabel` announced a graded pass as
+  `Quiz passed. Score: 100 percent. 0 of 0 correct. Next chapter unlocked` — a
+  count nothing had measured, read out as though the server had sent it. The
+  deployed submit route
+  (`app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts`, via
+  `completeLearningLoop`) answers with the same `{quiz, progress}` envelope as
+  the GET, re-projected over the stored attempt, and its `result` states
+  `correctAnswers` and `totalQuestions` outright. Same owner
+  (`ChapterFlow/TestSupport`), same defect class, same fixture file, so it was
+  closed in the same change rather than filed as a successor.
+- **Effect on this package:** the graded surface was recorded as not certified,
+  with the measurement and this route, in every certificate at `cceb4f2`. Those
+  certificates are unchanged and stay true of the revision they name. The
+  surface is **not re-certified by this closure** — a matrix run is what
+  certifies a surface, and none was run at `c936214`. Re-certification is
+  `scripts/accessibility-matrix.sh` at or after `c936214`; see "Re-running and
+  re-binding".
 
 ### AX-02-F7 — sharing a book is offered only inside a context menu
 
@@ -1443,6 +1501,14 @@ the server`, for the reason measured and routed as **AX-02-F6**: the hermetic
 stub's session carries no `attemptNumber`, `status` or `nextAttemptNumber`. It
 is not asserted away, it is not silently skipped, and it is no longer blamed on
 connectivity the lane never measured.
+
+That paragraph describes the run at `cceb4f2`, and it is left as it was
+measured. The cause it names is **closed at `c936214`** — `CFStubRoutes.quiz`
+now carries the deployed session's `attemptNumber`, `status` and
+`nextAttemptNumber`, and the journey that could never get past the submit runs
+end to end. What that does **not** do is certify the surface: the sentence
+above states what a matrix run settled on, and only another matrix run can
+replace it.
 
 
 
