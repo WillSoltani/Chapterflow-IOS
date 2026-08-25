@@ -557,7 +557,7 @@ is on any lane; the revision it was last done at belongs in this section.
 | Reader — paginated mode | reader's own reading-mode toggle | populated, first page measured |
 | Reader — chapter end | paging to ≥ 85 % read | chapter-end CTA offered |
 | Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only — AX-02-F4) |
-| Quiz — server-graded result | submit | **NOT CERTIFIED on this lane — see AX-02-F6** |
+| Quiz — server-graded result | submit | **NOT CERTIFIED at the revision this table binds to — see AX-02-F6, which is closed at `c936214`; closing a finding is not running the lane, so this row is re-measured by the next matrix run** |
 | Review — hub / question face / revealed face | Reviews tab with a due deck | populated, pre-reveal, post-reveal |
 | **Audio controls** | — | **NOT CERTIFIED — see AX-02-F2** |
 
@@ -585,7 +585,10 @@ not reachable from the matrix lane and are `not run` here, not `passed`:
 
 ## Findings routed to their owning packages
 
-Source defects the qualification found. **None of them is fixed here.**
+Source defects the qualification found, and — from **AX-02-F8** on — defects
+found by a lane run to close one of them, filed here because this is where this
+page's findings are routed and a defect a lane surfaced is not less real for
+having been surfaced late. **None of them is fixed here.**
 
 ### AX-02-F1 — `DiscoverView` is never presented
 
@@ -748,6 +751,11 @@ too, which is why the commands above pin one directory to one protocol.
 
 ### AX-02-F6 — the hermetic stub serves a quiz session no client can submit
 
+**CLOSED at `c936214`**, by the owner it was routed to. The record below is kept
+whole rather than trimmed to the fix: the failing expectation, the cause and
+both measurements that established it are unchanged, and the closure is
+stated after them with a measurement of its own.
+
 - **Surface:** Quiz — server-graded result.
 - **Owner:** `ChapterFlow/TestSupport` — `CFStubRoutes.quiz`
   (`CFStubRoutes.swift:220`), with `Packages/QuizFeature` owning the behaviour
@@ -777,9 +785,12 @@ too, which is why the commands above pin one directory to one protocol.
   earlier — for the sticky control to read `Submit — 0 of 2 answered` on a
   freshly loaded, unanswered attempt. Neither can hold: `.refresh` is chosen
   before the answers are consulted, so the attempt is never in a submittable
-  state at all, answered or not. That journey **is now blocked by this finding**
-  and names it (`JourneyTestCase.skipBlockedByAX02F6`); it was previously
-  skipped under `READER-SCROLL-STALL`, which WP-READER-STALL-01 has since fixed.
+  state at all, answered or not. That journey was therefore **skipped under this
+  finding's name** (`JourneyTestCase.skipBlockedByAX02F6`), having previously
+  been skipped under `READER-SCROLL-STALL`, which WP-READER-STALL-01 fixed. At
+  `c936214` the gate is gone: the journey runs unconditionally, and the helper
+  and its constant were deleted with it rather than left behind as an API
+  nothing calls (AGENTS §3).
 - **Widened, not duplicated.** WP-READER-STALL-01 measured the unanswered half
   independently — iPhone 17 Pro / iOS 26.5, this lane, failing at **25.4 s** at
   `CentralLoopJourneyTests.swift:171` —
@@ -789,9 +800,96 @@ too, which is why the commands above pin one directory to one protocol.
   branch on this fixture. The failing expectation above is therefore the wider
   one: on a lane that controls the server, an attempt reaches a submittable
   state at all.
-- **Effect on this package:** the graded surface is recorded as not certified
-  with the measurement and this route, in every certificate. Fixing the fixture
-  is `ChapterFlow/TestSupport`'s change, not this package's.
+- **What closed it.** `CFStubRoutes.quiz` now emits what the deployed route
+  emits. Read from the backend at `ef6f6a7ee`
+  (`app/app/api/book/books/[bookId]/chapters/[chapterNumber]/quiz/route.ts`,
+  which answers with `buildQuizClientSession`), a fresh unanswered attempt is
+  `status: "ready"`, `attemptNumber: 1`, `nextAttemptNumber: 1`,
+  `attemptsCount: 0`, `failureStreak: 0`, `cooldownSeconds: 0`,
+  `nextAttemptAvailableAt: null`, `highestScorePercent: 0`,
+  `unlockedNextChapter: false`, questions whose `selectedChoiceId` is `null`
+  with the answer key withheld, `result: null` and an empty `history` — and no
+  `sessionId`, `bookId` or `tone`, none of which that route sends and none of
+  which the client reads. The fixture is the deployed shape, not the three
+  fields that flip `sessionCanSubmit`: a payload carrying only those three
+  would have kept lying about everything else, which is how this one drifted.
+- **Proof, measured on this lane** — iPhone 17 Pro / iOS 26.5, hermetic,
+  `-only-testing:ChapterFlowUITests -parallel-testing-enabled NO
+  -test-timeouts-enabled YES`. On base `466ec5b`, with the skip lifted and
+  nothing else changed — the fixture still the one described above —
+  `CentralLoopJourneyTests.testDiscoverToDetailToReaderActionToGradedQuiz`
+  failed at **27.3 s** on `CentralLoopJourneyTests.swift:195`, "An unanswered
+  quiz must not offer a submittable action" — the same assertion, the same
+  branch and the same fixture as the 25.4 s measurement above, reproduced on
+  this tree before anything was changed. At `c936214` that test **passes in
+  31.5 s**, having driven Discover → Book Detail → Reader → the whole chapter
+  by dragging → the chapter-end CTA at 85 percent read → both questions
+  answered → an enabled `Submit Quiz` → the server's graded summary,
+  `Quiz passed. Score: 100 percent. 2 of 2 correct. Next chapter unlocked`.
+- **The lane at `c936214` was run twice, and the first run failed.** Both runs
+  drove the same built product — `c936214` built once by `build-for-testing`
+  at 00:41 into one derived-data path, then `test-without-building` twice
+  against it — under byte-identical command lines, `-only-testing:ChapterFlowUITests
+  -parallel-testing-enabled NO -test-timeouts-enabled YES`, run alone.
+  - **First run, started 00:41:48 — FAILED.** `** TEST EXECUTE FAILED **`,
+    974.4 s wall, one failing test:
+    `ReaderPositionPathsJourneyTests.testJumpingToANoteFromTheHighlightsListMovesTheReader()`,
+    which the harness's 300 s `executionTimeAllowance` cut into first and
+    whose own 240 s journey budget then failed it at **312 s** elapsed — and
+    which took the runner with it: "Restarting after unexpected exit, crash,
+    or test timeout; summary will include totals from previous launches."
+  - **Second run, 01:00 — passed.** 98 tests, 83 passed, 15 skipped,
+    0 failures, no runner restart, 630.7 s, exit 0 — and not one of those 15
+    skips names this finding.
+  - **The red run is not this finding's, and that is measured rather than
+    argued.** `testDiscoverToDetailToReaderActionToGradedQuiz` — the journey
+    this closure is about — **passed in both**: 27.917 s in the failed run,
+    29.426 s in the passing one. What failed is a different journey, on the
+    note editor, later in the same lane. It is filed as
+    **AX-02-F8**, with its own owner and its own numbers, rather than absorbed
+    into this entry or left out of the record.
+  - **A third run, and it is this entry's own.** The lane rerun that
+    revalidated the revision carrying this paragraph — same invocation, run
+    alone, started 02:21 on 2026-08-25 against a `build-for-testing` of the
+    tree this paragraph was written into — **passed**: 98 tests, 83 passed,
+    15 skipped, 0 failures, no runner restart, 615.4 s,
+    `** TEST EXECUTE SUCCEEDED **`. It changes no code, only this file, so it
+    is reported as a third sample of the same binary rather than as a new
+    result about the fix. The count behind this closure is therefore **three
+    lane runs: one red, two green**.
+  - **Why an earlier revision of this bullet reported only the green run, and
+    why that is exactly the failure this page refuses.** The failed run's own
+    closing summary reads `Executed 16 tests, with 2 tests skipped and 0
+    failures (0 unexpected) in 153.863 (153.886) seconds` — the totals of the
+    launch that came *after* the restart, not of the lane. A reader who takes
+    a lane's counts from its last `Executed …` line is handed "0 failures" by
+    a run that failed. When a restart is in the log, the lines that carry the
+    result are `** TEST EXECUTE FAILED **` and the `Failing tests:` list under
+    it; the counts above them are one launch's, not the lane's.
+- **What the fix surfaced one step further on, and who owned that too.** The
+  journey had never run past the submit, so nothing had ever read what the stub
+  answers a submit with. `CFStubRoutes.quizResult` served the **flat legacy
+  result shape** — `passed`, `scorePercent`, `questionResults`,
+  `cooldownSeconds`, `nextEligibleAttemptAt`, `unlockedNextChapter` — which
+  `QuizAttemptResult` still decodes, but which carries **no `correctCount` and
+  no `totalQuestions`**. Both therefore defaulted to `0`, and
+  `QuizResultView.scoreSummaryA11yLabel` announced a graded pass as
+  `Quiz passed. Score: 100 percent. 0 of 0 correct. Next chapter unlocked` — a
+  count nothing had measured, read out as though the server had sent it. The
+  deployed submit route
+  (`app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts`, via
+  `completeLearningLoop`) answers with the same `{quiz, progress}` envelope as
+  the GET, re-projected over the stored attempt, and its `result` states
+  `correctAnswers` and `totalQuestions` outright. Same owner
+  (`ChapterFlow/TestSupport`), same defect class, same fixture file, so it was
+  closed in the same change rather than filed as a successor.
+- **Effect on this package:** the graded surface was recorded as not certified,
+  with the measurement and this route, in every certificate at `cceb4f2`. Those
+  certificates are unchanged and stay true of the revision they name. The
+  surface is **not re-certified by this closure** — a matrix run is what
+  certifies a surface, and none was run at `c936214`. Re-certification is
+  `scripts/accessibility-matrix.sh` at or after `c936214`; see "Re-running and
+  re-binding".
 
 ### AX-02-F7 — sharing a book is offered only inside a context menu
 
@@ -828,6 +926,102 @@ too, which is why the commands above pin one directory to one protocol.
   source finding. It is also the reason the old "the matrix enforces plain-tap
   reachability instead" line had to go: it was not merely unmeasured, it was
   false at the revision that shipped it.
+
+### AX-02-F8 — presenting the note editor leaves the app never idle, five 60 s waits in a row
+
+- **Surface:** Reader — note editor (`Add Note`), presented over Reader —
+  scroll.
+- **Owner:** `Packages/ReaderFeature` — the reader's own column under the
+  sheet presented over it. `ReaderControlSurface.swift:116-127` presents
+  `NoteEditorView` as a `.sheet` with `.presentationDetents([.medium])`, so
+  `ReaderScrollColumn` and its `AnnotatedBlock` rows stay mounted and laid out
+  underneath it. Routed to the app, not to the journey, because the
+  thing that failed to happen is the **application process** posting the
+  animations-complete notification; XCUITest is the instrument reporting it,
+  not the subject.
+- **Failing expectation:** an app that has finished presenting a sheet comes to
+  rest, and says so. Five consecutive 60 s idle waits that all expire is not a
+  slow machine — it is an app that never came to rest while a sheet was up over
+  the reader.
+- **Measured** — iPhone 17 Pro / iOS 26.5, hermetic, `ChapterFlowUITests` run
+  alone at `c936214`, `-parallel-testing-enabled NO -test-timeouts-enabled
+  YES`, in
+  `ReaderPositionPathsJourneyTests.testJumpingToANoteFromTheHighlightsListMovesTheReader`,
+  every one of them ending `App animations complete notification not received,
+  will attempt to continue`:
+
+  | XCUI step | `Wait for com.chapterflow.ios to idle` | Spent |
+  |---|---|---|
+  | after `Tap "Add Note"` | t = 12.73 → 72.76 | 60.03 s |
+  | `Tap TextView` — before the event | 73.00 → 133.03 | 60.03 s |
+  | `Tap TextView` — after the event | 133.53 → 193.56 | 60.03 s |
+  | `Type 'Journey note …'` — before | 193.57 → 253.60 | 60.03 s |
+  | `Type 'Journey note …'` — after | 254.42 → 314.45 | 60.03 s |
+
+  **300.2 s of the test's 312 s was that one wait, five times.** The journey's
+  240 s budget could not fire inside any of them: `JourneyBudget` is checked
+  *between* interactions by construction, which its own doc comment states as
+  the reason `executionTimeAllowance` exists beside it. So the 300 s harness
+  allowance fired first, the runner restarted, and the budget's own failure —
+  `ReaderPositionPathsJourneyTests.swift:294`, "Journey exceeded its 240s
+  budget (312s elapsed) at: the note editor's Save button to be hittable" —
+  was recorded on the way out. That message names the step the journey was
+  **about to** attempt. Nothing here establishes anything about the Save
+  button: it was never waited on.
+- **Not the machine, and not the lane's load — measured, not assumed.** Every
+  other test in that failing lane ran within a few seconds of its duration in
+  the passing lane; the largest deltas anywhere in it are
+  `testReadingTheChapterByDraggingCarriesTheReaderToItsEnd` at 36.2 s vs
+  30.7 s and `testTheExactReadPositionSurvivesRelaunch` at 44.1 s vs 39.7 s.
+  This test was **312 s against 27.285 s in the passing lane and 28.203 s
+  run isolated on the same build** — an 11× outlier inside a lane that was
+  otherwise ordinary.
+- **Intermittent, and the rate is part of the finding.** **1 of 3 full-lane
+  runs and 0 of 1 isolated runs**, across two revisions differing only in this
+  documentation file: red at `c936214` (312 s), then green at `c936214`
+  (27.285 s) and green again on the revision that files this entry (25.787 s),
+  with the isolated rerun at 28.203 s. Three measurements of ~26-28 s and one
+  of 312 s, all on the same binary. That is a different shape from
+  `READER-CLOSE-WEDGE` (`docs/PerfBudget.md`), which reproduced **2 of 2 in
+  isolation** — but it is the same class: the reader's column live underneath,
+  something animating over it, and a main thread that stops servicing its loop.
+  That section's fix took the column frame out of `@State` on the **dismiss**
+  path, and its counters were read on a drag and on a `fullScreenCover`
+  dismissal. Nothing has ever been measured while a sheet is **presented over**
+  the reader. This is not a claim that it is the same bug — only that it is the
+  first place a measurement should go.
+- **What is NOT established, said plainly so none of it is read as known.**
+  - *The cause.* No counters and no `sample` were run against this stall. What
+    exists is XCUI's report about the app, not a profile of it.
+  - *Whether it pre-dates `c936214`.* The test, `JourneyRobot.addNote` and
+    every reader and annotation source file on that path are byte-identical to
+    base `466ec5b` — `git diff 466ec5b c936214` touches three files and none of
+    them is on this path. What did change is the lane's **composition**: the
+    journey this revision unblocked now runs ~28 s of live app earlier in the
+    same lane instead of skipping in 0.0 s. That is a change in load
+    and ordering, not in the code under test. **No lane was run at base to
+    decide it**, so this finding does not claim either that the stall is new or
+    that it is pre-existing.
+  - *What was on screen.* `JourneyRobot.checkBudget` truncates
+    `app.debugDescription` to 6000 characters, and in this incidence those
+    6000 characters were spent on the Book Detail hierarchy the reader is
+    presented **over**, ending mid-element before anything on top of it. The
+    capture does not show that the reader or the sheet were gone; it shows that
+    the dump ran out.
+- **The measurements that would settle it, cheapest first.**
+  1. `ReaderPositionPathsJourneyTests` alone, repeated N ≥ 10, for a rate
+     instead of 1-of-3.
+  2. The DEBUG body/geometry counters `READER-CLOSE-WEDGE` used, emitted from a
+     background queue so they keep reporting while the main thread is wedged,
+     plus `sample` of the app process during the stall — that pair is what
+     named the mechanism last time.
+  3. A full `ChapterFlowUITests` lane at base `466ec5b`, same invocation, which
+     is the only thing that can call this pre-existing or new.
+- **Effect on this package:** none of the rules changes and no certificate
+  moves — `scripts/accessibility-matrix.sh` never drives the note editor, so
+  nothing certified here was measured through this path. It is recorded here
+  because the lane that closed AX-02-F6 is the lane that surfaced it, and a
+  lane result is reported whole.
 
 ### Routed rule findings
 
@@ -1443,6 +1637,14 @@ the server`, for the reason measured and routed as **AX-02-F6**: the hermetic
 stub's session carries no `attemptNumber`, `status` or `nextAttemptNumber`. It
 is not asserted away, it is not silently skipped, and it is no longer blamed on
 connectivity the lane never measured.
+
+That paragraph describes the run at `cceb4f2`, and it is left as it was
+measured. The cause it names is **closed at `c936214`** — `CFStubRoutes.quiz`
+now carries the deployed session's `attemptNumber`, `status` and
+`nextAttemptNumber`, and the journey that could never get past the submit runs
+end to end. What that does **not** do is certify the surface: the sentence
+above states what a matrix run settled on, and only another matrix run can
+replace it.
 
 
 

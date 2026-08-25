@@ -217,12 +217,79 @@ nonisolated enum CFStubRoutes {
         return output as Data
     }()
 
+    /// `GET /book/books/{bookId}/chapters/{n}/quiz` — a **fresh, unanswered
+    /// attempt**, in the shape the deployed route actually returns.
+    ///
+    /// Read from the deployed backend at `ef6f6a7ee`:
+    /// `app/app/api/book/books/[bookId]/chapters/[chapterNumber]/quiz/route.ts`
+    /// answers with `buildQuizClientSession(...)` under a `quiz` key. For a
+    /// reader with no stored quiz state and no attempts
+    /// (`attemptsCount = 0`, `quizState = null`, `latestAttempt = null`) that
+    /// builder emits, exactly: `status: "ready"`, `attemptNumber: 1`
+    /// (`max(1, attemptsCount + 1)`), `nextAttemptNumber: 1`
+    /// (`attemptsCount + 1`, non-null because the chapter is not passed),
+    /// `attemptsCount: 0`, `failureStreak: 0`, `cooldownSeconds: 0`,
+    /// `nextAttemptAvailableAt: null`, `highestScorePercent: 0`,
+    /// `unlockedNextChapter: false`, `result: null`, `history: []`, and
+    /// questions whose `selectedChoiceId` is `null` with **no**
+    /// `correctChoiceId` and **no** `isCorrect` — the answer key is withheld
+    /// from a `ready` attempt (quiz-session.ts, "H3 — answer-key leak"). It
+    /// omits `latestAttemptAt`, and it emits neither `sessionId` nor `bookId`
+    /// nor `tone`; the client reads none of the three off this session, and
+    /// inventing them here is what let the fixture drift in the first place.
+    ///
+    /// **AX-02-F6.** The payload this replaces carried `sessionId`, `bookId`
+    /// and `questions` and none of the attempt identity, so
+    /// `QuizModel.sessionCanSubmit` — which requires `attemptNumber > 0`,
+    /// `status == .ready` and `nextAttemptNumber == attemptNumber` — was false
+    /// for every attempt, `QuizView.primaryAction` took its `.refresh` branch
+    /// before the answers or connectivity were consulted, and the sticky
+    /// control offered `Refresh quiz from the server` in every state. No client
+    /// could submit this quiz, so the graded surface was unreachable on the one
+    /// lane that controls the server. The fields below are the deployed ones,
+    /// not the minimum that makes the branch flip.
+    ///
+    /// The `progress` envelope is the route's own too: it projects exactly
+    /// `currentChapterNumber`, `unlockedThroughChapterNumber` and
+    /// `completedChapters`.
     private static let quiz = """
-    {"quiz":{"sessionId":"session-uitest-1","bookId":"b-atomic-habits","chapterNumber":1,"questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}]},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}]}]},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
+    {"quiz":{"chapterId":"ch-ah-1","chapterNumber":1,"title":"The Surprising Power of Atomic Habits","passingScorePercent":80,"status":"ready","attemptNumber":1,"nextAttemptNumber":1,"attemptsCount":0,"failureStreak":0,"cooldownSeconds":0,"nextAttemptAvailableAt":null,"highestScorePercent":0,"unlockedNextChapter":false,"questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}],"selectedChoiceId":null},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}],"selectedChoiceId":null}],"result":null,"history":[]},"progress":{"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[]}}
     """
 
+    /// `POST /book/me/quiz/{bookId}/{n}/submit` — the server’s grade for a
+    /// **first attempt answered correctly**, in the shape the deployed route
+    /// actually returns.
+    ///
+    /// Read from the deployed backend at `ef6f6a7ee`:
+    /// `app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts`
+    /// answers with `completeLearningLoop(...)`, whose payload is the same
+    /// `{quiz, progress}` envelope as the GET — `buildQuizClientSession`
+    /// re-projected over the just-stored attempt — and **not** a flat result
+    /// object. For a passing first attempt on a two-question quiz that projects
+    /// `status: "passed"`, `attemptNumber: 1`, `nextAttemptNumber: null`,
+    /// `attemptsCount: 1`, `highestScorePercent: 100`,
+    /// `unlockedNextChapter: true`, every question carrying its
+    /// `selectedChoiceId`, `correctChoiceId` and `isCorrect` (the answer key is
+    /// revealed only once the attempt is no longer `ready`), and a `result`
+    /// summary of `{attemptNumber, scorePercent, correctAnswers, totalQuestions,
+    /// passed, submittedAt}` that is also the single `history` row. The
+    /// `progress` envelope advances with the pass, exactly as
+    /// `buildProgressAfterQuizPass` leaves it.
+    ///
+    /// **Surfaced by the AX-02-F6 fix, and the same defect one step on.** The
+    /// payload this replaces was the flat legacy shape — `passed`,
+    /// `scorePercent`, `questionResults`, `cooldownSeconds`,
+    /// `nextEligibleAttemptAt`, `unlockedNextChapter` — which
+    /// `QuizAttemptResult` still decodes, but which carries **no
+    /// `correctCount` and no `totalQuestions`**. Both therefore defaulted to
+    /// `0`, and `QuizResultView` announced a graded pass as
+    /// `Quiz passed. Score: 100 percent. 0 of 0 correct. Next chapter unlocked`
+    /// — a count the fixture never stated, displayed as though it had been
+    /// measured. It was unreachable before this package because no client could
+    /// submit this quiz at all; the journey reached it on the first run that
+    /// got past the submit.
     private static let quizResult = """
-    {"passed":true,"scorePercent":100,"questionResults":[{"questionId":"q1","correctChoiceId":"c1a","isCorrect":true},{"questionId":"q2","correctChoiceId":"c2a","isCorrect":true}],"cooldownSeconds":0,"nextEligibleAttemptAt":null,"unlockedNextChapter":true}
+    {"quiz":{"chapterId":"ch-ah-1","chapterNumber":1,"title":"The Surprising Power of Atomic Habits","passingScorePercent":80,"status":"passed","attemptNumber":1,"nextAttemptNumber":null,"attemptsCount":1,"failureStreak":0,"cooldownSeconds":0,"nextAttemptAvailableAt":null,"highestScorePercent":100,"unlockedNextChapter":true,"latestAttemptAt":"2026-01-01T00:00:00.000Z","questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}],"selectedChoiceId":"c1a","correctChoiceId":"c1a","isCorrect":true},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}],"selectedChoiceId":"c2a","correctChoiceId":"c2a","isCorrect":true}],"result":{"attemptNumber":1,"scorePercent":100,"correctAnswers":2,"totalQuestions":2,"passed":true,"submittedAt":"2026-01-01T00:00:00.000Z"},"history":[{"attemptNumber":1,"scorePercent":100,"correctAnswers":2,"totalQuestions":2,"passed":true,"submittedAt":"2026-01-01T00:00:00.000Z"}]},"progress":{"currentChapterNumber":2,"unlockedThroughChapterNumber":2,"completedChapters":[1]}}
     """
 
     private static let checkResult = """
