@@ -46,7 +46,8 @@ struct AppGroupAccountErasureTests {
             kind: .link,
             text: "https://example.com/an-article-the-reader-saved",
             userNote: "read this next",
-            sourceTitle: "Saved from Safari"
+            sourceTitle: "Saved from Safari",
+            attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a"))
         ))
         for key in AppGroupAccountKeys.intentArtifacts {
             group.suite.set(11, forKey: key)

@@ -7,10 +7,16 @@
 	<array>
 		<string>group.com.chapterflow</string>
 	</array>
-	<!-- Keychain access group: required to read the shared auth token -->
-	<key>keychain-access-groups</key>
-	<array>
-		<string>$(AppIdentifierPrefix)group.com.chapterflow</string>
-	</array>
+	<!--
+	  No keychain-access-groups. D2-AUTH-KEYCHAIN = NO_EXTENSION_TOKEN_SHARING:
+	  the Cognito token triple lives in the app-private application-identifier
+	  Keychain group, which this target is deliberately not entitled to. The
+	  App Group Keychain group was declared here to "read the shared auth token"
+	  and never held one, so the read it enabled could only ever fail. Capture
+	  attribution comes from the fingerprint the app publishes into the App
+	  Group above (SharedExtensionKit/ExtensionTokenCheck.swift); this target
+	  needs no Keychain access at all, and declaring none is what keeps that
+	  true. Persistence/KeychainEntitlementTests fails if a group reappears.
+	-->
 </dict>
 </plist>

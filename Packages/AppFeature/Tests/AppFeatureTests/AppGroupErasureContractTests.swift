@@ -1,3 +1,4 @@
+import AuthKit
 import Foundation
 import Persistence
 import Testing
@@ -178,4 +179,132 @@ struct AppGroupErasureContractTests {
             "the attachment and the owed purge are in separate tasks, which Swift does not order"
         )
     }
+
+    // MARK: - Capture attribution (D2-EXTENSION-ATTRIBUTION)
+
+    /// The Share and Action extensions cannot read this account's tokens and
+    /// must never guess an account, so the app has to TELL them who is signed
+    /// in — through the App Group, the one surface the processes share. A
+    /// version of this that compiles and is never called is exactly the failure
+    /// this test exists to catch: the previous extension-side read was
+    /// unreachable on every real device and nothing noticed.
+    @Test("an active session publishes the capture fingerprint, and sign-out takes it away")
+    @MainActor
+    func activeSessionPublishesTheCaptureFingerprint() async throws {
+        let identity = SharedCaptureIdentityStore(
+            suiteName: "cf-capture-contract-\(UUID().uuidString)"
+        )
+        let session = try captureTestSession(subject: "account-a")
+        let model = makeTestAppModel(
+            session: session,
+            scopeBuilder: { SessionScope(context: $0) },
+            captureIdentity: identity
+        )
+        // Nothing published before a session: a capture now is held, not stamped.
+        #expect(identity.publishedFingerprint() == nil)
+
+        await model.reconcileCurrentSession()
+
+        #expect(model.sessionScopePhase == .active)
+        #expect(
+            identity.publishedFingerprint()
+                == AccountFingerprint.of(accountSubject: "account-a")
+        )
+
+        await model.signOut()
+
+        // And it does not outlive the session. A fingerprint left behind is a
+        // name the extension would stamp a capture with while nobody is signed
+        // in — the guess D2-EXTENSION-ATTRIBUTION forbids.
+        #expect(identity.publishedFingerprint() == nil)
+    }
+
+    @Test("a sign-out that fails leaves the session, and its name, standing")
+    @MainActor
+    func failedSignOutKeepsThePublishedFingerprint() async throws {
+        let identity = SharedCaptureIdentityStore(
+            suiteName: "cf-capture-contract-\(UUID().uuidString)"
+        )
+        let session = try captureTestSession(subject: "account-a", signOutSucceeds: false)
+        let model = makeTestAppModel(
+            session: session,
+            scopeBuilder: { SessionScope(context: $0) },
+            captureIdentity: identity
+        )
+        await model.reconcileCurrentSession()
+
+        await model.signOut()
+
+        // The reader is still signed in — the session was handed back — so a
+        // capture made now is still theirs and must still say so.
+        #expect(model.sessionScopePhase == .active)
+        #expect(
+            identity.publishedFingerprint()
+                == AccountFingerprint.of(accountSubject: "account-a")
+        )
+    }
+
+    @Test("B's session names B, never the account before it")
+    @MainActor
+    func nextAccountReplacesThePublishedFingerprint() async throws {
+        let identity = SharedCaptureIdentityStore(
+            suiteName: "cf-capture-contract-\(UUID().uuidString)"
+        )
+        let session = try captureTestSession(subject: "account-a")
+        let model = makeTestAppModel(
+            session: session,
+            scopeBuilder: { SessionScope(context: $0) },
+            captureIdentity: identity
+        )
+        await model.reconcileCurrentSession()
+        await model.signOut()
+
+        try session.establishHermeticSession(
+            identity: try captureTestIdentity(subject: "account-b"),
+            tokens: captureTestTokens(marker: "b")
+        )
+        await model.reconcileCurrentSession()
+
+        #expect(
+            identity.publishedFingerprint()
+                == AccountFingerprint.of(accountSubject: "account-b")
+        )
+        #expect(
+            identity.publishedFingerprint()
+                != AccountFingerprint.of(accountSubject: "account-a")
+        )
+    }
+}
+
+// MARK: - Session fixtures
+
+@MainActor
+private func captureTestSession(
+    subject: String,
+    signOutSucceeds: Bool = true
+) throws -> SessionManager {
+    SessionManager(
+        tokenStore: InMemoryTokenStore(tokens: captureTestTokens(marker: subject)),
+        refresher: StubTokenRefresher(),
+        hermeticIdentity: try captureTestIdentity(subject: subject),
+        hermeticSignOut: { signOutSucceeds }
+    )
+}
+
+private func captureTestIdentity(subject: String) throws -> SessionIdentity {
+    try #require(SessionIdentity(
+        subject: subject,
+        username: "Reader",
+        email: nil,
+        source: .cognitoUserPool
+    ))
+}
+
+private func captureTestTokens(marker: String) -> StoredTokens {
+    StoredTokens(
+        idToken: "id-\(marker)",
+        accessToken: "access-\(marker)",
+        refreshToken: "refresh-\(marker)",
+        expiresAt: Date().addingTimeInterval(3_600)
+    )
 }

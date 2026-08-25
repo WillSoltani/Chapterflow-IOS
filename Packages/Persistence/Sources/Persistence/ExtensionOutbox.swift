@@ -2,11 +2,14 @@ import Foundation
 
 /// Reads and writes ``PendingExtensionItem`` values in the App Group `UserDefaults`.
 ///
-/// **Writers** — Share Extension and Action Extension — call ``write(_:)`` from
-/// their extension process to enqueue an item.
+/// **Writers** — Share Extension and Action Extension — call ``commit(_:)`` from
+/// their extension process to stage a capture. The returned
+/// ``ExtensionCaptureCommit`` is the only ground on which an extension may tell
+/// the reader the capture was saved: it is `committed` when, and only when, a
+/// fresh read of the persisted store found the row.
 ///
-/// **Reader** — the main app — calls ``readAll()`` then ``clear()`` on every foreground
-/// activation to drain the outbox and process pending items.
+/// **Reader** — the main app — calls ``readAll()`` then ``clear()`` to drain the
+/// outbox and place pending items.
 ///
 /// **RF4 compliance**: No SwiftData store is opened.  The entire outbox lives in App
 /// Group `UserDefaults`, which is safe for extension processes to access concurrently
@@ -22,49 +25,161 @@ public struct ExtensionOutbox: @unchecked Sendable {
     /// The `UserDefaults` key under which the JSON-encoded item array is stored.
     public static let outboxKey = "extension.outbox"
 
-    private let defaults: UserDefaults
+    private let storage: any ExtensionOutboxStorage
 
     /// Creates an outbox backed by the given App Group suite name.
     ///
     /// Pass `nil` (or omit the argument) to use ``AppGroup/identifier``.
     /// Pass a custom string in tests to use an isolated `UserDefaults` instance.
     public init(suiteName: String? = nil) {
-        self.defaults = UserDefaults(suiteName: suiteName ?? AppGroup.identifier) ?? .standard
+        self.storage = AppGroupOutboxStorage(suiteName: suiteName ?? AppGroup.identifier)
+    }
+
+    /// Creates an outbox over an arbitrary store — the seam a test uses to make
+    /// the store drop, truncate, or refuse a write.
+    public init(storage: any ExtensionOutboxStorage) {
+        self.storage = storage
     }
 
     // MARK: - Extension-side API
 
-    /// Appends `item` to the outbox.
+    /// Stages `item` and reports whether a read of the store found it there.
     ///
-    /// Call this from Share/Action extension processes.  The main app drains the
-    /// outbox on the next foreground activation.
+    /// The steps are in this order on purpose. The row is sized before anything
+    /// is written, because an extension's memory allowance is small and a
+    /// capture that cannot fit must be refused whole rather than shortened
+    /// behind the reader's back. The id is the unit of work, so a second tap on
+    /// one capture replaces its staged row rather than staging a second one —
+    /// but it is still written and still confirmed, because a row found already
+    /// staged is not evidence that anything was kept. And the write is
+    /// confirmed by reading the store again: a `set` that returned is not
+    /// evidence either, and the extension is about to dismiss.
+    public func commit(_ item: PendingExtensionItem) -> ExtensionCaptureCommit {
+        guard storage.isAvailable else { return .notCommitted(.sharedStorageUnavailable) }
+
+        let encoder = JSONEncoder()
+        guard let rowData = try? encoder.encode(item) else {
+            return .notCommitted(.encodingFailed)
+        }
+        guard rowData.count <= ExtensionCaptureLimits.maxRowBytes else {
+            return .notCommitted(.captureTooLarge)
+        }
+
+        // Read what is staged with the strict reader, not the lenient one. A
+        // commit rewrites the WHOLE payload, so rows it could not decode would
+        // be rewritten away — captures somebody was already told were saved,
+        // gone, while this call went on to report the new one as kept. Refuse
+        // instead: nothing is written and the caller says so.
+        var items: [PendingExtensionItem]
+        switch readStagedRows() {
+        case .unreadable: return .notCommitted(.stagedRowsUnreadable)
+        case .rows(let staged): items = staged
+        }
+        // A row already staged under this id is NOT, by itself, a save, and
+        // this used to return `.alreadyCommitted` on the strength of finding
+        // one. A commit takes the write BEFORE it can confirm it, so every
+        // refusal leaves its row in the store — and on a host that would not
+        // keep the write, it leaves it where only this process can see it. A
+        // second attempt then found the row, skipped both the write and the
+        // confirm that had just refused, and reported a save for a capture no
+        // other process will ever read.
+        //
+        // So there is no short-circuit: a restaged capture runs the whole
+        // path, write then confirm, and is told the same truth a first attempt
+        // is told. The id is the unit of work, so it REPLACES the staged row
+        // rather than staging a second one — which is also what repairs a torn
+        // row a refused attempt left behind, instead of stepping over it.
+        let restagedIndex = items.firstIndex(where: { $0.id == item.id })
+        if let restagedIndex {
+            items[restagedIndex] = item
+        } else {
+            guard items.count < ExtensionCaptureLimits.maxStagedRows else {
+                return .notCommitted(.outboxFull)
+            }
+            items.append(item)
+        }
+
+        guard let payload = try? encoder.encode(items) else {
+            return .notCommitted(.encodingFailed)
+        }
+        // The bound on what this process must hold, measured on the bytes it is
+        // about to write rather than inferred from a row count.
+        guard payload.count <= ExtensionCaptureLimits.maxOutboxBytes else {
+            return .notCommitted(.outboxTooLarge)
+        }
+        guard storage.writeOutboxData(payload) else { return .notCommitted(.notReadableBack) }
+
+        // Confirm from the store, not from the return of the write. See
+        // ``AppGroupOutboxStorage`` for exactly what that establishes.
+        //
+        // The WHOLE row, not a chosen few of its fields. A field list has to be
+        // remembered every time the row grows, and it was not: this compared
+        // five fields while the extension mirror compared two, and neither
+        // confirmed `sourceTitle`, `createdAt` or `schemaVersion` at all.
+        // Comparing the row itself confirms a new field the day it is added.
+        guard case .rows(let confirmed) = readStagedRows(),
+              let stored = confirmed.first(where: { $0.id == item.id }),
+              stored == item
+        else {
+            return .notCommitted(.notReadableBack)
+        }
+        // `alreadyCommitted` is what a restage is, and it is now said only
+        // after this attempt wrote and confirmed the row — not because one was
+        // found already staged.
+        return restagedIndex == nil ? .committed : .alreadyCommitted
+    }
+
+    /// What the outbox key holds right now.
+    ///
+    /// Separate from ``readAll()`` because the two callers want opposite things
+    /// from a payload this build cannot decode. A reader draining the outbox
+    /// degrades to nothing; a WRITER about to rewrite the payload must not,
+    /// because rewriting it is what destroys the rows.
+    enum StagedRows {
+        /// The rows the payload decoded to. An outbox that was never written is
+        /// `.rows([])` — never written and empty are the same thing here.
+        case rows([PendingExtensionItem])
+        /// Bytes are stored that this build could not decode. NOT empty.
+        case unreadable
+    }
+
+    /// Reads the staged rows, keeping "undecodable" apart from "none".
+    func readStagedRows() -> StagedRows {
+        guard let data = storage.readOutboxData() else { return .rows([]) }
+        guard let rows = try? JSONDecoder().decode([PendingExtensionItem].self, from: data) else {
+            return .unreadable
+        }
+        return .rows(rows)
+    }
+
+    /// Stages `item`, discarding the outcome.
+    ///
+    /// Retained for call sites whose subject is the presence of a row rather
+    /// than the truth told about it. A user-facing caller must use
+    /// ``commit(_:)`` — this one cannot tell anybody the write failed.
     public func write(_ item: PendingExtensionItem) {
-        var items = readAll()
-        items.append(item)
-        store(items)
+        _ = commit(item)
     }
 
     // MARK: - Main-app-side API
 
     /// Returns all pending items in insertion order.
     ///
-    /// Returns an empty array if the outbox has never been written or is corrupt.
+    /// Returns an empty array if the outbox has never been written or holds a
+    /// payload this build cannot decode. That leniency is for READING only: a
+    /// caller that is about to rewrite the payload must use ``readStagedRows()``
+    /// and refuse, or it will overwrite rows it could not see.
     public func readAll() -> [PendingExtensionItem] {
-        guard let data = defaults.data(forKey: Self.outboxKey) else { return [] }
-        return (try? JSONDecoder().decode([PendingExtensionItem].self, from: data)) ?? []
+        switch readStagedRows() {
+        case .rows(let rows): return rows
+        case .unreadable: return []
+        }
     }
 
     /// Removes all items from the outbox.
     ///
     /// Call after successfully processing the items returned by ``readAll()``.
     public func clear() {
-        defaults.removeObject(forKey: Self.outboxKey)
-    }
-
-    // MARK: - Private
-
-    private func store(_ items: [PendingExtensionItem]) {
-        guard let data = try? JSONEncoder().encode(items) else { return }
-        defaults.set(data, forKey: Self.outboxKey)
+        storage.removeOutboxData()
     }
 }

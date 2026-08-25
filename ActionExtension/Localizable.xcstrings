@@ -21,12 +21,62 @@
         }
       }
     },
-    "ChapterFlow will save this question and you can ask it within the app when you're reading a related book." : {
+    "ChapterFlow couldn't reach its shared storage, so nothing was kept." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ChapterFlow will save this question and you can ask it within the app when you're reading a related book."
+            "value" : "ChapterFlow couldn't reach its shared storage, so nothing was kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device rather than filing it under the wrong account."
+          }
+        }
+      }
+    },
+    "ChapterFlow is already holding as many saved items as it can, so this one wasn't kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow is already holding as many saved items as it can, so this one wasn't kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow is holding it on this device for the account signed in here, until it can place it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow is holding it on this device for the account signed in here, until it can place it."
+          }
+        }
+      }
+    },
+    "ChapterFlow keeps this question with your other captures so you don't lose it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow keeps this question with your other captures so you don't lose it."
           }
         }
       }
@@ -41,22 +91,32 @@
         }
       }
     },
-    "Open ChapterFlow" : {
+    "Not saved" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open ChapterFlow"
+            "value" : "Not saved"
           }
         }
       }
     },
-    "Open ChapterFlow and sign in to use Ask ChapterFlow." : {
+    "Reading your selection…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open ChapterFlow and sign in to use Ask ChapterFlow."
+            "value" : "Reading your selection…"
+          }
+        }
+      }
+    },
+    "Select a passage and try again — there's nothing here to ask about." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a passage and try again — there's nothing here to ask about."
           }
         }
       }
@@ -71,12 +131,52 @@
         }
       }
     },
-    "Sign in Required" : {
+    "The items already saved here leave no room for this one, so it wasn't kept." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in Required"
+            "value" : "The items already saved here leave no room for this one, so it wasn't kept."
+          }
+        }
+      }
+    },
+    "The save didn't stick — nothing was kept. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The save didn't stick — nothing was kept. Try again."
+          }
+        }
+      }
+    },
+    "This item couldn't be prepared for saving, so nothing was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item couldn't be prepared for saving, so nothing was kept."
+          }
+        }
+      }
+    },
+    "This selection is too large to save. Share a shorter passage." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This selection is too large to save. Share a shorter passage."
+          }
+        }
+      }
+    },
+    "Try Again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
           }
         }
       }

@@ -64,10 +64,23 @@ struct AppGroupSurfaceGuardTests {
         // — Staged by extensions and external surfaces
         "Packages/Persistence/Sources/Persistence/ExtensionOutbox.swift":
             .erasedBy(.appGroupExtensionStaging),
+        // The storage behind that key: it opens the App Group suite and writes
+        // the staged rows the extensions commit through it.
+        "Packages/Persistence/Sources/Persistence/ExtensionCapture.swift":
+            .erasedBy(.appGroupExtensionStaging),
         "SharedExtensionKit/ExtensionOutboxWriter.swift":
+            .erasedBy(.appGroupExtensionStaging),
+        // The name a staged row is stamped with: published by the app when a
+        // session activates, cleared when it ends, and removed with the rest of
+        // the account's App Group content.
+        "Packages/Persistence/Sources/Persistence/SharedCaptureIdentity.swift":
             .erasedBy(.appGroupExtensionStaging),
         "Packages/AppFeature/Sources/AppFeature/AppModel+P89.swift": .readsOnly,
         "Packages/AppFeature/Sources/AppFeature/AppModel+AudioControl.swift": .readsOnly,
+        // The extension half of capture attribution. It READS the fingerprint
+        // the app published and writes nothing, so an account's deletion has
+        // nothing of its to remove.
+        "SharedExtensionKit/ExtensionTokenCheck.swift": .readsOnly,
 
         // — Files in the shared container
         "Packages/Persistence/Sources/Persistence/FileStore.swift":
@@ -92,7 +105,6 @@ struct AppGroupSurfaceGuardTests {
         // — Deliberately not erased
         "Packages/Persistence/Sources/Persistence/Keychain.swift":
             .excluded(.keychainSessionTokens),
-        "SharedExtensionKit/ExtensionTokenCheck.swift": .excluded(.keychainSessionTokens),
         "Packages/AppFeature/Sources/AppFeature/Intents/ReadingFocusFilterIntent.swift":
             .excluded(.deviceLevelSettings),
         "Packages/AppFeature/Sources/AppFeature/AppModel+P86.swift": .readsOnly,

@@ -101,7 +101,8 @@ public final class AppModel {
         scopeBuilder injectedScopeBuilder: (@MainActor (AccountContext) async throws -> SessionScope)?,
         sessionFeatureModelsBuilder injectedSessionFeatureModelsBuilder:
             (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil,
-        owedPurge: any AccountPurgeDebtSettling = LiveAccountPurgeDebtSettlement()
+        owedPurge: any AccountPurgeDebtSettling = LiveAccountPurgeDebtSettlement(),
+        captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore()
     ) {
         self.owedPurge = owedPurge
         let environment = AppEnvironment(
@@ -129,7 +130,8 @@ public final class AppModel {
         sessionCoordinator = SessionCoordinator(
             environment: environment,
             router: router,
-            sessionFeatureModelsBuilder: injectedSessionFeatureModelsBuilder ?? defaultBuilder
+            sessionFeatureModelsBuilder: injectedSessionFeatureModelsBuilder ?? defaultBuilder,
+            captureIdentity: captureIdentity
         )
 
         #if DEBUG
