@@ -131,22 +131,13 @@ struct ValuePropSequenceView: View {
     var body: some View {
         // The actions stay pinned below the scroll region rather than inside it,
         // which is ``ReadingPrefsStepView``'s shape and the half of it that
-        // matters: wrapping the whole column made the CTA reachable only after
-        // a scroll the screen gives no reason to expect. Measured at AX5 before
+        // matters: wrapping the whole column made the CTA reachable only after a
+        // scroll the screen gives no reason to expect. Measured at AX5 before
         // this: the sequence pushed its own "Skip setup" button to y = 843…902 pt
         // in an 874 pt window; then, with the CTA inside the scroll region, the
         // primary button was on screen but not hittable.
-        //
-        // `ViewThatFits` rather than an unconditional `ScrollView` because
-        // `ImageRenderer` does not rasterise one (measured: a ScrollView-wrapped
-        // screen renders as a blank canvas), so wrapping unconditionally would
-        // blank every snapshot pin in `FirstRunExperienceTests` while they went
-        // on passing.
         VStack(spacing: 0) {
-            ViewThatFits(in: .vertical) {
-                pages
-                ScrollView { pages }
-            }
+            pages
 
             pageIndicator
 
@@ -158,7 +149,8 @@ struct ValuePropSequenceView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The scrolling region: whichever screen is current, centred.
+    /// The pager: whichever screen is current, centred in the space the pinned
+    /// actions leave.
     private var pages: some View {
         VStack(spacing: 0) {
             Spacer(minLength: .cfSpacing24)
@@ -166,7 +158,7 @@ struct ValuePropSequenceView: View {
             ZStack {
                 ForEach(OnboardingValueProp.allCases) { candidate in
                     if candidate == screen {
-                        ValuePropScreenView(screen: candidate)
+                        page(candidate)
                             .transition(OnboardingTransition.page(reduceMotion: reduceMotion))
                     }
                 }
@@ -174,6 +166,30 @@ struct ValuePropSequenceView: View {
             .animation(OnboardingTransition.pageAnimation(reduceMotion: reduceMotion), value: screen)
 
             Spacer(minLength: .cfSpacing24)
+        }
+    }
+
+    /// One screen, scrolling only when it does not fit.
+    ///
+    /// The fit is decided **per screen**, inside the pager, and that placement is
+    /// load-bearing rather than tidiness. Wrapping the whole pager in a single
+    /// `ViewThatFits` made its measurement depend on a transition in flight: for
+    /// the moment the leaving and entering screens are both in the `ZStack` the
+    /// column measures roughly twice as tall, the branch flips, the subtree is
+    /// rebuilt underneath the transition, and the sequence never arrives —
+    /// measured on iPhone 17 / iOS 26.5 at the shipping type size, screen 3 never
+    /// appeared and the journey sat waiting on it for 22 s. One screen's height
+    /// does not depend on which branch its neighbour took, so deciding here
+    /// cannot oscillate.
+    ///
+    /// `ViewThatFits` rather than an unconditional `ScrollView` because
+    /// `ImageRenderer` does not rasterise one (measured: a ScrollView-wrapped
+    /// screen renders as a blank canvas), so wrapping unconditionally would blank
+    /// every snapshot pin in `FirstRunExperienceTests` while they went on passing.
+    private func page(_ candidate: OnboardingValueProp) -> some View {
+        ViewThatFits(in: .vertical) {
+            ValuePropScreenView(screen: candidate)
+            ScrollView { ValuePropScreenView(screen: candidate) }
         }
     }
 

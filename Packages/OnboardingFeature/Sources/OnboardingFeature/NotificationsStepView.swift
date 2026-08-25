@@ -34,15 +34,20 @@ struct NotificationsStepView: View {
     @Bindable var model: OnboardingModel
 
     var body: some View {
-        // Scrolls only when it has to; both answers stay pinned below the scroll
-        // region — see ``ValuePropSequenceView`` for both measurements. A decline
+        // Scrolls only when it does not fit, with both answers pinned below the
+        // scroll region and the `Spacer`s outside the candidate — see
+        // ``FirstShelfView`` for why that placement is load-bearing. A decline
         // the user cannot reach is not a choice, and the one-shot system dialog
         // is what sits behind the other button.
         VStack(spacing: 0) {
+            Spacer(minLength: .cfSpacing64)
+
             ViewThatFits(in: .vertical) {
                 explanation
                 ScrollView { explanation }
             }
+
+            Spacer(minLength: .cfSpacing32)
 
             actions
                 .padding(.horizontal, .cfSpacing24)
@@ -54,16 +59,10 @@ struct NotificationsStepView: View {
 
     /// The scrolling region: what the pre-prompt is asking for, and why.
     private var explanation: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: .cfSpacing64)
-
+        VStack(spacing: .cfSpacing32) {
             heroSection
 
-            Spacer()
-
             benefitsList
-
-            Spacer()
         }
     }
 

@@ -346,6 +346,16 @@ struct FirstRunExperienceTests {
         #expect(drift(psychology, none) > 0.01, "the no-topics state must be its own designed state")
     }
 
+    /// At the two default-type appearances this pins that the shelf *draws
+    /// something*, not merely that a canvas came back — a distinction this test
+    /// did not make, and one that now matters: at accessibility sizes the shelf
+    /// puts its summary in a `ScrollView` (see ``FirstShelfView``), and
+    /// `ImageRenderer` does not rasterise one. So the AX rows here pin an empty
+    /// canvas by construction and are declared as rasterisation-only; the
+    /// accessibility-size evidence for this screen is the device lane,
+    /// `FirstRunJourneyAccessibilityTests`, which walks the shelf at
+    /// `UICTContentSizeCategoryAccessibilityXXXL` and requires its CTA to be
+    /// hittable and on screen.
     @Test("the first shelf pins across light, dark, default and AX3 type")
     func firstShelfPinsAcrossTheMatrix() {
         let env = OnboardingTestEnvironment(); defer { env.tearDown() }
@@ -356,6 +366,19 @@ struct FirstRunExperienceTests {
                 size: Self.shelfCanvas
             )
             #expect(rendered != nil, "the first shelf must render at \(appearance.name)")
+
+            guard !appearance.type.isAccessibilitySize else { continue }
+            guard
+                let drawn = rendered,
+                let blank = pin(Color.clear, appearance, size: Self.shelfCanvas)
+            else {
+                Issue.record("the blank comparator must rasterise at \(appearance.name)")
+                continue
+            }
+            #expect(
+                drift(drawn, blank) > 0.01,
+                "the first shelf must draw content, not an empty canvas, at \(appearance.name)"
+            )
         }
     }
 

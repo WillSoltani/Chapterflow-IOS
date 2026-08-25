@@ -25,6 +25,8 @@ import DesignSystem
 struct FirstShelfView: View {
     @Bindable var model: OnboardingModel
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     /// The chosen categories, in catalogue order so the list is stable across
     /// launches rather than in `Set` iteration order.
     private var chosenTopics: [InterestCategory] {
@@ -32,15 +34,36 @@ struct FirstShelfView: View {
     }
 
     var body: some View {
-        // Scrolls only when it has to; the CTA stays pinned below the scroll
-        // region — see ``ValuePropSequenceView`` for both measurements. The
-        // landing beat is the last thing standing between a first run and the
-        // app, so its CTA has to be reachable at every type size.
+        // The CTA is pinned below the scroll region — see ``ValuePropSequenceView``
+        // for the measurement behind that. What scrolls is decided by the **type
+        // size**, not by a fit, and that is the one thing on this screen where
+        // the obvious mechanism is the wrong one.
+        //
+        // Both alternatives were measured on iPhone 17 / iOS 26.5:
+        //
+        // - with no scroll container at all, the shelf is fine at the shipping
+        //   size and its "Start Reading" button is unreachable at AX5;
+        // - with `ViewThatFits`, AX5 is fine and the shipping size never renders
+        //   the shelf at all — the fit is measured inside a subtree the flow is
+        //   inserting with the milestone transition, so the branch never settles
+        //   and the journey sat waiting on an absent screen for 22 s.
+        //
+        // The type size is an input that does not depend on layout, so it cannot
+        // oscillate, and it is the input that actually decides the question. The
+        // cost is honest and recorded where it matters: `ImageRenderer` does not
+        // rasterise a `ScrollView`, so the AX rows of `firstShelfPinsAcrossTheMatrix`
+        // pin an empty canvas and say so — the accessibility-size evidence for
+        // this screen is `FirstRunJourneyAccessibilityTests`, on a device.
         VStack(spacing: 0) {
-            ViewThatFits(in: .vertical) {
-                summaryRegion
+            Spacer(minLength: .cfSpacing32)
+
+            if typeSize.isAccessibilitySize {
                 ScrollView { summaryRegion }
+            } else {
+                summaryRegion
             }
+
+            Spacer(minLength: .cfSpacing24)
 
             actions
                 .padding(.horizontal, .cfSpacing24)
@@ -57,17 +80,11 @@ struct FirstShelfView: View {
 
     /// The scrolling region: what this account is now set up with.
     private var summaryRegion: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: .cfSpacing32)
-
+        VStack(spacing: .cfSpacing24) {
             header
-
-            Spacer(minLength: .cfSpacing24)
 
             summary
                 .padding(.horizontal, .cfSpacing24)
-
-            Spacer(minLength: .cfSpacing24)
         }
     }
 
