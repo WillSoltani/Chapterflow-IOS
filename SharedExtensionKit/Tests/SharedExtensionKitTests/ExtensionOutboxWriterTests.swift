@@ -80,7 +80,19 @@ struct ExtensionOutboxWriterTests {
 
     // MARK: - Rows already staged
 
-    @Test("staging the same capture twice is the same unit of work, written once")
+    /// One capture is one row, however many times it is offered.
+    ///
+    /// The row count is the claim, and it is unchanged: the id is the unit of
+    /// work, so a second offer replaces the staged row rather than staging a
+    /// second one. What changed in WP-EXT-01 round 4 is the write count. This
+    /// asked for ONE write across two commits, because the second commit
+    /// short-circuited on finding the row — and that short-circuit is the
+    /// defect: a commit takes the write before it can confirm it, so a refusal
+    /// leaves its row behind too, and "Try Again" reported a save that had just
+    /// been declined without re-running either step. A restage is written and
+    /// confirmed like anything else now, so the store is asked twice.
+    /// `OutboxRetryTests` is where that is proved to matter.
+    @Test("staging the same capture twice is the same unit of work, staged once")
     func repeatedCaptureIsRecognised() throws {
         let storage = RecordingOutboxStorage(.keeps)
         let item = StagedRowFixture.item()
@@ -88,9 +100,10 @@ struct ExtensionOutboxWriterTests {
         #expect(commitToOutbox(item, into: storage) == .committed)
         #expect(commitToOutbox(item, into: storage) == .alreadyCommitted)
 
-        #expect(storage.writeCount == 1)
+        #expect(storage.writeCount == 2, "a restage is confirmed on its own write, not on a lookup")
         let rows = try #require(StagedRowFixture.rows(in: storage))
         #expect(rows.count == 1)
+        #expect(rows == [item], "the second offer replaced the staged row rather than adding one")
     }
 
     /// A payload this build cannot decode is not an empty outbox. Treating it

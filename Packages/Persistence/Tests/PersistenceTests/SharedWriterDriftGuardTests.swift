@@ -157,6 +157,36 @@ struct SharedWriterDriftGuardTests {
         }
     }
 
+    /// Neither writer reports a save on a row's PRESENCE.
+    ///
+    /// A commit takes the write before it can confirm it, so every refusal
+    /// leaves its row in the store — and where the host would not keep the
+    /// write, leaves it visible to that process alone. Both writers used to
+    /// answer a second attempt on finding that row: the save the first attempt
+    /// had declined, re-labelled, with neither the write nor the confirm re-run.
+    /// Neither has a short-circuit now; a restaged capture replaces its row by
+    /// id and goes through the whole path. The behaviour is proved by execution
+    /// on both sides — `SharedExtensionKitTests/OutboxRetryTests` and
+    /// `ExtensionOutboxRetryTests` — and this is what stops one tree quietly
+    /// getting the short-circuit back.
+    @Test("neither writer reports a staged row as a save without confirming it")
+    func neitherWriterClaimsOnPresenceAlone() throws {
+        for writer in [try mirrorSource(), try outboxSource()] {
+            #expect(
+                !writer.contains("if items.contains(where: { $0.id == item.id })"),
+                "a writer answers a restaged capture on presence alone"
+            )
+            #expect(
+                writer.contains("let restagedIndex = items.firstIndex(where: { $0.id == item.id })")
+            )
+            #expect(writer.contains("items[restagedIndex] = item"))
+            #expect(
+                writer.contains("return restagedIndex == nil ? .committed : .alreadyCommitted"),
+                "a writer no longer decides the restage outcome after confirming"
+            )
+        }
+    }
+
     /// The mirror is not merely mirrored — it is EXECUTED.
     ///
     /// It is a source of the `SharedExtensionKit` package next to it, so

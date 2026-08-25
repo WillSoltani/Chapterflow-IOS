@@ -284,6 +284,14 @@ struct AppGroupOutboxStorage: ExtensionOutboxStorage {
 /// It rules out the failures it can see: a row that never encoded, never fit,
 /// was never taken, or came back as something other than what was staged.
 ///
+/// The same is true of a capture offered again after a refusal — the "Try
+/// Again" on the failure screen. A row already staged under this id is not
+/// evidence of anything: the write is taken before it can be confirmed, so a
+/// refused attempt leaves its row behind too. A restage is written and confirmed
+/// like a first attempt, replacing the staged row by id rather than staging a
+/// second one, and reports `alreadyCommitted` only once THIS call has confirmed
+/// it. That is also what repairs the row a torn write left in the outbox.
+///
 /// - Parameters:
 ///   - item: the capture to stage.
 ///   - storage: the store to write through. The default is the App Group suite
@@ -314,11 +322,28 @@ func commitToOutbox(
     case .unreadable: return .notCommitted(.stagedRowsUnreadable)
     case .rows(let staged): items = staged
     }
-    if items.contains(where: { $0.id == item.id }) { return .alreadyCommitted }
-    guard items.count < ExtensionCaptureLimits.maxStagedRows else {
-        return .notCommitted(.outboxFull)
+    // A row already staged under this id is NOT, by itself, a save, and this
+    // used to return `.alreadyCommitted` on the strength of finding one. A
+    // commit takes the write BEFORE it can confirm it, so every refusal leaves
+    // its row in the store — and on a host that would not keep the write, it
+    // leaves it where only this process can see it. "Try Again" then found the
+    // row, skipped both the write and the confirm that had just refused, and
+    // told the reader "Saved" for a capture the main app will never drain.
+    //
+    // So there is no short-circuit: a restaged capture runs the whole path,
+    // write then confirm, and is told the same truth a first attempt is told.
+    // The id is the unit of work, so it REPLACES the staged row rather than
+    // staging a second one — which is also what repairs a torn row the refused
+    // attempt left behind, instead of stepping over it forever.
+    let restagedIndex = items.firstIndex(where: { $0.id == item.id })
+    if let restagedIndex {
+        items[restagedIndex] = item
+    } else {
+        guard items.count < ExtensionCaptureLimits.maxStagedRows else {
+            return .notCommitted(.outboxFull)
+        }
+        items.append(item)
     }
-    items.append(item)
 
     guard let payload = try? encoder.encode(items) else {
         return .notCommitted(.encodingFailed)
@@ -344,7 +369,9 @@ func commitToOutbox(
     else {
         return .notCommitted(.notReadableBack)
     }
-    return .committed
+    // `alreadyCommitted` is what a restage is, and it is now said only after
+    // this attempt wrote and confirmed the row — not because one was found.
+    return restagedIndex == nil ? .committed : .alreadyCommitted
 }
 
 /// What the outbox key holds right now.

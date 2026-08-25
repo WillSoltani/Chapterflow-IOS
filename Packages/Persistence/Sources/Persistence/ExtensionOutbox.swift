@@ -48,11 +48,12 @@ public struct ExtensionOutbox: @unchecked Sendable {
     /// The steps are in this order on purpose. The row is sized before anything
     /// is written, because an extension's memory allowance is small and a
     /// capture that cannot fit must be refused whole rather than shortened
-    /// behind the reader's back. The id is checked against what is already
-    /// staged, so a second tap on one capture is recognised as the same unit of
-    /// work rather than staged twice. And the write is confirmed by reading the
-    /// store again — a `set` that returned is not evidence that anything was
-    /// kept, and the extension is about to dismiss.
+    /// behind the reader's back. The id is the unit of work, so a second tap on
+    /// one capture replaces its staged row rather than staging a second one —
+    /// but it is still written and still confirmed, because a row found already
+    /// staged is not evidence that anything was kept. And the write is
+    /// confirmed by reading the store again: a `set` that returned is not
+    /// evidence either, and the extension is about to dismiss.
     public func commit(_ item: PendingExtensionItem) -> ExtensionCaptureCommit {
         guard storage.isAvailable else { return .notCommitted(.sharedStorageUnavailable) }
 
@@ -74,11 +75,29 @@ public struct ExtensionOutbox: @unchecked Sendable {
         case .unreadable: return .notCommitted(.stagedRowsUnreadable)
         case .rows(let staged): items = staged
         }
-        if items.contains(where: { $0.id == item.id }) { return .alreadyCommitted }
-        guard items.count < ExtensionCaptureLimits.maxStagedRows else {
-            return .notCommitted(.outboxFull)
+        // A row already staged under this id is NOT, by itself, a save, and
+        // this used to return `.alreadyCommitted` on the strength of finding
+        // one. A commit takes the write BEFORE it can confirm it, so every
+        // refusal leaves its row in the store — and on a host that would not
+        // keep the write, it leaves it where only this process can see it. A
+        // second attempt then found the row, skipped both the write and the
+        // confirm that had just refused, and reported a save for a capture no
+        // other process will ever read.
+        //
+        // So there is no short-circuit: a restaged capture runs the whole
+        // path, write then confirm, and is told the same truth a first attempt
+        // is told. The id is the unit of work, so it REPLACES the staged row
+        // rather than staging a second one — which is also what repairs a torn
+        // row a refused attempt left behind, instead of stepping over it.
+        let restagedIndex = items.firstIndex(where: { $0.id == item.id })
+        if let restagedIndex {
+            items[restagedIndex] = item
+        } else {
+            guard items.count < ExtensionCaptureLimits.maxStagedRows else {
+                return .notCommitted(.outboxFull)
+            }
+            items.append(item)
         }
-        items.append(item)
 
         guard let payload = try? encoder.encode(items) else {
             return .notCommitted(.encodingFailed)
@@ -104,7 +123,10 @@ public struct ExtensionOutbox: @unchecked Sendable {
         else {
             return .notCommitted(.notReadableBack)
         }
-        return .committed
+        // `alreadyCommitted` is what a restage is, and it is now said only
+        // after this attempt wrote and confirmed the row — not because one was
+        // found already staged.
+        return restagedIndex == nil ? .committed : .alreadyCommitted
     }
 
     /// What the outbox key holds right now.

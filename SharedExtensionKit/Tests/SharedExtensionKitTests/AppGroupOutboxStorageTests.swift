@@ -131,6 +131,85 @@ struct AppGroupOutboxStorageTests {
         }
     }
 
+    /// "Try Again" through the store the extensions actually ship.
+    ///
+    /// A refused attempt can leave a row behind: the write was taken, the
+    /// read-back was not the capture, and the reader was correctly told it was
+    /// not saved. That state is modelled here by what such an attempt LEAVES —
+    /// a row under the capture's id, holding less than the capture, written
+    /// straight into the suite rather than through anything under test.
+    ///
+    /// The retry may not read that row's presence as a save. The difference
+    /// between a save and a claim is whether THIS attempt found the whole row
+    /// in the store, and the torn row does not confirm; the retry has to put the
+    /// capture there and confirm THAT.
+    @Test("a retry through the shipping store repairs a torn row rather than claiming it",
+          .enabled(if: HostPreferencesDomain.canPersist, HostPreferencesDomain.cannotPersist))
+    func retryRepairsATornRowInTheSuite() throws {
+        let suite = HermeticSuite()
+        let hostKeepsAWrite = suite.hostKeepsAWrite()
+        try #require(hostKeepsAWrite, HostPreferencesDomain.cannotPersist)
+        let item = StagedRowFixture.item()
+        var torn = item
+        torn.text = String(item.text.dropLast())
+        let defaults = try #require(UserDefaults(suiteName: suite.name))
+        defaults.set(try JSONEncoder().encode([torn]), forKey: "extension.outbox")
+        try #require(defaults.synchronize(), HostPreferencesDomain.cannotPersist)
+        let seeded = try suite.rows()
+        try #require(seeded == [torn])
+
+        let outcome = commitToOutbox(item, into: suite.storage)
+
+        #expect(outcome == .alreadyCommitted)
+        #expect(
+            try suite.rows() == [item],
+            """
+            The suite held a row under this capture's id that was NOT the capture, and \
+            the commit reported on it without putting the capture there. The reader is \
+            told "Saved" for a fragment.
+            """
+        )
+    }
+
+    /// "Try Again" through the shipping store, on EITHER kind of host.
+    ///
+    /// Ungated on purpose, and it is the whole finding: a refused attempt has
+    /// already put the row into this process's view of the suite by the time it
+    /// refuses, so a retry that answers on the row's presence tells the reader
+    /// "Saved" for the capture this writer declined a moment earlier. On a host
+    /// that keeps a preferences write the retry is a genuine restage; on a host
+    /// that does not, it must still be a refusal, because the main app draining
+    /// the App Group will never see that row.
+    @Test("a retry through the shipping store never claims what the first attempt refused")
+    func retryThroughTheShippingStoreClaimsOnlyWhatTheHostKept() throws {
+        let suite = HermeticSuite()
+        let hostKeepsAWrite = suite.hostKeepsAWrite()
+        let item = StagedRowFixture.item()
+
+        let first = commitToOutbox(item, into: suite.storage)
+        // The reader taps "Try Again" on the same capture, same id.
+        let retry = commitToOutbox(item, into: suite.storage)
+
+        if hostKeepsAWrite {
+            #expect(first == .committed)
+            #expect(retry == .alreadyCommitted)
+            #expect(try suite.rows() == [item])
+        } else {
+            #expect(first == .notCommitted(.notReadableBack))
+            #expect(
+                retry == .notCommitted(.notReadableBack),
+                """
+                This host did not keep the write, so the first attempt correctly refused \
+                — and the row it had already set is visible only to this process. The \
+                retry returned \(retry): the reader is told "Saved" for a capture the \
+                main app will never find.
+                """
+            )
+            #expect(retry != .alreadyCommitted, "a retry claimed a save this host cannot keep")
+            #expect(retry != .committed, "a retry claimed a save this host cannot keep")
+        }
+    }
+
     @Test("the store reports a suite it cannot open as unavailable")
     func unopenableSuiteIsUnavailable() {
         // `UserDefaults(suiteName:)` refuses the global domain by name, which is

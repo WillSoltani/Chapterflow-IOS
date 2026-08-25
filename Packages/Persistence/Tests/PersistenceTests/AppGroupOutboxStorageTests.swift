@@ -84,6 +84,43 @@ struct AppGroupOutboxStorageTests {
         #expect(ExtensionOutbox(suiteName: suite.name).readAll() == [row])
     }
 
+    /// A retry of one capture through the real suite, on EITHER kind of host.
+    ///
+    /// Ungated for the same reason as the test below it. A commit takes the
+    /// write before it can confirm it, so by the time an attempt refuses, the
+    /// row is already in this process's view of the suite — and on a host that
+    /// would not keep the write, only this process's view. A retry that reads
+    /// that row as a save reports one no other process will ever find.
+    @Test("a retry over the real suite claims only what this host kept")
+    func retryClaimsOnlyWhatTheHostKept() {
+        let suite = HermeticSuite()
+        let hostKeepsAWrite = suite.hostKeepsAWrite()
+        let row = capture()
+
+        let first = suite.outbox.commit(row)
+        // The same capture, offered again: a second tap, a "Try Again".
+        let retry = suite.outbox.commit(row)
+
+        if hostKeepsAWrite {
+            #expect(first == .committed)
+            #expect(retry == .alreadyCommitted)
+            #expect(suite.outbox.readAll() == [row])
+        } else {
+            #expect(first == .notCommitted(.notReadableBack))
+            #expect(
+                retry == .notCommitted(.notReadableBack),
+                """
+                This host did not keep the write, so the first attempt correctly \
+                refused and the row it had set is visible only here. The retry \
+                returned \(retry): a save reported for a capture no other process \
+                can read.
+                """
+            )
+            #expect(retry != .alreadyCommitted, "a retry claimed a save this host cannot keep")
+            #expect(retry != .committed, "a retry claimed a save this host cannot keep")
+        }
+    }
+
     /// What a commit through the real suite is allowed to claim on EITHER kind
     /// of host.
     ///

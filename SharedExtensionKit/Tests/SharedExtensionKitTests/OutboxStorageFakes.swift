@@ -128,3 +128,59 @@ enum StagedRowFixture {
         return try? JSONDecoder().decode([ExtensionItem].self, from: data)
     }
 }
+
+/// A store whose FIRST write is torn and every write after it is kept whole.
+///
+/// The shape a half-applied write leaves behind: a row still under the
+/// capture's id, holding less than the capture. The reader is correctly told
+/// that attempt was not a save — the fragment is not what they captured — and
+/// the retry is the only thing that can put the row right. A retry that reads
+/// the fragment's PRESENCE as a save leaves it there forever.
+final class TearingOnceStorage: ExtensionOutboxStorage {
+    private let lock = NSLock()
+    private var storedData: Data?
+    private var hasTorn = false
+
+    var isAvailable: Bool { true }
+
+    /// The bytes the store is holding right now.
+    var currentData: Data? {
+        lock.lock(); defer { lock.unlock() }
+        return storedData
+    }
+
+    func readOutboxData() -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        return storedData
+    }
+
+    func writeOutboxData(_ newData: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        defer { hasTorn = true }
+        guard !hasTorn,
+              let rows = try? JSONDecoder().decode([ExtensionItem].self, from: newData),
+              let torn = try? JSONEncoder().encode(rows.map(Self.tear))
+        else {
+            storedData = newData
+            return true
+        }
+        storedData = torn
+        return true
+    }
+
+    /// A row that kept its identity and lost the tail of its text.
+    static func tear(_ row: ExtensionItem) -> ExtensionItem {
+        var torn = row
+        torn.text = String(row.text.dropLast())
+        return torn
+    }
+}
+
+extension StagedRowFixture {
+    /// The rows a store's raw bytes decode to, for stores that are not
+    /// ``RecordingOutboxStorage``.
+    static func rows(inBytes data: Data?) -> [ExtensionItem]? {
+        guard let data else { return nil }
+        return try? JSONDecoder().decode([ExtensionItem].self, from: data)
+    }
+}
