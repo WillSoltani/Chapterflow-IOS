@@ -73,7 +73,8 @@ struct AccountAnalyticsGraphSeamTests {
         let owner = SessionFeatureModels(
             scopeID: graph.context.instanceID,
             graph: graph,
-            onSignOut: {}
+            onSignOut: {},
+            onAccountDeleted: {}
         )
 
         // Deny-by-default: the Settings model reports off; nothing collected.

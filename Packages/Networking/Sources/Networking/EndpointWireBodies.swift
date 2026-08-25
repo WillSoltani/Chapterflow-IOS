@@ -150,3 +150,15 @@ struct RedeemFlowPointsBody: Encodable, Sendable {
     let itemId: String
     let action: String?
 }
+
+// MARK: - Account lifecycle
+
+/// `POST /book/me/account/delete` — the deployed route's server-side
+/// confirmation guard.
+///
+/// The route compares `confirm` against the literal `"DELETE"` and answers
+/// `400 confirmation_required` for anything else, so this value is part of the
+/// contract, not a client-side nicety.
+struct AccountDeleteConfirmationBody: Encodable, Sendable {
+    let confirm = "DELETE"
+}

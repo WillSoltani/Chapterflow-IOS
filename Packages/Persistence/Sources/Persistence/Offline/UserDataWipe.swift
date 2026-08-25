@@ -183,3 +183,77 @@ extension BackgroundStore {
         try modelContext.save()
     }
 }
+
+// MARK: - Account-private store erasure
+
+extension UserDataWipe {
+    /// Every model this erasure deletes, named. ``AccountErasureTests`` compares
+    /// this against ``PersistenceSchemaV8/models``, so a model added to the
+    /// shipping schema and not to this sweep fails the build rather than
+    /// silently surviving an account deletion.
+    public static let accountPrivateStoreModelNames: [String] = [
+        "CachedKeyValue", "LocalAnnotation", "PendingAnnotationUpload",
+        "PendingReviewGrade", "PendingCommitmentUpload", "PendingScenarioUpload",
+        "CachedBook", "CachedChapter", "CachedManifest",
+        "CachedProgress", "CachedBookState", "CachedQuizState",
+        "CachedNotebookEntry", "CachedHighlight", "CachedReviewCard",
+        "PendingMutation",
+        "CachedBookDownload", "CachedDownloadedSegment",
+        "CachedAskThread",
+    ]
+
+    /// Erases EVERY row in one account's private SwiftData store.
+    ///
+    /// This is the account-deletion sweep, and it is deliberately not
+    /// `userId`-filtered. ``wipe(userId:context:)`` can only reach rows that
+    /// carry an account column or an account-scoped key, and much of what an
+    /// account owns carries neither: ``LocalAnnotation`` and the legacy upload
+    /// queues have no `userId` at all, and live writers key ``CachedKeyValue``
+    /// rows as `notebook.pendingMutations.<accountId>`,
+    /// `notebook.entries.<accountId>`, engagement/journey/library caches and
+    /// SyncStore create-receipts — none of which sit under the two prefixes that
+    /// wipe deletes. A `userId` filter therefore leaves the reader's notes, the
+    /// notebook's own outbox and the Q&A threads behind after a deletion that
+    /// told the user everything was gone.
+    ///
+    /// Taking ``AccountPersistenceResources`` is what makes the unfiltered sweep
+    /// sound: that bundle can only be produced by the account-persistence
+    /// loader, which opens one store per `storageNamespace`. There is no second
+    /// account's row in this store to delete, and another account's store is
+    /// unreachable from here.
+    ///
+    /// - Note: sign-out must NOT call this — it retains unsynced writes via
+    ///   ``wipeCacheRetainingUnsyncedWrites(userId:context:)``.
+    @MainActor
+    public static func eraseAccountPrivateStore(
+        userId: String,
+        resources: AccountPersistenceResources
+    ) throws {
+        let context = resources.controller.mainContext
+        // The account-columned sweep first, so a store that somehow holds a
+        // second account's rows still loses this account's rows by column even
+        // if a later delete fails.
+        try wipe(userId: userId, context: context)
+
+        try context.delete(model: CachedKeyValue.self)
+        try context.delete(model: LocalAnnotation.self)
+        try context.delete(model: PendingAnnotationUpload.self)
+        try context.delete(model: PendingReviewGrade.self)
+        try context.delete(model: PendingCommitmentUpload.self)
+        try context.delete(model: PendingScenarioUpload.self)
+        try context.delete(model: CachedBook.self)
+        try context.delete(model: CachedChapter.self)
+        try context.delete(model: CachedManifest.self)
+        try context.delete(model: CachedProgress.self)
+        try context.delete(model: CachedBookState.self)
+        try context.delete(model: CachedQuizState.self)
+        try context.delete(model: CachedNotebookEntry.self)
+        try context.delete(model: CachedHighlight.self)
+        try context.delete(model: CachedReviewCard.self)
+        try context.delete(model: PendingMutation.self)
+        try context.delete(model: CachedBookDownload.self)
+        try context.delete(model: CachedDownloadedSegment.self)
+        try context.delete(model: CachedAskThread.self)
+        try context.save()
+    }
+}

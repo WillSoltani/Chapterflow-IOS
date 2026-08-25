@@ -127,6 +127,32 @@ final class SessionCoordinator {
 
     /// Runs one idempotent reversible sign-out transaction.
     func signOut() async {
+        await runSignOut(accountDeleted: false)
+    }
+
+    /// Ends the session for an account the SERVER has confirmed deleted.
+    ///
+    /// The difference from ``signOut()`` is what happens when the provider's
+    /// LOCAL sign-out fails. That path is deliberately reversible — it resumes
+    /// the scope, resumes the work permit, re-arms Spotlight indexing and hands
+    /// the user back a signed-in session with a "sign out failed" notice —
+    /// because an ordinary sign-out that could not complete locally should not
+    /// strand the user. For a deleted account it is the wrong answer twice
+    /// over: the app resumes posting for an account the server has removed
+    /// (nothing may post for it afterwards), and the signed-out entry surface
+    /// that carries the deletion confirmation is never constructed, so the only
+    /// thing the user is shown is a generic sign-out error over a purged
+    /// device. The account is gone whether or not Cognito's local sign-out
+    /// succeeded, so this ends the session either way.
+    func signOutAfterAccountDeletion() async {
+        await runSignOut(accountDeleted: true)
+        // Unconditional, and idempotent: after a clean sign-out there is
+        // nothing left to end. It also covers the case where an ordinary
+        // sign-out was already in flight and this call merely joined it.
+        await endDeletedAccountSession()
+    }
+
+    private func runSignOut(accountDeleted: Bool) async {
         if environment.session.authState == .signedOut, activeSessionScope == nil,
            sessionTransitionTask == nil {
             sessionFeatureModelsStorage = nil
@@ -141,14 +167,42 @@ final class SessionCoordinator {
             return
         }
         let task = Task { @MainActor [weak self] in
-            await self?.performSignOutTransaction() ?? false
+            await self?.performSignOutTransaction(accountDeleted: accountDeleted) ?? false
         }
         signOutTask = task
         _ = await task.value
         signOutTask = nil
     }
 
-    private func performSignOutTransaction() async -> Bool {
+    /// Closes a session whose account no longer exists, whatever the provider
+    /// managed to do. Does nothing when the session has already ended.
+    private func endDeletedAccountSession() async {
+        guard activeSessionScope != nil || environment.session.authState != .signedOut else {
+            showsSignOutFailure = false
+            return
+        }
+        await cancelSpotlightIndexingAndRemoveAll()
+        await cancelAccountBackgroundWork()
+        environment.apiObservationHealthRecorder.transition(to: .signedOut)
+        sessionFeatureModelsStorage = nil
+        if let scope = activeSessionScope {
+            // Invalidate, never resume: the work permit closes for good so
+            // nothing can post for the deleted account.
+            await scope.invalidate()
+        }
+        activeSessionScope = nil
+        sessionScopePhase = .none
+        displayName = ""
+        router.isGuestMode = false
+        router.showAuthGate = false
+        clearAccountPresentationState()
+        // Locally and unconditionally signed out: the entry surface that reads
+        // the recorded deletion notice is only constructed from `.signedOut`.
+        environment.session.endSessionForDeletedAccount()
+        showsSignOutFailure = false
+    }
+
+    private func performSignOutTransaction(accountDeleted: Bool = false) async -> Bool {
         guard !isCoordinatingSignOut else { return false }
         showsSignOutFailure = false
         isCoordinatingSignOut = true
@@ -175,6 +229,15 @@ final class SessionCoordinator {
             router.showAuthGate = false
             clearAccountPresentationState()
             await environment.spotlightIndexer.removeAll()
+        } else if accountDeleted {
+            // The account is deleted server-side. Resuming the scope here would
+            // re-open the work permit for an account that no longer exists, and
+            // reporting a sign-out failure would bury the deletion the user
+            // actually needs to be told about. Close the scope for good instead;
+            // `endDeletedAccountSession()` finishes the session state.
+            if let scope { await scope.invalidate() }
+            activeSessionScope = nil
+            sessionScopePhase = .none
         } else if let scope {
             await scope.resume()
             activeSessionScope = scope
