@@ -36,6 +36,51 @@ private actor StubCachedArtwork: CachedBookArtworkReading {
     }
 }
 
+/// Stops a producer at a known point.
+///
+/// The catalog step blocks until the test opens this, so a cancellation lands
+/// BETWEEN two of the producer's steps rather than wherever the scheduler
+/// happened to be — the difference between pinning the behaviour and pinning
+/// the machine this ran on.
+private actor CoverGate {
+    private var arrival: CheckedContinuation<Void, Never>?
+    private var hasArrived = false
+    private var isOpen = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    /// Called from inside the producer's first step.
+    func arriveAndWait() async {
+        hasArrived = true
+        arrival?.resume()
+        arrival = nil
+        guard !isOpen else { return }
+        await withCheckedContinuation { held.append($0) }
+    }
+
+    /// Returns once the producer is inside its first step.
+    func waitForArrival() async {
+        guard !hasArrived else { return }
+        await withCheckedContinuation { arrival = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        for waiter in held { waiter.resume() }
+        held.removeAll()
+    }
+}
+
+/// A catalog that answers a URL, but only once the gate is opened.
+private struct GatedCoverCatalog: CachedCoverCatalog {
+    let rawURL: String
+    let gate: CoverGate
+
+    func cachedCoverImageURL(for bookId: String) async -> String? {
+        await gate.arriveAndWait()
+        return rawURL
+    }
+}
+
 // MARK: - WidgetCoverProducerTests
 
 /// WP-COVER-03 — the producer, on the LibraryFeature side.
@@ -166,6 +211,42 @@ struct WidgetCoverProducerTests {
 
         #expect(await producer(artwork: artwork).stagedCover(for: "", byteBudget: Self.budget) == nil)
         #expect(await artwork.requests.isEmpty)
+    }
+
+    // MARK: - Abandoned work stops
+
+    /// The writer stops WAITING at its deadline on its own — it abandons this
+    /// call rather than awaiting it — so what is at stake here is only the work
+    /// itself: a producer nobody is listening to should stop rather than finish
+    /// a decode and an encode whose answer is dropped.
+    ///
+    /// The gate makes the cancellation land at a known step; the time limit is
+    /// the backstop that fails rather than hangs if it never lands at all.
+    @Test(
+        "a cancelled producer stops at the next step instead of finishing",
+        .timeLimit(.minutes(1))
+    )
+    func anAbandonedProducerStops() async throws {
+        let gate = CoverGate()
+        let artwork = StubCachedArtwork(image: perfSolidImage(width: 600, height: 780))
+        let producer = WidgetCoverProducer(
+            catalog: GatedCoverCatalog(rawURL: Self.coverURL, gate: gate),
+            artwork: artwork
+        )
+
+        let work = Task { await producer.stagedCover(for: Self.bookId, byteBudget: Self.budget) }
+        // Inside the catalog step, and held there.
+        await gate.waitForArrival()
+        work.cancel()
+        await gate.open()
+
+        #expect(await work.value == nil)
+        // The cache read never happened: the step boundary after the catalog is
+        // where an abandoned call gives up.
+        #expect(
+            await artwork.requests.isEmpty,
+            "a cancelled producer went on to read the cover cache and encode"
+        )
     }
 
     // MARK: - It never fetches (D2-WIDGET-ARTWORK)

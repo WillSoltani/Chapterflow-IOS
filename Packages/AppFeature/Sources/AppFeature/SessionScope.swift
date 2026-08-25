@@ -166,14 +166,9 @@ final class SessionPrivateGraph {
     let apiClient: any APIClientProtocol
     let persistence: AccountPersistenceResources
     let libraryRepository: any LibraryRepository
-    /// The same live repository as ``libraryRepository``, held under the
-    /// narrower contract the widget-cover producer needs (WP-COVER-03).
-    ///
-    /// Separate because the producer must read the cached catalog and NOTHING
-    /// else — no fetch, no revalidation. Only a repository that really owns a
-    /// local catalog can answer that, so the type says so rather than a
-    /// defaulted protocol method letting every wrapper and double answer "no
-    /// cover" in silence.
+    /// The same live repository as ``libraryRepository``, under the narrower
+    /// contract the widget-cover producer needs: read the cached catalog and
+    /// NOTHING else — no fetch, no revalidation (WP-COVER-03).
     let widgetCoverCatalog: any CachedCoverCatalog
     let bookDetailRepository: any BookDetailRepository
     let socialRepository: any SocialRepository
@@ -450,6 +445,16 @@ final class SessionPrivateGraph {
     }
 
     func activate() async {
+        // WP-COVER-03: where the home-screen widget's cover comes from. The
+        // producer reads THIS session's cached catalog and the cover cache the
+        // shelves fill — two caches, no network — so it is this session's, and
+        // it is attached here, awaited, before `SessionCoordinator` installs
+        // the feature models that lift the seal a previous account's deletion
+        // left. This session's first card already has somewhere to get a cover.
+        await SharedStateWriter.shared.configure(
+            coverProducer: WidgetCoverProducer.production(catalog: widgetCoverCatalog),
+            owner: context.instanceID
+        )
         // APNs uses the teardown-bound client for both normal registration and
         // sign-out unregistration. Keep that permit active for the lifetime of
         // the scope, then quiesce it only after sign-out work completes.
@@ -491,6 +496,14 @@ final class SessionPrivateGraph {
     }
 
     func invalidate() async {
+        // The cover producer holds this session's repository, and through it
+        // this account's container and client. Left attached to the
+        // process-wide writer it would answer after the scope was torn down —
+        // a signed-out account's store read on the next account's behalf
+        // (AGENTS §9) — so the session that attached it takes it away, the same
+        // shape as the capture fingerprint cleared at sign-out. Keyed by owner:
+        // a scope ending after the NEXT one attached detaches nothing.
+        await SharedStateWriter.shared.configure(coverProducer: nil, owner: context.instanceID)
         await teardownPermit.invalidate()
         await backgroundBroker.remove(scopeID: context.instanceID)
         await entitlementService.stop()

@@ -56,10 +56,17 @@ public protocol CachedCoverCatalog: Sendable {
 /// refuses an oversized payload rather than truncating it, so producing one is
 /// the same as producing nothing.
 ///
-/// ### Where the work happens
-/// This is an actor, so the decode and the encode run off the main actor. The
-/// writer bounds the call as well (``SharedStateWriter/artworkDeadline``); a
-/// publish is never held up by artwork.
+/// ### Where the work happens, and when it stops
+/// This is an actor, so the decode and the encode run off the main actor.
+///
+/// The writer bounds the wait at ``SharedStateWriter/artworkDeadline`` and
+/// abandons this call on an overrun, so a publish is never held up by artwork
+/// however slow this is. That bound is the WRITER's, not this actor's: the
+/// steps below are each uninterruptible once entered — a SwiftData fetch, a
+/// URLCache read, an ImageIO decode, a CoreGraphics encode — and none of them
+/// can be stopped part-way. What this actor can do, and does, is check
+/// `Task.isCancelled` BETWEEN them, so an abandoned call stops at the next
+/// boundary instead of finishing work whose answer nobody will read.
 public actor WidgetCoverProducer: WidgetCoverProducing {
 
     /// JPEG quality for the re-encode.
@@ -88,13 +95,19 @@ public actor WidgetCoverProducer: WidgetCoverProducing {
 
     public func stagedCover(for bookId: String, byteBudget: Int) async -> StagedWidgetCover? {
         guard !bookId.isEmpty, byteBudget > 0 else { return nil }
+        // Between every step: the writer has a deadline, and past it this
+        // answer is not wanted. Giving up here is the same `nil` as a cache
+        // miss — no cover for this publish, and the next one asks again.
+        guard !Task.isCancelled else { return nil }
         guard let rawURL = await catalog.cachedCoverImageURL(for: bookId),
               !rawURL.isEmpty else {
             return nil
         }
+        guard !Task.isCancelled else { return nil }
         guard let image = await artwork.cachedImage(for: rawURL, pixelSize: Self.pixelSize) else {
             return nil
         }
+        guard !Task.isCancelled else { return nil }
         guard let data = Self.encode(image), !data.isEmpty, data.count <= byteBudget else {
             return nil
         }

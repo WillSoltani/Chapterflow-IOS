@@ -80,8 +80,9 @@ struct WidgetArtworkIdentity: Hashable, Sendable {
 /// widened is exactly what a producer cannot compute without — the pixel bounds
 /// the widget draws at (``coverPixelWidth``/``coverPixelHeight``) and the
 /// ``WidgetCoverProducing`` contract itself.
-/// `WidgetArtworkPolicyTests.stagingIsWiredIntoTheProductionPublish` pins that
-/// the producer exists, is reached from the publish seam, and cannot fetch.
+/// `WidgetCoverProducerWiringTests` pins that the producer exists, is reached
+/// from the publish seam, is attached and detached by the session that owns it,
+/// and cannot fetch.
 ///
 /// ### The fingerprint names the bytes that were staged
 /// `continueBookArtworkFingerprint` is filled in by the WRITER, from what THIS
@@ -321,9 +322,10 @@ public struct StagedWidgetCover: Sendable, Equatable {
 /// Where ``SharedStateWriter`` gets the cover it stages for the widget.
 ///
 /// Implemented in `LibraryFeature`, which owns the cached cover bytes; this
-/// module states the contract because it owns the slot. The composition root
+/// module states the contract because it owns the slot. The session graph
 /// attaches the production conformer with
-/// ``SharedStateWriter/configure(coverProducer:)``.
+/// ``SharedStateWriter/configure(coverProducer:owner:)``, and takes it away
+/// again when that session ends.
 ///
 /// ### The two rules a conformer may not break
 /// 1. **Cached only.** D2-WIDGET-ARTWORK: a widget's cover is reuse of an asset
@@ -332,10 +334,14 @@ public struct StagedWidgetCover: Sendable, Equatable {
 ///    ask for, on a schedule they cannot see. Answer `nil` instead; the widget
 ///    draws its generated cover, which is the honest state.
 /// 2. **Bounded and prompt.** `nil` is always available, so there is never a
-///    reason to make the publish wait. The writer bounds the call anyway
-///    (``SharedStateWriter/artworkDeadline``) and treats an overrun as "no
-///    cover this publish" — it does not stage late, because bytes that arrive
-///    after the card was written belong to a card that may already be gone.
+///    reason to make the publish wait. The writer does not take that on trust:
+///    it stops waiting at ``SharedStateWriter/artworkDeadline`` and publishes
+///    without a cover, ABANDONING the call rather than awaiting it — so an
+///    overrun costs the reader nothing but a generated cover. What a slow
+///    conformer does cost is its own wasted work, which is why a conformer
+///    should check `Task.isCancelled` between its steps: it is asked to stop.
+///    Bytes that arrive after the card was written are never staged, because
+///    they belong to a card that may already be gone.
 public protocol WidgetCoverProducing: Sendable {
     /// The cover the app has already cached for `bookId`, re-encoded to fit
     /// `byteBudget`, or `nil` when there is nothing to stage.

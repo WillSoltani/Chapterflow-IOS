@@ -96,6 +96,9 @@ public actor SharedStateWriter {
     private var snapshotContainer: ModelContainer?
     private var artworkStore: WidgetArtworkStore?
     private var coverProducer: (any WidgetCoverProducing)?
+    /// Which session attached ``coverProducer``, so that session — and only
+    /// that session — can take it away again. See ``configure(coverProducer:owner:)``.
+    private var coverProducerOwner: UUID?
     private let debounceInterval: TimeInterval
 
     /// How long a publish will wait for a cover before publishing without one.
@@ -105,6 +108,13 @@ public actor SharedStateWriter {
     /// actually about. An overrun publishes the card with no fingerprint and
     /// stages nothing: the reader sees a generated cover, which is true, rather
     /// than a card delayed behind a decode.
+    ///
+    /// The wait really does end here, whether or not the producer stops:
+    /// ``boundedCover(for:from:)`` ABANDONS a producer that overruns rather
+    /// than awaiting it (see ``firstAnswer(within:of:)`` for why a task-group
+    /// race could not keep this promise). The abandoned call is cancelled, and
+    /// a cooperative producer stops; an uncooperative one runs to completion
+    /// with nobody reading its answer, having already lost the publish.
     static let artworkDeadline: Duration = .seconds(2)
 
     private var pendingSnapshot: SharedAppStateSnapshot = SharedAppStateSnapshot()
@@ -176,23 +186,43 @@ public actor SharedStateWriter {
         self.artworkStore = artworkStore
     }
 
-    /// Attaches the source of the cover bytes this writer stages (WP-COVER-03).
+    /// Attaches — or takes away — the source of the cover bytes this writer
+    /// stages (WP-COVER-03).
     ///
     /// Call from session composition with `LibraryFeature`'s
-    /// `WidgetCoverProducer`, built on that session's library repository — the
+    /// `WidgetCoverProducer`, built on that session's library repository: the
     /// producer resolves a book against the CACHED catalog, so it must be the
-    /// catalog this session can read. A later session replaces it.
+    /// catalog this session can read, and it holds that session's container and
+    /// client for as long as it stays attached.
     ///
-    /// Passing `nil` stops staging. It does not empty the slot; the next
-    /// publish does that, because the identity it publishes will no longer
-    /// match what is staged.
+    /// So the session that attaches one must also take it away when it ends —
+    /// `SessionPrivateGraph.invalidate()` does, passing `nil` with the same
+    /// `owner`. A `nil` whose `owner` is not the one currently attached changes
+    /// nothing: an outgoing session that tears down after the next one has
+    /// already attached its own producer must not detach that one instead.
+    /// Attaching is not owner-checked — a new session always takes the seam.
+    ///
+    /// Detaching stops staging. It does not empty the slot; the next publish
+    /// does that, because the identity it publishes will no longer match what
+    /// is staged.
     ///
     /// What is deliberately NOT here: any way for the caller to name the asset.
     /// The producer hands over bytes and a fingerprint of those bytes, and this
     /// writer pairs them with the book it is publishing. So the fingerprint the
     /// widget reads always names bytes this process proved it wrote.
-    public func configure(coverProducer: (any WidgetCoverProducing)?) {
+    ///
+    /// - Parameter owner: the session attaching or detaching. `nil` is the
+    ///   ownerless attachment a test or a preview makes directly; a session's
+    ///   detach cannot clear it, and it cannot clear a session's.
+    public func configure(coverProducer: (any WidgetCoverProducing)?, owner: UUID? = nil) {
+        guard let coverProducer else {
+            guard coverProducerOwner == owner else { return }
+            self.coverProducer = nil
+            self.coverProducerOwner = nil
+            return
+        }
         self.coverProducer = coverProducer
+        self.coverProducerOwner = owner
     }
 
     // MARK: - Publish API
@@ -398,28 +428,21 @@ public actor SharedStateWriter {
 
     /// Asks `producer` for a cover, and gives up after ``artworkDeadline``.
     ///
-    /// A producer that answers late does not get to stage late: the cover it
-    /// eventually found belongs to a card that may already have been written,
-    /// or replaced. Losing the race is simply no cover for this publish, and
-    /// the next publish asks again.
+    /// Giving up means giving up: on an overrun this returns without waiting
+    /// for the producer, which is the only way the deadline binds a producer
+    /// that does not check for cancellation — and the production one cannot
+    /// check inside a SwiftData fetch or an ImageIO decode. A producer that
+    /// answers late does not get to stage late either: the cover it eventually
+    /// found belongs to a card that may already have been written, or replaced.
+    /// Losing the race is simply no cover for this publish, and the next
+    /// publish asks again.
     private func boundedCover(
         for bookId: String,
         from producer: any WidgetCoverProducing
     ) async -> StagedWidgetCover? {
-        await withTaskGroup(of: StagedWidgetCover?.self) { group in
-            group.addTask {
-                await producer.stagedCover(
-                    for: bookId,
-                    byteBudget: WidgetArtworkStore.byteCapacity
-                )
-            }
-            group.addTask {
-                try? await Task.sleep(for: Self.artworkDeadline)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        let budget = WidgetArtworkStore.byteCapacity
+        return await firstAnswer(within: Self.artworkDeadline) {
+            await producer.stagedCover(for: bookId, byteBudget: budget)
         }
     }
 
@@ -509,4 +532,51 @@ public actor SharedStateWriter {
         WidgetCenter.shared.reloadAllTimelines()
         #endif
     }
+}
+
+// MARK: - Deadlines that do not wait for the loser
+
+/// Runs `work` and answers with its result, or answers `nil` once `deadline`
+/// has passed — WITHOUT waiting for `work` to finish.
+///
+/// That last clause is the whole reason this is not `withTaskGroup`. A task
+/// group awaits every child before it returns, so racing a slow call against a
+/// sleep inside one bounds nothing unless the slow call is cancellation-
+/// responsive: `cancelAll()` is a no-op against a child sitting inside a
+/// SwiftData fetch or an ImageIO decode, and the group goes on waiting for it.
+/// Here the answer is taken from whichever racer arrives first, and the loser
+/// is cancelled and abandoned — if it ever produces a value, nobody reads it.
+///
+/// Cancellation is still requested, so work nobody will read stops as soon as
+/// it is able to.
+///
+/// - Returns: `work`'s value, or `nil` — which means either that `work`
+///   answered `nil` or that the deadline came first. A caller that must tell
+///   those apart should give `work` a non-optional answer to return.
+func firstAnswer<Value: Sendable>(
+    within deadline: Duration,
+    of work: @escaping @Sendable () async -> Value?
+) async -> Value? {
+    // Buffering the OLDEST single element makes the first racer to speak the
+    // one that is heard; the other's yield is dropped rather than overwriting
+    // an answer already given.
+    let (answers, delivery) = AsyncStream.makeStream(
+        of: Value?.self,
+        bufferingPolicy: .bufferingOldest(1)
+    )
+    let worker = Task { delivery.yield(await work()) }
+    // Yields on cancellation too: a caller whose own task was cancelled is told
+    // "no answer" at once rather than waiting out the deadline.
+    let timer = Task {
+        try? await Task.sleep(for: deadline)
+        delivery.yield(nil)
+    }
+    defer {
+        timer.cancel()
+        worker.cancel()
+    }
+    for await answer in answers {
+        return answer
+    }
+    return nil
 }

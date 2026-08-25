@@ -34,6 +34,13 @@ struct WidgetArtworkPolicyTests {
 
     private static let cover = Data(repeating: 0xAB, count: 4_096)
 
+    private static let storeSource =
+        "Packages/Persistence/Sources/Persistence/WidgetArtworkStore.swift"
+    private static let snapshotSource =
+        "Packages/Persistence/Sources/Persistence/SharedAppStateSnapshot.swift"
+    private static let writerSource =
+        "Packages/Persistence/Sources/Persistence/SharedStateWriter.swift"
+
     /// The ceiling written out by hand, from the geometry rather than from the
     /// constant under test.
     private static let geometryCeiling: Int = {
@@ -495,15 +502,69 @@ struct WidgetArtworkPolicyTests {
 
     // MARK: - What ships
     //
-    // WP-COVER-02's `stagingIsDeferredAndDisclosed` lived here: it pinned that
-    // NOTHING staged a cover, that the staging half was not API, and that every
-    // file said so. WP-COVER-03 supplied the producer, so that test was flipped
-    // to pin the opposite — that the producer exists, is reached from the one
-    // production publish path, cannot fetch, and left no file still claiming
-    // the slot is empty. It moved to `WidgetCoverStagingTests`
-    // (`stagingIsWiredIntoTheProductionPublish`), beside the behaviour it
-    // guards, because this file is at its 600-line budget and a guard split
-    // from what it guards is a guard nobody reads.
+    // WP-COVER-02's `stagingIsDeferredAndDisclosed` lived here and pinned that
+    // NOTHING staged a cover. WP-COVER-03 supplied the producer, so it was
+    // flipped into `WidgetCoverProducerWiringTests`, beside the behaviour it
+    // guards; the half that is still about this policy — who may NAME a staged
+    // asset — stayed, below.
+
+    // MARK: - Only the writer names an asset
+
+    @Test("nothing outside Persistence can name the asset a card claims")
+    func onlyTheWriterNamesTheStagedAsset() throws {
+        // 1. The identity is still minted only inside Persistence. A producer
+        //    that could name one could stage bytes under a book of its own
+        //    choosing; it hands over `StagedWidgetCover` instead.
+        let identityUsers = try AppGroupSurfaceGuardTests.filesContaining(["WidgetArtworkIdentity"])
+        #expect(
+            identityUsers == Set([Self.storeSource, Self.snapshotSource, Self.writerSource]),
+            """
+            WidgetArtworkIdentity is named by an unexpected production source: \
+            \(identityUsers.sorted()). Only Persistence mints identities.
+            """
+        )
+
+        // 2. No publisher hands the writer an asset name; the fingerprint is
+        //    the writer's to fill in FROM what it staged.
+        let publishers = try AppGroupSurfaceGuardTests.filesContaining(["SharedStateWriter.shared"])
+        // A scan matching nothing is not a pass.
+        #expect(publishers.count >= 4)
+        #expect(publishers.contains(
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/EngagementRepository.swift"
+        ))
+        for path in publishers.subtracting([Self.writerSource]).sorted() {
+            let text = try AppGroupSurfaceGuardTests.source(at: path)
+            #expect(
+                !text.contains("continueBookArtworkFingerprint:"),
+                "\(path) publishes an artwork fingerprint of its own; only the writer may"
+            )
+        }
+
+        // 3. The staging half is STILL not API: the producer needed only the
+        //    pixel bounds and the contract widened.
+        let storeText = try AppGroupSurfaceGuardTests.source(at: Self.storeSource)
+        for declaration in [
+            "public struct WidgetArtworkIdentity",
+            "public func stage(",
+            "public func artwork(",
+            "public func retain(",
+            "public func reclaim(",
+        ] {
+            #expect(!storeText.contains(declaration), "\(declaration) is public")
+        }
+        // Named, so the guard cannot be satisfied by renaming them away.
+        #expect(storeText.contains("struct WidgetArtworkIdentity"))
+        #expect(storeText.contains("func stage(_ data: Data, for identity: WidgetArtworkIdentity)"))
+        #expect(storeText.contains("func artwork(for identity: WidgetArtworkIdentity)"))
+        #expect(try AppGroupSurfaceGuardTests.source(at: Self.snapshotSource)
+            .contains("var continueArtworkIdentity: WidgetArtworkIdentity?"))
+        // What DOES ship as API: the slot, the production handle, the
+        // geometry, and the contract a producer implements.
+        #expect(storeText.contains("public struct WidgetArtworkStore"))
+        #expect(storeText.contains("public static func production()"))
+        #expect(storeText.contains("public static let coverPixelWidth"))
+        #expect(storeText.contains("public protocol WidgetCoverProducing"))
+    }
 
     // MARK: - No network in a timeline
 
