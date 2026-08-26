@@ -20,7 +20,7 @@ struct ReaderBodyText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: fontSize, weight: .regular, design: .serif))
+            .font(.system(size: fontSize, weight: .regular, design: appearance.typeface.design))
             .foregroundStyle(appearance.colors.primaryText)
             .lineSpacing(appearance.lineSpacing)
             .multilineTextAlignment(alignment)
@@ -49,7 +49,7 @@ struct ReaderQuoteText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: fontSize, weight: .light, design: .serif))
+            .font(.system(size: fontSize, weight: .light, design: appearance.typeface.design))
             .italic()
             .multilineTextAlignment(.center)
             .foregroundStyle(appearance.colors.quoteText)

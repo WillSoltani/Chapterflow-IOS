@@ -3,9 +3,6 @@ import CoreKit
 import Models
 import DesignSystem
 import Persistence
-#if os(iOS)
-import UIKit
-#endif
 
 /// The full reader screen: chapter loading, content, progress tracking,
 /// position restore, heartbeats, chapter-end CTA, and injected AI/audio hooks.
@@ -17,6 +14,10 @@ import UIKit
 public struct ReaderView: View {
     @State private var readerModel: ReaderModel
     @State private var didFireEndHaptic = false
+    /// Bumped once when the reader first reaches the end of a chapter; the
+    /// trigger the ``Haptics`` map plays from. A counter rather than the flag
+    /// itself so leaving and re-entering the chapter tail cannot replay it.
+    @State private var endHapticTick = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -138,9 +139,17 @@ public struct ReaderView: View {
         .onChange(of: readerModel.isAtChapterEnd) { _, atEnd in
             if atEnd, !didFireEndHaptic {
                 didFireEndHaptic = true
-                hapticTick()
+                endHapticTick &+= 1
             }
         }
+        // Through the DesignSystem haptics map rather than a UIKit feedback
+        // generator built here (DESIGN_LANGUAGE_SPEC §Haptics: feature code
+        // names a semantic event and never constructs one). Reaching the end of
+        // a chapter is the reader completing the thing they came to do, so it is
+        // `primaryConfirm` — the same medium impact the raw generator played,
+        // now named. `scripts/design-lint.sh` counts the raw type by name, in
+        // comments too, which is why this one does not spell it.
+        .cfHaptic(.primaryConfirm, trigger: endHapticTick)
         .onChange(of: controlsModel.isBookPreferencesPanelPresented) { _, isPresented in
             if isPresented {
                 controlsModel.isBookPreferencesPanelPresented = false
@@ -184,7 +193,10 @@ public struct ReaderView: View {
         chapterTitle: String,
         navModel: ChapterNavModel?
     ) -> some View {
-        let appearance = ReadingAppearance(preferences: controlsModel.preferences)
+        let appearance = ReadingAppearance(
+            preferences: controlsModel.preferences,
+            typeface: controlsModel.typography.typeface
+        )
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 // Everything that moves with the reader's position, and the one
@@ -200,7 +212,17 @@ public struct ReaderView: View {
                     navModel: navModel
                 )
             }
-            if readerModel.showQuizCTA && !readerModel.isLoopComplete {
+            // Gone in immersion, with the rest of the chrome: it is a floating
+            // panel of controls, and it occupies the same bottom slot the
+            // toolbar does — so leaving it up would both break
+            // DESIGN_LANGUAGE_SPEC §Reader's *"hide chrome (nav bar, progress,
+            // controls)"* and cover the one affordance immersion leaves behind,
+            // `ReaderControlSurface.focusModeHint`. A reader who reaches the end
+            // of a chapter while immersed taps once and gets it, which is the
+            // same tap that gets them everything else back.
+            if readerModel.showQuizCTA
+                && !readerModel.isLoopComplete
+                && !controlsModel.isFocusModeActive {
                 ChapterEndCTA(
                     chapterTitle: chapterTitle,
                     onTakeQuiz: readerModel.onTakeQuiz,
@@ -211,15 +233,6 @@ public struct ReaderView: View {
             }
         }
         .background(appearance.colors.pageBg)
-    }
-
-    // MARK: - Helpers
-
-    private func hapticTick() {
-#if os(iOS)
-        let gen = UIImpactFeedbackGenerator(style: .medium)
-        gen.impactOccurred()
-#endif
     }
 }
 

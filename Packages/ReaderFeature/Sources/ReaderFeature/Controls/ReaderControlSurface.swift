@@ -6,8 +6,10 @@ import Persistence
 /// The complete reader experience: content + auto-hiding controls.
 ///
 /// Wraps the chapter content in either a continuous scroll view or a paginated
-/// tab view, and overlays `ReaderToolbar` at the bottom. Tapping anywhere on
-/// the content toggles the toolbar. In focus mode all chrome is hidden.
+/// tab view, and overlays `ReaderToolbar` at the bottom. A tap on the middle of
+/// the page enters immersion and a tap on either side band toggles the toolbar
+/// alone (``ReaderTapZone`` / ``ReaderTapAction``); from inside immersion every
+/// tap comes back out.
 ///
 /// Depth and tone switches are instant — content is re-resolved from in-memory
 /// variant data by `ChapterContentResolver`. Scroll position is preserved across
@@ -16,13 +18,29 @@ import Persistence
 /// Selections (depth and tone) are persisted per-book via `BookReadingPreferences`.
 ///
 /// **Host-side chrome removal for focus mode:**
-/// This view hides the toolbar and shows a tap-to-exit hint, but cannot reach
-/// the navigation bar. Apply `.navigationBarHidden(model.isFocusModeActive)` and
-/// `.statusBar(hidden: model.isFocusModeActive)` from the hosting navigation view.
+/// This view owns only the toolbar and the tap-to-exit hint. The rest of the
+/// reader's chrome is out of its reach, and the host is what makes immersion
+/// mean what DESIGN_LANGUAGE_SPEC §Reader says it means:
+/// `.navigationBarHidden(model.isFocusModeActive)` and
+/// `.statusBar(hidden: model.isFocusModeActive)` for the system bars, and — in
+/// `ReaderView` — the progress chrome (``ReaderProgressHeader``) and the
+/// chapter-end panel (`ChapterEndCTA`). A host that applies only the first two
+/// ships an immersion that leaves the progress line on the page, which is what
+/// this reader did until WP-READER-03 round 3.
 public struct ReaderControlSurface: View {
     @State private var model: ReaderControlsModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The reading column's width, for ``ReaderTapZone``.
+    ///
+    /// Written from `onGeometryChange` on the content area, which fires on a
+    /// *width* change — a rotation, a split-view resize — and not on scrolling.
+    /// That distinction is the whole point: a `@State` written from the column's
+    /// scroll geometry rebuilds this non-lazy column on every frame of every
+    /// move (`READER-CLOSE-WEDGE`, docs/PerfBudget.md). A width changes when the
+    /// window does, which is exactly when a rebuild is correct anyway.
+    @State private var columnWidth: CGFloat = 0
 
     /// When non-nil, highlights, notes, and bookmarks are enabled for this chapter.
     var annotationModel: AnnotationModel?
@@ -79,20 +97,29 @@ public struct ReaderControlSurface: View {
 
     public var body: some View {
         @Bindable var m = model
-        let appearance = ReadingAppearance(preferences: model.preferences)
+        let appearance = ReadingAppearance(
+            preferences: model.preferences,
+            typeface: model.typography.typeface
+        )
 
         ZStack(alignment: .bottom) {
             contentArea(appearance: appearance)
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !model.isFocusModeActive else {
-                        withAnimation(.easeInOut(duration: 0.3)) {
-                            model.toggleFocusMode()
-                        }
-                        return
-                    }
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        model.toggleToolbar()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    columnWidth = width
+                }
+                // Tap-centre is immersion; the side bands toggle the toolbar
+                // only — and while chrome is hidden every tap brings it back, so
+                // a reader in immersion is never left with no way out
+                // (``ReaderTapAction``). The rule lives in ``ReaderTapZone`` /
+                // ``ReaderTapAction`` so it is graded without a rendered column;
+                // this is only where it is applied.
+                .onTapGesture(coordinateSpace: .local) { location in
+                    withAnimation(ReaderMotion.chrome(reduceMotion: reduceMotion)) {
+                        _ = model.handleReadingSurfaceTap(
+                            atX: location.x,
+                            columnWidth: columnWidth
+                        )
                     }
                 }
 
@@ -109,8 +136,15 @@ public struct ReaderControlSurface: View {
             model.pendingScrollAnchor = model.currentTopBlockIndex
         }
         .sheet(isPresented: $m.isAppearancePanelPresented) {
-            ReadingAppearancePanel(preferences: model.preferences)
-                .presentationDetents([.medium])
+            ReadingAppearancePanel(
+                preferences: model.preferences,
+                typography: model.typography
+            )
+                // `.large` as well as `.medium` since WP-READER-03 added the
+                // typeface control: at an accessibility text size the panel is
+                // taller than a medium sheet, and a detent that cannot grow
+                // clips the last control rather than shrinking it.
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(

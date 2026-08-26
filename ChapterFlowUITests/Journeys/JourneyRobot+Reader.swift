@@ -385,3 +385,157 @@ extension JourneyRobot {
         app.staticTexts[text]
     }
 }
+
+// MARK: - WP-READER-03: chrome, themes, and reading size
+
+/// The reading surface's *craft* controls, driven exactly as a reader drives
+/// them: a tap on the page, and the reading-appearance sheet the toolbar opens.
+///
+/// Nothing here reaches for a seam. Immersion is entered by tapping the middle
+/// of the page and left the same way; the theme, the typeface and the reading
+/// size are changed by tapping the controls in the sheet. That matters because
+/// the claim these helpers exist to support — *these settings survive the app
+/// being killed* — is only worth anything if the settings were set the way a
+/// person sets them.
+extension JourneyRobot {
+
+    /// The hint shown in place of the toolbar while the chrome is hidden. Its
+    /// presence is the reader saying it is in immersion, and its label is also
+    /// the way back out.
+    var immersionExitControl: XCUIElement {
+        app.buttons["Show reader controls"]
+    }
+
+    /// Whether the reading chrome is on screen.
+    ///
+    /// Judged on the position scrubber, which lives in `ReaderToolbar`: it is
+    /// the control immersion removes, and it is the one the position journeys
+    /// already read, so "the chrome is up" means the same thing in both files.
+    ///
+    /// Deliberately **not** widened to also require ``progressChrome``. Callers
+    /// assert this both ways, and a conjunction is weaker on the negative side:
+    /// `!(toolbar && progress)` is satisfied by either one leaving, which is
+    /// exactly the half-done immersion WP-READER-03 round 3 fixed. The two are
+    /// asserted separately instead, so each has to be true on its own.
+    var isChromeVisible: Bool {
+        positionScrubber.exists
+    }
+
+    /// The reader's progress chrome — `ReadingProgressBar`, the thin line at the
+    /// top of the page with the minutes-left label under it.
+    ///
+    /// This is the chrome the toolbar does not contain, and it is the piece that
+    /// immersion used to leave on screen: DESIGN_LANGUAGE_SPEC §Reader hides
+    /// *"chrome (nav bar, progress, controls)"* in immersion and shows the
+    /// progress line *"while chrome visible"*, and until round 3 the reader hid
+    /// the navigation bar, the status bar and the toolbar and kept drawing this.
+    /// No lane could see it — `ReaderCraftSnapshotTests` compares
+    /// `ReaderControlSurface`, which the progress chrome is not part of, and
+    /// ``isChromeVisible`` reads the toolbar.
+    ///
+    /// Asked for by identifier rather than by label: the bar's accessibility
+    /// label is the read percentage and moves with every block the reader
+    /// crosses, so a label query would be matching on a string the product is
+    /// busy changing.
+    var progressChrome: XCUIElement {
+        app.descendants(matching: .any)
+            .matching(identifier: "reader-progress-bar")
+            .firstMatch
+    }
+
+    /// Taps the middle of the reading page — `ReaderTapZone.center`.
+    ///
+    /// `dy: 0.45` is the same band `dragContentUp` uses: text, below the
+    /// progress bar and above the toolbar, where a reader's thumb rests.
+    func tapPageCentre(file: StaticString = #filePath, line: UInt = #line) {
+        guard checkBudget("tapping the centre of the reading page", file: file, line: line) else {
+            return
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+    }
+
+    /// Taps near the leading edge of the reading page — `ReaderTapZone.leading`.
+    func tapPageLeadingEdge(file: StaticString = #filePath, line: UInt = #line) {
+        guard checkBudget("tapping the edge of the reading page", file: file, line: line) else {
+            return
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.45)).tap()
+    }
+
+    // MARK: - The reading-appearance sheet
+
+    var appearanceSheetButton: XCUIElement {
+        app.buttons["Reading appearance"]
+    }
+
+    func themeOption(_ displayName: String) -> XCUIElement {
+        app.buttons["\(displayName) theme"]
+    }
+
+    func typefaceOption(_ displayName: String) -> XCUIElement {
+        app.buttons["\(displayName) typeface"]
+    }
+
+    var increaseFontSizeButton: XCUIElement {
+        app.buttons["Increase font size"]
+    }
+
+    /// Opens the reading-appearance sheet from the reader's own toolbar.
+    func openReadingAppearance(file: StaticString = #filePath, line: UInt = #line) {
+        tap(appearanceSheetButton, "the reading-appearance button", file: file, line: line)
+        waitUntil("the reading-appearance sheet to open", file: file, line: line) {
+            self.themeOption("Sepia").exists && self.themeOption("Sepia").isHittable
+        }
+    }
+
+    /// Dismisses the sheet by tapping the dimmed area above it, which is how a
+    /// person closes a detented sheet that has no Done button.
+    ///
+    /// Deliberately not a downward drag from inside the sheet: the panel scrolls
+    /// (it has to, or its last control is clipped at accessibility text sizes),
+    /// so a drag that starts inside it scrolls the content instead of moving the
+    /// sheet. The tap lands well above any detent this sheet offers.
+    func closeReadingAppearance(file: StaticString = #filePath, line: UInt = #line) {
+        guard checkBudget("closing the reading-appearance sheet", file: file, line: line) else {
+            return
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        waitUntil("the reading-appearance sheet to close", file: file, line: line) {
+            !self.themeOption("Sepia").exists
+        }
+    }
+
+    /// Presses "Increase font size" until the control disables itself, and
+    /// returns how many presses that took.
+    ///
+    /// The largest step is a **terminal, observable** state: `FontSizeStep` has
+    /// a last case and the panel disables the control on it. That is what makes
+    /// "the reading size survived the relaunch" assertable from outside without
+    /// a seam — there is no other way to read the current step, because the step
+    /// dots are (correctly) hidden from the accessibility tree as decoration.
+    @discardableResult
+    func increaseFontSizeToTheLargestStep(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Int {
+        var presses = 0
+        // `FontSizeStep` has six cases, so five presses reach the last one from
+        // the first. Eight is a ceiling, not an expectation — the loop ends on
+        // the product's own signal (the control disabling itself).
+        while presses < 8, increaseFontSizeButton.isEnabled {
+            guard checkBudget("increasing the reading size", file: file, line: line) else {
+                return presses
+            }
+            increaseFontSizeButton.tap()
+            presses += 1
+        }
+        waitUntil(
+            "the reading size to reach its largest step (\(presses) presses)",
+            file: file,
+            line: line
+        ) {
+            !self.increaseFontSizeButton.isEnabled
+        }
+        return presses
+    }
+}

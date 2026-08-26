@@ -49,6 +49,7 @@
 		A1E3CE47077E18E227BC75D7 /* NotificationServiceExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F52C53E7B459419F05C983 /* NotificationServiceExtension.swift */; };
 		A2D39C13EBA3D9D7C5DA7B6B /* ExactResumeJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D169BD1C87420DFDEFD8878 /* ExactResumeJourneyTests.swift */; };
 		A79056290D522F58B734D58E /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8594C9C8358DF610EE54A6E /* ShareViewController.swift */; };
+		ABFFF4BCC513DF25C24C8E6E /* ReaderCraftJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B7103E2F8CE1475013D4814 /* ReaderCraftJourneyTests.swift */; };
 		AD3A8B5E08AA699B95905A77 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E04CAB02AF39E4B3C81F199F /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AE80B99BA238B70B34C8FD1B /* AccessibilityLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5DF48F170A86006F2A3A900 /* AccessibilityLedger.swift */; };
 		AF02200867742D0E0B96D614 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF8CF3538352B95B12E9D393 /* UIKit.framework */; };
@@ -198,6 +199,7 @@
 		62337D48E2C6D11D9DD20D70 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = SDKROOT; };
 		6B34E064E0875E6F8255A32B /* ShareView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareView.swift; sourceTree = "<group>"; };
 		6B3BA729B61E00BBCA98E5D2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		6B7103E2F8CE1475013D4814 /* ReaderCraftJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReaderCraftJourneyTests.swift; sourceTree = "<group>"; };
 		70D13D518D4D42AC6EF40A68 /* AXNode.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AXNode.swift; sourceTree = "<group>"; };
 		72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "JourneyRobot+IPad.swift"; sourceTree = "<group>"; };
 		7661D6455EE1B64C3349CC10 /* WidgetDataReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetDataReader.swift; sourceTree = "<group>"; };
@@ -353,6 +355,7 @@
 				72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */,
 				7B53315D1A4CCACBEE3B06AB /* IPadContextJourneyTests.swift */,
 				001354957FF85052D7C07A92 /* FirstRunJourneyTests.swift */,
+				6B7103E2F8CE1475013D4814 /* ReaderCraftJourneyTests.swift */,
 			);
 			name = Journeys;
 			path = Journeys;
@@ -843,6 +846,7 @@
 				B2062F9FDA19502F53667C79 /* JourneyRobot+IPad.swift in Sources */,
 				CA91253A47A6DA70D826E829 /* IPadContextJourneyTests.swift in Sources */,
 				2491DC7565B0F20AC5DC4B57 /* FirstRunJourneyTests.swift in Sources */,
+				ABFFF4BCC513DF25C24C8E6E /* ReaderCraftJourneyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

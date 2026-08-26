@@ -218,7 +218,6 @@ extension LocalizationComponentGuardTests {
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ChapterRowView.swift": 2,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift": 2,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift": 3,
-        "Packages/ReaderFeature/Sources/ReaderFeature/Appearance/ReadingAppearancePanel.swift": 3,
         "Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderToolbar.swift": 3,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/Blocks/ExampleBlockView.swift": 3,
         "Packages/SocialFeature/Sources/SocialFeature/Views/GiftClaimView.swift": 2,

@@ -647,6 +647,114 @@ claims a lane covers the rotation, because none does.
 
 ---
 
+## FIXED defect — `READER-WASH-WEDGE` (caused, then fixed, by WP-READER-03)
+
+**A re-entry of `READER-CLOSE-WEDGE`, through a door the guard could not see.**
+WP-READER-03 gave the reader a citation-jump highlight wash. To find the washed
+block, `ReaderScrollColumn.body` read `model.citationJump`:
+
+```swift
+let citation = model.citationJump                 // ← ReaderScrollColumn.swift:47
+…
+    washedBlockIndex: citation.washedBlockIndex   // :60
+.accessibilityIdentifier(citation.columnAccessibilityIdentifier)  // :66
+.task(id: citation.washToken)                     // :71
+```
+
+`citationJump` was a plain stored property of an `@Observable` model, and
+`ReaderControlsModel.reportVisibleTopBlock(_:)` called
+`citationJump.observe(measuredBlockIndex:)` on **every block the reader crossed**.
+
+**The mechanism, measured rather than assumed** (Swift 6, macOS 26 host, four-case
+probe):
+
+| write | notifies observers? |
+|---|---|
+| assignment of an unchanged `Equatable` value | no |
+| assignment of an unchanged non-`Equatable` value | yes |
+| assignment of a changed value | yes |
+| **in-place mutation (`_modify`), value unchanged** | **yes** |
+
+A `mutating` call is an `_modify`. So `observe(measuredBlockIndex:)` republished
+on every crossing report — including the overwhelming majority that return at the
+method's first `guard let target else { return }` because no jump is open. Every
+one of those invalidated `ReaderScrollColumn`, which builds the deliberately
+non-lazy `ReaderBlockListView`: every row re-created, every `onGeometryChange`
+probe re-armed, once per block, for as long as the reader read. That is exactly
+the cost `WP-READER-STALL-01` measured and removed.
+
+**Why nothing caught it.**
+
+- `ReaderPositionSignalTests.readerScreenDoesNotObserveThePositionItBuildsTheColumnFrom`
+  exists for this class of defect, and it is **structurally blind** to it: it
+  walks `ReaderView.body`'s reflected tree looking for a `ReaderPosition`. The
+  offending read was one level lower, in the column itself, and of a different
+  type — and what it left in the tree was an `Int` (the wash token) and a
+  `String` (the accessibility identifier), neither of which a type-directed walk
+  can distinguish from anything else.
+- `scripts/perf-budget.sh` measures decode, resolve and build. It is blind by
+  scope, and it passed.
+
+**The fix.** The open request — the cited block and its report budget, the parts
+that move per report — is `@ObservationIgnored` on the model. What is published
+is `ReaderCitationJump.Wash`: block index and arm token, `Equatable`, assigned
+(never mutated in place) and only when it has changed. The view layer never sees
+the request. And the two reads that remain moved out of the column's body into
+leaves — `ReaderCitationWashState` (a 1 pt overlay carrying the accessibility
+identifier and the wash's two-second clock) and `CitationWashLayer` (the tint,
+one per row, behind one block) — so even arming a wash re-creates a `Color.clear`
+rather than a chapter.
+
+**The guard that replaces the blind one.** `ReaderColumnObservationTests` does not
+read the view tree. It evaluates the column's `body` inside
+`withObservationTracking` and asks the framework what that body registered, which
+is the actual question; a read the body performs is a read it catches, whatever
+its type and however it is spelled.
+
+That required a structural change to make the question askable at all:
+`ScrollViewReader`'s content closure is `@escaping`, so **nothing** written
+inside it is evaluated when `ReaderScrollColumn.body` runs, and a tracking
+assertion against that body is green by construction. The column's content is now
+`ReaderScrollColumnContent`, a child that takes the one capability it needs from
+the proxy (`carryColumn`) as a closure, so a test can build it and run the body
+that ships. The suite carries a **positive control** —
+`theColumnObservesTheSeekAnchor` — which fails if the tracking registers nothing,
+so the negative assertions cannot go quietly vacuous. The first version of this
+guard was written against `ReaderScrollColumn.body` and its positive control
+failed immediately, which is how the escaping-closure blindness was found.
+
+**Red proof, measured in this worktree.** Restoring the read in the column's
+body makes `ReaderColumnObservationTests.theColumnDoesNotObserveTheCitationWash`
+red; removing `@ObservationIgnored` from the request makes
+`ReaderCraftTests.theCitationRequestIsNotObservable` red (observed:
+`(requestPublished.withLock { $0 } → true) == false`). Green after: 355 of 355
+in `ReaderFeature`.
+
+**And a correction to this section, because the second half of that proof used to
+name a different test and was false.** It read "removing `@ObservationIgnored`
+from the request makes `ReaderCraftTests.anOrdinaryScrollDoesNotPublishTheWash`
+red". Re-measured on the shipped tree — both tests run under one filter, so the
+count is visible and neither result is inferred: 2 tests ran, only the new one
+failed, and `anOrdinaryScrollDoesNotPublishTheWash` stayed **green** without the
+attribute. Observation registers and invalidates **per keypath** — that test
+reads only `citationWash`, and an `_modify` on the distinct `citationRequest`
+keypath cannot invalidate an observer that never touched `citationRequest`. So what actually held that test was the property
+split, and the attribute shipped with no check standing under it: the production
+behaviour was right, one of the two sentences claiming to have proved it was not.
+
+`theCitationRequestIsNotObservable` is the check that was missing. It reads the
+**request** — what a view reaching past the wash for the target or the report
+budget would do — inside `withObservationTracking`, then drives the noisiest
+sequence the request has: a chapter crossed block by block, a jump opened on it,
+a landing arming a wash on it. Non-vacuity is self-contained rather than borrowed
+from a separate control: the test requires that the tracked value demonstrably
+moved (`citationRequest.washedBlockIndex == target`) inside that window, so green
+can only mean "the read registered nothing", never "nothing changed". The
+attribute is now also named at its definition site, with what does and does not
+hold it.
+
+---
+
 ## FIXED defect — `READER-CHAPTER-TAIL-UNREACHABLE` (found by WP-READER-STALL-01)
 
 **Found by fixing the stall**, i.e. by being able to drive the drag for the first
@@ -784,12 +892,81 @@ production, run, and reverted:
 
 Green after each, restored: **16 of 16**.
 
-**NOT reviewed against DESIGN_LANGUAGE_SPEC.** The gutter is a visible change to
-the reading surface — every chapter in scroll mode now ends with roughly a
-column of empty page below its last block. No designer has reviewed that against
-DESIGN_LANGUAGE_SPEC, and no pixel pin or visual-QA reference covers it. It was
-sized by the reachability argument above and by nothing else. Disclosed, not
-settled.
+**NOT reviewed against DESIGN_LANGUAGE_SPEC — CLOSED by WP-READER-03.** As
+shipped by WP-READER-STALL-01 the gutter was a visible change to the reading
+surface that nobody had designed: every chapter in scroll mode ended with roughly
+a column of empty page below its last block, sized by the reachability argument
+above and by nothing else. Disclosed rather than settled, and the disclosure is
+kept here because it is what the fix was owed.
+
+WP-READER-03 paid it. The space now carries `ReaderChapterEndMark` — an asterism
+over a short rule, in the active reading theme's own tones, which is the
+typographic convention for the end of a text (DESIGN_LANGUAGE_SPEC §Reader,
+§Identity: chrome is monochrome plus one accent, and the chapter-end call to
+action stays the only affordance). It **cannot touch the row's height**: it is a
+third subview of `ReaderLastRowLayout`, and that layout computes the row from the
+gutter and the block *by index*, so the mark is not an input to `sizeThatFits` at
+all. The row's height is still
+`ReaderEndGutter.lastRowHeight(gutterHeight:lastBlockHeight:)` over
+`height(forColumnHeight:)`, the last block is placed exactly where it was, and
+every number in this section is unchanged. `ReaderEndGutterTests` and
+`ReaderPositionPathsJourneyTests` were not touched and both still hold.
+
+**Corrected once, on review — `READER-ENDMARK-OVER-PROSE`.** WP-READER-03 first
+shipped the mark as `.overlay { ReaderChapterEndMark() }` on `ReaderEndGutter`,
+centred in the gutter's own frame. `ReaderLastRowLayout` places the gutter and
+the last block **both at the row's top edge**, so that centre landed roughly
+`height(forColumnHeight:) / 2` below the last block's *top* — not below the
+block. Whenever the last block was taller than about half a column the asterism
+and its rule fell inside the block's own vertical extent; subview order draws the
+gutter first, and blocks carry no opaque background (the page colour is on the
+column), so the mark showed through **between the lines of the closing
+paragraph**. On a ~600 pt reading column the threshold is ~282 pt of last block,
+which a nine-line closing paragraph at an accessibility text size clears
+comfortably — against an acceptance that names AX3 and "no clipped/overlapping
+text".
+
+Nothing covered it: `ReaderEndGutterTests` grades the size rules at last-block
+heights of 6, 12 and 13 pt and renders nothing, and the chapter-tail render lane
+used a single short `Text` at the default size in a 300x480 frame.
+
+The mark is placed by the layout now, from the block height the layout has
+already measured, at
+`ReaderEndGutter.markTop(rowHeight:lastBlockHeight:markHeight:)`: a clearance of
+`cfSpacing48` below the block's bottom edge as an inviolable floor, a 180 pt
+reserve at the row's foot for `ChapterEndCTA` as a ceiling that gives way when
+the two conflict, and the golden section of the band between them as the resting
+place — which for a short last block is within a few points of where the centred
+overlay put it, so a short chapter's tail is unchanged. Past
+`lastBlockHeight >= height(forColumnHeight:)` the row *is* the block, there is no
+blank tail to mark, and the rule names a position past the row's bottom edge, so
+the mark is laid out beyond the end of the scroll view's content and is simply
+not seen.
+
+Two lanes, neither sufficient alone.
+`ReaderChapterEndMarkPlacementTests` runs the production rule over ten
+last-block heights from 12 pt to 1,100 pt, pins the monotonicity (the mark may
+only ever move *down* as the block grows), and asserts as a fact that the old
+centred position was inside a 380 pt block — so the sweep cannot pass on a rule
+with nothing to fix. `ReaderCraftSnapshotTests.theEndMarkStaysOffTheProseOfATallLastBlock`
+is the rendered half: it crops to the prose band of a 300 pt last block and
+requires the shipped composition to differ from the overlay composition it
+replaced. Red proof, both measured in this worktree: substituting the overlay
+composition back into the shipped case makes the two renders **bit-identical
+(0.000 %)**; reverting `markTop` to a centred position makes the placement sweep
+red at 380, 500, 696.7, 732.7 and 1,100 pt.
+
+There is still **no committed pixel reference**, deliberately: there is no
+owner-approved image to pin against, and the reader's layout moves across OS
+releases, which is the surface SNAPSHOT-01 says a bitmap must not fix. What
+covers it instead is a pair of self-consistency lanes in
+`ReaderCraftSnapshotTests`, compared in-process with nothing committed —
+`chapterTailIsDesignedRatherThanBlank` renders the shipped composition against
+the same composition with the mark left out, reserving the identical height and
+drawing nothing in it (that comparison measured **0.000 %** before the mark
+existed), `theEndMarkHasRealInk` grades the mark itself at the harness's standard
+bar, and the two tall-last-block lanes described under
+`READER-ENDMARK-OVER-PROSE` above cover where it is drawn.
 
 **What holds each half, stated as what each lane actually runs.**
 
@@ -879,12 +1056,15 @@ and the halves have different owners:
 "the reader is fixed" is therefore true, and "the central loop runs end to end"
 is not.
 
-**Two further open items** are stated where they belong rather than here: no lane
+**One further open item** is stated where it belongs rather than here: no lane
 bounds how large a chapter the now-eager column may be asked to lay out (see
-`READER-SCROLL-STALL`, "OPEN RISK"), and the end-of-chapter gutter is a visible
-change to the reading surface that no designer has reviewed and no pixel pin
-covers (see `READER-CHAPTER-TAIL-UNREACHABLE`, "NOT reviewed against
-DESIGN_LANGUAGE_SPEC").
+`READER-SCROLL-STALL`, "OPEN RISK").
+
+The second one — the end-of-chapter gutter being a visible change no designer had
+reviewed — was **closed by WP-READER-03**, which gave the space a designed mark
+without moving any number in this document (see
+`READER-CHAPTER-TAIL-UNREACHABLE`, "NOT reviewed against DESIGN_LANGUAGE_SPEC —
+CLOSED by WP-READER-03").
 
 ---
 
