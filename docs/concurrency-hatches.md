@@ -391,7 +391,7 @@ grep lane"; `scripts/concurrency-ratchet.sh` is invoked by no workflow, so the
 lane catches a new hatch only when a person or an agent runs it.
 
 What is true about the rest of `scripts/`, measured rather than generalised —
-of its 15 shell scripts, **4 are wired into workflows and 10 are not**:
+of its 15 shell scripts, **4 are wired into workflows and 11 are not**:
 
 | | Scripts |
 |---|---|
