@@ -66,6 +66,19 @@ public final class StreakModel {
 
     private let loadSlot = TaskSlot()
 
+    /// Wall-clock seam (the NET-02 pattern). Production reads the real clock;
+    /// tests drive it so "past 8 pm, before midnight" is a fact rather than a
+    /// property of when the suite happened to run.
+    @ObservationIgnored var now: @Sendable () -> Date = Date.init
+
+    /// The lock-screen countdown that OBSERVES this model (WP-LIVEACTIVITY-01).
+    ///
+    /// Observation only: it is handed the streak truth this model already
+    /// loaded and never asked for one. Replacing it with a hook whose surface
+    /// has no presenter — the default before the app target installs one —
+    /// changes nothing about streak state.
+    @ObservationIgnored public var activityHook = StreakActivityHook(surface: .shared)
+
     // MARK: Constants
 
     /// UserDefaults key storing the ISO-8601 date of the last celebration.
@@ -120,12 +133,25 @@ public final class StreakModel {
         guard case .loaded(let streak) = loadState,
               streak.currentStreak > 0 else { return false }
 
-        let today = Self.iso8601String(from: Calendar.current.startOfDay(for: Date()))
+        let instant = now()
+        let today = Self.iso8601String(from: Calendar.current.startOfDay(for: instant))
         if let lastActivity = streak.lastActivityDate, lastActivity >= today {
             return false // already read today
         }
-        let hour = Calendar.current.component(.hour, from: Date())
+        let hour = Calendar.current.component(.hour, from: instant)
         return hour >= Self.atRiskHour
+    }
+
+    /// The streak truth a lock-screen countdown may state, or `nil` when there
+    /// is none to state — not loaded, or a load that failed outright. A claim
+    /// is never made from a streak this model could not confirm.
+    public var streakActivityTruth: StreakActivityHook.Truth? {
+        guard case .loaded(let streak) = loadState else { return nil }
+        return StreakActivityHook.Truth(
+            streakDays: streak.currentStreak,
+            isAtRisk: isAtRisk,
+            deadline: Self.nextMidnight(after: now())
+        )
     }
 
     /// Milestones the user has already crossed (derived from server data or currentStreak).
@@ -160,21 +186,36 @@ public final class StreakModel {
     }
 
     private func performFetch(forceRefresh: Bool) async {
+        guard await fetchIntoState(forceRefresh: forceRefresh) else { return }
+        // Observation only, and after the state is published: the countdown
+        // follows streak truth and never creates it. A load that failed leaves
+        // no truth, which withdraws the claim rather than letting a streak
+        // nobody can confirm keep counting down (WP-LIVEACTIVITY-01).
+        activityHook.observe(streakActivityTruth, at: now())
+    }
+
+    /// Fetches the streak and publishes it.
+    ///
+    /// - Returns: whether state was published. A cancelled task — a re-trigger
+    ///   or an account switch — publishes nothing and must not reconcile the
+    ///   lock screen either, because the account it would reconcile for is gone.
+    private func fetchIntoState(forceRefresh: Bool) async -> Bool {
         do {
             let streak = try await repository.fetchStreak(forceRefresh: forceRefresh)
             // Superseded-state guard: a re-trigger / account switch cancels this
             // task via `loadSlot`. A cancelled task must not publish stale streak
             // state or fire a stale milestone celebration.
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             loadState = .loaded(streak)
             checkAndFireCelebration(streak)
         } catch let appErr as AppError {
-            if case .loaded = loadState { return }
+            if case .loaded = loadState { return true }
             loadState = .error(appErr)
         } catch {
-            if case .loaded = loadState { return }
+            if case .loaded = loadState { return true }
             loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
         }
+        return true
     }
 
     // MARK: - Celebration guard (once per calendar day)
@@ -208,6 +249,18 @@ public final class StreakModel {
     }
 
     // MARK: - Date utilities
+
+    /// Local midnight after `instant` — the moment the streak resets.
+    ///
+    /// Added a calendar DAY rather than 24 hours: on a DST boundary those are
+    /// different instants, and the wrong one is a countdown that ends an hour
+    /// early or an hour late.
+    nonisolated static func nextMidnight(after instant: Date) -> Date {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: instant)
+        return calendar.date(byAdding: .day, value: 1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(24 * 60 * 60)
+    }
 
     nonisolated static func iso8601String(from date: Date) -> String {
         let f = DateFormatter()
