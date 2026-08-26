@@ -45,6 +45,32 @@ import Persistence
 /// state that is only a `Bool` cannot satisfy it, and a view that stops being
 /// built turns it red. Nothing here rasterises anything, so this suite costs the
 /// main actor nothing and cannot starve its neighbours.
+///
+/// ## Red proof, measured rather than asserted
+///
+/// A lane written alongside the fix it guards is worth nothing until somebody
+/// has seen it fail, so it was made to. In a throwaway copy of this worktree the
+/// `!controlsModel.isFocusModeActive` guard was deleted from
+/// ``ReaderProgressHeader``, restoring exactly the shipped defect — the progress
+/// chrome drawn in both chrome states. Result, `swift test --filter
+/// ReaderImmersionChromeTests`, 5 tests:
+///
+/// - `progressChromeIsGoneInImmersion` — **red**, and on the value rather than
+///   on a `nil`: `ReadingProgressBar(readPercent: 0.0, timeLeftMinutes: 9)` was
+///   found in the immersed tree.
+/// - `completionBadgesAreGoneInImmersion` — **red**, the second child of the same
+///   header.
+/// - `progressChromeIsDrawnOutsideImmersion` — **green**, which is the point: the
+///   mutation is caught by the negative assertions and not by a positive control
+///   that would have gone red for any breakage at all.
+/// - `positionObservationSurvivesImmersion` and `chapterEndPanelFollowsTheChrome`
+///   — **green**, correctly: neither is a claim about the guard that was removed.
+///
+/// The copy and its `.build` were deleted. What is **not** claimed: the on-device
+/// half — `ReaderCraftJourneyTests` — was not run against the mutated build, so
+/// its ability to fail is argued from its own positive assertion (it requires
+/// ``JourneyRobot/progressChrome`` to exist *before* the tap) rather than
+/// observed.
 @MainActor
 @Suite("Immersion leaves the reading column alone on the page")
 struct ReaderImmersionChromeTests {
