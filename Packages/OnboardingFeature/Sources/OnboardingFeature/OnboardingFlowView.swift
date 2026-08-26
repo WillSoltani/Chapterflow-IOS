@@ -49,7 +49,10 @@ public struct OnboardingFlowView: View {
         }
         .animation(stepAnimation, value: model.currentStep)
         .overlay(alignment: .top) {
-            if model.currentStep != .welcome {
+            // Only the answering steps carry a progress indicator. The value
+            // sequence has its own page dots, and the first shelf is an arrival
+            // rather than another step to get through.
+            if progressSteps.contains(model.currentStep) {
                 progressIndicator
                     .padding(.top, 56)
                     .transition(.opacity)
@@ -70,23 +73,59 @@ public struct OnboardingFlowView: View {
 
     // MARK: Motion
 
-    private var stepTransition: AnyTransition { Self.stepTransition(reduceMotion: reduceMotion) }
-
-    private var stepAnimation: Animation? { Self.stepAnimation(reduceMotion: reduceMotion) }
-
-    /// Reduce Motion replaces the horizontal slide with a plain cross-fade.
-    static func stepTransition(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
-                removal: .move(edge: .leading).combined(with: .opacity)
-            )
+    /// The step change is where the flow's Named Transitions are actually spent,
+    /// so both seams are keyed on the step being **arrived at**.
+    ///
+    /// `.animation(_:value:)` and `.transition(_:)` are both read from the body
+    /// SwiftUI builds for the new value, so keying them on `model.currentStep`
+    /// means the insertion of `.completed` carries the milestone curve while
+    /// every other step carries the page curve. Before this, the shelf's own
+    /// `.transition` was nested inside this one on the same inserted subtree and
+    /// `shelfAnimation` had no production caller at all — the milestone curve was
+    /// asserted in a test and never reached the screen.
+    private var stepTransition: AnyTransition {
+        Self.stepTransition(arrivingAt: model.currentStep, reduceMotion: reduceMotion)
     }
 
-    /// Reduce Motion drops the step animation entirely rather than shortening it.
+    private var stepAnimation: Animation? {
+        Self.stepAnimation(arrivingAt: model.currentStep, reduceMotion: reduceMotion)
+    }
+
+    /// The transition for arriving at `step`: the first shelf is a milestone
+    /// reveal, every other step is a page move. Both are the named transitions
+    /// from ``OnboardingTransition``, which carry their own Reduce Motion
+    /// cross-fade fallback.
+    static func stepTransition(arrivingAt step: OnboardingStep, reduceMotion: Bool) -> AnyTransition {
+        step == .completed
+            ? OnboardingTransition.shelfReveal(reduceMotion: reduceMotion)
+            : OnboardingTransition.page(reduceMotion: reduceMotion)
+    }
+
+    /// The curve for arriving at `step`.
+    ///
+    /// Named tokens only: DESIGN_LANGUAGE_SPEC §Motion forbids custom curves in
+    /// feature code, and the `.easeInOut(duration: 0.35)` that used to live here
+    /// was one. `.completed` is the milestone (`Motion.celebrate` via
+    /// ``OnboardingTransition/shelfAnimation(reduceMotion:)``); everything else
+    /// is the page curve (`Motion.standard`).
+    static func stepAnimation(arrivingAt step: OnboardingStep, reduceMotion: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        return step == .completed
+            ? OnboardingTransition.shelfAnimation(reduceMotion: false)
+            : OnboardingTransition.pageAnimation(reduceMotion: false)
+    }
+
+    /// The page case of ``stepTransition(arrivingAt:reduceMotion:)`` — every step
+    /// except the first shelf. Reduce Motion replaces the horizontal slide with a
+    /// plain cross-fade.
+    static func stepTransition(reduceMotion: Bool) -> AnyTransition {
+        stepTransition(arrivingAt: .welcome, reduceMotion: reduceMotion)
+    }
+
+    /// The page case of ``stepAnimation(arrivingAt:reduceMotion:)``. Reduce
+    /// Motion drops the step animation entirely rather than shortening it.
     static func stepAnimation(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.35)
+        stepAnimation(arrivingAt: .welcome, reduceMotion: reduceMotion)
     }
 
     // MARK: Completion feedback
@@ -111,7 +150,7 @@ public struct OnboardingFlowView: View {
                     Button("Continue — Finish Setup Later") {
                         Task { await model.continueWithQueuedCompletion() }
                     }
-                    .font(.cf(.footnote))
+                    .cfTextStyle(.footnote)
                     .foregroundStyle(Color.cfAccent)
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityHint(
@@ -132,7 +171,7 @@ public struct OnboardingFlowView: View {
     private var stepView: some View {
         switch model.currentStep {
         case .welcome:
-            WelcomeStepView(model: model)
+            ValuePropSequenceView(model: model)
         case .interests:
             InterestsStepView(model: model)
         case .readingPrefs:
@@ -142,7 +181,11 @@ public struct OnboardingFlowView: View {
         case .notifications:
             NotificationsStepView(model: model)
         case .completed:
-            Color.clear
+            // Reached from the streak-setup pre-prompt, either answer. The
+            // model's `advance()` already completes onboarding from this step,
+            // so the shelf's own CTA needs no new terminal path — see
+            // ``FirstShelfView``.
+            FirstShelfView(model: model)
         }
     }
 
@@ -154,7 +197,7 @@ public struct OnboardingFlowView: View {
                 Capsule()
                     .fill(step == model.currentStep ? Color.cfAccent : Color.cfSeparator)
                     .frame(width: step == model.currentStep ? 20 : 8, height: 8)
-                    .animation(.easeInOut(duration: 0.25), value: model.currentStep)
+                    .animation(Motion.quick, value: model.currentStep)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -177,15 +220,17 @@ public struct OnboardingFlowView: View {
 struct OnboardingPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.cfHeadline)
+            .cfTextStyle(.headline)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, .cfSpacing16)
             .background(
                 Color.cfAccent.opacity(configuration.isPressed ? 0.8 : 1),
-                in: RoundedRectangle(cornerRadius: .cfRadius16)
+                // Buttons are `control` (12) on the ratified radius scale;
+                // `.cfRadius16` here was the card radius on a button.
+                in: RoundedRectangle(cornerRadius: CFCornerRadius.control)
             )
-            .animation(.easeInOut(duration: 0.1), value: configuration.isPressed)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 
@@ -195,19 +240,20 @@ struct OnboardingPrimaryButtonStyle: ButtonStyle {
 func stepHeader(icon: String, title: String, subtitle: String) -> some View {
     VStack(spacing: .cfSpacing20) {
         Image(systemName: icon)
-            .font(.system(size: 52, weight: .light))
+            .font(.cf(.display))
+            .fontWeight(.light)
             .foregroundStyle(Color.cfAccent)
             .accessibilityHidden(true)
 
         VStack(spacing: .cfSpacing8) {
             Text(title)
-                .font(.cfTitle1)
+                .font(.cf(.title))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
 
             Text(subtitle)
-                .font(.cfCallout)
-                .foregroundStyle(.secondary)
+                .font(.cf(.callout))
+                .foregroundStyle(Color.cfContentSecondary)
                 .multilineTextAlignment(.center)
         }
     }
@@ -218,6 +264,7 @@ func stepHeader(icon: String, title: String, subtitle: String) -> some View {
 func continueButton(
     label: String,
     isEnabled: Bool,
+    identifier: String,
     action: @escaping () -> Void
 ) -> some View {
     Button(action: action) {
@@ -226,7 +273,8 @@ func continueButton(
     .buttonStyle(OnboardingPrimaryButtonStyle())
     .opacity(isEnabled ? 1 : 0.4)
     .disabled(!isEnabled)
-    .animation(.easeInOut(duration: 0.2), value: isEnabled)
+    .animation(Motion.quick, value: isEnabled)
+    .accessibilityIdentifier(identifier)
     .accessibilityLabel(label)
     .accessibilityHint(isEnabled ? "" : "Make a selection to continue")
 }
@@ -239,14 +287,15 @@ struct OnboardingFlowPreviewContainer: View {
 
     var body: some View {
         let defaults = UserDefaults(suiteName: "preview-onboarding")!
-        let container = OnboardingFlowView(
+        let model = OnboardingModel(
             preferences: AppPreferences(defaults: defaults),
             repository: MockOnboardingRepository(),
             goalStore: DailyGoalStore(defaults: defaults),
             draftStore: OnboardingDraftStore(store: KeyValueStore(defaults: defaults)),
             workPermit: SessionWorkPermit()
         )
-        container
+        model.currentStep = step
+        return OnboardingFlowView(model: model)
     }
 }
 

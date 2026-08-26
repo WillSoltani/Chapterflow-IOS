@@ -77,7 +77,12 @@ public final class OnboardingModel {
     @ObservationIgnored private let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
     @ObservationIgnored private let reminderSink: (any OnboardingReminderSink)?
-    @ObservationIgnored private let requestNotificationAuthorization: @Sendable () async -> Bool
+
+    /// Owns the one-shot system notification dialog — see
+    /// ``NotificationPromptCoordinator``. The flow never calls
+    /// `UNUserNotificationCenter` itself, so "the pre-prompt comes first" is a
+    /// rule with an owner rather than a convention each call site keeps.
+    @ObservationIgnored private let promptCoordinator: NotificationPromptCoordinator
 
     // MARK: Init
 
@@ -101,7 +106,9 @@ public final class OnboardingModel {
         self.workPermit = workPermit
         self.analytics = analytics
         self.reminderSink = reminderSink
-        self.requestNotificationAuthorization = requestNotificationAuthorization
+        self.promptCoordinator = NotificationPromptCoordinator(
+            requestSystemAuthorization: requestNotificationAuthorization
+        )
 
         // Seed from persisted stores so the user sees their last-saved values.
         self.readingTone = preferences.readingTone
@@ -233,14 +240,75 @@ public final class OnboardingModel {
         await completeOnboarding(ticket: ticket)
     }
 
+    // MARK: Notification pre-prompt (streak setup)
+
+    /// The user's answer to ChapterFlow's own reminder ask.
+    public var notificationPrePromptDecision: NotificationPrePromptDecision {
+        promptCoordinator.decision
+    }
+
+    /// `true` when an accepted pre-prompt still owes its system dialog.
+    ///
+    /// The flow reads this to decide whether the closing tap has to spend the
+    /// one-shot dialog, so the decision is never taken by a view guessing.
+    public var owesSystemNotificationPrompt: Bool { promptCoordinator.owesSystemPrompt }
+
+    /// How many times the system dialog has been requested, for tests and for
+    /// the flow's own guard. Zero after a decline, by construction.
+    public var systemNotificationPromptRequestCount: Int {
+        promptCoordinator.systemPromptRequestCount
+    }
+
+    /// Accepts the pre-prompt at streak setup and moves on to the first shelf.
+    ///
+    /// Accepting records the intent; it does **not** spend the system dialog
+    /// yet. The two are separated so a run killed between this screen and the
+    /// next comes back with an install whose one-shot dialog is still unspent —
+    /// the alternative burns it on a decision the user never finished making.
+    public func acceptNotificationPrePrompt() {
+        guard let ticket = try? workPermit.begin() else { return }
+        promptCoordinator.accept()
+        moveToStep(.completed, ticket: ticket)
+    }
+
+    /// Declines the pre-prompt at streak setup and moves on to the first shelf.
+    ///
+    /// Spends nothing: the system dialog stays available for a later, better
+    /// moment, which is the entire reason the pre-prompt exists. The answer is
+    /// recorded as an explicit "no reminders" so the reminder sink is told —
+    /// the same wire ``skip()`` uses from this step.
+    public func declineNotificationPrePrompt() {
+        guard let ticket = try? workPermit.begin() else { return }
+        promptCoordinator.decline()
+        try? workPermit.commit(ticket) {
+            notificationsAuthorized = false
+        }
+        moveToStep(.completed, ticket: ticket)
+    }
+
     /// Requests iOS notification authorization and then finishes the flow.
-    /// Must be called from the Notifications step.
+    ///
+    /// The accept-and-finish path: it is what the closing tap does for a user
+    /// who said yes at streak setup, so the system dialog is spent at the
+    /// moment they commit to entering the app rather than two screens earlier.
+    /// It records the acceptance itself, so a caller that reaches it without a
+    /// prior ``acceptNotificationPrePrompt()`` still cannot bypass the rule —
+    /// the pre-prompt is what this method *is*.
+    ///
+    /// A `nil` verdict means the dialog was not shown (already spent, or
+    /// declined). `notificationsAuthorized` is then left exactly as it was:
+    /// "not shown" is unknown, never a refusal the user did not give.
+    ///
+    /// A decline already on the record is **not** overwritten here. Only an
+    /// explicit tap on the pre-prompt's accept control may do that, so no
+    /// finishing path can turn a "not now" into a system dialog by accident.
     public func requestNotificationsAndAdvance() async {
         guard !completionState.isSaving else { return }
         guard let ticket = try? workPermit.begin() else { return }
-        let granted = await requestNotificationAuthorization()
+        if promptCoordinator.decision == .unanswered { promptCoordinator.accept() }
+        let granted = await promptCoordinator.requestSystemAuthorizationIfPermitted()
         guard (try? workPermit.validate(ticket)) != nil else { return }
-        notificationsAuthorized = granted
+        if let granted { notificationsAuthorized = granted }
         await completeOnboarding(ticket: ticket)
     }
 

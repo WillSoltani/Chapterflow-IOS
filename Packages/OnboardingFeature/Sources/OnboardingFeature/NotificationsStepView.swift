@@ -1,47 +1,69 @@
 import SwiftUI
 import DesignSystem
 
-// MARK: - Notifications step
+// MARK: - Streak setup: the notification pre-prompt
 
-/// ### What this step may promise (WP-ONB-02, AGENTS §3)
+/// Streak setup, and the only place ChapterFlow asks about notifications.
 ///
-/// The answer collected here is real: it reaches
-/// ``OnboardingReminderSink`` → `NotificationSettingsModel`, which persists
-/// `readingReminderTime` / `readingReminderEnabled`, syncs them to the account,
-/// and shows them on the Notification Settings screen. Tapping the primary
-/// button really does request iOS notification authorization.
+/// ### Why this screen is a pre-prompt (WP-ONB-03 acceptance 3)
+///
+/// `UNUserNotificationCenter.requestAuthorization` can be answered once per
+/// install. A "Don't Allow" there is final from inside the app. So the product
+/// ask lives here — right after the user has chosen a daily goal and a reminder
+/// time, where the request has an obvious reason — and the system dialog is
+/// spent only on someone who has already said yes. Declining here spends
+/// nothing: ``NotificationPromptCoordinator`` owns that rule and
+/// `NotificationPrePromptTests` asserts it against the coordinator rather than
+/// against this view, because a view's branch is not a guarantee.
+///
+/// ### What this screen may promise (WP-ONB-02, AGENTS §3)
+///
+/// The answer collected here is real: it reaches ``OnboardingReminderSink`` →
+/// `NotificationSettingsModel`, which persists `readingReminderTime` /
+/// `readingReminderEnabled`, syncs them to the account, and shows them on the
+/// Notification Settings screen.
 ///
 /// What the app cannot currently do is *deliver*.
 /// `LocalNotificationScheduler.scheduleReadingReminder` is reachable only via
 /// `reschedule(input:)`, which has no production caller — the P9.3 wiring note
 /// in `NotificationsFeature.swift` is an unexecuted instruction — so no daily
-/// `UNCalendarNotificationTrigger` is created on any current path.
-///
-/// The copy below therefore describes the preference write it performs and says
-/// plainly that delivery is not switched on yet, the same standard
-/// ``ReadingPrefsStepView`` applies to the reading-order answer. It previously
-/// claimed "we'll remind you before midnight" and "We remind you at the time you
-/// chose", neither of which the app can keep.
+/// `UNCalendarNotificationTrigger` is created on any current path. The copy
+/// below therefore describes the preference write it performs and says plainly
+/// that delivery is not switched on yet.
 struct NotificationsStepView: View {
     @Bindable var model: OnboardingModel
 
     var body: some View {
+        // Scrolls only when it does not fit, with both answers pinned below the
+        // scroll region and the `Spacer`s outside the candidate — see
+        // ``FirstShelfView`` for why that placement is load-bearing. A decline
+        // the user cannot reach is not a choice, and the one-shot system dialog
+        // is what sits behind the other button.
         VStack(spacing: 0) {
             Spacer(minLength: .cfSpacing64)
 
-            heroSection
+            ViewThatFits(in: .vertical) {
+                explanation
+                ScrollView { explanation }
+            }
 
-            Spacer()
-
-            benefitsList
-
-            Spacer()
+            Spacer(minLength: .cfSpacing32)
 
             actions
                 .padding(.horizontal, .cfSpacing24)
                 .padding(.bottom, .cfSpacing40)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding-streak-preprompt")
+    }
+
+    /// The scrolling region: what the pre-prompt is asking for, and why.
+    private var explanation: some View {
+        VStack(spacing: .cfSpacing32) {
+            heroSection
+
+            benefitsList
+        }
     }
 
     // MARK: Sections
@@ -53,21 +75,23 @@ struct NotificationsStepView: View {
                     .fill(Color.cfAccent.opacity(0.1))
                     .frame(width: 100, height: 100)
 
-                Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 44, weight: .light))
+                Image(systemName: "bell.badge")
+                    .font(.cf(.titleXL))
+                    .fontWeight(.light)
                     .foregroundStyle(Color.cfAccent)
             }
             .accessibilityHidden(true)
 
             VStack(spacing: .cfSpacing12) {
-                Text("Stay on track")
-                    .font(.cfLargeTitle)
+                Text("Keep your streak")
+                    .cfTextStyle(.titleXL)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("Pick the time you want to read each day\nand we'll save it as your reminder.")
-                    .font(.cfBody)
-                    .foregroundStyle(.secondary)
+                Text("Want a daily nudge at the time you just picked?")
+                    .cfTextStyle(.body)
+                    .foregroundStyle(Color.cfContentSecondary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, .cfSpacing32)
@@ -96,8 +120,8 @@ struct NotificationsStepView: View {
             // yet, so claiming a daily notification here would be a promise the
             // app cannot keep.
             Text("Daily reminders aren't sending yet — your time is saved and ready for them.")
-                .font(.cfFootnote)
-                .foregroundStyle(.secondary)
+                .cfTextStyle(.footnote)
+                .foregroundStyle(Color.cfContentSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, .cfSpacing32)
@@ -106,26 +130,26 @@ struct NotificationsStepView: View {
     private var actions: some View {
         VStack(spacing: .cfSpacing12) {
             Button {
-                Task { await model.requestNotificationsAndAdvance() }
+                model.acceptNotificationPrePrompt()
             } label: {
-                Label("Enable Reminders", systemImage: "bell.badge")
-                    .frame(maxWidth: .infinity)
+                Text("Yes, Remind Me").frame(maxWidth: .infinity)
             }
             .buttonStyle(OnboardingPrimaryButtonStyle())
-            .accessibilityLabel(
-                "Enable Reminders — allow notifications and save your daily reading time"
-            )
+            .accessibilityIdentifier("onboarding-preprompt-accept")
+            .accessibilityLabel("Yes, remind me — iOS will ask for permission next")
 
-            // Skipping is truthful about its cost: no daily reminder is
-            // scheduled, and the flow says where to change that later.
+            // Declining is truthful about its cost — no daily reminder — and
+            // about what it does not cost: iOS is not asked, so the permission
+            // is still there to grant later from Settings.
             Button {
-                Task { await model.skip() }
+                model.declineNotificationPrePrompt()
             } label: {
                 Text("Not Now — No Daily Reminder")
-                    .font(.cf(.footnote))
-                    .foregroundStyle(.secondary)
+                    .cfTextStyle(.footnote)
+                    .foregroundStyle(Color.cfContentSecondary)
                     .frame(minWidth: 44, minHeight: 44)
             }
+            .accessibilityIdentifier("onboarding-preprompt-decline")
             .accessibilityLabel("Not now. Finish setup without a daily reminder.")
             .accessibilityHint("You can turn reminders on later in Settings.")
         }
@@ -136,23 +160,22 @@ struct NotificationsStepView: View {
 
 private struct NotificationBenefit: View {
     let icon: String
-    let title: String
-    let subtitle: String
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
 
     var body: some View {
         HStack(spacing: .cfSpacing16) {
             Image(systemName: icon)
-                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Color.cfAccent)
                 .frame(width: .cfIconMedium)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: .cfSpacing4) {
                 Text(title)
-                    .font(.cfHeadline)
+                    .cfTextStyle(.headline)
                 Text(subtitle)
-                    .font(.cfFootnote)
-                    .foregroundStyle(.secondary)
+                    .cfTextStyle(.footnote)
+                    .foregroundStyle(Color.cfContentSecondary)
             }
         }
     }
@@ -160,16 +183,16 @@ private struct NotificationBenefit: View {
 
 // MARK: - Previews
 
-#Preview("Notifications — light") {
+#Preview("Streak pre-prompt — light") {
     OnboardingFlowPreviewContainer(step: .notifications)
 }
 
-#Preview("Notifications — dark") {
+#Preview("Streak pre-prompt — dark") {
     OnboardingFlowPreviewContainer(step: .notifications)
         .preferredColorScheme(.dark)
 }
 
-#Preview("Notifications — XXL type") {
+#Preview("Streak pre-prompt — XXL type") {
     OnboardingFlowPreviewContainer(step: .notifications)
         .dynamicTypeSize(.accessibility3)
 }

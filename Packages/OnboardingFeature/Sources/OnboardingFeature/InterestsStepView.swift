@@ -36,7 +36,8 @@ struct InterestsStepView: View {
 
             continueButton(
                 label: "Continue",
-                isEnabled: !model.selectedInterestIds.isEmpty
+                isEnabled: !model.selectedInterestIds.isEmpty,
+                identifier: "onboarding-interests-continue"
             ) {
                 Task { await model.advance() }
             }

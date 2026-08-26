@@ -521,6 +521,17 @@
         }
       }
     },
+    "%lld minutes a day" : {
+      "comment" : "The user's daily reading goal on the first-run summary. The number is 10, 20 or 30.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld minutes a day"
+          }
+        }
+      }
+    },
     "%lld minutes per day" : {
       "localizations" : {
         "en" : {
@@ -2063,6 +2074,17 @@
         }
       }
     },
+    "Chapter by chapter, minute by minute. Your progress is yours and it stays with you." : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chapter by chapter, minute by minute. Your progress is yours and it stays with you."
+          }
+        }
+      }
+    },
     "Chapter complete — nice work!" : {
       "localizations" : {
         "en" : {
@@ -3120,6 +3142,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Daily reading time chart. %@"
+          }
+        }
+      }
+    },
+    "Daily reminder saved — reminders aren't sending yet." : {
+      "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily reminder saved — reminders aren't sending yet."
           }
         }
       }
@@ -4275,6 +4308,17 @@
         }
       }
     },
+    "Every chapter ends in a quiz, and what you get wrong comes back for review." : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every chapter ends in a quiz, and what you get wrong comes back for review."
+          }
+        }
+      }
+    },
     "Everything you have done on this device has synced." : {
       "localizations" : {
         "en" : {
@@ -5357,6 +5401,17 @@
         }
       }
     },
+    "Keep your streak" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep your streak"
+          }
+        }
+      }
+    },
     "Kept, not readable" : {
       "localizations" : {
         "en" : {
@@ -5443,6 +5498,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Learn More From\nEvery Book"
+          }
+        }
+      }
+    },
+    "Learn more from every book" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Learn more from every book"
           }
         }
       }
@@ -5997,6 +6063,17 @@
         }
       }
     },
+    "No daily reminder. You can turn one on in Settings." : {
+      "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No daily reminder. You can turn one on in Settings."
+          }
+        }
+      }
+    },
     "No downloaded books" : {
       "localizations" : {
         "en" : {
@@ -6133,6 +6210,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No tags"
+          }
+        }
+      }
+    },
+    "Non-fiction, rewritten into chapters you can actually finish — at the depth you choose." : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non-fiction, rewritten into chapters you can actually finish — at the depth you choose."
+          }
+        }
+      }
+    },
+    "None picked — the library opens on everything." : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None picked — the library opens on everything."
           }
         }
       }
@@ -7901,6 +8000,17 @@
         }
       }
     },
+    "Remember what you read" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remember what you read"
+          }
+        }
+      }
+    },
     "Remind me at" : {
       "localizations" : {
         "en" : {
@@ -8531,6 +8641,17 @@
         }
       }
     },
+    "Saved to your account, ready when you open the library." : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved to your account, ready when you open the library."
+          }
+        }
+      }
+    },
     "Saved under another account" : {
       "localizations" : {
         "en" : {
@@ -8617,6 +8738,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Score: %lld percent"
+          }
+        }
+      }
+    },
+    "Screen %lld of %lld" : {
+      "comment" : "VoiceOver position in the first-run value-prop sequence. First number is the current screen, second is the total.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen %1$lld of %2$lld"
           }
         }
       }
@@ -9232,11 +9364,23 @@
       }
     },
     "Start Reading" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Start Reading"
+          }
+        }
+      }
+    },
+    "Start Reading — finish setup and open the library" : {
+      "comment" : "VoiceOver label for the button that finishes first-run setup. [owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Reading — finish setup and open the library"
           }
         }
       }
@@ -10191,6 +10335,17 @@
         }
       }
     },
+    "This becomes your daily reminder setting." : {
+      "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This becomes your daily reminder setting."
+          }
+        }
+      }
+    },
     "This book has custom settings. Resetting will apply your global defaults from Settings." : {
       "localizations" : {
         "en" : {
@@ -10397,6 +10552,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Top tier achieved"
+          }
+        }
+      }
+    },
+    "Topics" : {
+      "comment" : "Section label above the topics the user chose during onboarding. [owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Topics"
           }
         }
       }
@@ -10841,6 +11007,28 @@
         }
       }
     },
+    "Want a daily nudge at the time you just picked?" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Want a daily nudge at the time you just picked?"
+          }
+        }
+      }
+    },
+    "Watch it add up" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watch it add up"
+          }
+        }
+      }
+    },
     "We could not check what is downloaded on this device." : {
       "localizations" : {
         "en" : {
@@ -11167,6 +11355,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Write your reflection here"
+          }
+        }
+      }
+    },
+    "Yes, Remind Me" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes, Remind Me"
+          }
+        }
+      }
+    },
+    "Yes, remind me — iOS will ask for permission next" : {
+      "comment" : "VoiceOver label for the pre-prompt's accept button. The second clause is NOT owner-tunable: it tells the user the system permission dialog follows.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes, remind me — iOS will ask for permission next"
           }
         }
       }
@@ -11601,6 +11811,17 @@
         }
       }
     },
+    "Your topics are set" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your topics are set"
+          }
+        }
+      }
+    },
     "^[%lld capture](inflect: true) saved to ChapterFlow" : {
       "localizations" : {
         "en" : {
@@ -11907,6 +12128,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iOS Permission"
+          }
+        }
+      }
+    },
+    "iOS will ask you to allow notifications next." : {
+      "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS will ask you to allow notifications next."
           }
         }
       }

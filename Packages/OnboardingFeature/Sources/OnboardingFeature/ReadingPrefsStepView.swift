@@ -50,7 +50,11 @@ struct ReadingPrefsStepView: View {
 
             Spacer(minLength: 0)
 
-            continueButton(label: "Continue", isEnabled: true) {
+            continueButton(
+                label: "Continue",
+                isEnabled: true,
+                identifier: "onboarding-reading-prefs-continue"
+            ) {
                 Task { await model.advance() }
             }
             .padding(.horizontal, .cfSpacing24)

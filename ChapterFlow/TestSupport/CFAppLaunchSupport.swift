@@ -33,6 +33,7 @@ enum CFAppLaunchSupport {
     private static let failStorageOnceKey = "CF_BOOTSTRAP_FAIL_STORAGE_ONCE"
     private static let failSessionKey = "CF_BOOTSTRAP_FAIL_SESSION"
     private static let resetAccountStateKey = "CF_UITEST_RESET_ACCOUNT_STATE"
+    private static let firstRunKey = "CF_UITEST_FIRST_RUN"
 
     static func applyUITestOverrides() {
         let env = ProcessInfo.processInfo.environment
@@ -112,6 +113,16 @@ enum CFAppLaunchSupport {
     /// Marks onboarding complete in the exact account-scoped store used by the
     /// fixed hermetic session. Configuration must be resolved and validated first
     /// so the derived storage namespace matches the real `SessionScope` graph.
+    ///
+    /// **`CF_UITEST_FIRST_RUN` opts out of the seeding.** This flag is what
+    /// makes the first-run flow reachable from a UI test at all: without it
+    /// every hermetic launch declares onboarding already complete, so the first
+    /// thirty seconds of the product — the value sequence, the streak
+    /// pre-prompt, the first shelf — is a stretch no lane in this target had
+    /// ever walked (WP-ONB-03). It is gated on exactly the same hermetic bypass
+    /// as the seeding it suppresses, so it cannot change a normal launch, and it
+    /// only *withholds* a write — it never fabricates state, and the flow it
+    /// exposes is the production one.
     @MainActor
     static func seedHermeticAccountPreferencesIfNeeded(
         config: AppConfig,
@@ -119,6 +130,7 @@ enum CFAppLaunchSupport {
         defaults: UserDefaults? = UserDefaults(suiteName: AppGroup.identifier)
     ) {
         guard environment[invalidConfigurationKey] != "1",
+              environment[firstRunKey] != "1",
               SessionManager.isHermeticUITestBypass(environment: environment),
               case let .valid(validatedConfig) = config.validate() else {
             return
