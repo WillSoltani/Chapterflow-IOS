@@ -19,13 +19,14 @@ targets (test targets under `Tests/` are out of scope). Produced by
   `@unchecked Sendable`) in `Packages/*/Sources`. This audit **removed 13**
   `nonisolated(unsafe)` task-storage hatches by routing them through one shared
   holder.
-- Per AGENTS.md §9, every **KEEP** hatch carries a `// concurrency-invariant:`
-  comment stating its synchronization invariant. Hatches in this audit's four
-  write roots (`CoreKit`, `EngagementFeature`, `PaywallFeature`, `AuthKit`)
-  had that annotation added or confirmed by this WP. Hatches in other packages
-  are inventoried here with their disposition; refreshing their invariant
-  comments is deferred to the package owner (out of this WP's write
-  scope) — most already carry an equivalent rationale comment.
+- Per AGENTS.md §9, a **KEEP** hatch should carry a `// concurrency-invariant:`
+  comment at its declaration. Measured, not assumed: **17** of the 46 carry that
+  literal annotation, **25** carry an equivalent prose rationale instead, and
+  **4** carry no comment at all (named in the close-out section below). Hatches
+  in this audit's four write roots (`CoreKit`, `EngagementFeature`,
+  `PaywallFeature`, `AuthKit`) had the annotation added or confirmed by this WP.
+  Annotating the rest means editing a dozen other packages, which is outside
+  this WP's write scope; all 46 are inventoried here regardless.
 
 ## Counting method
 
@@ -194,10 +195,12 @@ their `// concurrency-invariant:` annotations is deferred to the owner.
 | `SettingsFeature/SettingsRepository.swift` (`FakeSettingsRepository`) | Fake repo in Sources | KEEP — test/preview-support |
 | `SocialFeature/Safety/NudgeRateLimiter.swift` (`NudgeRateLimiter`) | Rate limiter | KEEP — internal synchronization |
 | `SyncEngine/SyncStatus.swift` (`SyncStatus`) | Main-actor-observed status | KEEP — reads on `@MainActor`; documented in file |
-| `AIFeature/Audio/AudioPlayer.swift` (`timeObserverToken`) | AVPlayer time-observer token reachable from `deinit` | KEEP — owned by **WP-AUDIO-02** (observer-balance guard); out of this WP's scope |
+| `AIFeature/Audio/AudioPlayer.swift` (`timeObserverToken`) | AVPlayer time-observer token reachable from `deinit` | KEEP — the token must be reachable from a nonisolated `deinit` or AVFoundation traps on a live observer. The balance it depends on is now pinned by `AudioObserverBalanceTests` (see the close-out below) |
 
-> Note: `AIFeature`, `Networking`, and `SyncEngine` clock seams are explicitly
-> out of this WP's scope (owned by WP-AUDIO-02 / WP-NET-02 / WP-SYNC-03).
+> Note: the `Networking` and `SyncEngine` clock seams are out of this WP's
+> scope (owned by WP-NET-02 / WP-SYNC-03). `AIFeature`'s time-observer token was
+> too, until this WP's close-out took the PR #105 balance guard that
+> acceptance 3 asks for; the hatch itself stays.
 
 ### App, widget and extension targets — KEEP
 
@@ -294,6 +297,29 @@ teardown release each turn the corresponding assertion red. The un-slotted
 listener fails on the wait's own deadline in 5 s; `.timeLimit` alone would not
 have caught it, because a `withCheckedContinuation` does not answer
 cancellation.
+
+### Annotation coverage — measured
+
+Acceptance 1 asks for a documented invariant per hatch. Both halves were
+measured rather than assumed:
+
+| | Count |
+|---|---|
+| Literal `// concurrency-invariant:` at the declaration | 17 |
+| Equivalent prose rationale at the declaration | 25 |
+| **No comment at all** | **4** |
+| Row in this inventory | 46 / 46 |
+
+The four with nothing, and the package that owns each:
+
+- `LibraryFeature/Artwork/BookArtworkLoader.swift` — `BookArtworkTransport`
+- `LibraryFeature/Artwork/BookArtworkLoader.swift` — `BookArtworkSessionDelegate`
+- `ChapterFlow/TestSupport/CFStubURLProtocol.swift` — `DelayedDeliveryOperation`
+- `ChapterflowWidgets/ReadingSessionLiveActivity.swift` — `sampleAudioAttributes`
+
+Each has a disposition row above. Annotating them in place means editing
+`LibraryFeature`, the app host and the widget target, none of which is a write
+root for this package — so the gap is named here rather than papered over.
 
 ### Known gap, not closed here
 
