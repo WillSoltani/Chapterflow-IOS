@@ -723,11 +723,35 @@ so the negative assertions cannot go quietly vacuous. The first version of this
 guard was written against `ReaderScrollColumn.body` and its positive control
 failed immediately, which is how the escaping-closure blindness was found.
 
-**Red proof, measured in this worktree.** Removing `@ObservationIgnored` from the
-request makes `ReaderCraftTests.anOrdinaryScrollDoesNotPublishTheWash` red;
-restoring the read in the column's body makes
-`ReaderColumnObservationTests.theColumnDoesNotObserveTheCitationWash` red. Green
-after: 354 of 354 in `ReaderFeature`.
+**Red proof, measured in this worktree.** Restoring the read in the column's
+body makes `ReaderColumnObservationTests.theColumnDoesNotObserveTheCitationWash`
+red; removing `@ObservationIgnored` from the request makes
+`ReaderCraftTests.theCitationRequestIsNotObservable` red (observed:
+`(requestPublished.withLock { $0 } → true) == false`). Green after: 355 of 355
+in `ReaderFeature`.
+
+**And a correction to this section, because the second half of that proof used to
+name a different test and was false.** It read "removing `@ObservationIgnored`
+from the request makes `ReaderCraftTests.anOrdinaryScrollDoesNotPublishTheWash`
+red". Re-measured on the shipped tree — both tests run under one filter, so the
+count is visible and neither result is inferred: 2 tests ran, only the new one
+failed, and `anOrdinaryScrollDoesNotPublishTheWash` stayed **green** without the
+attribute. Observation registers and invalidates **per keypath** — that test
+reads only `citationWash`, and an `_modify` on the distinct `citationRequest`
+keypath cannot invalidate an observer that never touched `citationRequest`. So what actually held that test was the property
+split, and the attribute shipped with no check standing under it: the production
+behaviour was right, one of the two sentences claiming to have proved it was not.
+
+`theCitationRequestIsNotObservable` is the check that was missing. It reads the
+**request** — what a view reaching past the wash for the target or the report
+budget would do — inside `withObservationTracking`, then drives the noisiest
+sequence the request has: a chapter crossed block by block, a jump opened on it,
+a landing arming a wash on it. Non-vacuity is self-contained rather than borrowed
+from a separate control: the test requires that the tracked value demonstrably
+moved (`citationRequest.washedBlockIndex == target`) inside that window, so green
+can only mean "the read registered nothing", never "nothing changed". The
+attribute is now also named at its definition site, with what does and does not
+hold it.
 
 ---
 

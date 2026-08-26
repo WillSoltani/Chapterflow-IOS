@@ -117,6 +117,13 @@ public final class ReaderControlsModel {
     /// is a full rebuild of every row and every geometry probe per block
     /// (`READER-WASH-WEDGE`, docs/PerfBudget.md). Nothing renders from it; what
     /// renders is ``citationWash``.
+    ///
+    /// **What holds the attribute, precisely.**
+    /// `ReaderCraftTests.theCitationRequestIsNotObservable` — and only that
+    /// test. Observation registers per keypath, so the tests that read
+    /// ``citationWash`` stay green with the attribute removed (measured); they
+    /// are held by the property split, not by this line. Run that one before
+    /// touching it.
     @ObservationIgnored private(set) var citationRequest = ReaderCitationJump()
 
     /// The armed citation wash — the **only** part of a citation jump the view

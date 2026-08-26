@@ -339,6 +339,65 @@ struct ReaderCitationJumpTests {
             "arming the wash published nothing — this lane proves nothing"
         )
     }
+
+    /// **`READER-WASH-WEDGE`, the attribute half** — which the test above does
+    /// not grade, and was once claimed to.
+    ///
+    /// docs/PerfBudget.md offered "removing `@ObservationIgnored` from the
+    /// request makes `anOrdinaryScrollDoesNotPublishTheWash` red" as the red
+    /// proof for that attribute. Re-measured in this worktree: it does not. That
+    /// test stays green, because Observation registers and invalidates **per
+    /// keypath** — it reads only ``ReaderControlsModel/citationWash``, and an
+    /// `_modify` on the distinct ``ReaderControlsModel/citationRequest`` keypath
+    /// cannot invalidate an observer that never touched it. The property split
+    /// alone carries that test, so the attribute shipped with nothing standing
+    /// under it.
+    ///
+    /// This is what stands under it, and it is not a duplicate: it reads the
+    /// request itself, which is what a view reaching past the wash for the
+    /// target or the budget would do. With the attribute that read registers
+    /// nothing and the noisiest sequence the request has — a chapter crossed
+    /// block by block, a jump opened on it, a landing arming a wash on it —
+    /// stays silent. Without it, the first block crossed invalidates that
+    /// reader, and the wedge's door is open again.
+    @MainActor
+    @Test("the citation request is outside the observable surface entirely")
+    func theCitationRequestIsNotObservable() throws {
+        let model = try ReaderCraftFixtures.controlsModel(suite: "craft.citation.request")
+        try #require(model.blocks.count > 2, "the fixture must have blocks to cross")
+
+        let requestPublished = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.citationRequest
+        } onChange: {
+            requestPublished.withLock { $0 = true }
+        }
+
+        for index in 1 ..< model.blocks.count {
+            model.reportVisibleTopBlock(index)
+        }
+        let target = 0
+        try #require(
+            abs(model.currentTopBlockIndex - target) > ReaderCitationJump.paragraphTolerance,
+            "the reader must be far enough away that the jump has a landing to wait for"
+        )
+        model.jumpToCitation(blockIndex: target)
+        model.reportVisibleTopBlock(target)
+
+        // Not vacuous, and self-contained: the tracked property demonstrably
+        // moved inside the window above — `observe` ran once per block crossed,
+        // the jump opened a request on it, and the landing armed a wash on it.
+        // A green here is therefore "the read registered nothing", never "the
+        // value never changed".
+        try #require(
+            model.citationRequest.washedBlockIndex == target,
+            "the request never moved, so this run measured nothing"
+        )
+        #expect(
+            requestPublished.withLock { $0 } == false,
+            "reading the citation request registers an observation — the attribute is gone"
+        )
+    }
 }
 
 // MARK: - Motion
