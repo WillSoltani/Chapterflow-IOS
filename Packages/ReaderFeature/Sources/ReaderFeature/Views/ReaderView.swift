@@ -212,7 +212,17 @@ public struct ReaderView: View {
                     navModel: navModel
                 )
             }
-            if readerModel.showQuizCTA && !readerModel.isLoopComplete {
+            // Gone in immersion, with the rest of the chrome: it is a floating
+            // panel of controls, and it occupies the same bottom slot the
+            // toolbar does — so leaving it up would both break
+            // DESIGN_LANGUAGE_SPEC §Reader's *"hide chrome (nav bar, progress,
+            // controls)"* and cover the one affordance immersion leaves behind,
+            // `ReaderControlSurface.focusModeHint`. A reader who reaches the end
+            // of a chapter while immersed taps once and gets it, which is the
+            // same tap that gets them everything else back.
+            if readerModel.showQuizCTA
+                && !readerModel.isLoopComplete
+                && !controlsModel.isFocusModeActive {
                 ChapterEndCTA(
                     chapterTitle: chapterTitle,
                     onTakeQuiz: readerModel.onTakeQuiz,

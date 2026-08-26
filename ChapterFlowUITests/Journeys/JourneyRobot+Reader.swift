@@ -411,8 +411,36 @@ extension JourneyRobot {
     /// Judged on the position scrubber, which lives in `ReaderToolbar`: it is
     /// the control immersion removes, and it is the one the position journeys
     /// already read, so "the chrome is up" means the same thing in both files.
+    ///
+    /// Deliberately **not** widened to also require ``progressChrome``. Callers
+    /// assert this both ways, and a conjunction is weaker on the negative side:
+    /// `!(toolbar && progress)` is satisfied by either one leaving, which is
+    /// exactly the half-done immersion WP-READER-03 round 3 fixed. The two are
+    /// asserted separately instead, so each has to be true on its own.
     var isChromeVisible: Bool {
         positionScrubber.exists
+    }
+
+    /// The reader's progress chrome — `ReadingProgressBar`, the thin line at the
+    /// top of the page with the minutes-left label under it.
+    ///
+    /// This is the chrome the toolbar does not contain, and it is the piece that
+    /// immersion used to leave on screen: DESIGN_LANGUAGE_SPEC §Reader hides
+    /// *"chrome (nav bar, progress, controls)"* in immersion and shows the
+    /// progress line *"while chrome visible"*, and until round 3 the reader hid
+    /// the navigation bar, the status bar and the toolbar and kept drawing this.
+    /// No lane could see it — `ReaderCraftSnapshotTests` compares
+    /// `ReaderControlSurface`, which the progress chrome is not part of, and
+    /// ``isChromeVisible`` reads the toolbar.
+    ///
+    /// Asked for by identifier rather than by label: the bar's accessibility
+    /// label is the read percentage and moves with every block the reader
+    /// crosses, so a label query would be matching on a string the product is
+    /// busy changing.
+    var progressChrome: XCUIElement {
+        app.descendants(matching: .any)
+            .matching(identifier: "reader-progress-bar")
+            .firstMatch
     }
 
     /// Taps the middle of the reading page — `ReaderTapZone.center`.

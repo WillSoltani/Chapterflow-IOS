@@ -6,8 +6,10 @@ import Persistence
 /// The complete reader experience: content + auto-hiding controls.
 ///
 /// Wraps the chapter content in either a continuous scroll view or a paginated
-/// tab view, and overlays `ReaderToolbar` at the bottom. Tapping anywhere on
-/// the content toggles the toolbar. In focus mode all chrome is hidden.
+/// tab view, and overlays `ReaderToolbar` at the bottom. A tap on the middle of
+/// the page enters immersion and a tap on either side band toggles the toolbar
+/// alone (``ReaderTapZone`` / ``ReaderTapAction``); from inside immersion every
+/// tap comes back out.
 ///
 /// Depth and tone switches are instant — content is re-resolved from in-memory
 /// variant data by `ChapterContentResolver`. Scroll position is preserved across
@@ -16,9 +18,15 @@ import Persistence
 /// Selections (depth and tone) are persisted per-book via `BookReadingPreferences`.
 ///
 /// **Host-side chrome removal for focus mode:**
-/// This view hides the toolbar and shows a tap-to-exit hint, but cannot reach
-/// the navigation bar. Apply `.navigationBarHidden(model.isFocusModeActive)` and
-/// `.statusBar(hidden: model.isFocusModeActive)` from the hosting navigation view.
+/// This view owns only the toolbar and the tap-to-exit hint. The rest of the
+/// reader's chrome is out of its reach, and the host is what makes immersion
+/// mean what DESIGN_LANGUAGE_SPEC §Reader says it means:
+/// `.navigationBarHidden(model.isFocusModeActive)` and
+/// `.statusBar(hidden: model.isFocusModeActive)` for the system bars, and — in
+/// `ReaderView` — the progress chrome (``ReaderProgressHeader``) and the
+/// chapter-end panel (`ChapterEndCTA`). A host that applies only the first two
+/// ships an immersion that leaves the progress line on the page, which is what
+/// this reader did until WP-READER-03 round 3.
 public struct ReaderControlSurface: View {
     @State private var model: ReaderControlsModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass

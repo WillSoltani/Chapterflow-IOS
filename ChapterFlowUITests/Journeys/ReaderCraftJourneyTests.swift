@@ -6,11 +6,15 @@ import XCTest
 /// Two claims live here, and neither can be made anywhere else in this
 /// repository:
 ///
-/// 1. **Tap-centre is immersion.** `ReaderTapZoneTests` grades the rule and
-///    `ReaderCraftSnapshotTests` proves the two chrome states are two different
-///    pictures. Neither proves a *finger* on the middle of the page reaches that
-///    rule: the gesture, the coordinate space it reports in, and the column
-///    width the zone is computed against are all things only a running app has.
+/// 1. **Tap-centre is immersion, and immersion empties the page.**
+///    `ReaderTapZoneTests` grades the rule, `ReaderImmersionChromeTests` grades
+///    what the composition builds in each chrome state, and
+///    `ReaderCraftSnapshotTests` proves the two states are two different
+///    pictures. None of them proves a *finger* on the middle of the page reaches
+///    that rule: the gesture, the coordinate space it reports in, and the column
+///    width the zone is computed against are all things only a running app has —
+///    and none of them can see the real navigation bar, status bar and progress
+///    line leave a real screen together.
 /// 2. **The reader's appearance survives the app being killed.** Persistence is
 ///    unit-tested against the store, and a store test cannot see the wiring: a
 ///    panel that wrote to one owner while the page read from another passes
@@ -28,21 +32,43 @@ final class ReaderCraftJourneyTests: JourneyTestCase {
     /// Tapping the middle of the page hides the chrome, and tapping again brings
     /// it back.
     ///
-    /// The assertion is on the position scrubber, which lives in the reader's
-    /// toolbar: it is the control immersion removes. The exit hint is asserted
-    /// alongside it because "the chrome is gone" and "there is a way back" are
-    /// two different promises, and immersion with no way out would satisfy the
-    /// first while breaking the app.
+    /// Three separate promises are asserted, in both directions, because
+    /// immersion has been broken by keeping any one of them while dropping
+    /// another:
+    ///
+    /// 1. **The controls go.** The position scrubber lives in the reader's
+    ///    toolbar; it is the control immersion removes.
+    /// 2. **The progress chrome goes too.** DESIGN_LANGUAGE_SPEC §Reader hides
+    ///    *"chrome (nav bar, progress, controls)"* and shows the progress line
+    ///    *"while chrome visible"*. Until WP-READER-03 round 3 the reader hid
+    ///    the navigation bar, the status bar and the toolbar and left the
+    ///    progress line drawn over the page — and no lane in the repository
+    ///    could see it, this one included, because every one of them read the
+    ///    toolbar. Asserted **separately** from the scrubber rather than folded
+    ///    into ``JourneyRobot/isChromeVisible``: on the negative side a
+    ///    conjunction is satisfied by either half leaving, which is the defect.
+    /// 3. **There is a way back.** Immersion with no way out would satisfy the
+    ///    first two while breaking the app.
+    ///
+    /// Each is asserted present before the tap as well as absent after it, so a
+    /// reader that never drew the chrome at all cannot pass by never having it.
     func testTappingTheCentreOfThePageEntersAndLeavesImmersion() throws {
         robot.waitForShell()
         robot.openBookFromCatalog()
         robot.startReading()
 
         XCTAssertTrue(robot.isChromeVisible, "the reader opened without its chrome")
+        XCTAssertTrue(
+            robot.progressChrome.exists,
+            "the reader opened with no progress line at all, so losing it in immersion proves nothing"
+        )
 
         robot.tapPageCentre()
         robot.waitUntil("the reading chrome to hide") {
             !self.robot.isChromeVisible
+        }
+        robot.waitUntil("the progress line to leave the page with the rest of the chrome") {
+            !self.robot.progressChrome.exists
         }
         robot.waitUntil("the way out of immersion to be offered") {
             self.robot.immersionExitControl.exists
@@ -51,6 +77,9 @@ final class ReaderCraftJourneyTests: JourneyTestCase {
         robot.tapPageCentre()
         robot.waitUntil("the reading chrome to come back") {
             self.robot.isChromeVisible
+        }
+        robot.waitUntil("the progress line to come back with the rest of the chrome") {
+            self.robot.progressChrome.exists
         }
     }
 

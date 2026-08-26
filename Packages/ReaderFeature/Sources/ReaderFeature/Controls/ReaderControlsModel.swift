@@ -337,8 +337,9 @@ public final class ReaderControlsModel {
     /// Toggles focus mode (hides all reading chrome).
     ///
     /// Entering focus mode also hides the toolbar. Exiting restores it.
-    /// The host view should apply `.statusBarHidden(model.isFocusModeActive)`
-    /// and hide the navigation bar for full chrome removal.
+    /// Everything else this flag hides belongs to the host: the navigation and
+    /// status bars, the progress chrome, and the chapter-end panel — see
+    /// ``ReaderControlSurface`` for the full list a host owes this flag.
     /// Wrap the call in `withAnimation` from the view for a smooth transition.
     public func toggleFocusMode() {
         isFocusModeActive.toggle()
