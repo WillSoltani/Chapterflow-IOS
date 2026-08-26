@@ -242,6 +242,31 @@ struct ReadingActivityWiringTests {
         #expect(presenter.ends.count == 1)
     }
 
+    @Test("a manifest that lands after sign-out does not open a claim for the gone account")
+    func lateManifestDoesNotClaimForADeadScope() async {
+        let presenter = WiringPresenter()
+        // Nothing published, so the ONLY thing that could name this book — and
+        // therefore open a claim — is the manifest still in flight.
+        let surface = makeSurface(presenter: presenter, canNameBook: false)
+        let permit = SessionWorkPermit()
+        let repo = FakeReaderRepository()
+        let manifestGate = AsyncGate()
+        repo.manifestBarrier = { await manifestGate.wait() }
+        let model = await makeLoadedModel(
+            repo: repo, clock: TestClock(), surface: surface, permit: permit
+        )
+        #expect(presenter.claims.isEmpty)
+
+        // Sign out while the manifest is still on the wire, then let it land.
+        permit.invalidate()
+        manifestGate.open()
+        await waitUntil(timeout: .seconds(5)) { repo.manifestCalls > 0 }
+        await model.session.settle()
+
+        #expect(presenter.claims.isEmpty)
+        #expect(model.navModel == nil)
+    }
+
     // MARK: - Unknown is not stale-forever
 
     @Test("a session that never confirms progress ends at the staleness bound")

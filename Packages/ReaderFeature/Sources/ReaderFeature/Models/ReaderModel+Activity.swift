@@ -48,7 +48,16 @@ extension ReaderModel {
     /// offered once more here. A claim that already exists is unaffected: an
     /// ActivityKit attribute cannot change after the request, and a second
     /// Activity for one sitting is exactly what the hook refuses.
+    ///
+    /// Re-checks the account scope. The manifest is fetched on a task that
+    /// outlives the fetch it was started for, so it can land after a sign-out or
+    /// an account deletion — and this is the one path that can OPEN a claim
+    /// rather than close one. A claim made here for a scope that has stopped
+    /// issuing tickets would put a signed-out account's book title on the lock
+    /// screen, which is the exact failure the rest of this wiring exists to
+    /// prevent.
     func nameReadingActivityBook(_ manifest: BookManifest) {
+        guard (try? workPermit.begin()) != nil else { return }
         guard var subject = session.activitySubject, subject.bookId == manifest.bookId else {
             return
         }
