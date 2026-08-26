@@ -83,6 +83,15 @@ struct DiagnosticEmissionInventoryTests {
                     || path.contains("/checkouts/") || path.contains("/.git/") {
                     continue
                 }
+                // DesignSystemSnapshotSupport is snapshot TEST tooling that
+                // lives under Sources/ only because SwiftPM requires targets
+                // there. It is linked exclusively by testTargets — a claim the
+                // census does not take on faith: `snapshotSupportStaysTestOnly`
+                // below fails the day a production target links it, at which
+                // point this exclusion becomes wrong and must go with it.
+                if path.contains("/Sources/DesignSystemSnapshotSupport/") {
+                    continue
+                }
                 guard let source = try? String(contentsOf: url, encoding: .utf8) else { continue }
                 let relative = String(path.dropFirst(root.path.count + 1))
                 files.append((relative, source))
@@ -276,5 +285,55 @@ struct DiagnosticEmissionInventoryTests {
                 "the helper hid a non-DEBUG conditional block")
         #expect(!stripped.contains("print(\"debug\")"))
         #expect(!stripped.contains("print(\"preview\")"))
+    }
+}
+
+
+// MARK: - The census exclusion above is only valid while this holds
+
+extension DiagnosticEmissionInventoryTests {
+    /// `DesignSystemSnapshotSupport` is excluded from the production-source
+    /// census because only test targets link it. This test keeps that sentence
+    /// true: for every occurrence of the product name in every other package's
+    /// manifest, the nearest preceding target introducer must be
+    /// `.testTarget(`. The moment a plain `.target(` links it, its `print`
+    /// calls ARE production emissions — this test fails, and the exclusion in
+    /// `productionSwiftSources` must be removed together with this test.
+    @Test("snapshot support is linked by test targets only")
+    func snapshotSupportStaysTestOnly() throws {
+        let root = try #require(Self.repoRoot())
+        let packagesDir = root.appendingPathComponent("Packages")
+        let manifests = try FileManager.default
+            .contentsOfDirectory(atPath: packagesDir.path)
+            .sorted()
+            .map { packagesDir.appendingPathComponent("\($0)/Package.swift") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+
+        for manifest in manifests where !manifest.path.contains("/Packages/DesignSystem/") {
+            let source = try String(contentsOf: manifest, encoding: .utf8)
+            var searchFrom = source.startIndex
+            while let hit = source.range(
+                of: "DesignSystemSnapshotSupport", range: searchFrom..<source.endIndex
+            ) {
+                let before = source[..<hit.lowerBound]
+                let lastTest = before.range(of: ".testTarget(", options: .backwards)?.lowerBound
+                let lastPlain = before.range(of: ".target(", options: .backwards)?.lowerBound
+                let inTestBlock: Bool
+                switch (lastTest, lastPlain) {
+                case (nil, _):
+                    inTestBlock = false
+                case (let t?, nil):
+                    _ = t
+                    inTestBlock = true
+                case (let t?, let p?):
+                    inTestBlock = t > p
+                }
+                #expect(
+                    inTestBlock,
+                    "\(manifest.deletingLastPathComponent().lastPathComponent)/Package.swift links DesignSystemSnapshotSupport outside a .testTarget block"
+                )
+                searchFrom = hit.upperBound
+            }
+        }
     }
 }

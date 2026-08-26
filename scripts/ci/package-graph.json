@@ -147,7 +147,7 @@
         "Persistence",
         "SyncEngine"
       ],
-      "manifest_sha256": "749ca206775e95ca69c5dc7e5c6a71b0307e17ce29212290b54e6da8d981a267"
+      "manifest_sha256": "85eb0f552e818c3f4d11b97958fc7e27dae34e6e90a7921d8998d594cd2e198b"
     },
     "SettingsFeature": {
       "dependencies": [

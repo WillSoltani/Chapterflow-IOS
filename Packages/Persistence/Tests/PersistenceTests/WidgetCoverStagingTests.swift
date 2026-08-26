@@ -435,7 +435,7 @@ struct WidgetCoverStagingTests {
         await group.writer.publishImmediately(Self.card())
         #expect(group.exists("WidgetArtwork"))
 
-        let outcome = await group.purge.purge()
+        let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
 
         #expect(outcome.isComplete)
         #expect(!group.exists("WidgetArtwork"))
