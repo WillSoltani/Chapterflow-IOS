@@ -276,7 +276,7 @@ true so the claim can be checked rather than believed.
 
 ### Acceptance 3 — cancellation regression tests
 
-**MET.** Two of the four surfaces were already covered by earlier packages;
+**MET.** Two of the five rows below were already covered by earlier packages;
 the citations are given so nobody re-implements them.
 
 | Surface | Status | Evidence |
