@@ -504,7 +504,7 @@ final class SessionCoordinator {
         // Non-navigation presentation state owned by the composition root.
         showsSignOutFailure = false
         appModel?.resetExtensionInboxPresentation()
-        IntentActionStore.shared.pendingDeepLink = nil
+        IntentActionStore.shared.pendingRoute = nil
         IntentActionStore.shared.pendingAudioPlay = nil
         #if canImport(UIKit)
         QuickActionBridge.shared.pendingShortcutType = nil

@@ -12,6 +12,17 @@ import Persistence
 /// The system calls `perform()` when the Focus activates or deactivates.
 /// The main app reads the stored state via `AppModel.consumeFocusFilter()` on
 /// each foreground activation.
+///
+/// ## Device-level, deliberately
+///
+/// The one key written here describes the **device's** Focus, not an account,
+/// which is why WP-ACCOUNT-02 classifies it under
+/// `AccountErasureExclusion.deviceLevelSettings`: an account deletion leaves it
+/// alone because it was never that account's content. Keeping that
+/// classification true means this intent must write that key and nothing else —
+/// no account-scoped prefix, no `SharedStateKeys` value — or a purge would start
+/// missing account data it believes it removed. `IntentSurfaceGuardTests` reads
+/// this file and fails on any other write.
 public struct ReadingFocusFilter: SetFocusFilterIntent {
     public static let title: LocalizedStringResource = "Reading Focus"
     public static let description = IntentDescription(
@@ -24,6 +35,10 @@ public struct ReadingFocusFilter: SetFocusFilterIntent {
     public var suppressSocial: Bool?
 
     public init() {}
+
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Suppress social features: \(\.$suppressSocial)")
+    }
 
     public var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "Reading Focus")

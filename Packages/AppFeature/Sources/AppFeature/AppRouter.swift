@@ -12,6 +12,7 @@ import SwiftUI
 enum AppNavigationRequest: Sendable, Equatable {
     case book(id: String)
     case chapter(bookId: String, chapter: Int)
+    case library(scope: LibraryRequestScope)
     case review
     case pairAccept(code: String)
     case gift(code: String)
@@ -20,9 +21,32 @@ enum AppNavigationRequest: Sendable, Equatable {
     case paywall
 
     var requiresActiveScope: Bool {
-        if case .book = self { return false }
-        return true
+        switch self {
+        case .book:
+            return false
+        case .library(let scope):
+            return scope == .personal
+        case .chapter, .review, .pairAccept, .gift, .referral, .notifications, .paywall:
+            return true
+        }
     }
+}
+
+/// Whose library index a request names — the one thing that differs between
+/// `chapterflow://library` and Siri's "open **my** library".
+///
+/// The destination is identical; the authority is not. Encoding it on the
+/// request rather than on the caller keeps the auth decision a property of what
+/// was asked for, so `requiresActiveScope` stays the single place that decides
+/// whether a route waits for sign-in.
+enum LibraryRequestScope: Sendable, Equatable {
+    /// The browsable catalogue. A public destination a guest may open, which is
+    /// what an untargeted `library` link and the "continue" quick action mean.
+    case browse
+    /// The reader's own library. Private authority: a signed-out device is sent
+    /// to sign-in with the route preserved instead of being handed the public
+    /// catalogue in place of the shelf the phrase named.
+    case personal
 }
 
 /// The single mutually-exclusive modal presented over the authenticated shell.
@@ -237,17 +261,12 @@ final class AppRouter {
         authIsSignedOutOrUnknown: Bool
     ) {
         if let request = navigationRequest(from: deepLink) {
-            if request.requiresActiveScope {
-                enqueuePrivateNavigationRequest(
-                    request,
-                    hasActiveScope: hasActiveScope,
-                    currentAccountID: currentAccountID,
-                    authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
-                )
-            } else {
-                if !hasActiveScope { isGuestMode = true }
-                consumeNavigationRequest(request)
-            }
+            route(
+                request,
+                hasActiveScope: hasActiveScope,
+                currentAccountID: currentAccountID,
+                authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+            )
             return
         }
 
@@ -256,17 +275,67 @@ final class AppRouter {
         switch deepLink {
         case .journey, .event:
             if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
-        case .library:
-            if !hasActiveScope { isGuestMode = true }
-            selectedTab = .library
         case .profile:
             if hasActiveScope { selectedTab = .profile } else { requestAuth(intent: .none) }
         case .engagement:
             if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
-        case .book, .chapter, .review, .pairAccept, .gift, .referral,
+        case .book, .chapter, .library, .review, .pairAccept, .gift, .referral,
              .notifications, .paywall, .unknown:
             break
         }
+    }
+
+    // MARK: - App Intent entry
+
+    /// Routes one App Intent destination through the same typed machinery every
+    /// other external entry point uses.
+    ///
+    /// The mapping is **total**: ``IntentRoute`` has no case that fails to
+    /// produce an `AppNavigationRequest`, so an intent cannot resolve to a dead
+    /// end, and it has no way to construct a request this router does not own.
+    /// Gating, pending-route preservation and exactly-once replay are therefore
+    /// identical to a deep link — an intent gets no private-data shortcut and no
+    /// bespoke navigation of its own.
+    func handle(
+        intentRoute: IntentRoute,
+        hasActiveScope: Bool,
+        currentAccountID: String?,
+        authIsSignedOutOrUnknown: Bool
+    ) {
+        route(
+            Self.navigationRequest(from: intentRoute),
+            hasActiveScope: hasActiveScope,
+            currentAccountID: currentAccountID,
+            authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+        )
+    }
+
+    /// The one typed destination each intent route names.
+    static func navigationRequest(from intentRoute: IntentRoute) -> AppNavigationRequest {
+        switch intentRoute {
+        case .personalLibrary: .library(scope: .personal)
+        case .reviews:         .review
+        }
+    }
+
+    /// The single body every external request passes through, whatever named it.
+    private func route(
+        _ request: AppNavigationRequest,
+        hasActiveScope: Bool,
+        currentAccountID: String?,
+        authIsSignedOutOrUnknown: Bool
+    ) {
+        guard request.requiresActiveScope else {
+            if !hasActiveScope { isGuestMode = true }
+            consumeNavigationRequest(request)
+            return
+        }
+        enqueuePrivateNavigationRequest(
+            request,
+            hasActiveScope: hasActiveScope,
+            currentAccountID: currentAccountID,
+            authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+        )
     }
 
     // MARK: - Handoff presentation (queue-and-replay-once)
@@ -311,10 +380,8 @@ final class AppRouter {
         currentAccountID: String?,
         authIsSignedOutOrUnknown: Bool
     ) {
-        guard request.requiresActiveScope else {
-            consumeNavigationRequest(request)
-            return
-        }
+        // Only `route(_:…)` calls this, and only for a request that needs
+        // private scope; the public arm never reaches here.
         if hasActiveScope {
             consumeNavigationRequest(request)
             return
@@ -366,6 +433,12 @@ final class AppRouter {
                 variantFamily: .emh
             )
             if pendingHandoffFlow != flow { pendingHandoffFlow = flow }
+        case .library:
+            // Pops first, for the same reason `showGlobalSearch` does: "open my
+            // library" said from the lock screen must land on the library, not
+            // on whatever book detail the last session left on that stack.
+            selectedTab = .library
+            libraryRouter.popToRoot()
         case .review:
             selectedTab = .reviews
         case .pairAccept(let code):
@@ -392,6 +465,8 @@ final class AppRouter {
         case .chapter(let bookId, let chapter)
             where Self.isValidRouteValue(bookId) && chapter > 0:
             .chapter(bookId: bookId, chapter: chapter)
+        case .library:
+            .library(scope: .browse)
         case .review:
             .review
         case .pairAccept(let code) where Self.isValidRouteValue(code):

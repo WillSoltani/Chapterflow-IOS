@@ -77,6 +77,7 @@ public struct AppRootView: View {
                     // .active never double-routes.
                     model.consumeQuickAction()
                     model.consumeFocusFilter()
+                    model.consumeHermeticIntentInvocation()
                     model.triggerForegroundSync()
                     // Off the transition itself: the drain is bounded and
                     // yielding, but a scene-phase handler is not the place to
@@ -94,10 +95,10 @@ public struct AppRootView: View {
             .onChange(of: model.sessionCoordinator.activeAudioPlayerModel?.isPlaying ?? false) { _, isPlaying in
                 model.publishAudioPlayingState(isPlaying)
             }
-            .onChange(of: intentStore.pendingDeepLink) { _, link in
-                guard let link else { return }
-                intentStore.pendingDeepLink = nil
-                model.handle(deepLink: link)
+            .onChange(of: intentStore.pendingRoute) { _, route in
+                guard let route else { return }
+                intentStore.pendingRoute = nil
+                model.handle(intentRoute: route)
             }
             .onChange(of: intentStore.pendingAudioPlay) { _, request in
                 guard let request else { return }
