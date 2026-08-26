@@ -42,6 +42,20 @@ struct RestorationSupersessionTests {
         await client.waitForFetchCallCount(2)
         #expect(await client.heldFetchCount == 2, "both restorations should be in flight")
 
+        // Acceptance 3 asks for CANCELLATION, not merely for the older answer to
+        // lose. Those are different claims here, and the outcome assertions
+        // below cannot tell them apart: supersession is defended three deep —
+        // `beginNewGeneration()` cancels, `finishRestoration` re-checks the
+        // generation, and `commit` re-checks it twice more — so deleting
+        // `restorationTask?.cancel()` leaves every other assertion in this test
+        // green. Measured: all three layers must be stripped before the token
+        // assertion goes red. This line is the one that fails on the first.
+        await client.waitForFetchCancellationCount(1)
+        #expect(
+            await client.observedFetchCancellations == 1,
+            "re-triggering restoration did not cancel the prior in-flight task"
+        )
+
         // The SECOND answer lands first and is the one the session may keep.
         await client.releaseFetch(at: 1, with: .success(
             .init(isSignedIn: true, tokens: makeSessionTokens(marker: "second"))

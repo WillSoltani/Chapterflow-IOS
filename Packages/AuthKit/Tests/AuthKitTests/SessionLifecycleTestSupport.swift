@@ -149,8 +149,17 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
         fetchCallCount += 1
         guard forceRefresh else {
             guard shouldSuspendFetch else { return session }
-            return try await withCheckedThrowingContinuation { continuation in
-                fetchContinuations.append(continuation)
+            // The cancellation handler is what makes a SUPERSEDED restoration
+            // observable at all. A checked continuation does not answer
+            // cancellation — it stays parked until someone resumes it — so
+            // without this the only evidence of a cancel would be its
+            // downstream effect, which the generation guards also produce.
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    fetchContinuations.append(continuation)
+                }
+            } onCancel: {
+                Task { await self.noteFetchCancellation() }
             }
         }
         refreshCallCount += 1
@@ -238,6 +247,31 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
     }
 
     var heldFetchCount: Int { fetchContinuations.count }
+
+    /// Recorded by the cancellation handler above, one per held fetch whose
+    /// task was cancelled while it was still suspended.
+    private(set) var observedFetchCancellations = 0
+
+    func noteFetchCancellation() {
+        observedFetchCancellations += 1
+    }
+
+    /// Suspends until `count` held fetches have OBSERVED cancellation, or gives
+    /// up and records the failure.
+    ///
+    /// Bounded for the same reason as `waitForFetchCallCount`, plus one of its
+    /// own: the handler reports through a `Task` hop, so "not yet" and "never"
+    /// look identical at any single instant. Polling with a deadline tells them
+    /// apart without parking the run.
+    func waitForFetchCancellationCount(_ count: Int) async {
+        for _ in 0..<400 {
+            if observedFetchCancellations >= count { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record(
+            "Timed out waiting for \(count) fetch cancellation(s); saw \(observedFetchCancellations)"
+        )
+    }
 
     func waitForRefreshCallCount(_ count: Int) async {
         guard refreshCallCount < count else { return }
