@@ -27,6 +27,18 @@ extension ReaderModel {
     /// regardless. All three writes are made to survive this model being released
     /// in the same teardown pass that delivered `onDisappear`.
     public func onDisappear() {
+        // The sitting is over, so the claim it put on the lock screen is too.
+        // Deliberately NOT in `commitPendingWork()`: `onEnterBackground()` owes
+        // the same writes but is not an ending — the lock screen is exactly
+        // where a backgrounded reading session should still be visible.
+        //
+        // A reader popped because the ACCOUNT went away is a different
+        // withdrawal from one the user closed, and the surface is told which:
+        // a scope that has stopped issuing tickets is a signed-out or deleted
+        // account, and its Activity is not merely finished, it is disowned.
+        session.endActivity(
+            reason: (try? workPermit.begin()) != nil ? .sessionEnded : .scopeEnded
+        )
         session.stopReporting()
         stopConnectivityWatch()
         scrollSaveTask?.cancel()
@@ -99,6 +111,12 @@ extension ReaderModel {
             // the controller's out-of-scope hand-off had no production caller
             // that could reach it, because `begin()` throws once the permit is
             // invalidated and every other exit path goes through here.
+            //
+            // The lock screen goes with it. WP-ACCOUNT-02 identified Live
+            // Activities as the one remaining surface that could still be
+            // drawing a signed-out — or deleted — account's book title, and a
+            // scope that has stopped issuing tickets is exactly that account.
+            session.endActivity(reason: .scopeEnded)
             session.end(ticket: nil)
             return
         }
