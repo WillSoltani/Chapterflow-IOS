@@ -334,16 +334,39 @@ the citations are given so nobody re-implements them.
 | The shared holder itself | ALREADY COVERED | `CoreKit/Tests/CoreKitTests/TaskSlotTests.swift` — 6 tests: re-trigger leaves exactly one live task, the prior task observes cancellation, the replacement is not spuriously cancelled, `deinit` cancels |
 | Tier refresh re-trigger | ALREADY COVERED | `EngagementFeature/Tests/…/TierModelTests.swift` suite "TierModel rapid re-trigger" — "re-triggering load cancels the prior in-flight fetch" |
 | Entitlement listen | ADDED | `PaywallFeature/Tests/…/EntitlementListenerCancellationTests.swift`. `startListening()` had no test caller at all; the suite pins the single-flight guard and the slot's teardown |
-| Auth event stream | ADDED | `AuthKit/Tests/…/RestorationSupersessionTests.swift`. AuthKit covered supersession of the *refresh flight*; restoration reaches session state by its own path and was unexercised |
+| Auth event stream | ADDED | `AuthKit/Tests/…/RestorationSupersessionTests.swift`. AuthKit covered supersession of the *refresh flight*; restoration reaches session state by its own path and was unexercised. Asserts both halves: the prior in-flight task is **cancelled**, and its late answer cannot commit |
 | AVPlayer observer balance (PR #105) | ADDED | `AIFeature/Tests/…/AudioObserverBalanceTests.swift`. `AudioPlayer` now counts the balance, because the token is `Any` — presence was observable, count was not |
 
-Each added test was checked against an injected regression: removing the
-paywall single-flight guard, un-slotting the paywall listener, stripping the
-restoration generation guards, and removing the observer bind guard and the
-teardown release each turn the corresponding assertion red. The un-slotted
-listener fails on the wait's own deadline in 5 s; `.timeLimit` alone would not
-have caught it, because a `withCheckedContinuation` does not answer
-cancellation.
+Each added test was checked against an injected regression, and each injection
+was re-run in this close-out rather than carried over as a claim. Removing the
+paywall single-flight guard (`streamReadCount → 3`), un-slotting the paywall
+listener, and removing either the observer bind guard or the teardown release
+each turn the corresponding assertion red. The un-slotted listener fails on the
+wait's own deadline in 5 s; `.timeLimit` alone would not have caught it, because
+a `withCheckedContinuation` does not answer cancellation.
+
+**The AuthKit claim needed correcting.** An earlier draft of this section said
+that "stripping the restoration generation guards" turns the restoration test
+red. Re-measured, it does not. Restoration supersession is defended three deep —
+`beginNewGeneration()` cancels the in-flight task, `finishRestoration` re-checks
+the generation, and `commit` re-checks it twice more — and **any one layer alone
+holds the test green**. Measured, each injected separately:
+
+| Injected removal | Test verdict |
+|---|---|
+| `restorationTask?.cancel()` only | PASSES (before this correction) |
+| `finishRestoration` generation guard only | PASSES |
+| both `commit` generation guards only | PASSES |
+| all three together | RED at `store.load()?.accessToken == "access-second"` |
+
+Defence in depth is the right design, but it meant the test pinned the *outcome*
+of supersession while acceptance 3 asks specifically that the re-trigger
+**cancels the prior task** — a property that could have been deleted outright
+with the suite still green. The suite now asserts the cancellation itself, via a
+`withTaskCancellationHandler` in the existing scripted client (test-double only;
+no production seam, and no new hatch — the handler reports through an actor hop,
+not through shared mutable state). With that assertion present, removing
+`restorationTask?.cancel()` alone is red in 2.5 s, on the waiter's own deadline.
 
 ### Annotation coverage — measured
 
@@ -383,6 +406,31 @@ method*, and both were measured before and after:
 Re-checked after both fixes: `current=46 baseline=46`, zero task storage, and
 the two forbidden forms still trip the guard while `AudioPlayer`'s
 `timeObserverToken` still does not.
+
+### Found while verifying, and NOT this package's to fix
+
+The required `CoreKit` lane is **red at the integration base**, for a reason
+unrelated to concurrency. `DiagnosticEmissionInventoryTests` — "no production
+source emits through print, NSLog, debugPrint or dump" — fails on:
+
+```text
+Packages/DesignSystem/Sources/DesignSystemSnapshotSupport/CFSnapshotReference.swift
+Packages/DesignSystem/Sources/DesignSystemSnapshotSupport/CFSnapshotRunner.swift
+```
+
+Proven pre-existing rather than inferred: the same single failure reproduces on
+a clean detached worktree at base `e833198` with this branch's changes absent,
+and `git diff e833198..HEAD -- Packages/DesignSystem Packages/CoreKit` is empty.
+The `print` calls arrived with `1593843`, an ancestor of the base. 226 of
+CoreKit's 227 tests pass, identically across three runs.
+
+It is left alone deliberately. `DesignSystem` is not a write root here, and the
+tempting one-line fix — excluding `DesignSystemSnapshotSupport` from the census
+scan — would **weaken an existing assertion** to buy a green lane, which is the
+one thing this package must not do. The real choice is whether snapshot-recording
+`print`s should route through `AppLog` or whether that target is test-support
+rather than production source, and it belongs to whoever owns the snapshot
+tooling.
 
 ### Known gap, not closed here
 
