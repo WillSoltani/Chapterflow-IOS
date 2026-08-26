@@ -2,8 +2,9 @@
 
 Tracks every `nonisolated(unsafe)` and `@unchecked Sendable` in **product
 source** — every package's `Sources` *and* the app host, widget and extension
-targets (test targets under `Tests/` are out of scope). Produced by
-**WP-CONC-AUDIT-01**.
+targets. Test targets are out of scope, and are held out **explicitly** by
+`--exclude-dir=Tests` rather than by the shape of the roots; see *Counting
+method*. Produced by **WP-CONC-AUDIT-01**.
 
 - **Baseline (product source, non-comment):** `46`
   (`9` × `nonisolated(unsafe)` + `37` × `@unchecked Sendable`).
@@ -35,6 +36,19 @@ Sendable`, **excluding comment-only lines** (so documentation and the mandatory
 `// concurrency-invariant:` annotations are never miscounted). A trailing
 comment on a real declaration line still counts.
 
+Test targets are excluded by `--exclude-dir=Tests` on both greps. That flag is
+load-bearing, not belt-and-braces: `SharedExtensionKit` is a root that names a
+package **directory**, not a `Sources` directory, and it holds `Tests/` beside
+its two source files. Without the flag its whole test target sits inside the
+counted scope, and the first `@unchecked Sendable` spy added there — the
+sanctioned pattern for every `Spy*`/`Fake*` double in this repository — would
+push `current` past the **product** baseline. The only way to green that is to
+raise the product baseline and give a test double a product-inventory row, at
+which point this file stops claiming exactly what product source holds, which is
+the whole deliverable. Measured both ways: with a probe spy dropped in
+`SharedExtensionKit/Tests/`, the pre-fix scope counts `47` and the fixed scope
+counts `46`.
+
 It reads these roots:
 
 | Root | What it is |
@@ -42,7 +56,7 @@ It reads these roots:
 | `Packages/*/Sources` | every local Swift package's product target |
 | `ChapterFlow` | the app host, including `LiveActivities/` |
 | `ChapterflowWidgets` | widgets and Live Activity presentations |
-| `SharedExtensionKit` | extension-safe shared sources |
+| `SharedExtensionKit` | extension-safe shared sources — the only root that is a package *directory*; its `Tests/` sibling is held out by `--exclude-dir=Tests` |
 | `NotificationService`, `NotificationContent`, `ShareExtension`, `ActionExtension` | the four app extensions |
 
 The Xcode-target roots were added by this WP's close-out. They are product code
@@ -50,6 +64,34 @@ The Xcode-target roots were added by this WP's close-out. They are product code
 reaches them, so six hatches sat outside both the count and this inventory. A
 root that stops existing (a renamed target) makes the script exit non-zero
 rather than quietly count zero for it.
+
+The same protection now covers the package half of the scope, which previously
+had none that worked. Three guards run before any counting:
+
+1. every name in `NAMED_ROOTS` must be an existing directory;
+2. `Packages/*/Sources` is expanded **alone, under `shopt -s nullglob`**, and an
+   empty expansion is a hard error. Expanding it inline into the combined array
+   and length-checking that array — the earlier shape — can never detect a miss:
+   with `nullglob` unset (bash's default, and the script never set it) an
+   unmatched glob expands to its own literal text, so the array always holds
+   exactly one element more than `NAMED_ROOTS` and the check is never true.
+   Verified verbatim: `ROOTS=(Packages/*/Sources "${NAMED[@]}")` with two named
+   roots and no `Packages/` gives `len=3 named=2`, first element the literal
+   `Packages/*/Sources`;
+3. every directory under `Packages/` that contains a `Package.swift` must have a
+   `Sources` directory — otherwise a *single* relocated package shrinks the
+   scope while the glob still matches the other eighteen.
+
+Guard 2's absence was not merely theoretical. With `Packages/` renamed and a
+real `nonisolated(unsafe) var refreshTask: Task<Void, Never>?` inside it, the
+pre-fix script handed grep a nonexistent path, sent grep's complaint to
+`/dev/null`, and exited non-zero with **no output at all** — a red lane with
+nothing to act on, and, on any `grep` that reports success despite an unreadable
+path, a green one over a scope that had shrunk by 87 %. It now exits `2` naming
+the missing root and the two files to update together. Grep's own exit status is
+inspected for the same reason: `1` (no matches) is fine, `>= 2` (scan did not
+complete) is fatal, because a scan that did not complete counts as zero and a
+smaller count reads as progress.
 
 ## Discrepancy with the plan's stated counts
 
@@ -247,7 +289,12 @@ true so the claim can be checked rather than believed.
 
 ### Acceptance 1 — every hatch inventoried, with an invariant
 
-**MET, after two corrections.**
+**MET-EXCEPT-CI, after two corrections.** The inventory half is met and
+measured below. The criterion's own words ask for the count trend to be
+"asserted by a CI grep lane with a ratcheting max"; the ratcheting grep lane
+exists and is correct, but **no workflow runs it**, so the *CI* half is not met.
+That gap is named — with what it would take to close it — under *Known gap*
+below, and is not counted as delivered here.
 
 - Counted set: `46` (measured, non-comment). Every one has a row in this file.
   Verify with `scripts/concurrency-ratchet.sh --print` and the tables above.
@@ -321,14 +368,57 @@ Each has a disposition row above. Annotating them in place means editing
 `LibraryFeature`, the app host and the widget target, none of which is a write
 root for this package — so the gap is named here rather than papered over.
 
+### Ratchet scope — two defects found and fixed after the close-out
+
+Review of the close-out found two ways the lane could report a verdict over a
+scope smaller than the one it claims. Both are fixed in
+`scripts/concurrency-ratchet.sh`; both are described in full under *Counting
+method*, and both were measured before and after:
+
+| Defect | Pre-fix behaviour, measured | Now |
+|---|---|---|
+| The "refusing a vacuous count" guard could never fire — an unmatched glob expands to its own literal, so the combined array is never short | `Packages/` renamed, real task hatch inside: script exits non-zero with **no output**, grep's complaint discarded by `2>/dev/null` | glob expanded alone under `nullglob`; empty expansion, a package missing `Sources`, or a grep that exits `>= 2`, each exit `2` with the reason |
+| `Tests/` was claimed excluded "by construction"; it was not, because `SharedExtensionKit` is a package directory | probe `@unchecked Sendable` spy under `SharedExtensionKit/Tests/` → `current=47 baseline=46`, greenable only by raising the **product** baseline for a test double | `--exclude-dir=Tests` on both greps → `46`; the claim in this file is now true of the script |
+
+Re-checked after both fixes: `current=46 baseline=46`, zero task storage, and
+the two forbidden forms still trip the guard while `AudioPlayer`'s
+`timeObserverToken` still does not.
+
 ### Known gap, not closed here
 
 **No GitHub Actions workflow runs this ratchet.** Acceptance 1 asks for a "CI
-grep lane". `scripts/concurrency-ratchet.sh` is invoked by no workflow — and
-neither is any other guard script in `scripts/` (`design-lint.sh`,
-`perf-budget.sh`, `xcui-concurrency-ratchet.sh`, `accessibility-matrix.sh`, …).
-They are agent-run and local-run lanes today. That is a repo-wide wiring
-decision affecting eight or more scripts, not a fact about this package, and
-`.github/` is outside this package's write roots — so it is reported rather
-than changed unilaterally. Until it is wired, the ratchet catches a new hatch
-only when someone runs it.
+grep lane"; `scripts/concurrency-ratchet.sh` is invoked by no workflow, so the
+lane catches a new hatch only when a person or an agent runs it.
+
+What is true about the rest of `scripts/`, measured rather than generalised —
+of its 15 shell scripts, **4 are wired into workflows and 10 are not**:
+
+| | Scripts |
+|---|---|
+| **Wired today** | `verify-wp-dev-01-compile-boundaries.sh` (`.github/workflows/pr.yml:167`, again at `pr-v2.yml:551`), `verify-backend-contract-provenance.sh` (`contract-drift.yml:86`), `test-backend-contract-provenance.sh` (`contract-drift.yml:90`), `refresh-fixtures.sh --check` (`contract-drift.yml:131`) |
+| **Not wired** | `concurrency-ratchet.sh`, `design-lint.sh`, `perf-budget.sh`, `xcui-concurrency-ratchet.sh`, `accessibility-matrix.sh`, `accessibility-custom-actions.sh`, `ipad-ui-lane.sh`, `l10n-verify.sh`, `l10n-extract.sh`, `l10n-pseudo-run.sh`, `verify-wp-id-01a-identity-boundaries.sh` |
+
+So the accurate statement is narrower than "no guard script in `scripts/` is
+wired": **no lint or ratchet guard is wired, while the compile-boundary and
+contract-provenance guards are** — routinely, as single `run:` steps. Wiring
+this ratchet is therefore *not* a repo-wide decision affecting eight scripts.
+It is one `run:` line beside an already-wired sibling.
+
+The concrete follow-up, named so it can be done in one edit: in
+`.github/workflows/pr.yml`, job `build-and-test`, add a step after
+*Verify WP-DEV-01 non-Debug compile boundaries* (`:163`–`:167`) —
+
+```yaml
+      - name: Concurrency escape-hatch ratchet
+        shell: bash
+        run: scripts/concurrency-ratchet.sh
+```
+
+— and the mirror of it in `pr-v2.yml` beside its copy of that step at `:551`.
+The script needs no toolchain, no simulator and no secrets; it greps and exits.
+
+It is not done in this package because `.github/` is outside this package's
+write roots, which is the whole reason — the earlier claim that this was a
+"repo-wide wiring decision affecting eight or more scripts" was false, and
+resting a deferral on something the repository contradicts is worse than the
+deferral itself. Acceptance 1 is reported **MET-EXCEPT-CI** accordingly.
