@@ -97,6 +97,11 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
     private var signOutOutcome: CognitoSignOutOutcome
     private var shouldSuspendSignIn: Bool
     private var shouldSuspendRefresh: Bool
+    /// Off by default, so every existing caller keeps the immediate answer it
+    /// has always got from a non-forced `fetchSession`.
+    private var shouldSuspendFetch = false
+    private var fetchContinuations: [CheckedContinuation<CognitoSessionSnapshot, Error>] = []
+    private var fetchStartWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
     private var signInContinuations: [CheckedContinuation<CognitoSignInOutcome, Error>] = []
     private var signInStartWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
     private var refreshContinuations: [CheckedContinuation<CognitoSessionSnapshot, Error>] = []
@@ -143,7 +148,15 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
 
     func fetchSession(forceRefresh: Bool) async throws -> CognitoSessionSnapshot {
         fetchCallCount += 1
-        guard forceRefresh else { return session }
+        let readyFetches = fetchStartWaiters.filter { $0.0 <= fetchCallCount }
+        fetchStartWaiters.removeAll { $0.0 <= fetchCallCount }
+        readyFetches.forEach { $0.1.resume() }
+        guard forceRefresh else {
+            guard shouldSuspendFetch else { return session }
+            return try await withCheckedThrowingContinuation { continuation in
+                fetchContinuations.append(continuation)
+            }
+        }
         refreshCallCount += 1
         let ready = refreshStartWaiters.filter { $0.0 <= refreshCallCount }
         refreshStartWaiters.removeAll { $0.0 <= refreshCallCount }
@@ -193,6 +206,34 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
             continuation.resume(with: result)
         }
     }
+
+    /// Holds every non-forced `fetchSession` — the restoration path — on a
+    /// continuation, so a test can start one restoration, start a second while
+    /// the first is still in flight, and then decide the order in which they
+    /// come back.
+    func suspendFetches() {
+        shouldSuspendFetch = true
+    }
+
+    func waitForFetchCallCount(_ count: Int) async {
+        guard fetchCallCount < count else { return }
+        await withCheckedContinuation { continuation in
+            fetchStartWaiters.append((count, continuation))
+        }
+    }
+
+    /// Resumes ONE held fetch, identified by the order it arrived in, leaving
+    /// the rest suspended. Ordering is the whole point: a supersession test has
+    /// to be able to answer the SECOND restoration first.
+    func releaseFetch(at index: Int, with result: Result<CognitoSessionSnapshot, Error>) {
+        guard fetchContinuations.indices.contains(index) else {
+            Issue.record("No held fetch at index \(index); \(fetchContinuations.count) held")
+            return
+        }
+        fetchContinuations.remove(at: index).resume(with: result)
+    }
+
+    var heldFetchCount: Int { fetchContinuations.count }
 
     func waitForRefreshCallCount(_ count: Int) async {
         guard refreshCallCount < count else { return }
