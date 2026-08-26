@@ -101,7 +101,6 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
     /// has always got from a non-forced `fetchSession`.
     private var shouldSuspendFetch = false
     private var fetchContinuations: [CheckedContinuation<CognitoSessionSnapshot, Error>] = []
-    private var fetchStartWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
     private var signInContinuations: [CheckedContinuation<CognitoSignInOutcome, Error>] = []
     private var signInStartWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
     private var refreshContinuations: [CheckedContinuation<CognitoSessionSnapshot, Error>] = []
@@ -148,9 +147,6 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
 
     func fetchSession(forceRefresh: Bool) async throws -> CognitoSessionSnapshot {
         fetchCallCount += 1
-        let readyFetches = fetchStartWaiters.filter { $0.0 <= fetchCallCount }
-        fetchStartWaiters.removeAll { $0.0 <= fetchCallCount }
-        readyFetches.forEach { $0.1.resume() }
         guard forceRefresh else {
             guard shouldSuspendFetch else { return session }
             return try await withCheckedThrowingContinuation { continuation in
@@ -215,11 +211,19 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
         shouldSuspendFetch = true
     }
 
+    /// Suspends until `count` fetches have arrived, or GIVES UP and records the
+    /// failure.
+    ///
+    /// Bounded on purpose, unlike the sign-in and refresh waiters above: a held
+    /// fetch is released by another task in the same test, so a continuation
+    /// nobody ever resumes would park the whole run — and `.timeLimit` cannot
+    /// rescue a wait that does not answer cancellation.
     func waitForFetchCallCount(_ count: Int) async {
-        guard fetchCallCount < count else { return }
-        await withCheckedContinuation { continuation in
-            fetchStartWaiters.append((count, continuation))
+        for _ in 0..<400 {
+            if fetchCallCount >= count { return }
+            try? await Task.sleep(for: .milliseconds(5))
         }
+        Issue.record("Timed out waiting for \(count) fetch(es); saw \(fetchCallCount)")
     }
 
     /// Resumes ONE held fetch, identified by the order it arrived in, leaving
