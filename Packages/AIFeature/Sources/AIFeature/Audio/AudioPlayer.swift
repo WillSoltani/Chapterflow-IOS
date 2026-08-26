@@ -224,6 +224,16 @@ public actor AudioPlayer {
     // The time observer token is `Any` (non-Sendable); isolated access inside actor is safe.
     private nonisolated(unsafe) var timeObserverToken: Any?
 
+    /// +1 per `addPeriodicTimeObserver`, -1 per `removeTimeObserver`.
+    ///
+    /// The count exists because the token alone cannot be asserted on: it is
+    /// `Any`, so a test can see THAT one is held but not how many were taken.
+    /// Two live tokens mean two timers firing into one player, and a token
+    /// still registered when the player deallocates traps AVFoundation outright
+    /// (SIGTRAP, the PR #105 regression). The invariant is therefore a number:
+    /// never above 1 while the player lives, and 0 by the time it is torn down.
+    private var timeObserverBalance = 0
+
     // MARK: - Init
 
     public init(
@@ -340,6 +350,7 @@ public actor AudioPlayer {
         if let token = timeObserverToken {
             player.removeTimeObserver(token)
             timeObserverToken = nil
+            timeObserverBalance -= 1
         }
 
         plan = nil
@@ -430,6 +441,7 @@ public actor AudioPlayer {
             let seconds = time.seconds
             Task { await self?.handleTimeUpdate(seconds) }
         }
+        timeObserverBalance += 1
     }
 
     private func handleTimeUpdate(_ localTime: Double) async {
@@ -509,6 +521,9 @@ public actor AudioPlayer {
     }
 
     var isPlaybackRequestedForTest: Bool { isPlaybackRequested }
+
+    /// Live periodic-time-observer registrations — the PR #105 balance.
+    var timeObserverBalanceForTest: Int { timeObserverBalance }
 
     /// The listener's intent, separately from the transport request above.
     ///
