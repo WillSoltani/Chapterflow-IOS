@@ -38,6 +38,10 @@ struct ChapterFlowApp: App {
             buildConfiguration: .nonDebug
         ))
         #endif
+        // WP-LIVEACTIVITY-01. Withdraw any Live Activity left behind by a
+        // previous run of this process — nothing alive can confirm it — and
+        // attach the lock-screen surfaces the reader and the streak use.
+        LiveActivityInstaller.install()
     }
 
     var body: some Scene {
