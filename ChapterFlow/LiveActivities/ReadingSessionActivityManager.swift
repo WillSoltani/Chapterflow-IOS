@@ -1,66 +1,82 @@
 @preconcurrency import ActivityKit
+import EngagementFeature
 import Foundation
+import ReaderFeature
 
 // MARK: - ReadingSessionActivityManager
 //
-// App-target only. Manages the lifecycle of the reading-session Live Activity.
-// Call `startSession(...)` when a reading or audio session begins; call
-// `update(...)` on progress changes; call `endSession()` when done.
+// App-target only: the ActivityKit half of WP-LIVEACTIVITY-01.
+//
+// This type decides NOTHING. `ReaderFeature`'s `ReadingActivityHook` owns when a
+// claim may be made, refreshed and withdrawn — that policy is unit-tested with a
+// fake clock, which ActivityKit itself can never be — and this is the surface it
+// publishes to. Everything here is the ActivityKit call plus one guard: a call
+// that names a session this surface is not showing is dropped, because a hook
+// that outlives its session must not be able to publish into the next one
+// (the WP-EXT-02 round-4 lesson).
 //
 // `@MainActor` is required because ActivityAttributes conformances are
 // main-actor-isolated in ActivityKit's Swift 6 API surface.
 
-@available(iOS 16.1, *)
 @MainActor
-final class ReadingSessionActivityManager {
+final class ReadingSessionActivityManager: ReadingActivityPresenting {
 
     // MARK: - Singleton
 
+    /// A process has one lock screen, so this surface has one owner — the same
+    /// shape as `SharedStateWriter.shared`, which owns the process's one App
+    /// Group. The composition seam is `ReadingActivitySurface`, which is what
+    /// features depend on; nothing outside this file references this instance
+    /// except the installer.
     static let shared = ReadingSessionActivityManager()
     private init() {}
 
     // MARK: - State
 
     private var currentActivity: Activity<ReadingSessionAttributes>?
+    /// The session whose claim is on screen. Every call must name it.
+    private var currentIdentity: String?
 
-    // MARK: - Session request type
+    // MARK: - Consent
 
-    struct SessionRequest: Sendable {
-        let bookTitle: String
-        let bookEmoji: String
-        let bookColor: String
-        let chapterNumber: Int
-        let chapterTitle: String
-        let sessionKind: ReadingSessionAttributes.SessionKind
-        let streakAtRisk: Bool
+    /// The shipped consent posture: iOS Settings → ChapterFlow → Live
+    /// Activities, read live on every request. Not cached, because the reader
+    /// can switch it off while a session is open, and not a new preference of
+    /// our own.
+    var areActivitiesPermitted: Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
-    // MARK: - Session start
+    // MARK: - ReadingActivityPresenting
 
-    /// Starts a Live Activity for a reading or audio session.
-    func startSession(_ request: SessionRequest) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-
-        // End any stale activity first.
-        Task { await self.endSession() }
+    func present(_ claim: ReadingActivityClaim) {
+        guard areActivitiesPermitted else { return }
+        // The hook already guarantees one claim at a time. This is the surface
+        // refusing to be the place a second Activity comes from anyway: the
+        // previous code path ended the old Activity from an unstructured task
+        // that could — and did — run AFTER the new request, dismissing the
+        // Activity it had just made.
+        endCurrentActivity(dismissal: .immediate)
 
         let attributes = ReadingSessionAttributes(
-            bookTitle: request.bookTitle,
-            bookEmoji: request.bookEmoji,
-            bookColor: request.bookColor,
-            chapterNumber: request.chapterNumber,
-            chapterTitle: request.chapterTitle,
-            sessionKind: request.sessionKind
-        )
-        let initialState = ReadingSessionStatus(
-            elapsedSeconds: 0,
-            chapterProgress: 0,
-            isPlaying: request.sessionKind == .audio,
-            streakAtRisk: request.streakAtRisk
+            bookTitle: claim.bookTitle,
+            bookEmoji: claim.bookEmoji,
+            bookColor: claim.bookColor,
+            chapterNumber: claim.chapterNumber,
+            chapterTitle: claim.chapterTitle,
+            sessionKind: .reading
         )
         let content = ActivityContent(
-            state: initialState,
-            staleDate: Calendar.current.date(byAdding: .hour, value: 4, to: Date()),
+            state: ReadingSessionStatus(
+                elapsedSeconds: 0,
+                chapterProgress: 0,
+                isPlaying: false,
+                streakAtRisk: claim.streakAtRisk
+            ),
+            // The hook's own deadline, not a four-hour guess: after it, the
+            // system renders this Activity as stale even while the app is
+            // suspended and cannot end anything itself.
+            staleDate: claim.staleDate,
             relevanceScore: 100
         )
         do {
@@ -69,72 +85,106 @@ final class ReadingSessionActivityManager {
                 content: content,
                 pushType: nil
             )
+            currentIdentity = claim.sessionIdentity
         } catch {
-            // Live Activities require a real device — swallow errors silently on unsupported sims.
+            // Live Activities are unavailable in some simulators and whenever
+            // the system refuses the request. A refused request owns nothing,
+            // so the identity is cleared with it — a surface that kept one
+            // would silently swallow the next session's calls.
+            currentActivity = nil
+            currentIdentity = nil
         }
     }
 
-    // MARK: - Progress update
-
-    /// Updates the Live Activity with the latest session state.
-    func update(
-        elapsedSeconds: Int,
-        chapterProgress: Double,
-        isPlaying: Bool,
-        streakAtRisk: Bool
-    ) async {
-        guard let activity = currentActivity else { return }
-        let state = ReadingSessionStatus(
-            elapsedSeconds: elapsedSeconds,
-            chapterProgress: chapterProgress,
-            isPlaying: isPlaying,
-            streakAtRisk: streakAtRisk
-        )
+    func update(_ progress: ReadingActivityProgress) {
+        guard let activity = currentActivity,
+              currentIdentity == progress.sessionIdentity else { return }
         let content = ActivityContent(
-            state: state,
-            staleDate: Calendar.current.date(byAdding: .minute, value: 5, to: Date()),
+            state: ReadingSessionStatus(
+                elapsedSeconds: progress.elapsedSeconds,
+                chapterProgress: progress.chapterProgress,
+                isPlaying: false,
+                streakAtRisk: progress.streakAtRisk
+            ),
+            staleDate: progress.staleDate,
             relevanceScore: 100
         )
-        await activity.update(content)
+        Task { await activity.update(content) }
     }
 
-    // MARK: - Session end
+    func end(sessionIdentity: String, reason: ReadingActivityEndReason) {
+        guard currentIdentity == sessionIdentity else { return }
+        // A session the reader finished may fade. A session whose ACCOUNT is
+        // gone, or one nothing can confirm any more, may not linger for even a
+        // few seconds: it is a deleted or unverifiable account's book title on
+        // a lock screen (WP-ACCOUNT-02).
+        switch reason {
+        case .sessionEnded:
+            endCurrentActivity(dismissal: .after(Date().addingTimeInterval(5)))
+        case .scopeEnded, .stale:
+            endCurrentActivity(dismissal: .immediate)
+        }
+    }
 
-    /// Ends and dismisses the Live Activity.
-    func endSession() async {
+    // MARK: - Reconciliation
+
+    /// Ends every reading-session Activity in this process, whether or not this
+    /// instance made it.
+    ///
+    /// Called at launch. An Activity that outlived the process that requested it
+    /// is a claim nothing alive can confirm — the app was force-quit, jetsammed
+    /// or crashed mid-session — and an unconfirmable claim is withdrawn rather
+    /// than left stating a session, and a book title, that may belong to an
+    /// account that has since been signed out or deleted.
+    func endEverything() {
+        currentActivity = nil
+        currentIdentity = nil
+        let orphans = Activity<ReadingSessionAttributes>.activities
+        guard !orphans.isEmpty else { return }
+        Task {
+            for orphan in orphans {
+                await orphan.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }
+
+    // MARK: - Internals
+
+    private func endCurrentActivity(dismissal: ActivityUIDismissalPolicy) {
         guard let activity = currentActivity else { return }
         currentActivity = nil
-        let finalState = activity.contentState
-        let finalContent = ActivityContent(state: finalState, staleDate: Date())
-        await activity.end(finalContent, dismissalPolicy: .after(Date().addingTimeInterval(5)))
+        currentIdentity = nil
+        let final = ActivityContent(state: activity.content.state, staleDate: Date())
+        Task { await activity.end(final, dismissalPolicy: dismissal) }
     }
 }
 
 // MARK: - StreakAtRiskActivityManager
 
-@available(iOS 16.1, *)
+/// The ActivityKit half of the streak countdown. `EngagementFeature`'s
+/// `StreakActivityHook` owns the policy; this publishes it.
 @MainActor
-final class StreakAtRiskActivityManager {
-
-    // MARK: - Singleton
+final class StreakAtRiskActivityManager: StreakActivityPresenting {
 
     static let shared = StreakAtRiskActivityManager()
     private init() {}
 
     private var currentActivity: Activity<StreakAtRiskAttributes>?
 
-    // MARK: - Start
+    var areActivitiesPermitted: Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
+    }
 
-    /// Shows the streak-at-risk countdown in the evening when the streak is at risk.
-    func startIfNeeded(streakDays: Int, midnightDeadline: Date) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    // MARK: - StreakActivityPresenting
+
+    func present(_ claim: StreakActivityClaim) {
+        guard areActivitiesPermitted else { return }
         guard currentActivity == nil else { return }
 
-        let attributes = StreakAtRiskAttributes(streakDays: streakDays)
-        let state = StreakAtRiskStatus(midnightDeadline: midnightDeadline)
+        let attributes = StreakAtRiskAttributes(streakDays: claim.streakDays)
         let content = ActivityContent(
-            state: state,
-            staleDate: midnightDeadline,
+            state: StreakAtRiskStatus(midnightDeadline: claim.deadline),
+            staleDate: claim.deadline,
             relevanceScore: 50
         )
         do {
@@ -144,31 +194,43 @@ final class StreakAtRiskActivityManager {
                 pushType: nil
             )
         } catch {
-            // Silently swallow if activities not available.
+            currentActivity = nil
         }
     }
 
-    // MARK: - Dismiss (streak saved)
-
-    /// Dismisses the activity after the user reads and saves their streak.
-    func markStreakSaved() async {
+    func end(reason: StreakActivityEndReason) {
         guard let activity = currentActivity else { return }
         currentActivity = nil
-        var saved = activity.contentState
-        saved.isStreakSaved = true
-        let content = ActivityContent(state: saved, staleDate: Date())
-        await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(3)))
+        switch reason {
+        case .saved:
+            // The reader read. Say so for a moment before it goes: that is the
+            // one piece of good news this surface ever gets to deliver.
+            var saved = activity.content.state
+            saved.isStreakSaved = true
+            let content = ActivityContent(state: saved, staleDate: Date())
+            Task {
+                await activity.end(
+                    content, dismissalPolicy: .after(Date().addingTimeInterval(3))
+                )
+            }
+        case .expired, .scopeEnded:
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
     }
 
-    // MARK: - Auto-dismiss at midnight
+    // MARK: - Reconciliation
 
-    /// Ends the activity (streak lost / midnight passed).
-    func dismissAtMidnight() async {
-        guard let activity = currentActivity else { return }
+    /// Ends every streak countdown in this process. See
+    /// ``ReadingSessionActivityManager/endEverything()`` — a countdown that
+    /// outlived its process is counting down for nobody.
+    func endEverything() {
         currentActivity = nil
-        await activity.end(
-            ActivityContent(state: activity.contentState, staleDate: Date()),
-            dismissalPolicy: .immediate
-        )
+        let orphans = Activity<StreakAtRiskAttributes>.activities
+        guard !orphans.isEmpty else { return }
+        Task {
+            for orphan in orphans {
+                await orphan.end(nil, dismissalPolicy: .immediate)
+            }
+        }
     }
 }

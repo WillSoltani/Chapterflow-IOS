@@ -491,6 +491,10 @@ public final class ReaderModel {
             // Begin accruing reading time. The controller owns the accounting and
             // guarantees each millisecond is reported at most once.
             let chapterId = chapter.chapterId
+            // Say what a lock-screen claim may state BEFORE the session opens,
+            // so the one claim this sitting gets is made by the session's own
+            // start rather than by a later, second trigger (WP-LIVEACTIVITY-01).
+            attachReadingActivity(chapter: controlsModel.resolvedChapter)
             session.start(ticket: ticket, chapterId: chapterId)
 
             // Fetch book state for the application axis (best-effort, does not block).
@@ -581,6 +585,8 @@ public final class ReaderModel {
                 model.onNavigateToChapter = self.onNavigateToChapter
                 self.navModel = model
             }
+            // The manifest is also where this book's real name comes from.
+            self.nameReadingActivityBook(manifest)
         }
     }
 

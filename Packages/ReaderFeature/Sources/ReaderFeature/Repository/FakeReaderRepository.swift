@@ -70,6 +70,15 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// against it.
     public var heartbeatBarrier: (@Sendable () async -> Void)?
 
+    /// Awaited inside `getBookManifest` before it answers, so a test can hold
+    /// the manifest genuinely in flight and change the world underneath it —
+    /// the account signing out while the reader's own book name is still on the
+    /// wire (WP-LIVEACTIVITY-01).
+    public var manifestBarrier: (@Sendable () async -> Void)?
+
+    /// How many times `getBookManifest` has answered.
+    public private(set) var manifestCalls = 0
+
     /// Recorded calls to `endReadingSession`.
     public private(set) var endSessionCalls: [SessionEventCall] = []
 
@@ -260,6 +269,8 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     }
 
     public func getBookManifest(bookId: String) async throws -> BookManifest {
+        if let manifestBarrier { await manifestBarrier() }
+        manifestCalls += 1
         switch manifestResponse {
         case .success(let m): return m
         case .failure(let e): throw e

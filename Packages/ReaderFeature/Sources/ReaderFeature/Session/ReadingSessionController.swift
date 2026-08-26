@@ -84,6 +84,25 @@ final class ReadingSessionController {
     /// minute.
     var now: @Sendable () -> Date
 
+    // MARK: - Lock-screen observation
+    //
+    // WP-LIVEACTIVITY-01. The hook OBSERVES this controller; it never drives
+    // it. Nothing below asks the hook a question, waits for it, or lets its
+    // answer change what is measured, posted or persisted — remove the three
+    // call sites and the reading-time accounting is bit-for-bit identical.
+
+    /// Where a lock-screen claim would be published. Defaults to the process's
+    /// one surface; tests hand in their own so nothing is shared between them.
+    var activitySurface: ReadingActivitySurface = .shared
+
+    /// The hook watching this session, once the reader has said what a claim
+    /// may state. `nil` until then, and on every surface with nothing installed.
+    var activityHook: ReadingActivityHook?
+
+    /// What a claim may say about this session. Set by the reader once the
+    /// chapter is on screen; `nil` means nothing may be claimed.
+    var activitySubject: ReadingActivityHook.Subject?
+
     // MARK: - Identity
 
     /// Identity of THIS controller's accounting, minted once and never shared.
@@ -137,6 +156,16 @@ final class ReadingSessionController {
     /// Exposed for tests and diagnostics; never presented as recorded time.
     var unconfirmedMs: Int { accrual.unconfirmedMs }
 
+    /// Every millisecond this session has measured, whether or not the server
+    /// has taken it yet. Monotonic.
+    ///
+    /// Read OUT of the accrual rather than measured again: ``measuring(_:)``
+    /// wraps the accrual mutations that fold an interval and adds however much
+    /// the accrual itself banked. A display surface that measured its own
+    /// elapsed time would be a second owner of reading time, which is precisely
+    /// what this type exists to prevent.
+    private(set) var measuredMs: Int = 0
+
     // MARK: - Init
 
     init(
@@ -163,7 +192,7 @@ final class ReadingSessionController {
         let instant = now()
         if isAccruing {
             let credited = creditableInstant(instant)
-            accrual.observeActivity(at: credited)
+            measuring { $0.observeActivity(at: credited) }
             // The idle stretch between the last activity and now contributes
             // nothing: re-anchor past it rather than folding it in.
             if credited < instant { accrual.resume(at: instant) }
@@ -189,6 +218,13 @@ final class ReadingSessionController {
         hasOpenSession = true
         beginAccruing()
         startTicking(ticket: ticket)
+        // Observation only, and after the session is already open: the hook
+        // cannot decide whether this session exists.
+        if let subject = activitySubject {
+            activityHook?.sessionDidStart(
+                identity: sessionIdentity, subject: subject, at: now()
+            )
+        }
         enqueue { controller in
             guard (try? controller.workPermit.validate(ticket)) != nil else { return }
             // The lifecycle call still happens so opening a session is observable
@@ -273,6 +309,21 @@ final class ReadingSessionController {
 
     // MARK: - Accrual
 
+    /// Runs an accrual mutation that can FOLD an interval, and records however
+    /// much new time the accrual banked because of it.
+    ///
+    /// Only the folding mutations go through here. Confirming, releasing,
+    /// claiming and re-banking move time that was already measured, and running
+    /// them through this would count it twice.
+    private func measuring<Value>(
+        _ body: (inout ReadingSessionAccrual) -> Value
+    ) -> Value {
+        let before = accrual.unconfirmedMs
+        let result = body(&accrual)
+        measuredMs += max(0, accrual.unconfirmedMs - before)
+        return result
+    }
+
     /// The instant up to which reading may be credited.
     ///
     /// `now` while the reader is active; otherwise the moment the inactivity
@@ -299,7 +350,7 @@ final class ReadingSessionController {
     /// into a value that answers for them on its own.
     private func claimHandOff() -> ReadingTimeHandOff {
         let credited = creditableInstant(now())
-        accrual.park(at: credited)
+        measuring { $0.park(at: credited) }
         return ReadingTimeHandOff(
             repository: repository,
             bookId: bookId,
@@ -342,7 +393,16 @@ final class ReadingSessionController {
                 // The owner is gone: the loop must not outlive the screen.
                 guard let self else { return }
                 // The account scope changed (sign-out / A→B): stop, never post.
-                guard (try? self.workPermit.validate(ticket)) != nil else { return }
+                guard (try? self.workPermit.validate(ticket)) != nil else {
+                    // A signed-out — or deleted — account may not keep a book
+                    // title on the lock screen (WP-ACCOUNT-02). This is the
+                    // path a scope change takes while the reader is still
+                    // mounted, before any teardown callback arrives.
+                    self.activityHook?.sessionDidEnd(
+                        identity: self.sessionIdentity, reason: .scopeEnded
+                    )
+                    return
+                }
                 // The window closed: a closed window never reports again.
                 guard self.isAccruing else { return }
                 // The heartbeat *hands the post to the lifecycle queue* instead
@@ -359,6 +419,10 @@ final class ReadingSessionController {
                 // slow network. `self` is held only for this await, never across
                 // the sleep, so the loop still dies with its owner.
                 await self.lifecycleTask?.value
+                // Unknown is not stale-forever: a claim nothing has confirmed
+                // inside the bound is withdrawn rather than left on the lock
+                // screen stating a session that may no longer exist.
+                self.activityHook?.evaluate(at: self.now())
             }
         }
     }
@@ -377,8 +441,13 @@ final class ReadingSessionController {
         // An idle reader stops the clock at their last observed activity, so the
         // idle tail is never counted — but whatever was genuinely read before it
         // is still flushed rather than held until teardown.
-        if credited < instant { accrual.park(at: credited) }
-        guard let post = accrual.beginPost(at: credited) else { return }
+        if credited < instant { measuring { $0.park(at: credited) } }
+        let claimed = measuring { $0.beginPost(at: credited) }
+        // The hook is told what the accrual now knows, whether or not there is
+        // anything to send: a session that measured nothing is exactly the one
+        // whose claim must be allowed to go stale.
+        notifyActivityOfMeasurement(at: instant)
+        guard let post = claimed else { return }
 
         let chapter = chapterId ?? ""
         let identity = sessionIdentity
@@ -398,6 +467,39 @@ final class ReadingSessionController {
             )
             if !durable { accrual.returnUnrecorded(orphaned) }
         }
+    }
+
+    /// Hands the hook the measurement the accrual just made. Observation only.
+    private func notifyActivityOfMeasurement(at instant: Date) {
+        activityHook?.sessionDidMeasure(
+            identity: sessionIdentity,
+            measuredSeconds: measuredMs / 1000,
+            at: instant
+        )
+    }
+
+    /// Re-offers this session's claim after the reader learned something a
+    /// claim needs — the book's own name, which arrives with the manifest and
+    /// therefore after the session has already opened.
+    ///
+    /// Not a second trigger: the hook still claims a session at most once, so
+    /// this changes nothing for a session that is already on the lock screen.
+    func refreshActivityClaim() {
+        guard hasOpenSession, let subject = activitySubject else { return }
+        activityHook?.sessionDidStart(
+            identity: sessionIdentity, subject: subject, at: now()
+        )
+    }
+
+    /// Withdraws this session's lock-screen claim, if it made one.
+    ///
+    /// Called by the reader's exit paths, which are the only places that know
+    /// whether a close is the END of the sitting or the pause half of a
+    /// background round trip. ``end(ticket:)`` cannot tell them apart, and a
+    /// claim withdrawn on backgrounding would take the Activity away at exactly
+    /// the moment the lock screen is what the reader is looking at.
+    func endActivity(reason: ReadingActivityEndReason) {
+        activityHook?.sessionDidEnd(identity: sessionIdentity, reason: reason)
     }
 
     /// Serializes lifecycle operations so they can never interleave.
