@@ -1,16 +1,24 @@
 # Concurrency escape-hatch inventory
 
 Tracks every `nonisolated(unsafe)` and `@unchecked Sendable` in **product
-`Sources`** (test targets under `Tests/` are out of scope). Produced by
+source** — every package's `Sources` *and* the app host, widget and extension
+targets (test targets under `Tests/` are out of scope). Produced by
 **WP-CONC-AUDIT-01**.
 
-- **Baseline (product Sources, non-comment):** `39`
-  (`6` × `nonisolated(unsafe)` + `33` × `@unchecked Sendable`).
+- **Baseline (product source, non-comment):** `46`
+  (`9` × `nonisolated(unsafe)` + `37` × `@unchecked Sendable`).
   Enforced by `scripts/concurrency-ratchet.sh` against
   `scripts/concurrency-hatches-baseline.txt`; the lane fails on any increase.
+  Of those, `40` are in `Packages/*/Sources` and `6` are in the Xcode targets
+  the earlier ratchet did not look at.
+- **Also enforced, and NOT ratcheted:** zero `nonisolated(unsafe)` task
+  storage. A ratchet on the total cannot pin that on its own — retiring some
+  other hatch makes room for a new task hatch under the same number — so the
+  pattern is forbidden outright by the same script.
 - **Pre-audit count:** `52` (`19` × `nonisolated(unsafe)` + `33` ×
-  `@unchecked Sendable`). This audit **removed 13** `nonisolated(unsafe)`
-  task-storage hatches by routing them through one shared holder.
+  `@unchecked Sendable`) in `Packages/*/Sources`. This audit **removed 13**
+  `nonisolated(unsafe)` task-storage hatches by routing them through one shared
+  holder.
 - Per AGENTS.md §9, every **KEEP** hatch carries a `// concurrency-invariant:`
   comment stating its synchronization invariant. Hatches in this audit's four
   write roots (`CoreKit`, `EngagementFeature`, `PaywallFeature`, `AuthKit`)
@@ -21,10 +29,26 @@ Tracks every `nonisolated(unsafe)` and `@unchecked Sendable` in **product
 
 ## Counting method
 
-The ratchet counts lines under `Packages/*/Sources` that match
-`nonisolated(unsafe)` or `@unchecked Sendable`, **excluding comment-only lines**
-(so documentation and the mandatory `// concurrency-invariant:` annotations are
-never miscounted). A trailing comment on a real declaration line still counts.
+The ratchet counts lines that match `nonisolated(unsafe)` or `@unchecked
+Sendable`, **excluding comment-only lines** (so documentation and the mandatory
+`// concurrency-invariant:` annotations are never miscounted). A trailing
+comment on a real declaration line still counts.
+
+It reads these roots:
+
+| Root | What it is |
+|---|---|
+| `Packages/*/Sources` | every local Swift package's product target |
+| `ChapterFlow` | the app host, including `LiveActivities/` |
+| `ChapterflowWidgets` | widgets and Live Activity presentations |
+| `SharedExtensionKit` | extension-safe shared sources |
+| `NotificationService`, `NotificationContent`, `ShareExtension`, `ActionExtension` | the four app extensions |
+
+The Xcode-target roots were added by this WP's close-out. They are product code
+— the project compiles them into the shipped binary — but no `Packages/*` glob
+reaches them, so six hatches sat outside both the count and this inventory. A
+root that stops existing (a renamed target) makes the script exit non-zero
+rather than quietly count zero for it.
 
 ## Discrepancy with the plan's stated counts
 
@@ -93,7 +117,11 @@ is (replacing them would remove behavior or is isolation-incompatible):
 
 ---
 
-## KEEP — inventory of remaining hatches (39)
+## KEEP — inventory of remaining hatches (46)
+
+`40` in `Packages/*/Sources` — 39 in the per-package tables below, plus the
+one added by the WP-PRIV-02 addendum at the end — and `6` in the Xcode targets,
+in their own section after them.
 
 Disposition `KEEP` = a legitimate, documented invariant. `✎` = invariant
 comment added/confirmed by this WP (write-root packages).
@@ -171,8 +199,110 @@ their `// concurrency-invariant:` annotations is deferred to the owner.
 > Note: `AIFeature`, `Networking`, and `SyncEngine` clock seams are explicitly
 > out of this WP's scope (owned by WP-AUDIO-02 / WP-NET-02 / WP-SYNC-03).
 
+### App, widget and extension targets — KEEP
+
+Product code outside `Packages/`, brought under the ratchet and inventoried by
+this WP's close-out. None is a task-storage hatch.
+
+| Location | Why it exists | Disposition |
+|---|---|---|
+| `ChapterFlow/TestSupport/CFStubURLProtocol.swift` (`CFStubURLProtocol`) | `URLProtocol` subclass — an ObjC class URLSession instantiates and calls back on its own threads, so it cannot be an actor. `#if DEBUG` only | KEEP — documented at the declaration: `lifecycle` and `delayedDelivery` are the only mutable state and every access holds `stateLock` |
+| `ChapterFlow/TestSupport/CFStubURLProtocol.swift` (`DelayedDeliveryOperation`) | Holds one scheduled stub delivery for the protocol above | KEEP — no mutable state at all: a `weak` owner plus two immutable `let`s |
+| `ChapterflowWidgets/ReadingSessionLiveActivity.swift` (`sampleReadingAttributes`) | `#if DEBUG` `#Preview` fixture | KEEP — immutable `let` of an explicitly `Sendable` value type, never written, never shipped in release |
+| `ChapterflowWidgets/ReadingSessionLiveActivity.swift` (`sampleAudioAttributes`) | `#if DEBUG` `#Preview` fixture | KEEP — as above |
+| `ChapterflowWidgets/StreakAtRiskLiveActivity.swift` (`sampleStreakAttributes`) | `#if DEBUG` `#Preview` fixture | KEEP — as above |
+| `NotificationService/NotificationServiceExtension.swift` (`NotificationServiceExtension`) | `UNNotificationServiceExtension` subclass — an ObjC entry point the system constructs and calls | KEEP — already carries a `// concurrency-invariant:` comment: `contentHandler`, `bestAttemptContent` and `gate` are touched only under `lock` (the fetch completes on a pool thread); `fetchTask` is touched only from `didReceive`/`serviceExtensionTimeWillExpire`, which the system calls on one queue |
+
+> `fetchTask` above is a task field inside an `@unchecked Sendable` class, not
+> a `nonisolated(unsafe)` variable, so the task-storage guard does not reach it
+> and should not: its safety rests on the system's per-instance serialisation of
+> the two extension callbacks, which is stated at the declaration.
+
+> **Removal candidate, deliberately not attempted here.** The three
+> `#if DEBUG` preview globals annotate types that are *already* declared
+> `Sendable` (`ReadingSessionAttributes`, `StreakAtRiskAttributes`), so the
+> opt-out reads as unnecessary. Deleting it is a three-word change — and it is
+> only verifiable by compiling the widget extension, which no `swift test` lane
+> in this package builds. Guessing at it would risk a red widget target for a
+> cosmetic gain, so the hatches are documented and ratcheted instead, and the
+> removal is left to a package that already runs an Xcode build of that target.
+
 ## Addendum — WP-PRIV-02 (2026-07-24)
 
 | Location | Hatch | Disposition |
 |---|---|---|
 | `Packages/CoreKit/Sources/CoreKit/Privacy/PrivacySettingsService.swift` (`UserDefaultsAnalyticsConsentStore`) | `@unchecked Sendable` | KEEP — invariant documented at the declaration: wraps thread-safe `UserDefaults` only, no other mutable state; mirrors the repository's `SharedStateReader` pattern. Baseline 39 → 40 in the same change per ratchet policy. |
+
+---
+
+## Verification — WP-CONC-AUDIT-01 close-out (2026-08-26)
+
+The package was substantially delivered by earlier campaign work. This pass
+audited it against the three acceptance criteria on integration base
+`e833198`, closed the gaps that were real, and records below what was already
+true so the claim can be checked rather than believed.
+
+### Acceptance 1 — every hatch inventoried, with an invariant
+
+**MET, after two corrections.**
+
+- Counted set: `46` (measured, non-comment). Every one has a row in this file.
+  Verify with `scripts/concurrency-ratchet.sh --print` and the tables above.
+- *Correction A:* the header claimed a baseline of `39` (`6` + `33`). The
+  committed baseline had been `40` since WP-PRIV-02 and the split was `6` + `34`.
+  The doc now states what the tree holds.
+- *Correction B:* the count and this inventory covered `Packages/*/Sources`
+  only. Six hatches in the app host, widget and notification-service targets
+  were in neither. They are now inventoried above and inside the ratchet.
+- No row describes a hatch that no longer exists: the `REPLACED` table is
+  explicitly a record of sites that are gone, and every `KEEP` row was matched
+  against a measured grep line.
+
+### Acceptance 2 — zero `nonisolated(unsafe) var …Task`
+
+**MET, and now pinned.**
+
+- Measured: zero, across all product source roots.
+- It was NOT pinned before this pass. The ratchet forbids an *increase in the
+  total*, which a reintroduced task hatch can slip under by displacing some
+  other retired hatch. The script now also fails outright on the pattern, in
+  both the forms it takes (a variable NAMED `…Task`/`…Tasks`, and a variable
+  TYPED `Task<…>`), and reports both verdicts in one run rather than stopping
+  at the first.
+- The guard is deliberately narrow: `AudioPlayer`'s
+  `nonisolated(unsafe) var timeObserverToken: Any?` is a token, not a task, and
+  does not trip it. Proven by injecting both hatch forms alongside the token
+  and watching only the two tasks be named.
+
+### Acceptance 3 — cancellation regression tests
+
+**MET.** Two of the four surfaces were already covered by earlier packages;
+the citations are given so nobody re-implements them.
+
+| Surface | Status | Evidence |
+|---|---|---|
+| The shared holder itself | ALREADY COVERED | `CoreKit/Tests/CoreKitTests/TaskSlotTests.swift` — 6 tests: re-trigger leaves exactly one live task, the prior task observes cancellation, the replacement is not spuriously cancelled, `deinit` cancels |
+| Tier refresh re-trigger | ALREADY COVERED | `EngagementFeature/Tests/…/TierModelTests.swift` suite "TierModel rapid re-trigger" — "re-triggering load cancels the prior in-flight fetch" |
+| Entitlement listen | ADDED | `PaywallFeature/Tests/…/EntitlementListenerCancellationTests.swift`. `startListening()` had no test caller at all; the suite pins the single-flight guard and the slot's teardown |
+| Auth event stream | ADDED | `AuthKit/Tests/…/RestorationSupersessionTests.swift`. AuthKit covered supersession of the *refresh flight*; restoration reaches session state by its own path and was unexercised |
+| AVPlayer observer balance (PR #105) | ADDED | `AIFeature/Tests/…/AudioObserverBalanceTests.swift`. `AudioPlayer` now counts the balance, because the token is `Any` — presence was observable, count was not |
+
+Each added test was checked against an injected regression: removing the
+paywall single-flight guard, un-slotting the paywall listener, stripping the
+restoration generation guards, and removing the observer bind guard and the
+teardown release each turn the corresponding assertion red. The un-slotted
+listener fails on the wait's own deadline in 5 s; `.timeLimit` alone would not
+have caught it, because a `withCheckedContinuation` does not answer
+cancellation.
+
+### Known gap, not closed here
+
+**No GitHub Actions workflow runs this ratchet.** Acceptance 1 asks for a "CI
+grep lane". `scripts/concurrency-ratchet.sh` is invoked by no workflow — and
+neither is any other guard script in `scripts/` (`design-lint.sh`,
+`perf-budget.sh`, `xcui-concurrency-ratchet.sh`, `accessibility-matrix.sh`, …).
+They are agent-run and local-run lanes today. That is a repo-wide wiring
+decision affecting eight or more scripts, not a fact about this package, and
+`.github/` is outside this package's write roots — so it is reported rather
+than changed unilaterally. Until it is wired, the ratchet catches a new hatch
+only when someone runs it.
