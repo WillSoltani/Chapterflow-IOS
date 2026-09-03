@@ -123,8 +123,7 @@ func makeTestSessionFeatureModels(
             repository: engagementRepository,
             store: stores.dailyGoalStore
         ),
-        dashboard: DashboardModel(repository: engagementRepository),
-        celebrations: CelebrationPresenter()
+        dashboard: DashboardModel(repository: engagementRepository)
     )
 }
 

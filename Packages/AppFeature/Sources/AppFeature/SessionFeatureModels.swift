@@ -41,11 +41,6 @@ final class SessionFeatureModels {
     /// honest-and-empty.
     let dashboard: DashboardModel
 
-    /// The presenter the streak celebration is enqueued through. Owned per
-    /// scope so a milestone measured for one account cannot be presented to the
-    /// next one.
-    let celebrations: CelebrationPresenter
-
     init(
         scopeID: UUID,
         graph: SessionPrivateGraph,
@@ -54,11 +49,15 @@ final class SessionFeatureModels {
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
-        let celebrations = CelebrationPresenter()
-        self.celebrations = celebrations
         streak = StreakModel(
             repository: graph.engagementRepository,
-            celebrationPresenter: celebrations,
+            // Owned by the model, and per scope: a milestone measured for one
+            // account can never be enqueued against the next one's presenter.
+            // NOTE: nothing renders this presenter yet — `MilestonePolicy` drops
+            // every non-milestone, so nothing false is shown, but a real
+            // milestone is currently enqueued and never drawn. Mounting
+            // `CelebrationView` is an owner product decision, not this package's.
+            celebrationPresenter: CelebrationPresenter(),
             workPermit: graph.permit
         )
         dailyGoal = DailyGoalModel(
@@ -141,8 +140,7 @@ final class SessionFeatureModels {
         settings: SettingsModel,
         streak: StreakModel,
         dailyGoal: DailyGoalModel,
-        dashboard: DashboardModel,
-        celebrations: CelebrationPresenter
+        dashboard: DashboardModel
     ) {
         self.scopeID = scopeID
         self.notebook = notebook
@@ -151,7 +149,6 @@ final class SessionFeatureModels {
         self.streak = streak
         self.dailyGoal = dailyGoal
         self.dashboard = dashboard
-        self.celebrations = celebrations
     }
 
     // MARK: - Engagement drive

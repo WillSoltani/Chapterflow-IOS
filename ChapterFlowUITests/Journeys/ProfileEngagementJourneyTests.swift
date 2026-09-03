@@ -54,12 +54,14 @@ final class ProfileEngagementJourneyTests: JourneyTestCase {
         }
 
         // `/book/me/dashboard` answers todayReadingMinutes 12; the goal is this
-        // account's own store, which starts at the 10-minute default tier.
-        XCTAssertTrue(
-            labelled("Today's reading: 12 of 10 minutes. 100 percent complete. Daily goal complete.")
-                .waitForExistence(timeout: 20),
-            "The goal screen must state today's measured minutes against this account's goal"
-        )
+        // account's own store, which starts at the 10-minute default tier. A
+        // bounded wait rather than a bare assertion, so a mismatch fails with
+        // what was actually on screen.
+        robot.waitUntil("the goal screen to state this account's measured minutes", timeout: 20) {
+            self.labelled(
+                "Today's reading: 12 of 10 minutes. 100 percent complete. Daily goal complete."
+            ).exists
+        }
         XCTAssertTrue(
             app.staticTexts["of 10 min"].exists,
             "The ring must render the account's goal, not a placeholder"

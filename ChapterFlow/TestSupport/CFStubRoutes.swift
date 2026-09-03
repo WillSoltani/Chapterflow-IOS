@@ -313,8 +313,15 @@ nonisolated enum CFStubRoutes {
     {"books":[]}
     """
 
+    /// `GET /book/me/dashboard`, canonical `{dashboard: Dashboard}` shape.
+    ///
+    /// The previous body used none of the keys either the canonical shape or
+    /// the deployed web aggregate defines, so `DashboardResponse` fell through
+    /// to its adapter and every counter decoded as zero — a hermetic app whose
+    /// goal ring, flow points and reading minutes were all placeholder zeros,
+    /// which no journey could tell apart from a screen that failed to load.
     private static let dashboard = """
-    {"streakDays":3,"totalBooksCompleted":0,"totalChaptersCompleted":0,"totalReadingTimeMinutes":45,"todayReadingMinutes":12,"dueReviewCount":0,"flowPoints":120,"currentTier":"Explorer","recentActivity":[]}
+    {"dashboard":{"currentStreak":3,"longestStreak":7,"todayReadingMinutes":12,"weeklyGoalMinutes":100,"weeklyReadMinutes":45,"booksStarted":1,"booksCompleted":0,"flowPoints":120,"tier":"Explorer","tierProgress":0.25,"dueReviewCount":0,"continueBook":null}}
     """
 
     /// `GET /book/me/profile`, canonical `{profile: OwnProfile}` shape. The
