@@ -126,6 +126,28 @@ struct SessionEngagementCompositionTests {
         #expect(owner.streak.streakActivityTruth == nil)
     }
 
+    @Test("installing the session owner drives the streak without anyone opening a screen")
+    func activationDrivesTheStreak() async throws {
+        let graph = try await makeEngagementSeamGraph()
+        let owner = makeOwner(graph: graph)
+
+        // Nobody calls `load()` here: no view is mounted, and `StreakView` is
+        // the only thing that would. If the owner does not drive the graph on
+        // activation, this model stays `.loading` forever — which is exactly
+        // the state the streak Live Activity had before this package, because
+        // `StreakActivityHook.observe` runs only after a fetch resolves.
+        //
+        // The seam's API client has nowhere real to reach, so the fetch fails.
+        // A FAILURE is the proof: leaving `.loading` means nothing ran at all.
+        await settleOnMain(reason: "the session owner to drive the streak") {
+            if case .loading = owner.streak.loadState { return false }
+            return true
+        }
+        if case .loading = owner.streak.loadState {
+            Issue.record("the session owner never drove the streak on activation")
+        }
+    }
+
     @Test("the foreground drive reaches the session owner")
     func foregroundDriveReachesTheOwner() async throws {
         let graph = try await makeEngagementSeamGraph()
@@ -223,6 +245,20 @@ private func makeEngagementSeamGraph() async throws -> SessionPrivateGraph {
     let context = AccountContext(identity: identity, config: config)
     let scope = try await factory.make(context: context)
     return try #require(scope.graph)
+}
+
+/// Polls a condition under a hard bound, so a drive that never happens FAILS
+/// on the assertion that follows rather than hanging the lane.
+@MainActor
+private func settleOnMain(
+    reason: String,
+    attempts: Int = 600,
+    _ condition: @MainActor () -> Bool
+) async {
+    for _ in 0..<attempts {
+        if condition() { return }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
 }
 
 @MainActor
