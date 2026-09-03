@@ -33,21 +33,32 @@ public struct ProfileView: View {
     /// Lightweight model for the deep-link accept flow (separate from PairsView's model).
     @State private var deepLinkPairsModel: PairsModel
 
+    /// The engagement screens this shell can push, or `nil` when it composed
+    /// none — in which case no affordance for them is drawn.
+    private let engagement: ProfileEngagementDestinations?
+
     public init(
         repository: any SocialRepository,
         pendingPairAcceptCode: Binding<String> = .constant(""),
-        pendingReferralCode: Binding<String> = .constant("")
+        pendingReferralCode: Binding<String> = .constant(""),
+        engagement: ProfileEngagementDestinations? = nil
     ) {
         self.repository = repository
         _model = State(initialValue: ProfileModel(repository: repository))
         _deepLinkPairsModel = State(initialValue: PairsModel(repository: repository))
         _pendingPairAcceptCode = pendingPairAcceptCode
         _pendingReferralCode = pendingReferralCode
+        self.engagement = engagement
     }
 
     public var body: some View {
         NavigationStack {
             content
+                .navigationDestination(for: ProfileRoute.self) { route in
+                    if let destination = engagement?.destination(for: route) {
+                        destination
+                    }
+                }
                 .navigationTitle("Profile")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.large)
@@ -117,6 +128,8 @@ public struct ProfileView: View {
                 Divider()
                     .padding(.horizontal, .cfSpacing16)
 
+                dailyGoalRow
+
                 readingPartnersRow
 
                 giftsSection
@@ -177,11 +190,7 @@ public struct ProfileView: View {
 
     private func statsGrid(profile: OwnProfile) -> some View {
         HStack(spacing: .cfSpacing8) {
-            ProfileStatItemView(
-                icon: "🔥",
-                value: "\(profile.currentStreak)",
-                label: "Streak"
-            )
+            streakStat(profile: profile)
             ProfileStatItemView(
                 icon: "📚",
                 value: "\(profile.booksFinished)",
@@ -192,6 +201,57 @@ public struct ProfileView: View {
                 value: Self.formatPoints(profile.flowPoints),
                 label: "Points"
             )
+        }
+    }
+
+    /// The streak stat — a route when this shell has a streak screen to push,
+    /// and the same read-only tile it has always been when it has not. There is
+    /// no third state where the chevron is drawn over nothing.
+    @ViewBuilder
+    private func streakStat(profile: OwnProfile) -> some View {
+        let tile = ProfileStatItemView(
+            icon: "🔥",
+            value: "\(profile.currentStreak)",
+            label: "Streak"
+        )
+        if engagement?.offers(.streak) == true {
+            NavigationLink(value: ProfileRoute.streak) {
+                tile
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Streak: ^[\(profile.currentStreak) day](inflect: true)")
+            .accessibilityHint("Opens your streak heatmap, shields and milestones")
+        } else {
+            tile
+        }
+    }
+
+    // MARK: - Daily-goal row
+
+    /// Today's reading goal. Drawn only when the shell has the screen, for the
+    /// same reason the streak tile is only a link when it can be followed.
+    @ViewBuilder
+    private var dailyGoalRow: some View {
+        if engagement?.offers(.dailyGoal) == true {
+            NavigationLink(value: ProfileRoute.dailyGoal) {
+                HStack {
+                    Image(systemName: "target")
+                        .foregroundStyle(Color.cfAccent)
+                        .frame(width: .cfIconSmall)
+                    Text("Today's Goal")
+                        .font(.cfBody)
+                        .foregroundStyle(Color.cfLabel)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.cfCaption)
+                        .foregroundStyle(Color.cfTertiaryLabel)
+                }
+                .padding(.cfSpacing16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Today's Goal")
+            .accessibilityHint("Opens your daily reading goal and this week's activity")
         }
     }
 

@@ -79,6 +79,12 @@ public struct AppRootView: View {
                     model.consumeFocusFilter()
                     model.consumeHermeticIntentInvocation()
                     model.triggerForegroundSync()
+                    // The engagement graph's heartbeat (WP-ENGAGE-02). TTL-
+                    // rationed, so a return inside the window asks the network
+                    // for nothing — but the wall clock moved, and that is what
+                    // decides whether the streak is at risk and when its
+                    // lock-screen countdown ends.
+                    model.refreshEngagementForForeground()
                     // Off the transition itself: the drain is bounded and
                     // yielding, but a scene-phase handler is not the place to
                     // start file and JSON work at all (AGENTS §9).
@@ -547,11 +553,9 @@ public struct AppRootView: View {
                 }
             )
         case .profile:
-            ProfileView(
-                repository: model.sessionCoordinator.socialRepository,
-                pendingPairAcceptCode: $model.pendingPairAcceptCode,
-                pendingReferralCode: $model.pendingReferralCode
-            )
+            // Built in AppRootView+TabContent.swift, which is also where the
+            // engagement destinations it pushes are composed.
+            profileTab
         case .reviews:
             ReviewsView(model: model.requiredSessionFeatureModels.reviews)
         case .settings:

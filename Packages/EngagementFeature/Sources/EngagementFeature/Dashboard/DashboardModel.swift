@@ -43,6 +43,22 @@ public final class DashboardModel {
         await performFetch(forceRefresh: true)
     }
 
+    /// Re-drives the snapshot on a foreground return, without polling.
+    ///
+    /// `fetchDashboardSnapshot` is what PRODUCES the App Group snapshot the
+    /// home-screen widgets and the streak Live Activity read, so this is the
+    /// production producer's heartbeat. `forceRefresh` is false on purpose:
+    /// inside the repository's TTLs this resolves from memory and asks the
+    /// network for nothing, and offline it resolves from the durable cache —
+    /// the last server-confirmed values, republished with their own stamps
+    /// rather than anything invented.
+    ///
+    /// Driven by the session owner (`SessionFeatureModels`) on activation and
+    /// on every foreground return.
+    public func refreshForForeground() {
+        beginLoad()
+    }
+
     // MARK: - Internal
 
     private func beginLoad() {

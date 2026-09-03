@@ -83,6 +83,15 @@ func makeTestSessionFeatureModels(
         context: scope.context,
         defaults: UserDefaults(suiteName: "cf-session-models-\(scope.context.instanceID.uuidString)")
     )
+    let engagementRepository = EngagementRepository(
+        apiClient: MockAPIClient(),
+        modelContainer: nil,
+        // This fixture's scope has no account container, so it publishes no App
+        // Group snapshot — which is what a graph with no account-scoped goal
+        // store must do.
+        dailyGoalStore: stores.dailyGoalStore,
+        workPermit: scope.permit
+    )
     return SessionFeatureModels(
         scopeID: scope.context.instanceID,
         notebook: NotebookModel(
@@ -104,7 +113,18 @@ func makeTestSessionFeatureModels(
             onSignOut: { [weak model] in await model?.signOut() },
             accountContext: scope.context,
             workPermit: scope.permit
-        )
+        ),
+        streak: StreakModel(
+            repository: engagementRepository,
+            celebrationPresenter: CelebrationPresenter(),
+            workPermit: scope.permit
+        ),
+        dailyGoal: DailyGoalModel(
+            repository: engagementRepository,
+            store: stores.dailyGoalStore
+        ),
+        dashboard: DashboardModel(repository: engagementRepository),
+        celebrations: CelebrationPresenter()
     )
 }
 

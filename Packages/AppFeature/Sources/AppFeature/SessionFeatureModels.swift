@@ -19,6 +19,33 @@ final class SessionFeatureModels {
     /// that reads it (`LibraryRoute.notebook`).
     let notebook: NotebookModel
 
+    /// The one streak owner for this scope.
+    ///
+    /// It is both a screen's model (Profile → Streak) and the thing
+    /// `StreakActivityHook` observes, so it has to be owned per scope rather
+    /// than made per view: a second instance would be a second countdown.
+    let streak: StreakModel
+
+    /// The one daily-goal owner for this scope. Reads and writes THIS account's
+    /// goal store, so changing the goal cannot move another account's ring.
+    let dailyGoal: DailyGoalModel
+
+    /// The production producer of the App Group snapshot.
+    ///
+    /// `DashboardModel` is deliberately not mounted as a screen — its content
+    /// duplicates Home's Today sections and the Profile stats, and the design
+    /// spec forbids a dashboard for its own sake. What it is here for is
+    /// `fetchDashboardSnapshot`, which is what WRITES the snapshot the widgets
+    /// and the Live Activity read. Before this package that call had no
+    /// production caller at all, so everything downstream of it was
+    /// honest-and-empty.
+    let dashboard: DashboardModel
+
+    /// The presenter the streak celebration is enqueued through. Owned per
+    /// scope so a milestone measured for one account cannot be presented to the
+    /// next one.
+    let celebrations: CelebrationPresenter
+
     init(
         scopeID: UUID,
         graph: SessionPrivateGraph,
@@ -27,10 +54,19 @@ final class SessionFeatureModels {
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
-        // A previous account's deletion SEALS the shared-state writer so a
-        // publish already in flight cannot republish what the purge removed.
-        // This session is a different account, and its widgets are its own.
-        Task { await SharedStateWriter.shared.resumePublishing() }
+        let celebrations = CelebrationPresenter()
+        self.celebrations = celebrations
+        streak = StreakModel(
+            repository: graph.engagementRepository,
+            celebrationPresenter: celebrations,
+            workPermit: graph.permit
+        )
+        dailyGoal = DailyGoalModel(
+            repository: graph.engagementRepository,
+            // This account's store, the same one the repository publishes from.
+            store: graph.dailyGoalStore
+        )
+        dashboard = DashboardModel(repository: graph.engagementRepository)
         reviews = ReviewsModel(
             repository: graph.reviewsRepository,
             workPermit: graph.permit,
@@ -95,18 +131,57 @@ final class SessionFeatureModels {
             // notice, is reached either way.
             onAccountDeleted: onAccountDeleted
         )
+        activateEngagement()
     }
 
     init(
         scopeID: UUID,
         notebook: NotebookModel,
         reviews: ReviewsModel,
-        settings: SettingsModel
+        settings: SettingsModel,
+        streak: StreakModel,
+        dailyGoal: DailyGoalModel,
+        dashboard: DashboardModel,
+        celebrations: CelebrationPresenter
     ) {
         self.scopeID = scopeID
         self.notebook = notebook
         self.reviews = reviews
         self.settings = settings
+        self.streak = streak
+        self.dailyGoal = dailyGoal
+        self.dashboard = dashboard
+        self.celebrations = celebrations
+    }
+
+    // MARK: - Engagement drive
+
+    /// Starts this account's engagement graph, in the one order that is safe.
+    ///
+    /// A previous account's deletion SEALS the shared-state writer so a publish
+    /// already in flight cannot republish what the purge removed. This session
+    /// is a different account and its widgets are its own, so the seal is lifted
+    /// first — and the first snapshot publish is issued from inside the SAME
+    /// task, after that `await` returns, because two separate tasks could run in
+    /// the other order and the publish would be swallowed by the seal.
+    private func activateEngagement() {
+        Task { [dashboard, streak] in
+            await SharedStateWriter.shared.resumePublishing()
+            dashboard.refreshForForeground()
+            streak.refreshForForeground()
+        }
+    }
+
+    /// Re-drives the engagement graph on a foreground return.
+    ///
+    /// Rationed by the repository's TTLs — neither call forces a refresh, so a
+    /// return inside the TTL costs no request and nothing polls. What DOES
+    /// change on every return is the wall clock, which is what decides whether
+    /// the streak is at risk and when its countdown ends, so the lock screen is
+    /// reconciled even when the server's answer is unchanged.
+    func refreshEngagementForForeground() {
+        dashboard.refreshForForeground()
+        streak.refreshForForeground()
     }
 }
 

@@ -32,6 +32,15 @@ extension AppModel {
         #endif
     }
 
+    /// Re-drives this account's engagement graph on a foreground return.
+    ///
+    /// Call when `scenePhase` transitions to `.active`. It reaches the session's
+    /// own feature-model owner, so a shell with no active matching scope drives
+    /// nothing — there is no account whose streak or goal it could be about.
+    public func refreshEngagementForForeground() {
+        activeSessionFeatureModels?.refreshEngagementForForeground()
+    }
+
     /// Schedules BGAppRefresh and BGProcessing tasks for the next background window.
     /// Call when `scenePhase` transitions to `.background`.
     public func scheduleBackgroundTasks() {

@@ -512,6 +512,7 @@
       }
     },
     "Start Reading" : {
+      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
       "localizations" : {
         "en" : {
           "stringUnit" : {

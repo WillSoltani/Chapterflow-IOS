@@ -119,6 +119,11 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/progress", method: nil), { progress }),
         (Route(path: "/book/me/dashboard", method: nil), { dashboard }),
         (Route(path: "/book/me/streak", method: nil), { streak }),
+        // The Profile tab's own data. Without these two the tab is an error
+        // screen in every hermetic run, so nothing reachable FROM it — the
+        // streak and daily-goal routes included — could be journeyed at all.
+        (Route(path: "/book/me/profile", method: nil), { ownProfile }),
+        (Route(path: "/book/me/badges", method: nil), { badges }),
         (Route(path: "/book/me/saved", method: nil), { savedBooks }),
         // The deck is empty unless a journey asks for one, so enabling the
         // review journey cannot change what every other test sees.
@@ -309,7 +314,18 @@ nonisolated enum CFStubRoutes {
     """
 
     private static let dashboard = """
-    {"streakDays":3,"totalBooksCompleted":0,"totalChaptersCompleted":0,"totalReadingTimeMinutes":45,"flowPoints":120,"currentTier":"Explorer","recentActivity":[]}
+    {"streakDays":3,"totalBooksCompleted":0,"totalChaptersCompleted":0,"totalReadingTimeMinutes":45,"todayReadingMinutes":12,"dueReviewCount":0,"flowPoints":120,"currentTier":"Explorer","recentActivity":[]}
+    """
+
+    /// `GET /book/me/profile`, canonical `{profile: OwnProfile}` shape. The
+    /// streak here matches ``streak`` so the Profile stat and the streak screen
+    /// it opens cannot disagree by construction.
+    private static let ownProfile = """
+    {"profile":{"userId":"stub-reader","displayName":"Journey Reader","avatarEmoji":"📚","tier":"reader","tierProgress":0.25,"currentStreak":3,"longestStreak":7,"booksFinished":1,"flowPoints":120,"badgeCount":0}}
+    """
+
+    private static let badges = """
+    {"badges":[]}
     """
 
     private static let streak = """

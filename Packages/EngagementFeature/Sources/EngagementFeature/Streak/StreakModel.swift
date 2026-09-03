@@ -62,6 +62,15 @@ public final class StreakModel {
     private let celebrationPresenter: CelebrationPresenter
     private let userDefaults: UserDefaults
 
+    /// The session boundary this model's state belongs to.
+    ///
+    /// A streak fetch can still be in flight when the account's scope ends. The
+    /// permit is what stops that answer from landing in this model's state and,
+    /// through ``activityHook``, on the lock screen of whoever signed in next —
+    /// the EXT-02 lesson: work measured against one session never publishes
+    /// into another.
+    private let workPermit: SessionWorkPermit
+
     // MARK: Internal state
 
     private let loadSlot = TaskSlot()
@@ -92,23 +101,44 @@ public final class StreakModel {
     public init(
         repository: EngagementRepository,
         celebrationPresenter: CelebrationPresenter,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        workPermit: SessionWorkPermit = SessionWorkPermit()
     ) {
         self.repository = repository
         self.celebrationPresenter = celebrationPresenter
         self.userDefaults = userDefaults
+        self.workPermit = workPermit
     }
     // MARK: - Intents
 
     public func load() {
         guard case .loading = loadState else { return }
-        beginLoad()
+        guard let ticket = try? workPermit.begin() else { return }
+        beginLoad(ticket: ticket)
     }
 
     public func refresh() async {
+        guard let ticket = try? workPermit.begin() else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        await performFetch(forceRefresh: true)
+        await performFetch(forceRefresh: true, ticket: ticket)
+    }
+
+    /// Re-states the streak truth on a foreground return, without polling.
+    ///
+    /// `isAtRisk` and the countdown deadline are functions of the WALL CLOCK,
+    /// not of the server's answer: coming back at 9 pm to a streak loaded at
+    /// noon changes the truth without changing the data, which is precisely the
+    /// moment the lock-screen countdown has something new to say. So this
+    /// re-derives locally and asks the repository with `forceRefresh: false` —
+    /// inside the streak TTL that is an in-memory read and no request is made
+    /// at all. A forced fetch on every foreground would be polling.
+    ///
+    /// Driven by the session owner (`SessionFeatureModels`), which is the one
+    /// thing that knows the scope is still this account's.
+    public func refreshForForeground() {
+        guard let ticket = try? workPermit.begin() else { return }
+        beginLoad(ticket: ticket)
     }
 
     // MARK: - Derived state
@@ -179,14 +209,18 @@ public final class StreakModel {
 
     // MARK: - Private load
 
-    private func beginLoad() {
+    private func beginLoad(ticket: UInt64) {
         loadSlot.start { [weak self] in
-            await self?.performFetch(forceRefresh: false)
+            await self?.performFetch(forceRefresh: false, ticket: ticket)
         }
     }
 
-    private func performFetch(forceRefresh: Bool) async {
-        guard await fetchIntoState(forceRefresh: forceRefresh) else { return }
+    private func performFetch(forceRefresh: Bool, ticket: UInt64) async {
+        guard await fetchIntoState(forceRefresh: forceRefresh, ticket: ticket) else { return }
+        // The scope must still be this account's. Otherwise the truth below is
+        // about an account that is gone, and stating it would leave the last
+        // reader's streak counting down on the next reader's lock screen.
+        guard (try? workPermit.validate(ticket)) != nil else { return }
         // Observation only, and after the state is published: the countdown
         // follows streak truth and never creates it. A load that failed leaves
         // no truth, which withdraws the claim rather than letting a streak
@@ -199,21 +233,32 @@ public final class StreakModel {
     /// - Returns: whether state was published. A cancelled task — a re-trigger
     ///   or an account switch — publishes nothing and must not reconcile the
     ///   lock screen either, because the account it would reconcile for is gone.
-    private func fetchIntoState(forceRefresh: Bool) async -> Bool {
+    private func fetchIntoState(forceRefresh: Bool, ticket: UInt64) async -> Bool {
         do {
             let streak = try await repository.fetchStreak(forceRefresh: forceRefresh)
             // Superseded-state guard: a re-trigger / account switch cancels this
             // task via `loadSlot`. A cancelled task must not publish stale streak
             // state or fire a stale milestone celebration.
             guard !Task.isCancelled else { return false }
-            loadState = .loaded(streak)
+            // The commit is atomic with respect to scope teardown, so a streak
+            // fetched for an account whose session has ended cannot land here.
+            guard (try? workPermit.commit(ticket) { loadState = .loaded(streak) }) != nil else {
+                return false
+            }
             checkAndFireCelebration(streak)
         } catch let appErr as AppError {
             if case .loaded = loadState { return true }
-            loadState = .error(appErr)
+            guard (try? workPermit.commit(ticket) { loadState = .error(appErr) }) != nil else {
+                return false
+            }
         } catch {
             if case .loaded = loadState { return true }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            let appError = AppError.server(
+                code: "unknown", message: error.localizedDescription, requestId: nil
+            )
+            guard (try? workPermit.commit(ticket) { loadState = .error(appError) }) != nil else {
+                return false
+            }
         }
         return true
     }

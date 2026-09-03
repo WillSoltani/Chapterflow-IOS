@@ -20,6 +20,22 @@ private enum CacheKey {
     static let tier = "engagement.tier"
 }
 
+// MARK: - Shared app-state publishing
+
+/// Where the App Group snapshot goes.
+///
+/// The production implementation is ``SharedStateWriter/shared`` and it is the
+/// only one the app composes: one process, one App Group, one erase seal. The
+/// protocol exists so this repository states the narrow contract it actually
+/// uses, and so a test can observe what was published without writing into the
+/// device's real group.
+public protocol SharedAppStatePublishing: Sendable {
+    func publish(_ snapshot: SharedAppStateSnapshot) async
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int) async
+}
+
+extension SharedStateWriter: SharedAppStatePublishing {}
+
 // MARK: - EngagementRepository
 
 /// The single read path for all engagement data: dashboard, streak, flow-points, tier, badges, and shop.
@@ -44,6 +60,36 @@ public actor EngagementRepository {
 
     private let apiClient: any APIClientProtocol
     private let modelContainer: ModelContainer?
+
+    // MARK: The session binding
+    //
+    // The composition root binds one engagement repository to exactly one
+    // account: the goal store whose value belongs in that account's App Group
+    // snapshot, and the permit that closes when that account's session ends.
+    // Both are stated publicly because they are the contract the composition
+    // root owes — a repository silently built with neither would read every
+    // endpoint correctly and publish for nobody, or worse, for whoever wrote
+    // the process-global store last.
+
+    /// THIS account's daily-goal store — the only goal that belongs in THIS
+    /// account's App Group snapshot.
+    ///
+    /// `nil` means the repository was built without one: a preview, or a unit
+    /// test of the read paths. It then publishes NOTHING (see
+    /// ``publishSharedState(from:)``). The process-global
+    /// `DailyGoalStore.shared` is deliberately not a fallback — reaching for it
+    /// is exactly how one account's goal ends up in another account's snapshot
+    /// (the WP-ID-01A defect class), and a producer that cannot say whose goal
+    /// it holds must not write one at all.
+    public nonisolated let dailyGoalStore: DailyGoalStore?
+
+    /// The session boundary. Work measured for one account must not publish
+    /// into the next one, and a snapshot can be resolved from cache long after
+    /// the session that asked for it ended.
+    public nonisolated let workPermit: SessionWorkPermit
+
+    /// The App Group snapshot this repository publishes into.
+    private let sharedState: any SharedAppStatePublishing
 
     // MARK: In-memory layer
 
@@ -74,9 +120,27 @@ public actor EngagementRepository {
 
     // MARK: Init
 
-    public init(apiClient: some APIClientProtocol, modelContainer: ModelContainer? = nil) {
+    /// - Parameters:
+    ///   - dailyGoalStore: this account's goal store, from the session graph.
+    ///     Omitting it means this repository publishes no App Group snapshot —
+    ///     see the property's documentation for why that is the honest default
+    ///     rather than the process-global store.
+    ///   - sharedState: where the snapshot goes. Production composes
+    ///     `SharedStateWriter.shared`, the one writer the erase seal covers.
+    ///   - workPermit: this session's permit. Once it is quiesced or
+    ///     invalidated nothing more is published for this account.
+    public init(
+        apiClient: some APIClientProtocol,
+        modelContainer: ModelContainer? = nil,
+        dailyGoalStore: DailyGoalStore? = nil,
+        sharedState: any SharedAppStatePublishing = SharedStateWriter.shared,
+        workPermit: SessionWorkPermit = SessionWorkPermit()
+    ) {
         self.apiClient = apiClient
         self.modelContainer = modelContainer
+        self.dailyGoalStore = dailyGoalStore
+        self.sharedState = sharedState
+        self.workPermit = workPermit
     }
 
     // MARK: - Public: Aggregate fetch
@@ -87,13 +151,15 @@ public actor EngagementRepository {
     /// Falls back to on-disk cache when the network is unavailable.
     ///
     /// On success, publishes a ``SharedAppStateSnapshot`` to the App Group via
-    /// ``SharedStateWriter`` so widgets and extensions see fresh data immediately.
+    /// ``SharedAppStatePublishing`` so widgets and extensions see fresh data
+    /// immediately — but only when this repository was composed with an
+    /// account-scoped goal store and its session permit is still open.
     public func fetchDashboardSnapshot(forceRefresh: Bool = false) async throws -> DashboardSnapshot {
         async let d = fetchDashboard(forceRefresh: forceRefresh)
         async let s = fetchStreak(forceRefresh: forceRefresh)
         async let p = fetchProgress(forceRefresh: forceRefresh)
         let result = try await DashboardSnapshot(dashboard: d, streak: s, progress: p)
-        publishSharedState(from: result)
+        await publishSharedState(from: result)
         return result
     }
 
@@ -365,7 +431,15 @@ public actor EngagementRepository {
     ///
     /// Called automatically after every successful ``fetchDashboardSnapshot(forceRefresh:)``
     /// so widgets and Live Activities see current streak, continue-reading, and goal data.
-    private func publishSharedState(from snapshot: DashboardSnapshot) {
+    private func publishSharedState(from snapshot: DashboardSnapshot) async {
+        // Whose goal is this? Without an account-scoped store there is no
+        // truthful answer, so nothing is published rather than a value borrowed
+        // from whichever account wrote the process-global store last.
+        guard let dailyGoalStore else { return }
+        // The session boundary. A snapshot resolved from cache after this
+        // account's scope ended must not be written into the App Group that the
+        // NEXT account's widgets and Live Activity read (AGENTS §9).
+        guard (try? workPermit.begin()) != nil else { return }
         let atRisk = computeStreakAtRisk(streak: snapshot.streak)
         let continueBook = snapshot.dashboard.continueBook
         let progressItem = snapshot.progress.first { $0.bookId == continueBook?.bookId }
@@ -382,11 +456,11 @@ public actor EngagementRepository {
             continueChapterNumber: continueBook?.lastChapterNumber,
             continueProgress: progressItem?.completionFraction,
             dueReviewCount: snapshot.dashboard.dueReviewCount,
-            dailyGoalMinutes: DailyGoalStore.shared.dailyGoalMinutes,
+            dailyGoalMinutes: dailyGoalStore.dailyGoalMinutes,
             goalProgressMinutes: snapshot.dashboard.todayReadingMinutes,
             lastUpdated: Date()
         )
-        Task { await SharedStateWriter.shared.publish(appState) }
+        await sharedState.publish(appState)
     }
 
     private func computeStreakAtRisk(streak: StreakState) -> Bool {
