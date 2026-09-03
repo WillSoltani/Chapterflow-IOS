@@ -148,18 +148,39 @@ struct SessionEngagementCompositionTests {
         }
     }
 
-    @Test("the foreground drive reaches the session owner")
-    func foregroundDriveReachesTheOwner() async throws {
+    @Test("the foreground and background drives reach the session owner")
+    func sceneDrivesReachTheOwner() async throws {
         let graph = try await makeEngagementSeamGraph()
         let owner = makeOwner(graph: graph)
 
-        // The exact call `AppRootView`'s scenePhase `.active` handler makes.
+        // The exact calls `AppRootView`'s scenePhase handler makes.
         owner.refreshEngagementForForeground()
+        owner.publishSnapshotForBackground()
 
         // With no scope there is nobody to drive, and asking must be harmless.
         let model = makeTestAppModel()
         model.refreshEngagementForForeground()
+        model.publishSnapshotForBackground()
         #expect(model.activeSessionFeatureModels == nil)
+    }
+
+    @Test("the background drive produces the App Group snapshot")
+    func backgroundDriveProducesTheSnapshot() async throws {
+        let graph = try await makeEngagementSeamGraph()
+        let owner = makeOwner(graph: graph)
+
+        // Nobody mounts `DashboardView` — it has no route, by design. The one
+        // thing that makes the snapshot is this call, and if the session owner
+        // stops making it the four home-screen widgets have no producer again.
+        owner.publishSnapshotForBackground()
+
+        await settleOnMain(reason: "the background drive to resolve") {
+            if case .loading = owner.dashboard.loadState { return false }
+            return true
+        }
+        if case .loading = owner.dashboard.loadState {
+            Issue.record("the session owner never produced the App Group snapshot")
+        }
     }
 
     // MARK: - (d)/(e) the Profile tab's two routes

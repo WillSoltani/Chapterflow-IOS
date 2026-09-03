@@ -115,6 +115,47 @@ struct EngagementSessionOwnershipTests {
         #expect(snapshot.goalProgressMinutes == Dashboard.fixture.todayReadingMinutes)
     }
 
+    @MainActor
+    @Test("the dashboard model publishes the snapshot without forcing a fetch")
+    func snapshotPublishIsTTLRationed() async {
+        let requests = RequestCounter()
+        let (store, accountMinutes) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        let client = OwnershipStubClient { endpoint in
+            await requests.record(endpoint.path)
+            switch endpoint.path {
+            case "/book/me/dashboard":
+                return try JSONCoding.encoder.encode(DashboardResponse(dashboard: .fixture))
+            case "/book/me/streak":
+                return try JSONCoding.encoder.encode(StreakResponse(streak: .fixture))
+            case "/book/me/progress":
+                return try JSONCoding.encoder.encode(ProgressOverviewResponse(progress: .fixture))
+            default:
+                throw AppError.notFound
+            }
+        }
+        let model = DashboardModel(
+            repository: EngagementRepository(
+                apiClient: client,
+                modelContainer: nil,
+                dailyGoalStore: store,
+                sharedState: recorder
+            )
+        )
+
+        model.publishSnapshot()
+        await settle { await recorder.published.count == 1 }
+        #expect(await recorder.published.first?.dailyGoalMinutes == accountMinutes)
+        #expect(await requests.count(for: "/book/me/dashboard") == 1)
+
+        // A second background publish inside the TTL republishes the same
+        // server-confirmed values without asking the network again.
+        model.publishSnapshot()
+        await settle { await recorder.published.count == 2 }
+        #expect(await recorder.published.count == 2)
+        #expect(await requests.count(for: "/book/me/dashboard") == 1)
+    }
+
     @Test("a repository with no account-scoped goal store publishes nothing at all")
     func noAccountStoreMeansNoPublish() async throws {
         let recorder = RecordingSharedState()

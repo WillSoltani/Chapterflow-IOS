@@ -165,23 +165,33 @@ final class SessionFeatureModels {
     /// task, after that `await` returns, because two separate tasks could run in
     /// the other order and the publish would be swallowed by the seal.
     private func activateEngagement() {
-        Task { [dashboard, streak] in
+        Task { [streak] in
             await SharedStateWriter.shared.resumePublishing()
-            dashboard.refreshForForeground()
             streak.refreshForForeground()
         }
     }
 
-    /// Re-drives the engagement graph on a foreground return.
+    /// Re-drives the streak on a foreground return.
     ///
-    /// Rationed by the repository's TTLs — neither call forces a refresh, so a
-    /// return inside the TTL costs no request and nothing polls. What DOES
+    /// Rationed by the repository's TTL — it does not force a refresh, so a
+    /// return inside the window costs no request and nothing polls. What DOES
     /// change on every return is the wall clock, which is what decides whether
     /// the streak is at risk and when its countdown ends, so the lock screen is
     /// reconciled even when the server's answer is unchanged.
     func refreshEngagementForForeground() {
-        dashboard.refreshForForeground()
         streak.refreshForForeground()
+    }
+
+    /// Publishes the App Group snapshot as the app leaves the foreground.
+    ///
+    /// This is the production producer of the snapshot all four home-screen
+    /// widgets read, and the moment it runs is a deliberate choice — see
+    /// `DashboardModel.publishSnapshot()`: the publish ends in a widget-timeline
+    /// reload, which is both measurably expensive on the path the reader waits
+    /// on and pointless while they are still looking at the app rather than at
+    /// the widget.
+    func publishSnapshotForBackground() {
+        dashboard.publishSnapshot()
     }
 }
 

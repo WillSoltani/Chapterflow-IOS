@@ -79,11 +79,10 @@ public struct AppRootView: View {
                     model.consumeFocusFilter()
                     model.consumeHermeticIntentInvocation()
                     model.triggerForegroundSync()
-                    // The engagement graph's heartbeat (WP-ENGAGE-02). TTL-
-                    // rationed, so a return inside the window asks the network
-                    // for nothing — but the wall clock moved, and that is what
-                    // decides whether the streak is at risk and when its
-                    // lock-screen countdown ends.
+                    // The streak's heartbeat (WP-ENGAGE-02): TTL-rationed, but
+                    // the wall clock moved, and that decides whether the streak
+                    // is at risk. The App Group snapshot publishes on
+                    // `.background` — see `DashboardModel.publishSnapshot()`.
                     model.refreshEngagementForForeground()
                     // Off the transition itself: the drain is bounded and
                     // yielding, but a scene-phase handler is not the place to
@@ -91,6 +90,9 @@ public struct AppRootView: View {
                     Task { await model.importStagedCaptures() }
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
                 case .background:
+                    // The widgets' data, refreshed when it starts mattering:
+                    // the reader has left and can now see them.
+                    model.publishSnapshotForBackground()
                     model.scheduleBackgroundTasks()
                     model.sessionCoordinator.analytics.beacon("app_background")
                     Task { await model.sessionCoordinator.analytics.flush() }

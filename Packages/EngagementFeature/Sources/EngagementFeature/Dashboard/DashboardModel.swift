@@ -43,19 +43,30 @@ public final class DashboardModel {
         await performFetch(forceRefresh: true)
     }
 
-    /// Re-drives the snapshot on a foreground return, without polling.
+    /// Produces the App Group snapshot the home-screen widgets read.
     ///
-    /// `fetchDashboardSnapshot` is what PRODUCES the App Group snapshot the
-    /// home-screen widgets and the streak Live Activity read, so this is the
-    /// production producer's heartbeat. `forceRefresh` is false on purpose:
-    /// inside the repository's TTLs this resolves from memory and asks the
-    /// network for nothing, and offline it resolves from the durable cache —
-    /// the last server-confirmed values, republished with their own stamps
-    /// rather than anything invented.
+    /// `fetchDashboardSnapshot` is the ONLY thing that writes that snapshot, so
+    /// this call is the production producer. `forceRefresh` is false on purpose:
+    /// inside the repository's TTLs it resolves from memory and asks the network
+    /// for nothing, and offline it resolves from the durable cache — the last
+    /// server-confirmed values, republished with their own stamps rather than
+    /// anything invented.
     ///
-    /// Driven by the session owner (`SessionFeatureModels`) on activation and
-    /// on every foreground return.
-    public func refreshForForeground() {
+    /// ### Why the session owner calls this when the app LEAVES the foreground
+    ///
+    /// Publishing ends in `WidgetCenter.reloadAllTimelines()`. Measured on the
+    /// simulator (WP-ENGAGE-02, by bisection against
+    /// `ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch`): a
+    /// reload leaves the app failing to answer XCUI's animations-complete query
+    /// for 60 s at a time — four consecutive stalls, enough to blow a journey's
+    /// five-minute allowance. Driving it at launch put that cost on the path the
+    /// reader is actually waiting on.
+    ///
+    /// It also bought nothing. A widget is what somebody looks at when they are
+    /// NOT in the app, so the moment its data is worth refreshing is the moment
+    /// the app goes away. Publishing while the reader is still inside reloads a
+    /// timeline nobody is looking at.
+    public func publishSnapshot() {
         beginLoad()
     }
 
