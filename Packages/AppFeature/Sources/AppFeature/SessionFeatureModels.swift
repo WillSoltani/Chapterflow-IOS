@@ -63,7 +63,10 @@ final class SessionFeatureModels {
         dailyGoal = DailyGoalModel(
             repository: graph.engagementRepository,
             // This account's store, the same one the repository publishes from.
-            store: graph.dailyGoalStore
+            store: graph.dailyGoalStore,
+            // The same writer the erase seal covers, so a goal changed during a
+            // deletion is dropped with everything else rather than republished.
+            sharedState: SharedStateWriter.shared
         )
         dashboard = DashboardModel(repository: graph.engagementRepository)
         reviews = ReviewsModel(

@@ -171,6 +171,35 @@ struct EngagementSessionOwnershipTests {
         #expect(await recorder.published.count == 1)
     }
 
+    // MARK: - A goal change reaches the App Group
+
+    @MainActor
+    @Test("changing the goal publishes THIS account's new goal to the App Group")
+    func goalChangePublishesToTheAppGroup() async {
+        let (store, _) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        let repo = EngagementRepository(
+            apiClient: makeOwnershipClient(),
+            modelContainer: nil,
+            dailyGoalStore: store
+        )
+        let model = DailyGoalModel(repository: repo, store: store, sharedState: recorder)
+
+        await model.refresh()
+        let target = DailyGoalStore.tiers.first { $0 != store.dailyGoalMinutes } ?? 30
+        model.setGoal(target)
+
+        await settle { await recorder.goalUpdates.count == 1 }
+        let updates = await recorder.goalUpdates
+        #expect(updates.count == 1)
+        #expect(updates.first?.goal == target)
+        // Measured, not invented: today's minutes are the server's answer.
+        #expect(updates.first?.progress == Dashboard.fixture.todayReadingMinutes)
+        // And the account's own store carries the new goal.
+        #expect(store.dailyGoalMinutes == target)
+        #expect(model.goalMinutes == target)
+    }
+
     // MARK: - StreakModel scope boundary
 
     @MainActor

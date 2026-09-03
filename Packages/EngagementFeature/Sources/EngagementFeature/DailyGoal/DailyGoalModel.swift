@@ -39,6 +39,12 @@ public final class DailyGoalModel {
     private let repository: EngagementRepository
     private let store: DailyGoalStore
 
+    /// Where a goal change is published. Production composes
+    /// `SharedStateWriter.shared` — one process, one App Group, one erase seal
+    /// — and it is named here rather than reached for so a test can observe the
+    /// publish without writing the device's real group.
+    private let sharedState: any SharedAppStatePublishing
+
     // MARK: Cached raw values (for instant goal-change re-render)
 
     private var cachedTodayMinutes: Int?
@@ -48,9 +54,14 @@ public final class DailyGoalModel {
 
     // MARK: Init
 
-    public init(repository: EngagementRepository, store: DailyGoalStore = .shared) {
+    public init(
+        repository: EngagementRepository,
+        store: DailyGoalStore = .shared,
+        sharedState: any SharedAppStatePublishing = SharedStateWriter.shared
+    ) {
         self.repository = repository
         self.store = store
+        self.sharedState = sharedState
     }
     // MARK: - Intents
 
@@ -72,8 +83,13 @@ public final class DailyGoalModel {
     public func setGoal(_ minutes: Int) {
         store.dailyGoalMinutes = minutes
         rebuildState()
+        // Today's minutes are whatever the server last confirmed; a goal change
+        // does not invent reading the reader has not done, so an unloaded model
+        // publishes the goal against zero rather than a guess.
         let todayMinutes = cachedTodayMinutes ?? 0
-        Task { await SharedStateWriter.shared.updateGoalState(goalMinutes: minutes, progressMinutes: todayMinutes) }
+        Task { [sharedState] in
+            await sharedState.updateGoalState(goalMinutes: minutes, progressMinutes: todayMinutes)
+        }
     }
 
     // MARK: - Exposed for widgets / reminders
