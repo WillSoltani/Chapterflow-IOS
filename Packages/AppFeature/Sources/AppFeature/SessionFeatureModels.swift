@@ -156,14 +156,20 @@ final class SessionFeatureModels {
 
     // MARK: - Engagement drive
 
-    /// Starts this account's engagement graph, in the one order that is safe.
+    /// Starts this account's engagement graph.
     ///
-    /// A previous account's deletion SEALS the shared-state writer so a publish
-    /// already in flight cannot republish what the purge removed. This session
-    /// is a different account and its widgets are its own, so the seal is lifted
-    /// first — and the first snapshot publish is issued from inside the SAME
-    /// task, after that `await` returns, because two separate tasks could run in
-    /// the other order and the publish would be swallowed by the seal.
+    /// Two things happen here, in this order and in one task. A previous
+    /// account's deletion SEALS the shared-state writer so a publish already in
+    /// flight cannot republish what the purge removed; this session is a
+    /// different account and its widgets are its own, so the seal is lifted
+    /// before anything this session owns could publish through it — including
+    /// a goal change, which `DailyGoalModel` writes straight to the App Group.
+    ///
+    /// Then the streak loads. It is the only thing driven at activation: it is
+    /// what `StreakActivityHook` observes, so without it the lock-screen
+    /// countdown has no truth to state until somebody opens the streak screen.
+    /// The App Group snapshot is NOT published here — see
+    /// ``publishSnapshotForBackground()``.
     private func activateEngagement() {
         Task { [streak] in
             await SharedStateWriter.shared.resumePublishing()
