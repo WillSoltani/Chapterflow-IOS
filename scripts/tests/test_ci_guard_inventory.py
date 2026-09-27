@@ -441,6 +441,20 @@ class GuardInventoryTests(unittest.TestCase):
                 )
                 self.assertNotIn("continue-on-error", steps[0].body)
 
+    def test_required_aggregate_job_runs_whatever_the_jobs_it_needs_did(self) -> None:
+        # Without `if: always()` on the job header, GitHub skips `required`
+        # whenever a job in its `needs:` fails or is skipped, and a skipped
+        # required check does not block a merge: CI / Required fails open.
+        required = self.required.jobs["required"]
+        conditions = re.findall(r"(?m)^    if: (.+)$", required.header)
+        self.assertEqual(conditions, ["${{ always() }}"])
+        self.assertNotIn("continue-on-error", required.header)
+        verify = [step for step in required.steps if step.name == "Verify every planned result"]
+        self.assertEqual(len(verify), 1)
+        self.assertIsNone(verify[0].condition)
+        self.assertEqual(verify[0].run.strip(), "python3 scripts/ci/required_gate.py")
+        self.assertNotIn("continue-on-error", verify[0].body)
+
     def test_release_package_warning_lane_is_wired(self) -> None:
         script = "scripts/release-package-warnings.sh"
         baseline = ROOT / "scripts/release-package-warnings-baseline.txt"
