@@ -756,6 +756,22 @@ class DocumentationTruthTests(unittest.TestCase):
                         f"{document} still says Native Contract Semantics fails",
                     )
 
+    def test_concurrency_doc_claims_no_mode_the_ratchet_lacks(self) -> None:
+        # docs/concurrency-hatches.md once said the baseline is "lowered only
+        # with --update"; the script has no such mode (the baseline is a hand
+        # edit it prints, and nothing but review stops a raise).
+        script = (ROOT / "scripts/concurrency-ratchet.sh").read_text(encoding="utf-8")
+        modes = set(re.findall(r'"\$\{1:-\}" == "(--[a-z-]+)"', script))
+        self.assertIn("--print", modes, "concurrency-ratchet.sh mode parse looks empty")
+        doc = (ROOT / "docs/concurrency-hatches.md").read_text(encoding="utf-8")
+        claimed = {
+            mode
+            for _, unit in markdown_claim_units(doc)
+            if "baseline" in unit.lower()
+            for mode in re.findall(r"`(--[a-z-]+)`", unit)
+        }
+        self.assertEqual(sorted(claimed - modes), [], "doc names a ratchet mode the script lacks")
+
     def test_agents_md_lists_every_local_package(self) -> None:
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         match = re.search(
