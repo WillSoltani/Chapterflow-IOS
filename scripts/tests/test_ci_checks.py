@@ -105,7 +105,8 @@ class WorkflowSecurityTests(unittest.TestCase):
         self.assertNotIn("paths:", pull_request_section)
         self.assertIn("'CI / Required'", required)
         self.assertIn(
-            "needs: [plan, contract-semantics, lint, package-tests, app-and-ui]",
+            "needs: [plan, contract-semantics, lint, package-tests, app-and-ui, "
+            "release-build, scheduled-guards]",
             required,
         )
         self.assertIn("if: ${{ always() }}", required)
@@ -115,12 +116,14 @@ class WorkflowSecurityTests(unittest.TestCase):
         self.assertIn("actions/cache/save@", required)
         self.assertNotIn("actions/cache@", required)
         self.assertNotIn("actions/download-artifact", combined)
-        self.assertEqual(combined.count("if-no-files-found: error"), 4)
+        self.assertEqual(combined.count("if-no-files-found: error"), 6)
         for diagnostic in (
             "ci-plan-diagnostic.txt",
             "lint-diagnostic.txt",
             "package-diagnostic-${SHARD}.txt",
             "app-ui-diagnostic.txt",
+            "release-diagnostic.txt",
+            "scheduled-guards-diagnostic.txt",
         ):
             self.assertIn(diagnostic, required)
         for release_coupling in ("release.yml", "TestFlight", "App Store", "ASC_KEY_ID"):

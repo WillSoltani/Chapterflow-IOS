@@ -28,7 +28,18 @@ RESULT_ENVIRONMENTS = {
     "package-tests": "PACKAGE_RESULT",
     "app-and-ui": "APP_RESULT",
     "compile-boundaries": "COMPILE_BOUNDARY_RESULT",
+    "release-build": "RELEASE_BUILD_RESULT",
+    "scheduled-guards": "SCHEDULED_GUARDS_RESULT",
 }
+
+
+def scheduled_guards_required(plan: Mapping[str, object]) -> bool:
+    """The Scheduled Guards job runs on the nightly schedule and on a manual
+    full dispatch (its `if:` in pr-v2.yml), and on no other run."""
+
+    return plan.get("event") == "schedule" or (
+        plan.get("event") == "workflow_dispatch" and plan.get("mode") == "full"
+    )
 
 
 def authoritative_plan_from_environment(
@@ -153,6 +164,10 @@ def verify_required(
         "lint": decoded["run_lint"],
         "package-tests": bool(affected),
         "app-and-ui": decoded["run_app_build"] or decoded["run_ui_tests"],
+        # The Release device build is planned exactly when the app build is;
+        # a green App & UI job never stands in for it.
+        "release-build": decoded["run_app_build"],
+        "scheduled-guards": scheduled_guards_required(decoded),
     }
     for job, is_required in expected.items():
         wanted = "success" if is_required else "skipped"
@@ -226,6 +241,8 @@ def main() -> int:
         "package-tests",
         "app-and-ui",
         "compile-boundaries",
+        "release-build",
+        "scheduled-guards",
     ):
         print(f"{job}: {results.get(job) or 'missing'}")
 

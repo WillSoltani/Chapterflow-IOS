@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "description": "Every scripts/*.sh is either invoked by a step of a pull-request-triggered or scheduled workflow, or listed here. scripts/tests/test_ci_guard_inventory.py enumerates scripts/*.sh and fails on any script in neither set, on a listed script that is also wired, and on a listed script that no longer exists.",
+  "manual_only": {
+    "scripts/accessibility-matrix.sh": {
+      "reason": "Env-gated simulator XCUI lane (the AX matrix journeys); no CI workflow runs it yet.",
+      "owner": "CL-071 (W7-CI-QUALITY)"
+    },
+    "scripts/ipad-ui-lane.sh": {
+      "reason": "Env-gated iPad simulator XCUI lane; no CI workflow runs it yet (OD-16: the iPad CI lane is CL-071).",
+      "owner": "CL-071 (W7-CI-QUALITY)"
+    },
+    "scripts/l10n-pseudo-run.sh": {
+      "reason": "Interactive: builds, installs and launches the app in a simulator under a pseudolanguage for a person to inspect; it asserts nothing a workflow could gate on.",
+      "owner": "CL-174 (W7-A11Y-DESIGN)"
+    },
+    "scripts/verify-wp-id-01a-identity-boundaries.sh": {
+      "reason": "Fails at the W0-RECONCILE head on three require clauses (paywall factories use the session graph API client; account boundaries invalidate cached WidgetKit timelines; account boundaries invalidate cached Control Widget values) and needs rg; wiring it as a required step would fail every pull request until those clauses are updated.",
+      "owner": "W4-WIDGETS-INTENTS (updates the stale clauses; W4-SESSION-NETWORK and W5-SIGNIN-ACCOUNT run it)"
+    }
+  },
+  "invoked_by_wired_script": {
+    "scripts/l10n-extract.sh": "scripts/l10n-verify.sh"
+  }
+}

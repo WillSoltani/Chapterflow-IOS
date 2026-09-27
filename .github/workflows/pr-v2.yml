@@ -136,6 +136,21 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: python3 scripts/ci/check_repository.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
+      # The three source ratchets are plain bash + grep over the checkout, so
+      # they run here, in the one job every plan runs (docs-only included),
+      # rather than in a job the planner can skip.
+      - name: Concurrency escape-hatch ratchet
+        id: concurrency-ratchet
+        run: scripts/concurrency-ratchet.sh
+
+      - name: Design-token literal ratchet
+        id: design-lint
+        run: scripts/design-lint.sh
+
+      - name: Accessibility custom-action inventory
+        id: accessibility-custom-actions
+        run: scripts/accessibility-custom-actions.sh
+
       - name: Summarize selected scope
         id: summary
         if: ${{ always() }}
@@ -145,6 +160,9 @@ jobs:
           PLANNER_OUTCOME: ${{ steps.planner.outcome }}
           REPOSITORY_CHECKS_OUTCOME: ${{ steps.repository-checks.outcome }}
           UNIT_TESTS_OUTCOME: ${{ steps.unit-tests.outcome }}
+          CONCURRENCY_RATCHET_OUTCOME: ${{ steps.concurrency-ratchet.outcome }}
+          DESIGN_LINT_OUTCOME: ${{ steps.design-lint.outcome }}
+          CUSTOM_ACTIONS_OUTCOME: ${{ steps.accessibility-custom-actions.outcome }}
         shell: bash
         run: |
           duration="$(( $(date +%s) - ${{ steps.job-start.outputs.started }} ))"
@@ -166,12 +184,17 @@ jobs:
             failure_category=repository-checks
           elif [[ "$REPOSITORY_CHECKS_OUTCOME" == cancelled ]]; then
             failure_category=repository-checks-cancelled
+          elif [[ "$CONCURRENCY_RATCHET_OUTCOME" == failure || "$DESIGN_LINT_OUTCOME" == failure || "$CUSTOM_ACTIONS_OUTCOME" == failure ]]; then
+            failure_category=source-ratchets
+          elif [[ "$CONCURRENCY_RATCHET_OUTCOME" == cancelled || "$DESIGN_LINT_OUTCOME" == cancelled || "$CUSTOM_ACTIONS_OUTCOME" == cancelled ]]; then
+            failure_category=source-ratchets-cancelled
           elif [[ ! -f "$PLAN_PATH" ]]; then
             failure_category=planner-output-missing
           fi
-          printf 'failure_category=%s\ncheckout=%s\nplanner=%s\nplanner_tests=%s\nrepository_checks=%s\n' \
+          printf 'failure_category=%s\ncheckout=%s\nplanner=%s\nplanner_tests=%s\nrepository_checks=%s\nconcurrency_ratchet=%s\ndesign_lint=%s\ncustom_actions=%s\n' \
             "$failure_category" "$CHECKOUT_OUTCOME" "$PLANNER_OUTCOME" \
             "$UNIT_TESTS_OUTCOME" "$REPOSITORY_CHECKS_OUTCOME" \
+            "$CONCURRENCY_RATCHET_OUTCOME" "$DESIGN_LINT_OUTCOME" "$CUSTOM_ACTIONS_OUTCOME" \
             > "$RUNNER_TEMP/ci-plan-diagnostic.txt"
           if [[ ! -f "$PLAN_PATH" ]]; then
             {
@@ -933,9 +956,254 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  release-build:
+    name: Release Build
+    needs: plan
+    # Whenever the plan builds the app. The planner forces run_app_build on
+    # full, scheduled, push and merge-queue plans, so those always include it.
+    if: ${{ needs.plan.outputs.run_app_build == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      release_build_seconds: ${{ steps.release-build.outputs.duration }}
+
+    steps:
+      - name: Checkout exact revision
+        id: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # create-placeholder-config copies the committed Secrets.example.xcconfig
+      # to the ignored Secrets.xcconfig: this job builds with example values
+      # and references no secret.
+      - name: Set up exact iOS toolchain
+        id: setup
+        uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
+
+      - name: Restore dependency source cache
+        id: source-cache
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'clean') }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/repositories
+          key: >-
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-${{ hashFiles('**/Package.swift', '**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-
+
+      - name: Build Release for a generic iOS device without signing
+        id: release-build
+        shell: bash
+        run: |
+          set -uo pipefail
+          started="$(date +%s)"
+          set +e
+          xcodebuild build \
+            -project ChapterFlow.xcodeproj \
+            -scheme ChapterFlow \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/ReleaseDerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -skipPackagePluginValidation \
+            -skipMacroValidation 2>&1 | tee "$RUNNER_TEMP/xcodebuild-release.log"
+          outcome="${PIPESTATUS[0]}"
+          set -e
+          echo "duration=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
+          exit "$outcome"
+
+      # The app and each extension that owns a String Catalog must ship a
+      # compiled English table. NotificationService owns no catalog by design
+      # (docs/LOCALIZATION.md section 3), so it is not listed.
+      - name: Verify English string tables in the app and extensions
+        id: string-tables
+        shell: bash
+        env:
+          APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos/ChapterFlow.app
+        run: |
+          set -euo pipefail
+          bundles=(
+            "$APP_BUNDLE"
+            "$APP_BUNDLE/PlugIns/ChapterflowWidgets.appex"
+            "$APP_BUNDLE/PlugIns/NotificationContent.appex"
+            "$APP_BUNDLE/PlugIns/ShareExtension.appex"
+            "$APP_BUNDLE/PlugIns/ActionExtension.appex"
+          )
+          missing=0
+          for bundle in "${bundles[@]}"; do
+            table="$bundle/en.lproj/Localizable.strings"
+            if [[ -s "$table" ]]; then
+              echo "present: $table"
+            else
+              echo "::error::missing or empty English string table: $table"
+              missing=$((missing + 1))
+            fi
+          done
+          if (( missing > 0 )); then
+            echo "$missing of ${#bundles[@]} bundles lack en.lproj/Localizable.strings"
+            exit 1
+          fi
+          echo "All ${#bundles[@]} bundles carry en.lproj/Localizable.strings"
+
+      - name: Summarize Release build
+        if: ${{ always() }}
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          RELEASE_BUILD_OUTCOME: ${{ steps.release-build.outcome }}
+          RELEASE_BUILD_SECONDS: ${{ steps.release-build.outputs.duration }}
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          STRING_TABLES_OUTCOME: ${{ steps.string-tables.outcome }}
+        shell: bash
+        run: |
+          failure_category=none
+          if [[ "$CHECKOUT_OUTCOME" == failure ]]; then
+            failure_category=checkout
+          elif [[ "$CHECKOUT_OUTCOME" == cancelled ]]; then
+            failure_category=checkout-cancelled
+          elif [[ "$SETUP_OUTCOME" == failure ]]; then
+            failure_category=toolchain-or-setup
+          elif [[ "$SETUP_OUTCOME" == cancelled ]]; then
+            failure_category=toolchain-or-setup-cancelled
+          elif [[ "$RELEASE_BUILD_OUTCOME" == failure ]]; then
+            failure_category=release-build-or-source
+          elif [[ "$RELEASE_BUILD_OUTCOME" == cancelled ]]; then
+            failure_category=release-build-or-source-cancelled
+          elif [[ "$STRING_TABLES_OUTCOME" == failure ]]; then
+            failure_category=string-tables
+          elif [[ "$STRING_TABLES_OUTCOME" == cancelled ]]; then
+            failure_category=string-tables-cancelled
+          fi
+          printf 'failure_category=%s\ncheckout=%s\nsetup=%s\nrelease_build=%s\nstring_tables=%s\n' \
+            "$failure_category" "$CHECKOUT_OUTCOME" "$SETUP_OUTCOME" \
+            "$RELEASE_BUILD_OUTCOME" "$STRING_TABLES_OUTCOME" \
+            > "$RUNNER_TEMP/release-diagnostic.txt"
+          {
+            echo "### Release build"
+            echo "- Configuration / destination: Release / generic/platform=iOS (signing off)"
+            echo "- Build duration: ${RELEASE_BUILD_SECONDS:-not-run}s"
+            echo "- Release build: ${RELEASE_BUILD_OUTCOME}"
+            echo "- English string tables (app + 4 extensions): ${STRING_TABLES_OUTCOME}"
+            echo "- Failure category: ${failure_category}"
+            echo "- Failure artifact on failure: release-build-${{ github.run_id }}-${{ github.run_attempt }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Release build diagnostics on failure
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/xcodebuild-release.log
+            ${{ runner.temp }}/release-diagnostic.txt
+          if-no-files-found: error
+          retention-days: 5
+
+  scheduled-guards:
+    name: Scheduled Guards
+    # Guards too slow for every pull request (three of the four build the app
+    # or every package): they run on the nightly schedule and on a manual full
+    # dispatch, never on pull requests. The aggregator requires this job to
+    # succeed on exactly those runs and to be skipped on every other run.
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full') }}
+    runs-on: macos-26
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout exact revision
+        id: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up exact iOS toolchain
+        id: setup
+        uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
+
+      - name: Restore dependency source cache
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/repositories
+          key: >-
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-${{ hashFiles('**/Package.swift', '**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-
+
+      # Each guard runs even when an earlier one failed, so one red night
+      # reports every red guard.
+      - name: Performance budget suites
+        id: perf-budget
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: scripts/perf-budget.sh
+
+      - name: Localization catalogs in sync and compiling
+        id: l10n-verify
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: scripts/l10n-verify.sh
+
+      - name: XCUITest support-layer warning ratchet
+        id: xcui-concurrency-ratchet
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        env:
+          CF_XCUI_CONC_LOG: ${{ runner.temp }}/xcui-concurrency.log
+        run: scripts/xcui-concurrency-ratchet.sh
+
+      - name: Release package warning ratchet
+        id: release-package-warnings
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        env:
+          CF_RELEASE_WARNINGS_LOG_DIR: ${{ runner.temp }}/release-package-warnings
+        run: scripts/release-package-warnings.sh
+
+      - name: Summarize scheduled guards
+        if: ${{ always() }}
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          L10N_OUTCOME: ${{ steps.l10n-verify.outcome }}
+          PERF_OUTCOME: ${{ steps.perf-budget.outcome }}
+          RELEASE_WARNINGS_OUTCOME: ${{ steps.release-package-warnings.outcome }}
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          XCUI_OUTCOME: ${{ steps.xcui-concurrency-ratchet.outcome }}
+        shell: bash
+        run: |
+          printf 'checkout=%s\nsetup=%s\nperf_budget=%s\nl10n_verify=%s\nxcui_concurrency=%s\nrelease_package_warnings=%s\n' \
+            "$CHECKOUT_OUTCOME" "$SETUP_OUTCOME" "$PERF_OUTCOME" "$L10N_OUTCOME" \
+            "$XCUI_OUTCOME" "$RELEASE_WARNINGS_OUTCOME" > "$RUNNER_TEMP/scheduled-guards-diagnostic.txt"
+          {
+            echo "### Scheduled guards"
+            echo "- Performance budgets: ${PERF_OUTCOME}"
+            echo "- Localization catalogs: ${L10N_OUTCOME}"
+            echo "- XCUITest support-layer warnings: ${XCUI_OUTCOME}"
+            echo "- Release package warnings: ${RELEASE_WARNINGS_OUTCOME}"
+            echo "- Failure artifact on failure: scheduled-guards-${{ github.run_id }}-${{ github.run_attempt }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload scheduled guard diagnostics on failure
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: scheduled-guards-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/scheduled-guards-diagnostic.txt
+            ${{ runner.temp }}/xcui-concurrency.log
+            ${{ runner.temp }}/release-package-warnings
+          if-no-files-found: error
+          retention-days: 5
+
   required:
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Required' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'affected' && 'CI Affected / Required' || 'CI Full / Required') }}
-    needs: [plan, contract-semantics, lint, package-tests, app-and-ui]
+    needs: [plan, contract-semantics, lint, package-tests, app-and-ui, release-build, scheduled-guards]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -967,6 +1235,8 @@ jobs:
           PACKAGE_RESULT: ${{ needs.package-tests.result }}
           PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
           PLAN_RESULT: ${{ needs.plan.result }}
+          RELEASE_BUILD_RESULT: ${{ needs.release-build.result }}
+          SCHEDULED_GUARDS_RESULT: ${{ needs.scheduled-guards.result }}
         shell: bash
         run: python3 scripts/ci/required_gate.py
 
@@ -989,7 +1259,10 @@ jobs:
           PLAN_DURATION_SECONDS: ${{ needs.plan.outputs.duration_seconds }}
           PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
           PLAN_RESULT: ${{ needs.plan.result }}
+          RELEASE_BUILD_RESULT: ${{ needs.release-build.result }}
+          RELEASE_BUILD_SECONDS: ${{ needs.release-build.outputs.release_build_seconds }}
           RESOLVE_SECONDS: ${{ needs.app-and-ui.outputs.resolve_seconds }}
+          SCHEDULED_GUARDS_RESULT: ${{ needs.scheduled-guards.result }}
           REQUIRED_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           SETUP_SECONDS: ${{ needs.app-and-ui.outputs.setup_seconds }}
           SIMULATOR_SECONDS: ${{ needs.app-and-ui.outputs.simulator_seconds }}
@@ -1021,10 +1294,12 @@ jobs:
               summary.write("- Reasons: " +
                             ", ".join(plan.get("reason_codes", [])) + "\n")
               summary.write(
-                  "- Outcomes: plan={}; contract={}; lint={}; packages={}; app/UI={}\n".format(
+                  "- Outcomes: plan={}; contract={}; lint={}; packages={}; app/UI={}; "
+                  "release={}; scheduled guards={}\n".format(
                       shown("PLAN_RESULT", "missing"), shown("CONTRACT_RESULT", "missing"),
                       shown("LINT_RESULT", "missing"), shown("PACKAGE_RESULT", "missing"),
-                      shown("APP_RESULT", "missing")
+                      shown("APP_RESULT", "missing"), shown("RELEASE_BUILD_RESULT", "missing"),
+                      shown("SCHEDULED_GUARDS_RESULT", "missing")
                   )
               )
               summary.write(
@@ -1038,6 +1313,7 @@ jobs:
                   )
               )
               summary.write(f"- Plan duration: {shown('PLAN_DURATION_SECONDS')}s\n")
+              summary.write(f"- Release build duration: {shown('RELEASE_BUILD_SECONDS')}s\n")
               summary.write(
                   f"- Lint install / execution: {shown('LINT_INSTALL_SECONDS')}s / "
                   f"{shown('LINT_SECONDS')}s\n"

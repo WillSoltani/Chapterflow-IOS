@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Every guard script and every Python test module runs somewhere, or says why not.
+
+Two exhaustiveness claims, each checked by enumerating the files rather than by
+a hand-kept list:
+
+* every `scripts/*.sh` is invoked by a step of a workflow that runs on pull
+  requests or on a schedule, or is listed in `scripts/ci/guard-inventory.json`
+  (manual-only, with a reason and an owner);
+* every `test_*.py` under `scripts/` runs in a step of a pull-request-triggered
+  workflow.
+
+The workflows are read with the same plain-text approach as
+`test_ci_workflow.py` (no YAML library): the files are hand-written with a fixed
+two-space layout, and a step is the block from one `      - name:` to the next.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+import shlex
+import unittest
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
+INVENTORY_PATH = ROOT / "scripts/ci/guard-inventory.json"
+REQUIRED_WORKFLOW = ".github/workflows/pr-v2.yml"
+
+# Source ratchets that must run on every plan, in a job the planner cannot skip.
+CHEAP_RATCHETS = (
+    "scripts/concurrency-ratchet.sh",
+    "scripts/design-lint.sh",
+    "scripts/accessibility-custom-actions.sh",
+)
+# Build-backed guards that run in the scheduled job (see pr-v2.yml).
+SCHEDULED_GUARDS = (
+    "scripts/perf-budget.sh",
+    "scripts/l10n-verify.sh",
+    "scripts/xcui-concurrency-ratchet.sh",
+    "scripts/release-package-warnings.sh",
+)
+SCHEDULED_JOB_CONDITION = (
+    "${{ github.event_name == 'schedule' || "
+    "(github.event_name == 'workflow_dispatch' && inputs.mode == 'full') }}"
+)
+# The names a module added tomorrow could take; discovery must reach them too.
+PROBE_MODULE = "test_future_module.py"
+
+
+@dataclass
+class Step:
+    name: str
+    body: str
+    condition: str | None
+    run: str
+
+
+@dataclass
+class Job:
+    job_id: str
+    header: str
+    steps: list[Step] = field(default_factory=list)
+
+
+@dataclass
+class Workflow:
+    path: str
+    triggers: str
+    jobs: dict[str, Job]
+
+    @property
+    def on_pull_request(self) -> bool:
+        return re.search(r"(?m)^  pull_request:", self.triggers) is not None
+
+    @property
+    def on_schedule(self) -> bool:
+        return re.search(r"(?m)^  schedule:", self.triggers) is not None
+
+    def pull_request_paths(self) -> list[str] | None:
+        section = self.triggers.split("  pull_request:\n", 1)
+        if len(section) != 2:
+            return None
+        block = []
+        for line in section[1].splitlines():
+            if line and not line.startswith("    "):
+                break
+            block.append(line)
+        text = "\n".join(block)
+        if "    paths:\n" not in text:
+            return None
+        paths = []
+        for line in text.split("    paths:\n", 1)[1].splitlines():
+            match = re.match(r'^      - "?([^"]+)"?$', line)
+            if not match:
+                break
+            paths.append(match.group(1))
+        return paths
+
+
+def _run_text(body: str) -> str:
+    """The shell text of a step's `run:` key, comment lines removed."""
+
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        match = re.match(r"^        run: ?(.*)$", line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if value not in {"|", ">", "|-", ">-"}:
+            return value
+        block = []
+        for follow in lines[index + 1 :]:
+            if follow.strip() and not follow.startswith("          "):
+                break
+            block.append(follow)
+        return "\n".join(
+            line for line in block if not line.strip().startswith("#")
+        )
+    return ""
+
+
+def parse_workflow(path: Path) -> Workflow:
+    source = path.read_text(encoding="utf-8")
+    triggers = source.split("\non:\n", 1)[1].split("\njobs:\n", 1)[0]
+    jobs_text = source.split("\njobs:\n", 1)[1]
+    jobs: dict[str, Job] = {}
+    for chunk in re.split(r"(?m)^(?=  [A-Za-z0-9_-]+:\s*$)", jobs_text):
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", chunk.splitlines()[0] if chunk else "")
+        if not match:
+            continue
+        job_id = match.group(1)
+        parts = re.split(r"(?m)^(?=      - name: )", chunk)
+        job = Job(job_id=job_id, header=parts[0])
+        for part in parts[1:]:
+            name = part.splitlines()[0].removeprefix("      - name: ").strip()
+            conditions = [
+                line.removeprefix("        if:").strip()
+                for line in part.splitlines()
+                if line.startswith("        if:")
+            ]
+            job.steps.append(
+                Step(
+                    name=name,
+                    body=part,
+                    condition=conditions[0] if conditions else None,
+                    run=_run_text(part),
+                )
+            )
+        jobs[job_id] = job
+    return Workflow(
+        path=str(path.relative_to(ROOT)), triggers=triggers, jobs=jobs
+    )
+
+
+def workflows() -> list[Workflow]:
+    return [parse_workflow(path) for path in sorted(WORKFLOWS.glob("*.yml"))]
+
+
+def invokes_script(run: str, script: str) -> bool:
+    """Whether a run block executes `script` as a command (not only names it)."""
+
+    for line in run.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(stripped, comments=True)
+        except ValueError:
+            tokens = stripped.split()
+        for index, token in enumerate(tokens):
+            if token not in {script, f"./{script}"}:
+                continue
+            previous = tokens[index - 1] if index else ""
+            if (
+                index == 0
+                or previous in {"bash", "sh", "&&", "||", ";", "then", "do"}
+                or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", previous)
+            ):
+                return True
+    return False
+
+
+def script_invocations(
+    script: str, candidates: list[Workflow]
+) -> list[tuple[Workflow, Job, Step]]:
+    found = []
+    for workflow in candidates:
+        for job in workflow.jobs.values():
+            for step in job.steps:
+                if invokes_script(step.run, script):
+                    found.append((workflow, job, step))
+    return found
+
+
+def guard_scripts() -> list[str]:
+    return sorted(
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "scripts").glob("*.sh")
+    )
+
+
+def python_test_modules() -> list[str]:
+    return sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "scripts").rglob("test_*.py")
+        if "__pycache__" not in path.parts
+    )
+
+
+def runs_python_module(run: str, module: str) -> bool:
+    """A step runs `module` by path, or through `unittest discover` over its
+    directory with a pattern that matches its file name."""
+
+    parent = str(Path(module).parent)
+    name = Path(module).name
+    for line in run.splitlines():
+        try:
+            tokens = shlex.split(line, comments=True)
+        except ValueError:
+            continue
+        if not tokens:
+            continue
+        if "python3" in tokens:
+            at = tokens.index("python3")
+            if tokens[at + 1 : at + 2] == [module]:
+                return True
+            if tokens[at + 1 : at + 4] == ["-m", "unittest", "discover"]:
+                options = tokens[at + 4 :]
+                start = options[options.index("-s") + 1] if "-s" in options else "."
+                pattern = options[options.index("-p") + 1] if "-p" in options else "test*.py"
+                if start.rstrip("/") == parent and fnmatch.fnmatchcase(name, pattern):
+                    return True
+    return False
+
+
+def path_filter_matches(paths: list[str] | None, module: str) -> bool:
+    if paths is None:
+        return True
+    return any(fnmatch.fnmatchcase(module, pattern) for pattern in paths)
+
+
+def module_runs_on_pull_requests(module: str, candidates: list[Workflow]) -> bool:
+    for workflow in candidates:
+        if not workflow.on_pull_request:
+            continue
+        if not path_filter_matches(workflow.pull_request_paths(), module):
+            continue
+        for job in workflow.jobs.values():
+            for step in job.steps:
+                if runs_python_module(step.run, module):
+                    return True
+    return False
+
+
+class GuardInventoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.workflows = workflows()
+        cls.gating = [w for w in cls.workflows if w.on_pull_request or w.on_schedule]
+        cls.inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+        cls.required = next(w for w in cls.workflows if w.path == REQUIRED_WORKFLOW)
+
+    def test_parser_reads_the_required_workflow(self) -> None:
+        # The parser is the instrument; show it sees what the file holds.
+        self.assertTrue(self.required.on_pull_request)
+        self.assertTrue(self.required.on_schedule)
+        self.assertIn("plan", self.required.jobs)
+        self.assertIn("required", self.required.jobs)
+        self.assertGreater(len(self.required.jobs["plan"].steps), 5)
+        self.assertTrue(
+            invokes_script(
+                "set -e\nscripts/concurrency-ratchet.sh\n", "scripts/concurrency-ratchet.sh"
+            )
+        )
+        self.assertFalse(
+            invokes_script(
+                "echo see scripts/concurrency-ratchet.sh\n",
+                "scripts/concurrency-ratchet.sh",
+            )
+        )
+        self.assertFalse(
+            invokes_script(
+                "# scripts/concurrency-ratchet.sh\n", "scripts/concurrency-ratchet.sh"
+            )
+        )
+
+    def test_every_guard_script_is_wired_or_declared_manual(self) -> None:
+        manual = self.inventory["manual_only"]
+        indirect = self.inventory["invoked_by_wired_script"]
+        scripts = guard_scripts()
+        self.assertGreater(len(scripts), 10, "scripts/*.sh enumeration looks empty")
+
+        unaccounted = []
+        for script in scripts:
+            wired = bool(script_invocations(script, self.gating))
+            with self.subTest(script=script):
+                if script in manual:
+                    self.assertFalse(
+                        wired, f"{script} is wired in CI but still listed as manual-only"
+                    )
+                    self.assertTrue(manual[script].get("reason", "").strip())
+                    self.assertTrue(manual[script].get("owner", "").strip())
+                elif script in indirect:
+                    via = indirect[script]
+                    self.assertTrue(
+                        script_invocations(via, self.gating),
+                        f"{script} claims to run through {via}, which no workflow runs",
+                    )
+                    self.assertIn(
+                        Path(script).name,
+                        (ROOT / via).read_text(encoding="utf-8"),
+                        f"{via} does not invoke {script}",
+                    )
+                elif not wired:
+                    unaccounted.append(script)
+        self.assertEqual(
+            unaccounted,
+            [],
+            "scripts neither invoked by a pull-request or scheduled workflow step "
+            "nor listed in scripts/ci/guard-inventory.json",
+        )
+        for listed in [*manual, *indirect]:
+            self.assertIn(listed, scripts, f"inventory lists a missing script: {listed}")
+
+        for lane in ("scripts/ipad-ui-lane.sh", "scripts/accessibility-matrix.sh"):
+            self.assertIn(lane, manual)
+            self.assertIn("CL-071", manual[lane]["owner"])
+            self.assertIn("W7-CI-QUALITY", manual[lane]["owner"])
+
+    def test_cheap_ratchets_are_required_steps(self) -> None:
+        plan_job = self.required.jobs["plan"]
+        # The plan job runs on every event and every plan (docs-only included);
+        # an `if:` on it or on the step would let the planner skip the ratchet.
+        self.assertNotRegex(plan_job.header, r"(?m)^    if:")
+        needs = re.search(r"(?m)^    needs: \[(.*)\]$", self.required.jobs["required"].header)
+        self.assertIsNotNone(needs)
+        aggregated = [item.strip() for item in needs.group(1).split(",")]
+        self.assertIn("plan", aggregated)
+        for script in CHEAP_RATCHETS:
+            with self.subTest(script=script):
+                steps = [
+                    step for step in plan_job.steps if invokes_script(step.run, script)
+                ]
+                self.assertEqual(len(steps), 1, f"{script} is not one plan-job step")
+                self.assertIsNone(steps[0].condition)
+                self.assertNotIn("continue-on-error", steps[0].body)
+                self.assertEqual(steps[0].run.strip(), script)
+
+        scheduled = self.required.jobs["scheduled-guards"]
+        self.assertIn(f"    if: {SCHEDULED_JOB_CONDITION}", scheduled.header)
+        self.assertNotIn("continue-on-error", scheduled.header)
+        self.assertIn("scheduled-guards", aggregated)
+        for script in SCHEDULED_GUARDS:
+            with self.subTest(script=script):
+                steps = [
+                    step for step in scheduled.steps if invokes_script(step.run, script)
+                ]
+                self.assertEqual(len(steps), 1, f"{script} is not one scheduled step")
+                self.assertEqual(
+                    steps[0].condition,
+                    "${{ !cancelled() && steps.setup.outcome == 'success' }}",
+                )
+                self.assertNotIn("continue-on-error", steps[0].body)
+
+    def test_release_package_warning_lane_is_wired(self) -> None:
+        script = "scripts/release-package-warnings.sh"
+        baseline = ROOT / "scripts/release-package-warnings-baseline.txt"
+        self.assertTrue((ROOT / script).is_file())
+        self.assertTrue(baseline.is_file())
+        invocations = script_invocations(script, self.gating)
+        self.assertEqual(
+            [(w.path, j.job_id) for w, j, _ in invocations],
+            [(REQUIRED_WORKFLOW, "scheduled-guards")],
+        )
+        # The baseline names every local package the lane measures, no more.
+        listed = {
+            line.split()[0]
+            for line in baseline.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        }
+        packages = {
+            path.parent.name for path in (ROOT / "Packages").glob("*/Package.swift")
+        } | {"SharedExtensionKit"}
+        self.assertEqual(listed, packages)
+
+
+if __name__ == "__main__":
+    unittest.main()

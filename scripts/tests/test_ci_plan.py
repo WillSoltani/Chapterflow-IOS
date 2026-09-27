@@ -490,6 +490,12 @@ class CIPlanTests(unittest.TestCase):
                 "package-tests": "success" if result["affected_packages"] else "skipped",
                 "app-and-ui": "success" if app_required else "skipped",
                 "compile-boundaries": "success" if result["run_app_build"] else "skipped",
+                "release-build": "success" if result["run_app_build"] else "skipped",
+                "scheduled-guards": (
+                    "success"
+                    if required_gate.scheduled_guards_required(result)
+                    else "skipped"
+                ),
             }
 
         docs = self.make_plan(["docs/README.md"])
@@ -521,6 +527,7 @@ class CIPlanTests(unittest.TestCase):
             "package-tests",
             "app-and-ui",
             "compile-boundaries",
+            "release-build",
         )
         for job in planned_jobs:
             for outcome in ("failure", "cancelled", "skipped", ""):
@@ -533,7 +540,14 @@ class CIPlanTests(unittest.TestCase):
                         )
                     )
 
-        for job in ("contract-semantics", "lint", "package-tests", "app-and-ui"):
+        for job in (
+            "contract-semantics",
+            "lint",
+            "package-tests",
+            "app-and-ui",
+            "release-build",
+            "scheduled-guards",
+        ):
             with self.subTest(unplanned_job=job):
                 results = expected_results(docs)
                 results[job] = "success"
@@ -586,6 +600,8 @@ class CIPlanTests(unittest.TestCase):
             "package-tests": "skipped",
             "app-and-ui": "skipped",
             "compile-boundaries": "skipped",
+            "release-build": "skipped",
+            "scheduled-guards": "skipped",
         }
         forged_errors = required_gate.verify_required(
             json.dumps(forged_workflow_plan),
