@@ -348,25 +348,33 @@ def never_runs(condition: str | None) -> bool:
 
 
 def step_blockers(job: Job, index: int) -> list[str]:
-    """Why step `index` of `job` would not run its test module: a constant
-    false condition on it or on its job, or an earlier step in the job that
-    runs a test module (and so can fail) while this step keeps the implicit
-    `success()` condition, or any condition other than an always-run one."""
+    """Why step `index` of `job` might not run its test module on a pull
+    request: any condition on its job, any condition on the step other than an
+    always-run one (a condition can restrict the step to a schedule, to a
+    failure, or to nothing at all), or an earlier step in the job that runs a
+    test module (and so can fail) while this step keeps the implicit
+    `success()` condition."""
 
     step = job.steps[index]
     blockers = []
-    if never_runs(_job_condition(job)):
-        blockers.append(f"job {job.job_id} has a constant-false condition")
+    job_condition = _job_condition(job)
+    if job_condition is not None:
+        blockers.append(f"job {job.job_id} has a condition: if: {job_condition}")
     if never_runs(step.condition):
         blockers.append(f"step {step.name!r} has a constant-false condition")
+    elif step.condition is not None and step.condition not in RUNS_AFTER_A_FAILURE:
+        blockers.append(
+            f"step {step.name!r} has a condition other than an always-run one: "
+            f"if: {step.condition}"
+        )
     earlier = [
         other.name
         for other in job.steps[:index]
         if any(runs_python_module(other.run, module) for module in python_test_modules())
     ]
-    if earlier and step.condition not in RUNS_AFTER_A_FAILURE:
+    if earlier and step.condition is None:
         blockers.append(
-            f"step {step.name!r} (if: {step.condition}) is skipped when an earlier "
+            f"step {step.name!r} (no if:) is skipped when an earlier "
             f"test step fails: {earlier}"
         )
     return blockers
@@ -449,6 +457,34 @@ class GuardInventoryTests(unittest.TestCase):
         self.assertEqual(step_blockers(job, 0), [])
         self.assertEqual(len(step_blockers(job, 1)), 1)
         self.assertEqual(step_blockers(job, 2), [])
+        # A condition that is not an always-run one blocks even the first test
+        # step of a job, and any condition on the job blocks every step in it.
+        for condition in (
+            "${{ github.event_name == 'schedule' }}",
+            "${{ failure() }}",
+            "${{ !cancelled() && github.event_name == 'schedule' }}",
+            "false",
+        ):
+            gated = Job(
+                job_id="probe",
+                header="  probe:\n",
+                steps=[Step("first", "", condition, f"python3 {first}")],
+            )
+            self.assertEqual(len(step_blockers(gated, 0)), 1, condition)
+        for condition in RUNS_AFTER_A_FAILURE:
+            always = Job(
+                job_id="probe",
+                header="  probe:\n",
+                steps=[Step("first", "", condition, f"python3 {first}")],
+            )
+            self.assertEqual(step_blockers(always, 0), [], condition)
+        for condition in ("${{ github.event_name == 'schedule' }}", "${{ always() }}"):
+            conditional_job = Job(
+                job_id="probe",
+                header=f"  probe:\n    runs-on: macos-15\n    if: {condition}\n",
+                steps=[Step("first", "", None, f"python3 {first}")],
+            )
+            self.assertEqual(len(step_blockers(conditional_job, 0)), 1, condition)
 
     def test_every_guard_script_is_wired_or_declared_manual(self) -> None:
         manual = self.inventory["manual_only"]
