@@ -387,6 +387,29 @@ class GuardInventoryTests(unittest.TestCase):
         } | {"SharedExtensionKit"}
         self.assertEqual(listed, packages)
 
+    def test_every_python_test_module_runs_in_ci(self) -> None:
+        modules = python_test_modules()
+        self.assertIn("scripts/contracts/test_compare_native_contract_surface.py", modules)
+        self.assertGreater(len(modules), 5)
+        missing = [
+            module
+            for module in modules
+            if not module_runs_on_pull_requests(module, self.workflows)
+        ]
+        self.assertEqual(missing, [], "test modules no pull-request workflow runs")
+
+        # Discovery must also reach a module added tomorrow, so a narrowed
+        # pattern cannot pass merely because today's files happen to match it.
+        for directory in sorted({str(Path(module).parent) for module in modules}):
+            if directory != "scripts/tests":
+                continue
+            probe = f"{directory}/{PROBE_MODULE}"
+            with self.subTest(probe=probe):
+                self.assertTrue(
+                    module_runs_on_pull_requests(probe, [self.required]),
+                    f"{REQUIRED_WORKFLOW} discovery would not run {probe}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

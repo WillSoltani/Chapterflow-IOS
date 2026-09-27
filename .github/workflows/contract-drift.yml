@@ -121,6 +121,13 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/contracts/test_verify_ios_incremental_contract_drift.py
 
+      - name: Verify native contract surface comparison canaries
+        working-directory: ios
+        env:
+          CF_BACKEND_ROOT: ${{ github.workspace }}/backend
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/contracts/test_compare_native_contract_surface.py
+
       - name: Regenerate twice and compare the committed iOS bundle
         working-directory: ios
         env:

@@ -127,7 +127,9 @@ jobs:
 
       - name: Run planner and repository-check unit tests
         id: unit-tests
-        run: python3 -m unittest discover -s scripts/tests -p 'test_ci_*.py' -v
+        # Every scripts/tests/test_*.py module, not only test_ci_*.py. The
+        # scripts/contracts/test_*.py modules run in contract-drift.yml.
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
       - name: Run docs, link, secret, conflict, and diff checks
         id: repository-checks
