@@ -561,26 +561,35 @@ class CodexArchiveTests(unittest.TestCase):
         self.assertEqual(listed, "", "the Codex program is tracked outside the archive")
         self.assertFalse((ROOT / "upgrade").exists())
 
+        # Every file under scripts/ and .github/ (workflows, composite actions),
+        # tracked or not. The archive lives under docs/, outside this scan.
         live = sorted(
-            {
-                *(ROOT / ".github/workflows").glob("*.yml"),
-                *(ROOT / ".github/workflows").glob("*.yaml"),
-                *(path for path in (ROOT / "scripts/ci").rglob("*") if path.is_file()),
-                *(ROOT / "scripts").glob("*.sh"),
-            }
+            path
+            for directory in ("scripts", ".github")
+            for path in (ROOT / directory).rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
         )
-        live = [path for path in live if "__pycache__" not in path.parts]
         names = {path.relative_to(ROOT).as_posix() for path in live}
         # The scan must reach what it claims to guard.
         for required in (
             ".github/workflows/pr-v2.yml",
+            ".github/actions/setup-ios-ci/action.yml",
             "scripts/ci/plan.py",
             "scripts/ci/required_gate.py",
             "scripts/concurrency-ratchet.sh",
+            "scripts/lib/lane-guards.sh",
+            "scripts/contracts/test_compare_native_contract_surface.py",
+            "scripts/tests/test_ci_checks.py",
         ):
             self.assertIn(required, names)
+        # Built from pieces so this file, which the scan also reads, does not
+        # match its own pattern.
+        tree = "up" + "grade/"
+        runner = "run" + "_evidence"
         reference = re.compile(
-            r"(?<![\w.-])upgrade/|scripts/validation/run_evidence\.py|test_upgrade_evidence_runner"
+            rf"(?<![\w.-]){re.escape(tree)}"
+            rf"|scripts/validation/{runner}\.py"
+            rf"|test_up{'grade'}_evidence_runner"
         )
         hits = [
             f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
@@ -590,7 +599,7 @@ class CodexArchiveTests(unittest.TestCase):
             )
             if reference.search(line)
         ]
-        self.assertEqual(hits, [], "live CI files reference the archived Codex program")
+        self.assertEqual(hits, [], "files under scripts/ or .github/ reference the archived Codex program")
 
 
 # `pr.yml` named together with a claim that only the authoritative workflow may

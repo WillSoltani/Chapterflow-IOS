@@ -4,7 +4,9 @@ This directory is history. It held the Codex "ChapterFlow iOS Upgrade Program" a
 `origin/main` (`3a3950e`..`7d5bcb9`). On 2026-09-27 package W0-RECONCILE merged that line into the v05
 integration line and moved the tree here, because owner decision OD-01 made v05 integration the line
 of truth: "archive `upgrade/**` as history with a supersession map; the Codex program is not resumed."
-Nothing in this directory is run by CI, and no live script reads it.
+Nothing in this directory is run by CI, and no file under `scripts/` or `.github/` names its old
+`upgrade/` path, its evidence runner or that runner's test (`scripts/tests/test_ci_checks.py`,
+`test_no_live_reference_to_upgrade_tree`, scans every file there).
 
 Every Codex work package, every `F-*` finding in [CURRENT_STATE.md](CURRENT_STATE.md) and every
 `D-*` decision it lists appears once below, with what now owns that work.
