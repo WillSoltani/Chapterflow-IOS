@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""A guard that cannot run its search tool must fail, not pass.
+"""Guard tools that must fail rather than pass without measuring.
+
+A guard that cannot run its search tool must fail, not pass.
 
 `scripts/verify-wp-id-01a-identity-boundaries.sh` and `scripts/refresh-fixtures.sh`
 search with ripgrep. Without `rg` on PATH each must stop with exit 69 and one
@@ -125,6 +127,155 @@ class RipgrepGuardTests(unittest.TestCase):
             requires,
         )
         self.assertEqual(result.returncode, 1 if requires else 0)
+
+
+WARNINGS_LANE = ROOT / "scripts/release-package-warnings.sh"
+# A stand-in xcodebuild. The lane runs it from the package directory; it
+# prints one compile command per module under Sources/ (with
+# -suppress-warnings when the package holds a `suppressed` marker), then every
+# line of `warnings.txt` as the compiler would, located at an absolute path
+# under the package (a line starting with "/" or "@" is printed as is).
+FAKE_XCODEBUILD = """#!/bin/bash
+set -euo pipefail
+root="$(pwd -P)"
+extra=""
+[[ -f suppressed ]] && extra=" -suppress-warnings"
+for module in Sources/*/; do
+    name="$(basename "$module")"
+    echo "SwiftCompile normal arm64 Compiling ${name}"
+    echo "    builtin-Swift-Compilation -- /usr/bin/swiftc -module-name ${name}${extra} -c"
+done
+if [[ -f warnings.txt ]]; then
+    while IFS= read -r line; do
+        case "$line" in
+            /* | @*) echo "$line" ;;
+            *) echo "${root}/${line}" ;;
+        esac
+    done < warnings.txt
+fi
+echo "** BUILD SUCCEEDED **"
+"""
+
+
+class ReleasePackageWarningLaneTests(unittest.TestCase):
+    """The lane's counting, run against a stand-in xcodebuild in a fake tree.
+
+    Nothing else exercises how the lane parses a build log, so a parser change
+    that counted nothing would read as "IMPROVED" and exit 0. These cases fix
+    the parse: planted located warnings are counted per package, exactly and
+    once each, and a count above the baseline fails the lane naming the
+    package.
+    """
+
+    def make_tree(self, root: Path, baseline: dict[str, int]) -> Path:
+        repo = root / "repo"
+        (repo / "scripts").mkdir(parents=True)
+        shutil.copy2(WARNINGS_LANE, repo / "scripts" / WARNINGS_LANE.name)
+        (repo / "scripts/release-package-warnings-baseline.txt").write_text(
+            "# test baseline\n"
+            + "".join(f"{name} {count}\n" for name, count in baseline.items()),
+            encoding="utf-8",
+        )
+        for name in baseline:
+            source = repo / "Packages" / name / "Sources" / name
+            source.mkdir(parents=True)
+            (source / f"{name}.swift").write_text("public let x = 1\n", encoding="utf-8")
+            (repo / "Packages" / name / "Package.swift").write_text(
+                "// swift-tools-version: 6.0\n", encoding="utf-8"
+            )
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "xcodebuild"
+        fake.write_text(FAKE_XCODEBUILD, encoding="utf-8")
+        fake.chmod(0o755)
+        (root / "tmp").mkdir()
+        return repo
+
+    def plant(self, repo: Path, package: str, *lines: str) -> None:
+        with (repo / "Packages" / package / "warnings.txt").open("a", encoding="utf-8") as out:
+            for line in lines:
+                out.write(line + "\n")
+
+    def run_lane(self, repo: Path) -> subprocess.CompletedProcess[str]:
+        root = repo.parent
+        return subprocess.run(
+            [BASH, str(repo / "scripts" / WARNINGS_LANE.name)],
+            cwd=repo,
+            env={
+                "PATH": f"{root / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin",
+                "HOME": str(root),
+                "TMPDIR": str(root / "tmp"),
+                "LC_ALL": "C",
+            },
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=120,
+        )
+
+    def test_planted_located_warnings_are_counted_per_package(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_tree(Path(directory), {"Alpha": 2, "Beta": 0})
+            planted = "Sources/Alpha/Alpha.swift:1:12: warning: planted one"
+            self.plant(
+                repo,
+                "Alpha",
+                planted,
+                planted,  # an identical line is one warning
+                "Sources/Alpha/Alpha.swift:1:1: warning: planted two",
+                "Sources/Alpha/Alpha.swift: warning: no location, not counted",
+            )
+            result = self.run_lane(repo)
+        output = result.stdout
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("measured Alpha: 2 warning(s)", output)
+        self.assertIn("measured Beta: 0 warning(s)", output)
+        self.assertRegex(output, r"(?m)^  ok +Alpha: 2$")
+        self.assertNotIn("IMPROVED", output)
+
+    def test_a_planted_warning_above_the_baseline_fails_naming_its_package(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_tree(Path(directory), {"Alpha": 2, "Beta": 0})
+            self.plant(
+                repo,
+                "Alpha",
+                "Sources/Alpha/Alpha.swift:1:12: warning: planted one",
+                "Sources/Alpha/Alpha.swift:1:1: warning: planted two",
+            )
+            self.plant(repo, "Beta", "Sources/Beta/Beta.swift:1:5: warning: W0-RECONCILE planted")
+            result = self.run_lane(repo)
+        output = result.stdout
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("measured Beta: 1 warning(s)", output)
+        self.assertRegex(output, r"(?m)^  FAIL +Beta: 1 \(baseline 0\) — new Release warnings$")
+        self.assertRegex(output, r"(?m)^  ok +Alpha: 2$")
+
+    def test_macro_buffer_warnings_count_and_unattributable_ones_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_tree(Path(directory), {"Alpha": 1})
+            self.plant(
+                repo,
+                "Alpha",
+                "@__swiftmacro_5Alpha7Preview_.swift:3:9: warning: planted in a macro buffer",
+            )
+            counted = self.run_lane(repo)
+            self.plant(repo, "Alpha", "/elsewhere/Other.swift:2:3: warning: not Alpha's")
+            foreign = self.run_lane(repo)
+        self.assertEqual(counted.returncode, 0, counted.stdout)
+        self.assertIn("measured Alpha: 1 warning(s)", counted.stdout)
+        self.assertNotEqual(foreign.returncode, 0, foreign.stdout)
+        self.assertIn("located warnings outside the package", foreign.stdout)
+
+    def test_a_module_compiled_only_with_suppressed_warnings_is_not_a_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_tree(Path(directory), {"Alpha": 3})
+            (repo / "Packages/Alpha/suppressed").write_text("", encoding="utf-8")
+            result = self.run_lane(repo)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("not compiled with warnings visible", result.stdout)
+        self.assertNotIn("IMPROVED", result.stdout)
+        self.assertNotIn("measured Alpha", result.stdout)
 
 
 if __name__ == "__main__":
