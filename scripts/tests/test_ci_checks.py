@@ -775,6 +775,96 @@ class DocumentationTruthTests(unittest.TestCase):
                         f"{document} still says Native Contract Semantics fails",
                     )
 
+    def test_contract_semantics_trigger_lists_cover_every_force_full_plan(self) -> None:
+        # The disclosure paragraphs once said the job runs on push, merge
+        # queue, nightly and full runs, W8's PR "and any pull request that
+        # changes product Swift source". The planner selects it on every
+        # force-full plan, so a PR touching only a workflow, an unclassified
+        # script or a ChapterFlow/ asset, a ci-full label or a benchmark or
+        # clean dispatch also runs it. A paragraph that lists the triggers
+        # must name every force-full source and point at the planner.
+        import plan  # noqa: PLC0415 (scripts/ci is on sys.path above)
+
+        graph = plan.load_graph(ROOT)
+
+        def selects(paths: list[str], **overrides: object) -> bool:
+            arguments = {
+                "event": "pull_request",
+                "mode": "affected",
+                "labels": [],
+                **overrides,
+            }
+            result = plan.create_plan(
+                root=ROOT,
+                graph=graph,
+                changed_files=paths,
+                base_sha="a" * 40,
+                head_sha="b" * 40,
+                merge_base="a" * 40,
+                package_override=[],
+                ui_override="auto",
+                max_shards=2,
+                **arguments,
+            )
+            return bool(result["run_contract_semantics"])
+
+        non_swift_pull_requests = (
+            ".github/workflows/pr-v2.yml",
+            "scripts/design-lint.sh",
+            "ChapterFlow/Assets.xcassets/Contents.json",
+            "Packages/CoreKit/Package.swift",
+        )
+        for path in non_swift_pull_requests:
+            with self.subTest(path=path):
+                self.assertTrue(selects([path]), f"{path} no longer forces the job")
+        self.assertFalse(selects(["docs/README.md"]), "docs-only control selects it")
+        self.assertTrue(selects(["docs/README.md"], labels=["ci-full"]))
+        forced_modes = [mode for mode in plan.SUPPORTED_MODES if mode != "affected"]
+        self.assertEqual(sorted(forced_modes), ["benchmark", "clean", "full"])
+        for mode in forced_modes:
+            with self.subTest(mode=mode):
+                self.assertTrue(
+                    selects(["docs/README.md"], event="workflow_dispatch", mode=mode)
+                )
+
+        required_phrases = (
+            "every force-full plan",
+            "push to `main`",
+            "merge-queue",
+            "nightly",
+            "`ci-full`",
+            *(f"`{mode}`" for mode in forced_modes),
+            "unclassified",
+            "`scripts/ci/plan.py`",
+        )
+        for document in ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md"):
+            text = (ROOT / document).read_text(encoding="utf-8")
+            blocks = [
+                re.sub(r"\s+", " ", re.sub(r"(?m)^\s*>\s?", "", block))
+                for block in re.split(r"\n\s*\n", text)
+            ]
+            trigger_lists = [
+                block
+                for block in blocks
+                if "Native Contract Semantics" in block
+                and "inventory generator changed" in block
+                and "`run_contract_semantics`" in block
+            ]
+            with self.subTest(document=document):
+                self.assertTrue(
+                    trigger_lists,
+                    f"{document} lost the paragraph listing when Native Contract "
+                    "Semantics runs",
+                )
+                for block in trigger_lists:
+                    missing = [phrase for phrase in required_phrases if phrase not in block]
+                    self.assertEqual(
+                        missing,
+                        [],
+                        f"{document} lists when Native Contract Semantics runs but "
+                        "leaves out force-full triggers",
+                    )
+
     def test_concurrency_doc_claims_no_mode_the_ratchet_lacks(self) -> None:
         # docs/concurrency-hatches.md once said the baseline is "lowered only
         # with --update"; the script has no such mode (the baseline is a hand

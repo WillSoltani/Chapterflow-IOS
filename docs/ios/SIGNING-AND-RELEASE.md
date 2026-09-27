@@ -37,11 +37,18 @@ or manual `full` run after W8).
 > **`CI / Required` is red wherever Native Contract Semantics runs (recorded by W0-RECONCILE,
 > 2026-09-27).** That required job runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`,
 > which exits 1 with `error: inventory generator changed; coordinated evidence regeneration is required`
-> at `ea093c9` and at W0-RECONCILE's head. It runs on every plan that sets `run_contract_semantics`:
-> every push to `main`, merge-queue, nightly and `full` run, W8's pull request (its `AGENTS.md`
-> change forces a full plan) and any pull request that changes product Swift source. So
-> `CI / Required` fails on each of those runs until an integrator re-pins `contracts/native-ios/v1`
-> (scheduled with INT-W4). Requiring the check is still right; expect it red until then.
+> at `ea093c9` and at W0-RECONCILE's head. It runs on every plan that sets `run_contract_semantics`,
+> which `scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift
+> source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or
+> its policy file. Force-full plans are every push to `main`, merge-queue run and nightly run; every
+> `full`, `benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
+> unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
+> request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
+> `AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
+> lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
+> outside `scripts/ci/` (the AGENTS.md §16 table and `scripts/ci/plan.py` have the complete rule). So `CI / Required` fails on each of those runs until
+> an integrator re-pins `contracts/native-ios/v1` (scheduled with INT-W4). Requiring the check is
+> still right; expect it red until then.
 
 ---
 
