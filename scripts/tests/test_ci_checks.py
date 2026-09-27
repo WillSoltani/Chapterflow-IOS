@@ -722,6 +722,11 @@ class DocumentationTruthTests(unittest.TestCase):
             stderr=subprocess.STDOUT,
             timeout=300,
         )
+        if "historical iOS source revision does not exist" in result.stdout:
+            # A checkout without the repository's history (a throwaway
+            # export) cannot run the verifier at all; CI checks out with
+            # fetch-depth 0, so the Plan job always gets a real verdict.
+            self.skipTest("the contract verifier needs the full git history")
         failing = result.returncode != 0
         for document in ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md"):
             text = (ROOT / document).read_text(encoding="utf-8")
