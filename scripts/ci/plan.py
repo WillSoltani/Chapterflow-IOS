@@ -837,6 +837,20 @@ def _validate_semantic_risk_floor(
                 f"{sorted(missing_override_dependents)}"
             )
 
+    # The WP-L10N-02 guard: a guard path must select LOCALIZATION_GUARD_PACKAGE,
+    # and, outside a full run (which selects every package without naming the
+    # guard), must say why with the `localization_guard` reason.
+    if LOCALIZATION_GUARD_PACKAGE in allowed and any(
+        path_needs_localization_guard(path) for path in changed_files
+    ):
+        if LOCALIZATION_GUARD_PACKAGE not in affected:
+            raise PlanError(
+                "localization guard path changed but "
+                f"{LOCALIZATION_GUARD_PACKAGE} is not selected"
+            )
+        if not plan["run_full_packages"]:
+            required_reasons.add("localization_guard")
+
     if "manual_ui_on" in reasons:
         required_app_build = required_ui = True
     if "manual_ui_off_ignored" in reasons and not plan["run_ui_tests"]:

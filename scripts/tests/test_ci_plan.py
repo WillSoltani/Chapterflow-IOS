@@ -909,6 +909,57 @@ class CIPlanTests(unittest.TestCase):
                 ]
                 self.assertEqual(flattened.count("DesignSystem"), 1)
 
+    def test_validator_rejects_a_plan_that_drops_the_localization_guard(self) -> None:
+        """The semantic risk floor must demand the guard, not only the planner.
+
+        A plan for a guard path that leaves DesignSystem out, or leaves out the
+        `localization_guard` reason that explains its selection, is an
+        under-selected plan and must not validate.
+        """
+        for path in (
+            "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift",
+            "ChapterflowWidgets/StreakWidget.swift",
+        ):
+            result = self.make_plan([path])
+            self.assertFalse(result["run_full_packages"])
+            self.assertIn("DesignSystem", result["affected_packages"])
+            self.assertIn("localization_guard", result["reason_codes"])
+            plan.validate_plan(result, self.all_packages, self.graph)
+
+            with self.subTest(path=path, dropped="DesignSystem"):
+                underselected = copy.deepcopy(result)
+                underselected["affected_packages"] = [
+                    package
+                    for package in underselected["affected_packages"]
+                    if package != "DesignSystem"
+                ]
+                underselected["package_matrix"] = {
+                    "include": [
+                        {
+                            **shard,
+                            "packages": [
+                                package
+                                for package in shard["packages"]
+                                if package != "DesignSystem"
+                            ],
+                        }
+                        for shard in underselected["package_matrix"]["include"]
+                        if any(package != "DesignSystem" for package in shard["packages"])
+                    ]
+                }
+                with self.assertRaises(plan.PlanError):
+                    plan.validate_plan(underselected, self.all_packages, self.graph)
+
+            with self.subTest(path=path, dropped="localization_guard"):
+                unexplained = copy.deepcopy(result)
+                unexplained["reason_codes"] = [
+                    reason
+                    for reason in unexplained["reason_codes"]
+                    if reason != "localization_guard"
+                ]
+                with self.assertRaises(plan.PlanError):
+                    plan.validate_plan(unexplained, self.all_packages, self.graph)
+
     def test_catalog_and_pipeline_changes_select_the_localization_guard(self) -> None:
         """R8 reads the committed catalogs, so a catalog-only PR has to run it.
 
