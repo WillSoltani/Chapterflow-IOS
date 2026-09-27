@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import statistics
@@ -62,6 +63,159 @@ def invalid_validation_step_conditions(source: str) -> list[str]:
         if conditions != wanted:
             failures.append(f"{name}: expected if={wanted!r}, observed {conditions!r}")
     return failures
+
+
+def _string_constants(node: ast.AST) -> list[str] | None:
+    """The string literals of a set/tuple/list literal, or None."""
+    if not isinstance(node, (ast.Set, ast.Tuple, ast.List)):
+        return None
+    values = [
+        element.value
+        for element in node.elts
+        if isinstance(element, ast.Constant) and isinstance(element.value, str)
+    ]
+    return values if len(values) == len(node.elts) else None
+
+
+def emitted_reason_literals(source_path: Path) -> tuple[set[str], list[str]]:
+    """Enumerate every reason code plan.py can put into a plan.
+
+    Emission sites: `_add_reason(reasons, <expr>)` calls, and the
+    `"reason_codes": reasons or [<fallback>]` entry. `<expr>` may be a string
+    literal, an f-string over one name guarded by `if <name> in {...}`, or a
+    name assigned from a module function (its returned string literals). Any
+    other form is reported as unresolved so the test fails closed.
+    """
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    parents: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    functions = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+
+    def enclosing(node: ast.AST, kind: type) -> list[ast.AST]:
+        found = []
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, kind):
+                found.append(node)
+        return found
+
+    emitted: set[str] = set()
+    unresolved: list[str] = []
+
+    def returned_literals(function: ast.FunctionDef) -> set[str]:
+        literals: set[str] = set()
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Return):
+                continue
+            value = node.value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                literals.add(value.value)
+            elif value is not None and not (
+                isinstance(value, ast.Constant) and value.value is None
+            ):
+                unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+        return literals
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "reasons"
+            and node.func.attr in {"add", "append", "extend", "insert", "update"}
+            and not any(
+                function.name == "_add_reason"
+                for function in enclosing(node, ast.FunctionDef)
+            )
+        ):
+            # Every emission must go through _add_reason (deduplicating) so
+            # the enumeration below stays complete.
+            unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_add_reason"
+        ):
+            if len(node.args) != 2:
+                unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+                continue
+            argument = node.args[1]
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                emitted.add(argument.value)
+                continue
+            if isinstance(argument, ast.JoinedStr):
+                names = [
+                    part.value.id
+                    for part in argument.values
+                    if isinstance(part, ast.FormattedValue)
+                    and isinstance(part.value, ast.Name)
+                ]
+                fields = [
+                    part for part in argument.values if isinstance(part, ast.FormattedValue)
+                ]
+                domain = None
+                if len(names) == 1 == len(fields):
+                    for guard in enclosing(node, ast.If):
+                        test = guard.test
+                        if (
+                            isinstance(test, ast.Compare)
+                            and isinstance(test.left, ast.Name)
+                            and test.left.id == names[0]
+                            and len(test.ops) == 1
+                            and isinstance(test.ops[0], ast.In)
+                        ):
+                            domain = _string_constants(test.comparators[0])
+                            break
+                if domain:
+                    for value in domain:
+                        emitted.add(
+                            "".join(
+                                value if isinstance(part, ast.FormattedValue) else part.value
+                                for part in argument.values
+                            )
+                        )
+                    continue
+            if isinstance(argument, ast.Name):
+                owner = enclosing(node, ast.FunctionDef)
+                sources = [
+                    assignment.value.func.id
+                    for assignment in (ast.walk(owner[0]) if owner else [])
+                    if isinstance(assignment, ast.Assign)
+                    and any(
+                        isinstance(target, ast.Name) and target.id == argument.id
+                        for target in assignment.targets
+                    )
+                    and isinstance(assignment.value, ast.Call)
+                    and isinstance(assignment.value.func, ast.Name)
+                    and assignment.value.func.id in functions
+                ]
+                literals = set().union(
+                    *(returned_literals(functions[name]) for name in sources)
+                ) if sources else set()
+                if literals:
+                    emitted.update(literals)
+                    continue
+            unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if not (isinstance(key, ast.Constant) and key.value == "reason_codes"):
+                    continue
+                fallbacks = (
+                    value.values[1:]
+                    if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or)
+                    else []
+                )
+                for fallback in fallbacks:
+                    literals = _string_constants(fallback)
+                    if literals is None:
+                        unresolved.append(f"line {value.lineno}: {ast.unparse(value)}")
+                    else:
+                        emitted.update(literals)
+    return emitted, unresolved
 
 
 class CIPlanTests(unittest.TestCase):
@@ -773,6 +927,34 @@ class CIPlanTests(unittest.TestCase):
         self.assertNotIn("localization_guard", result["reason_codes"])
         result = self.make_plan(["Packages/DesignSystem/README.md"])
         self.assertNotIn("localization_guard", result["reason_codes"])
+
+    def test_every_emitted_reason_code_is_declared(self) -> None:
+        """Every reason the planner can emit must be in REASON_CODES.
+
+        validate_plan rejects any undeclared reason, and required_gate.py
+        re-runs the planner, so one undeclared literal fails the whole required
+        check. The literals are enumerated from plan.py's source, never listed
+        by hand, so a new emission site cannot slip past this test.
+        """
+        emitted, unresolved = emitted_reason_literals(Path(plan.__file__))
+        self.assertEqual(unresolved, [], "unrecognised reason emission; extend the enumerator")
+        # Non-vacuity: the enumerator must see every emission family.
+        self.assertGreaterEqual(len(emitted), 20)
+        self.assertLessEqual(
+            {
+                "docs_only",
+                "localization_guard",
+                "mode_full",
+                "no_executable_impact",
+                "package_impact",
+                "workflow_or_ci_change",
+            },
+            emitted,
+        )
+        self.assertEqual(sorted(emitted - plan.REASON_CODES), [])
+        # The reverse direction proves the enumerator is complete: a declared
+        # code it cannot find means an emission form it does not understand.
+        self.assertEqual(sorted(plan.REASON_CODES - emitted), [])
 
     def test_appfeature_change_selects_full_app_and_ui(self) -> None:
         result = self.make_plan(

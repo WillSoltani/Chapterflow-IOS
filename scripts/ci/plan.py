@@ -155,6 +155,7 @@ REASON_CODES = {
     "empty_diff",
     "execution_policy_or_shared_config",
     "foundation_or_shared_package",
+    "localization_guard",
     "manifest_or_lockfile",
     "manual_package_override",
     "manual_ui_off_ignored",
