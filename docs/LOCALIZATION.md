@@ -739,8 +739,8 @@ The corrected plural costs one grapheme (1.047× accented, 1.082× bidi).
 registered it as **unchanged** — its inflection rewrite of "N items saved to
 Notebook" rendered identically — but that surface no longer ships: the banner now
 reports what a drain of the extension outbox actually measured, and the direct
-successor for the same state is `^[N capture](inflect: true) saved to
-ChapterFlow`, which names the destination the reader recognises rather than a
+successor for the same state is
+`^[N capture](inflect: true) saved to ChapterFlow`, which names the destination the reader recognises rather than a
 Notebook the capture never went to. Four characters longer: 1.255× accented and
 1.244× bidi at 13 pt, 1.257× / 1.246× at 44 pt. It is `.singleLine` here for the
 same reason the widget accessory is — the pill is a top overlay that SwiftUI
