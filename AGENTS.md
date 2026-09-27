@@ -615,6 +615,10 @@ runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
 | Release Build | The plan sets `run_app_build` (always on push, schedule, merge-queue and `full`/`benchmark`/`clean` runs); required | `xcodebuild build -configuration Release -destination 'generic/platform=iOS'` with signing off and the committed `Secrets.example.xcconfig` values (no secret), then a check that `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and in the `ChapterflowWidgets`, `NotificationContent`, `ShareExtension` and `ActionExtension` extensions (`NotificationService` has no catalog by design) |
 | Scheduled Guards | Nightly schedule and manual `full` dispatch only, never on a pull request; required on those runs | `scripts/perf-budget.sh`, `scripts/l10n-verify.sh` (which runs `scripts/l10n-extract.sh`), `scripts/xcui-concurrency-ratchet.sh`, `scripts/release-package-warnings.sh` |
 
+At this revision `scripts/l10n-verify.sh` fails (re-extraction changes the app and widget catalogs;
+the same drift exists at `ea093c9`), so expect Scheduled Guards to fail until the catalogs are
+regenerated.
+
 `scripts/release-package-warnings.sh` builds each local package (and `SharedExtensionKit`) as the
 root of a Release build for `generic/platform=iOS`, so `#if canImport(UIKit)` code is compiled, and
 fails when a package's warning count exceeds `scripts/release-package-warnings-baseline.txt`. It
@@ -624,7 +628,11 @@ Mac, which is why it is scheduled rather than run on every pull request.
 `.github/workflows/contract-drift.yml` is not part of `CI / Required`. It runs on pull requests that
 touch contract paths, weekly and on manual dispatch, and runs the `scripts/contracts/test_*.py`
 modules, `scripts/verify-backend-contract-provenance.sh`, `scripts/test-backend-contract-provenance.sh`
-and `scripts/refresh-fixtures.sh --check`.
+and `scripts/refresh-fixtures.sh --check`. At this revision two of those modules fail:
+`test_compare_native_contract_surface.py` (semantic finding count 15, expected 14) and
+`test_verify_ios_incremental_contract_drift.py` ("inventory generator changed"). Both fail the same
+way at `ea093c9`, where no workflow ran them. Expect Contract Drift to fail on every run until they
+are repaired (reported to the owner for routing to W7-CI-QUALITY).
 
 Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
 `scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,

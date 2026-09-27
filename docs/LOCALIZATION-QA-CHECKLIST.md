@@ -10,9 +10,14 @@ localizable sources, catalogs or the `scripts/l10n*` pipeline; `scripts/l10n-ver
 the Scheduled Guards job of `.github/workflows/pr-v2.yml` (nightly and manual `full` dispatch); the
 bundle check below runs in its Release Build job whenever the plan builds the app.
 
-- [x] **No missing keys / idempotent generator** — `scripts/l10n-verify.sh`
+- [ ] **No missing keys / idempotent generator** — `scripts/l10n-verify.sh`
       re-extracts and asserts the committed catalogs are unchanged (every
       extractable literal is present) and that a second run produces a zero diff.
+      **Fails at this revision** (W0-RECONCILE, 2026-09-27): re-extraction changes
+      `ChapterFlow/Localizable.xcstrings` and `ChapterflowWidgets/Localizable.xcstrings`.
+      The same drift exists at `ea093c9`, before `origin/main` was merged. The catalogs
+      belong to W0-ENGAGE02 and are to be regenerated at integration; until then expect the
+      Scheduled Guards job to fail.
 - [x] **No stale entries** — same script asserts no `stale` string units.
 - [x] **No server/dynamic/demo leakage** — the extractor is literal-only
       (never a `String` variable), `#Preview`/gallery/debug/diagnostics strings
