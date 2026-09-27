@@ -48,6 +48,7 @@ SCHEDULED_JOB_CONDITION = (
     "${{ github.event_name == 'schedule' || "
     "(github.event_name == 'workflow_dispatch' && inputs.mode == 'full') }}"
 )
+DISCOVERY_COMMAND = "python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v"
 # The names a module added tomorrow could take; discovery must reach them too.
 PROBE_MODULE = "test_future_module.py"
 
@@ -161,26 +162,63 @@ def workflows() -> list[Workflow]:
     return [parse_workflow(path) for path in sorted(WORKFLOWS.glob("*.yml"))]
 
 
-def invokes_script(run: str, script: str) -> bool:
-    """Whether a run block executes `script` as a command (not only names it)."""
+# A shell control operator after an invocation can mask its exit status
+# (`|| true`, `| tee`, `&`, `; true`) or add a later command whose status
+# replaces it (`&& ...`). A line with one after the invocation does not count
+# as running the script or module.
+CONTROL_OPERATOR = re.compile(r"^(?:\|\|?|&&?|;;?)|[;&|]$")
+# Tokens that may precede a script path when the line runs it.
+INVOKING_PREFIXES = {"bash", "sh", "&&", ";", "then", "do"}
+# `unittest discover` options that neither narrow nor mask the run.
+DISCOVER_OPTIONS_WITH_VALUE = {"-s", "-p", "-t"}
+DISCOVER_FLAGS = {"-v"}
 
+
+def _logical_lines(run: str) -> list[str]:
+    """Run-block lines, with backslash continuations joined."""
+
+    lines: list[str] = []
+    current = ""
     for line in run.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if line.rstrip().endswith("\\"):
+            current += line.rstrip()[:-1] + " "
             continue
-        try:
-            tokens = shlex.split(stripped, comments=True)
-        except ValueError:
-            tokens = stripped.split()
+        lines.append(current + line)
+        current = ""
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _tokens(line: str) -> list[str]:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return []
+    try:
+        return shlex.split(stripped, comments=True)
+    except ValueError:
+        return stripped.split()
+
+
+def _control_after(tokens: list[str], index: int) -> bool:
+    return any(CONTROL_OPERATOR.search(token) for token in tokens[index + 1 :])
+
+
+def invokes_script(run: str, script: str) -> bool:
+    """Whether a run block executes `script` as a command (not only names it),
+    with nothing after it on the line that could mask its exit status."""
+
+    for line in _logical_lines(run):
+        tokens = _tokens(line)
         for index, token in enumerate(tokens):
             if token not in {script, f"./{script}"}:
                 continue
             previous = tokens[index - 1] if index else ""
             if (
                 index == 0
-                or previous in {"bash", "sh", "&&", "||", ";", "then", "do"}
+                or previous in INVOKING_PREFIXES
                 or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", previous)
-            ):
+            ) and not _control_after(tokens, index):
                 return True
     return False
 
@@ -211,29 +249,50 @@ def python_test_modules() -> list[str]:
     )
 
 
+def _discover_options(options: list[str]) -> dict[str, str] | None:
+    """The `-s`/`-p`/`-t` values of a `unittest discover` call, or None when
+    it carries anything else (a `-k` filter, a positional pattern, ...)."""
+
+    values: dict[str, str] = {}
+    index = 0
+    while index < len(options):
+        option = options[index]
+        if option in DISCOVER_FLAGS:
+            index += 1
+        elif option in DISCOVER_OPTIONS_WITH_VALUE and index + 1 < len(options):
+            values[option] = options[index + 1]
+            index += 2
+        else:
+            return None
+    return values
+
+
 def runs_python_module(run: str, module: str) -> bool:
-    """A step runs `module` by path, or through `unittest discover` over its
-    directory with a pattern that matches its file name."""
+    """A step runs `module` by path with no argument after it, or through
+    `unittest discover` over its directory with a pattern that matches its
+    file name and no option that narrows the run; in both cases with nothing
+    after the command that could mask its exit status."""
 
     parent = str(Path(module).parent)
     name = Path(module).name
-    for line in run.splitlines():
-        try:
-            tokens = shlex.split(line, comments=True)
-        except ValueError:
+    for line in _logical_lines(run):
+        tokens = _tokens(line)
+        if "python3" not in tokens:
             continue
-        if not tokens:
+        at = tokens.index("python3")
+        if _control_after(tokens, at):
             continue
-        if "python3" in tokens:
-            at = tokens.index("python3")
-            if tokens[at + 1 : at + 2] == [module]:
+        rest = tokens[at + 1 :]
+        if rest == [module]:
+            return True
+        if rest[:3] == ["-m", "unittest", "discover"]:
+            options = _discover_options(rest[3:])
+            if options is None:
+                continue
+            start = options.get("-s", ".")
+            pattern = options.get("-p", "test*.py")
+            if start.rstrip("/") == parent and fnmatch.fnmatchcase(name, pattern):
                 return True
-            if tokens[at + 1 : at + 4] == ["-m", "unittest", "discover"]:
-                options = tokens[at + 4 :]
-                start = options[options.index("-s") + 1] if "-s" in options else "."
-                pattern = options[options.index("-p") + 1] if "-p" in options else "test*.py"
-                if start.rstrip("/") == parent and fnmatch.fnmatchcase(name, pattern):
-                    return True
     return False
 
 
@@ -344,6 +403,34 @@ class GuardInventoryTests(unittest.TestCase):
                 "# scripts/concurrency-ratchet.sh\n", "scripts/concurrency-ratchet.sh"
             )
         )
+        script = "scripts/perf-budget.sh"
+        for masked in (
+            f"{script} || true",
+            f"{script} | tee log",
+            f"{script} &",
+            f"{script} && echo done",
+            f"{script} ;true",
+            f"true || {script}",
+            f"{script} \\\n  || true",
+        ):
+            self.assertFalse(invokes_script(masked, script), masked)
+        self.assertTrue(
+            invokes_script(
+                "bash scripts/refresh-fixtures.sh --check", "scripts/refresh-fixtures.sh"
+            )
+        )
+        module = "scripts/tests/test_ci_plan.py"
+        discover = "python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v"
+        self.assertTrue(runs_python_module(discover, module))
+        self.assertTrue(runs_python_module(f"python3 {module}", module))
+        for narrowed in (
+            f"{discover} || true",
+            f"{discover} -k nothing",
+            f"{discover} | tail -3",
+            f"python3 {module} NoSuchCase",
+            f"python3 {module} || true",
+        ):
+            self.assertFalse(runs_python_module(narrowed, module), narrowed)
         for condition in ("false", "${{ false }}", "${{ !cancelled() && false }}"):
             self.assertTrue(never_runs(condition), condition)
         for condition in (None, "${{ !cancelled() }}", "${{ inputs.x == 'false' }}"):
@@ -440,6 +527,9 @@ class GuardInventoryTests(unittest.TestCase):
                     "${{ !cancelled() && steps.setup.outcome == 'success' }}",
                 )
                 self.assertNotIn("continue-on-error", steps[0].body)
+                # Exactly the script: no argument (`--print`, `--update`) and
+                # nothing that masks its exit status.
+                self.assertEqual(steps[0].run.strip(), script)
 
     def test_required_aggregate_job_runs_whatever_the_jobs_it_needs_did(self) -> None:
         # Without `if: always()` on the job header, GitHub skips `required`
@@ -465,6 +555,11 @@ class GuardInventoryTests(unittest.TestCase):
             [(w.path, j.job_id) for w, j, _ in invocations],
             [(REQUIRED_WORKFLOW, "scheduled-guards")],
         )
+        step = invocations[0][2]
+        self.assertEqual(step.run.strip(), script)
+        self.assertNotIn("continue-on-error", step.body)
+        self.assertIsNotNone(step.condition)
+        self.assertFalse(never_runs(step.condition))
         # The baseline names every local package the lane measures, no more.
         listed = {
             line.split()[0]
@@ -499,6 +594,18 @@ class GuardInventoryTests(unittest.TestCase):
                     any(not blockers for blockers in reasons),
                     f"{module}: no step that runs it can run: {reasons}",
                 )
+
+        # The required discovery step runs exactly this command: no filter,
+        # nothing that masks its exit status, and no condition.
+        discovery = [
+            step
+            for step in self.required.jobs["plan"].steps
+            if "unittest" in step.run
+        ]
+        self.assertEqual(len(discovery), 1)
+        self.assertEqual(discovery[0].run.strip(), DISCOVERY_COMMAND)
+        self.assertIsNone(discovery[0].condition)
+        self.assertNotIn("continue-on-error", discovery[0].body)
 
         # Discovery must also reach a module added tomorrow, so a narrowed
         # pattern cannot pass merely because today's files happen to match it.
