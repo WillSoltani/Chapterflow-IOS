@@ -1159,6 +1159,69 @@ class CIPlanTests(unittest.TestCase):
                 [], event="workflow_dispatch", packages=["NotAPackage"]
             )
 
+    def test_manual_package_override_with_swift_diff_keeps_the_localization_guard(
+        self,
+    ) -> None:
+        """A manual affected dispatch on a branch with Swift changes must plan.
+
+        workflow_dispatch diffs against origin/main, so the diff usually holds
+        Swift files and the WP-L10N-02 guard adds DesignSystem. There DesignSystem
+        is a guard selection, not an overridden package, so the validator must
+        not demand its reverse-dependency closure (nearly every package, which
+        would defeat the override), and must still demand the closure of the
+        packages that really were selected.
+        """
+        swift = "Packages/SyncEngine/Sources/SyncEngine/SyncEngine.swift"
+        result = self.make_plan(
+            [swift], event="workflow_dispatch", packages=["SyncEngine"]
+        )
+        self.assertEqual(
+            set(result["affected_packages"]),
+            {
+                "AppFeature",
+                "DesignSystem",
+                "EngagementFeature",
+                "LibraryFeature",
+                "ReaderFeature",
+                "SettingsFeature",
+                "SyncEngine",
+            },
+        )
+        self.assertFalse(result["run_full_packages"])
+        self.assertIn("localization_guard", result["reason_codes"])
+        self.assertIn("manual_package_override", result["reason_codes"])
+
+        removed = "ReaderFeature"
+        underselected = copy.deepcopy(result)
+        underselected["affected_packages"] = [
+            package for package in underselected["affected_packages"] if package != removed
+        ]
+        underselected["package_matrix"] = {
+            "include": [
+                {
+                    **shard,
+                    "packages": [
+                        package for package in shard["packages"] if package != removed
+                    ],
+                }
+                for shard in underselected["package_matrix"]["include"]
+                if any(package != removed for package in shard["packages"])
+            ]
+        }
+        with self.assertRaises(plan.PlanError):
+            plan.validate_plan(underselected, self.all_packages, self.graph)
+
+        # An explicit DesignSystem override still selects its whole closure.
+        design = self.make_plan(
+            [swift], event="workflow_dispatch", packages=["DesignSystem"]
+        )
+        self.assertLessEqual(
+            plan.reverse_closure({"DesignSystem"}, self.graph).intersection(
+                self.all_packages
+            ),
+            set(design["affected_packages"]),
+        )
+
     def test_graph_represents_every_manifest_and_dependency(self) -> None:
         plan.verify_graph(ROOT, self.graph)
         manifests = {path.parent.name for path in (ROOT / "Packages").glob("*/Package.swift")}

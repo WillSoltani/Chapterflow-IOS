@@ -821,7 +821,15 @@ def _validate_semantic_risk_floor(
 
     if manual_override:
         required_reasons.add("manual_package_override")
-        override_closure = reverse_closure(affected, graph).intersection(allowed)
+        # The WP-L10N-02 guard adds LOCALIZATION_GUARD_PACKAGE to run its tests,
+        # not because it changed, so it does not seed the reverse-dependency
+        # closure unless it changed directly.
+        closure_seed = set(affected)
+        if LOCALIZATION_GUARD_PACKAGE not in directly_changed_packages and any(
+            path_needs_localization_guard(path) for path in changed_files
+        ):
+            closure_seed.discard(LOCALIZATION_GUARD_PACKAGE)
+        override_closure = reverse_closure(closure_seed, graph).intersection(allowed)
         missing_override_dependents = override_closure - affected
         if missing_override_dependents:
             raise PlanError(
