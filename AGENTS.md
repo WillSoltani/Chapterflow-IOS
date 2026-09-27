@@ -86,6 +86,17 @@ Durable checkpoint decisions:
 - PR `#117` checkpoint head: `7bb9b5a88494027832cfe1553cc3c6c464702ab6`
 - A merged iOS or backend change proves source integration only. **Merged does not mean deployed.**
 
+### Line of truth (owner decision OD-01)
+
+- The v05 integration line (`s-tier-v05-integration`) is the line of truth for iOS work.
+- iOS `origin/main` at `7d5bcb9` (the 34 commits of the Codex "upgrade program") is merged into it
+  by a real `--no-ff` merge (W0-RECONCILE, 2026-09-27). The Codex code that came with it stays: the
+  WP-HARD-01 CI hardening (`pr-v2.yml`, `scripts/ci/plan.py`, `scripts/ci/required_gate.py`), the
+  SocialFeature Release fix `99c0e76`, and the DesignSystem touch-minima fixes `210b2b3` and `53acdf5`.
+- The Codex upgrade program is archived at `docs/archive/codex-upgrade-program/`. Its
+  `SUPERSEDED.md` maps every Codex package, finding and decision to the work that now owns it.
+  The program is not resumed: do not run its prompts, plans or evidence tooling.
+
 ### PR #117 is frozen
 
 Unless the owner explicitly changes this decision:
@@ -570,12 +581,13 @@ swift test --package-path Packages/<PackageName> --parallel
 
 Run affected dependents after shared API/behavior changes.
 
-Audited main CI package suites:
+The 19 local packages under `Packages/`:
 
 ```text
 Models CoreKit Networking Fixtures DesignSystem AIFeature AuthKit
 EngagementFeature LibraryFeature NotificationsFeature OnboardingFeature
 PaywallFeature Persistence QuizFeature ReaderFeature SettingsFeature SocialFeature
+SyncEngine AppFeature
 ```
 
 The Share and Action extension sources are a package of their own, outside
@@ -585,7 +597,40 @@ The Share and Action extension sources are a package of their own, outside
 swift test --package-path SharedExtensionKit --parallel
 ```
 
-Reinspect `.github/workflows/pr.yml`; it is authoritative.
+### CI: "CI — Required" is authoritative
+
+`.github/workflows/pr-v2.yml` (workflow **CI — Required**) is the authoritative CI. Its aggregate
+job `required` reports the one status check `CI / Required` on pull requests and in the merge
+queue; `scripts/ci/required_gate.py` fails it unless every job the plan selected succeeded and every
+job it did not select was skipped. `.github/workflows/pr.yml` (**Legacy CI — Manual Fallback**) runs
+only on manual dispatch: it never runs on a pull request and nothing may depend on it. The planner
+(`scripts/ci/plan.py`) selects packages and lanes per change; push, schedule, merge-queue and `full`
+runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
+
+| Job in `pr-v2.yml` | Runs when | Guard scripts and checks it runs |
+|---|---|---|
+| Plan | Every run, including docs-only plans; required | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`, `scripts/ci/check_repository.py`, `scripts/concurrency-ratchet.sh`, `scripts/design-lint.sh`, `scripts/accessibility-custom-actions.sh` |
+| Packages (sharded) | The plan selects package tests; required | `swift test` for each selected package under `Packages/` |
+| App & UI | The plan sets `run_app_build` or `run_ui_tests`; required | Debug app build and the selected XCUITests; with `run_app_build` also `scripts/verify-wp-dev-01-compile-boundaries.sh` and the `SharedExtensionKit` suite |
+| Release Build | The plan sets `run_app_build` (always on push, schedule, merge-queue and `full`/`benchmark`/`clean` runs); required | `xcodebuild build -configuration Release -destination 'generic/platform=iOS'` with signing off and the committed `Secrets.example.xcconfig` values (no secret), then a check that `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and in the `ChapterflowWidgets`, `NotificationContent`, `ShareExtension` and `ActionExtension` extensions (`NotificationService` has no catalog by design) |
+| Scheduled Guards | Nightly schedule and manual `full` dispatch only, never on a pull request; required on those runs | `scripts/perf-budget.sh`, `scripts/l10n-verify.sh` (which runs `scripts/l10n-extract.sh`), `scripts/xcui-concurrency-ratchet.sh`, `scripts/release-package-warnings.sh` |
+
+`scripts/release-package-warnings.sh` builds each local package (and `SharedExtensionKit`) as the
+root of a Release build for `generic/platform=iOS`, so `#if canImport(UIKit)` code is compiled, and
+fails when a package's warning count exceeds `scripts/release-package-warnings-baseline.txt`. It
+counts nothing outside that configuration and no test target. It takes about 16 minutes on a local
+Mac, which is why it is scheduled rather than run on every pull request.
+
+`.github/workflows/contract-drift.yml` is not part of `CI / Required`. It runs on pull requests that
+touch contract paths, weekly and on manual dispatch, and runs the `scripts/contracts/test_*.py`
+modules, `scripts/verify-backend-contract-provenance.sh`, `scripts/test-backend-contract-provenance.sh`
+and `scripts/refresh-fixtures.sh --check`.
+
+Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
+`scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,
+W7-CI-QUALITY), `l10n-pseudo-run.sh` (interactive) and `verify-wp-id-01a-identity-boundaries.sh`.
+`scripts/tests/test_ci_guard_inventory.py` fails when a `scripts/*.sh` is neither wired nor listed,
+or when a `test_*.py` under `scripts/` runs in no pull-request workflow.
 
 ### App build
 

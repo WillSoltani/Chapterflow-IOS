@@ -9,8 +9,10 @@ Integration legacy workflow blob: `e3fdd1ef236d78a1f30ad916d2ffef7372a26aa1`
 
 This document records measured legacy behavior, the coverage-preserving CI v2
 candidate, its security model, and the evidence required before a later
-required-check cutover. The legacy `.github/workflows/pr.yml` remains unchanged
-from the integration base and authoritative throughout Stage A1 and Stage A2.
+required-check cutover. Throughout Stage A1 and Stage A2 the legacy `.github/workflows/pr.yml`
+stayed unchanged from the integration base and was authoritative. Since the cutover, "CI — Required"
+(`.github/workflows/pr-v2.yml`, check `CI / Required`) is authoritative and `pr.yml` is the legacy
+manual fallback, dispatched by hand only.
 
 ## 1. Goals and guardrails
 

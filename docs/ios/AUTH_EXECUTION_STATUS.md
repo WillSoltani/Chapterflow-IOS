@@ -2,6 +2,8 @@
 
 ## WP-AUTH-01A — Authoritative Cognito Session Identity and Apple Fail-Closed Boundary
 
+> **MERGED as PR #129 (7f7031b0990ff0d9d0eb9e3b4a67b859f7348de9, 2026-07-15).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
+
 Status: **implementation, bounded review remediation, latest-main verification, and final local validation complete; publication, exact-head CI, and merge are pending**.
 
 This record covers the bounded `WP-AUTH-01A` development slice. It does not certify Sign in with Apple, a deployed backend, signed capabilities, or release readiness.

@@ -3,7 +3,12 @@
 Run before shipping any locale change. Automated proofs first, then the manual
 pseudo-locale sweep.
 
-## Automated (run these; they gate the PR)
+## Automated (run these before shipping)
+
+In CI: the `DesignSystem` localization guards (including `R8`) run on pull requests that touch
+localizable sources, catalogs or the `scripts/l10n*` pipeline; `scripts/l10n-verify.sh` runs only in
+the Scheduled Guards job of `.github/workflows/pr-v2.yml` (nightly and manual `full` dispatch); the
+bundle check below runs in its Release Build job whenever the plan builds the app.
 
 - [x] **No missing keys / idempotent generator** — `scripts/l10n-verify.sh`
       re-extracts and asserts the committed catalogs are unchanged (every
@@ -18,11 +23,16 @@ pseudo-locale sweep.
       the result through `Bundle`. Every entry must be `state: "translated"`;
       `scripts/l10n-seal-source-language.py --check` is the same assertion
       outside the test target.
-- [ ] **The compiled table reaches the built bundles** — needs a full
-      `xcodebuild build`; **not** covered by any package test, and not confirmed
-      at this revision (`docs/LOCALIZATION.md` §7). Until it is, treat the
-      manual sweep below as diagnostic rather than as a passing check: a screen
-      of plain English may mean the bundle carries no table at all.
+- [x] **The compiled table reaches the built bundles** — measured by W0-RECONCILE
+      on 2026-09-27 on a Release build for `generic/platform=iOS` (signing off,
+      Xcode 26.6, revision `21ea9d7`): `en.lproj/Localizable.strings` is present in
+      `ChapterFlow.app` (1,237 keys) and in `ChapterflowWidgets.appex` (69),
+      `NotificationContent.appex` (1), `ShareExtension.appex` (22) and
+      `ActionExtension.appex` (18); `NotificationService.appex` has no catalog by
+      design (`docs/LOCALIZATION.md` §3, §7). The Release Build job of
+      `.github/workflows/pr-v2.yml` fails unless the table exists and is non-empty
+      in those five bundles; it does not count keys. No package test covers this,
+      and the pseudolanguage sweep below has not been run against such a build.
 
 ## Manual pseudo-locale sweep
 

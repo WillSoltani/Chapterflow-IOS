@@ -144,7 +144,7 @@ this is a non-issue today; revisit if shared UI moves into an extension.
 
 | Target | Catalog | Notes |
 | --- | --- | --- |
-| `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package**. Compiles to `en.lproj/Localizable.strings` (1,153 keys) and Foundation resolves through it — asserted by `R8`. Whether that table is *copied into the built `.app`* is not re-measured since the fix; see the box in §7. |
+| `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package**. Compiles to `en.lproj/Localizable.strings` (1,153 keys when §7 measured the compile) and Foundation resolves through it — asserted by `R8`. The table *is* copied into the built `.app`: 1,237 keys in the Release device build W0-RECONCILE measured on 2026-09-27, and CI's Release Build job asserts it is present (§7). |
 | `ChapterflowWidgets` | `ChapterflowWidgets/Localizable.xcstrings` | Widgets + Live Activities + Controls. |
 | `NotificationContent` | `NotificationContent/Localizable.xcstrings` | Badge-celebration content extension. |
 | `ShareExtension` | `ShareExtension/Localizable.xcstrings` | Save-to-Notebook share sheet. |
@@ -298,10 +298,10 @@ there is no single string for the number to agree with. Fixing those is a
 - Directional SF Symbols (`chevron.right`, `arrow.up.right`, …) **auto-mirror**
   in RTL — SwiftUI flips them for you; no manual `.flipsForRightToLeftLayoutDirection`
   needed.
-- ⛔ **Not** verified by running `ar-XB`: that run stays unproven until the app
-  build confirms the compiled table reaches the bundle (§7). What is verified is
-  the static assertion above, plus `.bidi` worst-case width in §7B. A real
-  mirrored render remains unmeasured.
+- ⛔ **Not** verified by running `ar-XB`. The compiled table now reaches the built
+  bundles (measured, §7), so such a run would no longer be a no-op, but nobody has
+  run it. What is verified is the static assertion above, plus `.bidi` worst-case
+  width in §7B. A real mirrored render remains unmeasured.
 
 ---
 
@@ -359,16 +359,40 @@ there is no single string for the number to agree with. Fixing those is a
 > defect. A key absent from the table returns the sentinel; `"%@ %@"` returns
 > `"%1$@ %2$@"`, a value the fallback could not have produced.
 >
-> **What is still not proven, and by what.** That the compiled table is copied
-> into the built `ChapterFlow.app` and the `.appex` bundles. That needs the full
-> `xcodebuild` app build — `scripts/l10n-verify.sh`, deliberately not in the
-> package-test lane this document's §7A is about — and the open question it
-> settles is the app catalog's synchronized-group membership, which could not be
-> tested at all while no catalog would have emitted anything. The `find
-> ChapterFlow.app -name '*.lproj'` result quoted in earlier revisions was
-> measured on a product built from **unsealed** catalogs and says nothing about
-> this revision. Until that build runs, `scripts/l10n-pseudo-run.sh en-XA`
-> should still be treated as unproven rather than as a passing check.
+> **Measured in the built bundles (W0-RECONCILE, 2026-09-27).** The compiled
+> tables are copied into the app and its extensions. Build: `xcodebuild build
+> -project ChapterFlow.xcodeproj -scheme ChapterFlow -configuration Release
+> -destination 'generic/platform=iOS'` with signing off, Xcode 26.6 (17F113),
+> fresh DerivedData, at revision `21ea9d7` (the later W0-RECONCILE commits change
+> no app, extension, package or catalog source). Under
+> `Build/Products/Release-iphoneos/`, counted with `plutil -p <table> | grep -c '=>'`:
+>
+> | Bundle | `en.lproj/Localizable.strings` | Keys |
+> | --- | --- | --- |
+> | `ChapterFlow.app` | present | 1,237 |
+> | `ChapterFlow.app/PlugIns/ChapterflowWidgets.appex` | present | 69 |
+> | `ChapterFlow.app/PlugIns/NotificationContent.appex` | present | 1 |
+> | `ChapterFlow.app/PlugIns/ShareExtension.appex` | present | 22 |
+> | `ChapterFlow.app/PlugIns/ActionExtension.appex` | present | 18 |
+> | `ChapterFlow.app/PlugIns/NotificationService.appex` | absent, by design (§3) | — |
+>
+> That settles the app catalog's synchronized-group membership for this
+> configuration: the app catalog is copied.
+>
+> **What CI asserts.** The Release Build job of `.github/workflows/pr-v2.yml`
+> (CI — Required) runs that build whenever the plan builds the app, and its step
+> "Verify English string tables in the app and extensions" fails unless
+> `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and
+> in the four extensions above. It checks presence and size, not key counts or
+> content.
+>
+> **What is still not proven.** Only the Release device build was inspected: not
+> the Debug or Release simulator builds, and not a signed archive. `en` is the only
+> locale. `scripts/l10n-pseudo-run.sh en-XA` and `ar-XB` have not been run against
+> a build with sealed catalogs, so treat a pseudolanguage sweep as unproven rather
+> than as a passing check. The `find ChapterFlow.app -name '*.lproj'` result
+> quoted in earlier revisions was measured on a product built from **unsealed**
+> catalogs and says nothing about this one.
 >
 > **What this box does not say.** It does not say the catalogs are complete.
 > They contain exactly what the compiler can extract, which is less than what the
@@ -405,8 +429,10 @@ accented, bidi-wrapped text so truncation is visible in the canvas).
 ## 7A. Enforcement lane (WP-L10N-02) — the part that outlives the sweep
 
 `scripts/l10n-verify.sh` is authoritative but costs a 15–30 minute app build, so
-it is not in `pr-v2.yml` and is not going to be. That is exactly how the
-catalogs went stale. The cheap half of the same gate now lives in the
+it does not run on pull requests. For a long time it ran in no workflow at all,
+which is exactly how the catalogs went stale; since W0-RECONCILE it runs in the
+Scheduled Guards job of `pr-v2.yml` (nightly schedule and manual `full` dispatch
+only). The cheap half of the same gate now lives in the
 `DesignSystem` package tests — no build, no simulator, ~1.7 s for all four
 suites:
 
@@ -475,6 +501,13 @@ not rhetorical: before it, a pull request editing only
 `ChapterflowWidgets/Localizable.xcstrings` selected **no package at all**, so
 `R8` — the check that the catalog still compiles — would not have run on a
 catalog-only change. The cost is one extra package shard entry.
+
+> **Update (W0-RECONCILE, 2026-09-27): closed.** `scripts/ci/package-graph.json`
+> is current (`python3 scripts/ci/generate_package_graph.py --check` passes),
+> `plan.py` loads it, and both guard-selection tests run and pass in the Plan
+> job's unit-test step of `pr-v2.yml`, which discovers every
+> `scripts/tests/test_*.py`. The box below is kept as the record of why they were
+> once pinned but not running.
 
 > **⛔ A second thing is in the way, and WP-L10N-02 did not fix it.** `plan.py`
 > verifies every `Packages/*/Package.swift` digest against
@@ -775,10 +808,9 @@ that exist):
   `.bidi` supplies worst-case width and RTL isolates; mirroring itself is
   covered statically by §6's zero-tolerance assertion, not by a screenshot;
 - everything the OS pseudolanguages would have shown across surfaces this
-  package did **not** change. The catalogs compile now (§7), so the run is no
-  longer certain to be a no-op — but nothing here has confirmed the compiled
-  table reaches the built `.app`, which takes the full app build. Unproven, not
-  claimed.
+  package did **not** change. The catalogs compile now and the compiled tables
+  reach the built bundles (measured, §7), so the run would not be a no-op — but it
+  has not been run. Unproven, not claimed.
 
 ---
 
