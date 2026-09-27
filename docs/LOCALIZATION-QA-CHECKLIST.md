@@ -8,7 +8,9 @@ pseudo-locale sweep.
 In CI: the `DesignSystem` localization guards (including `R8`) run on pull requests that touch
 localizable sources, catalogs or the `scripts/l10n*` pipeline; `scripts/l10n-verify.sh` runs only in
 the Scheduled Guards job of `.github/workflows/pr-v2.yml` (nightly and manual `full` dispatch); the
-bundle check below runs in its Release Build job whenever the plan builds the app.
+bundle check below runs in its Release Build job whenever the plan builds the app. Both jobs are new
+with W0-RECONCILE, wired and run locally: Release Build's first GitHub run is W8's PR, Scheduled
+Guards' the first nightly or manual `full` run after W8.
 
 - [ ] **No missing keys / idempotent generator** — `scripts/l10n-verify.sh`
       re-extracts and asserts the committed catalogs are unchanged (every
@@ -35,7 +37,8 @@ bundle check below runs in its Release Build job whenever the plan builds the ap
       `NotificationContent.appex` (1), `ShareExtension.appex` (22) and
       `ActionExtension.appex` (18); `NotificationService.appex` has no catalog by
       design (`docs/LOCALIZATION.md` §3, §7). The Release Build job of
-      `.github/workflows/pr-v2.yml` fails unless the table exists and is non-empty
+      `.github/workflows/pr-v2.yml` (wired and run locally; first GitHub run is W8's PR)
+      fails unless the table exists and is non-empty
       in those five bundles; it does not count keys. No package test covers this,
       and the pseudolanguage sweep below has not been run against such a build.
 

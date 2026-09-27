@@ -449,7 +449,9 @@ at `e833198`; that table is in git history). At W0-RECONCILE's head:
   and fails on any `scripts/*.sh` that is neither wired nor listed, with a reason and an owner, in
   `scripts/ci/guard-inventory.json`.
 
-The CI half of Acceptance 1 is therefore met at that head. The baseline stays
+The CI half of Acceptance 1 is therefore wired at that head and run locally. The Plan step's first
+GitHub run is W8's PR; the Scheduled Guards step's is the first nightly or manual `full` run after W8.
+The baseline stays
 `scripts/concurrency-hatches-baseline.txt`, a file edited by hand: the script has no mode that
 rewrites it. When the count falls it prints the command that lowers the baseline
 (`echo <count> > scripts/concurrency-hatches-baseline.txt`). Nothing in the script stops a change

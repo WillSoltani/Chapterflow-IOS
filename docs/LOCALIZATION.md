@@ -379,8 +379,9 @@ there is no single string for the number to agree with. Fixing those is a
 > That settles the app catalog's synchronized-group membership for this
 > configuration: the app catalog is copied.
 >
-> **What CI asserts.** The Release Build job of `.github/workflows/pr-v2.yml`
-> (CI — Required) runs that build whenever the plan builds the app, and its step
+> **What CI asserts** (wired and run locally; first GitHub run is W8's PR). The
+> Release Build job of `.github/workflows/pr-v2.yml` (CI — Required) runs that
+> build whenever the plan builds the app, and its step
 > "Verify English string tables in the app and extensions" fails unless
 > `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and
 > in the four extensions above. It checks presence and size, not key counts or
@@ -430,9 +431,10 @@ accented, bidi-wrapped text so truncation is visible in the canvas).
 
 `scripts/l10n-verify.sh` is authoritative but costs a 15–30 minute app build, so
 it does not run on pull requests. For a long time it ran in no workflow at all,
-which is exactly how the catalogs went stale; since W0-RECONCILE it runs in the
+which is exactly how the catalogs went stale; since W0-RECONCILE it is a step of the
 Scheduled Guards job of `pr-v2.yml` (nightly schedule and manual `full` dispatch
-only). The cheap half of the same gate now lives in the
+only; wired and run locally, and its first GitHub run is the first nightly or
+manual `full` run after W8). The cheap half of the same gate now lives in the
 `DesignSystem` package tests — no build, no simulator, ~1.7 s for all four
 suites:
 
@@ -504,9 +506,10 @@ catalog-only change. The cost is one extra package shard entry.
 
 > **Update (W0-RECONCILE, 2026-09-27): closed.** `scripts/ci/package-graph.json`
 > is current (`python3 scripts/ci/generate_package_graph.py --check` passes),
-> `plan.py` loads it, and both guard-selection tests run and pass in the Plan
+> `plan.py` loads it, and both guard-selection tests pass locally in the Plan
 > job's unit-test step of `pr-v2.yml`, which discovers every
-> `scripts/tests/test_*.py`. The box below is kept as the record of why they were
+> `scripts/tests/test_*.py` (that discovery is wired and run locally; first
+> GitHub run is W8's PR). The box below is kept as the record of why they were
 > once pinned but not running.
 
 > **⛔ A second thing is in the way, and WP-L10N-02 did not fix it.** `plan.py`

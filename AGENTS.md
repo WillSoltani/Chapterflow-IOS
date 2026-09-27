@@ -621,6 +621,13 @@ runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
 | Scheduled Guards | Nightly schedule and manual `full` dispatch only, never on a pull request; required on those runs | `scripts/perf-budget.sh`, `scripts/l10n-verify.sh` (which runs `scripts/l10n-extract.sh`), `scripts/xcui-concurrency-ratchet.sh`, `scripts/release-package-warnings.sh` |
 | CI / Required (job `required`) | Every run (`if: ${{ always() }}`), after every job above | `scripts/ci/required_gate.py`: re-plans from the event and fails unless every job the plan selected succeeded and every job it did not select was skipped. This is the one status check branch protection requires |
 
+**Not yet run on GitHub.** W0-RECONCILE added the Release Build job, the three ratchet steps and the
+`test_*.py` discovery in Plan, and the Scheduled Guards job (and, in Contract Drift, the
+`scripts/contracts/test_compare_native_contract_surface.py` step and the `!cancelled()` canary
+conditions). Nothing is pushed before W8 (OD-02), so each is wired and run locally, and its first
+GitHub run is W8's PR. Scheduled Guards never runs on a pull request: its first GitHub run is the
+first nightly or manual `full` run after W8.
+
 **Native Contract Semantics is red, so `CI / Required` is red on every run that selects it.**
 `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` exits 1 with
 `error: inventory generator changed; coordinated evidence regeneration is required` at `ea093c9`

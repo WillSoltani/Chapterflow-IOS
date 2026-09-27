@@ -30,7 +30,9 @@ The CI system has four workflows:
 **CI — Required** is the only required merge gate. Its aggregate job reports the single check
 `CI / Required` (see [Branch protection](#branch-protection--required-status-checks)). `pr.yml` is the
 legacy manual fallback: it never runs on a pull request, so no branch rule may require its jobs. The
-release workflow is inert until its secrets are configured.
+release workflow is inert until its secrets are configured. The Release Build and Scheduled Guards jobs
+of CI — Required were added by W0-RECONCILE: wired and run locally; first GitHub run is W8's PR (Scheduled Guards: the first nightly
+or manual `full` run after W8).
 
 > **`CI / Required` is red wherever Native Contract Semantics runs (recorded by W0-RECONCILE,
 > 2026-09-27).** That required job runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`,

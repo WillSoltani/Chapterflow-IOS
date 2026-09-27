@@ -42,8 +42,8 @@ made the paragraph this replaces wrong:
 | `pr-v2.yml` | App & UI | `macos-26` | `xcodebuild test -only-testing:ChapterFlowUITests` |
 | `contract-drift.yml` | Generate, compare, and consume backend contract | **`macos-15`** | `swift test` for `Models`, `Networking` and **`SocialFeature`** — unfiltered |
 | `pr.yml` (legacy manual fallback: manual dispatch only) | Lint | `macos-15` | no Swift tests |
-| `pr-v2.yml` | Plan, Lint, Native Contract Semantics, Release Build, Aggregate | `ubuntu-latest` / `macos-26` | no Swift tests (Release Build compiles the app in Release and runs none) |
-| `pr-v2.yml` | Scheduled Guards (nightly schedule and manual `full` dispatch only) | `macos-26` | only the `scripts/perf-budget.sh` performance filters, plus builds; none of these suites |
+| `pr-v2.yml` | Plan, Lint, Native Contract Semantics, Release Build (new; wired and run locally; first GitHub run is W8's PR), Aggregate | `ubuntu-latest` / `macos-26` | no Swift tests (Release Build compiles the app in Release and runs none) |
+| `pr-v2.yml` | Scheduled Guards (new; nightly schedule and manual `full` dispatch only; no GitHub run before W8) | `macos-26` | only the `scripts/perf-budget.sh` performance filters, plus builds; none of these suites |
 | `release.yml` | prepare / testflight | `ubuntu-latest` / `macos-26` | `xcodebuild archive`; no tests |
 
 So it is **not** true that every reference is only ever compared on `macos-26`.
