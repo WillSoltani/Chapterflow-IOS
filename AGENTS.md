@@ -647,7 +647,10 @@ raising "inventory generator changed") and `test_compare_native_contract_surface
 Drift already ran `test_verify_ios_incremental_contract_drift.py` at `ea093c9`, so it was failing
 there too; `test_compare_native_contract_surface.py` ran in no workflow at `ea093c9` and is newly
 wired here. Expect Contract Drift to fail on every run until they are repaired (reported to the
-owner for routing to W7-CI-QUALITY).
+owner for routing to W7-CI-QUALITY). The three `scripts/contracts/test_*.py` steps run with
+`if: ${{ !cancelled() }}`, so each runs whatever the others did; the steps after them
+(`scripts/refresh-fixtures.sh --check` and the Models, Networking and SocialFeature suites) keep the
+default condition and are skipped while a canary module fails.
 
 Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
 `scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,

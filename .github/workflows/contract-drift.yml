@@ -109,19 +109,27 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install ripgrep
 
+      # The three canary modules are independent of one another: each runs
+      # whatever an earlier canary did (short of a cancelled run), so a known
+      # red module cannot stop the next from running. They also run after a
+      # failed setup step above; that failure already fails the job. The steps
+      # after them keep the default condition, so a red canary skips them.
       - name: Verify iOS-owned relational inventory canaries
+        if: ${{ !cancelled() }}
         working-directory: ios
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/contracts/test_generate_ios_native_inventory.py
 
       - name: Verify incremental iOS contract drift canaries
+        if: ${{ !cancelled() }}
         working-directory: ios
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/contracts/test_verify_ios_incremental_contract_drift.py
 
       - name: Verify native contract surface comparison canaries
+        if: ${{ !cancelled() }}
         working-directory: ios
         env:
           CF_BACKEND_ROOT: ${{ github.workspace }}/backend

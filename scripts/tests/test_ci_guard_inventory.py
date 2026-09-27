@@ -243,17 +243,74 @@ def path_filter_matches(paths: list[str] | None, module: str) -> bool:
     return any(fnmatch.fnmatchcase(module, pattern) for pattern in paths)
 
 
-def module_runs_on_pull_requests(module: str, candidates: list[Workflow]) -> bool:
+def module_steps_on_pull_requests(
+    module: str, candidates: list[Workflow]
+) -> list[tuple[Workflow, Job, int]]:
+    """Every (workflow, job, step index) of a pull-request workflow that runs
+    `module`, whether or not that step can actually run."""
+
+    found = []
     for workflow in candidates:
         if not workflow.on_pull_request:
             continue
         if not path_filter_matches(workflow.pull_request_paths(), module):
             continue
         for job in workflow.jobs.values():
-            for step in job.steps:
+            for index, step in enumerate(job.steps):
                 if runs_python_module(step.run, module):
-                    return True
-    return False
+                    found.append((workflow, job, index))
+    return found
+
+
+def module_runs_on_pull_requests(module: str, candidates: list[Workflow]) -> bool:
+    return bool(module_steps_on_pull_requests(module, candidates))
+
+
+# The conditions under which a step runs whatever an earlier step did (short
+# of a cancelled run).
+RUNS_AFTER_A_FAILURE = ("${{ !cancelled() }}", "${{ always() }}")
+
+
+def _job_condition(job: Job) -> str | None:
+    match = re.search(r"(?m)^    if: (.+)$", job.header)
+    return match.group(1).strip() if match else None
+
+
+def never_runs(condition: str | None) -> bool:
+    """A condition that is constant false, alone or as one `&&` conjunct."""
+
+    if condition is None:
+        return False
+    body = condition.strip()
+    expression = re.fullmatch(r"\$\{\{(.*)\}\}", body, re.DOTALL)
+    if expression:
+        body = expression.group(1)
+    return any(part.strip() == "false" for part in body.split("&&"))
+
+
+def step_blockers(job: Job, index: int) -> list[str]:
+    """Why step `index` of `job` would not run its test module: a constant
+    false condition on it or on its job, or an earlier step in the job that
+    runs a test module (and so can fail) while this step keeps the implicit
+    `success()` condition, or any condition other than an always-run one."""
+
+    step = job.steps[index]
+    blockers = []
+    if never_runs(_job_condition(job)):
+        blockers.append(f"job {job.job_id} has a constant-false condition")
+    if never_runs(step.condition):
+        blockers.append(f"step {step.name!r} has a constant-false condition")
+    earlier = [
+        other.name
+        for other in job.steps[:index]
+        if any(runs_python_module(other.run, module) for module in python_test_modules())
+    ]
+    if earlier and step.condition not in RUNS_AFTER_A_FAILURE:
+        blockers.append(
+            f"step {step.name!r} (if: {step.condition}) is skipped when an earlier "
+            f"test step fails: {earlier}"
+        )
+    return blockers
 
 
 class GuardInventoryTests(unittest.TestCase):
@@ -287,6 +344,24 @@ class GuardInventoryTests(unittest.TestCase):
                 "# scripts/concurrency-ratchet.sh\n", "scripts/concurrency-ratchet.sh"
             )
         )
+        for condition in ("false", "${{ false }}", "${{ !cancelled() && false }}"):
+            self.assertTrue(never_runs(condition), condition)
+        for condition in (None, "${{ !cancelled() }}", "${{ inputs.x == 'false' }}"):
+            self.assertFalse(never_runs(condition), condition)
+        first = "scripts/tests/test_ci_plan.py"
+        second = "scripts/tests/test_ci_checks.py"
+        job = Job(
+            job_id="probe",
+            header="  probe:\n",
+            steps=[
+                Step("first", "", None, f"python3 {first}"),
+                Step("second", "", None, f"python3 {second}"),
+                Step("third", "", "${{ !cancelled() }}", f"python3 {second}"),
+            ],
+        )
+        self.assertEqual(step_blockers(job, 0), [])
+        self.assertEqual(len(step_blockers(job, 1)), 1)
+        self.assertEqual(step_blockers(job, 2), [])
 
     def test_every_guard_script_is_wired_or_declared_manual(self) -> None:
         manual = self.inventory["manual_only"]
@@ -397,6 +472,19 @@ class GuardInventoryTests(unittest.TestCase):
             if not module_runs_on_pull_requests(module, self.workflows)
         ]
         self.assertEqual(missing, [], "test modules no pull-request workflow runs")
+
+        # A step that is wired but can never run, or that GitHub skips because
+        # an earlier test step in its job failed (two contract modules fail at
+        # this revision), runs nothing. Each module needs one step that runs
+        # whatever the other test steps did.
+        for module in modules:
+            with self.subTest(runnable=module):
+                steps = module_steps_on_pull_requests(module, self.workflows)
+                reasons = [step_blockers(job, index) for _, job, index in steps]
+                self.assertTrue(
+                    any(not blockers for blockers in reasons),
+                    f"{module}: no step that runs it can run: {reasons}",
+                )
 
         # Discovery must also reach a module added tomorrow, so a narrowed
         # pattern cannot pass merely because today's files happen to match it.
