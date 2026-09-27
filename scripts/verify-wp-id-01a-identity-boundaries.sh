@@ -4,14 +4,27 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 failures=0
 
+# Every clause below searches with ripgrep. Without it a clause would report on
+# a search that never ran, so stop before the first clause prints anything.
+if ! command -v rg >/dev/null 2>&1; then
+  echo "error: required command not found: rg (ripgrep); no identity-boundary clause was checked" >&2
+  exit 69
+fi
+
+# rg exits 0 when it matches, 1 when it finds nothing, and 2 or more when the
+# search itself failed (unreadable or missing path, bad pattern). A failed
+# search is reported as a failure of its clause, never as "no match".
 reject_pattern() {
   local label="$1"
   local pattern="$2"
   shift 2
 
-  local matches
-  matches="$(rg -n --glob '*.swift' "$pattern" "$@" || true)"
-  if [[ -n "$matches" ]]; then
+  local matches status=0
+  matches="$(rg -n --glob '*.swift' "$pattern" "$@")" || status=$?
+  if (( status > 1 )); then
+    echo "ERROR: $label (rg exited $status; the search failed)"
+    failures=$((failures + 1))
+  elif (( status == 0 )); then
     echo "ERROR: $label"
     echo "$matches"
     failures=$((failures + 1))
@@ -25,10 +38,15 @@ require_pattern() {
   local pattern="$2"
   shift 2
 
-  if rg -q --glob '*.swift' "$pattern" "$@"; then
+  local status=0
+  rg -q --glob '*.swift' "$pattern" "$@" || status=$?
+  if (( status == 0 )); then
     echo "PASS: $label"
-  else
+  elif (( status == 1 )); then
     echo "ERROR: $label"
+    failures=$((failures + 1))
+  else
+    echo "ERROR: $label (rg exited $status; the search failed)"
     failures=$((failures + 1))
   fi
 }
