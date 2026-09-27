@@ -73,8 +73,11 @@ Skills and MCP servers accelerate the work; they do not replace engineering judg
 
 ## 2. Current checkpoint and deferred release branch
 
-Before substantial work, fetch `origin/main` and record the exact current revision. Do not treat a
-dated SHA in a plan, audit, or prior PR as the development baseline.
+Before substantial work, record the exact revision of the v05 integration line
+(`s-tier-v05-integration`) you start from: that line is the development baseline (OD-01, below).
+Fetch `origin/main` only to check that it is already merged into that revision
+(`git merge-base --is-ancestor origin/main <revision>`). Do not treat a dated SHA in a plan, audit,
+or prior PR as the development baseline.
 
 Durable checkpoint decisions:
 

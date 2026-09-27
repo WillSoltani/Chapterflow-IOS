@@ -772,6 +772,21 @@ class DocumentationTruthTests(unittest.TestCase):
         }
         self.assertEqual(sorted(claimed - modes), [], "doc names a ratchet mode the script lacks")
 
+    def test_agents_baseline_is_the_integration_line(self) -> None:
+        # OD-01: the v05 integration line is the line of truth, so section 2
+        # must not send a session to a fresh origin/main as its baseline.
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        section = agents.split("## 2. Current checkpoint", 1)[1].split("### Line of truth", 1)[0]
+        units = [unit for _, unit in markdown_claim_units(section)]
+        self.assertTrue(
+            any("s-tier-v05-integration" in unit and "baseline" in unit for unit in units),
+            "AGENTS.md section 2 does not name the integration line as the baseline",
+        )
+        for unit in units:
+            if "origin/main" in unit:
+                with self.subTest(unit=unit[:120]):
+                    self.assertIn("merged", unit)
+
     def test_agents_md_lists_every_local_package(self) -> None:
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         match = re.search(
