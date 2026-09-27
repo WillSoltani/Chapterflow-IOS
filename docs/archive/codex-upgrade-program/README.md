@@ -1,3 +1,4 @@
+> **Superseded, archived history (W0-RECONCILE, 2026-09-27):** v05 integration is the line of truth (owner decision OD-01) and this Codex program is not resumed; [SUPERSEDED.md](SUPERSEDED.md) maps each of its packages, findings and decisions to the work that now owns it.
 # ChapterFlow iOS Upgrade Program
 
 This is the operator entrypoint for completing ChapterFlow's native learning loop. The program is
