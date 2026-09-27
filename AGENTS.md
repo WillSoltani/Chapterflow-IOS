@@ -629,10 +629,13 @@ Mac, which is why it is scheduled rather than run on every pull request.
 touch contract paths, weekly and on manual dispatch, and runs the `scripts/contracts/test_*.py`
 modules, `scripts/verify-backend-contract-provenance.sh`, `scripts/test-backend-contract-provenance.sh`
 and `scripts/refresh-fixtures.sh --check`. At this revision two of those modules fail:
-`test_compare_native_contract_surface.py` (semantic finding count 15, expected 14) and
-`test_verify_ios_incremental_contract_drift.py` ("inventory generator changed"). Both fail the same
-way at `ea093c9`, where no workflow ran them. Expect Contract Drift to fail on every run until they
-are repaired (reported to the owner for routing to W7-CI-QUALITY).
+`test_verify_ios_incremental_contract_drift.py` (97 failures and 45 errors of 162 tests, most
+raising "inventory generator changed") and `test_compare_native_contract_surface.py` (1 failure of
+12 tests: semantic finding count 15, expected 14). Both give the same results at `ea093c9`. Contract
+Drift already ran `test_verify_ios_incremental_contract_drift.py` at `ea093c9`, so it was failing
+there too; `test_compare_native_contract_surface.py` ran in no workflow at `ea093c9` and is newly
+wired here. Expect Contract Drift to fail on every run until they are repaired (reported to the
+owner for routing to W7-CI-QUALITY).
 
 Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
 `scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,
