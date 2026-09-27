@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -460,6 +461,225 @@ class RepositoryCheckTests(unittest.TestCase):
             head = self.commit_all(root, "add generated Xcode artifacts")
             with self.assertRaises(check_repository.CheckFailure):
                 self.run_real_git_checks(root, base, head)
+
+
+ARCHIVE = ROOT / "docs/archive/codex-upgrade-program"
+SUPERSESSION_MAP = ARCHIVE / "SUPERSEDED.md"
+# Ids that name different work in the Codex program and in the S-Tier plan
+# (`ChapterFlow-S-Tier-Plan/revisions/v0*/work-packages/<id>`). The plan tree is
+# outside this repository, so the collision list is fixed here.
+COLLIDING_IDS = (
+    "WP-ACCOUNT-02",
+    "WP-AUTH-02",
+    "WP-CONTRACT-02",
+    "WP-ENGAGE-01",
+    "WP-EXT-01",
+    "WP-JOURNEY-01",
+)
+MAP_TARGET = re.compile(
+    r"\bW\d-[A-Z0-9-]+|\bOD-\d+|\bv05 WP-[A-Z0-9-]+|no open issue in the 2026-09-26 audit",
+    re.IGNORECASE,
+)
+
+
+def codex_package_ids() -> list[str]:
+    ids = []
+    for path in sorted(ARCHIVE.glob("workstreams/*/WP-*/package.json")):
+        package = json.loads(path.read_text(encoding="utf-8"))
+        if package.get("id") != path.parent.name:
+            raise AssertionError(f"{path}: id {package.get('id')!r} != directory")
+        ids.append(package["id"])
+    return ids
+
+
+def codex_state_ids(prefix: str) -> list[str]:
+    source = (ARCHIVE / "CURRENT_STATE.md").read_text(encoding="utf-8")
+    pattern = r"`(F-[A-Z][A-Z0-9-]*)`" if prefix == "F" else r"`(D-[A-Z]+-\d+)`"
+    return sorted(set(re.findall(pattern, source)))
+
+
+def supersession_rows() -> dict[str, list[str]]:
+    """First cell -> cells, for every table row of the map."""
+
+    rows: dict[str, list[str]] = {}
+    for line in SUPERSESSION_MAP.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("|") or re.match(r"^\|[-| ]+\|$", line):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells[0] in rows:
+            raise AssertionError(f"duplicate supersession row: {cells[0]}")
+        rows[cells[0]] = cells
+    return rows
+
+
+class CodexArchiveTests(unittest.TestCase):
+    def test_codex_archive_supersession_map_is_exhaustive(self) -> None:
+        packages = codex_package_ids()
+        findings = codex_state_ids("F")
+        decisions = codex_state_ids("D")
+        # The archive is frozen history, so an enumerator that finds fewer
+        # ids has broken, and must not let an empty set pass.
+        self.assertEqual((len(packages), len(findings), len(decisions)), (24, 8, 5))
+
+        rows = supersession_rows()
+        expected = {f"Codex {pid}" for pid in packages} | set(findings) | set(decisions)
+        mapped = {
+            key
+            for key in rows
+            if re.fullmatch(r"Codex WP-[A-Z0-9-]+|F-[A-Z][A-Z0-9-]*|D-[A-Z]+-\d+", key)
+        }
+        self.assertEqual(sorted(expected - mapped), [], "ids missing from SUPERSEDED.md")
+        self.assertEqual(sorted(mapped - expected), [], "SUPERSEDED.md maps unknown ids")
+        for key in sorted(expected):
+            with self.subTest(row=key):
+                self.assertRegex(
+                    rows[key][-1],
+                    MAP_TARGET,
+                    "each row must name a wave package, an OD, a v05 package, "
+                    "or 'no open issue in the 2026-09-26 audit'",
+                )
+
+        text = re.sub(r"\s+", " ", SUPERSESSION_MAP.read_text(encoding="utf-8"))
+        for identifier in COLLIDING_IDS:
+            with self.subTest(colliding=identifier):
+                self.assertIn(f"Codex {identifier}", text)
+                bare = re.findall(
+                    rf"(?<!Codex )(?<!v05 )(?<![\w-]){re.escape(identifier)}(?![\w-])",
+                    text,
+                )
+                self.assertEqual(bare, [], f"{identifier} without a Codex/v05 prefix")
+
+    def test_no_live_reference_to_upgrade_tree(self) -> None:
+        listed = subprocess.run(
+            ["git", "ls-files", "--", "upgrade"],
+            cwd=ROOT,
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+        ).stdout
+        self.assertEqual(listed, "", "the Codex program is tracked outside the archive")
+        self.assertFalse((ROOT / "upgrade").exists())
+
+        live = sorted(
+            {
+                *(ROOT / ".github/workflows").glob("*.yml"),
+                *(ROOT / ".github/workflows").glob("*.yaml"),
+                *(path for path in (ROOT / "scripts/ci").rglob("*") if path.is_file()),
+                *(ROOT / "scripts").glob("*.sh"),
+            }
+        )
+        live = [path for path in live if "__pycache__" not in path.parts]
+        names = {path.relative_to(ROOT).as_posix() for path in live}
+        # The scan must reach what it claims to guard.
+        for required in (
+            ".github/workflows/pr-v2.yml",
+            "scripts/ci/plan.py",
+            "scripts/ci/required_gate.py",
+            "scripts/concurrency-ratchet.sh",
+        ):
+            self.assertIn(required, names)
+        reference = re.compile(
+            r"(?<![\w.-])upgrade/|scripts/validation/run_evidence\.py|test_upgrade_evidence_runner"
+        )
+        hits = [
+            f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
+            for path in live
+            for number, line in enumerate(
+                path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+            )
+            if reference.search(line)
+        ]
+        self.assertEqual(hits, [], "live CI files reference the archived Codex program")
+
+
+# `pr.yml` named together with a claim that only the authoritative workflow may
+# make, unless the same sentence or table row calls it the legacy fallback.
+LEGACY_WORKFLOW = re.compile(r"(?<![\w-])pr\.yml\b")
+AUTHORITY_CLAIM = re.compile(
+    r"required|authoritative|build & test|every (?:pr\b|pull request)"
+    r"|on (?:a |every )?pull requests?|runs on (?:every )?prs?\b|merge gate",
+    re.IGNORECASE,
+)
+LEGACY_WORDING = re.compile(
+    r"legacy|fallback|manual[- ]only|manual dispatch|dispatched by hand", re.IGNORECASE
+)
+
+
+def markdown_claim_units(text: str) -> list[tuple[int, str]]:
+    """Table rows, and sentences of prose paragraphs, with their first line."""
+
+    units: list[tuple[int, str]] = []
+    paragraph: list[str] = []
+    start: int | None = None
+
+    def flush() -> None:
+        nonlocal paragraph, start
+        if paragraph and start is not None:
+            joined = " ".join(paragraph)
+            for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z`(*\[])", joined):
+                units.append((start, sentence))
+        paragraph, start = [], None
+
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip().lstrip(">").strip()
+        if stripped.startswith("|"):
+            flush()
+            units.append((number, stripped))
+            continue
+        if not stripped or stripped.startswith("```"):
+            flush()
+            continue
+        if re.match(r"^(#+ |- |\* |\d+\. )", stripped):
+            flush()
+        if start is None:
+            start = number
+        paragraph.append(stripped)
+    flush()
+    return units
+
+
+class DocumentationTruthTests(unittest.TestCase):
+    def test_no_doc_names_legacy_workflow_as_required_gate(self) -> None:
+        documents = sorted(
+            path
+            for path in (ROOT / "docs").rglob("*.md")
+            if path.relative_to(ROOT / "docs").parts[0] != "archive"
+        ) + [ROOT / "AGENTS.md"]
+        self.assertGreater(len(documents), 20)
+        offending = [
+            f"{path.relative_to(ROOT)}:{number}: {unit[:200]}"
+            for path in documents
+            for number, unit in markdown_claim_units(path.read_text(encoding="utf-8"))
+            if LEGACY_WORKFLOW.search(unit)
+            and AUTHORITY_CLAIM.search(unit)
+            and not LEGACY_WORDING.search(unit)
+        ]
+        self.assertEqual(offending, [], "docs call the manual pr.yml fallback a gate")
+
+        signing = (ROOT / "docs/ios/SIGNING-AND-RELEASE.md").read_text(encoding="utf-8")
+        self.assertIn("Require exactly one status check: `CI / Required`.", signing)
+        self.assertEqual(
+            re.findall(r"(?m)^\s*-\s*`(?:Build & Test|Lint)`\s*$", signing),
+            [],
+            "the runbook still lists legacy pr.yml jobs as required checks",
+        )
+
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("### CI: \"CI — Required\" is authoritative", agents)
+
+    def test_agents_md_lists_every_local_package(self) -> None:
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        match = re.search(
+            r"The 19 local packages under `Packages/`:\n\n```text\n(.*?)```",
+            agents,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match, "AGENTS.md section 16 lost its package list")
+        listed = set(match.group(1).split())
+        packages = {path.parent.name for path in (ROOT / "Packages").glob("*/Package.swift")}
+        self.assertEqual(len(packages), 19)
+        self.assertEqual(listed, packages)
+        self.assertIn("swift test --package-path SharedExtensionKit --parallel", agents)
 
 
 if __name__ == "__main__":
