@@ -298,7 +298,9 @@ class CIPlanTests(unittest.TestCase):
                     "run_full_packages": False,
                     "high_risk": False,
                 },
-                "affected": {"AIFeature", "AppFeature", "LibraryFeature"},
+                # DesignSystem joins by localization-guard selection (see
+                # test_swift_ui_change_selects_the_localization_guard).
+                "affected": {"AIFeature", "AppFeature", "DesignSystem", "LibraryFeature"},
                 "reasons": {"package_impact", "contract_semantics"},
             },
             {
@@ -315,7 +317,8 @@ class CIPlanTests(unittest.TestCase):
                     "run_full_packages": False,
                     "high_risk": False,
                 },
-                "affected": {"AppFeature", "LibraryFeature"},
+                # DesignSystem joins by localization-guard selection.
+                "affected": {"AppFeature", "DesignSystem", "LibraryFeature"},
                 "reasons": {"package_impact", "ui_risk", "contract_semantics"},
             },
             {
