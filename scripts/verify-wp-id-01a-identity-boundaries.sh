@@ -38,8 +38,11 @@ require_pattern() {
   local pattern="$2"
   shift 2
 
+  # Not `rg -q`: with -q, rg exits 0 on the first match even when another
+  # scanned path is missing. `-l` with its output discarded exits 2 on any
+  # search error, so a deleted file fails the clause.
   local status=0
-  rg -q --glob '*.swift' "$pattern" "$@" || status=$?
+  rg -l --glob '*.swift' "$pattern" "$@" > /dev/null || status=$?
   if (( status == 0 )); then
     echo "PASS: $label"
   elif (( status == 1 )); then

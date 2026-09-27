@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -127,6 +128,124 @@ class RipgrepGuardTests(unittest.TestCase):
             requires,
         )
         self.assertEqual(result.returncode, 1 if requires else 0)
+
+
+# A stand-in for ripgrep that keeps its documented exit status (ripgrep's
+# manual, EXIT STATUS): 0 on a match, 1 on none, 2 on an error such as a
+# missing path, "unless ripgrep was run with -q/--quiet and a match was
+# found". It lets the case below run where rg is not installed.
+FAKE_RG = r"""#!__PYTHON__
+import re, sys
+from pathlib import Path
+args = sys.argv[1:]
+quiet = files_only = False
+globs, rest = [], []
+index = 0
+while index < len(args):
+    arg = args[index]
+    if arg in ("-q", "--quiet"):
+        quiet = True
+    elif arg in ("-l", "--files-with-matches"):
+        files_only = True
+    elif arg in ("-n", "-c"):
+        pass
+    elif arg == "--glob":
+        index += 1
+        globs.append(args[index])
+    else:
+        rest.append(arg)
+    index += 1
+pattern = re.compile(rest[0].replace("[[:space:]]", r"\s"))
+error = matched = False
+for raw in rest[1:]:
+    path = Path(raw)
+    if not path.exists():
+        print(f"rg: {raw}: No such file or directory (os error 2)", file=sys.stderr)
+        error = True
+        continue
+    files = [path] if path.is_file() else sorted(path.rglob("*.swift"))
+    for file in files:
+        for number, line in enumerate(file.read_text().splitlines(), start=1):
+            if pattern.search(line):
+                matched = True
+                if files_only:
+                    print(file)
+                    break
+                if not quiet:
+                    print(f"{file}:{number}:{line}")
+if quiet and matched:
+    sys.exit(0)
+sys.exit(2 if error else (0 if matched else 1))
+"""
+WIDGET_CLAUSE = "quarantined widgets show an explicit unavailable state"
+WIDGET_FILES = (
+    "ContinueReadingWidget.swift",
+    "StreakWidget.swift",
+    "ProgressRingWidget.swift",
+    "NextReviewWidget.swift",
+)
+
+
+class IdentityRequireClauseTests(unittest.TestCase):
+    """A require clause over several paths must fail when one is missing.
+
+    `rg -q` exits 0 as soon as one path matches, even when another scanned
+    path does not exist, so a clause whose file was deleted would still read
+    PASS. The script is copied into a fake tree holding only the four widget
+    files that one clause scans (every other clause fails there, which is
+    not what these cases look at).
+    """
+
+    def rg_variants(self, root: Path) -> list[tuple[str, Path]]:
+        stand_in = root / "stand-in-bin"
+        stand_in.mkdir()
+        fake = stand_in / "rg"
+        fake.write_text(FAKE_RG.replace("__PYTHON__", sys.executable), encoding="utf-8")
+        fake.chmod(0o755)
+        variants = [("stand-in rg", stand_in)]
+        real = shutil.which("rg")
+        if real:
+            real_bin = root / "real-bin"
+            real_bin.mkdir()
+            (real_bin / "rg").symlink_to(real)
+            variants.append(("real rg", real_bin))
+        return variants
+
+    def run_clause(self, root: Path, bin_dir: Path, present: tuple[str, ...]) -> list[str]:
+        repo = root / f"repo-{bin_dir.name}-{len(present)}"
+        (repo / "scripts").mkdir(parents=True)
+        shutil.copy2(IDENTITY, repo / "scripts" / IDENTITY.name)
+        widgets = repo / "ChapterflowWidgets"
+        widgets.mkdir()
+        for name in present:
+            (widgets / name).write_text(
+                "var body: some View { WidgetAccountDataUnavailableView() }\n",
+                encoding="utf-8",
+            )
+        result = subprocess.run(
+            [BASH, str(repo / "scripts" / IDENTITY.name)],
+            cwd=repo,
+            env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(root), "LC_ALL": "C"},
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=120,
+        )
+        return [line for line in result.stdout.splitlines() if WIDGET_CLAUSE in line]
+
+    def test_a_require_clause_with_a_missing_path_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for label, bin_dir in self.rg_variants(root):
+                with self.subTest(rg=label):
+                    all_present = self.run_clause(root, bin_dir, WIDGET_FILES)
+                    self.assertEqual(all_present, [f"PASS: {WIDGET_CLAUSE}"])
+                    one_missing = self.run_clause(root, bin_dir, WIDGET_FILES[:3])
+                    self.assertEqual(
+                        one_missing,
+                        [f"ERROR: {WIDGET_CLAUSE} (rg exited 2; the search failed)"],
+                    )
 
 
 WARNINGS_LANE = ROOT / "scripts/release-package-warnings.sh"
