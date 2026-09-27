@@ -604,7 +604,9 @@ class CodexArchiveTests(unittest.TestCase):
 
 # `pr.yml` named together with a claim that only the authoritative workflow may
 # make, unless the same sentence or table row calls it the legacy fallback.
-LEGACY_WORKFLOW = re.compile(r"(?<![\w-])pr\.yml\b")
+# The legacy workflow by file name, or by the display name it had while it was
+# the required gate (README.md named it that way).
+LEGACY_WORKFLOW = re.compile(r"(?<![\w-])pr\.yml\b|PR — Build, Test & Lint")
 AUTHORITY_CLAIM = re.compile(
     r"required|authoritative|build & test|every (?:pr\b|pull request)"
     r"|on (?:a |every )?pull requests?|runs on (?:every )?prs?\b|merge gate",
@@ -654,7 +656,7 @@ class DocumentationTruthTests(unittest.TestCase):
             path
             for path in (ROOT / "docs").rglob("*.md")
             if path.relative_to(ROOT / "docs").parts[0] != "archive"
-        ) + [ROOT / "AGENTS.md"]
+        ) + [ROOT / "AGENTS.md", ROOT / "README.md"]
         self.assertGreater(len(documents), 20)
         offending = [
             f"{path.relative_to(ROOT)}:{number}: {unit[:200]}"
@@ -676,6 +678,14 @@ class DocumentationTruthTests(unittest.TestCase):
 
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("### CI: \"CI — Required\" is authoritative", agents)
+
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        ci_section = readme.split("\n## CI\n", 1)
+        self.assertEqual(len(ci_section), 2, "README.md lost its CI section")
+        ci_section = ci_section[1].split("\n## ", 1)[0]
+        self.assertIn("`CI / Required`", ci_section)
+        self.assertIn("`.github/workflows/pr-v2.yml`", ci_section)
+        self.assertIn("AGENTS.md", ci_section)
 
     def test_agents_ci_table_has_a_row_for_every_required_workflow_job(self) -> None:
         # AGENTS.md section 16 describes CI — Required job by job; a job the
