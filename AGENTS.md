@@ -610,10 +610,22 @@ runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
 | Job in `pr-v2.yml` | Runs when | Guard scripts and checks it runs |
 |---|---|---|
 | Plan | Every run, including docs-only plans; required | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`, `scripts/ci/check_repository.py`, `scripts/concurrency-ratchet.sh`, `scripts/design-lint.sh`, `scripts/accessibility-custom-actions.sh` |
+| Native Contract Semantics | The plan sets `run_contract_semantics`: every force-full plan (push to `main`, merge queue, schedule, `full`/`benchmark`/`clean` dispatch, the `ci-full` label, or a change that forces a full plan, such as an `AGENTS.md` edit), and any change to Swift source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or to the verifier or its policy file; required | `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`, whose output must be the exact pass line, then the pinned inventory counts (83 operations / 92 producers / 29 matrix rows / 92 relations) and the verifier's policy digest. **Fails at this revision; see below.** |
+| Lint | The plan sets `run_lint`: every force-full plan and any change to a `.swift` file; required | Pinned, checksum-verified SwiftLint `swiftlint lint --strict --no-cache` over the whole checkout |
 | Packages (sharded) | The plan selects package tests; required | `swift test` for each selected package under `Packages/` |
 | App & UI | The plan sets `run_app_build` or `run_ui_tests`; required | Debug app build and the selected XCUITests; with `run_app_build` also `scripts/verify-wp-dev-01-compile-boundaries.sh` and the `SharedExtensionKit` suite |
 | Release Build | The plan sets `run_app_build` (always on push, schedule, merge-queue and `full`/`benchmark`/`clean` runs); required | `xcodebuild build -configuration Release -destination 'generic/platform=iOS'` with signing off and the committed `Secrets.example.xcconfig` values (no secret), then a check that `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and in the `ChapterflowWidgets`, `NotificationContent`, `ShareExtension` and `ActionExtension` extensions (`NotificationService` has no catalog by design) |
 | Scheduled Guards | Nightly schedule and manual `full` dispatch only, never on a pull request; required on those runs | `scripts/perf-budget.sh`, `scripts/l10n-verify.sh` (which runs `scripts/l10n-extract.sh`), `scripts/xcui-concurrency-ratchet.sh`, `scripts/release-package-warnings.sh` |
+| CI / Required (job `required`) | Every run (`if: ${{ always() }}`), after every job above | `scripts/ci/required_gate.py`: re-plans from the event and fails unless every job the plan selected succeeded and every job it did not select was skipped. This is the one status check branch protection requires |
+
+**Native Contract Semantics is red, so `CI / Required` is red on every run that selects it.**
+`python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` exits 1 with
+`error: inventory generator changed; coordinated evidence regeneration is required` at `ea093c9`
+and at this revision (checked locally by W0-RECONCILE, 2026-09-27). Every plan that sets
+`run_contract_semantics` runs it: every push to `main`, merge-queue run, nightly and `full` run,
+W8's pull request (its `AGENTS.md` change forces a full plan), and any pull request that changes
+product Swift source. Each of those runs fails `CI / Required` until an integrator re-pins
+`contracts/native-ios/v1` (scheduled with INT-W4).
 
 At this revision `scripts/l10n-verify.sh` fails (re-extraction changes the app and widget catalogs;
 the same drift exists at `ea093c9`), so expect Scheduled Guards to fail until the catalogs are

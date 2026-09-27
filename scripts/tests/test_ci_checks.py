@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -666,6 +667,89 @@ class DocumentationTruthTests(unittest.TestCase):
 
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("### CI: \"CI — Required\" is authoritative", agents)
+
+    def test_agents_ci_table_has_a_row_for_every_required_workflow_job(self) -> None:
+        # AGENTS.md section 16 describes CI — Required job by job; a job the
+        # table leaves out (Lint and Native Contract Semantics once were) is a
+        # gate the reader does not know exists.
+        workflow = (ROOT / ".github/workflows/pr-v2.yml").read_text(encoding="utf-8")
+        jobs = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n    name: (.+)$", workflow)
+        self.assertGreaterEqual(len(jobs), 8, "pr-v2.yml job parse looks empty")
+        expected = {}
+        for job_id, name in jobs:
+            display = re.sub(r"\s*\(\$\{\{.*\}\}\)$", "", name).strip()
+            if display.startswith("${{"):
+                # The aggregator's name is an expression; on pull requests
+                # and in the merge queue it renders as this check.
+                self.assertIn("'CI / Required'", display)
+                display = "CI / Required"
+            expected[job_id] = display
+
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        table = agents.split("| Job in `pr-v2.yml` |", 1)
+        self.assertEqual(len(table), 2, "AGENTS.md section 16 lost its job table")
+        first_cells = []
+        for line in table[1].splitlines()[1:]:
+            if not line.startswith("|"):
+                break
+            if re.match(r"^\|[-| ]+\|$", line):
+                continue
+            first_cells.append(line.strip("|").split("|", 1)[0].strip())
+        for job_id, display in expected.items():
+            with self.subTest(job=job_id):
+                self.assertTrue(
+                    any(cell.startswith(display) for cell in first_cells),
+                    f"AGENTS.md section 16 has no row for job {job_id} ({display})",
+                )
+
+    def test_docs_disclose_native_contract_semantics_state(self) -> None:
+        # The required Native Contract Semantics job runs exactly this command.
+        # While it fails, the two documents that tell a reader what
+        # CI / Required does must say so; once it passes they must stop saying
+        # it fails.
+        result = subprocess.run(
+            [
+                sys.executable,
+                "scripts/contracts/verify_ios_incremental_contract_drift.py",
+                "--layer",
+                "worktree",
+            ],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0"},
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=300,
+        )
+        failing = result.returncode != 0
+        for document in ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md"):
+            text = (ROOT / document).read_text(encoding="utf-8")
+            blocks = [re.sub(r"\s+", " ", block) for block in re.split(r"\n\s*\n", text)]
+            disclosures = [
+                block
+                for block in blocks
+                if "Native Contract Semantics" in block
+                and "inventory generator changed" in block
+            ]
+            with self.subTest(document=document, verifier_failing=failing):
+                if failing:
+                    self.assertIn("inventory generator changed", result.stdout)
+                    self.assertTrue(
+                        any(
+                            "CI / Required" in block and "contracts/native-ios/v1" in block
+                            for block in disclosures
+                        ),
+                        f"{document} does not disclose that the required Native "
+                        "Contract Semantics job fails, keeping CI / Required red "
+                        "until contracts/native-ios/v1 is re-pinned",
+                    )
+                else:
+                    self.assertEqual(
+                        disclosures,
+                        [],
+                        f"{document} still says Native Contract Semantics fails",
+                    )
 
     def test_agents_md_lists_every_local_package(self) -> None:
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")

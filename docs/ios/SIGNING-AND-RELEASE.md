@@ -32,6 +32,15 @@ The CI system has four workflows:
 legacy manual fallback: it never runs on a pull request, so no branch rule may require its jobs. The
 release workflow is inert until its secrets are configured.
 
+> **`CI / Required` is red wherever Native Contract Semantics runs (recorded by W0-RECONCILE,
+> 2026-09-27).** That required job runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`,
+> which exits 1 with `error: inventory generator changed; coordinated evidence regeneration is required`
+> at `ea093c9` and at W0-RECONCILE's head. It runs on every plan that sets `run_contract_semantics`:
+> every push to `main`, merge-queue, nightly and `full` run, W8's pull request (its `AGENTS.md`
+> change forces a full plan) and any pull request that changes product Swift source. So
+> `CI / Required` fails on each of those runs until an integrator re-pins `contracts/native-ios/v1`
+> (scheduled with INT-W4). Requiring the check is still right; expect it red until then.
+
 ---
 
 ## Required GitHub secrets
@@ -145,6 +154,9 @@ Configure branch protection so that one check gates merges:
    every job it did not select was skipped, so the Packages, App & UI, Release Build and other
    jobs need no rule of their own. Do not add `Build & Test` or `Lint`: those are jobs of the manual `pr.yml`
    fallback and never report on a pull request, so requiring them would block every merge.
+   Until `contracts/native-ios/v1` is re-pinned, this one check is red on every run that selects
+   Native Contract Semantics, including W8's pull request (see the note in the [Overview](#overview)):
+   that job fails with `inventory generator changed`, and `CI / Required` fails with it.
 4. Enable **Require pull request reviews before merging** (recommended: 1 review).
 5. Enable **Do not allow bypassing the above settings** to prevent force-pushing around CI.
 
