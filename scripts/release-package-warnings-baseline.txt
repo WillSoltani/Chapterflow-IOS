@@ -1,0 +1,23 @@
+# release-package-warnings baseline — unique Release warnings per local package,
+# built as the root for generic/platform=iOS (scripts/release-package-warnings.sh).
+# Lower with --update (it refuses to raise); add a new package by hand.
+AIFeature 77
+AppFeature 65
+AuthKit 2
+CoreKit 2
+DesignSystem 57
+EngagementFeature 335
+Fixtures 0
+LibraryFeature 68
+Models 0
+Networking 0
+NotificationsFeature 23
+OnboardingFeature 13
+PaywallFeature 57
+Persistence 0
+QuizFeature 39
+ReaderFeature 124
+SettingsFeature 35
+SocialFeature 238
+SyncEngine 0
+SharedExtensionKit 0
