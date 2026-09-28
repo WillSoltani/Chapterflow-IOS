@@ -162,23 +162,51 @@ def _is_content(line: str) -> bool:
     return bool(stripped) and not stripped.startswith("#")
 
 
+# A block scalar indicator (`|`, `>-`, `|2+`, ...), optionally followed by a
+# comment: the deeper lines after it are the value.
+BLOCK_SCALAR = re.compile(r"[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#.*)?")
+
+
+def _opens_nested_value(value: str) -> bool:
+    """Whether deeper lines after a key with this inline value belong to it
+    as a nested block: an empty value (or only a comment) opens a nested
+    mapping or sequence, a block scalar indicator opens a block scalar."""
+
+    return not value or value.startswith("#") or BLOCK_SCALAR.fullmatch(value) is not None
+
+
 def mapping_keys(lines: list[str], indent: int) -> list[KeyLine]:
     """The entries of a block mapping whose keys sit at `indent` spaces.
 
     Lines indented deeper belong to a value and are skipped; a line at the
     mapping's own indentation that is not a plain `key: value`, or a content
     line indented less than it, is returned with a None key so the caller can
-    report it (unknown is not empty)."""
+    report it (unknown is not empty). So is the first deeper line after a key
+    whose inline value is neither empty nor a block scalar indicator: a plain
+    or quoted scalar (or a flow collection) that continues onto the next line,
+    such as `run: python3 m` followed by `|| true`, has a value longer than
+    the key line the parser reads."""
 
     found: list[KeyLine] = []
+    # Whether the last key read at this depth has a one-line inline value, so
+    # a deeper content line after it continues that value.
+    inline_scalar = False
     for line in lines:
-        if not _is_content(line) or _depth(line) > indent:
+        if not _is_content(line):
+            continue
+        if _depth(line) > indent:
+            if inline_scalar:
+                found.append((None, "", line.strip()))
+                inline_scalar = False
             continue
         match = KEY_LINE.fullmatch(line[indent:].rstrip()) if _depth(line) == indent else None
         if match:
-            found.append((match.group(1), (match.group(2) or "").strip(), line.strip()))
+            value = (match.group(2) or "").strip()
+            found.append((match.group(1), value, line.strip()))
+            inline_scalar = not _opens_nested_value(value)
         else:
             found.append((None, "", line.strip()))
+            inline_scalar = False
     return found
 
 
@@ -385,8 +413,10 @@ def line_runs_module(line: str, module: str) -> bool:
     plain assignments before it, so it is not an argument of `echo`, `:` or
     `true ||`), followed by the module path alone or a `unittest discover`
     over its directory with a pattern that matches its file name and no
-    option that narrows the run, and nothing after it that could mask its
-    exit status."""
+    option that narrows the run, and nothing after it on the logical line
+    that could mask its exit status. A run value that continues past the key
+    line as a plain or quoted scalar is not read here; `mapping_keys` reports
+    it as unreadable, so the step is blocked."""
 
     parent = str(Path(module).parent)
     name = Path(module).name
@@ -1022,9 +1052,11 @@ class RunnabilityPinProbeTests(unittest.TestCase):
     What the pin reads: workflow, job and step keys at their depths in any
     order (a key it cannot read, or one outside its allowlists, blocks); a
     job condition anywhere among the job's keys, and in any job it needs;
-    step conditions; the step shell; and the run-block lines before the
-    module line (only `set` options that make the shell stricter and plain
-    assignments may precede it).
+    step conditions; the step shell; the run-block lines before the module
+    line (only `set` options that make the shell stricter and plain
+    assignments may precede it); and a key whose inline value continues onto
+    deeper lines (a multi-line plain or quoted scalar, such as `run: python3
+    <module>` followed by `|| true`), which it cannot read and so blocks.
 
     What a text parser still cannot see, so the pin does not claim it:
     values under `env:` at any level (`BASH_ENV`, `BASH_FUNC_*`, `PYTHONPATH`
@@ -1079,6 +1111,62 @@ class RunnabilityPinProbeTests(unittest.TestCase):
         )
         workflow = parse_workflow_text(mutated, CONTRACT_WORKFLOW)
         self.assert_blocked(workflow, "exit before the module line")
+
+    def test_run_value_continued_on_the_next_line_blocks(self) -> None:
+        # A plain scalar continues onto deeper lines: YAML reads
+        # `python3 <module> || true` as the run value while the key line
+        # alone looks like it runs the module. Round-3 reviewer reproduction
+        # against the committed workflow, plus the same shapes in a probe job.
+        source = (ROOT / CONTRACT_WORKFLOW).read_text(encoding="utf-8")
+        self.assertEqual(source.count(CONTRACT_RUN_LINE), 1)
+        continuations = {
+            "or-true": "|| true",
+            "pipe to tee": "| tee out.log",
+            "background and wait": "& wait",
+            "semicolon true": "; true",
+        }
+        for label, tail in continuations.items():
+            mutated = source.replace(
+                CONTRACT_RUN_LINE, CONTRACT_RUN_LINE + f"          {tail}\n"
+            )
+            with self.subTest(committed=label):
+                self.assert_blocked(
+                    parse_workflow_text(mutated, CONTRACT_WORKFLOW), label
+                )
+            body = PROBE_JOB.replace(
+                CONTRACT_RUN_LINE, CONTRACT_RUN_LINE + f"          {tail}\n"
+            )
+            with self.subTest(probe=label):
+                self.assert_blocked(_probe_workflow(body), label)
+        quoted = PROBE_JOB.replace(
+            CONTRACT_RUN_LINE,
+            f'        run: "python3 {CONTRACT_MODULE}\n          || true"\n',
+        )
+        self.assert_blocked(_probe_workflow(quoted), "double-quoted scalar continued")
+        # The same shape one level up: a job key whose value continues.
+        self.assert_blocked(
+            _probe_workflow(
+                PROBE_JOB.replace(
+                    "    runs-on: ubuntu-latest\n",
+                    "    runs-on: ubuntu-latest\n    name: probe\n      continued\n",
+                )
+            ),
+            "job key value continued",
+        )
+        # Keys whose value is a nested block stay readable.
+        for label, run in {
+            "literal block": f"        run: |\n          python3 {CONTRACT_MODULE}\n",
+            "strip-chomped literal block": (
+                f"        run: |-\n          python3 {CONTRACT_MODULE}\n"
+            ),
+            "env mapping": (
+                "        env:\n          FOO: bar\n" + CONTRACT_RUN_LINE
+            ),
+        }.items():
+            with self.subTest(allowed=label):
+                self.assert_runnable(
+                    _probe_workflow(PROBE_JOB.replace(CONTRACT_RUN_LINE, run)), label
+                )
 
     def test_job_condition_in_any_key_position_blocks(self) -> None:
         condition = "${{ github.event_name == 'schedule' }}"
