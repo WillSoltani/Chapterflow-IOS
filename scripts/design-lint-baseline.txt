@@ -2,7 +2,7 @@
 # Regenerate with: scripts/design-lint.sh --update
 color_red 71
 color_literal 0
-font_system_size 172
+font_system_size 163
 corner_radius_literal 8
 corner_radius_modifier 6
-ui_impact_feedback 5
+ui_impact_feedback 4
