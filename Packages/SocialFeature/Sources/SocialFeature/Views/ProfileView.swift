@@ -43,8 +43,26 @@ public struct ProfileView: View {
         pendingReferralCode: Binding<String> = .constant(""),
         engagement: ProfileEngagementDestinations? = nil
     ) {
+        self.init(
+            model: ProfileModel(repository: repository),
+            repository: repository,
+            pendingPairAcceptCode: pendingPairAcceptCode,
+            pendingReferralCode: pendingReferralCode,
+            engagement: engagement
+        )
+    }
+
+    /// The screen over a model the caller already put in a phase, so a test can
+    /// render the loading and error phases the reader actually sees.
+    init(
+        model: ProfileModel,
+        repository: any SocialRepository,
+        pendingPairAcceptCode: Binding<String> = .constant(""),
+        pendingReferralCode: Binding<String> = .constant(""),
+        engagement: ProfileEngagementDestinations? = nil
+    ) {
         self.repository = repository
-        _model = State(initialValue: ProfileModel(repository: repository))
+        _model = State(initialValue: model)
         _deepLinkPairsModel = State(initialValue: PairsModel(repository: repository))
         _pendingPairAcceptCode = pendingPairAcceptCode
         _pendingReferralCode = pendingReferralCode
