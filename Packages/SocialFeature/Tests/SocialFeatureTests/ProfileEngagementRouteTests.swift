@@ -1,3 +1,4 @@
+import DesignSystemSnapshotSupport
 import SwiftUI
 import Testing
 @testable import SocialFeature
@@ -61,6 +62,75 @@ struct ProfileEngagementRouteTests {
             )
         )
         #expect(ProfileRenderGuard.rendersBody(of: view))
+    }
+
+    /// CR1-ungated-branch-review-07, invariant 15. Streak and Today's Goal are
+    /// the reader's own engagement screens; they do not depend on the SOCIAL
+    /// profile loading. So a shell that offers them draws them while the profile
+    /// is still loading and after it failed (offline lands here too), not only
+    /// once it loaded. Proved on pixels: in each phase, what the phase draws
+    /// with the entries must not look like what it draws without them. (The
+    /// phase content is rendered inside a navigation stack; the whole screen,
+    /// with its sheets and pull-to-refresh, renders nothing off-screen.)
+    @Test("the Streak and Today's Goal entries are drawn while the profile loads and after it fails")
+    func engagementEntriesRenderInEveryProfilePhase() async throws {
+        let failed = ProfileModel(repository: FakeSocialRepository.errored)
+        await failed.load()
+        guard case .error = failed.phase else {
+            Issue.record("the errored fake must put the profile in its error phase")
+            return
+        }
+        // Never loaded: the reader sees the loading skeleton.
+        let loading = ProfileModel(repository: FakeSocialRepository.loaded)
+        #expect(loading.profile == nil)
+
+        let runner = try CFSnapshotRunner()
+        let entries = ProfileEngagementDestinations(
+            routes: [.streak, .dailyGoal],
+            build: { _ in AnyView(Text("engagement-screen")) }
+        )
+        let size = CGSize(width: 393, height: 852)
+
+        // The error phase, through the phase switch itself.
+        try await runner.assertRendersDistinctly(
+            [
+                CFSnapshotCase("error-no-engagement-graph") {
+                    NavigationStack {
+                        ProfileView(model: failed, repository: FakeSocialRepository.loaded).content
+                    }
+                },
+                CFSnapshotCase("error-with-streak-and-goal-entries") {
+                    NavigationStack {
+                        ProfileView(model: failed, repository: FakeSocialRepository.loaded, engagement: entries)
+                            .content
+                    }
+                },
+            ],
+            variant: .light,
+            size: size
+        )
+
+        // The loading phase: what its skeleton scrolls (the phase switch draws
+        // the skeleton for a profile that has not arrived; a scroll view itself
+        // renders nothing off-screen).
+        try await runner.assertRendersDistinctly(
+            [
+                CFSnapshotCase("loading-no-engagement-graph") {
+                    NavigationStack {
+                        ProfileView(model: loading, repository: FakeSocialRepository.loaded)
+                            .loadingSkeletonContent
+                    }
+                },
+                CFSnapshotCase("loading-with-streak-and-goal-entries") {
+                    NavigationStack {
+                        ProfileView(model: loading, repository: FakeSocialRepository.loaded, engagement: entries)
+                            .loadingSkeletonContent
+                    }
+                },
+            ],
+            variant: .light,
+            size: size
+        )
     }
 
     @Test("routes are Hashable identities, so a stack can hold exactly one of each")

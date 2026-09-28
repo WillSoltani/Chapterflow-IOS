@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 
 /// The typed destinations the Profile tab pushes onto its own stack (NAV-02).
@@ -52,5 +53,64 @@ public struct ProfileEngagementDestinations {
     public func destination(for route: ProfileRoute) -> AnyView? {
         guard offers(route) else { return nil }
         return build(route)
+    }
+}
+
+/// The Streak and Today's Goal entries of the Profile tab (invariant 15).
+///
+/// They open the reader's OWN engagement screens, which the session owns and
+/// which do not depend on the social profile. So ``ProfileView`` draws them in
+/// every phase — loading, loaded and failed (offline included) — not only once
+/// the social profile loaded (CR1-ungated-branch-review-07). With no
+/// destinations (no active scope, a preview) nothing is drawn.
+///
+/// No streak number is shown here. The only number that may stand on this
+/// entry is the session streak model's confirmed value, which this package
+/// cannot see; the social profile's `currentStreak` is not that value.
+struct ProfileEngagementEntries: View {
+    let engagement: ProfileEngagementDestinations?
+
+    var body: some View {
+        if let engagement, !engagement.routes.isEmpty {
+            VStack(spacing: .cfSpacing8) {
+                ForEach(engagement.routes, id: \.self) { route in
+                    switch route {
+                    case .streak:
+                        entry(route, icon: "flame", title: "Streak",
+                              hint: "Opens your streak heatmap, shields and milestones")
+                    case .dailyGoal:
+                        entry(route, icon: "target", title: "Today's Goal",
+                              hint: "Opens your daily reading goal and this week's activity")
+                    }
+                }
+            }
+        }
+    }
+
+    private func entry(
+        _ route: ProfileRoute,
+        icon: String,
+        title: LocalizedStringKey,
+        hint: LocalizedStringKey
+    ) -> some View {
+        NavigationLink(value: route) {
+            HStack {
+                Image(systemName: icon)
+                    .foregroundStyle(Color.cfAccent)
+                    .frame(width: .cfIconSmall)
+                Text(title)
+                    .font(.cfBody)
+                    .foregroundStyle(Color.cfLabel)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfTertiaryLabel)
+            }
+            .padding(.cfSpacing16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(hint)
     }
 }
