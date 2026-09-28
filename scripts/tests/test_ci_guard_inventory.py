@@ -305,20 +305,38 @@ DISCOVER_OPTIONS_WITH_VALUE = {"-s", "-p", "-t"}
 DISCOVER_FLAGS = {"-v"}
 
 
-def _logical_lines(run: str) -> list[str]:
-    """Run-block lines, with backslash continuations joined."""
+def _joined_lines(run: str) -> list[tuple[str, int]]:
+    """Run-block lines with backslash continuations joined, each paired with
+    the number of physical lines it was joined from.
 
-    lines: list[str] = []
+    The join is textual: any line whose text ends in a backslash is joined
+    to the next, including one where the shell would not continue the line
+    (a backslash inside a `#` comment, or an escaped `\\\\`). Such a joined
+    line can hide a whole command from the tokenizer (`X=a # \\` then
+    `exit 0` reads as the setup line `X=a`), so `run_block_problems` does
+    not accept a joined line before the module line."""
+
+    lines: list[tuple[str, int]] = []
     current = ""
+    count = 0
     for line in run.splitlines():
+        count += 1
         if line.rstrip().endswith("\\"):
             current += line.rstrip()[:-1] + " "
             continue
-        lines.append(current + line)
+        lines.append((current + line, count))
         current = ""
+        count = 0
     if current:
-        lines.append(current)
+        lines.append((current, count))
     return lines
+
+
+def _logical_lines(run: str) -> list[str]:
+    """Run-block lines, with backslash continuations joined (see
+    `_joined_lines`)."""
+
+    return [line for line, _ in _joined_lines(run)]
 
 
 def _tokens(line: str) -> list[str]:
@@ -452,7 +470,9 @@ def is_setup_line(line: str) -> bool:
     `set` with only options that make the shell stricter, or plain
     assignments (optionally exported). Anything else (`exit`, `return`,
     `true || exit`, `if`, `trap`, a heredoc, a function, a command
-    substitution, `set +e`, ...) could end, skip or swallow what follows."""
+    substitution, `set +e`, ...) could end, skip or swallow what follows.
+    This reads one physical line; `run_block_problems` also refuses any line
+    before the module line that a trailing backslash joined from several."""
 
     stripped = line.strip()
     if not stripped or stripped.startswith("#"):
@@ -487,12 +507,22 @@ def is_setup_line(line: str) -> bool:
 def run_block_problems(step: Step, module: str) -> list[str]:
     """Why the lines of a step's run block may keep `module` from running:
     a folded scalar (`>`) with more than one line, which the runner receives
-    joined into one command, or any line before the first module line that is
-    not a setup line. The step's shell is `bash -e` or `sh -e` (see
-    `step_blockers`), so a failing module line ends the step and lines after
-    it cannot mask its status."""
+    joined into one command; any line before the first module line that is
+    not a setup line; or any line before it joined from more than one
+    physical line by a trailing backslash, since the shell does not continue
+    a line from inside a comment and the joined text can hide a command such
+    as `exit 0` (see `_joined_lines`). The step's shell is `bash -e` or
+    `sh -e` (see `step_blockers`), so a failing module line ends the step and
+    lines after it cannot mask its status."""
 
-    lines = [line for line in _logical_lines(step.run) if _tokens(line)]
+    # A joined line stays even when it tokenizes to nothing: `# note \`
+    # then `exit 0` reads as one comment, but the shell runs `exit 0`.
+    joined = [
+        (line, count)
+        for line, count in _joined_lines(step.run)
+        if count > 1 or _tokens(line)
+    ]
+    lines = [line for line, _ in joined]
     problems = []
     if step.run_style.startswith(">") and len(lines) > 1:
         problems.append(
@@ -501,7 +531,9 @@ def run_block_problems(step: Step, module: str) -> list[str]:
     for position, line in enumerate(lines):
         if line_runs_module(line, module):
             before = [
-                other.strip() for other in lines[:position] if not is_setup_line(other)
+                other.strip()
+                for other, count in joined[:position]
+                if count > 1 or not is_setup_line(other)
             ]
             if before:
                 problems.append(
@@ -1053,8 +1085,11 @@ class RunnabilityPinProbeTests(unittest.TestCase):
     order (a key it cannot read, or one outside its allowlists, blocks); a
     job condition anywhere among the job's keys, and in any job it needs;
     step conditions; the step shell; the run-block lines before the module
-    line (only `set` options that make the shell stricter and plain
-    assignments may precede it); and a key whose inline value continues onto
+    line (only blank lines, comments, `set` options that make the shell
+    stricter and plain assignments may precede it, each on one physical line:
+    a line joined by a trailing backslash blocks, because a backslash inside
+    a comment does not continue the shell line and the joined text can hide
+    a command); and a key whose inline value continues onto
     deeper lines (a multi-line plain or quoted scalar, such as `run: python3
     <module>` followed by `|| true`), which it cannot read and so blocks.
 
@@ -1287,11 +1322,62 @@ class RunnabilityPinProbeTests(unittest.TestCase):
         )
         self.assert_blocked(_probe_workflow(folded), "folded run block")
 
+        # A backslash inside a comment does not continue the shell line, so
+        # `exit 0` on the next line runs; a textual join would hide it inside
+        # the comment and read the pair as one setup line (round-3 reviewer
+        # reproduction, the first three). The last two are neighbours that
+        # other rules already block, kept so a change to the join stays
+        # covered.
+        hidden_exit = {
+            "assignment, comment ending in backslash": ["X=a # \\", "exit 0"],
+            "set -e, comment ending in backslash": ["set -e # \\", "exit 0"],
+            "export, comment ending in backslash": [
+                "export CF_MODE=ci # \\",
+                "exit 0",
+            ],
+            "comment line ending in backslash": ["# note \\", "exit 0"],
+            "escaped backslash at line end": ["X=a\\\\", "exit 0"],
+        }
+        for label, lines in hidden_exit.items():
+            block = "".join(f"          {line}\n" for line in [*lines, module_line])
+            body = PROBE_JOB.replace(CONTRACT_RUN_LINE, "        run: |\n" + block)
+            with self.subTest(probe=label):
+                self.assert_blocked(_probe_workflow(body), label)
+        # The same edits on a committed step other than the probe module's,
+        # so a count assertion on CONTRACT_RUN_LINE cannot stand in for the
+        # pin: the control shows the step runnable before the edit.
+        committed_module = "scripts/contracts/test_generate_ios_native_inventory.py"
+        committed_line = f"        run: python3 {committed_module}\n"
+        source = (ROOT / CONTRACT_WORKFLOW).read_text(encoding="utf-8")
+        self.assertEqual(source.count(committed_line), 1)
+        self.assertTrue(
+            runnable_steps(
+                committed_module, [parse_workflow_text(source, CONTRACT_WORKFLOW)]
+            ),
+            "committed inventory step is runnable before the edit",
+        )
+        for label, lines in hidden_exit.items():
+            block = "".join(
+                f"          {line}\n"
+                for line in [*lines, f"python3 {committed_module}"]
+            )
+            mutated = source.replace(committed_line, "        run: |\n" + block)
+            with self.subTest(committed=label):
+                self.assertEqual(
+                    runnable_steps(
+                        committed_module,
+                        [parse_workflow_text(mutated, CONTRACT_WORKFLOW)],
+                    ),
+                    [],
+                    label,
+                )
+
         # Setup lines that cannot skip the module still pass.
         for label, lines in {
             "set -euo pipefail": ["set -euo pipefail", module_line],
             "plain assignments": ["export FOO=bar", "BAZ=qux", module_line],
             "comment and blank": ["# why", "", module_line],
+            "module line continued": ["python3 \\", f"  {CONTRACT_MODULE}"],
         }.items():
             block = "".join(f"          {line}\n" if line else "\n" for line in lines)
             body = PROBE_JOB.replace(CONTRACT_RUN_LINE, "        run: |\n" + block)
