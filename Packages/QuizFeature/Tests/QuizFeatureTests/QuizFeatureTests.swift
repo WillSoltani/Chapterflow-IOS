@@ -264,28 +264,28 @@ struct FakeQuizRepositoryTests {
 
 @Suite("QuizEndpoints")
 struct QuizEndpointTests {
-    @Test("submitQuiz encodes only canonical attemptNumber and ordered responses")
-    func testSubmitEndpoint() throws {
+    @Test("submitQuiz sends the device time zone beside attemptNumber and ordered responses")
+    func submitQuizSendsTheDeviceTimeZone() throws {
         let responses = [
             QuizAnswerSubmission(questionId: "q-1", selectedChoiceId: "c-1-b"),
             QuizAnswerSubmission(questionId: "q-2", selectedChoiceId: "c-2-b"),
         ]
-        let endpoint = try Endpoints.submitQuiz(bookId: "b-ah", n: 3, attemptNumber: 7, responses: responses)
+        let zone = try #require(TimeZone(identifier: "America/Toronto")) // deployed submit/route.ts:37-72 reads body.timezone
+        let endpoint = try Endpoints.submitQuiz(bookId: "b-ah", n: 3, attemptNumber: 7, responses: responses, timeZone: zone)
         #expect(endpoint.path == "/book/me/quiz/b-ah/3/submit")
         #expect(endpoint.method == HTTPMethod.post)
         #expect(endpoint.reliabilityPolicy.retryPolicy == .none)
 
         let body = try #require(endpoint.httpBody)
         let root = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(Set(root.keys) == ["attemptNumber", "responses"])
-        #expect(root["attemptNumber"] as? Int == 7)
+        #expect(Set(root.keys) == ["attemptNumber", "responses", "timezone"])
+        #expect(root["timezone"] as? String == "America/Toronto")
         let encodedResponses = try #require(root["responses"] as? [[String: Any]])
-        #expect(encodedResponses.count == 2)
+        #expect(root["attemptNumber"] as? Int == 7 && encodedResponses.count == 2)
         #expect(encodedResponses.map { $0["questionId"] as? String } == ["q-1", "q-2"])
         #expect(encodedResponses.map { $0["selectedChoiceId"] as? String } == ["c-1-b", "c-2-b"])
         #expect(encodedResponses.allSatisfy { Set($0.keys) == ["questionId", "selectedChoiceId"] })
-        #expect(root["answers"] == nil)
-        #expect(root["sessionId"] == nil)
+        #expect(root["answers"] == nil && root["sessionId"] == nil)
     }
 
     @Test("getQuiz endpoint has correct path")
