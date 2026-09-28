@@ -1,6 +1,6 @@
 import AuthKit
 import CoreKit
-import EngagementFeature
+@testable import EngagementFeature
 import Foundation
 import Networking
 import Persistence
@@ -126,26 +126,62 @@ struct SessionEngagementCompositionTests {
         #expect(owner.streak.streakActivityTruth == nil)
     }
 
-    @Test("installing the session owner drives the streak without anyone opening a screen")
-    func activationDrivesTheStreak() async throws {
-        let graph = try await makeEngagementSeamGraph()
+    @Test("activation loads the streak from the deployed shape, without anyone opening a screen")
+    func activationLoadsTheStreakFromTheDeployedShape() async throws {
+        let graph = try await makeEngagementSeamGraph(
+            streak: DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25")
+        )
         let owner = makeOwner(graph: graph)
 
         // Nobody calls `load()` here: no view is mounted, and `StreakView` is
         // the only thing that would. If the owner does not drive the graph on
-        // activation, this model stays `.loading` forever — which is exactly
-        // the state the streak Live Activity had before this package, because
-        // `StreakActivityHook.observe` runs only after a fetch resolves.
+        // activation, this model stays `.loading` forever — the state the
+        // streak Live Activity had before this package.
         //
-        // The seam's API client has nowhere real to reach, so the fetch fails.
-        // A FAILURE is the proof: leaving `.loading` means nothing ran at all.
-        await settleOnMain(reason: "the session owner to drive the streak") {
-            if case .loading = owner.streak.loadState { return false }
-            return true
+        // The graph's REAL networking stack is answered with what the deployed
+        // `me/streak/route.ts:29-43` sends, so the drive must end in the
+        // server's number. A failed fetch fails this test (invariant 18).
+        await settleOnMain(reason: "the session owner to load the streak") {
+            if case .loaded = owner.streak.loadState { return true }
+            return false
         }
-        if case .loading = owner.streak.loadState {
-            Issue.record("the session owner never drove the streak on activation")
+        guard case .loaded(let streak) = owner.streak.loadState else {
+            Issue.record("activation must LOAD the deployed streak, got \(owner.streak.loadState)")
+            return
         }
+        #expect(streak.currentStreak == 3)
+        #expect(streak.lastActivityDate == "2026-09-25")
+        #expect(streak.streakShieldsHeld == 1)
+    }
+
+    // MARK: - (f) one celebration presenter per scope, per-account guard (CL-045, OD-07)
+
+    @Test("the session owns one presenter, and a streak milestone reaches it")
+    func sessionOwnsOnePresenterAndAStreakMilestoneReachesIt() async throws {
+        let graph = try await makeEngagementSeamGraph(
+            streak: DeployedEngagementWire.streak(current: 7, lastActiveDate: MilestoneDay.today)
+        )
+        let owner = makeOwner(graph: graph)
+        owner.streak.now = { MilestoneDay.noon }
+
+        #expect(Mirror(reflecting: owner).children.filter { $0.value is CelebrationPresenter }.count == 1)
+        let drawn = await firstCelebration(of: owner)
+        // The presenter the shell draws is the one the streak model enqueued into.
+        #expect(drawn == .streakMilestone(streak: 7))
+    }
+
+    @Test("the once-a-day celebration guard is per account")
+    func celebrationGuardIsPerAccount() async throws {
+        let milestone = DeployedEngagementWire.streak(current: 7, lastActiveDate: MilestoneDay.today)
+        let accountA = makeOwner(graph: try await makeEngagementSeamGraph(streak: milestone))
+        accountA.streak.now = { MilestoneDay.noon }
+        #expect(await firstCelebration(of: accountA) == .streakMilestone(streak: 7))
+
+        // Same device, same day, another account's own milestone: A having
+        // celebrated today must not suppress it.
+        let accountB = makeOwner(graph: try await makeEngagementSeamGraph(streak: milestone))
+        accountB.streak.now = { MilestoneDay.noon }
+        #expect(await firstCelebration(of: accountB) == .streakMilestone(streak: 7))
     }
 
     @Test("the foreground and background drives reach the session owner")
@@ -175,12 +211,17 @@ struct SessionEngagementCompositionTests {
         owner.publishSnapshotForBackground()
 
         await settleOnMain(reason: "the background drive to resolve") {
-            if case .loading = owner.dashboard.loadState { return false }
-            return true
+            if case .loaded = owner.dashboard.loadState { return true }
+            return false
         }
-        if case .loading = owner.dashboard.loadState {
-            Issue.record("the session owner never produced the App Group snapshot")
+        // Loaded from the deployed aggregate, streak and review stats — a
+        // failed fetch is not a drive that produced anything (invariant 18).
+        guard case .loaded(let snapshot) = owner.dashboard.loadState else {
+            Issue.record("the background drive must produce the snapshot, got \(owner.dashboard.loadState)")
+            return
         }
+        #expect(snapshot.streak.currentStreak == 3)
+        #expect(snapshot.dueReviewTotal == 5)
     }
 
     // MARK: - (d)/(e) the Profile tab's two routes
@@ -220,8 +261,16 @@ struct SessionEngagementCompositionTests {
 // MARK: - The real production graph, built directly
 
 @MainActor
-private func makeEngagementSeamSession() throws -> SessionManager {
+private func makeEngagementSeamSession(
+    streak: Data = DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25")
+) throws -> SessionManager {
     let subject = "engage02-seam-\(UUID().uuidString)"
+    // The live stack sends the id token as the bearer, and the session hands
+    // one out only when its `sub` is this account's.
+    let idToken = seamIDToken(subject: subject)
+    // This account's requests are answered with deployed shapes, and this
+    // account's streak (`DeployedEngagementURLProtocol`).
+    DeployedEngagementURLProtocol.register(bearer: idToken, streak: streak)
     let identity = try #require(SessionIdentity(
         subject: subject,
         username: "Reader",
@@ -230,7 +279,7 @@ private func makeEngagementSeamSession() throws -> SessionManager {
     ))
     return SessionManager(
         tokenStore: InMemoryTokenStore(tokens: StoredTokens(
-            idToken: "id-\(subject)",
+            idToken: idToken,
             accessToken: "access-\(subject)",
             refreshToken: "refresh-\(subject)",
             expiresAt: Date().addingTimeInterval(3_600)
@@ -241,14 +290,16 @@ private func makeEngagementSeamSession() throws -> SessionManager {
 }
 
 @MainActor
-private func makeEngagementSeamGraph() async throws -> SessionPrivateGraph {
+func makeEngagementSeamGraph(
+    streak: Data = DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25")
+) async throws -> SessionPrivateGraph {
     let config = makeTestValidatedConfig()
-    let session = try makeEngagementSeamSession()
+    let session = try makeEngagementSeamSession(streak: streak)
     let factory = DefaultSessionScopeFactory(
         config: config,
         apiClientFactory: LiveAPIClientFactory(
             config: config.value,
-            session: URLSession(configuration: .ephemeral),
+            session: DeployedEngagementURLProtocol.session(),
             observer: NoopAPIClientObserver()
         ),
         session: session,
@@ -271,7 +322,7 @@ private func makeEngagementSeamGraph() async throws -> SessionPrivateGraph {
 /// Polls a condition under a hard bound, so a drive that never happens FAILS
 /// on the assertion that follows rather than hanging the lane.
 @MainActor
-private func settleOnMain(
+func settleOnMain(
     reason: String,
     attempts: Int = 600,
     _ condition: @MainActor () -> Bool
@@ -283,11 +334,42 @@ private func settleOnMain(
 }
 
 @MainActor
-private func makeOwner(graph: SessionPrivateGraph) -> SessionFeatureModels {
+func makeOwner(graph: SessionPrivateGraph) -> SessionFeatureModels {
     SessionFeatureModels(
         scopeID: graph.context.instanceID,
         graph: graph,
         onSignOut: {},
         onAccountDeleted: {}
     )
+}
+
+/// Noon on a fixed day, read in the calendar `StreakModel` reads.
+private enum MilestoneDay {
+    static let noon = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_790_000_000))
+        .addingTimeInterval(12 * 60 * 60)
+    static let today = StreakModel.iso8601String(from: noon)
+}
+
+/// The first celebration the owner's presenter shows, or `nil` if none within
+/// the bound. Sampled while it is on screen: the presenter auto-advances.
+@MainActor
+private func firstCelebration(of owner: SessionFeatureModels) async -> CelebrationEvent? {
+    var drawn: CelebrationEvent?
+    await settleOnMain(reason: "a celebration") {
+        drawn = drawn ?? owner.celebrations.currentEvent
+        return drawn != nil
+    }
+    return drawn
+}
+
+/// An unsigned JWT whose `sub` is `subject` — all `UserProfile.from(idToken:)`
+/// reads before the session hands the token to the live client.
+private func seamIDToken(subject: String) -> String {
+    func encoded(_ json: String) -> String {
+        Data(json.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+    return encoded(#"{"alg":"none","typ":"JWT"}"#) + "." + encoded(#"{"sub":"\#(subject)","name":"Reader"}"#) + ".unsigned"
 }

@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import CoreKit
 import Models
+import Persistence
 
 // MARK: - Milestone constants
 
@@ -61,6 +62,12 @@ public final class StreakModel {
     private let repository: EngagementRepository
     private let celebrationPresenter: CelebrationPresenter
     private let userDefaults: UserDefaults
+    /// THIS account's store for the once-per-day celebration guard. `nil` —
+    /// previews and unit tests — falls back to ``userDefaults`` under the
+    /// historical process-global key, which is exactly what production must
+    /// not use: one account's celebration would suppress the next account's
+    /// milestone on the same day (CL-045, invariant 12).
+    private let celebrationDayStore: KeyValueStore?
 
     /// The session boundary this model's state belongs to.
     ///
@@ -93,6 +100,9 @@ public final class StreakModel {
     /// UserDefaults key storing the ISO-8601 date of the last celebration.
     static let celebrationDateKey = "com.chapterflow.streak.lastCelebrationDate"
 
+    /// The same date, in an account's own ``KeyValueStore`` namespace.
+    static let accountCelebrationDayKey = "streak.lastCelebrationDate"
+
     /// Hour-of-day (local) at which the streak is considered "at risk".
     static let atRiskHour = 20
 
@@ -102,12 +112,14 @@ public final class StreakModel {
         repository: EngagementRepository,
         celebrationPresenter: CelebrationPresenter,
         userDefaults: UserDefaults = .standard,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        celebrationDayStore: KeyValueStore? = nil
     ) {
         self.repository = repository
         self.celebrationPresenter = celebrationPresenter
         self.userDefaults = userDefaults
         self.workPermit = workPermit
+        self.celebrationDayStore = celebrationDayStore
     }
     // MARK: - Intents
 
@@ -270,15 +282,15 @@ public final class StreakModel {
     private func checkAndFireCelebration(_ streak: StreakState) {
         guard streak.currentStreak > 0 else { return }
 
-        let today = Self.iso8601String(from: Calendar.current.startOfDay(for: Date()))
+        let today = Self.iso8601String(from: Calendar.current.startOfDay(for: now()))
 
         // Require that the server reports activity today.
         guard let lastActivity = streak.lastActivityDate, lastActivity >= today else { return }
 
-        guard userDefaults.string(forKey: Self.celebrationDateKey) != today else { return }
+        guard lastCelebrationDay() != today else { return }
 
         // Record celebration date before presenting to guard against re-entry.
-        userDefaults.set(today, forKey: Self.celebrationDateKey)
+        recordCelebrationDay(today)
 
         // Both events are enqueued through the presenter, but only a real
         // milestone (a streak multiple) survives the MilestonePolicy gate and
@@ -291,6 +303,16 @@ public final class StreakModel {
             celebrationPresenter.enqueue(.streakIncrement(newStreak: streak.currentStreak))
         }
         celebrationPresenter.present()
+    }
+
+    private func lastCelebrationDay() -> String? {
+        guard let celebrationDayStore else { return userDefaults.string(forKey: Self.celebrationDateKey) }
+        return celebrationDayStore.value(String.self, forKey: Self.accountCelebrationDayKey)
+    }
+
+    private func recordCelebrationDay(_ day: String) {
+        guard let celebrationDayStore else { return userDefaults.set(day, forKey: Self.celebrationDateKey) }
+        try? celebrationDayStore.set(day, forKey: Self.accountCelebrationDayKey)
     }
 
     // MARK: - Date utilities

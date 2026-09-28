@@ -162,7 +162,7 @@ final class SessionCoordinator {
     private func runSignOut(accountDeleted: Bool) async {
         if environment.session.authState == .signedOut, activeSessionScope == nil,
            sessionTransitionTask == nil {
-            sessionFeatureModelsStorage = nil
+            endSessionFeatureModels()
             showsSignOutFailure = false
             environment.apiObservationHealthRecorder.transition(to: .signedOut)
             router.isGuestMode = false
@@ -191,7 +191,7 @@ final class SessionCoordinator {
         await cancelSpotlightIndexingAndRemoveAll()
         await cancelAccountBackgroundWork()
         environment.apiObservationHealthRecorder.transition(to: .signedOut)
-        sessionFeatureModelsStorage = nil
+        endSessionFeatureModels()
         if let scope = activeSessionScope {
             // Invalidate, never resume: the work permit closes for good so
             // nothing can post for the deleted account.
@@ -227,7 +227,7 @@ final class SessionCoordinator {
         let succeeded = await environment.session.signOut()
         if succeeded {
             environment.apiObservationHealthRecorder.transition(to: .signedOut)
-            sessionFeatureModelsStorage = nil
+            endSessionFeatureModels()
             if let scope { await scope.invalidate() }
             activeSessionScope = nil
             sessionScopePhase = .none
@@ -373,7 +373,7 @@ final class SessionCoordinator {
             let preservesPendingNavigation = oldScope.context.accountID == context.accountID
             sessionScopePhase = .quiescing
             activeSessionScope = nil
-            sessionFeatureModelsStorage = nil
+            endSessionFeatureModels()
             await cancelSpotlightIndexingAndRemoveAll()
             await cancelAccountBackgroundWork()
             await oldScope.invalidate()
@@ -441,7 +441,7 @@ final class SessionCoordinator {
         } catch {
             if generation == sessionPreparationGeneration {
                 activeSessionScope = nil
-                sessionFeatureModelsStorage = nil
+                endSessionFeatureModels()
                 // The Recovery retry is still bound to this same proven
                 // identity, so preserve its exact request until retry,
                 // cancellation, sign-out, or an account mismatch.
@@ -478,7 +478,7 @@ final class SessionCoordinator {
     private func tearDownForAuthoritativeSignedOut() async {
         let scope = activeSessionScope
         activeSessionScope = nil
-        sessionFeatureModelsStorage = nil
+        endSessionFeatureModels()
         sessionScopePhase = .quiescing
         await cancelSpotlightIndexingAndRemoveAll()
         await cancelAccountBackgroundWork()
@@ -620,6 +620,15 @@ final class SessionCoordinator {
             )
         }
         return activeSessionFeatureModels
+    }
+
+    /// Drops the scope's feature models, first ending what they put on
+    /// surfaces outside the app's own screens — the streak countdown on the lock
+    /// screen, a queued celebration. Every teardown path comes through here, so
+    /// the withdrawal happens before another scope can be built (invariant 10).
+    private func endSessionFeatureModels() {
+        sessionFeatureModelsStorage?.endScope()
+        sessionFeatureModelsStorage = nil
     }
 
     private func installSessionFeatureModels(for scope: SessionScope) {

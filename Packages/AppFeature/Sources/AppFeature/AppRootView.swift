@@ -348,9 +348,7 @@ public struct AppRootView: View {
         #endif
     }
 
-    // `guestTabView` / `guestTabShell` are defined in AppRootView+TabContent.swift (WP-NAV-02).
-
-    // MARK: - Main tab view
+    // MARK: - Main tab view (`guestTabView` / `guestTabShell`: AppRootView+TabContent.swift, WP-NAV-02)
 
     /// Five-tab shell using the iOS 18 `Tab { }` API with `.sidebarAdaptable`
     /// so iPad gets a collapsible sidebar and iPhone/Mac get a native tab bar
@@ -496,6 +494,7 @@ public struct AppRootView: View {
         }
         // What's New (P10.9) — auto-presents once after an app update (self-contained).
         .whatsNewLaunchGate(onboardingCompleted: model.sessionCoordinator.preferences.onboardingCompleted)
+        .celebrationOverlay(model.requiredSessionFeatureModels.celebrations) // this scope's milestones, mounted once (OD-07)
     }
 
     // MARK: - Tab content

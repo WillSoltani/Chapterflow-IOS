@@ -1,4 +1,5 @@
 import AuthKit
+import CoreKit
 import EngagementFeature
 import Foundation
 import LibraryFeature
@@ -41,6 +42,16 @@ final class SessionFeatureModels {
     /// honest-and-empty.
     let dashboard: DashboardModel
 
+    /// The one celebration presenter for this scope (CL-045, OD-07). The streak
+    /// model enqueues into it and the authenticated shell draws it — once, in
+    /// `mainTabView`. `MilestonePolicy` drops everything that is not a real
+    /// milestone. Owned per scope, so a milestone measured for one account is
+    /// never drawn over the next one's shell.
+    let celebrations: CelebrationPresenter
+
+    /// Where the background snapshot publish gets its time from iOS.
+    private let backgroundTasks: any BackgroundTaskAsserting
+
     init(
         scopeID: UUID,
         graph: SessionPrivateGraph,
@@ -49,16 +60,17 @@ final class SessionFeatureModels {
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
+        let celebrations = CelebrationPresenter()
+        self.celebrations = celebrations
+        backgroundTasks = SystemBackgroundTasks.shared
         streak = StreakModel(
             repository: graph.engagementRepository,
-            // Owned by the model, and per scope: a milestone measured for one
-            // account can never be enqueued against the next one's presenter.
-            // NOTE: nothing renders this presenter yet — `MilestonePolicy` drops
-            // every non-milestone, so nothing false is shown, but a real
-            // milestone is currently enqueued and never drawn. Mounting
-            // `CelebrationView` is an owner product decision, not this package's.
-            celebrationPresenter: CelebrationPresenter(),
-            workPermit: graph.permit
+            // This scope's presenter, which the authenticated shell draws.
+            celebrationPresenter: celebrations,
+            workPermit: graph.permit,
+            // Once a day PER ACCOUNT: the guard lives in this account's own
+            // namespace, never the process-global key (invariant 12).
+            celebrationDayStore: graph.keyValueStore
         )
         dailyGoal = DailyGoalModel(
             repository: graph.engagementRepository,
@@ -145,16 +157,20 @@ final class SessionFeatureModels {
         reviews: ReviewsModel,
         settings: SettingsModel,
         streak: StreakModel,
+        celebrations: CelebrationPresenter,
         dailyGoal: DailyGoalModel,
-        dashboard: DashboardModel
+        dashboard: DashboardModel,
+        backgroundTasks: any BackgroundTaskAsserting = SystemBackgroundTasks.shared
     ) {
         self.scopeID = scopeID
         self.notebook = notebook
         self.reviews = reviews
         self.settings = settings
         self.streak = streak
+        self.celebrations = celebrations
         self.dailyGoal = dailyGoal
         self.dashboard = dashboard
+        self.backgroundTasks = backgroundTasks
     }
 
     // MARK: - Engagement drive
@@ -199,8 +215,28 @@ final class SessionFeatureModels {
     /// reload, which is both measurably expensive on the path the reader waits
     /// on and pointless while they are still looking at the app rather than at
     /// the widget.
+    ///
+    /// The publish runs inside exactly ONE background-task assertion, begun
+    /// before its first request and ended once — when the write has committed,
+    /// or when iOS expires the time. Expiry closes the publish's window, so a
+    /// write that has not started by then never does (invariant 9).
     func publishSnapshotForBackground() {
-        dashboard.publishSnapshot()
+        let window = SessionWorkPermit()
+        let hold = BackgroundAssertionHold(tasks: backgroundTasks)
+        hold.begin(named: "engagement.snapshot") { window.invalidate() }
+        Task { [dashboard] in
+            await dashboard.publishSnapshot(within: window)
+            hold.end()
+        }
+    }
+
+    /// Ends what this scope put on surfaces outside its own screens, before
+    /// another scope can exist: the streak countdown on the lock screen
+    /// (invariant 10) and any celebration still queued (invariant 12). Called
+    /// by `SessionCoordinator` whenever it drops this owner.
+    func endScope() {
+        streak.activityHook.withdrawForScopeEnd()
+        celebrations.dismissAll()
     }
 }
 
