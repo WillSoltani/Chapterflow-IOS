@@ -22,9 +22,18 @@ nonisolated enum CFStubRoutes {
 
     // MARK: - Lookup
 
-    nonisolated static func response(for path: String, method: String) -> Response? {
+    /// - Parameter query: the request's query string. The table itself matches
+    ///   path prefixes only; the query is read solely by the routes that the
+    ///   deployed server answers differently per query (``queryRoute(for:method:query:)``).
+    nonisolated static func response(for path: String, method: String, query: String? = nil) -> Response? {
         if let refusal = reviewGradeRefusal(for: path, method: method) {
             return refusal
+        }
+        if let failure = profileFailure(for: path, method: method) {
+            return failure
+        }
+        if let answer = queryRoute(for: path, method: method, query: query) {
+            return answer
         }
 
         if path.hasPrefix(artworkPathPrefix), path.hasSuffix(".png"), method == "GET" {
@@ -79,6 +88,43 @@ nonisolated enum CFStubRoutes {
         )
     }
 
+    /// `CF_STUB_PROFILE_FAILS=1` makes the social profile read answer 503.
+    ///
+    /// Streak and Today's Goal are reached from the Profile tab, but they are
+    /// the reader's own engagement screens, not the social profile's. This is
+    /// the launch that proves they stay reachable when the profile cannot load
+    /// (CR1-ungated-branch-review-07). Off by default.
+    private nonisolated static func profileFailure(for path: String, method: String) -> Response? {
+        guard ProcessInfo.processInfo.environment["CF_STUB_PROFILE_FAILS"] == "1",
+              method == "GET",
+              path == "/book/me/profile" || path == "/book/me/badges" else { return nil }
+        let body = #"{"error":{"code":"service_unavailable","message":"Stub: profile unavailable"}}"#
+        return Response(
+            statusCode: 503,
+            body: body.data(using: .utf8) ?? Data(),
+            contentType: "application/json",
+            cachePolicy: .notAllowed
+        )
+    }
+
+    /// Routes whose deployed answer depends on the query, which the prefix
+    /// table cannot see.
+    ///
+    /// `GET /book/me/reviews?mode=stats` is the due-review TOTAL; without this
+    /// it would receive the due deck, which has no `stats` key at all.
+    private nonisolated static func queryRoute(for path: String, method: String, query: String?) -> Response? {
+        guard method == "GET", path == "/book/me/reviews",
+              let query,
+              let items = URLComponents(string: "?" + query)?.queryItems,
+              items.contains(where: { $0.name == "mode" && $0.value == "stats" }) else { return nil }
+        return Response(
+            statusCode: 200,
+            body: reviewStats.data(using: .utf8) ?? Data(),
+            contentType: "application/json",
+            cachePolicy: .notAllowed
+        )
+    }
+
     // MARK: - Route table
 
     private struct Route: Hashable {
@@ -119,9 +165,10 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/progress", method: nil), { progress }),
         (Route(path: "/book/me/dashboard", method: nil), { dashboard }),
         (Route(path: "/book/me/streak", method: nil), { streak }),
-        // The Profile tab's own data. Without these two the tab is an error
-        // screen in every hermetic run, so nothing reachable FROM it — the
-        // streak and daily-goal routes included — could be journeyed at all.
+        // The Profile tab's own social data. The streak and daily-goal entries
+        // no longer depend on it (they are drawn in every profile phase), so
+        // these two only keep the rest of the tab populated. CANONICAL shapes,
+        // NOT deployed: see ``ownProfile``.
         (Route(path: "/book/me/profile", method: nil), { ownProfile }),
         (Route(path: "/book/me/badges", method: nil), { badges }),
         (Route(path: "/book/me/saved", method: nil), { savedBooks }),
@@ -313,31 +360,81 @@ nonisolated enum CFStubRoutes {
     {"books":[]}
     """
 
-    /// `GET /book/me/dashboard`, canonical `{dashboard: Dashboard}` shape.
+    /// `GET /book/me/dashboard` — the DEPLOYED web aggregate, no `dashboard`
+    /// key: backend `ef6f6a7ee` `app/app/api/book/me/dashboard/route.ts:131-148`.
     ///
-    /// The previous body used none of the keys either the canonical shape or
-    /// the deployed web aggregate defines, so `DashboardResponse` fell through
-    /// to its adapter and every counter decoded as zero — a hermetic app whose
-    /// goal ring, flow points and reading minutes were all placeholder zeros,
-    /// which no journey could tell apart from a screen that failed to load.
-    private static let dashboard = """
-    {"dashboard":{"currentStreak":3,"longestStreak":7,"todayReadingMinutes":12,"weeklyGoalMinutes":100,"weeklyReadMinutes":45,"booksStarted":1,"booksCompleted":0,"flowPoints":120,"tier":"Explorer","tierProgress":0.25,"dueReviewCount":0,"continueBook":null}}
-    """
+    /// `readingDays` is the only source of reading minutes that route has. Rows
+    /// are `_lib/book-metrics-repo.ts:133-159` (`{userId, dayKey, totalActiveMs,
+    /// updatedAt, lastActivityAt}`) and `dayKey` is `yyyy-MM-dd` in UTC
+    /// (`me/reading-sessions/route.ts:28-35,59`), so the one row here is keyed to
+    /// the CURRENT UTC day, computed when the request is answered: 720000 ms,
+    /// which the app must state as 12 minutes. `entitlement` is `null` and the
+    /// other collections are empty arrays, both values the route can send.
+    ///
+    /// `CF_STUB_READING_HISTORY_OFF=1` is the reader who turned reading history
+    /// off: the route then sends `settings.privacy.saveReadingHistory: false`
+    /// and forces `readingDays` to `[]` (`route.ts:124-140`), and the app must
+    /// say the minutes are unknown, not zero.
+    private static var dashboard: String {
+        let historyOff = ProcessInfo.processInfo.environment["CF_STUB_READING_HISTORY_OFF"] == "1"
+        let day = utcDayKey(Date())
+        let rows = historyOff ? "" : """
+        {"userId":"uitest-user-123","dayKey":"\(day)","totalActiveMs":720000,"updatedAt":"\(day)T00:00:01.000Z","lastActivityAt":"\(day)T00:00:01.000Z"}
+        """
+        return """
+        {"catalog":[],"entitlement":null,"profile":null,"settings":{"privacy":{"saveReadingHistory":\(!historyOff)}},"progress":[],"bookStates":[],"chapterStates":[],"saved":[],"readingDays":[\(rows)],"badgeAwards":[],"insightPointsBalance":120,"partial":false,"warnings":[]}
+        """
+    }
 
-    /// `GET /book/me/profile`, canonical `{profile: OwnProfile}` shape. The
-    /// streak here matches ``streak`` so the Profile stat and the streak screen
-    /// it opens cannot disagree by construction.
+    /// `yyyy-MM-dd` for `date` in UTC, the server's reading-day key space.
+    private static func utcDayKey(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// `GET /book/me/profile` — CANONICAL `{profile: OwnProfile}` shape, NOT the
+    /// deployed one. The deployed route answers `{profile, identity,
+    /// inferredLocation, updatedAt}` (`me/profile/route.ts:280-285`); that
+    /// contract, and this stub and ``badges`` with it, belong to
+    /// W1-SOCIAL-CONTRACT. No engagement journey depends on this body: the
+    /// Streak and Today's Goal entries are drawn in every profile phase.
     private static let ownProfile = """
     {"profile":{"userId":"stub-reader","displayName":"Journey Reader","avatarEmoji":"📚","tier":"reader","tierProgress":0.25,"currentStreak":3,"longestStreak":7,"booksFinished":1,"flowPoints":120,"badgeCount":0}}
     """
 
+    /// `GET /book/me/badges` — CANONICAL, NOT deployed: the deployed route
+    /// answers `{awards}` (`me/badges/route.ts:34`). Owned by W1-SOCIAL-CONTRACT.
     private static let badges = """
     {"badges":[]}
     """
 
+    /// `GET /book/me/streak` — the DEPLOYED flat body:
+    /// `app/app/api/book/me/streak/route.ts:29-43` (`shieldsHeld` from
+    /// `streak.streakShieldsHeld`; `nextMilestone` from `STREAK_MILESTONES`,
+    /// `_lib/streak-repo.ts:35-44`, which counts 3 days as a milestone).
+    ///
+    /// `lastActiveDate` is a FIXED PAST day on purpose. The milestone overlay is
+    /// mounted in the authenticated shell now, and a streak that was active
+    /// "today" would be eligible to cover the screen in every journey; a past
+    /// date never is. `currentStreak` 3 is also not a client milestone
+    /// (`streakMilestoneDays`).
     private static let streak = """
-    {"currentStreak":3,"longestStreak":7,"lastStreakDate":"2024-01-15T00:00:00.000Z","streakGoal":7,"todayCompleted":false}
+    {"currentStreak":3,"longestStreak":7,"lastActiveDate":"2024-01-15","shieldsHeld":1,"consistencyScore":40,"nextMilestone":{"days":7,"ip":50,"daysRemaining":4},"milestonesReached":[3]}
     """
+
+    /// `GET /book/me/reviews?mode=stats` — the DEPLOYED body:
+    /// `app/app/api/book/me/reviews/route.ts:27-31` returns `{stats}` from
+    /// `getReviewStats` (`_lib/fsrs-repo.ts:290-317`). `dueCards` is the total
+    /// due count, so it agrees with the deck ``dueReviewsIfRequested`` serves:
+    /// none by default, both cards of a journey deck when one is requested.
+    private static var reviewStats: String {
+        guard ProcessInfo.processInfo.environment["CF_STUB_REVIEWS_DUE"] == "1" else {
+            return #"{"stats":{"totalCards":0,"dueCards":0,"avgRetrievability":0,"bookIds":[]}}"#
+        }
+        return #"{"stats":{"totalCards":2,"dueCards":2,"avgRetrievability":0.89,"bookIds":["b-atomic-habits"]}}"#
+    }
 
     private static let savedBooks = """
     {"savedBookIds":[]}
