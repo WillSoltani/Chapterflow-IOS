@@ -121,7 +121,8 @@ func makeTestSessionFeatureModels(
         ),
         dailyGoal: DailyGoalModel(
             repository: engagementRepository,
-            store: stores.dailyGoalStore
+            store: stores.dailyGoalStore,
+            workPermit: scope.permit
         ),
         dashboard: DashboardModel(repository: engagementRepository)
     )

@@ -66,7 +66,10 @@ final class SessionFeatureModels {
             store: graph.dailyGoalStore,
             // The same writer the erase seal covers, so a goal changed during a
             // deletion is dropped with everything else rather than republished.
-            sharedState: SharedStateWriter.shared
+            sharedState: SharedStateWriter.shared,
+            // Bound to this scope: after it ends, loads commit nothing and a
+            // goal change publishes nothing (W0-ENGAGE02, invariant 16).
+            workPermit: graph.permit
         )
         dashboard = DashboardModel(repository: graph.engagementRepository)
         reviews = ReviewsModel(

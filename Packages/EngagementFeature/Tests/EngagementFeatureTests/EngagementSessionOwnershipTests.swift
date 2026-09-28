@@ -11,13 +11,13 @@ import Persistence
 /// Records what reached the App Group instead of writing the device's group.
 private actor RecordingSharedState: SharedAppStatePublishing {
     private(set) var published: [SharedAppStateSnapshot] = []
-    private(set) var goalUpdates: [(goal: Int, progress: Int)] = []
+    private(set) var goalUpdates: [(goal: Int, progress: Int?)] = []
 
-    func publish(_ snapshot: SharedAppStateSnapshot) async {
+    func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
         published.append(snapshot)
     }
 
-    func updateGoalState(goalMinutes: Int, progressMinutes: Int) async {
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async {
         goalUpdates.append((goalMinutes, progressMinutes))
     }
 }
@@ -52,6 +52,53 @@ private func makeOwnershipClient(
         default:
             throw AppError.notFound
         }
+    }
+}
+
+/// Serves the DEPLOYED shapes (`DeployedEngagementBody`). `dueCards: nil`
+/// fails the stats request; `gate` holds the dashboard answer until opened.
+private func makeDeployedClient(
+    readingDays: [String: Int] = ["2026-09-26": 720_000],
+    dueCards: Int? = nil,
+    gate: Gate? = nil
+) -> OwnershipStubClient {
+    OwnershipStubClient { endpoint in
+        if endpoint.isReviewStats {
+            guard let dueCards else { throw AppError.server(code: "internal", message: "down", requestId: nil) }
+            return DeployedEngagementBody.reviewStats(dueCards: dueCards)
+        }
+        switch endpoint.path {
+        case "/book/me/dashboard":
+            await gate?.wait()
+            return DeployedEngagementBody.dashboard(readingDays: readingDays)
+        case "/book/me/streak": return DeployedEngagementBody.streak
+        case "/book/me/progress": return DeployedEngagementBody.emptyProgress
+        // Due mode: `count` is one page's length — must never become the total.
+        case "/book/me/reviews": return DeployedEngagementBody.dueReviewPage
+        default: throw AppError.notFound
+        }
+    }
+}
+
+/// 14:00 UTC on 2026-09-26, read in UTC: the server's day is the device's.
+private let alignedClock = ReadingDayClock.fixed("2026-09-26T14:00:00Z", zone: "UTC")
+
+/// Holds a request until the test opens it.
+private actor Gate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var arrived = false
+
+    func wait() async {
+        arrived = true
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }
 
@@ -111,8 +158,15 @@ struct EngagementSessionOwnershipTests {
         #expect(snapshot.streakDays == StreakState.fixture.currentStreak)
         #expect(snapshot.longestStreak == StreakState.fixture.longestStreak)
         #expect(snapshot.streakShieldsHeld == StreakState.fixture.streakShieldsHeld)
-        #expect(snapshot.dueReviewCount == Dashboard.fixture.dueReviewCount)
-        #expect(snapshot.goalProgressMinutes == Dashboard.fixture.todayReadingMinutes)
+        // What replaced `dueReviewCount == Dashboard.fixture.dueReviewCount` and
+        // `goalProgressMinutes == Dashboard.fixture.todayReadingMinutes`: those
+        // pinned values from the canonical dashboard shape no deployed server
+        // sends. This stub serves no review stats and no readingDays, so both
+        // are UNKNOWN; the continue card is unknown on every publish.
+        #expect(snapshot.confirmedDueReviewCount == nil)
+        #expect(snapshot.confirmedGoalProgressMinutes == nil)
+        #expect(snapshot.unknownFields == [.dueReviewCount, .goalProgressMinutes, .continueReading])
+        #expect(snapshot.continueBookId == nil)
     }
 
     @MainActor
@@ -220,11 +274,13 @@ struct EngagementSessionOwnershipTests {
         let (store, _) = makeAccountGoalStore()
         let recorder = RecordingSharedState()
         let repo = EngagementRepository(
-            apiClient: makeOwnershipClient(),
+            apiClient: makeDeployedClient(readingDays: ["2026-09-26": 720_000]),
             modelContainer: nil,
             dailyGoalStore: store
         )
-        let model = DailyGoalModel(repository: repo, store: store, sharedState: recorder)
+        let model = DailyGoalModel(
+            repository: repo, store: store, sharedState: recorder, readingDayClock: alignedClock
+        )
 
         await model.refresh()
         let target = DailyGoalStore.tiers.first { $0 != store.dailyGoalMinutes } ?? 30
@@ -234,11 +290,154 @@ struct EngagementSessionOwnershipTests {
         let updates = await recorder.goalUpdates
         #expect(updates.count == 1)
         #expect(updates.first?.goal == target)
-        // Measured, not invented: today's minutes are the server's answer.
-        #expect(updates.first?.progress == Dashboard.fixture.todayReadingMinutes)
+        // Measured, not invented: today's minutes are the server's readingDays
+        // row for today (720000 ms), not the canonical fixture's placeholder.
+        #expect(updates.first?.progress == 12)
         // And the account's own store carries the new goal.
         #expect(store.dailyGoalMinutes == target)
         #expect(model.goalMinutes == target)
+    }
+
+    // MARK: - What the snapshot states (W0-ENGAGE02, invariant 5)
+
+    @Test("the snapshot's due reviews are the server TOTAL, or unknown")
+    func snapshotDueReviewCountIsServerTotalOrUnknown() async throws {
+        let (store, _) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        let answered = EngagementRepository(
+            apiClient: makeDeployedClient(dueCards: 5), modelContainer: nil,
+            dailyGoalStore: store, sharedState: recorder, readingDayClock: alignedClock
+        )
+        _ = try await answered.fetchDashboardSnapshot()
+        let known = try #require(await recorder.published.last)
+        // The stats total — not the aggregate's placeholder 0, not a page's 20.
+        #expect(known.dueReviewCount == 5)
+        #expect(known.confirmedDueReviewCount == 5)
+        #expect(!known.unknownFields.contains(.dueReviewCount))
+
+        let silent = EngagementRepository(
+            apiClient: makeDeployedClient(dueCards: nil), modelContainer: nil,
+            dailyGoalStore: store, sharedState: recorder, readingDayClock: alignedClock
+        )
+        _ = try await silent.fetchDashboardSnapshot()
+        let unknown = try #require(await recorder.published.last)
+        #expect(unknown.confirmedDueReviewCount == nil)
+        #expect(unknown.unknownFields.contains(.dueReviewCount))
+    }
+
+    @Test("the snapshot's goal progress is today's recorded minutes, or unknown")
+    func snapshotGoalProgressIsTodaysRecordedMinutesOrUnknown() async throws {
+        let (store, _) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        for (clock, expected) in [
+            (alignedClock, 12 as Int?),
+            // 22:30 in Toronto on the 26th is the 27th in UTC: not the reader's today.
+            (ReadingDayClock.fixed("2026-09-27T02:30:00Z", zone: "America/Toronto"), nil),
+        ] {
+            let repo = EngagementRepository(
+                apiClient: makeDeployedClient(readingDays: ["2026-09-26": 720_000, "2026-09-27": 60_000]),
+                modelContainer: nil, dailyGoalStore: store, sharedState: recorder, readingDayClock: clock
+            )
+            _ = try await repo.fetchDashboardSnapshot()
+            let snapshot = try #require(await recorder.published.last)
+            #expect(snapshot.confirmedGoalProgressMinutes == expected)
+            #expect(snapshot.unknownFields.contains(.goalProgressMinutes) == (expected == nil))
+            #expect(snapshot.unknownFields.contains(.continueReading))
+        }
+    }
+
+    @Test("a publish whose scope ends before the write lands writes nothing")
+    func publishWhoseScopeEndsBeforeTheWriteLandsWritesNothing() async throws {
+        let suite = "cf-engagement-seal-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // The real writer, on a real suite, with its real debounce.
+        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0.3)
+        let (store, _) = makeAccountGoalStore()
+        func repository(_ permit: SessionWorkPermit) -> EngagementRepository {
+            EngagementRepository(
+                apiClient: makeDeployedClient(dueCards: 5), modelContainer: nil, dailyGoalStore: store,
+                sharedState: writer, workPermit: permit, readingDayClock: alignedClock
+            )
+        }
+
+        let permit = SessionWorkPermit()
+        _ = try await repository(permit).fetchDashboardSnapshot()   // asked while the scope is open
+        permit.invalidate()                                         // ...and it ends before the flush
+        try await Task.sleep(for: .seconds(1))
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.lastUpdated) == nil)
+
+        // The control: the same publish from a live scope lands.
+        _ = try await repository(SessionWorkPermit()).fetchDashboardSnapshot()
+        for _ in 0..<200 where defaults.object(forKey: SharedStateKeys.streakDays) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 3)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) as? Int == 5)
+    }
+
+    // MARK: - A goal change states only what was measured, only in scope
+
+    @MainActor
+    @Test("setGoal on an unloaded model publishes the goal and NO progress")
+    func setGoalOnAnUnloadedModelPublishesNoProgress() async {
+        let (store, _) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        let model = DailyGoalModel(
+            repository: EngagementRepository(apiClient: makeDeployedClient(), modelContainer: nil),
+            store: store, sharedState: recorder, readingDayClock: alignedClock
+        )
+
+        model.setGoal(20)
+        await settle { await recorder.goalUpdates.count == 1 }
+
+        let updates = await recorder.goalUpdates
+        #expect(updates.count == 1)
+        #expect(updates.first?.goal == 20)
+        #expect(updates.first?.progress == nil)
+    }
+
+    @MainActor
+    @Test("a goal change after the scope ended changes and publishes nothing")
+    func goalChangeAfterScopeEndPublishesNothing() async {
+        let (store, before) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        let permit = SessionWorkPermit()
+        let model = DailyGoalModel(
+            repository: EngagementRepository(apiClient: makeDeployedClient(), modelContainer: nil),
+            store: store, sharedState: recorder, workPermit: permit, readingDayClock: alignedClock
+        )
+
+        permit.invalidate()
+        model.setGoal(DailyGoalStore.tiers.first { $0 != before } ?? 30)
+        try? await Task.sleep(for: .milliseconds(200))
+
+        #expect(await recorder.goalUpdates.isEmpty)
+        #expect(store.dailyGoalMinutes == before)
+    }
+
+    @MainActor
+    @Test("a load that lands after the scope ended commits nothing")
+    func aLoadThatLandsAfterScopeEndCommitsNothing() async {
+        let gate = Gate()
+        let permit = SessionWorkPermit()
+        let model = DailyGoalModel(
+            repository: EngagementRepository(apiClient: makeDeployedClient(gate: gate), modelContainer: nil),
+            store: makeAccountGoalStore().store, sharedState: RecordingSharedState(),
+            workPermit: permit, readingDayClock: alignedClock
+        )
+
+        model.load()
+        await settle { await gate.arrived }
+        permit.invalidate()          // the scope ends while the dashboard is in flight
+        await gate.open()
+        try? await Task.sleep(for: .milliseconds(200))
+
+        if case .loading = model.loadState {} else {
+            Issue.record("A load answered after scope end must commit nothing, got \(model.loadState)")
+        }
     }
 
     // MARK: - StreakModel scope boundary

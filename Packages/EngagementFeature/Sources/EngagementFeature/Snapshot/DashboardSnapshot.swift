@@ -6,11 +6,21 @@ public struct DashboardSnapshot: Sendable {
     public let dashboard: Dashboard
     public let streak: StreakState
     public let progress: [ProgressOverviewItem]
+    /// The server's TOTAL due-card count (`/me/reviews?mode=stats`), or `nil`
+    /// when it could not be read. Never `dashboard.dueReviewCount`, which the
+    /// deployed aggregate does not carry and the adapter fills with 0.
+    public let dueReviewTotal: Int?
 
-    public init(dashboard: Dashboard, streak: StreakState, progress: [ProgressOverviewItem]) {
+    public init(
+        dashboard: Dashboard,
+        streak: StreakState,
+        progress: [ProgressOverviewItem],
+        dueReviewTotal: Int? = nil
+    ) {
         self.dashboard = dashboard
         self.streak = streak
         self.progress = progress
+        self.dueReviewTotal = dueReviewTotal
     }
 
     // MARK: - Derived aggregates

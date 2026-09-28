@@ -3,31 +3,57 @@ import Foundation
 // MARK: - DailyGoalDay
 
 /// A single day's activity in the seven-day habit view.
+///
+/// One SERVER day (``ReadingDayClock``): `date` is the instant it starts and
+/// every label names it in `labelTimeZone`, the zone the server keys it in, so
+/// a bar is always labelled with the day it actually covers.
 public struct DailyGoalDay: Sendable {
     public let date: Date
-    public let minutesRead: Int
+    /// The minutes the server recorded that day, or `nil` when it could not or
+    /// would not say. `nil` is unknown, never zero.
+    public let minutesRead: Int?
     public let dailyGoal: Int
+    /// The server day key (`yyyy-MM-dd`) this bar covers.
+    public let dayKey: String?
+    /// Whether this bar is the reader's today: the server's current day AND the
+    /// device's local date.
+    public let isToday: Bool
+    /// The zone the labels name the day in.
+    public let labelTimeZone: TimeZone
+
+    public init(
+        date: Date,
+        minutesRead: Int?,
+        dailyGoal: Int,
+        dayKey: String? = nil,
+        isToday: Bool = false,
+        labelTimeZone: TimeZone = .current
+    ) {
+        self.date = date
+        self.minutesRead = minutesRead
+        self.dailyGoal = dailyGoal
+        self.dayKey = dayKey
+        self.isToday = isToday
+        self.labelTimeZone = labelTimeZone
+    }
 
     // MARK: Derived
 
-    /// Progress fraction (0–1) toward the daily goal for this day.
+    /// Progress fraction (0–1) toward the daily goal for this day; 0 when unknown.
     public var fraction: Double {
-        guard dailyGoal > 0 else { return 0 }
+        guard dailyGoal > 0, let minutesRead else { return 0 }
         return min(1.0, Double(minutesRead) / Double(dailyGoal))
     }
 
     public var isGoalMet: Bool { fraction >= 1.0 }
-    public var hasActivity: Bool { minutesRead > 0 }
-
-    public var isToday: Bool {
-        Calendar.current.isDateInToday(date)
-    }
+    public var hasActivity: Bool { (minutesRead ?? 0) > 0 }
 
     /// Single uppercase initial of the weekday (locale-aware).
     public var dayLabel: String {
         let f = DateFormatter()
         f.dateFormat = "EE"
         f.locale = Locale.current
+        f.timeZone = labelTimeZone
         return String(f.string(from: date).prefix(1)).uppercased()
     }
 
@@ -38,7 +64,12 @@ public struct DailyGoalDay: Sendable {
     /// `AttributedString(localized:)` rather than `String(localized:)` because
     /// only the attributed form applies grammar agreement to `^[…](inflect:)`.
     public var accessibilityLabel: String {
-        let day = date.formatted(date: .abbreviated, time: .omitted)
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.timeZone = labelTimeZone
+        let day = date.formatted(style)
+        guard let minutesRead else {
+            return String(localized: "\(day): minutes not available")
+        }
         guard hasActivity else {
             return String(localized: "\(day): no reading")
         }
@@ -53,6 +84,16 @@ public struct DailyGoalDay: Sendable {
 
 // MARK: - DailyGoalState
 
+/// Why the Daily Goal cannot state a number.
+public enum DailyGoalGap: Sendable, Equatable {
+    /// The reader turned reading history off; the server records no minutes.
+    case historyOff
+    /// The server's reading days failed to load, or were not sent at all.
+    case notReported
+    /// The server's current day (UTC) is not the reader's local date.
+    case dayNotAligned
+}
+
 /// The computed state for the daily-goal surface.
 ///
 /// Consumed by ``DailyGoalView`` and exposed publicly so widgets (P8.1) and
@@ -60,22 +101,46 @@ public struct DailyGoalDay: Sendable {
 /// coupling to the full model.
 public struct DailyGoalState: Sendable {
     public let goalMinutes: Int
-    public let todayMinutes: Int
-    /// Last 7 days ordered oldest → newest; index 6 is today.
+    /// Today's recorded minutes, or `nil` when unknown (see ``todayGap``).
+    public let todayMinutes: Int?
+    /// Last 7 SERVER days ordered oldest → newest; the last is the server's today.
     public let weekActivity: [DailyGoalDay]
+    /// Why ``todayMinutes`` is unknown; `nil` when it is known.
+    public let todayGap: DailyGoalGap?
+    /// Why the week's minutes are unknown; `nil` when they are known.
+    public let weekGap: DailyGoalGap?
+    /// Whether the device's zone is not UTC, so server days are not the
+    /// reader's days and the screen says which days it counts.
+    public let daysAreUTC: Bool
+
+    public init(
+        goalMinutes: Int,
+        todayMinutes: Int?,
+        weekActivity: [DailyGoalDay],
+        todayGap: DailyGoalGap? = nil,
+        weekGap: DailyGoalGap? = nil,
+        daysAreUTC: Bool = false
+    ) {
+        self.goalMinutes = goalMinutes
+        self.todayMinutes = todayMinutes
+        self.weekActivity = weekActivity
+        self.todayGap = todayMinutes == nil ? (todayGap ?? .notReported) : nil
+        self.weekGap = weekGap
+        self.daysAreUTC = daysAreUTC
+    }
 
     // MARK: Derived
 
-    /// Progress fraction (0–1) toward the goal for today.
+    /// Progress fraction (0–1) toward the goal for today; 0 when unknown.
     public var goalFraction: Double {
-        guard goalMinutes > 0 else { return 0 }
+        guard goalMinutes > 0, let todayMinutes else { return 0 }
         return min(1.0, Double(todayMinutes) / Double(goalMinutes))
     }
 
     public var isGoalMet: Bool { goalFraction >= 1.0 }
 
     public var minutesRemaining: Int {
-        max(0, goalMinutes - todayMinutes)
+        max(0, goalMinutes - (todayMinutes ?? 0))
     }
 
     /// A calm, motivating one-line message. Never guilt-trippy.
@@ -84,6 +149,7 @@ public struct DailyGoalState: Sendable {
     /// take a `String` verbatim — so these four sentences reached the reader
     /// without ever passing through a catalog.
     public var nudgeMessage: String {
+        if let todayGap { return Self.unknownMessage(todayGap) }
         switch goalFraction {
         case 1.0...:
             return String(localized: "Daily goal complete. Great reading today!")
@@ -103,6 +169,18 @@ public struct DailyGoalState: Sendable {
             )
         default:
             return String(localized: "Open a chapter to start your reading habit for today.")
+        }
+    }
+
+    /// What the screen says instead of a number it does not have.
+    public static func unknownMessage(_ gap: DailyGoalGap) -> String {
+        switch gap {
+        case .historyOff:
+            return String(localized: "Reading history is off, so reading minutes aren't recorded.")
+        case .notReported:
+            return String(localized: "Your reading minutes couldn't be loaded right now.")
+        case .dayNotAligned:
+            return String(localized: "Minutes are counted by UTC day, which isn't your date right now.")
         }
     }
 }

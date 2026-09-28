@@ -6,14 +6,19 @@ import Persistence
 
 /// View model for the daily-goal & habit surface.
 ///
-/// Loads today's reading minutes from ``EngagementRepository`` (via
-/// `Dashboard.todayReadingMinutes`) and the seven-day activity array from
-/// `StreakState.consistencyLast30` / `streakHistory`. The user's goal is read
-/// from and written to ``DailyGoalStore``, which persists to the shared App
-/// Group suite so widgets (P8.1) and reminders (P9.3) can observe it.
+/// Today's minutes and the seven day bars are the server's `readingDays`
+/// (`GET /book/me/dashboard`), read in the server's day-key space by
+/// ``ReadingDayClock``. When the server cannot or will not say — history off,
+/// the optional read failed, no `readingDays` sent, or its "today" is not the
+/// reader's date — the state says UNKNOWN, never zero. No value here is read
+/// from a `DashboardResponse` adapter placeholder.
 ///
-/// Changing the goal with ``setGoal(_:)`` immediately rebuilds the loaded state
-/// without a round-trip to the network.
+/// The user's goal is read from and written to ``DailyGoalStore``, the
+/// account-scoped store the session graph built. Changing it with
+/// ``setGoal(_:)`` rebuilds the loaded state without a round-trip.
+///
+/// Bound to the scope's ``SessionWorkPermit``: once the scope ends, a load
+/// commits nothing and a goal change changes and publishes nothing.
 @Observable
 @MainActor
 public final class DailyGoalModel {
@@ -44,11 +49,18 @@ public final class DailyGoalModel {
     /// — and it is named here rather than reached for so a test can observe the
     /// publish without writing the device's real group.
     private let sharedState: any SharedAppStatePublishing
+    private let workPermit: SessionWorkPermit
+    private let readingDayClock: ReadingDayClock
 
-    // MARK: Cached raw values (for instant goal-change re-render)
+    // MARK: What the server last said (for instant goal-change re-render)
 
-    private var cachedTodayMinutes: Int?
-    private var cachedStreakDays: [StreakDay] = []
+    /// `nil` until a load committed; then the server's reading record, which
+    /// may itself be `nil` (the body said nothing) or withheld.
+    private var loaded: Loaded?
+
+    private struct Loaded {
+        let history: DashboardReadingHistory?
+    }
 
     private let loadSlot = TaskSlot()
 
@@ -57,11 +69,15 @@ public final class DailyGoalModel {
     public init(
         repository: EngagementRepository,
         store: DailyGoalStore = .shared,
-        sharedState: any SharedAppStatePublishing = SharedStateWriter.shared
+        sharedState: any SharedAppStatePublishing = SharedStateWriter.shared,
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        readingDayClock: ReadingDayClock = .system
     ) {
         self.repository = repository
         self.store = store
         self.sharedState = sharedState
+        self.workPermit = workPermit
+        self.readingDayClock = readingDayClock
     }
     // MARK: - Intents
 
@@ -78,17 +94,19 @@ public final class DailyGoalModel {
 
     /// Persists a new goal and immediately updates the displayed state.
     ///
-    /// Also publishes a partial ``SharedAppStateSnapshot`` update to the App Group
-    /// via ``SharedStateWriter`` so widgets reflect the change without a full refresh.
+    /// Also publishes the goal to the App Group so widgets reflect it without a
+    /// full refresh — the goal ONLY, plus today's minutes when this scope
+    /// measured them. An unloaded model, or one whose server withheld today,
+    /// publishes no progress at all rather than a zero it never measured.
     public func setGoal(_ minutes: Int) {
+        // The scope ended: this account's goal is no longer this screen's to change.
+        guard let ticket = try? workPermit.begin() else { return }
         store.dailyGoalMinutes = minutes
         rebuildState()
-        // Today's minutes are whatever the server last confirmed; a goal change
-        // does not invent reading the reader has not done, so an unloaded model
-        // publishes the goal against zero rather than a guess.
-        let todayMinutes = cachedTodayMinutes ?? 0
+        let measured = measuredTodayMinutes()
+        let seal = SessionPermitWriteSeal(permit: workPermit, ticket: ticket)
         Task { [sharedState] in
-            await sharedState.updateGoalState(goalMinutes: minutes, progressMinutes: todayMinutes)
+            await sharedState.updateGoalState(goalMinutes: minutes, progressMinutes: measured, seal: seal)
         }
     }
 
@@ -112,52 +130,64 @@ public final class DailyGoalModel {
     }
 
     private func performFetch(forceRefresh: Bool) async {
+        guard let ticket = try? workPermit.begin() else { return }
         do {
-            async let dashboard = repository.fetchDashboard(forceRefresh: forceRefresh)
-            async let streak = repository.fetchStreak(forceRefresh: forceRefresh)
-            let (d, s) = try await (dashboard, streak)
-
-            cachedTodayMinutes = d.todayReadingMinutes
-            cachedStreakDays = s.consistencyLast30 ?? s.streakHistory ?? []
+            let dashboard = try await repository.fetchDashboard(forceRefresh: forceRefresh)
+            // An answer that lands after the scope ended is not this screen's.
+            guard (try? workPermit.validate(ticket)) != nil else { return }
+            loaded = Loaded(history: dashboard.readingHistory)
             rebuildState()
-        } catch let appErr as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(appErr)
         } catch {
+            guard (try? workPermit.validate(ticket)) != nil else { return }
+            // A superseded load is not a failure the reader should see.
+            if error is CancellationError { return }
             if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            loadState = .error(error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil))
         }
+    }
+
+    /// Today's minutes as this scope measured them, or `nil` when unloaded or unknown.
+    private func measuredTodayMinutes() -> Int? {
+        guard let loaded else { return nil }
+        return readingDayClock.today().minutes(in: loaded.history)
     }
 
     private func rebuildState() {
-        guard let todayMinutes = cachedTodayMinutes else { return }
-        let goal = store.dailyGoalMinutes
-        let week = buildWeekActivity(days: cachedStreakDays, goalMinutes: goal)
-        loadState = .loaded(DailyGoalState(
-            goalMinutes: goal,
-            todayMinutes: todayMinutes,
-            weekActivity: week
+        guard let loaded else { return }
+        loadState = .loaded(Self.state(
+            goal: store.dailyGoalMinutes,
+            history: loaded.history,
+            clock: readingDayClock
         ))
     }
 
-    private func buildWeekActivity(days: [StreakDay], goalMinutes: Int) -> [DailyGoalDay] {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        return (0..<7).reversed().map { offset in
-            // swiftlint:disable:next force_unwrapping
-            let date = calendar.date(byAdding: .day, value: -offset, to: today)!
-            let dateStr = Self.isoDateString(from: date)
-            let match = days.first { $0.date == dateStr }
-            return DailyGoalDay(date: date, minutesRead: match?.minutesRead ?? 0, dailyGoal: goalMinutes)
+    /// The whole screen state from what the server said, in its key space.
+    static func state(goal: Int, history: DashboardReadingHistory?, clock: ReadingDayClock) -> DailyGoalState {
+        let instant = clock.now()
+        let today = clock.today(at: instant)
+        let weekGap: DailyGoalGap? = switch history {
+        case .recorded: nil
+        case .withheld(.historyOff): .historyOff
+        case .withheld(.readFailed), nil: .notReported
         }
-    }
-
-    // MARK: - Date utility
-
-    nonisolated static func isoDateString(from date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        let week = clock.serverDays(count: 7, at: instant).map { day in
+            DailyGoalDay(
+                date: day.start,
+                minutesRead: history?.minutes(onDayKey: day.key),
+                dailyGoal: goal,
+                dayKey: day.key,
+                isToday: day.key == today.serverKey && today.isDeviceDay,
+                labelTimeZone: ReadingDayClock.serverTimeZone
+            )
+        }
+        return DailyGoalState(
+            goalMinutes: goal,
+            todayMinutes: today.minutes(in: history),
+            weekActivity: week,
+            todayGap: weekGap ?? .dayNotAligned,
+            weekGap: weekGap,
+            daysAreUTC: clock.deviceTimeZone().secondsFromGMT(for: instant) != 0
+        )
     }
 }
