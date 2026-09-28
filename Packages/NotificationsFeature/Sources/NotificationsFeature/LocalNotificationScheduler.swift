@@ -56,17 +56,24 @@ public struct LocalSchedulerInput: Sendable {
     public let commitments: [Commitment]
     /// `true` when at least one reading session has completed today.
     public let readToday: Bool
+    /// The streak the SERVER confirmed (`GET /book/me/streak` `currentStreak`),
+    /// or `nil` when this caller has no confirmed streak to state. A
+    /// streak-at-risk reminder is a claim that there is a streak to lose, so it
+    /// is scheduled only for a confirmed streak above zero (CL-096, OD-14).
+    public let confirmedStreak: Int?
 
     public init(
         prefs: NotificationPreferences,
         cards: [FsrsCard],
         commitments: [Commitment],
-        readToday: Bool
+        readToday: Bool,
+        confirmedStreak: Int? = nil
     ) {
         self.prefs       = prefs
         self.cards       = cards
         self.commitments = commitments
         self.readToday   = readToday
+        self.confirmedStreak = confirmedStreak
     }
 }
 
@@ -128,7 +135,9 @@ public final class LocalNotificationScheduler {
         let now = clock.now
 
         await scheduleReadingReminder(prefs: input.prefs, cal: cal)
-        await scheduleStreakAtRisk(prefs: input.prefs, readToday: input.readToday, cal: cal, now: now)
+        await scheduleStreakAtRisk(
+            prefs: input.prefs, readToday: input.readToday, confirmedStreak: input.confirmedStreak, cal: cal, now: now
+        )
         await scheduleReviewDue(prefs: input.prefs, cards: input.cards, cal: cal, now: now)
         await scheduleCommitments(prefs: input.prefs, commitments: input.commitments, cal: cal, now: now)
     }
@@ -269,10 +278,18 @@ public final class LocalNotificationScheduler {
     private func scheduleStreakAtRisk(
         prefs: NotificationPreferences,
         readToday: Bool,
+        confirmedStreak: Int?,
         cal: Calendar,
         now: Date
     ) async {
         guard prefs.streakReminderEnabled else {
+            center.removeRequests(withIdentifiers: [LocalNotificationID.streakAtRisk])
+            return
+        }
+
+        // "Your streak is at risk" claims there is a streak. Unknown or zero is
+        // no streak to lose, so any pending warning goes (CL-096).
+        guard let confirmedStreak, confirmedStreak > 0 else {
             center.removeRequests(withIdentifiers: [LocalNotificationID.streakAtRisk])
             return
         }
