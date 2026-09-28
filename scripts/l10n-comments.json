@@ -32,7 +32,10 @@
   "Daily reminder saved — reminders aren't sending yet.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
   "No daily reminder. You can turn one on in Settings.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
   "iOS will ask you to allow notifications next.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
-  "Start Reading": "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+  "Start Reading": {
+    "ChapterFlow": "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+    "ChapterflowWidgets": "Widget extension: name and title of the Start Reading control (Control Center, Lock Screen, Action button) and of its App Intent, which opens ChapterFlow. Imperative, short enough for a control tile."
+  },
   "Start Reading — finish setup and open the library": "VoiceOver label for the button that finishes first-run setup. [owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
   "This becomes your daily reminder setting.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim."
 }
