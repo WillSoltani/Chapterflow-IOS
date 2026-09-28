@@ -28,6 +28,8 @@ public enum SharedStateKeys {
     /// arrives mid-write finds it disagreeing with the fields around it — see
     /// ``SharedAppStateSnapshot/continueIdentityStamp``.
     public static let continueIdentityStamp   = "shared.continueIdentityStamp"
+    /// The fields the last publish could not vouch for — see ``SharedAppStateUnknownField``.
+    public static let unknownFields           = "shared.unknownFields"
 
     /// Every key ``SharedStateWriter`` can write.
     ///
@@ -53,6 +55,7 @@ public enum SharedStateKeys {
         continueBookArtworkFingerprint,
         lastUpdated,
         continueIdentityStamp,
+        unknownFields,
     ]
 }
 
@@ -118,6 +121,8 @@ public actor SharedStateWriter {
     static let artworkDeadline: Duration = .seconds(2)
 
     private var pendingSnapshot: SharedAppStateSnapshot = SharedAppStateSnapshot()
+    /// What ``pendingSnapshot`` commits under, checked at FLUSH time; `nil` = unscoped.
+    private var pendingSeal: (any SharedStateWriteSeal)?
     private var debounceTask: Task<Void, Never>?
 
     /// The flush currently running or queued, so the next one waits for it.
@@ -230,29 +235,35 @@ public actor SharedStateWriter {
     /// Schedules a debounced write of `snapshot` to the App Group stores.
     ///
     /// Rapid successive calls within ``debounceInterval`` are coalesced into a
-    /// single flush.
-    public func publish(_ snapshot: SharedAppStateSnapshot) {
+    /// single flush. With a `seal`, the flush writes only if that session is
+    /// still open WHEN IT WRITES (``SharedStateWriteSeal``).
+    public func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)? = nil) {
         guard !isSealed else { return }
         pendingSnapshot = snapshot
+        pendingSeal = seal
         scheduleDebouncedFlush()
     }
 
-    /// Updates only the goal and today's reading progress fields, preserving
-    /// all other fields from the last-published snapshot, then flushes immediately.
-    ///
-    /// Call from `DailyGoalModel.setGoal(_:)` when the goal changes without
-    /// triggering a full dashboard refresh. Uses an immediate flush (no debounce)
-    /// because goal changes are infrequent and must be reflected in widgets at once.
-    public func updateGoalState(goalMinutes: Int, progressMinutes: Int) async {
+    /// Writes the goal — and today's progress only when it was measured — and
+    /// NOTHING else, immediately. It never flushes ``pendingSnapshot``, which is
+    /// the all-defaults snapshot on a fresh launch and can be the previous
+    /// account's after a sign-out; a publish still waiting on its debounce is
+    /// updated in place instead. `lastUpdated` stays: a goal is not a snapshot.
+    public func updateGoalState(
+        goalMinutes: Int,
+        progressMinutes: Int?,
+        seal: (any SharedStateWriteSeal)? = nil
+    ) async {
         guard !isSealed else { return }
         let snapped = DailyGoalStore.tiers.min(by: { abs($0 - goalMinutes) < abs($1 - goalMinutes) })
             ?? DailyGoalStore.defaultGoalMinutes
+        let progress = progressMinutes.map { max(0, $0) }
         pendingSnapshot.dailyGoalMinutes = snapped
-        pendingSnapshot.goalProgressMinutes = max(0, progressMinutes)
-        pendingSnapshot.lastUpdated = Date()
-        debounceTask?.cancel()
-        debounceTask = nil
-        await flush()
+        if let progress {
+            pendingSnapshot.goalProgressMinutes = progress
+            pendingSnapshot.unknownFields.remove(.goalProgressMinutes)
+        }
+        await enqueue { await $0.performGoalWrite(goal: snapped, progress: progress, seal: seal) }
     }
 
     /// Bypasses the debounce and writes immediately.
@@ -262,6 +273,7 @@ public actor SharedStateWriter {
     public func publishImmediately(_ snapshot: SharedAppStateSnapshot) async {
         guard !isSealed else { return }
         pendingSnapshot = snapshot
+        pendingSeal = nil
         debounceTask?.cancel()
         debounceTask = nil
         await flush()
@@ -291,6 +303,7 @@ public actor SharedStateWriter {
         debounceTask?.cancel()
         debounceTask = nil
         pendingSnapshot = SharedAppStateSnapshot()
+        pendingSeal = nil
         isSealed = true
         for key in SharedStateKeys.all {
             defaults.removeObject(forKey: key)
@@ -354,13 +367,29 @@ public actor SharedStateWriter {
     /// deadline, `updateGoalState` — is told the App Group holds its values, or
     /// newer ones, not that a write was scheduled.
     private func flush() async {
+        await enqueue { await $0.performFlush() }
+    }
+
+    /// Runs `work` after every write already queued, and returns once it ran.
+    private func enqueue(_ work: @escaping @Sendable (SharedStateWriter) async -> Void) async {
         let previous = flushChain
         let task = Task { [weak self] in
             await previous?.value
-            await self?.performFlush()
+            guard let self else { return }
+            await work(self)
         }
         flushChain = task
         await task.value
+    }
+
+    private func performGoalWrite(goal: Int, progress: Int?, seal: (any SharedStateWriteSeal)?) {
+        guard !isSealed else { return }
+        let wrote = commitSharedStateWrite(under: seal) {
+            defaults.set(goal, forKey: SharedStateKeys.dailyGoalMinutes)
+            guard let progress else { return }
+            SharedAppStateSnapshot.writeMeasuredGoalProgress(progress, to: defaults)
+        }
+        if wrote { triggerWidgetReload() }
     }
 
     private func performFlush() async {
@@ -369,6 +398,10 @@ public actor SharedStateWriter {
         // the group the purge just reported clear.
         guard !isSealed else { return }
         var snapshot = pendingSnapshot
+        let seal = pendingSeal
+        guard seal?.isOpen() ?? true else { return }   // its session is over
+        // An unknown card is no card plus its marker, and stages no cover.
+        if snapshot.unknownFields.contains(.continueReading) { snapshot.dropContinueIdentity() }
         // The fingerprint is NOT the caller's to supply. Whatever the snapshot
         // arrived holding, what gets published is what THIS publish actually
         // put in the slot and read back out — nil when it staged nothing. A
@@ -394,9 +427,17 @@ public actor SharedStateWriter {
             artworkStore?.reclaim()
             return
         }
-        artworkStore?.retain(snapshot.continueArtworkIdentity)
-        writeToUserDefaults(snapshot)
-        writeToSwiftData(snapshot)
+        // The permit check and the write are ONE step: a session that ended
+        // while this flush waited writes nothing (W0-ENGAGE02, invariant 7).
+        let committed = commitSharedStateWrite(under: seal) {
+            artworkStore?.retain(snapshot.continueArtworkIdentity)
+            writeToUserDefaults(snapshot)
+            writeToSwiftData(snapshot)
+        }
+        guard committed else {
+            artworkStore?.reclaim()
+            return
+        }
         triggerWidgetReload()
     }
 
@@ -449,40 +490,7 @@ public actor SharedStateWriter {
     // MARK: - UserDefaults write
 
     private func writeToUserDefaults(_ snapshot: SharedAppStateSnapshot) {
-        defaults.set(snapshot.streakDays, forKey: SharedStateKeys.streakDays)
-        defaults.set(snapshot.longestStreak, forKey: SharedStateKeys.longestStreak)
-        defaults.set(snapshot.streakShieldsHeld, forKey: SharedStateKeys.streakShieldsHeld)
-        defaults.set(snapshot.streakAtRisk, forKey: SharedStateKeys.streakAtRisk)
-        defaults.set(snapshot.dueReviewCount, forKey: SharedStateKeys.dueReviewCount)
-        defaults.set(snapshot.dailyGoalMinutes, forKey: SharedStateKeys.dailyGoalMinutes)
-        defaults.set(snapshot.goalProgressMinutes, forKey: SharedStateKeys.goalProgressMinutes)
-        defaults.set(snapshot.continueBookId, forKey: SharedStateKeys.continueBookId)
-        defaults.set(snapshot.continueBookTitle, forKey: SharedStateKeys.continueBookTitle)
-        defaults.set(snapshot.continueBookCoverEmoji, forKey: SharedStateKeys.continueBookCoverEmoji)
-        defaults.set(snapshot.continueBookCoverColor, forKey: SharedStateKeys.continueBookCoverColor)
-        defaults.set(
-            snapshot.continueBookArtworkFingerprint,
-            forKey: SharedStateKeys.continueBookArtworkFingerprint
-        )
-        if let chapter = snapshot.continueChapterNumber {
-            defaults.set(chapter, forKey: SharedStateKeys.continueChapterNumber)
-        } else {
-            defaults.removeObject(forKey: SharedStateKeys.continueChapterNumber)
-        }
-        if let progress = snapshot.continueProgress {
-            defaults.set(progress, forKey: SharedStateKeys.continueProgress)
-        } else {
-            defaults.removeObject(forKey: SharedStateKeys.continueProgress)
-        }
-        defaults.set(snapshot.lastUpdated.timeIntervalSince1970, forKey: SharedStateKeys.lastUpdated)
-        // LAST, always — this is the commit. Every write above is visible to
-        // the widget process the instant it lands, so until this agrees with
-        // them the card they form is one the reader refuses.
-        if let stamp = snapshot.continueIdentityStamp {
-            defaults.set(stamp, forKey: SharedStateKeys.continueIdentityStamp)
-        } else {
-            defaults.removeObject(forKey: SharedStateKeys.continueIdentityStamp)
-        }
+        snapshot.write(to: defaults)
     }
 
     // MARK: - SwiftData write
