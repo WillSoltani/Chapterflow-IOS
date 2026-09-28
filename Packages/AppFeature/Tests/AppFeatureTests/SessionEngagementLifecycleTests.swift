@@ -212,6 +212,38 @@ struct SessionEngagementLifecycleTests {
         #expect(log.events.filter { $0 == "begin" }.count == 1)
     }
 
+    @Test("an expiry while the write waits its turn commits nothing, and ends the assertion once")
+    func anExpiryDuringTheWriteCommitsNothing() async throws {
+        let log = EventLog()
+        let group = try #require(UserDefaults(suiteName: "cf-h-\(UUID().uuidString)"))
+        let tasks = FakeBackgroundTasks(log: log, group: group)
+        let writer = HeldWriter()
+        let context = AccountContext(identity: try engagementIdentity("engage02-h"), config: makeTestValidatedConfig())
+        let owner = makeEngagementTestSessionFeatureModels(
+            scope: SessionScope(context: context),
+            model: nil,
+            engagementClient: EngagementWireClient(
+                streak: DeployedEngagementWire.streak(current: 4, lastActiveDate: "2026-09-25")
+            ),
+            sharedState: writer,
+            backgroundTasks: tasks
+        )
+
+        // The answers are in and the snapshot is with the writer, which has
+        // not committed yet (a flush ahead of it, a cover being staged).
+        owner.publishSnapshotForBackground()
+        await settleOnMain(reason: "the snapshot to reach the writer") { writer.isHolding }
+        tasks.expire()
+        writer.release()
+        await settleOnMain(reason: "the publish to resolve") {
+            if case .loading = owner.dashboard.loadState { return false }
+            return true
+        }
+
+        #expect(writer.committed == 0)
+        #expect(tasks.endCount == 1)
+    }
+
     // MARK: - M and F: the shell and the app-target presenter, by source
 
     @Test("the authenticated shell draws the session's celebrations once; the guest shell draws none")
@@ -333,6 +365,46 @@ final class EngagementWireClient: APIClientProtocol, Sendable {
         }
         return try JSONCoding.decoder.decode(T.self, from: body)
     }
+}
+
+/// A writer whose `publishNow` waits until released, then commits under the
+/// seal exactly as `SharedStateWriter.performFlush` does.
+final class HeldWriter: SharedAppStatePublishing, Sendable {
+    private struct State {
+        var waiting: CheckedContinuation<Void, Never>?
+        var committed = 0
+        var released = false
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    var isHolding: Bool { state.withLockUnchecked { $0.waiting != nil } }
+    var committed: Int { state.withLockUnchecked { $0.committed } }
+
+    func release() {
+        let waiting = state.withLockUnchecked { state -> CheckedContinuation<Void, Never>? in
+            state.released = true
+            defer { state.waiting = nil }
+            return state.waiting
+        }
+        waiting?.resume()
+    }
+
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        await withCheckedContinuation { continuation in
+            let released = state.withLockUnchecked { state -> Bool in
+                if !state.released { state.waiting = continuation }
+                return state.released
+            }
+            if released { continuation.resume() }
+        }
+        _ = seal?.commitWrite { state.withLockUnchecked { $0.committed += 1 } }
+    }
+
+    func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        await publishNow(snapshot, seal: seal)
+    }
+
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async {}
 }
 
 /// Grants every assertion, records begin/end, and lets a test expire one.
