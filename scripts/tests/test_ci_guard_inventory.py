@@ -12,7 +12,12 @@ a hand-kept list:
 
 The workflows are read with the same plain-text approach as
 `test_ci_workflow.py` (no YAML library): the files are hand-written with a fixed
-two-space layout, and a step is the block from one `      - name:` to the next.
+two-space layout, a job's keys sit at four spaces (before or after `steps:`),
+and a step is the block from one `      - ` item to the next. Whatever the
+parser cannot read as a plain key at those depths counts against the step
+(unknown is not empty); see `runnability_blockers` for what the runnability
+pin checks and the class docstring of `RunnabilityPinProbeTests` for what a
+text parser still cannot see.
 """
 
 from __future__ import annotations
@@ -53,12 +58,22 @@ DISCOVERY_COMMAND = "python3 -m unittest discover -s scripts/tests -p 'test_*.py
 PROBE_MODULE = "test_future_module.py"
 
 
+# One mapping entry as the parser read it: (key, value, stripped line). The key
+# is None when the line at that mapping's indentation is not a plain
+# `key: value` (a quoted or tagged key, `? key`, a merge key `<<`, a sequence
+# item, ...), which the pin reports rather than guesses at.
+KeyLine = tuple["str | None", str, str]
+
+
 @dataclass
 class Step:
     name: str
     body: str
     condition: str | None
     run: str
+    keys: list[KeyLine] = field(default_factory=list)
+    # The `run:` value on the key line: `|`, `>`, ... for a block scalar.
+    run_style: str = ""
 
 
 @dataclass
@@ -66,6 +81,9 @@ class Job:
     job_id: str
     header: str
     steps: list[Step] = field(default_factory=list)
+    # Every job-level key, wherever it sits among the job's keys (before or
+    # after `steps:`).
+    keys: list[KeyLine] = field(default_factory=list)
 
 
 @dataclass
@@ -73,6 +91,7 @@ class Workflow:
     path: str
     triggers: str
     jobs: dict[str, Job]
+    keys: list[KeyLine] = field(default_factory=list)
 
     @property
     def on_pull_request(self) -> bool:
@@ -126,7 +145,80 @@ def _run_text(body: str) -> str:
 
 
 def parse_workflow(path: Path) -> Workflow:
-    source = path.read_text(encoding="utf-8")
+    return parse_workflow_text(
+        path.read_text(encoding="utf-8"), str(path.relative_to(ROOT))
+    )
+
+
+KEY_LINE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+(.*))?")
+
+
+def _depth(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _is_content(line: str) -> bool:
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
+
+
+def mapping_keys(lines: list[str], indent: int) -> list[KeyLine]:
+    """The entries of a block mapping whose keys sit at `indent` spaces.
+
+    Lines indented deeper belong to a value and are skipped; a line at the
+    mapping's own indentation that is not a plain `key: value`, or a content
+    line indented less than it, is returned with a None key so the caller can
+    report it (unknown is not empty)."""
+
+    found: list[KeyLine] = []
+    for line in lines:
+        if not _is_content(line) or _depth(line) > indent:
+            continue
+        match = KEY_LINE.fullmatch(line[indent:].rstrip()) if _depth(line) == indent else None
+        if match:
+            found.append((match.group(1), (match.group(2) or "").strip(), line.strip()))
+        else:
+            found.append((None, "", line.strip()))
+    return found
+
+
+def _values(keys: list[KeyLine], name: str) -> list[str]:
+    return [value for key, value, _ in keys if key == name]
+
+
+def _parse_step(part: str) -> Step:
+    lines = part.splitlines()
+    # A step ends at the first content line shallower than its keys: a
+    # job-level key written after `steps:` is not part of the last step.
+    kept = [lines[0]]
+    stray: list[str] = []
+    for line in lines[1:]:
+        if stray or (_is_content(line) and _depth(line) < 8):
+            stray.append(line)
+        else:
+            kept.append(line)
+    # `      - key: value` opens the step with any key, not only `name:`; read
+    # it as the step's first key at the same indentation as the rest.
+    normalized = ["        " + kept[0][8:], *kept[1:]]
+    # Content between this step's keys and the next `      - ` item that is
+    # not indented as a step key is unreadable, not absent.
+    keys = mapping_keys(normalized, 8) + [
+        (None, "", line.strip()) for line in stray if _is_content(line)
+    ]
+    names = _values(keys, "name")
+    conditions = _values(keys, "if")
+    runs = _values(keys, "run")
+    return Step(
+        name=names[0] if names else kept[0].strip(),
+        body="\n".join(kept) + "\n",
+        condition=conditions[0] if conditions else None,
+        run=_run_text("\n".join(normalized)),
+        keys=keys,
+        run_style=runs[0] if runs else "",
+    )
+
+
+def parse_workflow_text(source: str, path: str) -> Workflow:
     triggers = source.split("\non:\n", 1)[1].split("\njobs:\n", 1)[0]
     jobs_text = source.split("\njobs:\n", 1)[1]
     jobs: dict[str, Job] = {}
@@ -135,26 +227,37 @@ def parse_workflow(path: Path) -> Workflow:
         if not match:
             continue
         job_id = match.group(1)
-        parts = re.split(r"(?m)^(?=      - name: )", chunk)
-        job = Job(job_id=job_id, header=parts[0])
-        for part in parts[1:]:
-            name = part.splitlines()[0].removeprefix("      - name: ").strip()
-            conditions = [
-                line.removeprefix("        if:").strip()
-                for line in part.splitlines()
-                if line.startswith("        if:")
-            ]
-            job.steps.append(
-                Step(
-                    name=name,
-                    body=part,
-                    condition=conditions[0] if conditions else None,
-                    run=_run_text(part),
-                )
+        lines = chunk.splitlines()
+        keys = mapping_keys(lines[1:], 4)
+        # The steps list runs from the (first) `    steps:` line to the next
+        # content line at job-key depth or shallower.
+        start = next(
+            (i for i, line in enumerate(lines) if line.rstrip() == "    steps:"), None
+        )
+        steps_text = ""
+        header_end = len(lines)
+        if start is not None:
+            header_end = start + 1
+            end = next(
+                (
+                    i
+                    for i in range(start + 1, len(lines))
+                    if _is_content(lines[i]) and _depth(lines[i]) <= 4
+                ),
+                len(lines),
             )
+            steps_text = "\n".join(lines[start + 1 : end]) + "\n"
+        job = Job(
+            job_id=job_id, header="\n".join(lines[:header_end]) + "\n", keys=keys
+        )
+        for part in re.split(r"(?m)^(?=      - )", steps_text)[1:]:
+            job.steps.append(_parse_step(part))
         jobs[job_id] = job
     return Workflow(
-        path=str(path.relative_to(ROOT)), triggers=triggers, jobs=jobs
+        path=path,
+        triggers=triggers,
+        jobs=jobs,
+        keys=mapping_keys(source.splitlines(), 0),
     )
 
 
@@ -267,33 +370,116 @@ def _discover_options(options: list[str]) -> dict[str, str] | None:
     return values
 
 
-def runs_python_module(run: str, module: str) -> bool:
-    """A step runs `module` by path with no argument after it, or through
-    `unittest discover` over its directory with a pattern that matches its
-    file name and no option that narrows the run; in both cases with nothing
-    after the command that could mask its exit status."""
+# A plain `NAME=value` word: no expansion, substitution, quoting residue or
+# control character that could run or end anything.
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^$`;&|<>()\\'\"]*")
+# `set` options that can only make a run stricter.
+SET_OPTIONS = re.compile(r"-[eux]+")
+# `-o NAME`, alone or after short options (`set -euo pipefail`).
+SET_OPTIONS_THEN_LONG = re.compile(r"-[eux]*o")
+SET_LONG_OPTIONS = {"errexit", "nounset", "pipefail", "xtrace"}
+
+
+def line_runs_module(line: str, module: str) -> bool:
+    """One logical line runs `module`: `python3` is the line's command (only
+    plain assignments before it, so it is not an argument of `echo`, `:` or
+    `true ||`), followed by the module path alone or a `unittest discover`
+    over its directory with a pattern that matches its file name and no
+    option that narrows the run, and nothing after it that could mask its
+    exit status."""
 
     parent = str(Path(module).parent)
     name = Path(module).name
-    for line in _logical_lines(run):
-        tokens = _tokens(line)
-        if "python3" not in tokens:
-            continue
-        at = tokens.index("python3")
-        if _control_after(tokens, at):
-            continue
-        rest = tokens[at + 1 :]
-        if rest == [module]:
-            return True
-        if rest[:3] == ["-m", "unittest", "discover"]:
-            options = _discover_options(rest[3:])
-            if options is None:
-                continue
-            start = options.get("-s", ".")
-            pattern = options.get("-p", "test*.py")
-            if start.rstrip("/") == parent and fnmatch.fnmatchcase(name, pattern):
-                return True
+    tokens = _tokens(line)
+    at = 0
+    while at < len(tokens) and ASSIGNMENT.fullmatch(tokens[at]):
+        at += 1
+    if at >= len(tokens) or tokens[at] != "python3" or _control_after(tokens, at):
+        return False
+    rest = tokens[at + 1 :]
+    if rest == [module]:
+        return True
+    if rest[:3] == ["-m", "unittest", "discover"]:
+        options = _discover_options(rest[3:])
+        if options is None:
+            return False
+        start = options.get("-s", ".")
+        pattern = options.get("-p", "test*.py")
+        return start.rstrip("/") == parent and fnmatch.fnmatchcase(name, pattern)
     return False
+
+
+def runs_python_module(run: str, module: str) -> bool:
+    """A step's run block has a line that runs `module` (see
+    `line_runs_module`). Whether the lines before it let it run is
+    `run_block_problems`."""
+
+    return any(line_runs_module(line, module) for line in _logical_lines(run))
+
+
+def is_setup_line(line: str) -> bool:
+    """A run-block line allowed before the module line: blank or a comment,
+    `set` with only options that make the shell stricter, or plain
+    assignments (optionally exported). Anything else (`exit`, `return`,
+    `true || exit`, `if`, `trap`, a heredoc, a function, a command
+    substitution, `set +e`, ...) could end, skip or swallow what follows."""
+
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return True
+    try:
+        tokens = shlex.split(stripped, comments=True)
+    except ValueError:
+        # An unbalanced quote may open a string that swallows the next lines.
+        return False
+    if not tokens:
+        return True
+    if tokens[0] == "set" and len(tokens) > 1:
+        rest = tokens[1:]
+        index = 0
+        while index < len(rest):
+            if SET_OPTIONS.fullmatch(rest[index]):
+                index += 1
+            elif (
+                SET_OPTIONS_THEN_LONG.fullmatch(rest[index])
+                and index + 1 < len(rest)
+                and rest[index + 1] in SET_LONG_OPTIONS
+            ):
+                index += 2
+            else:
+                return False
+        return True
+    if tokens[0] == "export":
+        tokens = tokens[1:]
+    return bool(tokens) and all(ASSIGNMENT.fullmatch(token) for token in tokens)
+
+
+def run_block_problems(step: Step, module: str) -> list[str]:
+    """Why the lines of a step's run block may keep `module` from running:
+    a folded scalar (`>`) with more than one line, which the runner receives
+    joined into one command, or any line before the first module line that is
+    not a setup line. The step's shell is `bash -e` or `sh -e` (see
+    `step_blockers`), so a failing module line ends the step and lines after
+    it cannot mask its status."""
+
+    lines = [line for line in _logical_lines(step.run) if _tokens(line)]
+    problems = []
+    if step.run_style.startswith(">") and len(lines) > 1:
+        problems.append(
+            f"step {step.name!r} folds a multi-line run block into one command"
+        )
+    for position, line in enumerate(lines):
+        if line_runs_module(line, module):
+            before = [
+                other.strip() for other in lines[:position] if not is_setup_line(other)
+            ]
+            if before:
+                problems.append(
+                    f"step {step.name!r} runs {before} before the module line, "
+                    "which can end or skip the step first"
+                )
+            return problems
+    return [*problems, f"step {step.name!r} has no line that runs {module}"]
 
 
 def path_filter_matches(paths: list[str] | None, module: str) -> bool:
@@ -330,9 +516,120 @@ def module_runs_on_pull_requests(module: str, candidates: list[Workflow]) -> boo
 RUNS_AFTER_A_FAILURE = ("${{ !cancelled() }}", "${{ always() }}")
 
 
-def _job_condition(job: Job) -> str | None:
-    match = re.search(r"(?m)^    if: (.+)$", job.header)
-    return match.group(1).strip() if match else None
+# Job-level keys that cannot stop a job's steps from running on a pull
+# request. Absent on purpose: `if` (a condition), `continue-on-error` (a red
+# job reads green), `defaults` (a default shell can run nothing), `uses` /
+# `with` / `secrets` (a reusable-workflow call has no steps here) and
+# `environment` (protection rules can hold the job), plus anything unknown.
+JOB_KEYS = frozenset(
+    {
+        "name",
+        "runs-on",
+        "needs",
+        "timeout-minutes",
+        "steps",
+        "permissions",
+        "env",
+        "concurrency",
+        "strategy",
+        "outputs",
+    }
+)
+# Step-level keys the pin reads. Absent on purpose: `continue-on-error`.
+STEP_KEYS = frozenset(
+    {
+        "name",
+        "id",
+        "if",
+        "uses",
+        "with",
+        "run",
+        "working-directory",
+        "shell",
+        "env",
+        "timeout-minutes",
+    }
+)
+# GitHub runs these as `bash -e` / `sh -e` (`bash --noprofile --norc -eo
+# pipefail` for an explicit `bash`), so a failing command ends the step. A
+# step without `shell:` uses `bash -e` on macOS and Linux runners.
+SHELLS = frozenset({"bash", "sh"})
+# Top-level keys that cannot stop a job from running. Absent: `defaults`.
+WORKFLOW_KEYS = frozenset(
+    {"name", "run-name", "on", "permissions", "concurrency", "env", "jobs"}
+)
+
+
+def job_conditions(job: Job) -> list[str]:
+    """Every job-level `if:` value, wherever it sits among the job's keys."""
+
+    return _values(job.keys, "if")
+
+
+def _key_problems(where: str, keys: list[KeyLine], allowed: frozenset[str]) -> list[str]:
+    problems = []
+    seen: set[str] = set()
+    for key, value, raw in keys:
+        if key is None:
+            problems.append(f"{where} has a line the pin cannot read as a key: {raw!r}")
+            continue
+        if key in seen:
+            problems.append(f"{where} repeats the key {key!r}")
+        seen.add(key)
+        if key == "if" and "if" not in allowed:
+            problems.append(f"{where} has a condition: if: {value}")
+        elif key not in allowed:
+            problems.append(f"{where} has the key {key!r}, which the pin does not accept")
+    return problems
+
+
+def _needs(job: Job) -> list[str | None]:
+    """The jobs `job` needs; None for a `needs:` value the parser cannot read."""
+
+    needed: list[str | None] = []
+    for value in _values(job.keys, "needs"):
+        listed = re.fullmatch(
+            r"\[\s*([A-Za-z0-9_-]+(?:\s*,\s*[A-Za-z0-9_-]+)*)?\s*\]", value
+        )
+        if listed:
+            items = (listed.group(1) or "").split(",")
+            needed.extend(item.strip() for item in items if item.strip())
+        elif re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            needed.append(value)
+        else:
+            needed.append(None)
+    return needed
+
+
+def workflow_blockers(workflow: Workflow) -> list[str]:
+    return _key_problems(f"workflow {workflow.path}", workflow.keys, WORKFLOW_KEYS)
+
+
+def job_blockers(workflow: Workflow, job: Job, seen: frozenset[str] = frozenset()) -> list[str]:
+    """Why `job` might not run on a pull request: a condition anywhere among
+    its keys, a key outside JOB_KEYS, a line the parser cannot read as a key,
+    or a job it needs that has any of these (a skipped job skips every job
+    that needs it). A needed job that fails turns the run red, so it is not a
+    silent skip."""
+
+    problems = _key_problems(f"job {job.job_id}", job.keys, JOB_KEYS)
+    for upstream in _needs(job):
+        if upstream is None:
+            problems.append(f"job {job.job_id} has a needs: value the pin cannot read")
+        elif upstream not in workflow.jobs:
+            problems.append(
+                f"job {job.job_id} needs {upstream!r}, which the workflow does not define"
+            )
+        elif upstream in seen or upstream == job.job_id:
+            problems.append(f"job {job.job_id} needs {upstream!r} in a cycle")
+        else:
+            problems.extend(
+                f"needed job {upstream}: {problem}"
+                for problem in job_blockers(
+                    workflow, workflow.jobs[upstream], seen | {job.job_id}
+                )
+            )
+    return problems
 
 
 def never_runs(condition: str | None) -> bool:
@@ -347,19 +644,22 @@ def never_runs(condition: str | None) -> bool:
     return any(part.strip() == "false" for part in body.split("&&"))
 
 
-def step_blockers(job: Job, index: int) -> list[str]:
-    """Why step `index` of `job` might not run its test module on a pull
-    request: any condition on its job, any condition on the step other than an
-    always-run one (a condition can restrict the step to a schedule, to a
-    failure, or to nothing at all), or an earlier step in the job that runs a
-    test module (and so can fail) while this step keeps the implicit
-    `success()` condition."""
+def step_blockers(job: Job, index: int, module: str) -> list[str]:
+    """Why step `index` of `job` might not run `module` on a pull request: any
+    condition on the step other than an always-run one (a condition can
+    restrict the step to a schedule, to a failure, or to nothing at all), a
+    step key outside STEP_KEYS or a line the parser cannot read as a key, a
+    shell other than bash or sh, a run block that can end or skip before the
+    module line, or an earlier step in the job that runs a test module (and so
+    can fail) while this step keeps the implicit `success()` condition. The
+    job's own conditions are `job_blockers`."""
 
     step = job.steps[index]
-    blockers = []
-    job_condition = _job_condition(job)
-    if job_condition is not None:
-        blockers.append(f"job {job.job_id} has a condition: if: {job_condition}")
+    blockers = _key_problems(f"step {step.name!r}", step.keys, STEP_KEYS)
+    for shell in _values(step.keys, "shell"):
+        if shell not in SHELLS:
+            blockers.append(f"step {step.name!r} runs under shell: {shell}")
+    blockers.extend(run_block_problems(step, module))
     if never_runs(step.condition):
         blockers.append(f"step {step.name!r} has a constant-false condition")
     elif step.condition is not None and step.condition not in RUNS_AFTER_A_FAILURE:
@@ -370,7 +670,7 @@ def step_blockers(job: Job, index: int) -> list[str]:
     earlier = [
         other.name
         for other in job.steps[:index]
-        if any(runs_python_module(other.run, module) for module in python_test_modules())
+        if any(runs_python_module(other.run, test) for test in python_test_modules())
     ]
     if earlier and step.condition is None:
         blockers.append(
@@ -378,6 +678,30 @@ def step_blockers(job: Job, index: int) -> list[str]:
             f"test step fails: {earlier}"
         )
     return blockers
+
+
+def runnability_blockers(workflow: Workflow, job: Job, index: int, module: str) -> list[str]:
+    """Everything that might keep step `index` of `job` from running
+    `module` on a pull request, at workflow, job and step level."""
+
+    return [
+        *workflow_blockers(workflow),
+        *job_blockers(workflow, job),
+        *step_blockers(job, index, module),
+    ]
+
+
+def runnable_steps(
+    module: str, candidates: list[Workflow]
+) -> list[tuple[Workflow, Job, int]]:
+    """The pull-request steps that run `module` with nothing that might stop
+    them."""
+
+    return [
+        (workflow, job, index)
+        for workflow, job, index in module_steps_on_pull_requests(module, candidates)
+        if not runnability_blockers(workflow, job, index, module)
+    ]
 
 
 class GuardInventoryTests(unittest.TestCase):
@@ -454,9 +778,9 @@ class GuardInventoryTests(unittest.TestCase):
                 Step("third", "", "${{ !cancelled() }}", f"python3 {second}"),
             ],
         )
-        self.assertEqual(step_blockers(job, 0), [])
-        self.assertEqual(len(step_blockers(job, 1)), 1)
-        self.assertEqual(step_blockers(job, 2), [])
+        self.assertEqual(step_blockers(job, 0, first), [])
+        self.assertEqual(len(step_blockers(job, 1, second)), 1)
+        self.assertEqual(step_blockers(job, 2, second), [])
         # A condition that is not an always-run one blocks even the first test
         # step of a job, and any condition on the job blocks every step in it.
         for condition in (
@@ -470,21 +794,23 @@ class GuardInventoryTests(unittest.TestCase):
                 header="  probe:\n",
                 steps=[Step("first", "", condition, f"python3 {first}")],
             )
-            self.assertEqual(len(step_blockers(gated, 0)), 1, condition)
+            self.assertEqual(len(step_blockers(gated, 0, first)), 1, condition)
         for condition in RUNS_AFTER_A_FAILURE:
             always = Job(
                 job_id="probe",
                 header="  probe:\n",
                 steps=[Step("first", "", condition, f"python3 {first}")],
             )
-            self.assertEqual(step_blockers(always, 0), [], condition)
+            self.assertEqual(step_blockers(always, 0, first), [], condition)
         for condition in ("${{ github.event_name == 'schedule' }}", "${{ always() }}"):
-            conditional_job = Job(
-                job_id="probe",
-                header=f"  probe:\n    runs-on: macos-15\n    if: {condition}\n",
-                steps=[Step("first", "", None, f"python3 {first}")],
+            workflow = _probe_workflow(
+                f"    runs-on: macos-15\n    if: {condition}\n"
+                + PROBE_STEPS
+                + f"      - name: first\n        run: python3 {first}\n"
             )
-            self.assertEqual(len(step_blockers(conditional_job, 0)), 1, condition)
+            conditional_job = workflow.jobs["probe"]
+            self.assertEqual(len(job_blockers(workflow, conditional_job)), 1, condition)
+            self.assertEqual(step_blockers(conditional_job, 1, first), [], condition)
 
     def test_every_guard_script_is_wired_or_declared_manual(self) -> None:
         manual = self.inventory["manual_only"]
@@ -532,8 +858,9 @@ class GuardInventoryTests(unittest.TestCase):
     def test_cheap_ratchets_are_required_steps(self) -> None:
         plan_job = self.required.jobs["plan"]
         # The plan job runs on every event and every plan (docs-only included);
-        # an `if:` on it or on the step would let the planner skip the ratchet.
-        self.assertNotRegex(plan_job.header, r"(?m)^    if:")
+        # an `if:` on it (among any of its keys) or on the step would let the
+        # planner skip the ratchet.
+        self.assertEqual(job_blockers(self.required, plan_job), [])
         needs = re.search(r"(?m)^    needs: \[(.*)\]$", self.required.jobs["required"].header)
         self.assertIsNotNone(needs)
         aggregated = [item.strip() for item in needs.group(1).split(",")]
@@ -549,8 +876,8 @@ class GuardInventoryTests(unittest.TestCase):
                 self.assertEqual(steps[0].run.strip(), script)
 
         scheduled = self.required.jobs["scheduled-guards"]
-        self.assertIn(f"    if: {SCHEDULED_JOB_CONDITION}", scheduled.header)
-        self.assertNotIn("continue-on-error", scheduled.header)
+        self.assertEqual(job_conditions(scheduled), [SCHEDULED_JOB_CONDITION])
+        self.assertNotIn("continue-on-error", [key for key, _, _ in scheduled.keys])
         self.assertIn("scheduled-guards", aggregated)
         for script in SCHEDULED_GUARDS:
             with self.subTest(script=script):
@@ -572,9 +899,8 @@ class GuardInventoryTests(unittest.TestCase):
         # whenever a job in its `needs:` fails or is skipped, and a skipped
         # required check does not block a merge: CI / Required fails open.
         required = self.required.jobs["required"]
-        conditions = re.findall(r"(?m)^    if: (.+)$", required.header)
-        self.assertEqual(conditions, ["${{ always() }}"])
-        self.assertNotIn("continue-on-error", required.header)
+        self.assertEqual(job_conditions(required), ["${{ always() }}"])
+        self.assertNotIn("continue-on-error", [key for key, _, _ in required.keys])
         verify = [step for step in required.steps if step.name == "Verify every planned result"]
         self.assertEqual(len(verify), 1)
         self.assertIsNone(verify[0].condition)
@@ -625,7 +951,10 @@ class GuardInventoryTests(unittest.TestCase):
         for module in modules:
             with self.subTest(runnable=module):
                 steps = module_steps_on_pull_requests(module, self.workflows)
-                reasons = [step_blockers(job, index) for _, job, index in steps]
+                reasons = [
+                    runnability_blockers(workflow, job, index, module)
+                    for workflow, job, index in steps
+                ]
                 self.assertTrue(
                     any(not blockers for blockers in reasons),
                     f"{module}: no step that runs it can run: {reasons}",
@@ -654,6 +983,232 @@ class GuardInventoryTests(unittest.TestCase):
                     module_runs_on_pull_requests(probe, [self.required]),
                     f"{REQUIRED_WORKFLOW} discovery would not run {probe}",
                 )
+
+
+CONTRACT_WORKFLOW = ".github/workflows/contract-drift.yml"
+CONTRACT_MODULE = "scripts/contracts/test_compare_native_contract_surface.py"
+CONTRACT_RUN_LINE = f"        run: python3 {CONTRACT_MODULE}\n"
+
+
+def _probe_workflow(job_body: str, preamble: str = "") -> Workflow:
+    """A minimal pull-request workflow with one job, `probe`."""
+
+    return parse_workflow_text(
+        "name: probe\n"
+        + preamble
+        + "on:\n  pull_request:\n\njobs:\n  probe:\n"
+        + job_body,
+        ".github/workflows/probe.yml",
+    )
+
+
+PROBE_STEPS = (
+    "    steps:\n"
+    "      - name: Check out\n"
+    "        uses: actions/checkout@v4\n"
+)
+PROBE_JOB = (
+    "    runs-on: ubuntu-latest\n"
+    + PROBE_STEPS
+    + "      - name: Run module\n"
+    + CONTRACT_RUN_LINE
+)
+
+
+class RunnabilityPinProbeTests(unittest.TestCase):
+    """The invariant-9 runnability pin, run against workflow text that differs
+    from a runnable one by one edit that stops the module from running.
+
+    What the pin reads: workflow, job and step keys at their depths in any
+    order (a key it cannot read, or one outside its allowlists, blocks); a
+    job condition anywhere among the job's keys, and in any job it needs;
+    step conditions; the step shell; and the run-block lines before the
+    module line (only `set` options that make the shell stricter and plain
+    assignments may precede it).
+
+    What a text parser still cannot see, so the pin does not claim it:
+    values under `env:` at any level (`BASH_ENV`, `BASH_FUNC_*`, `PYTHONPATH`
+    with a `sitecustomize`), and a plain `NAME=value` setup line or command
+    prefix that sets one of those; anything an earlier step writes to
+    `$GITHUB_ENV`, `$GITHUB_PATH` or the checkout (including the module file);
+    `pull_request` filters other than `paths` (`branches`, `types`,
+    `paths-ignore`); `strategy`, `runs-on` and `timeout-minutes` values; what
+    the module does once started (a skipped test class, an early
+    `sys.exit(0)`); and YAML the fixed layout does not use (aliases inside a
+    value, flow-style jobs or steps, other indentation), which fails closed
+    only where it moves a key or step out of the depths the parser reads.
+    """
+
+    def assert_runnable(self, workflow: Workflow, label: str) -> None:
+        self.assertTrue(runnable_steps(CONTRACT_MODULE, [workflow]), label)
+
+    def assert_blocked(self, workflow: Workflow, label: str) -> None:
+        # Either no step runs the module (the pin then reports it missing) or
+        # every step that does has a blocker.
+        self.assertEqual(runnable_steps(CONTRACT_MODULE, [workflow]), [], label)
+
+    def test_committed_contract_workflow_is_runnable(self) -> None:
+        # Control: the committed text passes, so a blocked probe below is the
+        # edit's doing and not the parser's.
+        source = (ROOT / CONTRACT_WORKFLOW).read_text(encoding="utf-8")
+        workflow = parse_workflow_text(source, CONTRACT_WORKFLOW)
+        for module in (
+            "scripts/contracts/test_generate_ios_native_inventory.py",
+            "scripts/contracts/test_verify_ios_incremental_contract_drift.py",
+            CONTRACT_MODULE,
+        ):
+            with self.subTest(module=module):
+                self.assertTrue(runnable_steps(module, [workflow]), module)
+        self.assert_runnable(_probe_workflow(PROBE_JOB), "minimal probe job")
+
+    def test_job_condition_after_steps_blocks(self) -> None:
+        # The reproduction from the round-2 review: a job-level `if:` appended
+        # after the job's steps list. actionlint accepts it and a YAML loader
+        # reads it as the job condition.
+        source = (ROOT / CONTRACT_WORKFLOW).read_text(encoding="utf-8")
+        mutated = source.rstrip("\n") + "\n    if: ${{ github.event_name == 'schedule' }}\n"
+        workflow = parse_workflow_text(mutated, CONTRACT_WORKFLOW)
+        self.assert_blocked(workflow, "job if after steps")
+
+    def test_exit_before_the_module_line_in_the_committed_workflow_blocks(self) -> None:
+        source = (ROOT / CONTRACT_WORKFLOW).read_text(encoding="utf-8")
+        self.assertEqual(source.count(CONTRACT_RUN_LINE), 1)
+        mutated = source.replace(
+            CONTRACT_RUN_LINE,
+            f"        run: |\n          exit 0\n          python3 {CONTRACT_MODULE}\n",
+        )
+        workflow = parse_workflow_text(mutated, CONTRACT_WORKFLOW)
+        self.assert_blocked(workflow, "exit before the module line")
+
+    def test_job_condition_in_any_key_position_blocks(self) -> None:
+        condition = "${{ github.event_name == 'schedule' }}"
+        variants = {
+            "first key": f"    if: {condition}\n" + PROBE_JOB,
+            "between steps and runs-on": (
+                "    runs-on: ubuntu-latest\n"
+                f"    if: {condition}\n"
+                + PROBE_STEPS
+                + "      - name: Run module\n"
+                + CONTRACT_RUN_LINE
+            ),
+            "after steps": PROBE_JOB + f"    if: {condition}\n",
+            "after steps, then more keys": (
+                PROBE_JOB + f"    if: {condition}\n    timeout-minutes: 5\n"
+            ),
+            "quoted key": PROBE_JOB + f'    "if": {condition}\n',
+            "block scalar": PROBE_JOB + f"    if: >-\n      {condition}\n",
+            "value on next line": PROBE_JOB + f"    if:\n      {condition}\n",
+            "merge key": PROBE_JOB + "    <<: *gated\n",
+            "job continue-on-error": PROBE_JOB + "    continue-on-error: true\n",
+            "job default shell": PROBE_JOB + "    defaults:\n      run:\n        shell: true {0}\n",
+        }
+        for label, body in variants.items():
+            with self.subTest(label=label):
+                self.assert_blocked(_probe_workflow(body), label)
+
+    def test_upstream_job_condition_blocks(self) -> None:
+        # A job skipped by its condition skips every job that needs it.
+        body = (
+            PROBE_JOB.replace(
+                "    runs-on: ubuntu-latest\n",
+                "    runs-on: ubuntu-latest\n    needs: [gate]\n",
+            )
+            + "  gate:\n"
+            "    runs-on: ubuntu-latest\n"
+            + PROBE_STEPS
+            + "    if: ${{ github.event_name == 'schedule' }}\n"
+        )
+        self.assert_blocked(_probe_workflow(body), "needs a conditional job")
+        self.assert_blocked(
+            _probe_workflow(
+                PROBE_JOB.replace(
+                    "    runs-on: ubuntu-latest\n",
+                    "    runs-on: ubuntu-latest\n    needs: [missing]\n",
+                )
+            ),
+            "needs a job the workflow does not define",
+        )
+
+    def test_step_shape_that_skips_the_module_blocks(self) -> None:
+        run_step = "      - name: Run module\n" + CONTRACT_RUN_LINE
+        variants = {
+            "condition as the step's first key": (
+                "      - if: ${{ false }}\n"
+                "        name: Run module\n"
+                + CONTRACT_RUN_LINE
+            ),
+            "condition after run": (
+                run_step + "        if: ${{ github.event_name == 'schedule' }}\n"
+            ),
+            "quoted condition key": run_step + "        'if': ${{ false }}\n",
+            "step continue-on-error": run_step + "        continue-on-error: true\n",
+            "shell that runs nothing": run_step + "        shell: true {0}\n",
+            "step merge key": run_step + "        <<: *skip\n",
+            "step key at sequence-item depth": run_step + "      if: ${{ false }}\n",
+        }
+        for label, step in variants.items():
+            with self.subTest(label=label):
+                body = "    runs-on: ubuntu-latest\n" + PROBE_STEPS + step
+                self.assert_blocked(_probe_workflow(body), label)
+
+    def test_workflow_default_shell_blocks(self) -> None:
+        self.assert_blocked(
+            _probe_workflow(
+                PROBE_JOB, preamble="defaults:\n  run:\n    shell: true {0}\n"
+            ),
+            "workflow default shell",
+        )
+
+    def test_run_block_that_can_skip_the_module_blocks(self) -> None:
+        module_line = f"python3 {CONTRACT_MODULE}"
+        literal = {
+            "exit before": ["exit 0", module_line],
+            "exit after set -e": ["set -e", "exit 0", module_line],
+            "return before": ["return 0", module_line],
+            "true-or-exit before": ["true || exit 0", module_line],
+            "conditional exit before": ["[ -n \"$SKIP\" ] && exit 0", module_line],
+            "if false wrapper": ["if false; then", f"  {module_line}", "fi"],
+            "set +e before": ["set +e", module_line],
+            "exit trap before": ["trap 'exit 0' EXIT", module_line],
+            "heredoc swallows it": ["cat <<'EOF'", module_line, "EOF"],
+            "function never called": ["run() {", f"  {module_line}", "}"],
+            "assignment with command": ["X=$(exit 0)", module_line],
+            "assignment then exit": ["X=1; exit 0", module_line],
+        }
+        same_line = {
+            "true-or on the line": f"true || {module_line}",
+            "false-and on the line": f"false && {module_line}",
+            "echoed": f"echo {module_line}",
+            "colon builtin": f": {module_line}",
+            "exit then module on one line": f"exit 0; {module_line}",
+        }
+        for label, lines in literal.items():
+            block = "".join(f"          {line}\n" for line in lines)
+            body = PROBE_JOB.replace(CONTRACT_RUN_LINE, "        run: |\n" + block)
+            with self.subTest(label=label):
+                self.assert_blocked(_probe_workflow(body), label)
+        for label, line in same_line.items():
+            body = PROBE_JOB.replace(CONTRACT_RUN_LINE, f"        run: {line}\n")
+            with self.subTest(label=label):
+                self.assert_blocked(_probe_workflow(body), label)
+        # A folded scalar joins its lines into one command: `set -e python3 m`
+        # sets positional parameters and runs nothing.
+        folded = PROBE_JOB.replace(
+            CONTRACT_RUN_LINE,
+            "        run: >\n          set -e\n          " + module_line + "\n",
+        )
+        self.assert_blocked(_probe_workflow(folded), "folded run block")
+
+        # Setup lines that cannot skip the module still pass.
+        for label, lines in {
+            "set -euo pipefail": ["set -euo pipefail", module_line],
+            "plain assignments": ["export FOO=bar", "BAZ=qux", module_line],
+            "comment and blank": ["# why", "", module_line],
+        }.items():
+            block = "".join(f"          {line}\n" if line else "\n" for line in lines)
+            body = PROBE_JOB.replace(CONTRACT_RUN_LINE, "        run: |\n" + block)
+            with self.subTest(allowed=label):
+                self.assert_runnable(_probe_workflow(body), label)
 
 
 if __name__ == "__main__":
