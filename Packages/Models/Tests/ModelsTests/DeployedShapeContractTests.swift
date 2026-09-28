@@ -185,23 +185,103 @@ struct DeployedStreakShapeTests {
     }
 }
 
-// Provenance: app/app/api/book/me/dashboard/route.ts:130-147.
+// Provenance: app/app/api/book/me/dashboard/route.ts:119-148 (the body),
+// dashboard-partial.ts:27-34,60-73 (warnings), _lib/book-metrics-repo.ts:133-159
+// and _lib/types.ts:728-734 (readingDays rows), _lib/book-state-repo.ts:95,174
+// (bookStates/chapterStates are arrays). Deployed backend ef6f6a7ee.
 @Suite("Deployed shape — GET /book/me/dashboard (web aggregate)")
 struct DeployedDashboardShapeTests {
 
+    private static func aggregate(
+        settings: String = #"{"privacy":{"saveReadingHistory":true}}"#,
+        readingDays: String? = #"[{"userId":"u-1","dayKey":"2026-09-26","totalActiveMs":720000,"updatedAt":"2026-09-26T14:02:00.000Z","lastActivityAt":"2026-09-26T14:02:00.000Z"}]"#,
+        partial: String = "false",
+        warnings: String = "[]",
+        extra: String = ""
+    ) -> String {
+        let days = readingDays.map { #""readingDays":\#($0),"# } ?? ""
+        return #"""
+        {"catalog":[],"entitlement":{"plan":"FREE"},"profile":null,"settings":\#(settings),
+         "progress":[{"bookId":"a"},{"bookId":"b"}],"bookStates":[],"chapterStates":[],"saved":[],
+         \#(days)"badgeAwards":[],"insightPointsBalance":140,"partial":\#(partial),"warnings":\#(warnings)\#(extra)}
+        """#
+    }
+
     @Test("the web homepage aggregate synthesizes an iOS Dashboard")
     func aggregateSynthesizes() throws {
-        let payload = #"""
-        {"catalog":[],"entitlement":null,"profile":null,"settings":null,
-         "progress":[{"bookId":"a"},{"bookId":"b"}],
-         "bookStates":{},"chapterStates":{},"saved":[],
-         "readingDays":[],"badgeAwards":[],"insightPointsBalance":140,
-         "partial":false,"warnings":[]}
-        """#
-        let response = try decode(DashboardResponse.self, payload)
+        let response = try decode(DashboardResponse.self, Self.aggregate(readingDays: "[]"))
         #expect(response.dashboard.flowPoints == 140)   // ← insightPointsBalance
         #expect(response.dashboard.booksStarted == 2)   // ← progress count
-        #expect(response.dashboard.currentStreak == 0)  // overlaid by /me/streak
+        // What replaced the old `currentStreak == 0` pin: the aggregate has no
+        // streak, so that counter is an adapter placeholder no engagement
+        // surface reads. What IS the server's is the reading record — here an
+        // empty one the server vouched for, which is "no reading", not unknown.
+        #expect(response.dashboard.readingHistory == .recorded([]))
+    }
+
+    @Test("readingDays totals become whole minutes per server day key")
+    func deployedAggregateReadingDaysDecode() throws {
+        let response = try decode(DashboardResponse.self, Self.aggregate())
+        let history = try #require(response.dashboard.readingHistory)
+        #expect(history == .recorded([DashboardReadingDay(dayKey: "2026-09-26", totalActiveMs: 720_000)]))
+        #expect(history.minutes(onDayKey: "2026-09-26") == 12)   // 720000 ms → 12
+        #expect(history.minutes(onDayKey: "2026-09-25") == 0)    // no row: none recorded
+        // Rounded down, but any recorded time is at least one minute.
+        let short = DashboardReadingHistory.recorded([
+            DashboardReadingDay(dayKey: "2026-09-26", totalActiveMs: 1),
+            DashboardReadingDay(dayKey: "2026-09-27", totalActiveMs: 119_999),
+        ])
+        #expect(short.minutes(onDayKey: "2026-09-26") == 1)
+        #expect(short.minutes(onDayKey: "2026-09-27") == 1)
+    }
+
+    @Test("a failed read or an opted-out history is unknown, never zero")
+    func withheldReadingDaysAreUnknown() throws {
+        let failed = try decode(DashboardResponse.self, Self.aggregate(
+            readingDays: "[]", partial: "true", warnings: #"["readingDays"]"#
+        ))
+        #expect(failed.dashboard.readingHistory == .withheld(.readFailed))
+        #expect(failed.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == nil)
+
+        let partialWithoutList = try decode(DashboardResponse.self, Self.aggregate(
+            readingDays: "[]", partial: "true", warnings: "null"
+        ))
+        #expect(partialWithoutList.dashboard.readingHistory == .withheld(.readFailed))
+
+        let optedOut = try decode(DashboardResponse.self, Self.aggregate(
+            settings: #"{"privacy":{"saveReadingHistory":false}}"#, readingDays: "[]"
+        ))
+        #expect(optedOut.dashboard.readingHistory == .withheld(.historyOff))
+        #expect(optedOut.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == nil)
+
+        // `settings: null` is the route's default (true, route.ts:129): the
+        // days it sent are the record. So is a failed settings read alone.
+        let unknownPreference = try decode(DashboardResponse.self, Self.aggregate(
+            settings: "null", partial: "true", warnings: #"["settings"]"#
+        ))
+        #expect(unknownPreference.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == 12)
+
+        // No readingDays key at all: the body said nothing.
+        let silent = try decode(DashboardResponse.self, Self.aggregate(readingDays: nil))
+        #expect(silent.dashboard.readingHistory == nil)
+    }
+
+    @Test("W2-BE-READING-DAY's additive fields still decode and are not read")
+    func additiveReadingDayFieldsAreTolerated() throws {
+        let body = Self.aggregate(
+            readingDays: #"[{"userId":"u-1","dayKey":"2026-09-26","totalActiveMs":720000,"updatedAt":"x","timezone":"America/Toronto"}]"#,
+            extra: #","readingDayTimezone":"America/Toronto","readingDayToday":"2026-09-26","todayReadingMinutes":null"#
+        )
+        let response = try decode(DashboardResponse.self, body)
+        #expect(response.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == 12)
+    }
+
+    @Test("the reading record survives the disk cache round trip")
+    func readingHistoryRoundTrips() throws {
+        let response = try decode(DashboardResponse.self, Self.aggregate())
+        let data = try JSONEncoder().encode(response)
+        let cached = try JSONDecoder.chapterFlow.decode(DashboardResponse.self, from: data)
+        #expect(cached.dashboard.readingHistory == response.dashboard.readingHistory)
     }
 
     @Test("the canonical {dashboard:{…}} shape still decodes")
@@ -215,6 +295,8 @@ struct DeployedDashboardShapeTests {
         let response = try decode(DashboardResponse.self, payload)
         #expect(response.dashboard.currentStreak == 3)
         #expect(response.dashboard.dueReviewCount == 6)
+        // The canonical shape carries no reading days: minutes are unknown.
+        #expect(response.dashboard.readingHistory == nil)
     }
 }
 
