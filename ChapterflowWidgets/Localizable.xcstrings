@@ -512,7 +512,7 @@
       }
     },
     "Start Reading" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "Widget extension: name and title of the Start Reading control (Control Center, Lock Screen, Action button) and of its App Intent, which opens ChapterFlow. Imperative, short enough for a control tile.",
       "localizations" : {
         "en" : {
           "stringUnit" : {

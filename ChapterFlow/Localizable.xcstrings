@@ -361,6 +361,16 @@
         }
       }
     },
+    "%@: minutes not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: minutes not available"
+          }
+        }
+      }
+    },
     "%@: no reading" : {
       "localizations" : {
         "en" : {
@@ -3115,6 +3125,16 @@
         }
       }
     },
+    "Daily goal complete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily goal complete."
+          }
+        }
+      }
+    },
     "Daily goal complete. Great reading today!" : {
       "localizations" : {
         "en" : {
@@ -3222,6 +3242,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Day"
+          }
+        }
+      }
+    },
+    "Days are counted in UTC." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Days are counted in UTC."
           }
         }
       }
@@ -4869,6 +4899,16 @@
         }
       }
     },
+    "Goal: %lld min" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goal: %lld min"
+          }
+        }
+      }
+    },
     "Got a friend's code?" : {
       "localizations" : {
         "en" : {
@@ -5878,6 +5918,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Minutes"
+          }
+        }
+      }
+    },
+    "Minutes are counted by UTC day, which isn't your date right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minutes are counted by UTC day, which isn't your date right now."
           }
         }
       }
@@ -7725,6 +7775,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading appearance"
+          }
+        }
+      }
+    },
+    "Reading history is off, so reading minutes aren't recorded." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading history is off, so reading minutes aren't recorded."
           }
         }
       }
@@ -9654,16 +9714,6 @@
         }
       }
     },
-    "Streak: ^[%lld day](inflect: true)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Streak: ^[%lld day](inflect: true)"
-          }
-        }
-      }
-    },
     "Submit" : {
       "localizations" : {
         "en" : {
@@ -10601,6 +10651,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today's Goal"
+          }
+        }
+      }
+    },
+    "Today's reading: %lld of %lld minutes. %lld percent complete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: %1$lld of %2$lld minutes. %3$lld percent complete."
+          }
+        }
+      }
+    },
+    "Today's reading: not available. Goal: %lld minutes." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: not available. Goal: %lld minutes."
           }
         }
       }
@@ -11826,6 +11896,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your reading achievements and reminders will appear here."
+          }
+        }
+      }
+    },
+    "Your reading minutes couldn't be loaded right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your reading minutes couldn't be loaded right now."
           }
         }
       }
