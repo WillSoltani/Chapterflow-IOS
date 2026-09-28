@@ -53,3 +53,25 @@ struct SessionPermitWriteSeal: SharedStateWriteSeal {
         (try? permit.commit(ticket) { write() }) != nil
     }
 }
+
+/// A session seal inside a deadline: the write commits only while BOTH are
+/// open, and closing either one stops a write that has not started.
+///
+/// The deadline is the background time iOS granted a background publish
+/// (W0-ENGAGE02, invariant 9). When it expires the window is invalidated, and
+/// because the window's commit encloses the session's, a write already running
+/// finishes whole and nothing starts afterwards — nothing partial is written.
+struct WindowedWriteSeal: SharedStateWriteSeal {
+    let session: SessionPermitWriteSeal
+    let window: SessionPermitWriteSeal
+
+    func isOpen() -> Bool {
+        window.isOpen() && session.isOpen()
+    }
+
+    func commitWrite(_ write: () -> Void) -> Bool {
+        var wrote = false
+        _ = window.commitWrite { wrote = session.commitWrite(write) }
+        return wrote
+    }
+}

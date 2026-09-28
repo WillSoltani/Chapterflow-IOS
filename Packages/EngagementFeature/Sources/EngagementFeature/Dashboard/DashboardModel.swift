@@ -70,6 +70,15 @@ public final class DashboardModel {
         beginLoad()
     }
 
+    /// Produces the App Group snapshot inside `window` — the background time
+    /// the session owner holds for it — and returns once the write has
+    /// committed, or once nothing more can be written because `window` closed
+    /// (W0-ENGAGE02, invariant 9).
+    public func publishSnapshot(within window: SessionWorkPermit) async {
+        loadSlot.cancel()
+        await performFetch(forceRefresh: false, window: window)
+    }
+
     // MARK: - Internal
 
     private func beginLoad() {
@@ -78,9 +87,11 @@ public final class DashboardModel {
         }
     }
 
-    private func performFetch(forceRefresh: Bool) async {
+    private func performFetch(forceRefresh: Bool, window: SessionWorkPermit? = nil) async {
         do {
-            let snapshot = try await repository.fetchDashboardSnapshot(forceRefresh: forceRefresh)
+            let snapshot = try await repository.fetchDashboardSnapshot(
+                forceRefresh: forceRefresh, publishWithin: window
+            )
             loadState = .loaded(snapshot)
         } catch let appErr as AppError {
             // Keep a stale snapshot visible with an overlay error rather than blanking the screen.

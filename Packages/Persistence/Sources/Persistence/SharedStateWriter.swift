@@ -269,11 +269,12 @@ public actor SharedStateWriter {
     /// Bypasses the debounce and writes immediately.
     ///
     /// Use for app-resign-active or background-task deadlines where you must
-    /// persist before the process is suspended.
-    public func publishImmediately(_ snapshot: SharedAppStateSnapshot) async {
+    /// persist before the process is suspended. With a `seal`, the write
+    /// commits under it or not at all, as in ``publish(_:seal:)``.
+    public func publishImmediately(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)? = nil) async {
         guard !isSealed else { return }
         pendingSnapshot = snapshot
-        pendingSeal = nil
+        pendingSeal = seal
         debounceTask?.cancel()
         debounceTask = nil
         await flush()

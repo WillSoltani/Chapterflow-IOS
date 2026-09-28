@@ -32,11 +32,18 @@ private enum CacheKey {
 public protocol SharedAppStatePublishing: Sendable {
     /// Publishes `snapshot`; the write commits under `seal` at flush time.
     func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async
+    /// Publishes `snapshot` without the debounce and returns once its write has
+    /// committed under `seal`, or was refused — for a background deadline.
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async
     /// Writes only the goal, and today's progress only when it was measured.
     func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async
 }
 
-extension SharedStateWriter: SharedAppStatePublishing {}
+extension SharedStateWriter: SharedAppStatePublishing {
+    public func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        await publishImmediately(snapshot, seal: seal)
+    }
+}
 
 // MARK: - EngagementRepository
 
@@ -165,13 +172,21 @@ public actor EngagementRepository {
     /// ``SharedAppStatePublishing`` so widgets and extensions see fresh data
     /// immediately — but only when this repository was composed with an
     /// account-scoped goal store and its session permit is still open.
-    public func fetchDashboardSnapshot(forceRefresh: Bool = false) async throws -> DashboardSnapshot {
+    ///
+    /// - Parameter window: the background time a publish must land inside
+    ///   (W0-ENGAGE02, invariant 9). With one, the snapshot is written without
+    ///   the debounce and this returns once the write has committed — or not at
+    ///   all, if `window` closed first: a write can never start after it.
+    public func fetchDashboardSnapshot(
+        forceRefresh: Bool = false,
+        publishWithin window: SessionWorkPermit? = nil
+    ) async throws -> DashboardSnapshot {
         async let d = fetchDashboard(forceRefresh: forceRefresh)
         async let s = fetchStreak(forceRefresh: forceRefresh)
         async let p = fetchProgress(forceRefresh: forceRefresh)
         async let due = fetchDueReviewTotal(forceRefresh: forceRefresh)
         let result = try await DashboardSnapshot(dashboard: d, streak: s, progress: p, dueReviewTotal: due)
-        await publishSharedState(from: result)
+        await publishSharedState(from: result, within: window)
         return result
     }
 
@@ -465,7 +480,7 @@ public actor EngagementRepository {
     /// - continue-reading ← unknown: the deployed aggregate carries no
     ///   continue book, and its `progress` rows name no title or cover, so no
     ///   card can be derived without guessing.
-    private func publishSharedState(from snapshot: DashboardSnapshot) async {
+    private func publishSharedState(from snapshot: DashboardSnapshot, within window: SessionWorkPermit?) async {
         // Whose goal is this? Without an account-scoped store there is no
         // truthful answer, so nothing is published rather than a value borrowed
         // from whichever account wrote the process-global store last.
@@ -492,7 +507,11 @@ public actor EngagementRepository {
             lastUpdated: readingDayClock.now(),
             unknownFields: unknown
         )
-        await sharedState.publish(appState, seal: SessionPermitWriteSeal(permit: workPermit, ticket: ticket))
+        let seal = SessionPermitWriteSeal(permit: workPermit, ticket: ticket)
+        guard let window else { return await sharedState.publish(appState, seal: seal) }
+        guard let windowTicket = try? window.begin() else { return }
+        let windowed = WindowedWriteSeal(session: seal, window: SessionPermitWriteSeal(permit: window, ticket: windowTicket))
+        await sharedState.publishNow(appState, seal: windowed)
     }
 
     private func computeStreakAtRisk(streak: StreakState) -> Bool {

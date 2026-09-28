@@ -17,6 +17,10 @@ private actor RecordingSharedState: SharedAppStatePublishing {
         published.append(snapshot)
     }
 
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        published.append(snapshot)
+    }
+
     func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async {
         goalUpdates.append((goalMinutes, progressMinutes))
     }
