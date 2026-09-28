@@ -112,8 +112,10 @@ public struct ProfileView: View {
 
     // MARK: - Content states
 
+    /// What the current phase draws. Internal so a test can render it: the
+    /// whole screen, with its sheets and refresh, draws nothing off-screen.
     @ViewBuilder
-    private var content: some View {
+    var content: some View {
         switch model.phase {
         case .idle where model.profile == nil,
              .loading where model.profile == nil:
@@ -486,33 +488,39 @@ public struct ProfileView: View {
 
     private var loadingSkeleton: some View {
         ScrollView {
-            VStack(spacing: .cfSpacing24) {
-                VStack(spacing: .cfSpacing12) {
-                    Circle()
-                        .fill(Color.cfFill)
-                        .frame(width: 84, height: 84)
-                    RoundedRectangle(cornerRadius: .cfRadius8)
-                        .fill(Color.cfFill)
-                        .frame(width: 140, height: 22)
-                    RoundedRectangle(cornerRadius: .cfRadius8)
-                        .fill(Color.cfFill)
-                        .frame(width: 80, height: 16)
-                }
-                .frame(maxWidth: .infinity)
-
-                HStack(spacing: .cfSpacing8) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: .cfRadius12)
-                            .fill(Color.cfFill)
-                            .frame(height: 72)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
-            .padding(.horizontal, .cfSpacing16)
-            .padding(.vertical, .cfSpacing24)
+            loadingSkeletonContent
         }
         .background(Color.cfGroupedBackground)
+    }
+
+    /// What the skeleton scrolls. Internal so a test can render it: a scroll
+    /// view draws nothing off-screen.
+    var loadingSkeletonContent: some View {
+        VStack(spacing: .cfSpacing24) {
+            VStack(spacing: .cfSpacing12) {
+                Circle()
+                    .fill(Color.cfFill)
+                    .frame(width: 84, height: 84)
+                RoundedRectangle(cornerRadius: .cfRadius8)
+                    .fill(Color.cfFill)
+                    .frame(width: 140, height: 22)
+                RoundedRectangle(cornerRadius: .cfRadius8)
+                    .fill(Color.cfFill)
+                    .frame(width: 80, height: 16)
+            }
+            .frame(maxWidth: .infinity)
+
+            HStack(spacing: .cfSpacing8) {
+                ForEach(0..<3, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: .cfRadius12)
+                        .fill(Color.cfFill)
+                        .frame(height: 72)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, .cfSpacing16)
+        .padding(.vertical, .cfSpacing24)
     }
 
     // MARK: - Error state
