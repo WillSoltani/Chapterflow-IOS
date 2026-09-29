@@ -52,6 +52,13 @@ final class SessionFeatureModels {
     /// Where the background snapshot publish gets its time from iOS.
     private let backgroundTasks: any BackgroundTaskAsserting
 
+    /// The background publish in flight, retained so the next background
+    /// transition or this scope's end can cancel it (AGENTS §9: a durable write
+    /// is never a fire-and-forget task).
+    private let backgroundPublish = TaskSlot()
+    /// Closes that publish's window and ends its assertion; `nil` when none.
+    private var endBackgroundPublishHold: (() -> Void)?
+
     init(
         scopeID: UUID,
         graph: SessionPrivateGraph,
@@ -220,21 +227,40 @@ final class SessionFeatureModels {
     /// before its first request and ended once — when the write has committed,
     /// or when iOS expires the time. Expiry closes the publish's window, so a
     /// write that has not started by then never does (invariant 9).
+    ///
+    /// A newer background transition replaces a publish still in flight, so
+    /// at most one assertion is ever held.
     func publishSnapshotForBackground() {
+        cancelBackgroundPublish()
         let window = SessionWorkPermit()
         let hold = BackgroundAssertionHold(tasks: backgroundTasks)
         hold.begin(named: "engagement.snapshot") { window.invalidate() }
-        Task { [dashboard] in
+        endBackgroundPublishHold = {
+            window.invalidate()
+            hold.end()
+        }
+        backgroundPublish.start { [dashboard] in
             await dashboard.publishSnapshot(within: window)
             hold.end()
         }
     }
 
+    /// Stops the background publish in flight: its window closes first, so
+    /// nothing more can be written, then its requests are cancelled and its
+    /// assertion ends — once.
+    private func cancelBackgroundPublish() {
+        endBackgroundPublishHold?()
+        endBackgroundPublishHold = nil
+        backgroundPublish.cancel()
+    }
+
     /// Ends what this scope put on surfaces outside its own screens, before
-    /// another scope can exist: the streak countdown on the lock screen
-    /// (invariant 10) and any celebration still queued (invariant 12). Called
-    /// by `SessionCoordinator` whenever it drops this owner.
+    /// another scope can exist: a background publish still in flight, the
+    /// streak countdown on the lock screen (invariant 10) and any celebration
+    /// still queued (invariant 12). Called by `SessionCoordinator` whenever it
+    /// drops this owner.
     func endScope() {
+        cancelBackgroundPublish()
         streak.activityHook.withdrawForScopeEnd()
         celebrations.dismissAll()
     }

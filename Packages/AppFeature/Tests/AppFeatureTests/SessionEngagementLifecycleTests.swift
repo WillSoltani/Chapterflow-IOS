@@ -322,6 +322,7 @@ final class EngagementWireClient: APIClientProtocol, Sendable {
         var holdsDashboard: Bool
         var waiting: [CheckedContinuation<Void, Never>] = []
         var paths: [String] = []
+        var cancelled: [String] = []
     }
 
     private let streak: Data
@@ -335,6 +336,8 @@ final class EngagementWireClient: APIClientProtocol, Sendable {
     }
 
     func requestedPaths() -> [String] { state.withLockUnchecked { $0.paths } }
+    /// Requests whose task was cancelled while this client held them.
+    func cancelledPaths() -> [String] { state.withLockUnchecked { $0.cancelled } }
 
     func release() {
         let waiting = state.withLockUnchecked { state -> [CheckedContinuation<Void, Never>] in
@@ -348,14 +351,19 @@ final class EngagementWireClient: APIClientProtocol, Sendable {
     func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
         log?.record("request:\(endpoint.path)")
         if endpoint.path == "/book/me/dashboard" {
-            await withCheckedContinuation { continuation in
-                let held = state.withLockUnchecked { state -> Bool in
-                    state.paths.append(endpoint.path)
-                    guard state.holdsDashboard else { return false }
-                    state.waiting.append(continuation)
-                    return true
+            let path = endpoint.path
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let held = state.withLockUnchecked { state -> Bool in
+                        state.paths.append(path)
+                        guard state.holdsDashboard else { return false }
+                        state.waiting.append(continuation)
+                        return true
+                    }
+                    if !held { continuation.resume() }
                 }
-                if !held { continuation.resume() }
+            } onCancel: {
+                state.withLockUnchecked { $0.cancelled.append(path) }
             }
         } else {
             state.withLockUnchecked { $0.paths.append(endpoint.path) }
@@ -457,7 +465,7 @@ private func makePublishOwner(
 // MARK: - Sessions
 
 @MainActor
-private func engagementSession(subject: String) throws -> SessionManager {
+func engagementSession(subject: String) throws -> SessionManager {
     SessionManager(
         tokenStore: InMemoryTokenStore(tokens: engagementTokens(subject)),
         refresher: StubTokenRefresher(),
@@ -465,7 +473,7 @@ private func engagementSession(subject: String) throws -> SessionManager {
     )
 }
 
-private func engagementIdentity(_ subject: String) throws -> SessionIdentity {
+func engagementIdentity(_ subject: String) throws -> SessionIdentity {
     try #require(SessionIdentity(subject: subject, username: "Reader", email: nil, source: .cognitoUserPool))
 }
 

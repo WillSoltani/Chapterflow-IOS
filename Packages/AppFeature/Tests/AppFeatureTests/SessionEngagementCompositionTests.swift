@@ -184,16 +184,11 @@ struct SessionEngagementCompositionTests {
         #expect(await firstCelebration(of: accountB) == .streakMilestone(streak: 7))
     }
 
-    @Test("the foreground and background drives reach the session owner")
-    func sceneDrivesReachTheOwner() async throws {
-        let graph = try await makeEngagementSeamGraph()
-        let owner = makeOwner(graph: graph)
-
+    // What the drives DO reach with an active scope is asserted, from the
+    // AppModel down to the loaded truth, in `SessionEngagementSceneDriveTests`.
+    @Test("with no active scope the scene drives reach nobody, harmlessly")
+    func sceneDrivesWithoutAScopeAreHarmless() {
         // The exact calls `AppRootView`'s scenePhase handler makes.
-        owner.refreshEngagementForForeground()
-        owner.publishSnapshotForBackground()
-
-        // With no scope there is nobody to drive, and asking must be harmless.
         let model = makeTestAppModel()
         model.refreshEngagementForForeground()
         model.publishSnapshotForBackground()
