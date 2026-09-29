@@ -124,8 +124,12 @@ public final class StreakModel {
     // MARK: - Intents
 
     public func load() {
-        guard case .loading = loadState else { return }
+        if case .loaded = loadState { return }
         guard let ticket = try? workPermit.begin() else { return }
+        // Try Again: a failed load is retried, not ignored.
+        if case .error = loadState {
+            guard (try? workPermit.commit(ticket) { loadState = .loading }) != nil else { return }
+        }
         beginLoad(ticket: ticket)
     }
 
