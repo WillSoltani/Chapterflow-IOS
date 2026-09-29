@@ -650,6 +650,105 @@ def markdown_claim_units(text: str) -> list[tuple[int, str]]:
     return units
 
 
+# The two documents that tell a reader what CI / Required does, and the
+# paragraphs in them about Native Contract Semantics. A red-state disclosure
+# is a paragraph that names the job and the verifier's failure; the trigger
+# list is the paragraph that starts with TRIGGER_LIST_LEAD and holds in both
+# states, so it must not carry the failure text.
+CONTRACT_SEMANTICS_DOCUMENTS = ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md")
+CONTRACT_SEMANTICS_FAILURE = "inventory generator changed"
+TRIGGER_LIST_LEAD = "When Native Contract Semantics runs"
+
+
+def _raw_paragraphs(text: str) -> list[str]:
+    return re.split(r"\n\s*\n", text)
+
+
+def _flatten(paragraph: str) -> str:
+    """One paragraph as a single line, blockquote markers removed."""
+
+    return re.sub(r"\s+", " ", re.sub(r"(?m)^\s*>\s?", "", paragraph)).strip()
+
+
+def _is_failure_disclosure(paragraph: str) -> bool:
+    flat = _flatten(paragraph)
+    return "Native Contract Semantics" in flat and CONTRACT_SEMANTICS_FAILURE in flat
+
+
+def disclosure_problems(text: str, verifier_failing: bool) -> list[str]:
+    """While the verifier fails, a disclosure paragraph must name
+    CI / Required and contracts/native-ios/v1; once it passes, none may
+    remain."""
+
+    disclosures = [
+        _flatten(paragraph)
+        for paragraph in _raw_paragraphs(text)
+        if _is_failure_disclosure(paragraph)
+    ]
+    if verifier_failing:
+        if any(
+            "CI / Required" in block and "contracts/native-ios/v1" in block
+            for block in disclosures
+        ):
+            return []
+        return [
+            "does not disclose that the required Native Contract Semantics job "
+            "fails, keeping CI / Required red until contracts/native-ios/v1 is "
+            "re-pinned"
+        ]
+    return ["still says Native Contract Semantics fails"] if disclosures else []
+
+
+def trigger_list_problems(text: str, required_phrases: tuple[str, ...]) -> list[str]:
+    """The paragraph that starts with TRIGGER_LIST_LEAD exists, names every
+    phrase in `required_phrases`, and carries no red-state text, so it
+    survives the removal of the disclosure once the verifier passes."""
+
+    lists = [
+        _flatten(paragraph)
+        for paragraph in _raw_paragraphs(text)
+        if _flatten(paragraph).startswith(TRIGGER_LIST_LEAD)
+    ]
+    if not lists:
+        return [f"lost the paragraph starting {TRIGGER_LIST_LEAD!r}"]
+    problems = []
+    for block in lists:
+        missing = [phrase for phrase in required_phrases if phrase not in block]
+        if missing:
+            problems.append(f"trigger list leaves out {missing}")
+        if CONTRACT_SEMANTICS_FAILURE in block:
+            problems.append("trigger list carries the red-state failure text")
+    return problems
+
+
+def without_failure_disclosures(text: str) -> str:
+    """The document as it would read once the verifier passes and the
+    red-state disclosure paragraphs are deleted."""
+
+    return "\n\n".join(
+        paragraph
+        for paragraph in _raw_paragraphs(text)
+        if not _is_failure_disclosure(paragraph)
+    )
+
+
+def contract_semantics_trigger_phrases() -> tuple[str, ...]:
+    import plan  # noqa: PLC0415 (scripts/ci is on sys.path above)
+
+    forced_modes = sorted(mode for mode in plan.SUPPORTED_MODES if mode != "affected")
+    return (
+        "`run_contract_semantics`",
+        "every force-full plan",
+        "push to `main`",
+        "merge-queue",
+        "nightly",
+        "`ci-full`",
+        *(f"`{mode}`" for mode in forced_modes),
+        "unclassified",
+        "`scripts/ci/plan.py`",
+    )
+
+
 class DocumentationTruthTests(unittest.TestCase):
     def test_no_doc_names_legacy_workflow_as_required_gate(self) -> None:
         documents = sorted(
@@ -747,33 +846,12 @@ class DocumentationTruthTests(unittest.TestCase):
             # fetch-depth 0, so the Plan job always gets a real verdict.
             self.skipTest("the contract verifier needs the full git history")
         failing = result.returncode != 0
-        for document in ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md"):
+        if failing:
+            self.assertIn(CONTRACT_SEMANTICS_FAILURE, result.stdout)
+        for document in CONTRACT_SEMANTICS_DOCUMENTS:
             text = (ROOT / document).read_text(encoding="utf-8")
-            blocks = [re.sub(r"\s+", " ", block) for block in re.split(r"\n\s*\n", text)]
-            disclosures = [
-                block
-                for block in blocks
-                if "Native Contract Semantics" in block
-                and "inventory generator changed" in block
-            ]
             with self.subTest(document=document, verifier_failing=failing):
-                if failing:
-                    self.assertIn("inventory generator changed", result.stdout)
-                    self.assertTrue(
-                        any(
-                            "CI / Required" in block and "contracts/native-ios/v1" in block
-                            for block in disclosures
-                        ),
-                        f"{document} does not disclose that the required Native "
-                        "Contract Semantics job fails, keeping CI / Required red "
-                        "until contracts/native-ios/v1 is re-pinned",
-                    )
-                else:
-                    self.assertEqual(
-                        disclosures,
-                        [],
-                        f"{document} still says Native Contract Semantics fails",
-                    )
+                self.assertEqual(disclosure_problems(text, failing), [], document)
 
     def test_contract_semantics_trigger_lists_cover_every_force_full_plan(self) -> None:
         # The disclosure paragraphs once said the job runs on push, merge
@@ -781,8 +859,9 @@ class DocumentationTruthTests(unittest.TestCase):
         # changes product Swift source". The planner selects it on every
         # force-full plan, so a PR touching only a workflow, an unclassified
         # script or a ChapterFlow/ asset, a ci-full label or a benchmark or
-        # clean dispatch also runs it. A paragraph that lists the triggers
-        # must name every force-full source and point at the planner.
+        # clean dispatch also runs it. The paragraph that lists the triggers
+        # (it starts with TRIGGER_LIST_LEAD and holds in the red and the green
+        # state) must name every force-full source and point at the planner.
         import plan  # noqa: PLC0415 (scripts/ci is on sys.path above)
 
         graph = plan.load_graph(ROOT)
@@ -827,43 +906,37 @@ class DocumentationTruthTests(unittest.TestCase):
                     selects(["docs/README.md"], event="workflow_dispatch", mode=mode)
                 )
 
-        required_phrases = (
-            "every force-full plan",
-            "push to `main`",
-            "merge-queue",
-            "nightly",
-            "`ci-full`",
-            *(f"`{mode}`" for mode in forced_modes),
-            "unclassified",
-            "`scripts/ci/plan.py`",
-        )
-        for document in ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md"):
+        for document in CONTRACT_SEMANTICS_DOCUMENTS:
             text = (ROOT / document).read_text(encoding="utf-8")
-            blocks = [
-                re.sub(r"\s+", " ", re.sub(r"(?m)^\s*>\s?", "", block))
-                for block in re.split(r"\n\s*\n", text)
-            ]
-            trigger_lists = [
-                block
-                for block in blocks
-                if "Native Contract Semantics" in block
-                and "inventory generator changed" in block
-                and "`run_contract_semantics`" in block
-            ]
             with self.subTest(document=document):
-                self.assertTrue(
-                    trigger_lists,
-                    f"{document} lost the paragraph listing when Native Contract "
+                self.assertEqual(
+                    trigger_list_problems(text, contract_semantics_trigger_phrases()),
+                    [],
+                    f"{document}: the paragraph listing when Native Contract "
                     "Semantics runs",
                 )
-                for block in trigger_lists:
-                    missing = [phrase for phrase in required_phrases if phrase not in block]
-                    self.assertEqual(
-                        missing,
-                        [],
-                        f"{document} lists when Native Contract Semantics runs but "
-                        "leaves out force-full triggers",
-                    )
+
+    def test_contract_semantics_docs_hold_in_red_and_green_states(self) -> None:
+        # The disclosure test and the trigger-list test must both pass in the
+        # red state (verifier fails, disclosure present) and in the green
+        # state (verifier passes, disclosure paragraphs deleted); each state
+        # is taken from the committed text, not from running the verifier.
+        phrases = contract_semantics_trigger_phrases()
+        for document in CONTRACT_SEMANTICS_DOCUMENTS:
+            red = (ROOT / document).read_text(encoding="utf-8")
+            green = without_failure_disclosures(red)
+            with self.subTest(document=document, state="red"):
+                self.assertEqual(disclosure_problems(red, verifier_failing=True), [])
+                self.assertEqual(trigger_list_problems(red, phrases), [])
+            with self.subTest(document=document, state="green"):
+                self.assertNotEqual(green, red, "no disclosure paragraph to delete")
+                self.assertEqual(disclosure_problems(green, verifier_failing=False), [])
+                self.assertEqual(trigger_list_problems(green, phrases), [])
+            with self.subTest(document=document, state="mismatched"):
+                # Deleting the disclosure while the verifier still fails, or
+                # keeping it once it passes, is caught.
+                self.assertNotEqual(disclosure_problems(green, verifier_failing=True), [])
+                self.assertNotEqual(disclosure_problems(red, verifier_failing=False), [])
 
     def test_concurrency_doc_claims_no_mode_the_ratchet_lacks(self) -> None:
         # docs/concurrency-hatches.md once said the baseline is "lowered only

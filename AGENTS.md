@@ -631,21 +631,23 @@ first nightly or manual `full` run after W8.
 **Native Contract Semantics is red, so `CI / Required` is red on every run that selects it.**
 `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` exits 1 with
 `error: inventory generator changed; coordinated evidence regeneration is required` at `ea093c9`
-and at this revision (checked locally by W0-RECONCILE, 2026-09-27). Every plan that sets
-`run_contract_semantics` runs it, and `scripts/ci/plan.py` sets it on every force-full plan plus any
-pull request that changes Swift source under `Packages/*/Sources/`, `ChapterFlow/` or an extension
-directory, or the verifier or its policy file. Force-full plans are every push to `main`,
-merge-queue run and nightly run; every `full`, `benchmark` or `clean` dispatch; any pull request
-labelled `ci-full`; any run whose diff is unavailable, or empty (other than a manual `affected`
-dispatch that names packages); and any pull request with a change that forces a full plan, such as
-a workflow or `scripts/ci/` file, an `AGENTS.md` edit (so W8's pull request), any file under
-`ChapterFlow/`, a package manifest or lockfile, a foundation-package file, or an unclassified path
-such as a script under `scripts/` outside `scripts/ci/` (`path_forces_full` and the unknown-path
-rule in `create_plan` are the complete list). Each of those runs fails `CI / Required` until an
-integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one coordinated
-two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs first in wave 8,
-after wave 7 is verified and before W8's pull request opens. Until it lands, Native Contract
-Semantics stays red.
+and at this revision (checked locally by W0-RECONCILE, 2026-09-27), so every run listed in the next
+paragraph fails `CI / Required` until an integrator re-pins `contracts/native-ios/v1`. The re-pin is
+planned as one coordinated two-repository regeneration owned by a gated package,
+W8-CONTRACT-REPIN, which runs first in wave 8, after wave 7 is verified and before W8's pull
+request opens. Until it lands, Native Contract Semantics stays red.
+
+When Native Contract Semantics runs: every plan that sets `run_contract_semantics` runs it, and
+`scripts/ci/plan.py` sets it on every force-full plan plus any pull request that changes Swift
+source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or
+its policy file. Force-full plans are every push to `main`, merge-queue run and nightly run; every
+`full`, `benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
+unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
+request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
+`AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
+lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
+outside `scripts/ci/` (`path_forces_full` and the unknown-path rule in `create_plan` are the
+complete list).
 
 At this revision `scripts/l10n-verify.sh` fails (re-extraction changes the app and widget catalogs;
 the same drift exists at `ea093c9`), so expect Scheduled Guards to fail until the catalogs are

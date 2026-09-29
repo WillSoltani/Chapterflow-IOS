@@ -37,20 +37,22 @@ or manual `full` run after W8).
 > **`CI / Required` is red wherever Native Contract Semantics runs (recorded by W0-RECONCILE,
 > 2026-09-27).** That required job runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`,
 > which exits 1 with `error: inventory generator changed; coordinated evidence regeneration is required`
-> at `ea093c9` and at W0-RECONCILE's head. It runs on every plan that sets `run_contract_semantics`,
-> which `scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift
-> source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or
-> its policy file. Force-full plans are every push to `main`, merge-queue run and nightly run; every
-> `full`, `benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
-> unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
-> request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
-> `AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
-> lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
-> outside `scripts/ci/` (the AGENTS.md §16 table and `scripts/ci/plan.py` have the complete rule). So `CI / Required` fails on each of those runs until
-> an integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one coordinated
-> two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs first in wave
-> 8, after wave 7 is verified and before W8's pull request opens. Until it lands, Native Contract
-> Semantics stays red. Requiring the check is still right; expect it red until then.
+> at `ea093c9` and at W0-RECONCILE's head, so `CI / Required` fails on every run listed in the next
+> paragraph until an integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one
+> coordinated two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs
+> first in wave 8, after wave 7 is verified and before W8's pull request opens. Until it lands,
+> Native Contract Semantics stays red. Requiring the check is still right; expect it red until then.
+
+When Native Contract Semantics runs: it runs on every plan that sets `run_contract_semantics`, which
+`scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift source
+under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or its policy
+file. Force-full plans are every push to `main`, merge-queue run and nightly run; every `full`,
+`benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
+unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
+request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
+`AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
+lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
+outside `scripts/ci/` (the AGENTS.md §16 table and `scripts/ci/plan.py` have the complete rule).
 
 ---
 
@@ -165,6 +167,7 @@ Configure branch protection so that one check gates merges:
    every job it did not select was skipped, so the Packages, App & UI, Release Build and other
    jobs need no rule of their own. Do not add `Build & Test` or `Lint`: those are jobs of the manual `pr.yml`
    fallback and never report on a pull request, so requiring them would block every merge.
+
    Until `contracts/native-ios/v1` is re-pinned, this one check is red on every run that selects
    Native Contract Semantics (see the note in the [Overview](#overview)): that job fails with
    `inventory generator changed`, and `CI / Required` fails with it. The re-pin is planned as
