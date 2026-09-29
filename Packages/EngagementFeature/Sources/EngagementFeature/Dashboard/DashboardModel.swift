@@ -43,7 +43,10 @@ public final class DashboardModel {
         await performFetch(forceRefresh: true)
     }
 
-    /// Produces the App Group snapshot the home-screen widgets read.
+    /// Produces the App Group snapshot the home-screen widgets read, inside
+    /// `window` — the background time the session owner holds for it — and
+    /// returns once the write has committed, or once nothing more can be
+    /// written because `window` closed (W0-ENGAGE02, invariant 9).
     ///
     /// `fetchDashboardSnapshot` is the ONLY thing that writes that snapshot, so
     /// this call is the production producer. `forceRefresh` is false on purpose:
@@ -66,14 +69,6 @@ public final class DashboardModel {
     /// NOT in the app, so the moment its data is worth refreshing is the moment
     /// the app goes away. Publishing while the reader is still inside reloads a
     /// timeline nobody is looking at.
-    public func publishSnapshot() {
-        beginLoad()
-    }
-
-    /// Produces the App Group snapshot inside `window` — the background time
-    /// the session owner holds for it — and returns once the write has
-    /// committed, or once nothing more can be written because `window` closed
-    /// (W0-ENGAGE02, invariant 9).
     public func publishSnapshot(within window: SessionWorkPermit) async {
         loadSlot.cancel()
         await performFetch(forceRefresh: false, window: window)

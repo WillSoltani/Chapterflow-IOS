@@ -211,7 +211,7 @@ final class SessionFeatureModels {
     ///
     /// This is the production producer of the snapshot all four home-screen
     /// widgets read, and the moment it runs is a deliberate choice — see
-    /// `DashboardModel.publishSnapshot()`: the publish ends in a widget-timeline
+    /// `DashboardModel.publishSnapshot(within:)`: the publish ends in a widget-timeline
     /// reload, which is both measurably expensive on the path the reader waits
     /// on and pointless while they are still looking at the app rather than at
     /// the widget.

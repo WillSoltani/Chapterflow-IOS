@@ -82,7 +82,7 @@ public struct AppRootView: View {
                     // The streak's heartbeat (WP-ENGAGE-02): TTL-rationed, but
                     // the wall clock moved, and that decides whether the streak
                     // is at risk. The App Group snapshot publishes on
-                    // `.background` — see `DashboardModel.publishSnapshot()`.
+                    // `.background` — see `DashboardModel.publishSnapshot(within:)`.
                     model.refreshEngagementForForeground()
                     // Off the transition itself: the drain is bounded and
                     // yielding, but a scene-phase handler is not the place to

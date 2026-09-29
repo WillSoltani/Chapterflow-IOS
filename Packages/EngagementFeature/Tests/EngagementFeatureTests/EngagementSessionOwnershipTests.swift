@@ -201,15 +201,15 @@ struct EngagementSessionOwnershipTests {
             )
         )
 
-        model.publishSnapshot()
-        await settle { await recorder.published.count == 1 }
+        // The call the session owner makes as the app leaves the foreground.
+        await model.publishSnapshot(within: SessionWorkPermit())
+        #expect(await recorder.published.count == 1)
         #expect(await recorder.published.first?.dailyGoalMinutes == accountMinutes)
         #expect(await requests.count(for: "/book/me/dashboard") == 1)
 
         // A second background publish inside the TTL republishes the same
         // server-confirmed values without asking the network again.
-        model.publishSnapshot()
-        await settle { await recorder.published.count == 2 }
+        await model.publishSnapshot(within: SessionWorkPermit())
         #expect(await recorder.published.count == 2)
         #expect(await requests.count(for: "/book/me/dashboard") == 1)
     }
