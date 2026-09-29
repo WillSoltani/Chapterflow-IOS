@@ -47,8 +47,10 @@ or manual `full` run after W8).
 > `AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
 > lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
 > outside `scripts/ci/` (the AGENTS.md §16 table and `scripts/ci/plan.py` have the complete rule). So `CI / Required` fails on each of those runs until
-> an integrator re-pins `contracts/native-ios/v1` (scheduled with INT-W4). Requiring the check is
-> still right; expect it red until then.
+> an integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one coordinated
+> two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs first in wave
+> 8, after wave 7 is verified and before W8's pull request opens. Until it lands, Native Contract
+> Semantics stays red. Requiring the check is still right; expect it red until then.
 
 ---
 
@@ -164,8 +166,9 @@ Configure branch protection so that one check gates merges:
    jobs need no rule of their own. Do not add `Build & Test` or `Lint`: those are jobs of the manual `pr.yml`
    fallback and never report on a pull request, so requiring them would block every merge.
    Until `contracts/native-ios/v1` is re-pinned, this one check is red on every run that selects
-   Native Contract Semantics, including W8's pull request (see the note in the [Overview](#overview)):
-   that job fails with `inventory generator changed`, and `CI / Required` fails with it.
+   Native Contract Semantics (see the note in the [Overview](#overview)): that job fails with
+   `inventory generator changed`, and `CI / Required` fails with it. The re-pin is planned as
+   W8-CONTRACT-REPIN, first in wave 8 and before W8's pull request opens.
 4. Enable **Require pull request reviews before merging** (recommended: 1 review).
 5. Enable **Do not allow bypassing the above settings** to prevent force-pushing around CI.
 

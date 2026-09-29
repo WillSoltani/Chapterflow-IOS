@@ -642,7 +642,10 @@ a workflow or `scripts/ci/` file, an `AGENTS.md` edit (so W8's pull request), an
 `ChapterFlow/`, a package manifest or lockfile, a foundation-package file, or an unclassified path
 such as a script under `scripts/` outside `scripts/ci/` (`path_forces_full` and the unknown-path
 rule in `create_plan` are the complete list). Each of those runs fails `CI / Required` until an
-integrator re-pins `contracts/native-ios/v1` (scheduled with INT-W4).
+integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one coordinated
+two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs first in wave 8,
+after wave 7 is verified and before W8's pull request opens. Until it lands, Native Contract
+Semantics stays red.
 
 At this revision `scripts/l10n-verify.sh` fails (re-extraction changes the app and widget catalogs;
 the same drift exists at `ea093c9`), so expect Scheduled Guards to fail until the catalogs are
