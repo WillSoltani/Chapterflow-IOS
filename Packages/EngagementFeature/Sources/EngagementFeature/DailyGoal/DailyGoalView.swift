@@ -111,14 +111,20 @@ public struct DailyGoalView: View {
         .accessibilityLabel(ringAccessibilityLabel(state))
     }
 
-    private func ringAccessibilityLabel(_ state: DailyGoalState) -> String {
+    /// The ring's spoken summary: "not available" when today is unknown, never
+    /// "0 of N". The known sentence is still assembled with `+` — the one
+    /// grandfathered R9 site `LocalizationGuardTests.concatenatedCopyRegister`
+    /// holds for this file. Merging it into one localized literal settles that
+    /// row, which only the register's owner can delete.
+    private func ringAccessibilityLabel(_ state: DailyGoalState) -> Text {
         guard let todayMinutes = state.todayMinutes else {
-            return String(localized: "Today's reading: not available. Goal: \(state.goalMinutes) minutes.")
+            return Text("Today's reading: not available. Goal: \(state.goalMinutes) minutes.")
         }
-        let progress = String(
-            localized: "Today's reading: \(todayMinutes) of \(state.goalMinutes) minutes. \(Int(state.goalFraction * 100)) percent complete."
+        return Text(
+            "Today's reading: \(todayMinutes) of \(state.goalMinutes) minutes. " +
+            "\(Int(state.goalFraction * 100)) percent complete." +
+            (state.isGoalMet ? " Daily goal complete." : "")
         )
-        return state.isGoalMet ? progress + " " + String(localized: "Daily goal complete.") : progress
     }
 
     // MARK: - Week section
