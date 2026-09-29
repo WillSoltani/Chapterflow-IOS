@@ -522,19 +522,29 @@ struct EngagementSessionOwnershipTests {
             userDefaults: makeSuite("cf-streak-fg")
         )
 
+        let lockScreen = RecordingStreakPresenter()
+        model.activityHook = StreakActivityHook(surface: StreakActivitySurface(presenter: lockScreen))
+        let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_790_000_000))
+        // Noon: the streak is safe, so the first load puts nothing up.
+        model.now = { day.addingTimeInterval(12 * 60 * 60) }
         model.refreshForForeground()
         await settle { if case .loaded = model.loadState { return true } else { return false } }
         #expect(await requests.count(for: "/book/me/streak") == 1)
+        #expect(lockScreen.claims.isEmpty)
 
-        // Two more foreground returns inside the streak TTL. The repository
-        // answers from memory, so the countdown is re-derived against the new
-        // wall clock while the network is asked for nothing.
+        // Two foreground returns at 8:30 pm, inside the streak TTL. Only a
+        // re-derivation that has RUN TO COMPLETION can put the countdown up,
+        // and it does so after its fetch returned — so once the claim is up,
+        // every request those returns made has been counted. (Waiting on
+        // `streakActivityTruth` proved nothing: the first load had already set
+        // it, so a forced fetch per return went unseen.)
+        model.now = { day.addingTimeInterval((20 * 60 + 30) * 60) }
         model.refreshForForeground()
         model.refreshForForeground()
-        await settle { model.streakActivityTruth != nil }
+        await settle { !lockScreen.claims.isEmpty }
 
+        #expect(lockScreen.claims.map(\.streakDays) == [StreakState.fixture.currentStreak])
         #expect(await requests.count(for: "/book/me/streak") == 1)
-        #expect(model.streakActivityTruth != nil)
     }
 }
 

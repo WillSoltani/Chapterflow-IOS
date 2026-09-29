@@ -16,7 +16,7 @@ import Testing
 // safe, and a countdown nobody withdrew keeps threatening them.
 
 @MainActor
-private final class RecordingStreakPresenter: StreakActivityPresenting {
+final class RecordingStreakPresenter: StreakActivityPresenting {
     var areActivitiesPermitted = true
     private(set) var liveClaim: StreakActivityClaim?
     private(set) var claims: [StreakActivityClaim] = []
