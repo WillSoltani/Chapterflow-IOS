@@ -22,9 +22,12 @@ struct EngagementStaleCacheTests {
     @MainActor
     @Test("an offline answer from an earlier day's cache says nothing about today")
     func offlineCacheFromAnEarlierDayLeavesTodayUnknown() async throws {
-        let container = try ModelContainer(
-            for: CachedKeyValue.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        // Through the funnel: an unguarded open races the guarded ones in this
+        // test binary (`ModelStoreOpenerTests` scans every package's tests).
+        let schema = Schema([CachedKeyValue.self])
+        let container = try ModelStoreOpener.open(
+            for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         )
         let store = DailyGoalStore(
             defaults: UserDefaults(suiteName: "cf-stale-cache-\(UUID().uuidString)"),
