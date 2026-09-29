@@ -82,6 +82,16 @@ public final class StreakModel {
 
     private let loadSlot = TaskSlot()
 
+    /// Set once, by ``endScope()``, and never cleared.
+    ///
+    /// The permit alone is not enough: the session owner ends this model —
+    /// withdrawing the countdown — several awaits BEFORE the scope's permit is
+    /// invalidated on the authoritative signed-out and account-replacement
+    /// paths. A streak answer landing in that gap would commit under a permit
+    /// that is still valid and put the ended account's countdown straight back
+    /// on the lock screen (invariant 10). Every commit checks this too.
+    @ObservationIgnored private var hasEnded = false
+
     /// Wall-clock seam (the NET-02 pattern). Production reads the real clock;
     /// tests drive it so "past 8 pm, before midnight" is a fact rather than a
     /// property of when the suite happened to run.
@@ -125,16 +135,16 @@ public final class StreakModel {
 
     public func load() {
         if case .loaded = loadState { return }
-        guard let ticket = try? workPermit.begin() else { return }
+        guard let ticket = beginWork() else { return }
         // Try Again: a failed load is retried, not ignored.
         if case .error = loadState {
-            guard (try? workPermit.commit(ticket) { loadState = .loading }) != nil else { return }
+            guard commitIfLive(ticket, { loadState = .loading }) else { return }
         }
         beginLoad(ticket: ticket)
     }
 
     public func refresh() async {
-        guard let ticket = try? workPermit.begin() else { return }
+        guard let ticket = beginWork() else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         await performFetch(forceRefresh: true, ticket: ticket)
@@ -153,8 +163,20 @@ public final class StreakModel {
     /// Driven by the session owner (`SessionFeatureModels`), which is the one
     /// thing that knows the scope is still this account's.
     public func refreshForForeground() {
-        guard let ticket = try? workPermit.begin() else { return }
+        guard let ticket = beginWork() else { return }
         beginLoad(ticket: ticket)
+    }
+
+    /// Ends this model with its session scope: a load in flight is cancelled,
+    /// and nothing started before — a pull-to-refresh included — commits
+    /// state, fires a celebration or reaches the lock screen afterwards.
+    ///
+    /// Called by the session owner BEFORE it withdraws the countdown, so no
+    /// answer can re-state the ended account after the withdrawal. Final: the
+    /// next scope gets a new model.
+    public func endScope() {
+        hasEnded = true
+        loadSlot.cancel()
     }
 
     // MARK: - Derived state
@@ -225,6 +247,20 @@ public final class StreakModel {
 
     // MARK: - Private load
 
+    /// A ticket for new work, or `nil` once the scope has ended or its permit
+    /// has closed.
+    private func beginWork() -> UInt64? {
+        guard !hasEnded else { return nil }
+        return try? workPermit.begin()
+    }
+
+    /// Commits `change` atomically with the permit, and only while this model
+    /// has not been ended.
+    private func commitIfLive(_ ticket: UInt64, _ change: () -> Void) -> Bool {
+        guard !hasEnded else { return false }
+        return (try? workPermit.commit(ticket, change)) != nil
+    }
+
     private func beginLoad(ticket: UInt64) {
         loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false, ticket: ticket)
@@ -236,7 +272,7 @@ public final class StreakModel {
         // The scope must still be this account's. Otherwise the truth below is
         // about an account that is gone, and stating it would leave the last
         // reader's streak counting down on the next reader's lock screen.
-        guard (try? workPermit.validate(ticket)) != nil else { return }
+        guard !hasEnded, (try? workPermit.validate(ticket)) != nil else { return }
         // Observation only, and after the state is published: the countdown
         // follows streak truth and never creates it. A load that failed leaves
         // no truth, which withdraws the claim rather than letting a streak
@@ -258,23 +294,17 @@ public final class StreakModel {
             guard !Task.isCancelled else { return false }
             // The commit is atomic with respect to scope teardown, so a streak
             // fetched for an account whose session has ended cannot land here.
-            guard (try? workPermit.commit(ticket) { loadState = .loaded(streak) }) != nil else {
-                return false
-            }
+            guard commitIfLive(ticket, { loadState = .loaded(streak) }) else { return false }
             checkAndFireCelebration(streak)
         } catch let appErr as AppError {
             if case .loaded = loadState { return true }
-            guard (try? workPermit.commit(ticket) { loadState = .error(appErr) }) != nil else {
-                return false
-            }
+            guard commitIfLive(ticket, { loadState = .error(appErr) }) else { return false }
         } catch {
             if case .loaded = loadState { return true }
             let appError = AppError.server(
                 code: "unknown", message: error.localizedDescription, requestId: nil
             )
-            guard (try? workPermit.commit(ticket) { loadState = .error(appError) }) != nil else {
-                return false
-            }
+            guard commitIfLive(ticket, { loadState = .error(appError) }) else { return false }
         }
         return true
     }

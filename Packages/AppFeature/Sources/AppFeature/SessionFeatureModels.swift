@@ -259,8 +259,15 @@ final class SessionFeatureModels {
     /// streak countdown on the lock screen (invariant 10) and any celebration
     /// still queued (invariant 12). Called by `SessionCoordinator` whenever it
     /// drops this owner.
+    ///
+    /// The streak model is ended FIRST. On the authoritative signed-out and
+    /// account-replacement paths the scope's permit stays valid for several
+    /// awaits after this returns, so without the fence a streak answer in
+    /// flight would commit in that gap and re-present this account's
+    /// countdown — or queue its milestone — after the withdrawal below.
     func endScope() {
         cancelBackgroundPublish()
+        streak.endScope()
         streak.activityHook.withdrawForScopeEnd()
         celebrations.dismissAll()
     }
