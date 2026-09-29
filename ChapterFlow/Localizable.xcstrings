@@ -3125,16 +3125,6 @@
         }
       }
     },
-    "Daily goal complete." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Daily goal complete."
-          }
-        }
-      }
-    },
     "Daily goal complete. Great reading today!" : {
       "localizations" : {
         "en" : {
@@ -10651,16 +10641,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today's Goal"
-          }
-        }
-      }
-    },
-    "Today's reading: %lld of %lld minutes. %lld percent complete." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Today's reading: %1$lld of %2$lld minutes. %3$lld percent complete."
           }
         }
       }
