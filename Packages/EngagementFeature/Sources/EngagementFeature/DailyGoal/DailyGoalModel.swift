@@ -64,6 +64,9 @@ public final class DailyGoalModel {
     }
 
     private let loadSlot = TaskSlot()
+    /// The goal's App Group write, retained: a newer goal change cancels one
+    /// that has not started, so the group never ends on an older goal.
+    private let goalWriteSlot = TaskSlot()
 
     // MARK: Init
 
@@ -106,7 +109,9 @@ public final class DailyGoalModel {
         rebuildState()
         let measured = measuredTodayMinutes()
         let seal = SessionPermitWriteSeal(permit: workPermit, ticket: ticket)
-        Task { [sharedState] in
+        goalWriteSlot.start { [sharedState] in
+            // Superseded by a newer goal change before it could run.
+            guard !Task.isCancelled else { return }
             await sharedState.updateGoalState(goalMinutes: minutes, progressMinutes: measured, seal: seal)
         }
     }

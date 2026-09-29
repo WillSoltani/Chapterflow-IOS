@@ -404,6 +404,28 @@ struct EngagementSessionOwnershipTests {
     }
 
     @MainActor
+    @Test("a newer goal change supersedes an older one still waiting to be written")
+    func aNewerGoalChangeSupersedesAnOlderOne() async {
+        let (store, _) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        let model = DailyGoalModel(
+            repository: EngagementRepository(apiClient: makeDeployedClient(), modelContainer: nil),
+            store: store, sharedState: recorder, readingDayClock: alignedClock
+        )
+
+        // Two changes before either write ran: the App Group gets the last one
+        // only — never the older goal written after, or alongside, the newer.
+        model.setGoal(20)
+        model.setGoal(30)
+        await settle { await !recorder.goalUpdates.isEmpty }
+        try? await Task.sleep(for: .milliseconds(200))
+
+        let written = await recorder.goalUpdates.map(\.goal)
+        #expect(written == [30])
+        #expect(store.dailyGoalMinutes == 30)
+    }
+
+    @MainActor
     @Test("a goal change after the scope ended changes and publishes nothing")
     func goalChangeAfterScopeEndPublishesNothing() async {
         let (store, before) = makeAccountGoalStore()
