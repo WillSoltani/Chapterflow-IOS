@@ -211,9 +211,11 @@ public actor EngagementRepository {
         }
         do {
             let resp: DashboardResponse = try await apiClient.send(Endpoints.getDashboard())
-            let value = resp.dashboard
+            // Stamped with the server day it answered on, and cached WITH that
+            // stamp: offline tomorrow, this answer says nothing about tomorrow.
+            let value = resp.dashboard.answered(onDayKey: readingDayClock.today().serverKey)
             memDashboard = MemEntry(value: value, storedAt: Date())
-            persistToDisk(key: CacheKey.dashboard, encodable: resp)
+            persistToDisk(key: CacheKey.dashboard, encodable: DashboardResponse(dashboard: value))
             return value
         } catch AppError.offline {
             if let cached: DashboardResponse = loadFromDisk(key: CacheKey.dashboard) {
@@ -491,7 +493,7 @@ public actor EngagementRepository {
         // here, and again by the writer when it actually writes.
         guard let ticket = try? workPermit.begin() else { return }
         let atRisk = computeStreakAtRisk(streak: snapshot.streak)
-        let todayMinutes = readingDayClock.today().minutes(in: snapshot.dashboard.readingHistory)
+        let todayMinutes = readingDayClock.today().minutes(in: snapshot.dashboard)
         var unknown: Set<SharedAppStateUnknownField> = [.continueReading]
         if todayMinutes == nil { unknown.insert(.goalProgressMinutes) }
         if snapshot.dueReviewTotal == nil { unknown.insert(.dueReviewCount) }

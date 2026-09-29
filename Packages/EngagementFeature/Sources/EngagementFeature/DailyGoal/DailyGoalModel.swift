@@ -54,12 +54,13 @@ public final class DailyGoalModel {
 
     // MARK: What the server last said (for instant goal-change re-render)
 
-    /// `nil` until a load committed; then the server's reading record, which
-    /// may itself be `nil` (the body said nothing) or withheld.
+    /// `nil` until a load committed; then the server's answer, whose reading
+    /// record may itself be `nil` (the body said nothing), withheld, or older
+    /// than today (a cached answer).
     private var loaded: Loaded?
 
     private struct Loaded {
-        let history: DashboardReadingHistory?
+        let dashboard: Dashboard
     }
 
     private let loadSlot = TaskSlot()
@@ -135,7 +136,7 @@ public final class DailyGoalModel {
             let dashboard = try await repository.fetchDashboard(forceRefresh: forceRefresh)
             // An answer that lands after the scope ended is not this screen's.
             guard (try? workPermit.validate(ticket)) != nil else { return }
-            loaded = Loaded(history: dashboard.readingHistory)
+            loaded = Loaded(dashboard: dashboard)
             rebuildState()
         } catch {
             guard (try? workPermit.validate(ticket)) != nil else { return }
@@ -150,42 +151,47 @@ public final class DailyGoalModel {
     /// Today's minutes as this scope measured them, or `nil` when unloaded or unknown.
     private func measuredTodayMinutes() -> Int? {
         guard let loaded else { return nil }
-        return readingDayClock.today().minutes(in: loaded.history)
+        return readingDayClock.today().minutes(in: loaded.dashboard)
     }
 
     private func rebuildState() {
         guard let loaded else { return }
         loadState = .loaded(Self.state(
             goal: store.dailyGoalMinutes,
-            history: loaded.history,
+            dashboard: loaded.dashboard,
             clock: readingDayClock
         ))
     }
 
     /// The whole screen state from what the server said, in its key space.
-    static func state(goal: Int, history: DashboardReadingHistory?, clock: ReadingDayClock) -> DailyGoalState {
+    ///
+    /// A day after the one the server answered on is unknown, not "no
+    /// reading": offline, a cached answer says nothing about later days.
+    static func state(goal: Int, dashboard: Dashboard, clock: ReadingDayClock) -> DailyGoalState {
         let instant = clock.now()
         let today = clock.today(at: instant)
-        let weekGap: DailyGoalGap? = switch history {
-        case .recorded: nil
-        case .withheld(.historyOff): .historyOff
-        case .withheld(.readFailed), nil: .notReported
-        }
         let week = clock.serverDays(count: 7, at: instant).map { day in
             DailyGoalDay(
                 date: day.start,
-                minutesRead: history?.minutes(onDayKey: day.key),
+                minutesRead: dashboard.recordedMinutes(onDayKey: day.key),
                 dailyGoal: goal,
                 dayKey: day.key,
                 isToday: day.key == today.serverKey && today.isDeviceDay,
                 labelTimeZone: ReadingDayClock.serverTimeZone
             )
         }
+        var weekGap: DailyGoalGap? = switch dashboard.readingHistory {
+        case .recorded: nil
+        case .withheld(.historyOff): .historyOff
+        case .withheld(.readFailed), nil: .notReported
+        }
+        if weekGap == nil, week.allSatisfy({ $0.minutesRead == nil }) { weekGap = .notReported }
         return DailyGoalState(
             goalMinutes: goal,
-            todayMinutes: today.minutes(in: history),
+            todayMinutes: today.minutes(in: dashboard),
             weekActivity: week,
-            todayGap: weekGap ?? .dayNotAligned,
+            // Known history, reader's day, still no number: the answer predates today.
+            todayGap: weekGap ?? (today.isDeviceDay ? .notReported : .dayNotAligned),
             weekGap: weekGap,
             daysAreUTC: clock.deviceTimeZone().secondsFromGMT(for: instant) != 0
         )

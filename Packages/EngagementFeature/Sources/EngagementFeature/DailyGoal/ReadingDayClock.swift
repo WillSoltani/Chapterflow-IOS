@@ -75,10 +75,10 @@ public struct ReadingDayToday: Sendable, Equatable {
     public let isDeviceDay: Bool
 
     /// Today's recorded minutes, or `nil` when they are unknown: the server
-    /// withheld or did not send its reading days, or its "today" is not the
-    /// reader's.
-    public func minutes(in history: DashboardReadingHistory?) -> Int? {
+    /// withheld or did not send its reading days, it answered on an earlier
+    /// day (a cached answer), or its "today" is not the reader's.
+    public func minutes(in dashboard: Dashboard?) -> Int? {
         guard isDeviceDay else { return nil }
-        return history?.minutes(onDayKey: serverKey)
+        return dashboard?.recordedMinutes(onDayKey: serverKey)
     }
 }

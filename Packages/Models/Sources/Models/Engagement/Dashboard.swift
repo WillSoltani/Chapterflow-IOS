@@ -23,6 +23,15 @@ public struct Dashboard: Codable, Sendable {
     /// is not — it is what the server sent, or `nil`, or an explicit
     /// ``DashboardReadingHistory/withheld(_:)``.
     public let readingHistory: DashboardReadingHistory?
+    /// The server day key (`yyyy-MM-dd`, the server's zone) on which the server
+    /// gave ``readingHistory``, stamped by whoever received the answer; `nil`
+    /// when nobody did.
+    ///
+    /// A cached answer is the server's word only about the days it covered: a
+    /// day after this one has no row because the server was not asked, not
+    /// because nothing was read. Readers of the minutes treat such a day — and
+    /// every day of an unstamped record — as unknown.
+    public let readingHistoryAsOfDayKey: String?
 
     public init(
         currentStreak: Int,
@@ -37,7 +46,8 @@ public struct Dashboard: Codable, Sendable {
         tierProgress: Double?,
         dueReviewCount: Int,
         continueBook: DashboardBookEntry?,
-        readingHistory: DashboardReadingHistory? = nil
+        readingHistory: DashboardReadingHistory? = nil,
+        readingHistoryAsOfDayKey: String? = nil
     ) {
         self.currentStreak = currentStreak
         self.longestStreak = longestStreak
@@ -52,6 +62,27 @@ public struct Dashboard: Codable, Sendable {
         self.dueReviewCount = dueReviewCount
         self.continueBook = continueBook
         self.readingHistory = readingHistory
+        self.readingHistoryAsOfDayKey = readingHistoryAsOfDayKey
+    }
+
+    /// This dashboard, stamped as the server's answer on server day `dayKey`.
+    public func answered(onDayKey dayKey: String) -> Dashboard {
+        Dashboard(
+            currentStreak: currentStreak, longestStreak: longestStreak,
+            todayReadingMinutes: todayReadingMinutes, weeklyGoalMinutes: weeklyGoalMinutes,
+            weeklyReadMinutes: weeklyReadMinutes, booksStarted: booksStarted,
+            booksCompleted: booksCompleted, flowPoints: flowPoints, tier: tier,
+            tierProgress: tierProgress, dueReviewCount: dueReviewCount, continueBook: continueBook,
+            readingHistory: readingHistory, readingHistoryAsOfDayKey: dayKey
+        )
+    }
+
+    /// Whole minutes the server recorded on server day `dayKey`, or `nil` when
+    /// unknown: the server withheld or did not send its reading days, nobody
+    /// stamped when it answered, or `dayKey` is after the day it answered on.
+    public func recordedMinutes(onDayKey dayKey: String) -> Int? {
+        guard let asOf = readingHistoryAsOfDayKey, dayKey <= asOf else { return nil }
+        return readingHistory?.minutes(onDayKey: dayKey)
     }
 }
 
