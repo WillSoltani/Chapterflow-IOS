@@ -86,7 +86,29 @@ public final class DailyGoalModel {
     // MARK: - Intents
 
     public func load() {
-        guard case .loading = loadState else { return }
+        switch loadState {
+        case .loaded:
+            return
+        case .loading:
+            break
+        case .error:
+            // Try Again: a failed load is retried, not ignored.
+            guard (try? workPermit.begin()) != nil else { return }
+            loadState = .loading
+        }
+        beginLoad()
+    }
+
+    /// The screen appeared.
+    ///
+    /// This model is session-owned and outlives any one visit, so an answer it
+    /// already holds is re-stated against the current clock at once — a day
+    /// after the one the server answered on reads unknown, never as today —
+    /// and then re-read through the repository's TTL (no request inside it).
+    public func appear() {
+        guard loaded != nil else { return load() }
+        guard (try? workPermit.begin()) != nil else { return }
+        rebuildState()
         beginLoad()
     }
 

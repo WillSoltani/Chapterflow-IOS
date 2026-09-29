@@ -47,16 +47,46 @@ private func makeDashboardClient(
     }
 }
 
+/// A wall clock a test can move, read in an explicit zone — never the host's.
+private final class ClockHand: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant: Date
+
+    init(_ iso: String) { instant = Self.date(iso) }
+
+    func move(to iso: String) { lock.withLock { instant = Self.date(iso) } }
+
+    func clock(zone: String) -> ReadingDayClock {
+        let tz = TimeZone(identifier: zone) ?? .gmt
+        return ReadingDayClock(now: { [self] in lock.withLock { instant } }, deviceTimeZone: { tz })
+    }
+
+    private static func date(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+/// A dashboard that fails while `online` is false, the way the live client
+/// reports a missing network with nothing cached.
+private final class DashboardLine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOnline = false
+    func connect() { lock.withLock { isOnline = true } }
+    var online: Bool { lock.withLock { isOnline } }
+}
+
 @MainActor
 private func loadedModel(
     _ client: StubAPIClient,
     goal: Int = 30,
-    clock: ReadingDayClock = alignedClock
+    clock: ReadingDayClock = alignedClock,
+    store: DailyGoalStore? = nil
 ) async -> DailyGoalModel {
-    let store = DailyGoalStore(defaults: UserDefaults(suiteName: "test.model.dailygoal.\(UUID().uuidString)"))
+    let store = store ?? DailyGoalStore(defaults: UserDefaults(suiteName: "test.model.dailygoal.\(UUID().uuidString)"))
     store.dailyGoalMinutes = goal
     let model = DailyGoalModel(
-        repository: EngagementRepository(apiClient: client, modelContainer: nil),
+        // The repository stamps each answer with the day it arrived on: the same clock.
+        repository: EngagementRepository(apiClient: client, modelContainer: nil, readingDayClock: clock),
         store: store,
         readingDayClock: clock
     )
@@ -256,7 +286,9 @@ struct DailyGoalModelTests {
 
     @Test("setGoal persists and rebuilds state without refetch")
     @MainActor func setGoalPersistsAndRebuilds() async throws {
-        let model = await loadedModel(makeDashboardClient(), goal: 20)
+        let suiteName = "test.model.dailygoal.\(UUID().uuidString)"
+        let store = DailyGoalStore(defaults: UserDefaults(suiteName: suiteName))
+        let model = await loadedModel(makeDashboardClient(), goal: 20, store: store)
 
         model.setGoal(30)
 
@@ -266,7 +298,93 @@ struct DailyGoalModelTests {
         }
         #expect(state.goalMinutes == 30)
         #expect(model.goalMinutes == 30)
+        #expect(store.dailyGoalMinutes == 30)
+        // Persisted, not only held: a new store over the same defaults reads it.
+        #expect(DailyGoalStore(defaults: UserDefaults(suiteName: suiteName)).dailyGoalMinutes == 30)
+        // Rebuilt from the answer already held: today is still the server's 18.
         #expect(state.todayMinutes == 18)
+    }
+
+    @Test("reopening the screen on a later day never shows the earlier day's minutes as today")
+    @MainActor func appearOnALaterDayNeverShowsTheEarlierDayAsToday() async throws {
+        struct Reopening {
+            let zone: String
+            let loadedAt: String
+            let reopenedAt: String
+            let gap: DailyGoalGap
+        }
+        // UTC next day, and a Toronto evening whose local date is not the server's.
+        let cases = [
+            Reopening(zone: "UTC", loadedAt: "2026-09-26T14:00:00Z", reopenedAt: "2026-09-27T14:00:00Z", gap: .notReported),
+            Reopening(
+                zone: "America/Toronto", loadedAt: "2026-09-26T14:00:00Z",
+                reopenedAt: "2026-09-27T02:30:00Z", gap: .dayNotAligned
+            ),
+        ]
+        for scenario in cases {
+            let hand = ClockHand(scenario.loadedAt)
+            let model = await loadedModel(
+                makeDashboardClient(readingDays: ["2026-09-26": 720_000]),
+                goal: 10,
+                clock: hand.clock(zone: scenario.zone)
+            )
+            guard case .loaded(let first) = model.loadState else {
+                Issue.record("Expected .loaded but got \(model.loadState)")
+                continue
+            }
+            // The control: on the day it answered, the screen states that day.
+            #expect(first.todayMinutes == 12 && first.isGoalMet)
+
+            hand.move(to: scenario.reopenedAt)
+            model.appear()
+            guard case .loaded(let reopened) = model.loadState else {
+                Issue.record("Expected .loaded after appear but got \(model.loadState)")
+                continue
+            }
+            // Re-stated with the current clock the moment the screen appears.
+            #expect(reopened.todayMinutes == nil, "\(scenario.zone): 09-26's 12 minutes shown as today")
+            #expect(reopened.todayGap == scenario.gap)
+            #expect(!reopened.isGoalMet)
+            #expect(reopened.weekActivity.last?.dayKey == "2026-09-27")
+            #expect(reopened.weekActivity.last?.minutesRead == nil)
+            #expect(reopened.weekActivity.allSatisfy { !$0.isToday || $0.dayKey == "2026-09-27" })
+        }
+    }
+
+    @Test("Try Again after a failed first load reaches the server's answer")
+    @MainActor func tryAgainAfterAFailedFirstLoadLoads() async throws {
+        let line = DashboardLine()
+        let client = StubAPIClient { endpoint in
+            guard line.online else { throw AppError.offline }
+            guard endpoint.path == "/book/me/dashboard" else { throw AppError.notFound }
+            return DeployedEngagementBody.dashboard(readingDays: ["2026-09-26": 720_000])
+        }
+        let model = await loadedModel(client, goal: 10)
+        guard case .error = model.loadState else {
+            Issue.record("Expected .error for an offline first load, got \(model.loadState)")
+            return
+        }
+
+        line.connect()
+        // What the error view's "Try Again" button calls.
+        model.load()
+        await waitUntil { if case .loaded = model.loadState { return true } else { return false } }
+
+        guard case .loaded(let state) = model.loadState else {
+            Issue.record("Try Again left the screen at \(model.loadState)")
+            return
+        }
+        #expect(state.todayMinutes == 12)
+    }
+
+    @Test("an unknown day's bar is drawn unlike a day with no reading")
+    func unknownDayIsNotDrawnAsAnEmptyDay() {
+        let unknown = DailyGoalDay(date: .distantPast, minutesRead: nil, dailyGoal: 10)
+        let empty = DailyGoalDay(date: .distantPast, minutesRead: 0, dailyGoal: 10)
+        #expect(unknown.barStyle == .unknown)
+        #expect(empty.barStyle == .empty)
+        #expect(DailyGoalDay(date: .distantPast, minutesRead: 4, dailyGoal: 10).barStyle == .partial)
+        #expect(DailyGoalDay(date: .distantPast, minutesRead: 10, dailyGoal: 10).barStyle == .goalMet)
     }
 
     @Test("weekActivity contains exactly 7 server days ordered oldest-first")

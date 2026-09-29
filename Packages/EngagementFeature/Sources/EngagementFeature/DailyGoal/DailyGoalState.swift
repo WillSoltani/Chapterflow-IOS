@@ -48,6 +48,24 @@ public struct DailyGoalDay: Sendable {
     public var isGoalMet: Bool { fraction >= 1.0 }
     public var hasActivity: Bool { (minutesRead ?? 0) > 0 }
 
+    /// How the day's bar is drawn.
+    public enum BarStyle: Sendable, Equatable {
+        /// The server did not say: an outlined track with no fill and a dash.
+        case unknown
+        /// A recorded day with no reading.
+        case empty
+        case partial
+        case goalMet
+    }
+
+    /// The bar's look: a day the server did not report on is drawn as
+    /// unknown, never as the empty track of a day with no reading.
+    public var barStyle: BarStyle {
+        guard minutesRead != nil else { return .unknown }
+        if isGoalMet { return .goalMet }
+        return hasActivity ? .partial : .empty
+    }
+
     /// Single uppercase initial of the weekday (locale-aware).
     public var dayLabel: String {
         let f = DateFormatter()

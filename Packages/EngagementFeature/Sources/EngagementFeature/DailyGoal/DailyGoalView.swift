@@ -36,7 +36,8 @@ public struct DailyGoalView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .background(Color.cfGroupedBackground.ignoresSafeArea())
-        .task { model.load() }
+        // A session-owned model: every visit re-states it with the current clock.
+        .task { model.appear() }
         .sheet(isPresented: $showGoalPicker) {
             GoalPickerSheet(
                 currentGoal: model.goalMinutes,
@@ -234,14 +235,25 @@ private struct DayActivityPill: View {
                 .fontWeight(day.isToday ? .semibold : .regular)
 
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(Color.cfFill)
-                    .frame(width: 24, height: 36)
+                if day.barStyle == .unknown {
+                    // Unknown is not an empty day: an outlined track, no fill, a dash.
+                    RoundedRectangle(cornerRadius: .cfRadius4)
+                        .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        .frame(width: 24, height: 36)
+                    Text(verbatim: "–")
+                        .font(.cfCaption2)
+                        .foregroundStyle(Color.cfTertiaryLabel)
+                        .frame(width: 24, height: 36)
+                } else {
+                    RoundedRectangle(cornerRadius: .cfRadius4)
+                        .fill(Color.cfFill)
+                        .frame(width: 24, height: 36)
 
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(barColor(for: day))
-                    .frame(width: 24, height: max(4, 36 * day.fraction))
-                    .animation(.easeInOut(duration: 0.4), value: day.fraction)
+                    RoundedRectangle(cornerRadius: .cfRadius4)
+                        .fill(barColor(for: day))
+                        .frame(width: 24, height: max(4, 36 * day.fraction))
+                        .animation(.easeInOut(duration: 0.4), value: day.fraction)
+                }
             }
 
             if day.isToday {
@@ -259,9 +271,11 @@ private struct DayActivityPill: View {
     }
 
     private func barColor(for day: DailyGoalDay) -> Color {
-        if day.isGoalMet { return .green }
-        if day.hasActivity { return Color.cfAccent }
-        return Color.cfFill
+        switch day.barStyle {
+        case .goalMet: return .green
+        case .partial: return Color.cfAccent
+        case .empty, .unknown: return Color.cfFill
+        }
     }
 }
 
