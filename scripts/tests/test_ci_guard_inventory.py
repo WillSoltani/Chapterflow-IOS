@@ -13,11 +13,31 @@ a hand-kept list:
 The workflows are read with the same plain-text approach as
 `test_ci_workflow.py` (no YAML library): the files are hand-written with a fixed
 two-space layout, a job's keys sit at four spaces (before or after `steps:`),
-and a step is the block from one `      - ` item to the next. Whatever the
-parser cannot read as a plain key at those depths counts against the step
-(unknown is not empty); see `runnability_blockers` for what the runnability
-pin checks and the class docstring of `RunnabilityPinProbeTests` for what a
-text parser still cannot see.
+and a step is the block from one `      - ` item to the next. A line at those
+depths that the parser cannot read as a plain key counts against the step
+(unknown is not empty).
+
+Threat model of the runnability pin (`test_every_python_test_module_runs_in_ci`
+with `runnability_blockers`), stated here once:
+
+* It catches accidental or careless workflow edits that stop a test module
+  from running on pull requests. It is not a defence against a contributor
+  who sets out to defeat it.
+* It is a text-level check of this repository's workflow layout, not a YAML
+  or shell interpreter. What it reads, and which forms it refuses, is
+  exactly what the docstrings of `runnability_blockers` and the functions
+  it calls say; the docstring of `RunnabilityPinProbeTests` lists which of
+  those forms it probes.
+* It assumes the step shell is bash or sh on a Linux or macOS runner.
+* It does not see: `env:` values at any level; anything an earlier step
+  writes to `$GITHUB_ENV`, `$GITHUB_PATH` or the checkout (including the
+  module file); the runner OS, `strategy`/matrix, `runs-on` or
+  `timeout-minutes` values; `pull_request` filters other than `paths`
+  (`branches`, `types`, `paths-ignore`); what the module does once started
+  (a skipped test class, an early `sys.exit(0)`); YAML the fixed layout
+  does not use (aliases inside a value, flow-style jobs or steps, other
+  indentation) beyond the probed forms; or deliberate obfuscation beyond
+  the forms the docstrings name.
 """
 
 from __future__ import annotations
@@ -123,7 +143,11 @@ class Workflow:
 
 
 def _run_text(body: str) -> str:
-    """The shell text of a step's `run:` key, comment lines removed."""
+    """The shell text of a step's `run:` key: an inline value as written, or
+    a block scalar's lines with the block's indentation removed (YAML takes
+    it from the first non-blank line). Comment lines are kept: whether a
+    `#` starts a comment, and where a backslash continues a line, is decided
+    on this text, as the shell would see it."""
 
     lines = body.splitlines()
     for index, line in enumerate(lines):
@@ -138,8 +162,10 @@ def _run_text(body: str) -> str:
             if follow.strip() and not follow.startswith("          "):
                 break
             block.append(follow)
+        indent = next((_depth(line) for line in block if line.strip()), 0)
         return "\n".join(
-            line for line in block if not line.strip().startswith("#")
+            line[indent:] if line.startswith(" " * indent) else line.strip()
+            for line in block
         )
     return ""
 
@@ -298,6 +324,24 @@ def workflows() -> list[Workflow]:
 # replaces it (`&& ...`). A line with one after the invocation does not count
 # as running the script or module.
 CONTROL_OPERATOR = re.compile(r"^(?:\|\|?|&&?|;;?)|[;&|]$")
+# A `#` that does not start a word. bash reads it as part of the word; shlex
+# (with comments on) reads it as the start of a comment, which would hide
+# the rest of the line (`X=a#; exit 0`, `python3 m#|| true`) from the pin.
+MID_WORD_HASH = re.compile(r"\S#")
+# Variables that change which program, shell startup file or Python code
+# runs. An assignment to one (or to any `BASH_FUNC_*` name) as a setup line
+# or a command prefix could run something other than the module.
+LOOKUP_VARIABLES = frozenset(
+    {
+        "PATH",
+        "BASH_ENV",
+        "ENV",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONSTARTUP",
+        "PYTHONSAFEPATH",
+    }
+)
 # Tokens that may precede a script path when the line runs it.
 INVOKING_PREFIXES = {"bash", "sh", "&&", ";", "then", "do"}
 # `unittest discover` options that neither narrow nor mask the run.
@@ -309,20 +353,19 @@ def _joined_lines(run: str) -> list[tuple[str, int]]:
     """Run-block lines with backslash continuations joined, each paired with
     the number of physical lines it was joined from.
 
-    The join is textual: any line whose text ends in a backslash is joined
-    to the next, including one where the shell would not continue the line
-    (a backslash inside a `#` comment, or an escaped `\\\\`). Such a joined
-    line can hide a whole command from the tokenizer (`X=a # \\` then
-    `exit 0` reads as the setup line `X=a`), so `run_block_problems` does
-    not accept a joined line before the module line."""
+    A line that ends in a backslash is joined to the next with the
+    backslash and newline removed and nothing inserted, as bash does. The
+    join is textual: it also joins where the shell would not continue the
+    line (a backslash inside a `#` comment, or an escaped `\\\\`), so
+    `run_block_problems` refuses any joined line before the module line."""
 
     lines: list[tuple[str, int]] = []
     current = ""
     count = 0
     for line in run.splitlines():
         count += 1
-        if line.rstrip().endswith("\\"):
-            current += line.rstrip()[:-1] + " "
+        if line.endswith("\\"):
+            current += line[:-1]
             continue
         lines.append((current + line, count))
         current = ""
@@ -349,25 +392,48 @@ def _tokens(line: str) -> list[str]:
         return stripped.split()
 
 
+def _assigns_lookup_variable(word: str) -> bool:
+    name = word.split("=", 1)[0] if "=" in word else ""
+    return name in LOOKUP_VARIABLES or name.startswith("BASH_FUNC_")
+
+
+def _plain_assignment(word: str) -> bool:
+    """A `NAME=value` word (see `ASSIGNMENT`) to a name outside the lookup
+    variables."""
+
+    return ASSIGNMENT.fullmatch(word) is not None and not _assigns_lookup_variable(word)
+
+
 def _control_after(tokens: list[str], index: int) -> bool:
     return any(CONTROL_OPERATOR.search(token) for token in tokens[index + 1 :])
 
 
 def invokes_script(run: str, script: str) -> bool:
-    """Whether a run block executes `script` as a command (not only names it),
-    with nothing after it on the line that could mask its exit status."""
+    """Whether a logical line of the run block (see `_joined_lines`) names
+    `script` as a command word: the first token, or after `bash`, `sh`,
+    `&&`, `;`, `then`, `do` or a `NAME=value` prefix, with no later token on
+    the line that begins or ends with `|`, `&` or `;`. A line with a `#`
+    that does not start a word, or with an assignment to a lookup variable
+    (`LOOKUP_VARIABLES`, `BASH_FUNC_*`) before the script, never counts.
+    Lines before it are not read."""
 
     for line in _logical_lines(run):
+        if MID_WORD_HASH.search(line):
+            continue
         tokens = _tokens(line)
         for index, token in enumerate(tokens):
             if token not in {script, f"./{script}"}:
                 continue
             previous = tokens[index - 1] if index else ""
             if (
-                index == 0
-                or previous in INVOKING_PREFIXES
-                or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", previous)
-            ) and not _control_after(tokens, index):
+                (
+                    index == 0
+                    or previous in INVOKING_PREFIXES
+                    or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", previous)
+                )
+                and not _control_after(tokens, index)
+                and not any(_assigns_lookup_variable(word) for word in tokens[:index])
+            ):
                 return True
     return False
 
@@ -427,20 +493,32 @@ SET_LONG_OPTIONS = {"errexit", "nounset", "pipefail", "xtrace"}
 
 
 def line_runs_module(line: str, module: str) -> bool:
-    """One logical line runs `module`: `python3` is the line's command (only
-    plain assignments before it, so it is not an argument of `echo`, `:` or
-    `true ||`), followed by the module path alone or a `unittest discover`
-    over its directory with a pattern that matches its file name and no
-    option that narrows the run, and nothing after it on the logical line
-    that could mask its exit status. A run value that continues past the key
-    line as a plain or quoted scalar is not read here; `mapping_keys` reports
-    it as unreadable, so the step is blocked."""
+    """Whether one logical line (see `_joined_lines`) is a module line for
+    `module`. It is one when all of these hold:
 
+    * the line has no `#` that does not start a word (`MID_WORD_HASH`);
+    * split with `shlex` (a word-starting `#` ends the line, as in bash),
+      its words are zero or more plain assignments (`_plain_assignment`:
+      no expansion, quoting residue or control character in the value, and
+      not to a lookup variable), then `python3`;
+    * the words after `python3` are exactly the module path, or exactly
+      `-m unittest discover` with only `-s`, `-p`, `-t` and `-v`, a start
+      directory equal to the module's directory and a pattern that matches
+      its file name (so `echo`, `:`, `true ||`, a `-k` filter, a redirect
+      or an operator glued to a word all make it not a module line);
+    * no word after `python3` begins or ends with `|`, `&` or `;`.
+
+    A run value that continues past the key line as a plain or quoted
+    scalar is not read here; `mapping_keys` reports it as unreadable, so the
+    step is blocked."""
+
+    if MID_WORD_HASH.search(line):
+        return False
     parent = str(Path(module).parent)
     name = Path(module).name
     tokens = _tokens(line)
     at = 0
-    while at < len(tokens) and ASSIGNMENT.fullmatch(tokens[at]):
+    while at < len(tokens) and _plain_assignment(tokens[at]):
         at += 1
     if at >= len(tokens) or tokens[at] != "python3" or _control_after(tokens, at):
         return False
@@ -466,17 +544,24 @@ def runs_python_module(run: str, module: str) -> bool:
 
 
 def is_setup_line(line: str) -> bool:
-    """A run-block line allowed before the module line: blank or a comment,
-    `set` with only options that make the shell stricter, or plain
-    assignments (optionally exported). Anything else (`exit`, `return`,
-    `true || exit`, `if`, `trap`, a heredoc, a function, a command
-    substitution, `set +e`, ...) could end, skip or swallow what follows.
-    This reads one physical line; `run_block_problems` also refuses any line
-    before the module line that a trailing backslash joined from several."""
+    """Whether one logical line may precede the module line. It may when it
+    is blank; or a comment (its first non-blank character is `#`); or, with
+    no `#` that does not start a word (`MID_WORD_HASH`) and with balanced
+    quotes, `shlex` splits it into either
+    `set` followed only by `-e`, `-u`, `-x` (combined in any way) and
+    `-o errexit|nounset|pipefail|xtrace`, or an optional `export` followed
+    by one or more plain assignments (`_plain_assignment`: the value has no
+    `$`, backtick, `;`, `&`, `|`, `<`, `>`, parenthesis, backslash or quote
+    left after splitting, and the name is not a lookup variable). Every
+    other line is refused, whatever it does. This judges the text of one
+    logical line; `run_block_problems` also refuses a line before the
+    module line that was joined from several physical lines."""
 
     stripped = line.strip()
     if not stripped or stripped.startswith("#"):
         return True
+    if MID_WORD_HASH.search(stripped):
+        return False
     try:
         tokens = shlex.split(stripped, comments=True)
     except ValueError:
@@ -501,19 +586,25 @@ def is_setup_line(line: str) -> bool:
         return True
     if tokens[0] == "export":
         tokens = tokens[1:]
-    return bool(tokens) and all(ASSIGNMENT.fullmatch(token) for token in tokens)
+    return bool(tokens) and all(_plain_assignment(token) for token in tokens)
 
 
 def run_block_problems(step: Step, module: str) -> list[str]:
-    """Why the lines of a step's run block may keep `module` from running:
-    a folded scalar (`>`) with more than one line, which the runner receives
-    joined into one command; any line before the first module line that is
-    not a setup line; or any line before it joined from more than one
-    physical line by a trailing backslash, since the shell does not continue
-    a line from inside a comment and the joined text can hide a command such
-    as `exit 0` (see `_joined_lines`). The step's shell is `bash -e` or
-    `sh -e` (see `step_blockers`), so a failing module line ends the step and
-    lines after it cannot mask its status."""
+    """Why the text of a step's run block (`_run_text`) may keep `module`
+    from running, read one logical line at a time (`_joined_lines`):
+
+    * a folded block scalar (`>`) with more than one line, which the runner
+      receives joined into one command;
+    * no logical line that `line_runs_module` accepts;
+    * before the first line it accepts, a line that `is_setup_line` refuses,
+      or any line joined from more than one physical line (the textual join
+      can read a backslash inside a comment as a continuation, which the
+      shell does not).
+
+    Lines after the module line are not read. That relies on the step shell
+    being `bash -e` or `sh -e` (`step_blockers` refuses any other `shell:`,
+    and the workflow and job keys refuse `defaults:`), so a failing module
+    line ends the step."""
 
     # A joined line stays even when it tokenizes to nothing: `# note \`
     # then `exit 0` reads as one comment, but the shell runs `exit 0`.
@@ -669,9 +760,10 @@ def workflow_blockers(workflow: Workflow) -> list[str]:
 
 def job_blockers(workflow: Workflow, job: Job, seen: frozenset[str] = frozenset()) -> list[str]:
     """Why `job` might not run on a pull request: a condition anywhere among
-    its keys, a key outside JOB_KEYS, a line the parser cannot read as a key,
-    or a job it needs that has any of these (a skipped job skips every job
-    that needs it). A needed job that fails turns the run red, so it is not a
+    its keys, a key outside JOB_KEYS, a repeated key, a line the parser
+    cannot read as a key, a `needs:` value it cannot read, names a job the
+    workflow does not define or forms a cycle, or a job it needs that has
+    any of these (a skipped job skips every job that needs it). A needed job that fails turns the run red, so it is not a
     silent skip."""
 
     problems = _key_problems(f"job {job.job_id}", job.keys, JOB_KEYS)
@@ -710,9 +802,10 @@ def step_blockers(job: Job, index: int, module: str) -> list[str]:
     """Why step `index` of `job` might not run `module` on a pull request: any
     condition on the step other than an always-run one (a condition can
     restrict the step to a schedule, to a failure, or to nothing at all), a
-    step key outside STEP_KEYS or a line the parser cannot read as a key, a
-    shell other than bash or sh, a run block that can end or skip before the
-    module line, or an earlier step in the job that runs a test module (and so
+    step key outside STEP_KEYS, a repeated key or a line the parser cannot
+    read as a key, a
+    shell other than bash or sh, a problem `run_block_problems` finds in the
+    run block, or an earlier step in the job that runs a test module (and so
     can fail) while this step keeps the implicit `success()` condition. The
     job's own conditions are `job_blockers`."""
 
@@ -743,8 +836,11 @@ def step_blockers(job: Job, index: int, module: str) -> list[str]:
 
 
 def runnability_blockers(workflow: Workflow, job: Job, index: int, module: str) -> list[str]:
-    """Everything that might keep step `index` of `job` from running
-    `module` on a pull request, at workflow, job and step level."""
+    """What the pin finds that might keep step `index` of `job` from running
+    `module` on a pull request: `workflow_blockers` (a top-level key outside
+    WORKFLOW_KEYS, such as `defaults`, or one it cannot read),
+    `job_blockers` and `step_blockers`. It finds only what those docstrings
+    list; what it does not see is the threat model in the module docstring."""
 
     return [
         *workflow_blockers(workflow),
@@ -996,6 +1092,12 @@ class GuardInventoryTests(unittest.TestCase):
         self.assertEqual(listed, packages)
 
     def test_every_python_test_module_runs_in_ci(self) -> None:
+        """Every `test_*.py` under `scripts/` has a pull-request step that
+        runs it (`line_runs_module`) and that `runnability_blockers` finds
+        nothing against, and the required discovery step runs exactly
+        DISCOVERY_COMMAND. The limits of that check are the threat model in
+        the module docstring."""
+
         modules = python_test_modules()
         self.assertIn("scripts/contracts/test_compare_native_contract_surface.py", modules)
         self.assertGreater(len(modules), 5)
@@ -1078,33 +1180,23 @@ PROBE_JOB = (
 
 
 class RunnabilityPinProbeTests(unittest.TestCase):
-    """The invariant-9 runnability pin, run against workflow text that differs
-    from a runnable one by one edit that stops the module from running.
+    """Probes for the invariant-9 runnability pin (threat model in the module
+    docstring). Each probe is workflow text that differs from a runnable one
+    by one edit, and asserts the pin blocks it; the negative controls assert
+    the pin still passes a nearby runnable form.
 
-    What the pin reads: workflow, job and step keys at their depths in any
-    order (a key it cannot read, or one outside its allowlists, blocks); a
-    job condition anywhere among the job's keys, and in any job it needs;
-    step conditions; the step shell; the run-block lines before the module
-    line (only blank lines, comments, `set` options that make the shell
-    stricter and plain assignments may precede it, each on one physical line:
-    a line joined by a trailing backslash blocks, because a backslash inside
-    a comment does not continue the shell line and the joined text can hide
-    a command); and a key whose inline value continues onto
-    deeper lines (a multi-line plain or quoted scalar, such as `run: python3
-    <module>` followed by `|| true`), which it cannot read and so blocks.
-
-    What a text parser still cannot see, so the pin does not claim it:
-    values under `env:` at any level (`BASH_ENV`, `BASH_FUNC_*`, `PYTHONPATH`
-    with a `sitecustomize`), and a plain `NAME=value` setup line or command
-    prefix that sets one of those; anything an earlier step writes to
-    `$GITHUB_ENV`, `$GITHUB_PATH` or the checkout (including the module file);
-    `pull_request` filters other than `paths` (`branches`, `types`,
-    `paths-ignore`); `strategy`, `runs-on` and `timeout-minutes` values; what
-    the module does once started (a skipped test class, an early
-    `sys.exit(0)`); and YAML the fixed layout does not use (aliases inside a
-    value, flow-style jobs or steps, other indentation), which fails closed
-    only where it moves a key or step out of the depths the parser reads.
-    """
+    The edits probed: a job condition in any key position and in a job it
+    needs; a job or step key outside the allowlists, a quoted, merge or
+    misplaced key, and a key whose inline value continues onto deeper lines;
+    a step condition; a shell other than bash or sh, including a workflow or
+    job default shell; a folded multi-line run block; before the module
+    line, a command that can end or skip the step, a line joined by a
+    trailing backslash, a `#` inside a word, and an assignment to a lookup
+    variable; and on the module line, a command in front of `python3`, an
+    operator after it, a `#` inside a word and a lookup-variable prefix.
+    `test_guard_invocation_reads_hash_and_lookup_variables_like_bash` probes
+    the guard-script wiring check for the last two rules. Nothing else is
+    claimed."""
 
     def assert_runnable(self, workflow: Workflow, label: str) -> None:
         self.assertTrue(runnable_steps(CONTRACT_MODULE, [workflow]), label)
@@ -1383,6 +1475,141 @@ class RunnabilityPinProbeTests(unittest.TestCase):
             body = PROBE_JOB.replace(CONTRACT_RUN_LINE, "        run: |\n" + block)
             with self.subTest(allowed=label):
                 self.assert_runnable(_probe_workflow(body), label)
+
+    @staticmethod
+    def _run_value(lines: list[str], module: str) -> str:
+        """A `run:` value made of `lines` (`<module>` replaced by `module`):
+        inline when it is one line, a literal block otherwise."""
+
+        text = [line.replace("<module>", module) for line in lines]
+        if len(text) == 1:
+            return f"        run: {text[0]}\n"
+        return "        run: |\n" + "".join(
+            f"          {line}\n" if line else "\n" for line in text
+        )
+
+    def _assert_run_blocks(self, label: str, lines: list[str]) -> None:
+        """The run value blocks the probe step, and the same edit blocks a
+        committed Contract Drift step other than the probe module's (the
+        control in `test_committed_contract_workflow_is_runnable` shows that
+        step runnable before the edit)."""
+
+        with self.subTest(probe=label):
+            body = PROBE_JOB.replace(
+                CONTRACT_RUN_LINE, self._run_value(lines, CONTRACT_MODULE)
+            )
+            self.assert_blocked(_probe_workflow(body), label)
+        committed_module = "scripts/contracts/test_generate_ios_native_inventory.py"
+        committed_line = f"        run: python3 {committed_module}\n"
+        source = (ROOT / CONTRACT_WORKFLOW).read_text(encoding="utf-8")
+        self.assertEqual(source.count(committed_line), 1)
+        mutated = source.replace(committed_line, self._run_value(lines, committed_module))
+        with self.subTest(committed=label):
+            self.assertEqual(
+                runnable_steps(
+                    committed_module, [parse_workflow_text(mutated, CONTRACT_WORKFLOW)]
+                ),
+                [],
+                label,
+            )
+
+    def _assert_run_passes(self, label: str, lines: list[str]) -> None:
+        with self.subTest(allowed=label):
+            body = PROBE_JOB.replace(
+                CONTRACT_RUN_LINE, self._run_value(lines, CONTRACT_MODULE)
+            )
+            self.assert_runnable(_probe_workflow(body), label)
+
+    def test_hash_inside_a_word_blocks(self) -> None:
+        # shlex reads a `#` inside a word as the start of a comment; bash reads
+        # it as part of the word, so what follows still runs. The first five
+        # are the round-3 reviewer's reproductions: each hid `exit 0` or
+        # `|| true` from the pin.
+        for label, lines in {
+            "assignment then exit": ["X=a#; exit 0", "python3 <module>"],
+            "export then exit": ["export X=a#;exit 0", "python3 <module>"],
+            "set -e then exit": ["set -e#;exit 0", "python3 <module>"],
+            "single-line module or-true": ["python3 <module>#|| true"],
+            "backslash, then a comment-looking line": [
+                "X=a\\",
+                "#; exit 0",
+                "python3 <module>",
+            ],
+            "module line continued into a hash word": [
+                "python3 <module>\\",
+                "#|| true",
+            ],
+        }.items():
+            self._assert_run_blocks(label, lines)
+        # Negative controls: a `#` that starts a word is a comment to bash too.
+        for label, lines in {
+            "comment after a setup line": ["X=a # note; exit 0", "python3 <module>"],
+            "comment after set -e": ["set -e # note", "python3 <module>"],
+            "comment line with a hash inside": ["# see a#b", "python3 <module>"],
+            "comment after the module": ["python3 <module> # note || true"],
+        }.items():
+            self._assert_run_passes(label, lines)
+
+    def test_operator_after_the_module_on_its_line_blocks(self) -> None:
+        for label, line in {
+            "or-true": "python3 <module> || true",
+            "pipe to tee": "python3 <module> | tee out.log",
+            "background": "python3 <module> &",
+            "semicolon true": "python3 <module>; true",
+            "glued or-true": "python3 <module>||true",
+        }.items():
+            self._assert_run_blocks(label, [line])
+
+    def test_assignment_to_a_lookup_variable_blocks(self) -> None:
+        # These change which program, startup file or Python module runs, so a
+        # setup line or command prefix that sets one can run something other
+        # than the module.
+        for name in (
+            "PATH",
+            "BASH_ENV",
+            "ENV",
+            "PYTHONPATH",
+            "PYTHONHOME",
+            "PYTHONSTARTUP",
+            "PYTHONSAFEPATH",
+            "BASH_FUNC_python3",
+        ):
+            self._assert_run_blocks(
+                f"{name} setup line", [f"{name}=/tmp/shadow", "python3 <module>"]
+            )
+            self._assert_run_blocks(
+                f"export {name}", [f"export {name}=/tmp/shadow", "python3 <module>"]
+            )
+            self._assert_run_blocks(
+                f"{name} command prefix", [f"{name}=/tmp/shadow python3 <module>"]
+            )
+        # Negative controls: other names, including one that contains PATH.
+        self._assert_run_passes("other setup line", ["CF_MODE=ci", "python3 <module>"])
+        self._assert_run_passes("other command prefix", ["CF_MODE=ci python3 <module>"])
+        self._assert_run_passes(
+            "name containing PATH", ["export MY_PATH=/tmp", "python3 <module>"]
+        )
+
+    def test_guard_invocation_reads_hash_and_lookup_variables_like_bash(self) -> None:
+        # The guard-script wiring check (`invokes_script`) applies the same two
+        # rules to the line that runs the script.
+        script = "scripts/design-lint.sh"
+        for label, run in {
+            "plain": f"bash {script}",
+            "comment after the script": f"bash {script} # note || true",
+            "other prefix": f"CF_MODE=ci {script}",
+        }.items():
+            with self.subTest(allowed=label):
+                self.assertTrue(invokes_script(run, script), label)
+        for label, run in {
+            "hash word after the script": f"bash {script}#|| true",
+            "hash word after a bare script": f"{script}#;true",
+            "continued into a hash word": f"bash {script}\\\n#|| true",
+            "PATH prefix": f"PATH=/tmp/shadow bash {script}",
+            "BASH_ENV prefix": f"BASH_ENV=/tmp/x {script}",
+        }.items():
+            with self.subTest(blocked=label):
+                self.assertFalse(invokes_script(run, script), label)
 
 
 if __name__ == "__main__":
