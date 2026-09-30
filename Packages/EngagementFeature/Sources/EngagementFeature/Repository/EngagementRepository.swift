@@ -20,6 +20,31 @@ private enum CacheKey {
     static let tier = "engagement.tier"
 }
 
+// MARK: - Shared app-state publishing
+
+/// Where the App Group snapshot goes.
+///
+/// The production implementation is ``SharedStateWriter/shared`` and it is the
+/// only one the app composes: one process, one App Group, one erase seal. The
+/// protocol exists so this repository states the narrow contract it actually
+/// uses, and so a test can observe what was published without writing into the
+/// device's real group.
+public protocol SharedAppStatePublishing: Sendable {
+    /// Publishes `snapshot`; the write commits under `seal` at flush time.
+    func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async
+    /// Publishes `snapshot` without the debounce and returns once its write has
+    /// committed under `seal`, or was refused — for a background deadline.
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async
+    /// Writes only the goal, and today's progress only when it was measured.
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async
+}
+
+extension SharedStateWriter: SharedAppStatePublishing {
+    public func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        await publishImmediately(snapshot, seal: seal)
+    }
+}
+
 // MARK: - EngagementRepository
 
 /// The single read path for all engagement data: dashboard, streak, flow-points, tier, badges, and shop.
@@ -45,6 +70,36 @@ public actor EngagementRepository {
     private let apiClient: any APIClientProtocol
     private let modelContainer: ModelContainer?
 
+    // MARK: The session binding
+    //
+    // The composition root binds one engagement repository to exactly one
+    // account: the goal store whose value belongs in that account's App Group
+    // snapshot, and the permit that closes when that account's session ends.
+    // Both are stated publicly because they are the contract the composition
+    // root owes — a repository silently built with neither would read every
+    // endpoint correctly and publish for nobody, or worse, for whoever wrote
+    // the process-global store last.
+
+    /// THIS account's daily-goal store — the only goal that belongs in THIS
+    /// account's App Group snapshot.
+    ///
+    /// `nil` means the repository was built without one: a preview, or a unit
+    /// test of the read paths. It then publishes NOTHING (see
+    /// ``publishSharedState(from:)``). The process-global
+    /// `DailyGoalStore.shared` is deliberately not a fallback — reaching for it
+    /// is exactly how one account's goal ends up in another account's snapshot
+    /// (the WP-ID-01A defect class), and a producer that cannot say whose goal
+    /// it holds must not write one at all.
+    public nonisolated let dailyGoalStore: DailyGoalStore?
+
+    /// The session boundary. Work measured for one account must not publish
+    /// into the next one, and a snapshot can be resolved from cache long after
+    /// the session that asked for it ended.
+    public nonisolated let workPermit: SessionWorkPermit
+
+    /// The App Group snapshot this repository publishes into.
+    private let sharedState: any SharedAppStatePublishing
+
     // MARK: In-memory layer
 
     private struct MemEntry<T: Sendable> {
@@ -62,6 +117,7 @@ public actor EngagementRepository {
     private var memFlowPoints: MemEntry<FlowPointsResponse>?
     private var memShop: MemEntry<ShopResponse>?
     private var memTier: MemEntry<TierState>?
+    private var memDueReviewTotal: MemEntry<Int>?
 
     // TTLs
     private let dashboardTTL: TimeInterval = 5 * 60
@@ -71,12 +127,38 @@ public actor EngagementRepository {
     private let flowPointsTTL: TimeInterval = 2 * 60
     private let shopTTL: TimeInterval = 5 * 60
     private let tierTTL: TimeInterval = 5 * 60
+    private let dueReviewTotalTTL: TimeInterval = 2 * 60
+
+    /// Decides which server day is "today" for the goal progress the snapshot
+    /// states — the same decision the Daily Goal screen makes.
+    private let readingDayClock: ReadingDayClock
 
     // MARK: Init
 
-    public init(apiClient: some APIClientProtocol, modelContainer: ModelContainer? = nil) {
+    /// - Parameters:
+    ///   - dailyGoalStore: this account's goal store, from the session graph.
+    ///     Omitting it means this repository publishes no App Group snapshot —
+    ///     see the property's documentation for why that is the honest default
+    ///     rather than the process-global store.
+    ///   - sharedState: where the snapshot goes. Production composes
+    ///     `SharedStateWriter.shared`, the one writer the erase seal covers.
+    ///   - workPermit: this session's permit. Once it is quiesced or
+    ///     invalidated nothing more is published for this account.
+    ///   - readingDayClock: which server day is "today" (``ReadingDayClock``).
+    public init(
+        apiClient: some APIClientProtocol,
+        modelContainer: ModelContainer? = nil,
+        dailyGoalStore: DailyGoalStore? = nil,
+        sharedState: any SharedAppStatePublishing = SharedStateWriter.shared,
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        readingDayClock: ReadingDayClock = .system
+    ) {
         self.apiClient = apiClient
         self.modelContainer = modelContainer
+        self.dailyGoalStore = dailyGoalStore
+        self.sharedState = sharedState
+        self.workPermit = workPermit
+        self.readingDayClock = readingDayClock
     }
 
     // MARK: - Public: Aggregate fetch
@@ -87,14 +169,38 @@ public actor EngagementRepository {
     /// Falls back to on-disk cache when the network is unavailable.
     ///
     /// On success, publishes a ``SharedAppStateSnapshot`` to the App Group via
-    /// ``SharedStateWriter`` so widgets and extensions see fresh data immediately.
-    public func fetchDashboardSnapshot(forceRefresh: Bool = false) async throws -> DashboardSnapshot {
+    /// ``SharedAppStatePublishing`` so widgets and extensions see fresh data
+    /// immediately — but only when this repository was composed with an
+    /// account-scoped goal store and its session permit is still open.
+    ///
+    /// - Parameter window: the background time a publish must land inside
+    ///   (W0-ENGAGE02, invariant 9). With one, the snapshot is written without
+    ///   the debounce and this returns once the write has committed — or not at
+    ///   all, if `window` closed first: a write can never start after it.
+    public func fetchDashboardSnapshot(
+        forceRefresh: Bool = false,
+        publishWithin window: SessionWorkPermit? = nil
+    ) async throws -> DashboardSnapshot {
         async let d = fetchDashboard(forceRefresh: forceRefresh)
         async let s = fetchStreak(forceRefresh: forceRefresh)
         async let p = fetchProgress(forceRefresh: forceRefresh)
-        let result = try await DashboardSnapshot(dashboard: d, streak: s, progress: p)
-        publishSharedState(from: result)
+        async let due = fetchDueReviewTotal(forceRefresh: forceRefresh)
+        let result = try await DashboardSnapshot(dashboard: d, streak: s, progress: p, dueReviewTotal: due)
+        await publishSharedState(from: result, within: window)
         return result
+    }
+
+    /// The server's TOTAL due-card count (`GET /book/me/reviews?mode=stats`),
+    /// or `nil` when it could not be read — unknown, never a page length and
+    /// never 0. Only an answer is cached; a failure is asked again next time.
+    public func fetchDueReviewTotal(forceRefresh: Bool = false) async -> Int? {
+        if !forceRefresh, let entry = memDueReviewTotal, !entry.isStale(ttl: dueReviewTotalTTL) {
+            return entry.value
+        }
+        guard let resp: ReviewStatsResponse = try? await apiClient.send(Endpoints.getReviewStats()),
+              resp.stats.dueCards >= 0 else { return nil }
+        memDueReviewTotal = MemEntry(value: resp.stats.dueCards, storedAt: Date())
+        return resp.stats.dueCards
     }
 
     // MARK: - Public: Individual fetches
@@ -105,9 +211,11 @@ public actor EngagementRepository {
         }
         do {
             let resp: DashboardResponse = try await apiClient.send(Endpoints.getDashboard())
-            let value = resp.dashboard
+            // Stamped with the server day it answered on, and cached WITH that
+            // stamp: offline tomorrow, this answer says nothing about tomorrow.
+            let value = resp.dashboard.answered(onDayKey: readingDayClock.today().serverKey)
             memDashboard = MemEntry(value: value, storedAt: Date())
-            persistToDisk(key: CacheKey.dashboard, encodable: resp)
+            persistToDisk(key: CacheKey.dashboard, encodable: DashboardResponse(dashboard: value))
             return value
         } catch AppError.offline {
             if let cached: DashboardResponse = loadFromDisk(key: CacheKey.dashboard) {
@@ -320,6 +428,7 @@ public actor EngagementRepository {
         memFlowPoints = nil
         memShop = nil
         memTier = nil
+        memDueReviewTotal = nil
     }
 
     // MARK: - Disk cache helpers (run on actor executor)
@@ -363,30 +472,48 @@ public actor EngagementRepository {
     /// Builds a ``SharedAppStateSnapshot`` from a freshly-fetched ``DashboardSnapshot``
     /// and publishes it to the App Group via ``SharedStateWriter``.
     ///
-    /// Called automatically after every successful ``fetchDashboardSnapshot(forceRefresh:)``
-    /// so widgets and Live Activities see current streak, continue-reading, and goal data.
-    private func publishSharedState(from snapshot: DashboardSnapshot) {
+    /// Every field is a value the server confirmed for THIS account, or is
+    /// named in `unknownFields` (W0-ENGAGE02, invariant 5):
+    /// - streak ← `/me/streak`;
+    /// - goal ← this account's ``dailyGoalStore``;
+    /// - today's minutes ← `readingDays` for the server day ``ReadingDayClock``
+    ///   calls today, or unknown;
+    /// - due reviews ← the `mode=stats` TOTAL, or unknown;
+    /// - continue-reading ← unknown: the deployed aggregate carries no
+    ///   continue book, and its `progress` rows name no title or cover, so no
+    ///   card can be derived without guessing.
+    private func publishSharedState(from snapshot: DashboardSnapshot, within window: SessionWorkPermit?) async {
+        // Whose goal is this? Without an account-scoped store there is no
+        // truthful answer, so nothing is published rather than a value borrowed
+        // from whichever account wrote the process-global store last.
+        guard let dailyGoalStore else { return }
+        // The session boundary. A snapshot resolved from cache after this
+        // account's scope ended must not be written into the App Group that the
+        // NEXT account's widgets and Live Activity read (AGENTS §9) — checked
+        // here, and again by the writer when it actually writes.
+        guard let ticket = try? workPermit.begin() else { return }
         let atRisk = computeStreakAtRisk(streak: snapshot.streak)
-        let continueBook = snapshot.dashboard.continueBook
-        let progressItem = snapshot.progress.first { $0.bookId == continueBook?.bookId }
+        let todayMinutes = readingDayClock.today().minutes(in: snapshot.dashboard)
+        var unknown: Set<SharedAppStateUnknownField> = [.continueReading]
+        if todayMinutes == nil { unknown.insert(.goalProgressMinutes) }
+        if snapshot.dueReviewTotal == nil { unknown.insert(.dueReviewCount) }
 
         let appState = SharedAppStateSnapshot(
             streakDays: snapshot.streak.currentStreak,
             longestStreak: snapshot.streak.longestStreak,
             streakShieldsHeld: snapshot.streak.streakShieldsHeld,
             streakAtRisk: atRisk,
-            continueBookId: continueBook?.bookId,
-            continueBookTitle: continueBook?.title,
-            continueBookCoverEmoji: continueBook?.cover?.emoji,
-            continueBookCoverColor: continueBook?.cover?.color,
-            continueChapterNumber: continueBook?.lastChapterNumber,
-            continueProgress: progressItem?.completionFraction,
-            dueReviewCount: snapshot.dashboard.dueReviewCount,
-            dailyGoalMinutes: DailyGoalStore.shared.dailyGoalMinutes,
-            goalProgressMinutes: snapshot.dashboard.todayReadingMinutes,
-            lastUpdated: Date()
+            dueReviewCount: snapshot.dueReviewTotal ?? 0,
+            dailyGoalMinutes: dailyGoalStore.dailyGoalMinutes,
+            goalProgressMinutes: todayMinutes ?? 0,
+            lastUpdated: readingDayClock.now(),
+            unknownFields: unknown
         )
-        Task { await SharedStateWriter.shared.publish(appState) }
+        let seal = SessionPermitWriteSeal(permit: workPermit, ticket: ticket)
+        guard let window else { return await sharedState.publish(appState, seal: seal) }
+        guard let windowTicket = try? window.begin() else { return }
+        let windowed = WindowedWriteSeal(session: seal, window: SessionPermitWriteSeal(permit: window, ticket: windowTicket))
+        await sharedState.publishNow(appState, seal: windowed)
     }
 
     private func computeStreakAtRisk(streak: StreakState) -> Bool {

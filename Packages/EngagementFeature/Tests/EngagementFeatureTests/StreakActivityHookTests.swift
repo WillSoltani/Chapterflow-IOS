@@ -16,13 +16,35 @@ import Testing
 // safe, and a countdown nobody withdrew keeps threatening them.
 
 @MainActor
-private final class RecordingStreakPresenter: StreakActivityPresenting {
+final class RecordingStreakPresenter: StreakActivityPresenting {
     var areActivitiesPermitted = true
+    private(set) var liveClaim: StreakActivityClaim?
     private(set) var claims: [StreakActivityClaim] = []
     private(set) var ends: [StreakActivityEndReason] = []
 
-    func present(_ claim: StreakActivityClaim) { claims.append(claim) }
-    func end(reason: StreakActivityEndReason) { ends.append(reason) }
+    func present(_ claim: StreakActivityClaim) { claims.append(claim); liveClaim = claim }
+    func end(reason: StreakActivityEndReason) { ends.append(reason); liveClaim = nil }
+}
+
+/// ActivityKit's shape, as `StreakAtRiskActivityManager` had it: ONE streak
+/// activity at a time, and a `present` while one is live does nothing.
+@MainActor
+private final class OneActivityPresenter: StreakActivityPresenting {
+    var areActivitiesPermitted = true
+    private(set) var liveClaim: StreakActivityClaim?
+    private(set) var swallowed: [StreakActivityClaim] = []
+    private(set) var ends: [StreakActivityEndReason] = []
+
+    func present(_ claim: StreakActivityClaim) {
+        guard liveClaim == nil else { return swallowed.append(claim) }
+        liveClaim = claim
+    }
+
+    func end(reason: StreakActivityEndReason) {
+        guard liveClaim != nil else { return }
+        liveClaim = nil
+        ends.append(reason)
+    }
 }
 
 @MainActor
@@ -165,6 +187,41 @@ struct StreakActivityHookTests {
 
         #expect(presenter.ends == [.expired])
         #expect(presenter.claims.map(\.streakDays) == [12, 13])
+    }
+
+    @Test("a new scope's claim replaces the countdown still live on the lock screen (invariant 11)")
+    func aNewClaimReplacesALiveCountdown() {
+        // One lock screen, two scopes: account A's streak model put a 12-day
+        // countdown up; account B's model — a NEW hook — now has a 5-day
+        // streak at risk.
+        let presenter = OneActivityPresenter()
+        let surface = StreakActivitySurface(presenter: presenter)
+        let accountA = StreakActivityHook(surface: surface)
+        let accountB = StreakActivityHook(surface: surface)
+
+        accountA.observe(truth(days: 12), at: Self.evening)
+        accountB.observe(truth(days: 5), at: Self.evening)
+
+        // B's claim is what the lock screen states — ended then requested,
+        // never swallowed while B believes it is live.
+        #expect(presenter.liveClaim?.streakDays == 5)
+        #expect(presenter.swallowed.isEmpty)
+        #expect(presenter.ends == [.expired])
+        #expect(accountB.liveClaim == presenter.liveClaim)
+        #expect(accountA.liveClaim == presenter.liveClaim)
+    }
+
+    @Test("scope end withdraws whatever countdown the lock screen shows")
+    func scopeEndWithdrawsTheLiveCountdown() {
+        let presenter = RecordingStreakPresenter()
+        let hook = makeHook(presenter)
+
+        hook.observe(truth(), at: Self.evening)
+        hook.withdrawForScopeEnd()
+        hook.withdrawForScopeEnd()
+
+        #expect(presenter.ends == [.scopeEnded])
+        #expect(hook.liveClaim == nil)
     }
 
     @Test("a hook with no surface installed is inert")

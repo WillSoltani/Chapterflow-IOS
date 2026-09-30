@@ -55,6 +55,45 @@ extension AppRootView {
         }
     }
 
+    // MARK: - Profile tab
+
+    /// The Profile tab, plus the two engagement screens it can push.
+    ///
+    /// `SocialFeature` does not depend on `EngagementFeature` and must not
+    /// start to (`scripts/ci/package-graph.json`). This shell depends on both,
+    /// so it is the one place the destinations can be built — and it builds
+    /// them from the SESSION-OWNED models, never from models made here: a model
+    /// constructed in a view body is a second owner of account state, and the
+    /// streak model is also what the lock-screen countdown observes.
+    ///
+    /// With no active matching scope there are no such models, so no routes are
+    /// offered and no affordance is drawn. That is the honest state, not an
+    /// empty screen behind a chevron.
+    @ViewBuilder
+    var profileTab: some View {
+        ProfileView(
+            repository: model.sessionCoordinator.socialRepository,
+            pendingPairAcceptCode: $model.pendingPairAcceptCode,
+            pendingReferralCode: $model.pendingReferralCode,
+            engagement: profileEngagementDestinations
+        )
+    }
+
+    var profileEngagementDestinations: ProfileEngagementDestinations? {
+        guard let models = model.activeSessionFeatureModels else { return nil }
+        return ProfileEngagementDestinations(
+            routes: [.streak, .dailyGoal],
+            build: { route in
+                switch route {
+                case .streak:
+                    AnyView(StreakView(model: models.streak))
+                case .dailyGoal:
+                    AnyView(DailyGoalView(model: models.dailyGoal))
+                }
+            }
+        )
+    }
+
     // MARK: - Guest tab view
 
     /// Tab shell for unauthenticated guests — same layout as `mainTabView` but

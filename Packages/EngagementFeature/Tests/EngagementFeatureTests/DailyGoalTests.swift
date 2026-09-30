@@ -19,71 +19,80 @@ private final class StubAPIClient: APIClientProtocol, Sendable {
     }
 }
 
-private func makeDashboardClient(todayMinutes: Int = 20) -> StubAPIClient {
+/// The fixed instant these tests run at: 14:00 UTC on 2026-09-26, read in UTC,
+/// so the server's day and the device's day are the same day.
+private let alignedClock = ReadingDayClock.fixed("2026-09-26T14:00:00Z", zone: "UTC")
+
+/// Serves the DEPLOYED dashboard aggregate (see `DeployedEngagementBody`).
+/// `readingDays` maps a server day key to its recorded milliseconds.
+private func makeDashboardClient(
+    readingDays: [String: Int] = [
+        "2026-09-20": 600_000, "2026-09-21": 1_500_000, "2026-09-23": 900_000,
+        "2026-09-24": 1_800_000, "2026-09-25": 1_200_000, "2026-09-26": 1_080_000,
+    ],
+    saveReadingHistory: Bool = true,
+    warnings: [String] = []
+) -> StubAPIClient {
     StubAPIClient { endpoint in
         switch endpoint.path {
         case "/book/me/dashboard":
-            return try JSONCoding.encoder.encode(DashboardResponse(dashboard: .goalFixture(todayMinutes: todayMinutes)))
+            return DeployedEngagementBody.dashboard(
+                readingDays: readingDays, saveReadingHistory: saveReadingHistory, warnings: warnings
+            )
         case "/book/me/streak":
-            return try JSONCoding.encoder.encode(StreakResponse(streak: .goalTestFixture))
-        case "/book/me/progress":
-            return try JSONCoding.encoder.encode(ProgressOverviewResponse(progress: []))
+            return DeployedEngagementBody.streak
         default:
             throw AppError.notFound
         }
     }
 }
 
-private extension Dashboard {
-    static func goalFixture(todayMinutes: Int) -> Dashboard {
-        Dashboard(
-            currentStreak: 7,
-            longestStreak: 14,
-            todayReadingMinutes: todayMinutes,
-            weeklyGoalMinutes: 120,
-            weeklyReadMinutes: 60,
-            booksStarted: 4,
-            booksCompleted: 2,
-            flowPoints: 500,
-            tier: "analyst",
-            tierProgress: 0.40,
-            dueReviewCount: 3,
-            continueBook: nil
-        )
+/// A wall clock a test can move, read in an explicit zone — never the host's.
+private final class ClockHand: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant: Date
+
+    init(_ iso: String) { instant = Self.date(iso) }
+
+    func move(to iso: String) { lock.withLock { instant = Self.date(iso) } }
+
+    func clock(zone: String) -> ReadingDayClock {
+        let tz = TimeZone(identifier: zone) ?? .gmt
+        return ReadingDayClock(now: { [self] in lock.withLock { instant } }, deviceTimeZone: { tz })
+    }
+
+    private static func date(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso) ?? Date(timeIntervalSince1970: 0)
     }
 }
 
-private extension StreakState {
-    /// Dates are generated RELATIVE to the current day (offsets from today) using the same
-    /// Calendar.current + "yyyy-MM-dd" the model's `buildWeekActivity` uses, so the last entry
-    /// is always "today". A hardcoded fixture date silently breaks the day the calendar rolls
-    /// past it (today's entry becomes 0 min instead of the fixtured value).
-    static var goalTestFixture: StreakState {
-        let calendar = Calendar.current
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let startOfToday = calendar.startOfDay(for: Date())
-        func day(_ offset: Int) -> String {
-            formatter.string(from: calendar.date(byAdding: .day, value: offset, to: startOfToday)!)
-        }
-        return StreakState(
-            currentStreak: 7,
-            longestStreak: 14,
-            streakShieldsHeld: 1,
-            lastActivityDate: day(0),
-            streakHistory: nil,
-            consistencyLast30: [
-                StreakDay(date: day(-6), minutesRead: 10),
-                StreakDay(date: day(-5), minutesRead: 25),
-                StreakDay(date: day(-4), minutesRead: 0),
-                StreakDay(date: day(-3), minutesRead: 15),
-                StreakDay(date: day(-2), minutesRead: 30),
-                StreakDay(date: day(-1), minutesRead: 20),
-                StreakDay(date: day(0), minutesRead: 18),
-            ],
-            milestonesReached: [7]
-        )
-    }
+/// A dashboard that fails while `online` is false, the way the live client
+/// reports a missing network with nothing cached.
+private final class DashboardLine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOnline = false
+    func connect() { lock.withLock { isOnline = true } }
+    var online: Bool { lock.withLock { isOnline } }
+}
+
+@MainActor
+private func loadedModel(
+    _ client: StubAPIClient,
+    goal: Int = 30,
+    clock: ReadingDayClock = alignedClock,
+    store: DailyGoalStore? = nil
+) async -> DailyGoalModel {
+    let store = store ?? DailyGoalStore(defaults: UserDefaults(suiteName: "test.model.dailygoal.\(UUID().uuidString)"))
+    store.dailyGoalMinutes = goal
+    let model = DailyGoalModel(
+        // The repository stamps each answer with the day it arrived on: the same clock.
+        repository: EngagementRepository(apiClient: client, modelContainer: nil, readingDayClock: clock),
+        store: store,
+        readingDayClock: clock
+    )
+    model.load()
+    await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+    return model
 }
 
 // MARK: - DailyGoalStore tests
@@ -257,12 +266,7 @@ struct DailyGoalModelTests {
 
     @Test("loads state from repository")
     @MainActor func loadsStateFromRepository() async throws {
-        let repo = EngagementRepository(apiClient: makeDashboardClient(todayMinutes: 20), modelContainer: nil)
-        let store = freshStore(goal: 30)
-        let model = DailyGoalModel(repository: repo, store: store)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        let model = await loadedModel(makeDashboardClient(readingDays: ["2026-09-26": 1_200_000]), goal: 30)
 
         guard case .loaded(let state) = model.loadState else {
             Issue.record("Expected .loaded but got \(model.loadState)")
@@ -274,12 +278,7 @@ struct DailyGoalModelTests {
 
     @Test("goalFraction reflects real activity vs user goal")
     @MainActor func goalFractionAccurate() async throws {
-        let repo = EngagementRepository(apiClient: makeDashboardClient(todayMinutes: 15), modelContainer: nil)
-        let store = freshStore(goal: 30)
-        let model = DailyGoalModel(repository: repo, store: store)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        let model = await loadedModel(makeDashboardClient(readingDays: ["2026-09-26": 900_000]), goal: 30)
 
         guard case .loaded(let state) = model.loadState else { return }
         #expect(abs(state.goalFraction - 0.5) < 0.001)
@@ -287,12 +286,9 @@ struct DailyGoalModelTests {
 
     @Test("setGoal persists and rebuilds state without refetch")
     @MainActor func setGoalPersistsAndRebuilds() async throws {
-        let repo = EngagementRepository(apiClient: makeDashboardClient(todayMinutes: 20), modelContainer: nil)
-        let store = freshStore(goal: 20)
-        let model = DailyGoalModel(repository: repo, store: store)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        let suiteName = "test.model.dailygoal.\(UUID().uuidString)"
+        let store = DailyGoalStore(defaults: UserDefaults(suiteName: suiteName))
+        let model = await loadedModel(makeDashboardClient(), goal: 20, store: store)
 
         model.setGoal(30)
 
@@ -303,22 +299,107 @@ struct DailyGoalModelTests {
         #expect(state.goalMinutes == 30)
         #expect(model.goalMinutes == 30)
         #expect(store.dailyGoalMinutes == 30)
+        // Persisted, not only held: a new store over the same defaults reads it.
+        #expect(DailyGoalStore(defaults: UserDefaults(suiteName: suiteName)).dailyGoalMinutes == 30)
+        // Rebuilt from the answer already held: today is still the server's 18.
+        #expect(state.todayMinutes == 18)
     }
 
-    @Test("weekActivity contains exactly 7 days ordered oldest-first")
-    @MainActor func weekActivityCount() async throws {
-        let repo = EngagementRepository(apiClient: makeDashboardClient(), modelContainer: nil)
-        let store = freshStore(goal: 20)
-        let model = DailyGoalModel(repository: repo, store: store)
+    @Test("reopening the screen on a later day never shows the earlier day's minutes as today")
+    @MainActor func appearOnALaterDayNeverShowsTheEarlierDayAsToday() async throws {
+        struct Reopening {
+            let zone: String
+            let loadedAt: String
+            let reopenedAt: String
+            let gap: DailyGoalGap
+        }
+        // UTC next day, and a Toronto evening whose local date is not the server's.
+        let cases = [
+            Reopening(zone: "UTC", loadedAt: "2026-09-26T14:00:00Z", reopenedAt: "2026-09-27T14:00:00Z", gap: .notReported),
+            Reopening(
+                zone: "America/Toronto", loadedAt: "2026-09-26T14:00:00Z",
+                reopenedAt: "2026-09-27T02:30:00Z", gap: .dayNotAligned
+            ),
+        ]
+        for scenario in cases {
+            let hand = ClockHand(scenario.loadedAt)
+            let model = await loadedModel(
+                makeDashboardClient(readingDays: ["2026-09-26": 720_000]),
+                goal: 10,
+                clock: hand.clock(zone: scenario.zone)
+            )
+            guard case .loaded(let first) = model.loadState else {
+                Issue.record("Expected .loaded but got \(model.loadState)")
+                continue
+            }
+            // The control: on the day it answered, the screen states that day.
+            #expect(first.todayMinutes == 12 && first.isGoalMet)
 
+            hand.move(to: scenario.reopenedAt)
+            model.appear()
+            guard case .loaded(let reopened) = model.loadState else {
+                Issue.record("Expected .loaded after appear but got \(model.loadState)")
+                continue
+            }
+            // Re-stated with the current clock the moment the screen appears.
+            #expect(reopened.todayMinutes == nil, "\(scenario.zone): 09-26's 12 minutes shown as today")
+            #expect(reopened.todayGap == scenario.gap)
+            #expect(!reopened.isGoalMet)
+            #expect(reopened.weekActivity.last?.dayKey == "2026-09-27")
+            #expect(reopened.weekActivity.last?.minutesRead == nil)
+            #expect(reopened.weekActivity.allSatisfy { !$0.isToday || $0.dayKey == "2026-09-27" })
+        }
+    }
+
+    @Test("Try Again after a failed first load reaches the server's answer")
+    @MainActor func tryAgainAfterAFailedFirstLoadLoads() async throws {
+        let line = DashboardLine()
+        let client = StubAPIClient { endpoint in
+            guard line.online else { throw AppError.offline }
+            guard endpoint.path == "/book/me/dashboard" else { throw AppError.notFound }
+            return DeployedEngagementBody.dashboard(readingDays: ["2026-09-26": 720_000])
+        }
+        let model = await loadedModel(client, goal: 10)
+        guard case .error = model.loadState else {
+            Issue.record("Expected .error for an offline first load, got \(model.loadState)")
+            return
+        }
+
+        line.connect()
+        // What the error view's "Try Again" button calls.
         model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        await waitUntil { if case .loaded = model.loadState { return true } else { return false } }
+
+        guard case .loaded(let state) = model.loadState else {
+            Issue.record("Try Again left the screen at \(model.loadState)")
+            return
+        }
+        #expect(state.todayMinutes == 12)
+    }
+
+    @Test("an unknown day's bar is drawn unlike a day with no reading")
+    func unknownDayIsNotDrawnAsAnEmptyDay() {
+        let unknown = DailyGoalDay(date: .distantPast, minutesRead: nil, dailyGoal: 10)
+        let empty = DailyGoalDay(date: .distantPast, minutesRead: 0, dailyGoal: 10)
+        #expect(unknown.barStyle == .unknown)
+        #expect(empty.barStyle == .empty)
+        #expect(DailyGoalDay(date: .distantPast, minutesRead: 4, dailyGoal: 10).barStyle == .partial)
+        #expect(DailyGoalDay(date: .distantPast, minutesRead: 10, dailyGoal: 10).barStyle == .goalMet)
+    }
+
+    @Test("weekActivity contains exactly 7 server days ordered oldest-first")
+    @MainActor func weekActivityCount() async throws {
+        let model = await loadedModel(makeDashboardClient(), goal: 20)
 
         guard case .loaded(let state) = model.loadState else { return }
         #expect(state.weekActivity.count == 7)
+        #expect(state.weekActivity.map(\.dayKey) == [
+            "2026-09-20", "2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24", "2026-09-25", "2026-09-26",
+        ])
 
-        // Last entry must be today
+        // Last entry is today: the server's day AND the device's.
         #expect(state.weekActivity.last?.isToday == true)
+        #expect(state.weekActivity.dropLast().allSatisfy { !$0.isToday })
 
         // Dates must be monotonically increasing
         let dates = state.weekActivity.map { $0.date }
@@ -326,19 +407,92 @@ struct DailyGoalModelTests {
         #expect(ascending)
     }
 
-    @Test("weekActivity activity values come from streak days")
+    @Test("weekActivity activity values come from readingDays")
     @MainActor func weekActivityValues() async throws {
-        let repo = EngagementRepository(apiClient: makeDashboardClient(), modelContainer: nil)
-        let store = freshStore(goal: 20)
-        let model = DailyGoalModel(repository: repo, store: store)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        let model = await loadedModel(makeDashboardClient(), goal: 20)
 
         guard case .loaded(let state) = model.loadState else { return }
-        // Today (2026-07-04) is in fixture with 18 minutes
-        let today = state.weekActivity.last
-        #expect(today?.minutesRead == 18)
+        #expect(state.weekActivity.map(\.minutesRead) == [10, 25, 0, 15, 30, 20, 18])
+        #expect(state.todayMinutes == 18)
+        // A day the server recorded nothing on is a known zero.
+        #expect(state.weekActivity[2].accessibilityLabel.lowercased().contains("no reading"))
+    }
+
+    @Test("deployed aggregate: today's minutes come from readingDays")
+    @MainActor func deployedAggregateTodayMinutesComeFromReadingDays() async throws {
+        let model = await loadedModel(makeDashboardClient(readingDays: ["2026-09-26": 720_000]), goal: 10)
+
+        guard case .loaded(let state) = model.loadState else {
+            Issue.record("Expected .loaded but got \(model.loadState)")
+            return
+        }
+        // 720000 ms → 12 whole minutes; not the adapter's todayReadingMinutes (0).
+        #expect(state.todayMinutes == 12)
+        #expect(state.todayGap == nil)
+        #expect(state.weekActivity.last?.minutesRead == 12)
+        #expect(state.isGoalMet)
+    }
+
+    @Test("history opted out, or a readingDays warning, renders unknown — never zero")
+    @MainActor func readingHistoryOptOutAndReadingDaysWarningRenderUnknown() async throws {
+        let optedOut = await loadedModel(makeDashboardClient(saveReadingHistory: false))
+        let failed = await loadedModel(makeDashboardClient(warnings: ["readingDays"]))
+
+        for (model, gap) in [(optedOut, DailyGoalGap.historyOff), (failed, .notReported)] {
+            guard case .loaded(let state) = model.loadState else {
+                Issue.record("Expected .loaded but got \(model.loadState)")
+                continue
+            }
+            #expect(state.todayMinutes == nil)
+            #expect(state.todayGap == gap)
+            #expect(state.weekGap == gap)
+            #expect(state.goalFraction == 0 && !state.isGoalMet)
+            #expect(state.weekActivity.allSatisfy { $0.minutesRead == nil })
+            // No day claims "no reading", and the nudge claims no empty day.
+            #expect(state.weekActivity.allSatisfy { !$0.accessibilityLabel.lowercased().contains("no reading") })
+            #expect(state.nudgeMessage == DailyGoalState.unknownMessage(gap))
+        }
+    }
+
+    @Test("week bars use the server's UTC day keys, and today is unknown when the days differ")
+    @MainActor func weekBarsUseServerDayKeysInUTC() async throws {
+        // 22:30 on 2026-09-26 in Toronto is 02:30Z on 2026-09-27.
+        let evening = ReadingDayClock.fixed("2026-09-27T02:30:00Z", zone: "America/Toronto")
+        let model = await loadedModel(
+            makeDashboardClient(readingDays: ["2026-09-26": 600_000, "2026-09-27": 720_000]),
+            clock: evening
+        )
+
+        guard case .loaded(let state) = model.loadState else {
+            Issue.record("Expected .loaded but got \(model.loadState)")
+            return
+        }
+        // The row keyed 2026-09-27 is kept, as the 09-27 bar...
+        #expect(state.weekActivity.last?.dayKey == "2026-09-27")
+        #expect(state.weekActivity.last?.minutesRead == 12)
+        #expect(state.weekActivity.dropLast().last?.dayKey == "2026-09-26")
+        #expect(state.weekActivity.dropLast().last?.minutesRead == 10)
+        // ...labelled with the day it covers, in UTC.
+        #expect(state.weekActivity.last?.accessibilityLabel.contains("27") == true)
+        // ...and never shown as the reader's local today (the 26th).
+        #expect(state.todayMinutes == nil)
+        #expect(state.todayGap == .dayNotAligned)
+        #expect(state.weekActivity.allSatisfy { !$0.isToday })
+        #expect(state.daysAreUTC)
+    }
+
+    @Test("a body with no readingDays at all is unknown")
+    @MainActor func canonicalShapeIsUnknown() async throws {
+        let canonical = StubAPIClient { endpoint in
+            guard endpoint.path == "/book/me/dashboard" else { throw AppError.notFound }
+            return try JSONCoding.encoder.encode(DashboardResponse(dashboard: .fixture))
+        }
+        let model = await loadedModel(canonical)
+
+        guard case .loaded(let state) = model.loadState else { return }
+        // `Dashboard.fixture.todayReadingMinutes` is 20: never read.
+        #expect(state.todayMinutes == nil)
+        #expect(state.weekGap == .notReported)
     }
 
     @Test("currentState returns nil before load")
@@ -350,12 +504,7 @@ struct DailyGoalModelTests {
 
     @Test("currentState returns state after load")
     @MainActor func currentStateAfterLoad() async throws {
-        let repo = EngagementRepository(apiClient: makeDashboardClient(todayMinutes: 20), modelContainer: nil)
-        let store = freshStore(goal: 30)
-        let model = DailyGoalModel(repository: repo, store: store)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        let model = await loadedModel(makeDashboardClient(), goal: 30)
 
         #expect(model.currentState != nil)
         #expect(model.currentState?.goalMinutes == 30)

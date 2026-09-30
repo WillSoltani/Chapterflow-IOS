@@ -376,7 +376,7 @@ struct NotificationCoordinatorTests {
             reviewReminderEnabled: false
         )
         let input = LocalSchedulerInput(
-            prefs: prefs, cards: [], commitments: [], readToday: false
+            prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: 4
         )
         await scheduler.reschedule(input: input)
 

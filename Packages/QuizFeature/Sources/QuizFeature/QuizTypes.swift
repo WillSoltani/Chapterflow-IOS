@@ -14,9 +14,16 @@ public struct QuizAnswerSubmission: Codable, Sendable, Equatable {
 }
 
 /// The request body for `POST .../submit`.
+///
+/// `timezone` is the device's IANA zone. The deployed route reads it
+/// (`submit/route.ts:37-72`) and stamps the streak's `lastActiveDate` in that
+/// zone, falling back to UTC when it is absent (`quiz-submit-service.ts:619-622`)
+/// — so without it the server's "today" and the app's disagreed for every
+/// reader not on UTC (CL-046, OD-29).
 struct QuizSubmitRequest: Encodable, Sendable {
     let attemptNumber: Int
     let responses: [QuizAnswerSubmission]
+    let timezone: String
 }
 
 // MARK: - Events

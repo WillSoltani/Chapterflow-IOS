@@ -163,7 +163,7 @@ struct LocalNotificationSchedulerTests {
         // 10:00 — 20:00 target is still in the future
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
         let prefs = NotificationPreferences(streakReminderEnabled: true)
-        let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: 4)
 
         await sched.reschedule(input: input)
 
@@ -202,12 +202,34 @@ struct LocalNotificationSchedulerTests {
     @Test("cancelAtRiskReminder removes the streak-at-risk request")
     func cancelAtRiskAPI() async {
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [], readToday: false, confirmedStreak: 4)
         await sched.reschedule(input: input)
+        #expect(spy.hasPending(id: LocalNotificationID.streakAtRisk))
 
         await sched.cancelAtRiskReminder()
 
         #expect(!spy.hasPending(id: LocalNotificationID.streakAtRisk))
+    }
+
+    @Test("a streak the server never confirmed, or a confirmed zero, is never warned about (CL-096)")
+    func streakAtRiskIsNeverScheduledWithoutAConfirmedStreak() async {
+        let prefs = NotificationPreferences(streakReminderEnabled: true)
+        for unconfirmed in [nil, 0] as [Int?] {
+            // 10:00, nothing read yet: every other condition for the reminder holds.
+            let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
+            await sched.reschedule(input: LocalSchedulerInput(
+                prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: 4
+            ))
+            #expect(spy.hasPending(id: LocalNotificationID.streakAtRisk))
+
+            // The next reschedule cannot confirm the streak: the pending claim goes.
+            await sched.reschedule(input: LocalSchedulerInput(
+                prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: unconfirmed
+            ))
+            #expect(!spy.hasPending(id: LocalNotificationID.streakAtRisk), "streak \(String(describing: unconfirmed))")
+            #expect(spy.removedIdentifierBatches.flatMap { $0 }.contains(LocalNotificationID.streakAtRisk))
+            #expect(spy.addedRequests.filter { $0.identifier == LocalNotificationID.streakAtRisk }.count == 1)
+        }
     }
 
     @Test("cancels streak-at-risk when pref disabled")

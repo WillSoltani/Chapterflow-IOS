@@ -361,6 +361,16 @@
         }
       }
     },
+    "%@: minutes not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: minutes not available"
+          }
+        }
+      }
+    },
     "%@: no reading" : {
       "localizations" : {
         "en" : {
@@ -952,17 +962,6 @@
         }
       }
     },
-    "Aa" : {
-      "comment" : "Label on the reader's font-size / typography control. Short; the 'A' letters are a size metaphor — localize to the target language's equivalent if one exists, else keep 'Aa'.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aa"
-          }
-        }
-      }
-    },
     "About" : {
       "localizations" : {
         "en" : {
@@ -1219,6 +1218,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "All synced"
+          }
+        }
+      }
+    },
+    "Always your choice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always your choice"
           }
         }
       }
@@ -2004,6 +2013,16 @@
         }
       }
     },
+    "Change or disable notifications any time in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change or disable notifications any time in Settings."
+          }
+        }
+      }
+    },
     "Changes are saved on this device but need recovery before they can sync." : {
       "localizations" : {
         "en" : {
@@ -2231,16 +2250,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow only shows what a capture says to the account it belongs to, so these are counted here and nothing more."
-          }
-        }
-      }
-    },
-    "ChapterFlow turns non-fiction into a personal\nlearning experience — at your depth, your pace." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ChapterFlow turns non-fiction into a personal\nlearning experience — at your depth, your pace."
           }
         }
       }
@@ -3227,6 +3236,16 @@
         }
       }
     },
+    "Days are counted in UTC." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Days are counted in UTC."
+          }
+        }
+      }
+    },
     "Deactivate" : {
       "localizations" : {
         "en" : {
@@ -3974,26 +3993,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enable Notifications"
-          }
-        }
-      }
-    },
-    "Enable Reminders" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable Reminders"
-          }
-        }
-      }
-    },
-    "Enable Reminders — allow notifications and save your daily reading time" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable Reminders — allow notifications and save your daily reading time"
           }
         }
       }
@@ -4890,6 +4889,16 @@
         }
       }
     },
+    "Goal: %lld min" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goal: %lld min"
+          }
+        }
+      }
+    },
     "Got a friend's code?" : {
       "localizations" : {
         "en" : {
@@ -5291,6 +5300,16 @@
         }
       }
     },
+    "It syncs with your account, so it follows you." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It syncs with your account, so it follows you."
+          }
+        }
+      }
+    },
     "Join ChapterFlow and start learning." : {
       "localizations" : {
         "en" : {
@@ -5508,16 +5527,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Later"
-          }
-        }
-      }
-    },
-    "Learn More From\nEvery Book" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Learn More From\nEvery Book"
           }
         }
       }
@@ -5899,6 +5908,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Minutes"
+          }
+        }
+      }
+    },
+    "Minutes are counted by UTC day, which isn't your date right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minutes are counted by UTC day, which isn't your date right now."
           }
         }
       }
@@ -6609,6 +6628,16 @@
         }
       }
     },
+    "On every device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On every device"
+          }
+        }
+      }
+    },
     "On this device" : {
       "localizations" : {
         "en" : {
@@ -6939,12 +6968,32 @@
         }
       }
     },
+    "Opens your daily reading goal and this week's activity" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens your daily reading goal and this week's activity"
+          }
+        }
+      }
+    },
     "Opens your library so you can choose a book to listen to." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens your library so you can choose a book to listen to."
+          }
+        }
+      }
+    },
+    "Opens your streak heatmap, shields and milestones" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens your streak heatmap, shields and milestones"
           }
         }
       }
@@ -7155,16 +7204,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Personal"
-          }
-        }
-      }
-    },
-    "Pick the time you want to read each day\nand we'll save it as your reminder." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pick the time you want to read each day\nand we'll save it as your reminder."
           }
         }
       }
@@ -7726,6 +7765,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading appearance"
+          }
+        }
+      }
+    },
+    "Reading history is off, so reading minutes aren't recorded." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading history is off, so reading minutes aren't recorded."
           }
         }
       }
@@ -9525,16 +9574,6 @@
         }
       }
     },
-    "Stay on track" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stay on track"
-          }
-        }
-      }
-    },
     "Stay on track with ChapterFlow" : {
       "localizations" : {
         "en" : {
@@ -10255,6 +10294,16 @@
         }
       }
     },
+    "The time you pick becomes your reading-reminder setting." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The time you pick becomes your reading-reminder setting."
+          }
+        }
+      }
+    },
     "Their name is hidden because you blocked them. You can unblock them in Settings › Blocked People." : {
       "localizations" : {
         "en" : {
@@ -10592,6 +10641,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today's Goal"
+          }
+        }
+      }
+    },
+    "Today's reading: not available. Goal: %lld minutes." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: not available. Goal: %lld minutes."
           }
         }
       }
@@ -11155,16 +11214,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "We'd love to have you back. Here's a special offer:"
-          }
-        }
-      }
-    },
-    "We'll send a gentle nudge to keep your streak." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "We'll send a gentle nudge to keep your streak."
           }
         }
       }
@@ -11831,6 +11880,16 @@
         }
       }
     },
+    "Your reading minutes couldn't be loaded right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your reading minutes couldn't be loaded right now."
+          }
+        }
+      }
+    },
     "Your reflections" : {
       "localizations" : {
         "en" : {
@@ -11877,6 +11936,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your tier reflects depth and breadth of learning. Three metrics are tracked:"
+          }
+        }
+      }
+    },
+    "Your time, saved" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your time, saved"
           }
         }
       }

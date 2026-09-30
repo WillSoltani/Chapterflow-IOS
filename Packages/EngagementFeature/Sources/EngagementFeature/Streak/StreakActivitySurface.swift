@@ -43,6 +43,10 @@ public protocol StreakActivityPresenting: AnyObject {
     /// The shipped consent posture: iOS Settings → ChapterFlow → Live
     /// Activities, read live.
     var areActivitiesPermitted: Bool { get }
+    /// The claim the lock screen is showing right now, or `nil` when it shows
+    /// none. There is one lock screen, so this is the ONE record of what it
+    /// states: hooks read it rather than keeping copies that could disagree.
+    var liveClaim: StreakActivityClaim? { get }
     func present(_ claim: StreakActivityClaim)
     func end(reason: StreakActivityEndReason)
 }
@@ -93,8 +97,15 @@ public final class StreakActivityHook {
 
     private let surface: StreakActivitySurface
 
-    /// The claim currently on the lock screen, if any.
-    public private(set) var liveClaim: StreakActivityClaim?
+    /// The claim currently on the lock screen, as the presenter reports it.
+    ///
+    /// Read, never stored. Each scope's streak model has its own hook, but
+    /// they share one lock screen: a hook that kept its own copy started the
+    /// next account's scope believing the screen was empty while the previous
+    /// account's countdown was still on it, and `present` was then swallowed
+    /// (CR1-ungated-branch-review-02, invariant 11). Asking the presenter means
+    /// the hook and the presenter cannot disagree.
+    public var liveClaim: StreakActivityClaim? { surface.presenter?.liveClaim }
 
     public init(surface: StreakActivitySurface) {
         self.surface = surface
@@ -130,14 +141,19 @@ public final class StreakActivityHook {
 
         guard truth.isAtRisk, truth.streakDays > 0, instant < truth.deadline else { return }
         guard let presenter = surface.presenter, presenter.areActivitiesPermitted else { return }
-        let claim = StreakActivityClaim(streakDays: truth.streakDays, deadline: truth.deadline)
-        liveClaim = claim
-        presenter.present(claim)
+        presenter.present(StreakActivityClaim(streakDays: truth.streakDays, deadline: truth.deadline))
+    }
+
+    /// Withdraws whatever countdown is on the lock screen, because the scope
+    /// that stated it has ended. The session owner calls this on sign-out,
+    /// account deletion and account replacement, before the next scope exists
+    /// (invariant 10).
+    public func withdrawForScopeEnd() {
+        withdraw(.scopeEnded)
     }
 
     private func withdraw(_ reason: StreakActivityEndReason) {
-        guard liveClaim != nil else { return }
-        liveClaim = nil
-        surface.presenter?.end(reason: reason)
+        guard let presenter = surface.presenter, presenter.liveClaim != nil else { return }
+        presenter.end(reason: reason)
     }
 }

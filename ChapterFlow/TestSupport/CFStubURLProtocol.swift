@@ -55,7 +55,7 @@ nonisolated final class CFStubURLProtocol: URLProtocol, @unchecked Sendable {
         let path   = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
 
-        if let response = CFStubRoutes.response(for: path, method: method) {
+        if let response = CFStubRoutes.response(for: path, method: method, query: request.url?.query) {
             let delay = response.contentType == "image/png" ? artworkDelayMilliseconds : 0
             guard delay > 0 else {
                 deliver(response)

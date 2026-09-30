@@ -453,3 +453,52 @@ struct StreakStateDecodingTests {
         #expect(resp.streak.currentStreak == 5)
     }
 }
+
+// MARK: - Try Again from the error state
+
+/// A streak route that fails while offline, the way the live client reports a
+/// missing network with nothing cached.
+private final class StreakLine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOnline = false
+    func connect() { lock.withLock { isOnline = true } }
+    var online: Bool { lock.withLock { isOnline } }
+}
+
+@Suite("StreakModel Try Again")
+@MainActor
+struct StreakModelRetryTests {
+
+    @Test("Try Again after a failed first load reaches the server's streak")
+    func tryAgainAfterAFailedFirstLoadLoads() async throws {
+        let line = StreakLine()
+        let streak = streakWithActivityYesterday(currentStreak: 3)
+        let client = StubAPIClient { endpoint in
+            guard line.online else { throw AppError.offline }
+            guard endpoint.path == "/book/me/streak" else { throw AppError.notFound }
+            return try JSONCoding.encoder.encode(StreakResponse(streak: streak))
+        }
+        let sut = StreakModel(
+            repository: EngagementRepository(apiClient: client, modelContainer: nil),
+            celebrationPresenter: CelebrationPresenter(),
+            userDefaults: isolatedDefaults()
+        )
+        sut.load()
+        await waitUntil { if case .error = sut.loadState { return true } else { return false } }
+        guard case .error = sut.loadState else {
+            Issue.record("Expected .error for an offline first load, got \(sut.loadState)")
+            return
+        }
+
+        line.connect()
+        // What the error view's "Try Again" button calls.
+        sut.load()
+        await waitUntil { if case .loaded = sut.loadState { return true } else { return false } }
+
+        guard case .loaded(let loaded) = sut.loadState else {
+            Issue.record("Try Again left the screen at \(sut.loadState)")
+            return
+        }
+        #expect(loaded.currentStreak == 3)
+    }
+}

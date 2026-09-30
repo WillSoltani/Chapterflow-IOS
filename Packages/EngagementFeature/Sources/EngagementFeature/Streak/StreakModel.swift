@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import CoreKit
 import Models
+import Persistence
 
 // MARK: - Milestone constants
 
@@ -61,10 +62,35 @@ public final class StreakModel {
     private let repository: EngagementRepository
     private let celebrationPresenter: CelebrationPresenter
     private let userDefaults: UserDefaults
+    /// THIS account's store for the once-per-day celebration guard. `nil` —
+    /// previews and unit tests — falls back to ``userDefaults`` under the
+    /// historical process-global key, which is exactly what production must
+    /// not use: one account's celebration would suppress the next account's
+    /// milestone on the same day (CL-045, invariant 12).
+    private let celebrationDayStore: KeyValueStore?
+
+    /// The session boundary this model's state belongs to.
+    ///
+    /// A streak fetch can still be in flight when the account's scope ends. The
+    /// permit is what stops that answer from landing in this model's state and,
+    /// through ``activityHook``, on the lock screen of whoever signed in next —
+    /// the EXT-02 lesson: work measured against one session never publishes
+    /// into another.
+    private let workPermit: SessionWorkPermit
 
     // MARK: Internal state
 
     private let loadSlot = TaskSlot()
+
+    /// Set once, by ``endScope()``, and never cleared.
+    ///
+    /// The permit alone is not enough: the session owner ends this model —
+    /// withdrawing the countdown — several awaits BEFORE the scope's permit is
+    /// invalidated on the authoritative signed-out and account-replacement
+    /// paths. A streak answer landing in that gap would commit under a permit
+    /// that is still valid and put the ended account's countdown straight back
+    /// on the lock screen (invariant 10). Every commit checks this too.
+    @ObservationIgnored private var hasEnded = false
 
     /// Wall-clock seam (the NET-02 pattern). Production reads the real clock;
     /// tests drive it so "past 8 pm, before midnight" is a fact rather than a
@@ -84,6 +110,9 @@ public final class StreakModel {
     /// UserDefaults key storing the ISO-8601 date of the last celebration.
     static let celebrationDateKey = "com.chapterflow.streak.lastCelebrationDate"
 
+    /// The same date, in an account's own ``KeyValueStore`` namespace.
+    static let accountCelebrationDayKey = "streak.lastCelebrationDate"
+
     /// Hour-of-day (local) at which the streak is considered "at risk".
     static let atRiskHour = 20
 
@@ -92,23 +121,62 @@ public final class StreakModel {
     public init(
         repository: EngagementRepository,
         celebrationPresenter: CelebrationPresenter,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        celebrationDayStore: KeyValueStore? = nil
     ) {
         self.repository = repository
         self.celebrationPresenter = celebrationPresenter
         self.userDefaults = userDefaults
+        self.workPermit = workPermit
+        self.celebrationDayStore = celebrationDayStore
     }
     // MARK: - Intents
 
     public func load() {
-        guard case .loading = loadState else { return }
-        beginLoad()
+        if case .loaded = loadState { return }
+        guard let ticket = beginWork() else { return }
+        // Try Again: a failed load is retried, not ignored.
+        if case .error = loadState {
+            guard commitIfLive(ticket, { loadState = .loading }) else { return }
+        }
+        beginLoad(ticket: ticket)
     }
 
     public func refresh() async {
+        guard let ticket = beginWork() else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        await performFetch(forceRefresh: true)
+        await performFetch(forceRefresh: true, ticket: ticket)
+    }
+
+    /// Re-states the streak truth on a foreground return, without polling.
+    ///
+    /// `isAtRisk` and the countdown deadline are functions of the WALL CLOCK,
+    /// not of the server's answer: coming back at 9 pm to a streak loaded at
+    /// noon changes the truth without changing the data, which is precisely the
+    /// moment the lock-screen countdown has something new to say. So this
+    /// re-derives locally and asks the repository with `forceRefresh: false` —
+    /// inside the streak TTL that is an in-memory read and no request is made
+    /// at all. A forced fetch on every foreground would be polling.
+    ///
+    /// Driven by the session owner (`SessionFeatureModels`), which is the one
+    /// thing that knows the scope is still this account's.
+    public func refreshForForeground() {
+        guard let ticket = beginWork() else { return }
+        beginLoad(ticket: ticket)
+    }
+
+    /// Ends this model with its session scope: a load in flight is cancelled,
+    /// and nothing started before — a pull-to-refresh included — commits
+    /// state, fires a celebration or reaches the lock screen afterwards.
+    ///
+    /// Called by the session owner BEFORE it withdraws the countdown, so no
+    /// answer can re-state the ended account after the withdrawal. Final: the
+    /// next scope gets a new model.
+    public func endScope() {
+        hasEnded = true
+        loadSlot.cancel()
     }
 
     // MARK: - Derived state
@@ -179,14 +247,32 @@ public final class StreakModel {
 
     // MARK: - Private load
 
-    private func beginLoad() {
+    /// A ticket for new work, or `nil` once the scope has ended or its permit
+    /// has closed.
+    private func beginWork() -> UInt64? {
+        guard !hasEnded else { return nil }
+        return try? workPermit.begin()
+    }
+
+    /// Commits `change` atomically with the permit, and only while this model
+    /// has not been ended.
+    private func commitIfLive(_ ticket: UInt64, _ change: () -> Void) -> Bool {
+        guard !hasEnded else { return false }
+        return (try? workPermit.commit(ticket, change)) != nil
+    }
+
+    private func beginLoad(ticket: UInt64) {
         loadSlot.start { [weak self] in
-            await self?.performFetch(forceRefresh: false)
+            await self?.performFetch(forceRefresh: false, ticket: ticket)
         }
     }
 
-    private func performFetch(forceRefresh: Bool) async {
-        guard await fetchIntoState(forceRefresh: forceRefresh) else { return }
+    private func performFetch(forceRefresh: Bool, ticket: UInt64) async {
+        guard await fetchIntoState(forceRefresh: forceRefresh, ticket: ticket) else { return }
+        // The scope must still be this account's. Otherwise the truth below is
+        // about an account that is gone, and stating it would leave the last
+        // reader's streak counting down on the next reader's lock screen.
+        guard !hasEnded, (try? workPermit.validate(ticket)) != nil else { return }
         // Observation only, and after the state is published: the countdown
         // follows streak truth and never creates it. A load that failed leaves
         // no truth, which withdraws the claim rather than letting a streak
@@ -199,21 +285,26 @@ public final class StreakModel {
     /// - Returns: whether state was published. A cancelled task — a re-trigger
     ///   or an account switch — publishes nothing and must not reconcile the
     ///   lock screen either, because the account it would reconcile for is gone.
-    private func fetchIntoState(forceRefresh: Bool) async -> Bool {
+    private func fetchIntoState(forceRefresh: Bool, ticket: UInt64) async -> Bool {
         do {
             let streak = try await repository.fetchStreak(forceRefresh: forceRefresh)
             // Superseded-state guard: a re-trigger / account switch cancels this
             // task via `loadSlot`. A cancelled task must not publish stale streak
             // state or fire a stale milestone celebration.
             guard !Task.isCancelled else { return false }
-            loadState = .loaded(streak)
+            // The commit is atomic with respect to scope teardown, so a streak
+            // fetched for an account whose session has ended cannot land here.
+            guard commitIfLive(ticket, { loadState = .loaded(streak) }) else { return false }
             checkAndFireCelebration(streak)
         } catch let appErr as AppError {
             if case .loaded = loadState { return true }
-            loadState = .error(appErr)
+            guard commitIfLive(ticket, { loadState = .error(appErr) }) else { return false }
         } catch {
             if case .loaded = loadState { return true }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            let appError = AppError.server(
+                code: "unknown", message: error.localizedDescription, requestId: nil
+            )
+            guard commitIfLive(ticket, { loadState = .error(appError) }) else { return false }
         }
         return true
     }
@@ -225,15 +316,15 @@ public final class StreakModel {
     private func checkAndFireCelebration(_ streak: StreakState) {
         guard streak.currentStreak > 0 else { return }
 
-        let today = Self.iso8601String(from: Calendar.current.startOfDay(for: Date()))
+        let today = Self.iso8601String(from: Calendar.current.startOfDay(for: now()))
 
         // Require that the server reports activity today.
         guard let lastActivity = streak.lastActivityDate, lastActivity >= today else { return }
 
-        guard userDefaults.string(forKey: Self.celebrationDateKey) != today else { return }
+        guard lastCelebrationDay() != today else { return }
 
         // Record celebration date before presenting to guard against re-entry.
-        userDefaults.set(today, forKey: Self.celebrationDateKey)
+        recordCelebrationDay(today)
 
         // Both events are enqueued through the presenter, but only a real
         // milestone (a streak multiple) survives the MilestonePolicy gate and
@@ -246,6 +337,16 @@ public final class StreakModel {
             celebrationPresenter.enqueue(.streakIncrement(newStreak: streak.currentStreak))
         }
         celebrationPresenter.present()
+    }
+
+    private func lastCelebrationDay() -> String? {
+        guard let celebrationDayStore else { return userDefaults.string(forKey: Self.celebrationDateKey) }
+        return celebrationDayStore.value(String.self, forKey: Self.accountCelebrationDayKey)
+    }
+
+    private func recordCelebrationDay(_ day: String) {
+        guard let celebrationDayStore else { return userDefaults.set(day, forKey: Self.celebrationDateKey) }
+        try? celebrationDayStore.set(day, forKey: Self.accountCelebrationDayKey)
     }
 
     // MARK: - Date utilities

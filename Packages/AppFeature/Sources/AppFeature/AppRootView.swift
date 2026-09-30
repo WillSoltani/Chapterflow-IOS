@@ -79,12 +79,20 @@ public struct AppRootView: View {
                     model.consumeFocusFilter()
                     model.consumeHermeticIntentInvocation()
                     model.triggerForegroundSync()
+                    // The streak's heartbeat (WP-ENGAGE-02): TTL-rationed, but
+                    // the wall clock moved, and that decides whether the streak
+                    // is at risk. The App Group snapshot publishes on
+                    // `.background` — see `DashboardModel.publishSnapshot(within:)`.
+                    model.refreshEngagementForForeground()
                     // Off the transition itself: the drain is bounded and
                     // yielding, but a scene-phase handler is not the place to
                     // start file and JSON work at all (AGENTS §9).
                     Task { await model.importStagedCaptures() }
                     Task { await model.appConfigService.refresh() } // re-check gate on foreground
                 case .background:
+                    // The widgets' data, refreshed when it starts mattering:
+                    // the reader has left and can now see them.
+                    model.publishSnapshotForBackground()
                     model.scheduleBackgroundTasks()
                     model.sessionCoordinator.analytics.beacon("app_background")
                     Task { await model.sessionCoordinator.analytics.flush() }
@@ -340,9 +348,7 @@ public struct AppRootView: View {
         #endif
     }
 
-    // `guestTabView` / `guestTabShell` are defined in AppRootView+TabContent.swift (WP-NAV-02).
-
-    // MARK: - Main tab view
+    // MARK: - Main tab view (`guestTabView` / `guestTabShell`: AppRootView+TabContent.swift, WP-NAV-02)
 
     /// Five-tab shell using the iOS 18 `Tab { }` API with `.sidebarAdaptable`
     /// so iPad gets a collapsible sidebar and iPhone/Mac get a native tab bar
@@ -488,6 +494,7 @@ public struct AppRootView: View {
         }
         // What's New (P10.9) — auto-presents once after an app update (self-contained).
         .whatsNewLaunchGate(onboardingCompleted: model.sessionCoordinator.preferences.onboardingCompleted)
+        .celebrationOverlay(model.requiredSessionFeatureModels.celebrations) // this scope's milestones, mounted once (OD-07)
     }
 
     // MARK: - Tab content
@@ -547,11 +554,9 @@ public struct AppRootView: View {
                 }
             )
         case .profile:
-            ProfileView(
-                repository: model.sessionCoordinator.socialRepository,
-                pendingPairAcceptCode: $model.pendingPairAcceptCode,
-                pendingReferralCode: $model.pendingReferralCode
-            )
+            // Built in AppRootView+TabContent.swift, which is also where the
+            // engagement destinations it pushes are composed.
+            profileTab
         case .reviews:
             ReviewsView(model: model.requiredSessionFeatureModels.reviews)
         case .settings:

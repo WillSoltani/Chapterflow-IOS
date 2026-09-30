@@ -171,6 +171,10 @@ final class StreakAtRiskActivityManager: StreakActivityPresenting {
 
     private var currentActivity: Activity<StreakAtRiskAttributes>?
 
+    /// What ``currentActivity`` states; `nil` exactly when there is none. The
+    /// hook reads this rather than keeping its own copy (invariant 11).
+    private(set) var liveClaim: StreakActivityClaim?
+
     var areActivitiesPermitted: Bool {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
@@ -179,7 +183,15 @@ final class StreakAtRiskActivityManager: StreakActivityPresenting {
 
     func present(_ claim: StreakActivityClaim) {
         guard areActivitiesPermitted else { return }
-        guard currentActivity == nil else { return }
+        // One streak countdown at a time, and a new claim REPLACES the live
+        // one: end it, then request. This used to return here while one was
+        // live, so the next account's claim was swallowed while its hook
+        // believed it was on the lock screen (CR1-ungated-branch-review-02).
+        if let replaced = currentActivity {
+            currentActivity = nil
+            liveClaim = nil
+            Task { await replaced.end(nil, dismissalPolicy: .immediate) }
+        }
 
         let attributes = StreakAtRiskAttributes(streakDays: claim.streakDays)
         let content = ActivityContent(
@@ -193,14 +205,17 @@ final class StreakAtRiskActivityManager: StreakActivityPresenting {
                 content: content,
                 pushType: nil
             )
+            liveClaim = claim
         } catch {
             currentActivity = nil
+            liveClaim = nil
         }
     }
 
     func end(reason: StreakActivityEndReason) {
         guard let activity = currentActivity else { return }
         currentActivity = nil
+        liveClaim = nil
         switch reason {
         case .saved:
             // The reader read. Say so for a moment before it goes: that is the
@@ -225,6 +240,7 @@ final class StreakAtRiskActivityManager: StreakActivityPresenting {
     /// outlived its process is counting down for nobody.
     func endEverything() {
         currentActivity = nil
+        liveClaim = nil
         let orphans = Activity<StreakAtRiskAttributes>.activities
         guard !orphans.isEmpty else { return }
         Task {

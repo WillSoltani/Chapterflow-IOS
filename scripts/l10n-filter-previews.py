@@ -101,7 +101,9 @@ def main() -> int:
     ap.add_argument("--catalog", action="append", default=[], required=True)
     ap.add_argument("--source", action="append", default=[], required=True)
     ap.add_argument("--comments", default=None,
-                    help="JSON sidecar mapping key → translator comment.")
+                    help="JSON sidecar mapping key → translator comment, or "
+                         "key → {catalog directory → comment} when one key "
+                         "means different things in different targets.")
     args = ap.parse_args()
 
     comments = {}
@@ -150,6 +152,14 @@ def main() -> int:
 
         commented = 0
         for key, comment in comments.items():
+            if isinstance(comment, dict):
+                # Scoped: the same key is different copy in different targets
+                # (e.g. "Start Reading" is onboarding copy in the app and a
+                # Control Center control in the widgets). A catalog the entry
+                # does not name keeps whatever comment it has.
+                comment = comment.get(path.parent.name)
+                if comment is None:
+                    continue
             if key in strings and strings[key].get("comment") != comment:
                 strings[key]["comment"] = comment
                 commented += 1

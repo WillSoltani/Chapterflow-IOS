@@ -33,21 +33,50 @@ public struct ProfileView: View {
     /// Lightweight model for the deep-link accept flow (separate from PairsView's model).
     @State private var deepLinkPairsModel: PairsModel
 
+    /// The engagement screens this shell can push, or `nil` when it composed
+    /// none — in which case no affordance for them is drawn.
+    private let engagement: ProfileEngagementDestinations?
+
     public init(
         repository: any SocialRepository,
         pendingPairAcceptCode: Binding<String> = .constant(""),
-        pendingReferralCode: Binding<String> = .constant("")
+        pendingReferralCode: Binding<String> = .constant(""),
+        engagement: ProfileEngagementDestinations? = nil
+    ) {
+        self.init(
+            model: ProfileModel(repository: repository),
+            repository: repository,
+            pendingPairAcceptCode: pendingPairAcceptCode,
+            pendingReferralCode: pendingReferralCode,
+            engagement: engagement
+        )
+    }
+
+    /// The screen over a model the caller already put in a phase, so a test can
+    /// render the loading and error phases the reader actually sees.
+    init(
+        model: ProfileModel,
+        repository: any SocialRepository,
+        pendingPairAcceptCode: Binding<String> = .constant(""),
+        pendingReferralCode: Binding<String> = .constant(""),
+        engagement: ProfileEngagementDestinations? = nil
     ) {
         self.repository = repository
-        _model = State(initialValue: ProfileModel(repository: repository))
+        _model = State(initialValue: model)
         _deepLinkPairsModel = State(initialValue: PairsModel(repository: repository))
         _pendingPairAcceptCode = pendingPairAcceptCode
         _pendingReferralCode = pendingReferralCode
+        self.engagement = engagement
     }
 
     public var body: some View {
         NavigationStack {
             content
+                .navigationDestination(for: ProfileRoute.self) { route in
+                    if let destination = engagement?.destination(for: route) {
+                        destination
+                    }
+                }
                 .navigationTitle("Profile")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.large)
@@ -83,8 +112,10 @@ public struct ProfileView: View {
 
     // MARK: - Content states
 
+    /// What the current phase draws. Internal so a test can render it: the
+    /// whole screen, with its sheets and refresh, draws nothing off-screen.
     @ViewBuilder
-    private var content: some View {
+    var content: some View {
         switch model.phase {
         case .idle where model.profile == nil,
              .loading where model.profile == nil:
@@ -116,6 +147,8 @@ public struct ProfileView: View {
 
                 Divider()
                     .padding(.horizontal, .cfSpacing16)
+
+                ProfileEngagementEntries(engagement: engagement)
 
                 readingPartnersRow
 
@@ -177,6 +210,8 @@ public struct ProfileView: View {
 
     private func statsGrid(profile: OwnProfile) -> some View {
         HStack(spacing: .cfSpacing8) {
+            // The social profile's own figure, read-only. The route to the
+            // streak screen is the Streak entry, which never shows this number.
             ProfileStatItemView(
                 icon: "🔥",
                 value: "\(profile.currentStreak)",
@@ -408,33 +443,41 @@ public struct ProfileView: View {
 
     private var loadingSkeleton: some View {
         ScrollView {
-            VStack(spacing: .cfSpacing24) {
-                VStack(spacing: .cfSpacing12) {
-                    Circle()
-                        .fill(Color.cfFill)
-                        .frame(width: 84, height: 84)
-                    RoundedRectangle(cornerRadius: .cfRadius8)
-                        .fill(Color.cfFill)
-                        .frame(width: 140, height: 22)
-                    RoundedRectangle(cornerRadius: .cfRadius8)
-                        .fill(Color.cfFill)
-                        .frame(width: 80, height: 16)
-                }
-                .frame(maxWidth: .infinity)
-
-                HStack(spacing: .cfSpacing8) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: .cfRadius12)
-                            .fill(Color.cfFill)
-                            .frame(height: 72)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
-            .padding(.horizontal, .cfSpacing16)
-            .padding(.vertical, .cfSpacing24)
+            loadingSkeletonContent
         }
         .background(Color.cfGroupedBackground)
+    }
+
+    /// What the skeleton scrolls. Internal so a test can render it: a scroll
+    /// view draws nothing off-screen.
+    var loadingSkeletonContent: some View {
+        VStack(spacing: .cfSpacing24) {
+            VStack(spacing: .cfSpacing12) {
+                Circle()
+                    .fill(Color.cfFill)
+                    .frame(width: 84, height: 84)
+                RoundedRectangle(cornerRadius: .cfRadius8)
+                    .fill(Color.cfFill)
+                    .frame(width: 140, height: 22)
+                RoundedRectangle(cornerRadius: .cfRadius8)
+                    .fill(Color.cfFill)
+                    .frame(width: 80, height: 16)
+            }
+            .frame(maxWidth: .infinity)
+
+            HStack(spacing: .cfSpacing8) {
+                ForEach(0..<3, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: .cfRadius12)
+                        .fill(Color.cfFill)
+                        .frame(height: 72)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            ProfileEngagementEntries(engagement: engagement)
+        }
+        .padding(.horizontal, .cfSpacing16)
+        .padding(.vertical, .cfSpacing24)
     }
 
     // MARK: - Error state
@@ -452,6 +495,11 @@ public struct ProfileView: View {
                 Task { await model.load() }
             }
             .buttonStyle(.borderedProminent)
+
+            // The reader's own screens stay reachable when the social profile
+            // could not load (invariant 15).
+            ProfileEngagementEntries(engagement: engagement)
+                .padding(.top, .cfSpacing16)
         }
         .padding(.cfSpacing32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

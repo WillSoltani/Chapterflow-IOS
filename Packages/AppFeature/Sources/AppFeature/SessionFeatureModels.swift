@@ -1,4 +1,5 @@
 import AuthKit
+import CoreKit
 import EngagementFeature
 import Foundation
 import LibraryFeature
@@ -19,6 +20,45 @@ final class SessionFeatureModels {
     /// that reads it (`LibraryRoute.notebook`).
     let notebook: NotebookModel
 
+    /// The one streak owner for this scope.
+    ///
+    /// It is both a screen's model (Profile → Streak) and the thing
+    /// `StreakActivityHook` observes, so it has to be owned per scope rather
+    /// than made per view: a second instance would be a second countdown.
+    let streak: StreakModel
+
+    /// The one daily-goal owner for this scope. Reads and writes THIS account's
+    /// goal store, so changing the goal cannot move another account's ring.
+    let dailyGoal: DailyGoalModel
+
+    /// The production producer of the App Group snapshot.
+    ///
+    /// `DashboardModel` is deliberately not mounted as a screen — its content
+    /// duplicates Home's Today sections and the Profile stats, and the design
+    /// spec forbids a dashboard for its own sake. What it is here for is
+    /// `fetchDashboardSnapshot`, which is what WRITES the snapshot the widgets
+    /// and the Live Activity read. Before this package that call had no
+    /// production caller at all, so everything downstream of it was
+    /// honest-and-empty.
+    let dashboard: DashboardModel
+
+    /// The one celebration presenter for this scope (CL-045, OD-07). The streak
+    /// model enqueues into it and the authenticated shell draws it — once, in
+    /// `mainTabView`. `MilestonePolicy` drops everything that is not a real
+    /// milestone. Owned per scope, so a milestone measured for one account is
+    /// never drawn over the next one's shell.
+    let celebrations: CelebrationPresenter
+
+    /// Where the background snapshot publish gets its time from iOS.
+    private let backgroundTasks: any BackgroundTaskAsserting
+
+    /// The background publish in flight, retained so the next background
+    /// transition or this scope's end can cancel it (AGENTS §9: a durable write
+    /// is never a fire-and-forget task).
+    private let backgroundPublish = TaskSlot()
+    /// Closes that publish's window and ends its assertion; `nil` when none.
+    private var endBackgroundPublishHold: (() -> Void)?
+
     init(
         scopeID: UUID,
         graph: SessionPrivateGraph,
@@ -27,10 +67,30 @@ final class SessionFeatureModels {
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
-        // A previous account's deletion SEALS the shared-state writer so a
-        // publish already in flight cannot republish what the purge removed.
-        // This session is a different account, and its widgets are its own.
-        Task { await SharedStateWriter.shared.resumePublishing() }
+        let celebrations = CelebrationPresenter()
+        self.celebrations = celebrations
+        backgroundTasks = SystemBackgroundTasks.shared
+        streak = StreakModel(
+            repository: graph.engagementRepository,
+            // This scope's presenter, which the authenticated shell draws.
+            celebrationPresenter: celebrations,
+            workPermit: graph.permit,
+            // Once a day PER ACCOUNT: the guard lives in this account's own
+            // namespace, never the process-global key (invariant 12).
+            celebrationDayStore: graph.keyValueStore
+        )
+        dailyGoal = DailyGoalModel(
+            repository: graph.engagementRepository,
+            // This account's store, the same one the repository publishes from.
+            store: graph.dailyGoalStore,
+            // The same writer the erase seal covers, so a goal changed during a
+            // deletion is dropped with everything else rather than republished.
+            sharedState: SharedStateWriter.shared,
+            // Bound to this scope: after it ends, loads commit nothing and a
+            // goal change publishes nothing (W0-ENGAGE02, invariant 16).
+            workPermit: graph.permit
+        )
+        dashboard = DashboardModel(repository: graph.engagementRepository)
         reviews = ReviewsModel(
             repository: graph.reviewsRepository,
             workPermit: graph.permit,
@@ -95,18 +155,125 @@ final class SessionFeatureModels {
             // notice, is reached either way.
             onAccountDeleted: onAccountDeleted
         )
+        activateEngagement()
     }
 
     init(
         scopeID: UUID,
         notebook: NotebookModel,
         reviews: ReviewsModel,
-        settings: SettingsModel
+        settings: SettingsModel,
+        streak: StreakModel,
+        celebrations: CelebrationPresenter,
+        dailyGoal: DailyGoalModel,
+        dashboard: DashboardModel,
+        backgroundTasks: any BackgroundTaskAsserting = SystemBackgroundTasks.shared
     ) {
         self.scopeID = scopeID
         self.notebook = notebook
         self.reviews = reviews
         self.settings = settings
+        self.streak = streak
+        self.celebrations = celebrations
+        self.dailyGoal = dailyGoal
+        self.dashboard = dashboard
+        self.backgroundTasks = backgroundTasks
+    }
+
+    // MARK: - Engagement drive
+
+    /// Starts this account's engagement graph.
+    ///
+    /// Two things happen here, in this order and in one task. A previous
+    /// account's deletion SEALS the shared-state writer so a publish already in
+    /// flight cannot republish what the purge removed; this session is a
+    /// different account and its widgets are its own, so the seal is lifted
+    /// before anything this session owns could publish through it — including
+    /// a goal change, which `DailyGoalModel` writes straight to the App Group.
+    ///
+    /// Then the streak loads. It is the only thing driven at activation: it is
+    /// what `StreakActivityHook` observes, so without it the lock-screen
+    /// countdown has no truth to state until somebody opens the streak screen.
+    /// The App Group snapshot is NOT published here — see
+    /// ``publishSnapshotForBackground()``.
+    private func activateEngagement() {
+        Task { [streak] in
+            await SharedStateWriter.shared.resumePublishing()
+            streak.refreshForForeground()
+        }
+    }
+
+    /// Re-drives the streak on a foreground return.
+    ///
+    /// Rationed by the repository's TTL — it does not force a refresh, so a
+    /// return inside the window costs no request and nothing polls. What DOES
+    /// change on every return is the wall clock, which is what decides whether
+    /// the streak is at risk and when its countdown ends, so the lock screen is
+    /// reconciled even when the server's answer is unchanged.
+    func refreshEngagementForForeground() {
+        streak.refreshForForeground()
+    }
+
+    /// Publishes the App Group snapshot as the app leaves the foreground.
+    ///
+    /// This is the production producer of the snapshot all four home-screen
+    /// widgets read, and the moment it runs is a deliberate choice — see
+    /// `DashboardModel.publishSnapshot(within:)`: the publish ends in a widget-timeline
+    /// reload, which is both measurably expensive on the path the reader waits
+    /// on and pointless while they are still looking at the app rather than at
+    /// the widget.
+    ///
+    /// The publish runs inside exactly ONE background-task assertion, begun
+    /// before its first request and ended once — when the write has committed,
+    /// or when iOS expires the time. Expiry closes the publish's window, so a
+    /// write that has not started by then never does (invariant 9).
+    ///
+    /// A newer background transition replaces a publish still in flight, so
+    /// at most one assertion is ever held.
+    func publishSnapshotForBackground() {
+        cancelBackgroundPublish()
+        let window = SessionWorkPermit()
+        let hold = BackgroundAssertionHold(tasks: backgroundTasks)
+        hold.begin(named: "engagement.snapshot") { window.invalidate() }
+        endBackgroundPublishHold = {
+            window.invalidate()
+            hold.end()
+        }
+        backgroundPublish.start { [dashboard] in
+            await dashboard.publishSnapshot(within: window)
+            hold.end()
+        }
+    }
+
+    /// Stops the background publish in flight: its window closes first, so
+    /// nothing more can be written, then its requests are cancelled and its
+    /// assertion ends — once.
+    private func cancelBackgroundPublish() {
+        endBackgroundPublishHold?()
+        endBackgroundPublishHold = nil
+        backgroundPublish.cancel()
+    }
+
+    /// Ends what this scope put on surfaces outside its own screens, before
+    /// another scope can exist: a background publish still in flight, the
+    /// streak countdown on the lock screen (invariant 10) and any celebration
+    /// still queued (invariant 12). Called by `SessionCoordinator` whenever it
+    /// drops this owner.
+    ///
+    /// The models that reach those surfaces are ended FIRST. On the
+    /// authoritative signed-out and account-replacement paths the scope's
+    /// permit stays valid for several awaits after this returns, so without
+    /// these fences a streak answer in flight would commit in that gap and
+    /// re-present this account's countdown — or queue its milestone — after
+    /// the withdrawal below, and a goal write still queued would land in the
+    /// App Group after the scope ended. (The background publish is fenced by
+    /// its own window, closed by `cancelBackgroundPublish()`.)
+    func endScope() {
+        cancelBackgroundPublish()
+        streak.endScope()
+        dailyGoal.endScope()
+        streak.activityHook.withdrawForScopeEnd()
+        celebrations.dismissAll()
     }
 }
 

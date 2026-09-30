@@ -126,40 +126,6 @@ actor SessionBackgroundWorkBroker {
     var hasActiveScope: Bool { work != nil }
 }
 
-/// Lightweight presentation state with one explicit owner namespace.
-///
-/// Account stores use only the opaque namespace derived by `AccountContext`.
-/// Guest state has a separate public namespace and never falls back to the
-/// historical unprefixed keys that may contain a prior account's data.
-@MainActor
-struct SessionPresentationStores {
-    let keyValueStore: KeyValueStore
-    let preferences: AppPreferences
-    let dailyGoalStore: DailyGoalStore
-
-    static func account(
-        context: AccountContext,
-        defaults: UserDefaults? = nil
-    ) -> SessionPresentationStores {
-        make(prefix: "account.\(context.storageNamespace).", defaults: defaults)
-    }
-
-    static func guest(defaults: UserDefaults? = nil) -> SessionPresentationStores {
-        make(prefix: "guest.", defaults: defaults)
-    }
-
-    private static func make(
-        prefix: String,
-        defaults: UserDefaults?
-    ) -> SessionPresentationStores {
-        SessionPresentationStores(
-            keyValueStore: KeyValueStore(defaults: defaults, keyPrefix: prefix),
-            preferences: AppPreferences(defaults: defaults, keyPrefix: prefix),
-            dailyGoalStore: DailyGoalStore(defaults: defaults, keyPrefix: prefix)
-        )
-    }
-}
-
 @MainActor
 final class SessionPrivateGraph {
     let context: AccountContext
@@ -178,6 +144,13 @@ final class SessionPrivateGraph {
     let annotationRepository: any AnnotationRepository
     let reviewsRepository: ReviewsRepository
     let notebookRepository: NotebookRepository
+    /// The account's engagement read path — dashboard, streak, progress, badges,
+    /// flow points, tier — and, through `fetchDashboardSnapshot`, the ONLY
+    /// producer of the App Group snapshot the home-screen widgets and the streak
+    /// Live Activity read. Built here so its durable `CachedKeyValue` cache is
+    /// this account's container, its transport is this session's client, and its
+    /// goal store is this account's, never the process-global one.
+    let engagementRepository: EngagementRepository
     let keyValueStore: KeyValueStore
     let preferences: AppPreferences
     let dailyGoalStore: DailyGoalStore
@@ -316,6 +289,20 @@ final class SessionPrivateGraph {
             apiClient: client,
             accountId: context.accountID,
             modelContainer: container
+        )
+        engagementRepository = EngagementRepository(
+            apiClient: client,
+            modelContainer: container,
+            // The identity half. `publishSharedState` reads the goal from THIS
+            // store; handing it the process-global `DailyGoalStore.shared`
+            // would publish one account's goal into another account's App Group
+            // snapshot (the WP-ID-01A defect class).
+            dailyGoalStore: presentationStores.dailyGoalStore,
+            // One writer per process — the same one the erase seal covers.
+            sharedState: SharedStateWriter.shared,
+            // The lifetime half. A snapshot resolved from cache after this
+            // session ends publishes nothing.
+            workPermit: permit
         )
         onboardingRepository = LiveOnboardingRepository(apiClient: client)
         settingsRepository = LiveSettingsRepository(client: client)

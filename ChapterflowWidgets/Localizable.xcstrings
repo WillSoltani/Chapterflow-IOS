@@ -512,6 +512,7 @@
       }
     },
     "Start Reading" : {
+      "comment" : "Widget extension: name and title of the Start Reading control (Control Center, Lock Screen, Action button) and of its App Intent, which opens ChapterFlow. Imperative, short enough for a control tile.",
       "localizations" : {
         "en" : {
           "stringUnit" : {

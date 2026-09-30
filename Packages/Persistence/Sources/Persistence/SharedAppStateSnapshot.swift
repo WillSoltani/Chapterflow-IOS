@@ -48,6 +48,13 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
     public var goalProgressMinutes: Int
     /// Wall-clock timestamp of the last write (used by widgets to detect staleness).
     public var lastUpdated: Date
+    /// The fields this publish could NOT vouch for (W0-ENGAGE02).
+    ///
+    /// Unknown is not zero. A field named here was not confirmed by the server
+    /// for the account that published it, so its value above (0, or nil) is a
+    /// placeholder no reader may state. ``SharedStateWriter`` removes such a
+    /// field's key and lists it under ``SharedStateKeys/unknownFields``.
+    public var unknownFields: Set<SharedAppStateUnknownField>
 
     public init(
         streakDays: Int = 0,
@@ -64,7 +71,8 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         dueReviewCount: Int = 0,
         dailyGoalMinutes: Int = DailyGoalStore.defaultGoalMinutes,
         goalProgressMinutes: Int = 0,
-        lastUpdated: Date = .distantPast
+        lastUpdated: Date = .distantPast,
+        unknownFields: Set<SharedAppStateUnknownField> = []
     ) {
         self.streakDays = streakDays
         self.longestStreak = longestStreak
@@ -81,6 +89,7 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         self.dailyGoalMinutes = dailyGoalMinutes
         self.goalProgressMinutes = goalProgressMinutes
         self.lastUpdated = lastUpdated
+        self.unknownFields = unknownFields
     }
 
     // MARK: - Codable (tolerant: missing keys use defaults instead of throwing)
@@ -92,6 +101,7 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         case continueBookArtworkFingerprint
         case continueChapterNumber, continueProgress
         case dueReviewCount, dailyGoalMinutes, goalProgressMinutes, lastUpdated
+        case unknownFields
     }
 
     public init(from decoder: Decoder) throws {
@@ -113,6 +123,12 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
         dailyGoalMinutes    = (try? c.decode(Int.self, forKey: .dailyGoalMinutes))    ?? DailyGoalStore.defaultGoalMinutes
         goalProgressMinutes = (try? c.decode(Int.self, forKey: .goalProgressMinutes)) ?? 0
         lastUpdated         = (try? c.decode(Date.self, forKey: .lastUpdated))         ?? .distantPast
+        // A name this build does not know is dropped: it can only widen what
+        // is unknown for a newer writer, never claim a value.
+        unknownFields = Set(
+            ((try? c.decode([String].self, forKey: .unknownFields)) ?? [])
+                .compactMap(SharedAppStateUnknownField.init(rawValue:))
+        )
     }
 
     // MARK: - Continue-reading identity
@@ -183,10 +199,21 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
 
     // MARK: - Derived
 
-    /// Fraction of the daily goal met today (0–1, capped at 1).
+    /// The due-card total the server confirmed, or `nil` when it is unknown.
+    public var confirmedDueReviewCount: Int? {
+        unknownFields.contains(.dueReviewCount) ? nil : dueReviewCount
+    }
+
+    /// Today's measured minutes, or `nil` when they are unknown.
+    public var confirmedGoalProgressMinutes: Int? {
+        unknownFields.contains(.goalProgressMinutes) ? nil : goalProgressMinutes
+    }
+
+    /// Fraction of the daily goal met today (0–1, capped at 1). Zero when
+    /// today's minutes are unknown — see ``confirmedGoalProgressMinutes``.
     public var goalFraction: Double {
-        guard dailyGoalMinutes > 0 else { return 0 }
-        return min(1.0, Double(goalProgressMinutes) / Double(dailyGoalMinutes))
+        guard dailyGoalMinutes > 0, let progress = confirmedGoalProgressMinutes else { return 0 }
+        return min(1.0, Double(progress) / Double(dailyGoalMinutes))
     }
 
     /// True once the user has hit or exceeded their daily goal today.
@@ -194,4 +221,99 @@ public struct SharedAppStateSnapshot: Codable, Sendable, Equatable {
 
     /// Whether this snapshot contains a valid continue-reading entry.
     public var hasContinueReading: Bool { continueBookId != nil }
+}
+
+// MARK: - Unknown fields (W0-ENGAGE02)
+
+/// A snapshot field the publisher could not vouch for.
+///
+/// App Group representation, per field, while it is unknown: its key is
+/// ABSENT, and its raw value is listed in the string array stored under
+/// ``SharedStateKeys/unknownFields``.
+public enum SharedAppStateUnknownField: String, Codable, Sendable, CaseIterable {
+    /// `shared.dueReviewCount` absent: no server total (`/me/reviews?mode=stats`).
+    case dueReviewCount
+    /// `shared.goalProgressMinutes` absent: today's minutes not measured.
+    case goalProgressMinutes
+    /// Every `shared.continue*` key and the identity stamp absent, and no
+    /// SwiftData continue row. Distinct from "no book", which carries no marker.
+    case continueReading
+}
+
+// MARK: - The session seal a write commits under (W0-ENGAGE02)
+
+/// The boundary of the session that asked for a write.
+///
+/// ``SharedStateWriter`` checks it at FLUSH time and performs the App Group
+/// write inside ``commitWrite(_:)``, so a scope that ends between a publish
+/// and its (debounced, chained) flush writes nothing — the permit check and
+/// the write are one committed step, not a check followed by an `await`.
+/// `EngagementFeature` adapts its `SessionWorkPermit` ticket to this; the
+/// protocol lives here because `Persistence` does not depend on `CoreKit`.
+public protocol SharedStateWriteSeal: Sendable {
+    /// Whether a write could still commit. Once `false`, never `true` again.
+    func isOpen() -> Bool
+    /// Runs `write` only while the session is open, atomically with respect to
+    /// its closing, and returns whether it ran.
+    func commitWrite(_ write: () -> Void) -> Bool
+}
+
+// MARK: - Key layout
+
+extension SharedAppStateSnapshot {
+    /// Writes every key of this snapshot into `defaults`. Called only by
+    /// ``SharedStateWriter``, inside the commit of the publish that owns it.
+    func write(to defaults: UserDefaults) {
+        defaults.set(streakDays, forKey: SharedStateKeys.streakDays)
+        defaults.set(longestStreak, forKey: SharedStateKeys.longestStreak)
+        defaults.set(streakShieldsHeld, forKey: SharedStateKeys.streakShieldsHeld)
+        defaults.set(streakAtRisk, forKey: SharedStateKeys.streakAtRisk)
+        // Unknown is an absent key, never a 0 a reader could state.
+        defaults.set(confirmedDueReviewCount, forKey: SharedStateKeys.dueReviewCount)
+        defaults.set(dailyGoalMinutes, forKey: SharedStateKeys.dailyGoalMinutes)
+        defaults.set(confirmedGoalProgressMinutes, forKey: SharedStateKeys.goalProgressMinutes)
+        defaults.set(continueBookId, forKey: SharedStateKeys.continueBookId)
+        defaults.set(continueBookTitle, forKey: SharedStateKeys.continueBookTitle)
+        defaults.set(continueBookCoverEmoji, forKey: SharedStateKeys.continueBookCoverEmoji)
+        defaults.set(continueBookCoverColor, forKey: SharedStateKeys.continueBookCoverColor)
+        defaults.set(
+            continueBookArtworkFingerprint,
+            forKey: SharedStateKeys.continueBookArtworkFingerprint
+        )
+        defaults.set(continueChapterNumber, forKey: SharedStateKeys.continueChapterNumber)
+        defaults.set(continueProgress, forKey: SharedStateKeys.continueProgress)
+        defaults.set(lastUpdated.timeIntervalSince1970, forKey: SharedStateKeys.lastUpdated)
+        Self.writeUnknownFields(unknownFields, to: defaults)
+        // LAST, always — this is the commit. Every write above is visible to
+        // the widget process the instant it lands, so until this agrees with
+        // them the card they form is one the reader refuses.
+        defaults.set(continueIdentityStamp, forKey: SharedStateKeys.continueIdentityStamp)
+    }
+
+    /// The stored unknown-field list, sorted so equal sets store equal arrays;
+    /// removed when nothing is unknown.
+    static func writeUnknownFields(_ fields: Set<SharedAppStateUnknownField>, to defaults: UserDefaults) {
+        let names = fields.map(\.rawValue).sorted()
+        defaults.set(names.isEmpty ? nil : names, forKey: SharedStateKeys.unknownFields)
+    }
+
+    /// Writes today's measured minutes and drops their unknown marker, leaving
+    /// every other key as it is (the goal-only update).
+    static func writeMeasuredGoalProgress(_ minutes: Int, to defaults: UserDefaults) {
+        defaults.set(minutes, forKey: SharedStateKeys.goalProgressMinutes)
+        var unknown = Set((defaults.stringArray(forKey: SharedStateKeys.unknownFields) ?? [])
+            .compactMap(SharedAppStateUnknownField.init(rawValue:)))
+        unknown.remove(.goalProgressMinutes)
+        writeUnknownFields(unknown, to: defaults)
+    }
+}
+
+/// Runs `write` under `seal` — unconditionally for an unscoped caller (a test,
+/// a preview) — and returns whether it ran.
+func commitSharedStateWrite(under seal: (any SharedStateWriteSeal)?, _ write: () -> Void) -> Bool {
+    guard let seal else {
+        write()
+        return true
+    }
+    return seal.commitWrite(write)
 }

@@ -425,6 +425,152 @@ struct SharedStateWriterTests {
     }
 }
 
+// MARK: - Goal-only update, unknown values, the session seal (W0-ENGAGE02)
+
+/// Every test reads the REAL `UserDefaults` suite the writer wrote, not a mock.
+@Suite("SharedStateWriter — what a goal change and a sealed publish may write")
+struct SharedStateWriterScopeTests {
+
+    private func makeSuite() -> String {
+        "com.chapterflow.tests.writer-scope.\(UUID().uuidString)"
+    }
+
+    /// What an earlier process published for this account: the state a fresh
+    /// launch's writer finds in the group but does not hold in memory.
+    private func seedEarlierPublish(suite: String, at stamp: Date) async {
+        await SharedStateWriter(suiteName: suite, debounceInterval: 0).publishImmediately(
+            SharedAppStateSnapshot(
+                streakDays: 12, longestStreak: 30, streakShieldsHeld: 1,
+                continueBookId: "deep-work", continueBookTitle: "Deep Work",
+                continueChapterNumber: 4, continueProgress: 0.25,
+                dueReviewCount: 5, dailyGoalMinutes: 10, goalProgressMinutes: 7,
+                lastUpdated: stamp
+            )
+        )
+    }
+
+    @Test("a goal change on a fresh writer never rewrites the streak or the continue card")
+    func goalChangeOnAFreshWriterNeverRewritesStreakOrContinue() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stamp = Date(timeIntervalSince1970: 1_790_000_000)
+        await seedEarlierPublish(suite: suite, at: stamp)
+
+        // This launch's writer: nothing published yet, so its pending snapshot
+        // is the all-defaults one.
+        let fresh = SharedStateWriter(suiteName: suite, debounceInterval: 0)
+        await fresh.updateGoalState(goalMinutes: 20, progressMinutes: 3)
+
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 12)
+        #expect(defaults.object(forKey: SharedStateKeys.longestStreak) as? Int == 30)
+        #expect(defaults.object(forKey: SharedStateKeys.streakShieldsHeld) as? Int == 1)
+        #expect(defaults.string(forKey: SharedStateKeys.continueBookId) == "deep-work")
+        #expect(defaults.string(forKey: SharedStateKeys.continueBookTitle) == "Deep Work")
+        #expect(defaults.object(forKey: SharedStateKeys.continueChapterNumber) as? Int == 4)
+        #expect(defaults.string(forKey: SharedStateKeys.continueIdentityStamp) != nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) as? Int == 5)
+        // A goal change is not a fresh snapshot: the staleness stamp stays.
+        #expect(defaults.object(forKey: SharedStateKeys.lastUpdated) as? Double == stamp.timeIntervalSince1970)
+        // Only the goal and the measured progress moved.
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) as? Int == 20)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) as? Int == 3)
+        // And the card still reads back whole.
+        #expect(SharedStateReader(suiteName: suite).load().continueBookId == "deep-work")
+    }
+
+    @Test("a goal change with no measured progress leaves the stored progress alone")
+    func unmeasuredProgressIsNeverWritten() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        await seedEarlierPublish(suite: suite, at: Date(timeIntervalSince1970: 1_790_000_000))
+
+        await SharedStateWriter(suiteName: suite, debounceInterval: 0)
+            .updateGoalState(goalMinutes: 30, progressMinutes: nil)
+
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) as? Int == 30)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) as? Int == 7)
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 12)
+    }
+
+    @Test("an unknown value is an absent key plus its name, never a zero")
+    func unknownValuesAreAbsentAndNamed() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0)
+        await seedEarlierPublish(suite: suite, at: Date(timeIntervalSince1970: 1_790_000_000))
+
+        await writer.publishImmediately(SharedAppStateSnapshot(
+            streakDays: 4,
+            // A publisher that marks the card unknown cannot smuggle one in.
+            continueBookId: "leftover", continueBookTitle: "Leftover", continueChapterNumber: 2,
+            unknownFields: [.dueReviewCount, .goalProgressMinutes, .continueReading]
+        ))
+
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 4)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.continueBookId) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.continueBookTitle) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.continueIdentityStamp) == nil)
+        #expect(defaults.stringArray(forKey: SharedStateKeys.unknownFields)
+            == ["continueReading", "dueReviewCount", "goalProgressMinutes"])
+
+        // Measuring today's minutes later lifts only that marker.
+        await writer.updateGoalState(goalMinutes: 10, progressMinutes: 6)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) as? Int == 6)
+        #expect(defaults.stringArray(forKey: SharedStateKeys.unknownFields)
+            == ["continueReading", "dueReviewCount"])
+
+        // A fully known publish leaves no marker behind.
+        await writer.publishImmediately(SharedAppStateSnapshot(dueReviewCount: 0))
+        #expect(defaults.object(forKey: SharedStateKeys.unknownFields) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) as? Int == 0)
+    }
+
+    @Test("a publish whose seal closes before its flush writes nothing")
+    func sealClosedAtFlushWritesNothing() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0.3)
+
+        let (ended, open) = (ToggleSeal(), ToggleSeal())
+        await writer.publish(SharedAppStateSnapshot(streakDays: 9), seal: ended)
+        ended.close()   // the scope ends while the publish waits on its debounce
+        await writer.updateGoalState(goalMinutes: 20, progressMinutes: 4, seal: ended)
+        try await Task.sleep(for: .seconds(1))
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) == nil)
+
+        // The control: the same publish under an open seal lands.
+        await writer.publish(SharedAppStateSnapshot(streakDays: 9), seal: open)
+        for _ in 0..<200 where defaults.object(forKey: SharedStateKeys.streakDays) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 9)
+    }
+}
+
+/// A seal a test can close; locked, as the writer reads it from its own executor.
+private final class ToggleSeal: SharedStateWriteSeal, @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+
+    func close() { lock.withLock { closed = true } }
+    func isOpen() -> Bool { lock.withLock { !closed } }
+    func commitWrite(_ write: () -> Void) -> Bool {
+        lock.withLock {
+            guard !closed else { return false }
+            write()
+            return true
+        }
+    }
+}
+
 // MARK: - AppGroupSnapshotContainer
 
 @Suite("AppGroupSnapshotContainer")
