@@ -104,7 +104,6 @@ final class SegmentDownloadSession: NSObject, URLSessionDownloadDelegate, Segmen
     /// THIS account's download store, where a transfer that finished with no
     /// one waiting for it is kept (``landUnmatched(_:at:)``).
     private let landingStore: FileStore?
-    private let log = Logger(subsystem: "com.chapterflow.ios", category: "SegmentDownloadSession")
 
     init(accountNamespace: String, landingStore: FileStore? = nil) {
         sessionIdentifier = Self.sessionIdentifier(accountNamespace: accountNamespace)
@@ -333,11 +332,15 @@ final class SegmentDownloadSession: NSObject, URLSessionDownloadDelegate, Segmen
     /// THIS account's store, with a marker the next inventory read adopts
     /// (``LandedSegmentMarker``). A task that names another account, or none,
     /// stores nothing: its bytes are never another account's to keep.
+    ///
+    /// Nothing here emits a diagnostic: this file is not an audited emission
+    /// site (`docs/diagnostic-emission-inventory.json`). Neither outcome is
+    /// lost work — a segment that is not kept has no marker and no file, so the
+    /// next inventory read does not count it and the next run fetches it again.
     private func landUnmatched(_ task: URLSessionDownloadTask, at location: URL) {
         guard let landingStore,
               let tag = SegmentTaskTag(taskDescription: task.taskDescription),
               tag.account == sessionIdentifier else {
-            log.info("A finished segment task named no transfer of this account; not stored")
             return
         }
         do {
@@ -352,7 +355,7 @@ final class SegmentDownloadSession: NSObject, URLSessionDownloadDelegate, Segmen
                 named: LandedSegmentMarker.key(storageId: tag.storageId)
             )
         } catch {
-            log.error("Could not keep a finished background segment: \(error.localizedDescription)")
+            // Not kept: see above. The next run re-fetches what is missing.
         }
     }
 
