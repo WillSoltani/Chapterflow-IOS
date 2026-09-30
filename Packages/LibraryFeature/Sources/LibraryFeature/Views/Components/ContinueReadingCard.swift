@@ -76,13 +76,17 @@ public struct ContinueReadingCard: View {
         book.isUntitled ? Text("Book in progress") : Text(book.title)
     }
 
+    /// The same neutral label for VoiceOver, resolved from the catalog key the
+    /// visible title uses, so it is localized rather than verbatim.
+    static let untitledAccessibilityTitle = String(localized: "Book in progress")
+
     /// The fraction the ring draws, or `nil` (no ring) when no total is known.
     var ringFraction: Double? {
         progress.knownCompletionFraction(totalChapterHint: book.chapterCount)
     }
 
     var accessibilityLabel: String {
-        let title = book.isUntitled ? "Book in progress" : book.title
+        let title = book.isUntitled ? Self.untitledAccessibilityTitle : book.title
         guard let total = progress.knownTotalChapters(totalChapterHint: book.chapterCount),
               let fraction = ringFraction
         else {
