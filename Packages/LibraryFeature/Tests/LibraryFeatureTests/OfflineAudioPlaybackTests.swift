@@ -380,7 +380,7 @@ struct OfflineAudioHarness {
         )
     }
 
-    /// The EMH fixture re-numbered, so each chapter is its own durable row.
+    /// The EMH fixture re-numbered (one durable row each), both chapters reported unlocked.
     static func chapterResponse(number: Int) throws -> ChapterResponse {
         let data = try JSONCoding.encoder.encode(Fixtures.chapterEMH)
         var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -388,6 +388,7 @@ struct OfflineAudioHarness {
         chapter["number"] = number
         chapter["chapterId"] = "ch-\(number)"
         json["chapter"] = chapter
+        json["progress"] = (json["progress"] as? [String: Any] ?? [:]).merging(["unlockedThroughChapterNumber": 2]) { $1 }
         return try JSONCoding.decoder.decode(
             ChapterResponse.self,
             from: JSONSerialization.data(withJSONObject: json)

@@ -12,6 +12,10 @@ import SwiftData
 /// transferring now": the partial content is still on disk, so the next attempt
 /// resumes from it instead of starting over. It is deliberately distinct from
 /// `failed`, which carries a reason the user can read.
+///
+/// `unavailable` is "could not be read" — a paused or ended manager, or a store
+/// that threw. It is never `notDownloaded`: a screen told "not downloaded" offers
+/// a download of a book that may be on the device already (CL-089).
 public enum DownloadAvailability: Sendable, Equatable {
     case notDownloaded
     case queued
@@ -19,6 +23,50 @@ public enum DownloadAvailability: Sendable, Equatable {
     case interrupted(fraction: Double)
     case failed(message: String, fraction: Double)
     case downloaded
+    case unavailable
+}
+
+/// Which of a book's chapters a download holds (CR2-…-02).
+///
+/// A download covers the chapters the server had unlocked when it ran, so a
+/// book with locked chapters is "downloaded" for those chapters only, and a
+/// surface that says so names how many.
+public struct DownloadChapterCoverage: Sendable, Equatable {
+    /// The first `coveredChapterCount` chapters of the book are stored.
+    public let coveredChapterCount: Int
+    /// The book's chapter count from its cached manifest, or `nil` when the
+    /// manifest cannot be read (then no "of N" is claimed).
+    public let bookChapterCount: Int?
+    /// Whether narration was stored with the text. A Free account's download
+    /// holds none (the plan route is Pro-only).
+    public let includesNarration: Bool
+
+    public var coversWholeBook: Bool {
+        bookChapterCount.map { coveredChapterCount >= $0 } ?? false
+    }
+
+    public init(coveredChapterCount: Int, bookChapterCount: Int?, includesNarration: Bool) {
+        self.coveredChapterCount = coveredChapterCount
+        self.bookChapterCount = bookChapterCount
+        self.includesNarration = includesNarration
+    }
+}
+
+/// What a storage-cap pass did, so a screen can name what it removed (CL-088).
+public enum StorageCapOutcome: Sendable, Equatable {
+    /// Nothing needed removing, or no limit is set.
+    case withinLimit
+    /// These downloads were removed, oldest-completed first.
+    case evicted([DownloadedBookInfo])
+    /// The inventory could not be read, so nothing was measured or removed.
+    case unmeasured
+}
+
+/// The result of reading this account's verified inventory: measured, or not
+/// readable at all. Never an empty list standing in for "could not read".
+enum VerifiedInventoryRead: Sendable, Equatable {
+    case measured([VerifiedDownload])
+    case unavailable
 }
 
 /// One download record after it has been checked against the file store.
@@ -33,6 +81,10 @@ struct VerifiedDownload: Sendable, Equatable {
     let completedAt: Date?
     let errorMessage: String?
     let fraction: Double
+    /// The chapters this download covers (the unlocked ones when it ran).
+    var chapterTarget = 0
+    /// How many audio segments its plans named; 0 means no narration stored.
+    var audioSegmentCount = 0
 
     var info: DownloadedBookInfo {
         DownloadedBookInfo(
@@ -44,7 +96,9 @@ struct VerifiedDownload: Sendable, Equatable {
             title: title.isEmpty ? bookId : title,
             totalBytes: totalBytes,
             downloadedAt: completedAt,
-            isComplete: status == .downloaded
+            isComplete: status == .downloaded,
+            coveredChapterCount: status == .downloaded ? chapterTarget : nil,
+            includesNarration: status == .downloaded ? audioSegmentCount > 0 : nil
         )
     }
 }
@@ -230,7 +284,7 @@ extension BackgroundStore {
             record.completedAt = nil
         }
 
-        return VerifiedDownload(
+        var verified = VerifiedDownload(
             bookId: record.bookId,
             title: record.title,
             status: record.status,
@@ -239,6 +293,9 @@ extension BackgroundStore {
             errorMessage: record.errorMessage,
             fraction: record.fractionCompleted
         )
+        verified.chapterTarget = record.chapterCount
+        verified.audioSegmentCount = record.audioSegmentCount
+        return verified
     }
 
     /// The quiz and manifest JSON a download wrote alongside its chapters.
@@ -277,5 +334,66 @@ extension BackgroundStore {
 
     private static func fileSize(at url: URL) -> Int64? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+    }
+}
+
+// MARK: - Segments that finished with no run alive (CL-023)
+
+/// The note a background transfer leaves beside the bytes it stored after its
+/// run was gone (``SegmentDownloadSession``): which book and chapter they are.
+/// The next inventory read turns it into the durable row that counts them.
+struct LandedSegmentMarker: Codable, Sendable, Equatable {
+    static let prefix = "landedseg_"
+
+    let storageId: String
+    let fileKey: String
+    let bookId: String
+    let chapterNumber: Int
+
+    init(tag: SegmentTaskTag) {
+        storageId = tag.storageId
+        fileKey = tag.fileKey
+        bookId = tag.bookId
+        chapterNumber = tag.chapterNumber
+    }
+
+    static func key(storageId: String) -> String { "\(prefix)\(storageId).json" }
+}
+
+extension BackgroundStore {
+
+    /// Records every landed segment of a book this account still has a
+    /// download record for, and reclaims the rest (their download was deleted
+    /// while they were in flight). Returns how many were recorded.
+    @discardableResult
+    func adoptLandedSegments(userId: String, fileStore: FileStore) throws -> Int {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: fileStore.root.path)) ?? []
+        var adopted = 0
+        for name in names where name.hasPrefix(LandedSegmentMarker.prefix) {
+            guard let data = try? fileStore.read(named: name),
+                  let marker = try? JSONDecoder().decode(LandedSegmentMarker.self, from: data) else {
+                try? fileStore.remove(named: name)
+                continue
+            }
+            if fileStore.exists(marker.fileKey) {
+                if try hasDownloadRecord(bookId: marker.bookId, userId: userId) {
+                    let size = (try? FileManager.default.attributesOfItem(
+                        atPath: fileStore.url(for: marker.fileKey).path
+                    )[.size] as? Int64) ?? 0
+                    try insertDownloadedSegment(
+                        segmentId: marker.storageId,
+                        bookId: marker.bookId,
+                        chapterNumber: marker.chapterNumber,
+                        userId: userId,
+                        fileSize: size
+                    )
+                    adopted += 1
+                } else {
+                    try? fileStore.remove(named: marker.fileKey)
+                }
+            }
+            try? fileStore.remove(named: name)
+        }
+        return adopted
     }
 }

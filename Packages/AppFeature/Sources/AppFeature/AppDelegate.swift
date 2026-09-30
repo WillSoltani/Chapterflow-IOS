@@ -3,6 +3,7 @@ import UIKit
 import UserNotifications
 import NotificationsFeature
 import CoreKit
+import LibraryFeature
 
 /// The app's `UIApplicationDelegate`, wired in via `@UIApplicationDelegateAdaptor`
 /// in `ChapterFlowApp`.
@@ -47,6 +48,22 @@ public final class AppDelegate: NSObject, UIApplicationDelegate, @unchecked Send
     ) {
         QuickActionBridge.shared.pendingShortcutType = shortcutItem.type
         completionHandler(true)
+    }
+
+    // MARK: - Background URLSession events (CL-023)
+
+    /// The system relaunched or woke the app for a background download
+    /// session's events. The handler goes to the process-wide store, where the
+    /// session's own account claims it and calls it once those events are
+    /// delivered — or it is released unused for an account that is not active.
+    public func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        BackgroundURLSessionEvents.shared.deliver(
+            identifier: identifier, completionHandler: completionHandler
+        )
     }
 
     // MARK: - APNs registration callbacks

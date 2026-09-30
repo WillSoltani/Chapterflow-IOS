@@ -14,7 +14,15 @@ public enum DownloadButtonState: Sendable, Equatable {
     /// Stopped with partial content kept — the next tap resumes from here.
     case paused(fraction: Double)
     case downloaded
+    /// Downloaded, for the first `covered` of the book's `total` chapters: the
+    /// ones the server had unlocked. A later run adds chapters as they unlock.
+    case downloadedChapters(covered: Int, total: Int)
     case failed(String)
+    /// The verified state is being read. Nothing is offered until it answers.
+    case checking
+    /// The verified state could not be read (CL-089). Neither "download" nor
+    /// "downloaded" is claimed.
+    case unavailable
 }
 
 /// A button that shows the offline-availability status of a book and triggers
@@ -113,6 +121,51 @@ struct BookDownloadButton: View {
                 .accessibilityLabel("Remove download")
             }
 
+        case .downloadedChapters(let covered, let total):
+            HStack(spacing: .cfSpacing8) {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(Color.cfAccent)
+                Text("First \(covered) of \(total) chapters available offline")
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                Spacer()
+                Button("Update", action: onDownload)
+                    .font(.cf(.subhead))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.cfAccent)
+                    .disabled(!canStartDownload)
+                    .accessibilityLabel("Download newly unlocked chapters")
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .font(.cf(.caption))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove download")
+            }
+
+        case .checking:
+            HStack(spacing: .cfSpacing8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Checking offline copy…")
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                Spacer()
+            }
+            .accessibilityElement(children: .combine)
+
+        case .unavailable:
+            HStack(spacing: .cfSpacing8) {
+                Image(systemName: "questionmark.circle")
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                Text("Couldn't check this book's offline copy")
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                Spacer()
+            }
+            .accessibilityElement(children: .combine)
+
         case .failed(let message):
             // The reason is the whole point of this state: "it failed" is not
             // actionable, while "connect to Wi-Fi or turn off the Wi-Fi-only
@@ -182,6 +235,18 @@ struct DownloadProgressRing: View {
         )
         BookDownloadButton(
             state: .downloaded,
+            onDownload: {}, onCancel: {}, onDelete: {}
+        )
+        BookDownloadButton(
+            state: .downloadedChapters(covered: 3, total: 12),
+            onDownload: {}, onCancel: {}, onDelete: {}
+        )
+        BookDownloadButton(
+            state: .checking,
+            onDownload: {}, onCancel: {}, onDelete: {}
+        )
+        BookDownloadButton(
+            state: .unavailable,
             onDownload: {}, onCancel: {}, onDelete: {}
         )
         BookDownloadButton(

@@ -1,5 +1,6 @@
 import AIFeature
 import CoreKit
+import LibraryFeature
 import Foundation
 import Models
 import Persistence
@@ -204,5 +205,46 @@ struct ReadingFlowAudioEntryTests {
                 "the reader cover is built without the account's audio player"
             )
         }
+    }
+}
+
+// MARK: - CL-023: the account scope claims its background-session events
+//
+// Kept in this file for the package's file ceiling; the suite stands alone. The
+// app delegate's `handleEventsForBackgroundURLSession` is compiled only for
+// iOS, so what runs here is the half it hands to: the process-wide store the
+// delegate delivers into, and the REAL session graph whose activation claims
+// this account's identifier.
+
+@MainActor
+@Suite("Background URLSession events reach only the active account (CL-023)", .serialized)
+struct BackgroundURLSessionEventsTests {
+
+    private final class Calls: @unchecked Sendable {
+        var own = 0
+        var foreign = 0
+    }
+
+    @Test("an active scope claims its own events and releases another account's", .timeLimit(.minutes(1)))
+    func activeScopeClaimsOwnEventsAndReleasesForeign() async throws {
+        let graph = try await makeEngagementSeamGraph()
+        await graph.activate()
+        let calls = Calls()
+        let events = BackgroundURLSessionEvents.shared
+
+        events.deliver(identifier: graph.downloadManager.backgroundSessionIdentifier) { calls.own += 1 }
+        events.deliver(identifier: "com.chapterflow.ios.audio-segment-dl.v1.foreign-\(UUID().uuidString)") {
+            calls.foreign += 1
+        }
+        await settleOnMain(reason: "the foreign handler released") { calls.foreign == 1 }
+        #expect(calls.foreign == 1, "another account's handler was held by the active account")
+        // Claimed by this account's session: it waits for that session's events.
+        #expect(calls.own == 0, "the handler was released before its session's events were delivered")
+
+        // Ending the scope ends the session, and a session that ends releases
+        // what it was holding — once.
+        await graph.invalidate()
+        await settleOnMain(reason: "the own handler released") { calls.own == 1 }
+        #expect(calls.own == 1)
     }
 }

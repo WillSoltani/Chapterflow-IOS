@@ -27,13 +27,27 @@ extension BookDetailModel {
     /// has nothing to say afterwards and re-reading would demote the reason to
     /// "not downloaded" on the same run loop that produced it — the tap then
     /// reads as having silently done nothing. An absent record does not
-    /// contradict an observed failure, so the observed one stands; any record
-    /// that IS there outranks it.
+    /// contradict an observed failure, and neither does a manager that could
+    /// not be read, so the observed one stands; any record that IS there
+    /// outranks it.
+    ///
+    /// Until the read answers, a screen showing "not downloaded" — the
+    /// unconfirmed default — shows `checking` instead, so it never offers a
+    /// download it has not ruled out (CL-089). A state this screen already
+    /// measured stays until the new answer replaces it.
     func refreshDownloadState(observedFailure: String?) async {
         guard let manager = downloadManager, let accountID else { return }
+        if downloadState == .notDownloaded { downloadState = .checking }
         let availability = await manager.downloadAvailability(bookId: bookId, userId: accountID)
-        let verified = DownloadButtonState(availability)
-        if verified == .notDownloaded, let observedFailure {
+        var verified = DownloadButtonState(availability)
+        // "Downloaded" states which chapters it covers when it is not the
+        // whole book (CR2-…-02).
+        if verified == .downloaded,
+           let coverage = await manager.downloadCoverage(bookId: bookId, userId: accountID),
+           let total = coverage.bookChapterCount, !coverage.coversWholeBook {
+            verified = .downloadedChapters(covered: coverage.coveredChapterCount, total: total)
+        }
+        if verified == .notDownloaded || verified == .unavailable, let observedFailure {
             downloadState = .failed(observedFailure)
         } else {
             downloadState = verified
@@ -54,7 +68,7 @@ extension BookDetailModel {
         switch downloadState {
         case .queued, .inProgress:
             break
-        case .notDownloaded, .paused, .downloaded, .failed:
+        case .notDownloaded, .paused, .downloaded, .downloadedChapters, .failed, .checking, .unavailable:
             return
         }
         guard !downloadObserver.isLive,
@@ -146,6 +160,8 @@ extension DownloadButtonState {
             self = .failed(message)
         case .downloaded:
             self = .downloaded
+        case .unavailable:
+            self = .unavailable
         }
     }
 
