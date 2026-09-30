@@ -500,7 +500,7 @@ enum DownloadNetworkPolicy {
 
 /// The device's current path, from `NWPathMonitor`, built inside the download
 /// layer (CoreKit is not this package's to change).
-final class DownloadPathMonitor: @unchecked Sendable {
+final class DownloadPathMonitor: Sendable {
 
     static let shared = DownloadPathMonitor()
 

@@ -437,7 +437,7 @@ final class SegmentDownloadSession: NSObject, URLSessionDownloadDelegate, Segmen
 /// events, the session becoming invalid, an identifier no active account owns,
 /// the safety deadline — goes through ``release()``, and only the first does
 /// anything.
-public final class BackgroundEventsCompletion: @unchecked Sendable {
+public final class BackgroundEventsCompletion: Sendable {
 
     private let handler = OSAllocatedUnfairLock<(() -> Void)?>(uncheckedState: nil)
 
@@ -473,7 +473,7 @@ public final class BackgroundEventsCompletion: @unchecked Sendable {
 /// other account is active, on the next activation of another account, or at
 /// the safety deadline — its events stay with the system and are never
 /// delivered into another account's store.
-public final class BackgroundURLSessionEvents: @unchecked Sendable {
+public final class BackgroundURLSessionEvents: Sendable {
 
     public static let shared = BackgroundURLSessionEvents()
 
