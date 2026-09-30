@@ -2915,6 +2915,16 @@
         }
       }
     },
+    "Couldn't check your downloads against the new limit yet. It's checked again the next time you open ChapterFlow." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't check your downloads against the new limit yet. It's checked again the next time you open ChapterFlow."
+          }
+        }
+      }
+    },
     "Couldn't check your saved items" : {
       "localizations" : {
         "en" : {
@@ -2931,6 +2941,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't complete that"
+          }
+        }
+      }
+    },
+    "Couldn't confirm what was deleted, because your downloads couldn't be read. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't confirm what was deleted, because your downloads couldn't be read. Try again."
+          }
+        }
+      }
+    },
+    "Couldn't delete this book. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't delete this book. Try again."
           }
         }
       }
@@ -2971,6 +3001,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't load the shop."
+          }
+        }
+      }
+    },
+    "Couldn't read your downloads" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read your downloads"
           }
         }
       }
@@ -3416,6 +3456,16 @@
         }
       }
     },
+    "Delete ^[%lld Book](inflect: true)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete ^[%lld Book](inflect: true)"
+          }
+        }
+      }
+    },
     "Delete account permanently" : {
       "localizations" : {
         "en" : {
@@ -3436,12 +3486,32 @@
         }
       }
     },
+    "Delete all downloads?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete all downloads?"
+          }
+        }
+      }
+    },
     "Delete my account permanently" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete my account permanently"
+          }
+        }
+      }
+    },
+    "Deleted ^[%lld book](inflect: true) and freed %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted ^[%1$lld book](inflect: true) and freed %2$@."
           }
         }
       }
@@ -4544,6 +4614,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "First %1$lld of %2$lld chapters available offline"
+          }
+        }
+      }
+    },
+    "First ^[%lld chapter](inflect: true) on this device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First ^[%lld chapter](inflect: true) on this device"
           }
         }
       }
@@ -10294,6 +10374,16 @@
         }
       }
     },
+    "Text only, no narration" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text only, no narration"
+          }
+        }
+      }
+    },
     "That grade couldn't be saved. Try again." : {
       "localizations" : {
         "en" : {
@@ -10625,6 +10715,16 @@
         }
       }
     },
+    "This removes ^[%lld downloaded book](inflect: true), %@, from this device. You can download them again later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This removes ^[%1$lld downloaded book](inflect: true), %2$@, from this device. You can download them again later."
+          }
+        }
+      }
+    },
     "This version of ChapterFlow doesn't recognise them. They're left exactly as they are — nothing was deleted — and a later version may be able to open them." : {
       "localizations" : {
         "en" : {
@@ -10701,6 +10801,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Time remaining: %@"
+          }
+        }
+      }
+    },
+    "To fit the new limit, this removed %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To fit the new limit, this removed %@."
           }
         }
       }
@@ -12047,6 +12157,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your topics are set"
+          }
+        }
+      }
+    },
+    "^[%lld book](inflect: true) couldn't be deleted. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld book](inflect: true) couldn't be deleted. Try again."
           }
         }
       }
