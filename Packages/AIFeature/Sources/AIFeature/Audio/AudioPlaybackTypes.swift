@@ -26,6 +26,11 @@ public enum AudioPlaybackUpdate: Sendable {
     /// stopped BEFORE this is emitted, and the model stops measuring.
     case failed(AudioPlayerPhase)
     case recovering
+    /// The actor stopped on its own and will start nothing by itself: the
+    /// chapter ended with no auto-advance, or the sleep timer stopped it.
+    /// Follows the `.playingChanged(false)` of that stop. The model answers by
+    /// releasing the audio session (CL-020).
+    case playbackEnded
 }
 
 /// Sleep-timer option presented in the UI and stored in ``AudioPlayerModel``.

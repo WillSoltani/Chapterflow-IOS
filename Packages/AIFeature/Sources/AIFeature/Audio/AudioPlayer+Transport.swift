@@ -94,6 +94,21 @@ extension AudioPlayer {
         emit(.playingChanged(false))
     }
 
+    /// Answers a media-services reset: stops at the listener's word, then
+    /// rebuilds the queue from FRESH items at the same position.
+    ///
+    /// After a reset every `AVPlayerItem` this actor built belongs to a media
+    /// server that no longer exists, so the queue would play nothing. Rebuilding
+    /// it here — without playing — is what lets the listener's next tap work
+    /// (CL-085). Intent is withdrawn by the `pause()`: nothing resumes on its own.
+    public func rebuildAfterMediaServicesReset() async {
+        guard acceptsSessionWork else { return }
+        pause()
+        guard plan != nil else { return }
+        let (segment, localOffset) = timeline.position(at: currentGlobalTime)
+        await rebuildQueue(from: segment, localOffset: localOffset)
+    }
+
     // MARK: - Transport, without touching intent
 
     /// Stops the queue player for THIS ACTOR's own reasons, and says so.
@@ -159,6 +174,7 @@ extension AudioPlayer {
     /// ``AudioPlayerModel/play(bookId:chapterNumber:offlineDirectory:startAt:)``).
     func rebuildQueue(from segmentStartIndex: Int, localOffset: Double) async {
         guard acceptsSessionWork, let plan else { return }
+        queueRebuildsForTest += 1
 
         suspendTransport()
         player.removeAllItems()

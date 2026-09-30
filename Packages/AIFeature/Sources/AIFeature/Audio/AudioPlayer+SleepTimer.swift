@@ -34,9 +34,30 @@ extension AudioPlayer {
             sleepTimerTask = Task {
                 try? await Task.sleep(for: .seconds(Double(m) * 60))
                 if !Task.isCancelled {
-                    self.pause()
+                    self.sleepTimerFired()
                 }
             }
         }
+    }
+
+    /// The minutes timer ran out. Internal so the host lane can fire it
+    /// without waiting minutes for it.
+    func sleepTimerFired() {
+        endPlaybackWithNothingQueued()
+    }
+
+    /// Stops at this actor's own word with nothing it will start by itself: the
+    /// chapter ended with no auto-advance, "End of chapter" was chosen, or the
+    /// minutes timer fired.
+    ///
+    /// `.playbackEnded` follows the `.playingChanged(false)` that `pause()`
+    /// announces. It is what tells ``AudioPlayerModel`` it may give the audio
+    /// session back, so the music the listener was playing before they pressed
+    /// Listen can resume (CL-020). A listener's own pause is NOT this: they can
+    /// resume from the lock screen, which needs the session.
+    func endPlaybackWithNothingQueued() {
+        guard acceptsSessionWork else { return }
+        pause()
+        emit(.playbackEnded)
     }
 }

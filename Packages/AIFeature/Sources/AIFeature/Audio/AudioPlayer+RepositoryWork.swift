@@ -28,7 +28,7 @@ extension AudioPlayer {
         // advance began announcing playback (below) the lock screen reported a
         // chapter they had asked the app not to start.
         guard sleepTimerOption != .endOfChapter else {
-            pause()
+            endPlaybackWithNothingQueued()
             return
         }
 
@@ -56,7 +56,7 @@ extension AudioPlayer {
             // Schedule next-next prefetch so the chain continues.
             Task { await self.prefetchNextChapter() }
         } else {
-            pause()
+            endPlaybackWithNothingQueued()
         }
     }
 

@@ -23,7 +23,9 @@ extension AudioPlayerModel {
             // load started the wall clock against silence, and the deployed
             // route adds every millisecond it is handed
             // (`app/app/api/book/_lib/book-metrics-repo.ts:111`).
-            await player.play()
+            // The session is taken first: after a sleep-timer stop or a chapter
+            // end it was given back, and this tap is the listener's word (CL-020).
+            await resumePlayback()
         }
     }
 

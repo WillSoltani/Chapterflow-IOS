@@ -104,6 +104,8 @@ public actor AudioPlayer {
     /// control that changed nothing — and once the boundary announced its
     /// playback, the lock screen reported a chapter the listener had stopped.
     var sleepTimerOption: SleepTimerOption = .off
+    /// Test seam: queues built from fresh items (a media-services reset must rebuild).
+    var queueRebuildsForTest = 0
 
     /// The recovery cycle that currently holds the re-entrancy guard, if any.
     ///

@@ -42,17 +42,22 @@ final class AudioListeningClock: @unchecked Sendable {
 enum AudioListeningHarness {
 
     /// A model on an isolated preferences suite, reading `clock`.
+    ///
+    /// `audioSession` defaults to the production controller, which is a no-op on
+    /// the host; the session suites pass a ``RecordingAudioSession``.
     static func makeModel(
         clock: AudioListeningClock,
         repository: any AudioRepository = FakeAudioRepository(),
-        keyPrefix: String = "account-a."
+        keyPrefix: String = "account-a.",
+        audioSession: any AudioSessionControlling = SystemAudioSessionController()
     ) -> AudioPlayerModel {
         let suite = "AudioListeningHarness.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         return AudioPlayerModel(
             player: AudioPlayer(repository: repository),
             preferences: AppPreferences(defaults: defaults, keyPrefix: keyPrefix),
-            listeningClock: { clock.now }
+            listeningClock: { clock.now },
+            audioSession: audioSession
         )
     }
 
