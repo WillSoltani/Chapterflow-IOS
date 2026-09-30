@@ -240,14 +240,26 @@ public actor LiveLibraryRepository: LibraryRepository {
             let age = Date().timeIntervalSince(record.updatedAt)
             guard age < Self.searchIndexTTL else { return nil }
         }
-        guard let data = record.value.data(using: .utf8) else { return nil }
-        return try? JSONCoding.decoder.decode(SearchIndexResponse.self, from: data)
+        // A stored empty index (written before the store guard below existed)
+        // is unknown, not a cache: serving it would be a "no results" verdict.
+        guard let data = record.value.data(using: .utf8),
+              let cached = try? JSONCoding.decoder.decode(SearchIndexResponse.self, from: data),
+              !cached.books.isEmpty
+        else { return nil }
+        return cached
     }
 
+    /// Fetches the index and caches it, unless it is empty.
+    ///
+    /// The route answers a failed or empty S3 read with `200 []`
+    /// (`search-index/route.ts:42-47`), byte-identical to a genuinely empty index,
+    /// so an empty answer is unknown: storing it would replace a good cached
+    /// index with "no results" until the TTL lapsed. It is returned to the
+    /// caller, which treats it as unknown too (``SearchModel``).
     @discardableResult
     private func fetchAndCacheSearchIndex() async throws -> SearchIndexResponse {
         let response: SearchIndexResponse = try await client.send(Endpoints.getSearchIndex())
-        if let container {
+        if let container, !response.books.isEmpty {
             try storeSearchIndex(response, in: container)
         }
         return response

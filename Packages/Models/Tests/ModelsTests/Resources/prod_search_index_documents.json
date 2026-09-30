@@ -1,0 +1,174 @@
+[
+    {
+        "id": "book:atomic-habits",
+        "type": "book",
+        "bookId": "atomic-habits",
+        "bookTitle": "Atomic Habits",
+        "author": "James Clear",
+        "text": "Atomic Habits by James Clear",
+        "tags": [
+            "habits"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "chapter:atomic-habits:1",
+        "type": "chapter",
+        "bookId": "atomic-habits",
+        "bookTitle": "Atomic Habits",
+        "author": "James Clear",
+        "chapterNumber": 1,
+        "chapterTitle": "The Surprising Power of Atomic Habits",
+        "text": "The Surprising Power of Atomic Habits Atomic Habits",
+        "tags": [
+            "habits"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "takeaway:atomic-habits:1:2",
+        "type": "takeaway",
+        "bookId": "atomic-habits",
+        "bookTitle": "Atomic Habits",
+        "author": "James Clear",
+        "chapterNumber": 1,
+        "chapterTitle": "The Surprising Power of Atomic Habits",
+        "text": "Small improvements compound into remarkable results.",
+        "tags": [
+            "habits"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "example:atomic-habits:1:3",
+        "type": "example",
+        "bookId": "atomic-habits",
+        "bookTitle": "Atomic Habits",
+        "author": "James Clear",
+        "chapterNumber": 1,
+        "chapterTitle": "The Surprising Power of Atomic Habits",
+        "text": "The British cycling team Marginal gains across every detail.",
+        "tags": [
+            "habits"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "chapter:atomic-habits:2",
+        "type": "chapter",
+        "bookId": "atomic-habits",
+        "bookTitle": "Atomic Habits",
+        "author": "James Clear",
+        "chapterNumber": 2,
+        "chapterTitle": "How Your Habits Shape Your Identity",
+        "text": "How Your Habits Shape Your Identity Atomic Habits",
+        "tags": [
+            "habits"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "takeaway:atomic-habits:2:5",
+        "type": "takeaway",
+        "bookId": "atomic-habits",
+        "bookTitle": "Atomic Habits",
+        "author": "James Clear",
+        "chapterNumber": 2,
+        "chapterTitle": "How Your Habits Shape Your Identity",
+        "text": "Every action is a vote for the person you want to become.",
+        "tags": [
+            "habits"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "book:deep-work",
+        "type": "book",
+        "bookId": "deep-work",
+        "bookTitle": "Deep Work",
+        "author": "Cal Newport",
+        "text": "Deep Work by Cal Newport",
+        "tags": [
+            "focus"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "chapter:deep-work:1",
+        "type": "chapter",
+        "bookId": "deep-work",
+        "bookTitle": "Deep Work",
+        "author": "Cal Newport",
+        "chapterNumber": 1,
+        "chapterTitle": "Deep Work Is Valuable",
+        "text": "Deep Work Is Valuable Deep Work",
+        "tags": [
+            "focus"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "example:deep-work:1:8",
+        "type": "example",
+        "bookId": "deep-work",
+        "bookTitle": "Deep Work",
+        "author": "Cal Newport",
+        "chapterNumber": 1,
+        "chapterTitle": "Deep Work Is Valuable",
+        "text": "Bill Gates Think Weeks A week alone with a stack of papers.",
+        "tags": [
+            "focus"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "chapter:deep-work:2",
+        "type": "chapter",
+        "bookId": "deep-work",
+        "bookTitle": "Deep Work",
+        "author": "Cal Newport",
+        "chapterNumber": 2,
+        "chapterTitle": "Deep Work Is Rare",
+        "text": "Deep Work Is Rare Deep Work",
+        "tags": [
+            "focus"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    },
+    {
+        "id": "takeaway:deep-work:2:10",
+        "type": "takeaway",
+        "bookId": "deep-work",
+        "bookTitle": "Deep Work",
+        "author": "Cal Newport",
+        "chapterNumber": 2,
+        "chapterTitle": "Deep Work Is Rare",
+        "text": "Busyness is a proxy for productivity in the absence of clear indicators.",
+        "tags": [
+            "focus"
+        ],
+        "categories": [
+            "Productivity"
+        ]
+    }
+]
