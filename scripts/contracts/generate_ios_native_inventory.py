@@ -39,11 +39,18 @@ GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
 # correct. matrixRowCount is unchanged: quiz.get and quiz-event.post still
 # occupy the quiz-load-check-events row.
 #
+# 91 -> 92 producers, operations unchanged at 82 (W0-ENGAGE02 reopen):
+# Endpoints.getReviewStats (GET /book/me/reviews?mode=stats, the App Group
+# snapshot's due-review TOTAL) is a second producer of the existing reviews.get
+# operation, declared in EngagementFeature's Endpoints+Engagement.swift and
+# mapped as reviews.get:getreviewstats. Its query (mode=stats) is not part of
+# the record; W8-CONTRACT-REPIN carries it into the regenerated manifest.
+#
 # .github/workflows/pr-v2.yml pins the same census against the COMMITTED
 # manifest, which is deliberately still at 83/92 (see regenerationDebt in the
 # ledger); those two sites move when the regenerated manifest lands, not before.
 EXPECTED_OPERATION_COUNT = 82
-EXPECTED_PRODUCER_COUNT = 91
+EXPECTED_PRODUCER_COUNT = 92
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(

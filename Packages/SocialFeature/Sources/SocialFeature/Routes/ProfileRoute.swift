@@ -99,15 +99,15 @@ struct ProfileEngagementEntries: View {
                     .foregroundStyle(Color.cfAccent)
                     .frame(width: .cfIconSmall)
                 Text(title)
-                    .font(.cfBody)
+                    .font(.cf(.body))
                     .foregroundStyle(Color.cfLabel)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.cfCaption)
+                    .font(.cf(.caption))
                     .foregroundStyle(Color.cfTertiaryLabel)
             }
             .padding(.cfSpacing16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CFCornerRadius.card))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

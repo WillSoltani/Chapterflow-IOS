@@ -5,21 +5,8 @@ import Persistence
 
 // MARK: - The server's due-card TOTAL
 
-extension Endpoints {
-    /// `GET /book/me/reviews?mode=stats` → `{ stats: { totalCards, dueCards, avgRetrievability, bookIds } }`.
-    ///
-    /// Deployed `me/reviews/route.ts:27-31` + `_lib/fsrs-repo.ts:290-317`.
-    /// `dueCards` is the TOTAL due count. The due-mode `count` is not: it is
-    /// the length of one page, capped at the page size (`route.ts:68-95`).
-    static func getReviewStats() -> Endpoint {
-        Endpoint(
-            method: .get,
-            path: "/book/me/reviews",
-            query: [URLQueryItem(name: "mode", value: "stats")],
-            requiresAuth: true
-        )
-    }
-}
+// `Endpoints.getReviewStats()` lives in `Endpoints+Engagement.swift`, an
+// endpoint-definition file the native contract inventory discovers.
 
 /// The part of the stats body the App Group snapshot states.
 struct ReviewStatsResponse: Decodable, Sendable {
