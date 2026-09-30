@@ -470,3 +470,76 @@ extension BackgroundStore {
         )
     }
 }
+
+// MARK: - The unlocked boundary a run may not cross
+
+/// The highest chapter the server has said this account may open.
+///
+/// Every source it is built from is the server's: a chapter or quiz response's
+/// `progress.unlockedThroughChapterNumber`, the same report as the reader wrote
+/// it (`CachedProgress`, written only from fresh server responses by
+/// `LiveReaderRepository.cacheProgress`), and a chapter this account already
+/// holds — which the chapter route served only because it was unlocked. With
+/// none of them, only chapter 1 is known. Unlocks never regress, so a report
+/// lower than what is known lowers nothing.
+struct DownloadUnlockedBoundary: Sendable, Equatable {
+
+    private(set) var throughChapter: Int
+
+    init(cachedReport: Int?, storedChapters: Set<Int>) {
+        throughChapter = max(1, cachedReport ?? 1, storedChapters.max() ?? 1)
+    }
+
+    mutating func record(serverReport: Int?) {
+        guard let serverReport else { return }
+        throughChapter = max(throughChapter, serverReport)
+    }
+
+    func allows(_ chapterNumber: Int) -> Bool { chapterNumber <= throughChapter }
+
+    /// The chapter to ask for a fresh report: the last unlocked one, when the
+    /// book has chapters beyond it. `nil` when the boundary already covers the
+    /// whole book — there is nothing a new report could add.
+    func probeChapter(in chapters: [BookManifestChapter]) -> Int? {
+        guard chapters.contains(where: { !allows($0.number) }) else { return nil }
+        return chapters.last(where: { allows($0.number) })?.number
+    }
+
+    func coveredCount(of chapters: [BookManifestChapter]) -> Int {
+        chapters.filter { allows($0.number) }.count
+    }
+}
+
+// MARK: - Store reads the boundary needs
+
+extension BackgroundStore {
+
+    /// The numbers of this book's chapters stored for this account.
+    func storedChapterNumbers(bookId: String, userId: String) throws -> Set<Int> {
+        let bid = bookId
+        let uid = userId
+        return Set(try modelContext.fetch(
+            FetchDescriptor<CachedChapter>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        ).map(\.number))
+    }
+
+    /// The server's last `unlockedThroughChapterNumber` for this book, as the
+    /// reader cached it from a chapter response, or `nil` when none is cached.
+    func cachedUnlockedThrough(bookId: String, userId: String) throws -> Int? {
+        let rowId = "\(userId):\(bookId)"   // `CachedProgress.makeRowId`, as the reader writes it
+        let descriptor = FetchDescriptor<CachedProgress>(predicate: #Predicate { $0.rowId == rowId })
+        return try modelContext.fetch(descriptor).first?.toDomain().unlockedThroughChapterNumber
+    }
+
+    /// How many chapters this download covers: the unlocked ones at the time
+    /// of the run (``DownloadUnlockedBoundary``), not the whole manifest.
+    func setChapterTarget(bookId: String, userId: String, count: Int) throws {
+        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
+        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
+        guard let record = try modelContext.fetch(desc).first, record.chapterCount != count else { return }
+        record.chapterCount = count
+        try modelContext.save()
+    }
+}

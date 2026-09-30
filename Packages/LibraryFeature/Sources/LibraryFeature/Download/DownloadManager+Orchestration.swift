@@ -41,10 +41,14 @@ extension DownloadManager {
         // audio route checks no lock and would narrate (billably) a chapter the
         // reader cannot open.
         let chapters = manifest.chapters.sorted { $0.number < $1.number }
-        var storedChapters = try await bg.storedChapterNumbers(bookId: bookId, userId: userId)
-        var boundary = DownloadUnlockedBoundary(
-            cachedReport: try? await bg.cachedUnlockedThrough(bookId: bookId, userId: userId),
-            storedChapters: storedChapters
+        let storedChapters = try await bg.storedChapterNumbers(bookId: bookId, userId: userId)
+        var walk = ChapterWalk(
+            chapters: chapters,
+            boundary: DownloadUnlockedBoundary(
+                cachedReport: try? await bg.cachedUnlockedThrough(bookId: bookId, userId: userId),
+                storedChapters: storedChapters
+            ),
+            stored: storedChapters
         )
 
         // Create or re-open the CachedBookDownload record, then re-derive its
@@ -54,7 +58,7 @@ extension DownloadManager {
             bookId: bookId,
             userId: userId,
             title: manifest.title,
-            chapterCount: boundary.coveredCount(of: chapters)
+            chapterCount: walk.boundary.coveredCount(of: chapters)
         )
         // Segment files written by a build before they were named after the
         // audio object cannot be attributed to a chapter (see
@@ -73,27 +77,27 @@ extension DownloadManager {
         try Task.checkCancellation()
 
         // 2. Chapters + quizzes, up to the server's unlocked boundary
-        for (idx, chapter) in chapters.enumerated() {
-            try Task.checkCancellation()
-            guard boundary.allows(chapter.number) else { break }
-            let total = boundary.coveredCount(of: chapters)
-            publish(DownloadProgress(
-                bookId: bookId,
-                phase: .downloadingChapters(current: idx + 1, total: total),
-                fractionCompleted: Double(idx) / Double(max(1, total)) * 0.5
-            ))
-            // Resume, don't restart: a chapter already stored is not refetched.
-            guard !storedChapters.contains(chapter.number) else { continue }
+        let requested = try await downloadUnlockedChapters(
+            &walk, bookId: bookId, userId: userId, wifiOnly: wifiOnly, bg: bg
+        )
+        // A run that asked for nothing heard nothing new from the server: every
+        // chapter it knows to be unlocked is already stored. That is exactly
+        // the "Update" a partial download offers after a quiz pass here, on
+        // the web or on another device — so ask once (``refreshUnlockedReport``)
+        // and fetch whatever that report newly allows.
+        if !requested, let probe = walk.boundary.probeChapter(in: chapters) {
             try await requireTransferPath(wifiOnly: wifiOnly)
-            let reported = try await downloadChapter(
-                bookId: bookId, chapterNumber: chapter.number, userId: userId, bg: bg, fromRun: true
-            )
-            storedChapters.insert(chapter.number)
-            boundary.record(serverReport: reported)
+            let before = walk.boundary
+            walk.boundary.record(serverReport: await refreshUnlockedReport(bookId: bookId, chapterNumber: probe))
+            if walk.boundary != before {
+                try await downloadUnlockedChapters(
+                    &walk, bookId: bookId, userId: userId, wifiOnly: wifiOnly, bg: bg
+                )
+            }
         }
         // The download covers exactly the chapters the server has unlocked;
         // the rest of the book is a later run's, once they unlock.
-        let covered = chapters.filter { boundary.allows($0.number) }
+        let covered = chapters.filter { walk.boundary.allows($0.number) }
         try await bg.setChapterTarget(bookId: bookId, userId: userId, count: covered.count)
         _ = try? await bg.reconcileDownload(bookId: bookId, userId: userId, fileStore: fileStore)
 
@@ -123,6 +127,65 @@ extension DownloadManager {
         // very download as a candidate — evicting it would make the run wait on
         // its own task and never return.
         await enforceStorageCap(userId: userId)
+    }
+
+    /// Fetches every chapter inside the boundary that is not stored yet,
+    /// widening the boundary from each response's report as it goes. Returns
+    /// whether it sent any request — a run that sent none learned nothing new.
+    @discardableResult
+    private func downloadUnlockedChapters(
+        _ walk: inout ChapterWalk,
+        bookId: String,
+        userId: String,
+        wifiOnly: Bool,
+        bg: BackgroundStore
+    ) async throws -> Bool {
+        var requested = false
+        for (idx, chapter) in walk.chapters.enumerated() {
+            try Task.checkCancellation()
+            guard walk.boundary.allows(chapter.number) else { break }
+            let total = walk.boundary.coveredCount(of: walk.chapters)
+            publish(DownloadProgress(
+                bookId: bookId,
+                phase: .downloadingChapters(current: idx + 1, total: total),
+                fractionCompleted: Double(idx) / Double(max(1, total)) * 0.5
+            ))
+            // Resume, don't restart: a chapter already stored is not refetched.
+            guard !walk.stored.contains(chapter.number) else { continue }
+            try await requireTransferPath(wifiOnly: wifiOnly)
+            requested = true
+            let reported = try await downloadChapter(
+                bookId: bookId, chapterNumber: chapter.number, userId: userId, bg: bg, fromRun: true
+            )
+            walk.stored.insert(chapter.number)
+            walk.boundary.record(serverReport: reported)
+        }
+        return requested
+    }
+
+    /// The server's current `unlockedThroughChapterNumber`, asked of the
+    /// highest chapter already known to be unlocked — never above it, so the
+    /// boundary rule (invariant 27) holds for this request too. Writes nothing.
+    ///
+    /// The QUIZ route is asked first because its response may be cached for
+    /// only 10 s (`private, max-age=10`), while the chapter route's may be
+    /// served from the URL cache for 5 min (`private, max-age=300`) — and the
+    /// reader fetched that chapter, with its pre-quiz report, moments ago. The
+    /// chapter route answers for a chapter with no quiz. Like every download
+    /// request these start the book server-side (`ensureUserBookStarted`),
+    /// which a book with stored chapters already is. `nil` when neither
+    /// answered: the run keeps what it knows rather than failing a download
+    /// that is intact.
+    private func refreshUnlockedReport(bookId: String, chapterNumber: Int) async -> Int? {
+        if let quiz: QuizResponse = try? await apiClient.send(
+            Endpoints.getQuizForDownload(bookId: bookId, chapterNumber: chapterNumber)
+        ) {
+            return quiz.progress.unlockedThroughChapterNumber
+        }
+        let chapter: ChapterResponse? = try? await apiClient.send(
+            Endpoints.getChapterForDownload(bookId: bookId, chapterNumber: chapterNumber)
+        )
+        return chapter?.progress.unlockedThroughChapterNumber
     }
 
     private func isFullyStored(
@@ -361,6 +424,17 @@ extension DownloadManager {
     }
 }
 
+// MARK: - Where a run's chapter walk stands
+
+/// The book's chapters in order, the boundary the run may not cross, and the
+/// chapters already on the device — the state one chapter walk reads and
+/// widens, and a second walk (after a fresh report) continues from.
+struct ChapterWalk {
+    let chapters: [BookManifestChapter]
+    var boundary: DownloadUnlockedBoundary
+    var stored: Set<Int>
+}
+
 // MARK: - One segment a run still has to fetch
 
 /// A segment to transfer, with the name its bytes will be stored under.
@@ -373,71 +447,6 @@ struct PlannedSegmentDownload {
     let chapterNumber: Int
     let segment: AudioSegment
     let storageId: String
-}
-
-// MARK: - The unlocked boundary a run may not cross
-
-/// The highest chapter the server has said this account may open.
-///
-/// Every source it is built from is the server's: a chapter or quiz response's
-/// `progress.unlockedThroughChapterNumber`, the same report as the reader wrote
-/// it (`CachedProgress`, written only from fresh server responses by
-/// `LiveReaderRepository.cacheProgress`), and a chapter this account already
-/// holds — which the chapter route served only because it was unlocked. With
-/// none of them, only chapter 1 is known. Unlocks never regress, so a report
-/// lower than what is known lowers nothing.
-struct DownloadUnlockedBoundary: Sendable, Equatable {
-
-    private(set) var throughChapter: Int
-
-    init(cachedReport: Int?, storedChapters: Set<Int>) {
-        throughChapter = max(1, cachedReport ?? 1, storedChapters.max() ?? 1)
-    }
-
-    mutating func record(serverReport: Int?) {
-        guard let serverReport else { return }
-        throughChapter = max(throughChapter, serverReport)
-    }
-
-    func allows(_ chapterNumber: Int) -> Bool { chapterNumber <= throughChapter }
-
-    func coveredCount(of chapters: [BookManifestChapter]) -> Int {
-        chapters.filter { allows($0.number) }.count
-    }
-}
-
-// MARK: - Store reads the boundary needs
-
-extension BackgroundStore {
-
-    /// The numbers of this book's chapters stored for this account.
-    func storedChapterNumbers(bookId: String, userId: String) throws -> Set<Int> {
-        let bid = bookId
-        let uid = userId
-        return Set(try modelContext.fetch(
-            FetchDescriptor<CachedChapter>(
-                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
-            )
-        ).map(\.number))
-    }
-
-    /// The server's last `unlockedThroughChapterNumber` for this book, as the
-    /// reader cached it from a chapter response, or `nil` when none is cached.
-    func cachedUnlockedThrough(bookId: String, userId: String) throws -> Int? {
-        let rowId = "\(userId):\(bookId)"   // `CachedProgress.makeRowId`, as the reader writes it
-        let descriptor = FetchDescriptor<CachedProgress>(predicate: #Predicate { $0.rowId == rowId })
-        return try modelContext.fetch(descriptor).first?.toDomain().unlockedThroughChapterNumber
-    }
-
-    /// How many chapters this download covers: the unlocked ones at the time
-    /// of the run (``DownloadUnlockedBoundary``), not the whole manifest.
-    func setChapterTarget(bookId: String, userId: String, count: Int) throws {
-        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
-        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
-        guard let record = try modelContext.fetch(desc).first, record.chapterCount != count else { return }
-        record.chapterCount = count
-        try modelContext.save()
-    }
 }
 
 // MARK: - Wi-Fi only, decided from the path (CL-022)

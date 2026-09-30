@@ -74,8 +74,13 @@ struct DownloadDeployedPlanTests {
     ) async throws {
         let path = "/book/books/\(bookId)/chapters/\(number)"
         if number <= unlockedThrough {
-            try await api.setStub(chapterResponse(number: number, unlockedThrough: unlockedThrough), for: path)
-            try await api.setStub(Fixtures.quizSession, for: "\(path)/quiz")
+            let chapter = try chapterResponse(number: number, unlockedThrough: unlockedThrough)
+            try await api.setStub(chapter, for: path)
+            // The quiz route carries the same `progress` (`quiz/route.ts:141`).
+            try await api.setStub(
+                QuizResponse(quiz: Fixtures.quizSession.quiz, progress: chapter.progress),
+                for: "\(path)/quiz"
+            )
         } else {
             await api.setStub(.failure(.forbidden), for: path)
             await api.setStub(.failure(.forbidden), for: "\(path)/quiz")
@@ -297,6 +302,63 @@ struct DownloadUnlockedChaptersTests {
 
         let paths = await Plan.paths(stack, since: mark)
         #expect(Self.requestedChapterNumbers(paths) == [3, 4], "second run requested \(paths)")
+        await stack.manager.cancelAll()
+    }
+
+    /// The reviewer's path: a new book downloads as chapter 1 of 3, the reader
+    /// passes quiz 1 (the server unlocks chapter 2), the quiz's Continue
+    /// closes the reader, and the user taps Update on Book Detail. Nothing
+    /// wrote `CachedProgress` — only a reader CHAPTER fetch does — and every
+    /// chapter the run knows of is stored, so the run itself must ask.
+    @Test("Update after an unlock elsewhere fetches the newly unlocked chapter with no cached report")
+    func updateAfterUnlockWithNoCachedReportFetchesNewChapter() async throws {
+        let stack = try await Plan.makeStack(
+            namespace: "unlocked-update-\(UUID().uuidString)",
+            chapters: [1, 2, 3],
+            unlockedThrough: 1
+        )
+        let first = await Plan.run(stack)
+        #expect(first.failure == nil, "the first run failed: \(first.failure ?? "")")
+        #expect(await stack.manager.downloadCoverage(bookId: Self.book, userId: Plan.account)?
+            .coveredChapterCount == 1)
+
+        for number in [1, 2, 3] {
+            try await Plan.stubChapter(number, unlockedThrough: 2, api: stack.api)
+        }
+        let mark = await stack.api.recordedEndpoints.count
+        let second = await Plan.run(stack)
+        #expect(second.failure == nil, "the Update run failed: \(second.failure ?? "")")
+        #expect(second.completed)
+
+        let paths = await Plan.paths(stack, since: mark)
+        let chapterOne = "/book/books/\(Self.book)/chapters/1"
+        // One question about chapter 1 (the freshest route: its quiz), no
+        // re-download of it, and nothing past the new boundary.
+        #expect(paths.filter { $0.hasPrefix(chapterOne + "/") || $0 == chapterOne } == [chapterOne + "/quiz"],
+                "Update run asked about chapter 1: \(paths)")
+        #expect(Self.requestedChapterNumbers(paths) == [1, 2], "Update run requested \(paths)")
+        let coverage = await stack.manager.downloadCoverage(bookId: Self.book, userId: Plan.account)
+        #expect(coverage?.coveredChapterCount == 2, "Update did not extend the download: \(String(describing: coverage))")
+        await stack.manager.cancelAll()
+    }
+
+    @Test("Update with nothing newly unlocked asks once and requests nothing past the boundary")
+    func updateWithNoNewUnlockAsksOnceAndStaysAtBoundary() async throws {
+        let stack = try await Plan.makeStack(
+            namespace: "unlocked-update-none-\(UUID().uuidString)",
+            chapters: [1, 2, 3],
+            unlockedThrough: 1
+        )
+        _ = await Plan.run(stack)
+        let mark = await stack.api.recordedEndpoints.count
+        let second = await Plan.run(stack)
+        #expect(second.failure == nil, "the Update run failed: \(second.failure ?? "")")
+        #expect(second.completed)
+
+        let chapterPaths = await Plan.paths(stack, since: mark).filter { $0.contains("/chapters/") }
+        #expect(chapterPaths == ["/book/books/\(Self.book)/chapters/1/quiz"], "Update run sent \(chapterPaths)")
+        #expect(await stack.manager.downloadCoverage(bookId: Self.book, userId: Plan.account)?
+            .coveredChapterCount == 1)
         await stack.manager.cancelAll()
     }
 }
