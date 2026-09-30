@@ -483,6 +483,7 @@ final class IPadContextJourneyTests: JourneyTestCase {
         let readingAt = try enterTheReaderAndMoveOffTheChapterOpening()
 
         robot.openReaderContents()
+        requireContentsSidebar(shown: true)
 
         robot.requireHolds(
             "the reader's measured position at \(readingAt) while the contents "
@@ -508,12 +509,30 @@ final class IPadContextJourneyTests: JourneyTestCase {
         robot.startReading()
 
         robot.openReaderContents()
-        robot.closeReaderContents()
+        requireContentsSidebar(shown: true)
+        robot.tap(hideContentsControl, "the sidebar's Hide Contents control")
+        requireContentsSidebar(shown: false)
 
-        // And it re-opens: the control has to be a real toggle, not a control
-        // that has become an "off" switch.
+        // And it re-opens, and the toolbar's Contents control puts it away too:
+        // that control has to be a real toggle, not an "open" switch.
         robot.openReaderContents()
-        robot.closeReaderContents()
+        requireContentsSidebar(shown: true)
+        robot.tap(robot.tableOfContentsButton, "the reader's Contents control")
+        requireContentsSidebar(shown: false)
+    }
+
+    /// The sidebar's own control, present only while the sidebar is up — so it,
+    /// not `robot.readerContentsSidebarHeader`, is what says the sidebar is on
+    /// screen. Measured on iPad Pro 13-inch (M5) at `cc202e9`: that header
+    /// locator (`staticTexts["Contents"]`) also matches the reader toolbar's
+    /// Contents button text, so it never leaves the screen and `openReaderContents`'
+    /// own wait is met before the sidebar opens.
+    private var hideContentsControl: XCUIElement { app.buttons["Hide Contents"] }
+
+    private func requireContentsSidebar(shown: Bool) {
+        robot.waitUntil(shown ? "the contents sidebar to be on screen" : "the contents sidebar to leave the screen") {
+            self.hideContentsControl.exists == shown
+        }
     }
 
     // MARK: - Shared arrangement
