@@ -493,13 +493,10 @@ actor ProgrammableDetailRepository: BookDetailRepository {
         return stateStub
     }
 
-    func startBook(id: String) async throws -> BookStateResponse {
+    func startBook(id: String) async throws -> StartBookResponse {
         if let startError { throw startError }
-        guard let stateStub else { throw AppError.notFound }
-        return BookStateResponse(
-            state: stateStub.state,
-            applicationStates: stateStub.applicationStates
-        )
+        guard stateStub != nil else { throw AppError.notFound }
+        return StartBookResponse(currentChapterNumber: manifestStub.chapters.first?.number)
     }
 
     func getEntitlements() async throws -> EntitlementResponse {

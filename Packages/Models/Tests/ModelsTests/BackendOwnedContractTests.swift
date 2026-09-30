@@ -29,6 +29,7 @@ let backendOwnedModelCases: [ModelContractCase] = [
     modelCase("badges.get", BadgesResponse.self),
     modelCase("scenarios.get", ScenariosResponse.self),
     modelCase("book-state.get", BookStateGetResponse.self),
+    modelCase("start-book.post", StartBookResponse.self),
     modelCase("commitments.get", CommitmentsResponse.self),
     modelCase("dashboard.get", DashboardResponse.self),
     modelCase("entitlements.get", EntitlementResponse.self),

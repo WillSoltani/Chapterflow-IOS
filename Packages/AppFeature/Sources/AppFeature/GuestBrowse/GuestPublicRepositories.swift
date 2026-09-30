@@ -64,7 +64,7 @@ struct GuestPublicBookDetailRepository: BookDetailRepository {
         throw AppError.unauthenticated
     }
 
-    func startBook(id: String) async throws -> BookStateResponse {
+    func startBook(id: String) async throws -> StartBookResponse {
         _ = id
         throw AppError.unauthenticated
     }

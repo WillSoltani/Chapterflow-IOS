@@ -210,7 +210,7 @@ struct BookDetailReliabilityTests {
     @Test("quiesce during start completion cannot reopen the reader")
     func quiesceBlocksLateStartNavigation() async {
         let startCalled = TestSignal()
-        let startResponse = TestGate<BookStateResponse>()
+        let startResponse = TestGate<StartBookResponse>()
         let permit = SessionWorkPermit()
         let notStartedState = BookDetailModelTests.notStartedState
         let repo = ControlledBookDetailRepository(
@@ -237,10 +237,7 @@ struct BookDetailReliabilityTests {
         await startCalled.wait()
 
         permit.quiesce()
-        await startResponse.open(BookStateResponse(
-            state: BookDetailModelTests.notStartedState.state,
-            applicationStates: BookDetailModelTests.notStartedState.applicationStates
-        ))
+        await startResponse.open(StartBookResponse(currentChapterNumber: 1))
         await action.value
 
         #expect(opened == false)
@@ -267,7 +264,7 @@ private actor ControlledBookDetailRepository: BookDetailRepository {
     private let manifest: BookManifest
     private let entitlement: EntitlementResponse
     private let startState: BookStateGetResponse
-    private let startHandler: (@Sendable () async throws -> BookStateResponse)?
+    private let startHandler: (@Sendable () async throws -> StartBookResponse)?
     private var bookCalls = 0
     private var stateCalls = 0
     private var entitlementCalls = 0
@@ -276,7 +273,7 @@ private actor ControlledBookDetailRepository: BookDetailRepository {
         manifest: BookManifest,
         entitlement: EntitlementResponse,
         startState: BookStateGetResponse,
-        startHandler: (@Sendable () async throws -> BookStateResponse)? = nil,
+        startHandler: (@Sendable () async throws -> StartBookResponse)? = nil,
         stateHandler: @escaping @Sendable (Int) async throws -> BookStateGetResponse
     ) {
         self.manifest = manifest
@@ -296,14 +293,11 @@ private actor ControlledBookDetailRepository: BookDetailRepository {
         return try await stateHandler(stateCalls)
     }
 
-    func startBook(id: String) async throws -> BookStateResponse {
+    func startBook(id: String) async throws -> StartBookResponse {
         if let startHandler {
             return try await startHandler()
         }
-        return BookStateResponse(
-            state: startState.state,
-            applicationStates: startState.applicationStates
-        )
+        return StartBookResponse(currentChapterNumber: manifest.chapters.first?.number)
     }
 
     func getEntitlements() async throws -> EntitlementResponse {

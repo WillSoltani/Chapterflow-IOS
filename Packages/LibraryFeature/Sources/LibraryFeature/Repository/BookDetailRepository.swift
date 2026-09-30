@@ -16,7 +16,11 @@ public protocol BookDetailRepository: Sendable {
 
     /// Starts (or re-opens) a book for the current user, consuming a free slot.
     /// Maps to `POST /book/me/books/{bookId}/start`.
-    func startBook(id: String) async throws -> BookStateResponse
+    ///
+    /// Returns iff the server answered `2xx`, which confirms the start whatever
+    /// the body holds. The reply carries no reading state: callers re-read
+    /// ``getBookState(id:)`` for it. Throws for every non-`2xx` answer.
+    func startBook(id: String) async throws -> StartBookResponse
 
     /// Current entitlement — used for gating.
     /// Maps to `GET /book/me/entitlements`.

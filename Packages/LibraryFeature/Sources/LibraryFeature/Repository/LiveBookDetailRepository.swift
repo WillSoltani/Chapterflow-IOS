@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import Models
 import Networking
@@ -19,8 +20,15 @@ public actor LiveBookDetailRepository: BookDetailRepository {
         try await client.send(Endpoints.getBookState(bookId: id))
     }
 
-    public func startBook(id: String) async throws -> BookStateResponse {
-        try await client.send(Endpoints.startBook(bookId: id))
+    public func startBook(id: String) async throws -> StartBookResponse {
+        do {
+            return try await client.send(Endpoints.startBook(bookId: id))
+        } catch AppError.decoding {
+            // The client decodes only a response it accepted as `2xx`, so an
+            // unreadable body (empty, not JSON, not an object) still means the
+            // server confirmed the start; only the chapter it named is unknown.
+            return .unreadableBody
+        }
     }
 
     public func getEntitlements() async throws -> EntitlementResponse {

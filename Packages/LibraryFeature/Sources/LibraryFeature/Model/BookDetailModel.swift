@@ -37,8 +37,16 @@ public final class BookDetailModel {
     /// completion, scores, resume target) stays put; this only records that it
     /// was not re-confirmed just now (AGENTS §15).
     public internal(set) var privateStateRefreshError: UserFacingError?
-    /// `true` while `startBook` is in flight.
+    /// `true` while `startBook`, or the reading-state re-read that follows a
+    /// confirmed start, is in flight.
     public private(set) var isStarting = false
+    /// `true` once the server answered a start with `2xx`. From then on the
+    /// primary action is Continue, never a second Start, even while the reading
+    /// state that would name the chapter is not readable yet.
+    public private(set) var isStartConfirmed = false
+    /// The chapter the start reply named (`progress.currentChapterNumber`), the
+    /// fallback when the state re-read names none.
+    private var startReplyChapterNumber: Int?
     /// Non-nil when a start action failed.
     public private(set) var startError: UserFacingError?
     /// `true` when `startError` describes a gate this composition cannot route
@@ -231,6 +239,11 @@ public final class BookDetailModel {
         switch privateState {
         case .started:
             return isAwaitingReread ? .reread : .continueReading
+        case .notStarted where isStartConfirmed,
+             .unavailable where isStartConfirmed,
+             .compatibilityUnknown where isStartConfirmed:
+            // The server confirmed the start; its reading state has not caught up.
+            return .continueReading
         case .notStarted:
             switch entitlementState {
             case .available(let entitlement), .leased(let entitlement, _):
@@ -462,7 +475,15 @@ public final class BookDetailModel {
             performIfSessionActive { onShowPaywall() }
 
         case .continueReading, .reread:
-            openReader(at: primaryActionChapterNumber)
+            if hasAuthoritativeStartedState {
+                openReader(at: primaryActionChapterNumber)
+            } else {
+                // Confirmed start whose reading state was not readable: re-read it.
+                guard !isStarting, let ticket = try? workPermit.begin() else { return }
+                isStarting = true
+                startError = nil
+                await openConfirmedStart(ticket: ticket)
+            }
 
         case .startReading:
             guard !isStarting else { return }
@@ -472,19 +493,15 @@ public final class BookDetailModel {
             privateStateGeneration &+= 1
             let generation = privateStateGeneration
             do {
-                let stateResponse = try await repository.startBook(id: bookId)
+                // A 2xx is the confirmation; the reply carries no reading state.
+                let reply = try await repository.startBook(id: bookId)
                 guard !Task.isCancelled, generation == privateStateGeneration else { return }
                 try workPermit.commit(ticket) {
-                    privateState = .started(
-                        state: stateResponse.state,
-                        applicationStates: stateResponse.applicationStates ?? [:]
-                    )
-                    privateStateRefreshError = nil
-                    isStarting = false
+                    isStartConfirmed = true
+                    startReplyChapterNumber = reply.currentChapterNumber
                     analytics.track(.bookStarted(bookId: bookId))
-                    // Navigate to the first unlocked chapter (typically ch. 1).
-                    onOpenReader?(bookId, currentChapterNumber, manifest?.variantFamily ?? .emh)
                 }
+                await openConfirmedStart(ticket: ticket)
             } catch is CancellationError {
                 return
             } catch {
@@ -497,6 +514,35 @@ public final class BookDetailModel {
 
         case .disabled:
             break
+        }
+    }
+
+    /// Re-reads the reading state after a server-confirmed start and opens the
+    /// reader at the chapter the SERVER named: the state's `currentChapterId`
+    /// (resolved against the manifest), else the start reply's chapter. With
+    /// neither it does not navigate; the lane's own notice (a failed re-read) or
+    /// the designed retryable notice says so, and the action stays Continue.
+    /// `.started` only ever comes from the re-read, via `applyPrivateState`.
+    private func openConfirmedStart(ticket: UInt64) async {
+        privateStateGeneration &+= 1
+        let generation = privateStateGeneration
+        let outcome = await fetchPrivateStateOutcome()
+        try? workPermit.commit(ticket) {
+            isStarting = false
+            if case .cancelled = outcome { return }
+            guard !Task.isCancelled else { return }
+            // A newer lane result, if one landed meanwhile, wins over this one.
+            if generation == privateStateGeneration { applyPrivateState(outcome) }
+            var chapterNumber = startReplyChapterNumber
+            if case .started(let state, _) = privateState, let chapterId = state.currentChapterId,
+               let chapter = manifest?.chapters.first(where: { $0.chapterId == chapterId }) {
+                chapterNumber = chapter.number
+            }
+            if let chapterNumber {
+                onOpenReader?(bookId, chapterNumber, manifest?.variantFamily ?? .emh)
+            } else if privateStateRefreshError == nil, hasAuthoritativeProgress {
+                startError = UserFacingError(category: .unexpectedResponse)
+            }
         }
     }
 
