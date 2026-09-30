@@ -87,11 +87,14 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         # the deployed backend does not serve and had no caller. matrixRowCount
         # holds at 29 because quiz.get and quiz-event.post still occupy the
         # quiz-load-check-events row.
+        # 82/91 -> 82/92 (W0-ENGAGE02 reopen): getReviewStats became a second
+        # producer of the existing reviews.get operation (mode=stats), so the
+        # operation count holds and producers/relations move by exactly one.
         self.assertEqual(first["operationKeyCount"], 82)
-        self.assertEqual(first["producerVariantCount"], 91)
+        self.assertEqual(first["producerVariantCount"], 92)
         self.assertEqual(first["matrixRowCount"], 29)
-        self.assertEqual(first["relationalRecordCount"], 91)
-        self.assertEqual(len(first["records"]), 91)
+        self.assertEqual(first["relationalRecordCount"], 92)
+        self.assertEqual(len(first["records"]), 92)
         self.assertEqual(len(first["matrixRows"]), 29)
         self.assertEqual(
             {item["path"] for item in first["sourceInputs"]},
@@ -104,6 +107,64 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         lines = inventory.canonical_record_bytes(first["records"])
         self.assertEqual(first["relationalRecordSha256"], hashlib.sha256(lines).hexdigest())
+
+    def test_review_stats_producer_is_a_mapped_endpoint_factory(self) -> None:
+        definition = (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "Endpoints+Engagement.swift"
+        )
+        snapshot_sources = (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementSnapshotSources.swift"
+        )
+        records = [
+            record
+            for record in self.mapping["records"]
+            if record["operationVariantId"] == "reviews.get:getreviewstats"
+        ]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(
+            {field: records[0][field] for field in ("operationId", "method", "routeTemplate", "matrixRowId")},
+            {
+                "operationId": "reviews.get",
+                "method": "GET",
+                "routeTemplate": "/book/me/reviews",
+                "matrixRowId": "fsrs-reviews",
+            },
+        )
+        self.assertEqual(records[0]["producerSourcePath"], definition)
+        reviews_producers = sorted(
+            record["producerSymbol"]
+            for record in self.mapping["records"]
+            if record["operationId"] == "reviews.get"
+        )
+        self.assertEqual(reviews_producers, ["getReviewStats", "getReviews"])
+        self.assertIn(
+            ("endpoint_factory", "getReviewStats", definition),
+            inventory.discover_producers(self.sources),
+        )
+
+        # Declared outside an endpoint-definition file (where it first landed),
+        # the factory is an unclassified producer that discovery refuses.
+        candidate = copy.deepcopy(self.sources)
+        factory = candidate.pop(definition)
+        candidate[snapshot_sources] = candidate[snapshot_sources] + b"\n" + factory
+        with self.assertRaisesRegex(
+            inventory.InventoryError,
+            r"unclassified direct Endpoint producer: .*EngagementSnapshotSources\.swift",
+        ):
+            inventory.discover_producers(candidate)
+        # A mapping that drops the record no longer meets the census.
+        self.assert_mapping_rejected(
+            lambda candidate: candidate["records"].remove(
+                next(
+                    record
+                    for record in candidate["records"]
+                    if record["operationVariantId"] == "reviews.get:getreviewstats"
+                )
+            ),
+            "must contain exactly 92 producer records",
+        )
 
     def test_duplicate_record_is_rejected(self) -> None:
         self.assert_mapping_rejected(

@@ -1010,6 +1010,19 @@
       "sourcePathExpression": "\"/book/me/reviews\""
     },
     {
+      "operationId": "reviews.get",
+      "method": "GET",
+      "routeTemplate": "/book/me/reviews",
+      "matrixRowId": "fsrs-reviews",
+      "operationVariantId": "reviews.get:getreviewstats",
+      "producerKind": "endpoint_factory",
+      "producerSymbol": "getReviewStats",
+      "producerSourcePath": "Packages/EngagementFeature/Sources/EngagementFeature/Repository/Endpoints+Engagement.swift",
+      "stableVariantSuffix": "getreviewstats",
+      "sourceMethodExpression": "method: .get",
+      "sourcePathExpression": "\"/book/me/reviews\""
+    },
+    {
       "operationId": "saved-toggle.post",
       "method": "POST",
       "routeTemplate": "/book/me/saved",
