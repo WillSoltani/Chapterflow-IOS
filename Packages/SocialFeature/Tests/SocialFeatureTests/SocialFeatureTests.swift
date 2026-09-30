@@ -263,8 +263,10 @@ struct FakeSocialRepositoryTests {
         let repo = FakeSocialRepository(error: .offline)
         var caughtCount = 0
         do { _ = try await repo.getPairs() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
-        do { _ = try await repo.createInvite() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
-        do { _ = try await repo.acceptInvite(code: "X") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.createInvite(consent: PairingConsent()) } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.acceptInvite(code: "X", consent: PairingConsent()) } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        // `getPair` survives only as the protocol extension derived from
+        // `getPairs` (CL-065 `pair.get`): it propagates the list read's error.
         do { _ = try await repo.getPair(partnerId: "any") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         do { try await repo.deletePair(partnerId: "any") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         do { try await repo.nudgePartner(partnerId: "any") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
@@ -298,7 +300,8 @@ struct FakeSocialRepositoryTests {
     @Test("acceptInvite adds the accepted pair to the list")
     func acceptInviteAddsPair() async throws {
         let repo = FakeSocialRepository()
-        let pair = try await repo.acceptInvite(code: "TEST-CODE")
+        let outcome = try await repo.acceptInvite(code: "TEST-CODE", consent: PairingConsent())
+        let pair = try #require(outcome.partner)
         #expect(pair.partnerId == "accepted-TEST-CODE")
         let pairs = try await repo.getPairs()
         #expect(pairs.contains { $0.partnerId == "accepted-TEST-CODE" })

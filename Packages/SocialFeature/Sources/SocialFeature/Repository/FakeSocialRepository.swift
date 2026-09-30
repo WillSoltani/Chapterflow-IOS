@@ -17,6 +17,13 @@ public actor FakeSocialRepository: SocialRepository {
     private var stats: ProfileStats
     private var publicProfiles: [String: PublicProfile]
     private var pairs: [ReadingPair]
+    /// The account this fake acts as. It does NOT filter pairs by it: the fake
+    /// answers with what it was seeded with, so a model's own guard can be
+    /// exercised. The Live repository's filter is pinned over `MockAPIClient`.
+    private let accountID: String?
+    /// When set, an accepted invite's re-read names nobody (the list read after
+    /// a 200 accept failed).
+    private var acceptRereadFails = false
     private var gifts: [String: Gift]
     private var giftCodeCounter: Int = 0
     private var serverReflections: [String: [String: [ChapterReflection]]] = [:]  // bookId → chapterN.string → [reflection]
@@ -54,6 +61,12 @@ public actor FakeSocialRepository: SocialRepository {
     /// Partner IDs that have been nudged (for test assertions).
     public private(set) var recordedNudges: [String] = []
 
+    /// Invite codes this fake was asked to accept, in order.
+    public private(set) var recordedAccepts: [String] = []
+
+    /// How many invites this fake was asked to create.
+    public private(set) var recordedInviteCreations: Int = 0
+
     /// Partner IDs that have been deleted (for test assertions).
     public private(set) var recordedDeletes: [String] = []
 
@@ -81,6 +94,7 @@ public actor FakeSocialRepository: SocialRepository {
         stats: ProfileStats = .preview,
         publicProfiles: [String: PublicProfile] = [:],
         pairs: [ReadingPair] = [],
+        accountID: String? = "fake-account",
         gifts: [String: Gift] = [:],
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
@@ -94,6 +108,7 @@ public actor FakeSocialRepository: SocialRepository {
         self.stats = stats
         self.publicProfiles = publicProfiles
         self.pairs = pairs
+        self.accountID = accountID
         self.gifts = gifts
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
@@ -161,30 +176,36 @@ public actor FakeSocialRepository: SocialRepository {
 
     // MARK: - Reading pairs
 
+    public func sessionAccountID() async -> String? { accountID }
+
     public func getPairs() async throws -> [ReadingPair] {
         if let err = forcedError { throw err }
         return pairs
     }
 
-    public func createInvite() async throws -> PairInvite {
+    public func createInvite(consent: PairingConsent) async throws -> PairInvite {
         if let err = forcedError { throw err }
+        recordedInviteCreations += 1
         return PairInvite(
-            code: "FAKE-CODE-1234",
-            inviteLink: "https://app.chapterflow.ca/pair/accept/FAKE-CODE-1234",
+            inviteCode: "FAKE1234",
+            inviteUrl: "https://app.chapterflow.ca/pair/FAKE1234",
             expiresAt: "2026-07-10T00:00:00Z"
         )
     }
 
-    public func acceptInvite(code: String) async throws -> ReadingPair {
+    public func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance {
         if let err = forcedError { throw err }
+        recordedAccepts.append(code)
         let newPair = ReadingPair.preview(partnerId: "accepted-\(code)")
         pairs.append(newPair)
-        return newPair
+        // The re-read: what the list now says, as seeded (unfiltered).
+        guard !acceptRereadFails, let reread = pairs.last else { return .partnerUnknown }
+        return .partner(reread)
     }
 
-    public func getPair(partnerId: String) async throws -> ReadingPair {
-        if let err = forcedError { throw err }
-        return pairs.first { $0.partnerId == partnerId } ?? .preview(partnerId: partnerId)
+    /// Makes the next accepts' list re-read fail (the invite is still accepted).
+    public func setAcceptRereadFails(_ fails: Bool) {
+        acceptRereadFails = fails
     }
 
     public func deletePair(partnerId: String) async throws {

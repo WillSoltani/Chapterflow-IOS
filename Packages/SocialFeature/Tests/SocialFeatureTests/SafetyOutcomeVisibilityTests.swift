@@ -315,7 +315,7 @@ struct InviteReportOutcomeTests {
         let repo = FakeSocialRepository(pairs: [])
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-9")
+        let accepted = try await model.acceptConsented(code: "GOOD-9")
 
         #expect(await model.report(partnerId: accepted.partnerId, reason: .spam, details: ""))
         #expect(model.lastReportState == .queued)
@@ -371,7 +371,7 @@ struct InviteReportOutcomeTests {
         let repo = FakeSocialRepository(pairs: [], safetyError: .offline)
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-10")
+        let accepted = try await model.acceptConsented(code: "GOOD-10")
 
         #expect(await model.block(partnerId: accepted.partnerId, displayName: "Partner") == false)
 

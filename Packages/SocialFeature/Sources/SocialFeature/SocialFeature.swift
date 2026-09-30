@@ -16,7 +16,6 @@
 //   GiftSenderAttribution   — whether a gift may name its sender: identified / blocked /
 //                             unattributed. A name this device cannot check is not printed
 //                             (WP-SAFE-03)
-//   NudgeRateLimiter        — client-side per-partner nudge cap (3/24 h); server is authoritative (P7.7)
 //   SocialRepository        — single async data layer for all of Lane S (incl. safety methods, P7.7)
 //   LiveSocialRepository    — production network implementation
 //   FakeSocialRepository    — in-memory fake for tests and previews

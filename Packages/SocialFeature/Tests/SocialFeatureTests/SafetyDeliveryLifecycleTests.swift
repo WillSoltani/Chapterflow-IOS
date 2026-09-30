@@ -136,9 +136,7 @@ private func pair(_ id: String) -> ReadingPair {
         partnerDisplayName: "Partner \(id)",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: nil,
-        partnerTier: .reader,
         partnerCurrentStreak: 3,
-        partnerBooksFinished: 1,
         status: .active,
         pairedAt: nil
     )

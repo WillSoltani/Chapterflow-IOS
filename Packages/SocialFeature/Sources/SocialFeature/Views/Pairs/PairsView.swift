@@ -53,12 +53,15 @@ public struct PairsView: View {
                     InvitePairView(repository: repository)
                 }
             }
-            .sheet(isPresented: $showEnterCode) {
+            // An accept changes who the partner is; the list re-reads when the
+            // accept screen closes, so a confirmation that could not name the
+            // partner is followed by a list that can (invariant 10).
+            .sheet(isPresented: $showEnterCode, onDismiss: { Task { await model.load() } }) {
                 NavigationStack {
                     AcceptInviteView(model: model, initialCode: "")
                 }
             }
-            .sheet(isPresented: showPendingCodeSheet) {
+            .sheet(isPresented: showPendingCodeSheet, onDismiss: { Task { await model.load() } }) {
                 NavigationStack {
                     AcceptInviteView(model: model, initialCode: pendingAcceptCode)
                         .onDisappear { pendingAcceptCode = "" }
@@ -163,6 +166,12 @@ public struct PairsView: View {
 
     private var loadedList: some View {
         List {
+            if let notice = model.loadNotice {
+                Section {
+                    loadNoticeBanner(notice)
+                }
+            }
+
             if Self.showsReportBanner(model.lastReportState) {
                 Section {
                     reportBanner
@@ -214,7 +223,29 @@ public struct PairsView: View {
         #endif
     }
 
+    // MARK: - Load notice
+
+    /// Non-blocking: a refresh failed, and the partners already loaded stay on
+    /// screen (CR1-thin-feature-correctness-14).
+    private func loadNoticeBanner(_ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: .cfSpacing4) {
+            Text("Your reading partners couldn't be refreshed. Pull down to try again.")
+                .font(.cf(.subhead))
+                .foregroundStyle(Color.cfLabel)
+            Text(reason)
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     // MARK: - Pair row
+
+    /// The streak a row states: the server's `partner.currentStreak`, or a dash
+    /// while it is unknown. Internal for tests.
+    static func streakText(for pair: ReadingPair) -> String {
+        pair.partnerCurrentStreak.map { $0.formatted() } ?? "—"
+    }
 
     private func pairRow(_ pair: ReadingPair) -> some View {
         NavigationLink {
@@ -235,7 +266,7 @@ public struct PairsView: View {
                         .foregroundStyle(Color.cfLabel)
 
                     HStack(spacing: .cfSpacing8) {
-                        Label("\(pair.partnerCurrentStreak)", systemImage: "flame.fill")
+                        Label(Self.streakText(for: pair), systemImage: "flame.fill")
                             .font(.cfCaption)
                             .foregroundStyle(Color.cfSecondaryLabel)
 
@@ -247,9 +278,7 @@ public struct PairsView: View {
             }
             .padding(.vertical, .cfSpacing4)
         }
-        .accessibilityLabel(
-            "\(pair.partnerDisplayName ?? "Partner"), streak \(pair.partnerCurrentStreak), \(pair.status.displayLabel)"
-        )
+        .accessibilityLabel(rowAccessibilityLabel(pair))
         // A surface that renders another person's name and activity must offer a
         // remedy for it. Swipe reaches it one-handed; the context menu is the
         // discoverable and VoiceOver-reachable path to the same two actions.
@@ -274,6 +303,14 @@ public struct PairsView: View {
             Button("Block") { model.blockTarget = pair }
             Button("Report") { model.reportTarget = pair }
         }
+    }
+
+    private func rowAccessibilityLabel(_ pair: ReadingPair) -> String {
+        let name = pair.partnerDisplayName ?? String(localized: "Partner")
+        guard let streak = pair.partnerCurrentStreak else {
+            return String(localized: "\(name), streak not available, \(pair.status.displayLabel)")
+        }
+        return String(localized: "\(name), streak \(streak), \(pair.status.displayLabel)")
     }
 
     private func statusPill(_ status: PairStatus) -> some View {

@@ -436,7 +436,7 @@ struct AcceptedPartnerSafetyTests {
         let model = PairsModel(repository: repo)
         await model.load()
 
-        let accepted = try await model.acceptInvite(code: "GOOD-2")
+        let accepted = try await model.acceptConsented(code: "GOOD-2")
         let named = try #require(model.acceptedPair)
         #expect(named.partnerId == accepted.partnerId)
 
@@ -460,9 +460,7 @@ struct AcceptedPartnerSafetyTests {
             partnerDisplayName: nil,
             partnerAvatarUrl: nil,
             partnerAvatarEmoji: nil,
-            partnerTier: .reader,
             partnerCurrentStreak: 0,
-            partnerBooksFinished: 0,
             status: .active,
             pairedAt: nil
         )
@@ -475,7 +473,7 @@ struct AcceptedPartnerSafetyTests {
         let repo = FakeSocialRepository(pairs: [])
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-3")
+        let accepted = try await model.acceptConsented(code: "GOOD-3")
 
         #expect(
             await model.block(
@@ -504,7 +502,7 @@ struct AcceptedPartnerSafetyTests {
         let repo = FakeSocialRepository(pairs: [])
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-4")
+        let accepted = try await model.acceptConsented(code: "GOOD-4")
 
         #expect(await model.report(partnerId: accepted.partnerId, reason: .spam, details: ""))
 
@@ -520,7 +518,7 @@ struct AcceptedPartnerSafetyTests {
         let repo = FakeSocialRepository(pairs: [], safetyError: .offline)
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-5")
+        let accepted = try await model.acceptConsented(code: "GOOD-5")
 
         #expect(await model.block(partnerId: accepted.partnerId, displayName: "Partner") == false)
 
@@ -538,7 +536,7 @@ struct AcceptedPartnerSafetyTests {
         let repo = FakeSocialRepository(pairs: [], safetyError: .offline)
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-7")
+        let accepted = try await model.acceptConsented(code: "GOOD-7")
 
         #expect(
             await model.report(partnerId: accepted.partnerId, reason: .spam, details: "") == false
@@ -554,7 +552,7 @@ struct AcceptedPartnerSafetyTests {
         let repo = FakeSocialRepository(pairs: [])
         let model = PairsModel(repository: repo)
         await model.load()
-        let accepted = try await model.acceptInvite(code: "GOOD-6")
+        let accepted = try await model.acceptConsented(code: "GOOD-6")
 
         model.dismissAcceptedPair()
 

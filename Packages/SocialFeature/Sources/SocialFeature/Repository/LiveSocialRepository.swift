@@ -17,6 +17,8 @@ public actor LiveSocialRepository: SocialRepository {
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "LiveSocialRepo")
     private let journal: SafetyJournal
+    /// The session's account id (Cognito `sub`), from `SessionScope`.
+    private let accountID: String?
     private let instanceID = UUID().uuidString
     private var sequence: UInt64 = 0
 
@@ -43,6 +45,7 @@ public actor LiveSocialRepository: SocialRepository {
         self.client = client
         self.workPermit = workPermit
         self.journal = SafetyJournal(container: container, accountID: accountID)
+        self.accountID = accountID
         self.outbox = try ReflectionOutbox(
             storageNamespace: storageNamespace,
             workPermit: workPermit
@@ -104,26 +107,34 @@ public actor LiveSocialRepository: SocialRepository {
 
     // MARK: - Reading pairs
 
+    public func sessionAccountID() async -> String? { accountID }
+
     public func getPairs() async throws -> [ReadingPair] {
         let response: PairsListResponse = try await client.send(Endpoints.getPairs())
-        return response.pairs
+        // Never a pair naming the reader as their own partner.
+        return response.pairs.filter { !PairsModel.isSessionAccount($0.partnerId, accountID) }
     }
 
-    public func createInvite() async throws -> PairInvite {
+    public func createInvite(consent: PairingConsent) async throws -> PairInvite {
         let endpoint = try Endpoints.createPairInvite()
         let response: PairInviteResponse = try await client.send(endpoint)
         return response.invite
     }
 
-    public func acceptInvite(code: String) async throws -> ReadingPair {
+    public func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance {
         let endpoint = try Endpoints.acceptPairInvite(code: code)
-        let response: PairResponse = try await client.send(endpoint)
-        return response.pair
-    }
-
-    public func getPair(partnerId: String) async throws -> ReadingPair {
-        let response: PairResponse = try await client.send(Endpoints.getPair(partnerId: partnerId))
-        return response.pair
+        // The 200 row is the inviter's item: its `partnerId` is this reader
+        // (`_lib/pair-repo.ts:135-142, 212`). Only the acknowledgement is read.
+        let _: PairAcceptResponse = try await client.send(endpoint)
+        // The partner comes from a fresh list read. The invite IS accepted from
+        // here on, so a failed read is "partner unknown", never a failure.
+        do {
+            guard let partner = try await getPairs().first else { return .partnerUnknown }
+            return .partner(partner)
+        } catch {
+            logger.warning("Pairs re-read after accept failed: \(error.localizedDescription)")
+            return .partnerUnknown
+        }
     }
 
     public func deletePair(partnerId: String) async throws {

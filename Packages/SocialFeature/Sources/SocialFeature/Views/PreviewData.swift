@@ -138,9 +138,9 @@ extension ReadingPair {
         partnerDisplayName: "Bob Smith",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: "📚",
-        partnerTier: .analyst,
         partnerCurrentStreak: 7,
-        partnerBooksFinished: 4,
+        partnerBooksInProgress: 2,
+        partnerLastActiveDate: "2026-09-25",
         status: .active,
         pairedAt: "2024-03-01T00:00:00Z"
     )
@@ -150,9 +150,7 @@ extension ReadingPair {
         partnerDisplayName: "Carol",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: "✨",
-        partnerTier: .reader,
-        partnerCurrentStreak: 0,
-        partnerBooksFinished: 0,
+        partnerCurrentStreak: nil,
         status: .pending,
         pairedAt: nil
     )
@@ -162,9 +160,7 @@ extension ReadingPair {
         partnerDisplayName: "Dave",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: "📖",
-        partnerTier: .reader,
-        partnerCurrentStreak: 0,
-        partnerBooksFinished: 0,
+        partnerCurrentStreak: nil,
         status: .expired,
         pairedAt: nil
     )
@@ -175,9 +171,9 @@ extension ReadingPair {
             partnerDisplayName: displayName ?? "Partner \(partnerId.prefix(4).uppercased())",
             partnerAvatarUrl: nil,
             partnerAvatarEmoji: "🤝",
-            partnerTier: .analyst,
             partnerCurrentStreak: 5,
-            partnerBooksFinished: 3,
+            partnerBooksInProgress: 1,
+            partnerLastActiveDate: "2026-09-24",
             status: .active,
             pairedAt: "2024-04-01T00:00:00Z"
         )

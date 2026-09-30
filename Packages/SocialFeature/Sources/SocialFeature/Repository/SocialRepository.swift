@@ -62,27 +62,35 @@ public protocol SocialRepository: Sendable {
 
     // MARK: - Reading pairs
 
-    /// Returns all active and pending reading pairs for the authenticated user.
+    /// The session's own account id (the Cognito `sub`), or `nil` when this
+    /// repository was built without one.
     ///
-    /// Maps to `GET /book/me/pairs`.
+    /// A pair whose `partnerId` equals it is never stored, rendered, nudged,
+    /// blocked or reported.
+    func sessionAccountID() async -> String?
+
+    /// Returns the reader's reading pairs, never one naming the reader's own
+    /// account as partner.
+    ///
+    /// Maps to `GET /book/me/pairs` (`pairs.get`). This list is the only source
+    /// of pair detail: see ``getPair(partnerId:)``.
     func getPairs() async throws -> [ReadingPair]
 
-    /// Creates a new invite and returns its code + shareable Universal Link.
+    /// Creates a new invite and returns its code and the server's share URL.
     ///
-    /// Maps to `POST /book/me/pairs/invite`.
-    func createInvite() async throws -> PairInvite
+    /// Maps to `POST /book/me/pairs/invite`. `consent` proves the reader tapped
+    /// I Agree in ``PairingConsentView`` in this presentation.
+    func createInvite(consent: PairingConsent) async throws -> PairInvite
 
-    /// Accepts a reading-pair invite by code.
+    /// Accepts a reading-pair invite by code, then re-reads the pairs list.
     ///
-    /// Maps to `POST /book/me/pairs/accept/{code}`.
-    /// - Returns: The newly created `ReadingPair`.
-    /// - Throws: `.notFound` for an unknown code, `.server` for expired codes.
-    func acceptInvite(code: String) async throws -> ReadingPair
-
-    /// Fetches a single pair by the partner's user ID.
-    ///
-    /// Maps to `GET /book/me/pairs/{partnerId}`.
-    func getPair(partnerId: String) async throws -> ReadingPair
+    /// Maps to `POST /book/me/pairs/accept/{code}`, then `GET /book/me/pairs`.
+    /// The accept response's row names the accepting reader as `partnerId`, so
+    /// the partner comes only from the re-read; a failed re-read is
+    /// ``PairAcceptance/partnerUnknown``, not an accept failure. `consent`
+    /// proves the reader tapped I Agree in this presentation.
+    /// - Throws: whatever the accept POST throws (400 `pair_error`, 403 `blocked`, …).
+    func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance
 
     /// Ends the reading partnership with the given partner (server-side delete).
     ///
@@ -312,4 +320,19 @@ public protocol SocialRepository: Sendable {
     /// After a successful apply the caller should re-fetch the referral profile so
     /// the reward list reflects any newly-granted rewards from the server.
     func applyReferralCode(_ code: String) async throws -> ReferralApplyResult
+}
+
+// MARK: - Pair detail (derived)
+
+extension SocialRepository {
+    /// The pair with `partnerId`, taken from `GET /book/me/pairs` (`pairs.get`).
+    ///
+    /// No deployed route serves `GET /book/me/pairs/{partnerId}` (that path
+    /// exports DELETE only), so pair detail is always derived from the list.
+    /// A partner the list does not return means there is no active pair with
+    /// them: `nil`, never an error for the reader to retry (CL-065 `pair.get`
+    /// client half).
+    public func getPair(partnerId: String) async throws -> ReadingPair? {
+        try await getPairs().first { $0.partnerId == partnerId }
+    }
 }
