@@ -185,14 +185,21 @@ struct NativeContractSurfaceTests {
         //    one file for "summary". The first round failed closed on it
         //    instead, which was honest but left offline playback INERT for
         //    every multi-chapter book — the entry above would then have been
-        //    closed over behaviour no user gets.
-        #expect(report.semanticFindingCount == 15)
+        //    closed over behaviour no user gets;
+        //  • audio-plan.get [response_envelope] — CLOSED by W1-AUDIO-DOWNLOADS
+        //    (CL-002): both consumers decode the raw plan the route sends;
+        //  • audio-plan.get [response_field] — ADDED and CLOSED by
+        //    W1-AUDIO-DOWNLOADS (CL-019): the segment role is the wire key
+        //    `type`, which the client read as `kind`. 15 -> 16.
+        #expect(report.semanticFindingCount == 16)
         let semanticKeys = Set(report.semanticRoutedFindings.map { "\($0.operationId)[\($0.dimension)]" })
         #expect(semanticKeys.contains("reading-sessions.post[idempotency]"))
         #expect(semanticKeys.contains("audio-sessions.post[increment_source]"))
         #expect(semanticKeys.contains("audio-sessions.post[durability]"))
         #expect(semanticKeys.contains("audio-plan.get[offline_playback]"))
         #expect(semanticKeys.contains("audio-plan.get[segment_identity]"))
+        #expect(semanticKeys.contains("audio-plan.get[response_envelope]"))
+        #expect(semanticKeys.contains("audio-plan.get[response_field]"))
         // Recorded status is asserted, not just presence: a routed entry that
         // is quietly flipped to closed must fail this test. The durability,
         // offline_playback and segment_identity entries are flipped here
@@ -210,6 +217,8 @@ struct NativeContractSurfaceTests {
         #expect(statuses["audio-sessions.post[durability]"] == "closed")
         #expect(statuses["audio-plan.get[offline_playback]"] == "closed")
         #expect(statuses["audio-plan.get[segment_identity]"] == "closed")
+        #expect(statuses["audio-plan.get[response_envelope]"] == "closed")
+        #expect(statuses["audio-plan.get[response_field]"] == "closed")
         #expect(report.mechanicalDrifts.allSatisfy { $0.documented })
     }
 
