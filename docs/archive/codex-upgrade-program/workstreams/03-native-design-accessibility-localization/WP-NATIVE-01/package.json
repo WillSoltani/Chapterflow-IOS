@@ -1,0 +1,671 @@
+{
+  "schemaVersion": 1,
+  "id": "WP-NATIVE-01",
+  "title": "Establish deterministic native evidence and accessibility foundations",
+  "outcome": "ChapterFlow has meaningful visual/accessibility/localization evidence plus shared focus, announcement, touch-target, motion, contrast, and state primitives that later feature packages consume without forking.",
+  "riskTier": "R2",
+  "status": "planned",
+  "priority": "P0",
+  "workstream": "03-native-design-accessibility-localization",
+  "verifiedBase": {
+    "ios": "22da44d27bc18771f4d7db7681e17c10970ccb13",
+    "backendSource": "858d2d7ffd620a7c28cdad5a75007536ccd5b391",
+    "backendDeployed": "unknown",
+    "evidenceCutoff": "2026-07-18"
+  },
+  "evidenceAnchors": [
+    "Packages/DesignSystem/Sources/DesignSystem/**",
+    "SnapshotHelper",
+    "stored gallery-light/dark/xxl artifacts",
+    "project localization en/Base inventory"
+  ],
+  "blockedBy": [
+    "WP-REC-01"
+  ],
+  "blocks": [
+    "WP-SHELL-02",
+    "WP-AUTH-02",
+    "WP-ENTRY-01",
+    "WP-PAYWALL-01",
+    "WP-CATALOG-01",
+    "WP-READER-01",
+    "WP-ASK-01",
+    "WP-LEARN-01",
+    "WP-NOTIFY-01",
+    "WP-EXT-01",
+    "WP-ENGAGE-01",
+    "WP-GRAPH-01",
+    "WP-SOCIAL-01"
+  ],
+  "criticalPath": true,
+  "integrationOrder": 1,
+  "ownership": {
+    "ownerLane": "wp-native-01-owner",
+    "writableOwner": "single",
+    "allowedPaths": [
+      {
+        "repo": "ios",
+        "glob": "Packages/DesignSystem/**"
+      },
+      {
+        "repo": "ios",
+        "glob": "ShareExtension/ShareView.swift"
+      },
+      {
+        "repo": "ios",
+        "glob": "ShareExtension/Localizable.xcstrings"
+      },
+      {
+        "repo": "ios",
+        "glob": "ActionExtension/ActionView.swift"
+      },
+      {
+        "repo": "ios",
+        "glob": "ActionExtension/Localizable.xcstrings"
+      },
+      {
+        "repo": "ios",
+        "glob": "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift"
+      },
+      {
+        "repo": "ios",
+        "glob": "ChapterFlow.xcodeproj/project.pbxproj"
+      },
+      {
+        "repo": "ios",
+        "glob": "scripts/visual/**"
+      },
+      {
+        "repo": "ios",
+        "glob": "scripts/localization/**"
+      }
+    ],
+    "prohibitedPaths": [
+      {
+        "repo": "ios",
+        "glob": "/Users/radinsoltani/Chapterflow-IOS/**",
+        "reason": "dirty owner checkout is read-only"
+      },
+      {
+        "repo": "ios",
+        "glob": "ChapterFlow-S-Tier-Plan/**",
+        "reason": "historical comparison corpus"
+      },
+      {
+        "repo": "ios",
+        "glob": "upgrade/**",
+        "reason": "program package lanes consume but do not mutate the plan"
+      },
+      {
+        "repo": "ios",
+        "glob": "codex/wp-rel-01 or PR #117",
+        "reason": "frozen release work"
+      },
+      {
+        "repo": "backend",
+        "glob": "deployment/infrastructure/production data",
+        "reason": "unauthorized external mutation"
+      }
+    ],
+    "interfaceContracts": [
+      "One project-owned filesystem-synchronized ChapterFlowUITests/UpgradeEvidence group compiles every package-owned exact test file without later project-file edits.",
+      "Stable data, locale, clock, animation, and OS-dependent chrome boundaries are explicit.",
+      "Baselines change only with an explained design/behavior change.",
+      "Each feature package closes its own localization/adaptation findings against the shared inventory.",
+      "This package owns target-owned Share/Action catalogs, localized copy, visual/accessibility rendering, and deterministic fixtures for capture, signed-out, pending, failure, and committed presentation states.",
+      "Each NATIVE-owned extension view declares a target-local transaction-agnostic ExtensionPresentationResultInput with exactly pending, committed, and failure(retryable) presentation outcomes; the type performs no outbox write, durability decision, dismissal, or app opening.",
+      "A separate DEBUG/test-only fixture initializer injects ExtensionPresentationResultInput and records stateSource=fixture and transactionClaim=none; production controllers cannot select that initializer or inject fixture state.",
+      "The existing production initializer labels and void callback types remain source-compatible until WP-EXT-01, but that legacy path is known-red and fail-closed: Save/Ask never invokes the void capture/completion callback, never enters committed/success or announces success, never dismisses/opens, clears busy state, retains the original payload/note, and presents localized retry/error with Cancel remaining available.",
+      "A distinct production result-provider overload accepts ExtensionPresentationResultInput without interpreting transaction authority; WP-EXT-01 exclusively supplies that provider, maps durable writer results, retires both legacy controller call sites, and owns durable-success/failure/dismissal/app-open validation without editing NATIVE views or catalogs.",
+      "The touch-target inventory distinguishes verified-compliant, verified-exception, owner-closure-required, and unverified; owner assignment is never compliance, and WP-READER-01 closes reader-toolbar.depth-option and reader-toolbar.tone-option.",
+      "The existing scripts/visual/touch_targets.py owns one fail-closed --self-test mode with exactly 20 unique reviewed named cases. Every case executes the same production scanner seam used by --check; the complete registry and executed set must match with matched=20, passed=20, failed=0, skipped=0, and any missing, duplicate, silently unexecuted, altered, skipped, or expectation-drifted case fails. No dedicated test file is added, and reader-toolbar.depth-option and reader-toolbar.tone-option remain WP-READER-01 owner closures.",
+      "The paired iOS performance runner exposes one canonical fail-closed CLI using exact main/candidate worktrees and expected HEADs, project/scheme/test, structured budget ID, 30 samples, budget-declared device classes, pinned OS/toolchain/fixture, isolated DerivedData, ordered Hangs/SwiftUI templates, and one retained artifact directory; it builds current-main first, rejects incompatible legacy or mismatched options, retains every sample/xcresult/trace, and never authors or relaxes a budget.",
+      "The runner self-test parses and plans complete PERF-READER-PAGINATION and PERF-GRAPH-INTERACTION consumer fixtures, proves their distinct structured semantic joins, and rejects missing, unknown, duplicate, relaxed, or cross-wired budget inputs."
+    ]
+  },
+  "resourceLocks": [
+    "xcode-project",
+    "simulator-device"
+  ],
+  "estimate": {
+    "validationSupportRoots": 1,
+    "minutes": 120,
+    "plannedFiles": 20,
+    "maxFiles": 20,
+    "primaryRoots": 3,
+    "maxPrimaryRoots": 3,
+    "rootAccounting": {
+      "primaryGroups": [
+        {
+          "id": "design-system",
+          "claims": [
+            {
+              "repo": "ios",
+              "glob": "Packages/DesignSystem/**"
+            }
+          ],
+          "plannedFiles": 6
+        },
+        {
+          "id": "share-presentation",
+          "claims": [
+            {
+              "repo": "ios",
+              "glob": "ShareExtension/ShareView.swift"
+            },
+            {
+              "repo": "ios",
+              "glob": "ShareExtension/Localizable.xcstrings"
+            }
+          ],
+          "plannedFiles": 2
+        },
+        {
+          "id": "action-presentation",
+          "claims": [
+            {
+              "repo": "ios",
+              "glob": "ActionExtension/ActionView.swift"
+            },
+            {
+              "repo": "ios",
+              "glob": "ActionExtension/Localizable.xcstrings"
+            }
+          ],
+          "plannedFiles": 2
+        }
+      ],
+      "nonPrimaryPaths": [
+        {
+          "repo": "ios",
+          "glob": "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift",
+          "class": "validation-support",
+          "plannedFiles": 1
+        },
+        {
+          "repo": "ios",
+          "glob": "ChapterFlow.xcodeproj/project.pbxproj",
+          "class": "project-configuration",
+          "plannedFiles": 1
+        },
+        {
+          "repo": "ios",
+          "glob": "scripts/visual/**",
+          "class": "validation-tooling",
+          "plannedFiles": 5
+        },
+        {
+          "repo": "ios",
+          "glob": "scripts/localization/**",
+          "class": "validation-tooling",
+          "plannedFiles": 3
+        }
+      ],
+      "candidateBinding": {
+        "base": "cdc68d05aed931b43668253bbf19f192f78e7ad8",
+        "head": "d332ae2f9091026d879be909f631bcd31bc39c82",
+        "tree": "a525441ab1a0dd91434d4b700794a22f9a1912ed",
+        "diffSha256": "5d71334dfcdb04cd2c17323db44c239be4a1b79bcaee76ea6718f7a887a3daba",
+        "disposition": "known-red-scope-only-not-runtime-approved",
+        "paths": [
+          "ActionExtension/ActionView.swift",
+          "ActionExtension/Localizable.xcstrings",
+          "ChapterFlow.xcodeproj/project.pbxproj",
+          "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift",
+          "Packages/DesignSystem/Sources/DesignSystem/NativeEvidenceAccessibility.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/DesignSystemSnapshotTests.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/SnapshotHelper.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-dark.png",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-light.png",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-xxl.png",
+          "ShareExtension/Localizable.xcstrings",
+          "ShareExtension/ShareView.swift",
+          "scripts/localization/inventory.py",
+          "scripts/localization/scenarios.json",
+          "scripts/localization/validate_matrix.py",
+          "scripts/visual/native-matrix.json",
+          "scripts/visual/run_native_matrix.py",
+          "scripts/visual/run_paired_performance.py",
+          "scripts/visual/touch_targets.py",
+          "scripts/visual/validate_upgrade_ui_test_membership.py"
+        ]
+      },
+      "pathReplacement": {
+        "adjudicatedMain": "6c38802db9e24d7f9843f38ea03879d4a5a72860",
+        "parkedHead": "a4569f8d316498dd8f4078cbcce3a560ea33a170",
+        "parkedTree": "cbd263f5c904b26cb6c517bf6cb21b0794289861",
+        "feasibilityEvidenceSHA256": "dda9ae97c4847367587048530531d5950c9fe98a5c747ed1d36d2e12c603507a",
+        "removedPath": "scripts/localization/scenarios.json",
+        "addedPath": "scripts/localization/NativeExtensionEvidenceHost.swift",
+        "beforePaths": [
+          "ActionExtension/ActionView.swift",
+          "ActionExtension/Localizable.xcstrings",
+          "ChapterFlow.xcodeproj/project.pbxproj",
+          "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift",
+          "Packages/DesignSystem/Sources/DesignSystem/NativeEvidenceAccessibility.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/DesignSystemSnapshotTests.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/SnapshotHelper.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-dark.png",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-light.png",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-xxl.png",
+          "ShareExtension/Localizable.xcstrings",
+          "ShareExtension/ShareView.swift",
+          "scripts/localization/inventory.py",
+          "scripts/localization/scenarios.json",
+          "scripts/localization/validate_matrix.py",
+          "scripts/visual/native-matrix.json",
+          "scripts/visual/run_native_matrix.py",
+          "scripts/visual/run_paired_performance.py",
+          "scripts/visual/touch_targets.py",
+          "scripts/visual/validate_upgrade_ui_test_membership.py"
+        ],
+        "afterPaths": [
+          "ActionExtension/ActionView.swift",
+          "ActionExtension/Localizable.xcstrings",
+          "ChapterFlow.xcodeproj/project.pbxproj",
+          "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift",
+          "Packages/DesignSystem/Sources/DesignSystem/NativeEvidenceAccessibility.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/DesignSystemSnapshotTests.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/SnapshotHelper.swift",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-dark.png",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-light.png",
+          "Packages/DesignSystem/Tests/DesignSystemSnapshotTests/__Snapshots__/gallery-xxl.png",
+          "ShareExtension/Localizable.xcstrings",
+          "ShareExtension/ShareView.swift",
+          "scripts/localization/NativeExtensionEvidenceHost.swift",
+          "scripts/localization/inventory.py",
+          "scripts/localization/validate_matrix.py",
+          "scripts/visual/native-matrix.json",
+          "scripts/visual/run_native_matrix.py",
+          "scripts/visual/run_paired_performance.py",
+          "scripts/visual/touch_targets.py",
+          "scripts/visual/validate_upgrade_ui_test_membership.py"
+        ],
+        "preservedOracles": {
+          "localizationAssertionID": "NATIVE-04-UNIT-01",
+          "localizationValidator": "scripts/localization/validate_matrix.py",
+          "mergedManifest": "scripts/visual/native-matrix.json",
+          "mergedManifestKey": "localizationMatrix",
+          "membershipAssertionID": "NATIVE-07-PROJECT-01",
+          "membershipValidator": "scripts/visual/validate_upgrade_ui_test_membership.py"
+        }
+      }
+    },
+    "splitIf": [
+      "the outcome can integrate independently",
+      "authorization or validation differs materially",
+      "more than 20 files or 3 primary roots are required",
+      "a second high-contention lock is required"
+    ]
+  },
+  "extensionEvidenceHost": {
+    "sourcePath": "scripts/localization/NativeExtensionEvidenceHost.swift",
+    "sourceTargets": [
+      "ShareExtension",
+      "ActionExtension"
+    ],
+    "forbiddenSourceTargets": [
+      "ChapterFlow",
+      "ChapterFlowUITests"
+    ],
+    "evidenceBuild": {
+      "configuration": "Debug",
+      "commonCompilationConditions": [
+        "DEBUG",
+        "CF_NATIVE_EXTENSION_EVIDENCE_BUILD"
+      ],
+      "targetCompilationConditions": {
+        "ShareExtension": "CF_NATIVE_SHARE_EVIDENCE_TARGET",
+        "ActionExtension": "CF_NATIVE_ACTION_EVIDENCE_TARGET"
+      },
+      "sourceExclusionBuildSetting": "EXCLUDED_SOURCE_FILE_NAMES",
+      "sourceExclusionVariable": "CF_NATIVE_EXTENSION_EXCLUDED_SOURCES",
+      "ordinaryExcludedSource": "NativeExtensionEvidenceHost.swift",
+      "excludedProductionSources": {
+        "ShareExtension": "ShareViewController.swift",
+        "ActionExtension": "ActionViewController.swift"
+      }
+    },
+    "principalControllers": {
+      "ShareExtension": "ShareViewController",
+      "ActionExtension": "ActionViewController"
+    },
+    "readOnlyInfoPlists": {
+      "ShareExtension": "ShareExtension/Info.plist",
+      "ActionExtension": "ActionExtension/Info.plist"
+    },
+    "productionConfigurations": {
+      "Debug": {
+        "activeEvidenceConditions": [],
+        "hostDisposition": "excluded",
+        "productionControllerDisposition": "included"
+      },
+      "Release": {
+        "activeEvidenceConditions": [],
+        "hostDisposition": "excluded",
+        "productionControllerDisposition": "included"
+      }
+    },
+    "invocation": {
+      "containingProduct": "ChapterFlow.app",
+      "extensionProducts": [
+        "ShareExtension.appex",
+        "ActionExtension.appex"
+      ],
+      "flow": [
+        "build-and-install-containing-app-with-real-appex",
+        "open-containing-or-system-host",
+        "invoke-real-appex-through-system-extension-ui",
+        "assert-extension-process-and-target-owned-fixture-state"
+      ],
+      "forbiddenSubstitutes": [
+        "source-scan-as-runtime-evidence",
+        "main-app-source-import",
+        "ui-test-source-import",
+        "static-fixture-claim-as-runtime-evidence"
+      ]
+    },
+    "fixtureEvidence": {
+      "stateSource": "fixture",
+      "transactionClaim": "none",
+      "proves": [
+        "presentation",
+        "localization",
+        "accessibility"
+      ],
+      "doesNotProve": [
+        "outbox-write",
+        "durability",
+        "committed-only-production-success",
+        "dismissal",
+        "app-opening"
+      ]
+    }
+  },
+  "runtimeEvidenceCorrection": {
+    "authority": {
+      "acceptedMain": "840e0a48920e1e59c3a6ec9f3be5ae7028c98169",
+      "reviewedCandidate": "39843e6d6a0e3468f61ed86f180500bdb7529c44",
+      "reviewedTree": "9afbb87bb859ead2dad46f180da2911e119e62c3",
+      "integratedPlanMain": "bb77cad011f1918d6f453167cc2e013e6b8d884f",
+      "aggregateProductManifestBase": "bb77cad011f1918d6f453167cc2e013e6b8d884f",
+      "reconciledCorrectionBase": "887c5778f80c8fec4869ff1b6a5d7ab7b79e7f5c",
+      "reviewDisposition": {
+        "status": "not-clear",
+        "P0": 0,
+        "P1": 5,
+        "P2": 2
+      },
+      "ownerTaskId": "019f7d18-71fa-7102-b3b4-6fa43842963e",
+      "packageClaim": "retained-by-WP-NATIVE-01",
+      "releasedResourceClaims": [
+        "xcode-project",
+        "simulator-device"
+      ],
+      "nextCorrection": {
+        "maximumCycles": 1,
+        "acceptedHead": "f1fc5a9083821951f2ea8d3d6fe8412de7b0dea5",
+        "acceptedTree": "3b311b5e7bdcab4f876714d91d88a7baaa586ce0",
+        "authorizedProductPaths": [
+          "ActionExtension/ActionView.swift",
+          "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift",
+          "ShareExtension/ShareView.swift",
+          "scripts/localization/NativeExtensionEvidenceHost.swift",
+          "scripts/visual/native-matrix.json",
+          "scripts/visual/run_native_matrix.py"
+        ],
+        "authorizedProductPathCount": 6,
+        "candidateManifestPathCount": 20,
+        "candidateManifestMaxFiles": 20,
+        "candidateManifestMaxPrimaryRoots": 3,
+        "forbiddenExpansion": [
+          "new-product-file",
+          "new-target",
+          "generic-evidence-framework",
+          "twenty-first-candidate-path",
+          "new-lock",
+          "acceptance-gate-weakening"
+        ]
+      },
+      "additionalCorrection": {
+        "authorizedBy": "owner-controller-explicit",
+        "authorizationScope": "exactly-one-additional-adjudicated-correction-cycle",
+        "base": "f1fc5a9083821951f2ea8d3d6fe8412de7b0dea5",
+        "baseTree": "3b311b5e7bdcab4f876714d91d88a7baaa586ce0",
+        "maximumCycles": 1,
+        "reviewDisposition": {
+          "status": "not-clear",
+          "P0": 0,
+          "P1": 3,
+          "P2": 3
+        },
+        "resolvedPlanFinding": "aggregate-supporting-gate-must-use-retained-product-manifest-base",
+        "remainingProductFindings": [
+          "exact-localization-formatting-rtl-oracle-comparisons",
+          "exact-automatable-accessibility-semantics-and-explicit-manual-qualification-boundaries",
+          "per-record-exact-privacy-safe-fixture-payload-digest",
+          "production-boundary-runtime-executable-and-Info.plist-identity-bound-to-built-appex",
+          "execute-four-candidate-negative-cli-paths"
+        ],
+        "staticReviewGate": {
+          "timing": "before-xcode",
+          "exactHead": true,
+          "requiredDisposition": {
+            "P0": 0,
+            "P1": 0,
+            "P2": 0
+          }
+        },
+        "authorizedProductPaths": [
+          "ActionExtension/ActionView.swift",
+          "ChapterFlowUITests/UpgradeEvidence/NativeUpgradeEvidenceTests.swift",
+          "ShareExtension/ShareView.swift",
+          "scripts/localization/NativeExtensionEvidenceHost.swift",
+          "scripts/visual/native-matrix.json",
+          "scripts/visual/run_native_matrix.py"
+        ],
+        "authorizedProductPathCount": 6,
+        "candidateManifestPathCount": 20,
+        "candidateManifestMaxFiles": 20,
+        "candidateManifestMaxPrimaryRoots": 3,
+        "forbiddenExpansion": [
+          "new-product-file",
+          "new-target",
+          "generic-evidence-framework",
+          "twenty-first-candidate-path",
+          "new-lock",
+          "acceptance-gate-weakening"
+        ]
+      }
+    },
+    "traitEvidence": {
+      "publicGetOnlyEnvironmentValues": [
+        "colorSchemeContrast",
+        "accessibilityReduceMotion",
+        "accessibilityReduceTransparency"
+      ],
+      "systemDerived": {
+        "inputSource": "system",
+        "requiredObservedValues": [
+          "colorSchemeContrast",
+          "accessibilityReduceMotion",
+          "accessibilityReduceTransparency"
+        ],
+        "requestedSystemStateClaim": "allowed-only-when-extension-process-observation-matches-request-and-independent-rendered-consequence-is-verified",
+        "preconfiguredMismatchDisposition": "failed-never-passed-or-skipped"
+      },
+      "fixtureBehavior": {
+        "inputSource": "fixture",
+        "systemTraitClaim": "none",
+        "qualification": "behavior-only-not-system-setting-proof"
+      }
+    },
+    "manualEvidence": {
+      "automatableSemanticChecks": [
+        "named-discovered-system-elements",
+        "installed-extension-display-names",
+        "accessibility-label-value-trait-order-focus",
+        "rendered-layout-and-state-consequences"
+      ],
+      "manualOrSystemPreconfigurationChecks": [
+        "spoken-VoiceOver-outcome",
+        "pointer-outcome",
+        "requested-system-setting-preconfiguration"
+      ],
+      "selfAttestation": "forbidden"
+    },
+    "runtimeRecords": {
+      "representativeRecordIDs": [
+        "shareextension-compact-iphone-light",
+        "actionextension-compact-iphone-light"
+      ],
+      "fullMatrixRecordCount": 62,
+      "perTargetDeviceRecordCounts": {
+        "ShareExtension.compact-iphone": 15,
+        "ActionExtension.compact-iphone": 15,
+        "ShareExtension.regular-ipad": 16,
+        "ActionExtension.regular-ipad": 16
+      },
+      "executionOrderAfterClearStaticReview": [
+        "build-boundary",
+        "representative-share-action",
+        "production-boundary",
+        "full-62-record-matrix"
+      ],
+      "stageChain": {
+        "identity": "required-shared-attempt-chain-id",
+        "requiredAttemptNumber": 1,
+        "predecessorManifestDigest": "required-after-first-stage",
+        "existingStageArtifactDisposition": "fail-no-overwrite-or-retry"
+      },
+      "stopPolicy": "stop-on-first-deterministic-mismatch-no-retry-based-greening",
+      "observedConsequenceRequirements": [
+        "localized-rendered-value",
+        "rtl-rendered-order",
+        "plural-selected-branch-and-rendered-value",
+        "formatted-rendered-value",
+        "accessibility-rendered-semantic-or-visual-consequence"
+      ]
+    },
+    "integrity": {
+      "observerScope": "record-token-scoped",
+      "observerReset": "before-each-record",
+      "requiredDigests": [
+        "exact-payload-digest",
+        "exact-configuration-digest"
+      ],
+      "requiredIdentityBindings": [
+        "extension-process",
+        "extension-executable",
+        "extension-Info.plist"
+      ],
+      "fullMatrixXCResultCount": 2,
+      "fullMatrixXCResults": [
+        "pinned-iphone",
+        "pinned-ipad"
+      ]
+    },
+    "candidateBinding": {
+      "productionBoundaryCandidate": "required-nonzero-exact-40-lowercase-hex-sha",
+      "missingOrZeroCandidateDisposition": "fail-before-test-execution"
+    }
+  },
+  "skills": {
+    "primary": [
+      "repo:swift-testing-expert",
+      "apple-hig-expert:apple-hig-expert"
+    ],
+    "review": [
+      "accessibility-compliance",
+      "engineering-skills:code-reviewer"
+    ],
+    "revalidateAtStart": true,
+    "sourceIndex": "upgrade/SKILLS.md"
+  },
+  "tools": {
+    "preferred": [
+      "XcodeBuildMCP",
+      "xcodebuild",
+      "XCUITest",
+      "ImageRenderer"
+    ],
+    "fallbacks": [
+      "rg and repository-native commands",
+      "xcodebuild/SwiftPM when MCP unavailable",
+      "GitHub connector or gh read-only evidence"
+    ]
+  },
+  "handoff": {
+    "maxBytes": 12288,
+    "required": [
+      "exact base/head and canonical diff",
+      "commands with passed/failed/skipped/blocked/not run",
+      "acceptance-criterion mapping",
+      "privacy-safe artifacts and environment",
+      "review findings with severity/disposition",
+      "remaining blockers and next safe action"
+    ],
+    "stalledAfterMinutes": 20,
+    "splitOrReassignWhen": "After one bounded status request, interrupt only if no material evidence; reassign untouched disjoint work, never a second writer on the same paths."
+  },
+  "acceptanceCriteria": [
+    "AC-NATIVE-01-01",
+    "AC-NATIVE-01-02",
+    "AC-NATIVE-01-03",
+    "AC-NATIVE-01-04",
+    "AC-NATIVE-01-05",
+    "AC-NATIVE-01-06",
+    "AC-NATIVE-01-07",
+    "AC-NATIVE-01-08"
+  ],
+  "validationLanes": [
+    "owning package tests",
+    "affected dependent tests",
+    "risk-proportionate app/build/UI lane",
+    "independent exact-diff review",
+    "git diff --check",
+    "exact-head required CI"
+  ],
+  "physicalDevice": {
+    "required": false,
+    "reasons": []
+  },
+  "backend": {
+    "sourceRevision": "858d2d7ffd620a7c28cdad5a75007536ccd5b391",
+    "deployedRevision": "unknown",
+    "sourceChange": "none",
+    "deploymentAuthorized": false,
+    "dependency": "Record source, environment, deployed revision, and evidence type separately; a merge is not deployment."
+  },
+  "ownerDecisionGates": [],
+  "git": {
+    "repository": "WillSoltani/Chapterflow-IOS",
+    "branch": "codex/wp-native-01-visual-accessibility-evidence",
+    "worktree": "/private/tmp/Chapterflow-IOS-wp-native-01",
+    "prTitle": "WP-NATIVE-01: Establish native evidence and accessibility foundations",
+    "target": "main",
+    "focusedPR": true
+  },
+  "mergePredicate": [
+    "all acceptance criteria and invariants pass on exact head",
+    "fresh required local validation passes on exact head",
+    "independent final-diff review has no unresolved P0/P1/P2",
+    "all applicable required GitHub checks succeed",
+    "PR is conflict-free and branch protection/review requirements hold",
+    "base/head drift is reconciled and invalidated gates rerun",
+    "only declared paths/contracts/dependencies changed",
+    "backend deployment and owner/device gates are truthful",
+    "PR is not #117 and frozen branch is untouched"
+  ],
+  "cleanupPredicate": [
+    "GitHub records merge and target contains reviewed change",
+    "post-merge required CI succeeds",
+    "worktree has no live PID/open file",
+    "worktree is clean with no unmerged commit",
+    "remove with git worktree remove, never rm -rf",
+    "delete only merged package-owned local/remote branch when not a stack dependency",
+    "prune only stale package-owned metadata",
+    "reverify target ancestry, worktrees, and primary checkout fingerprint"
+  ],
+  "releaseBoundary": "Development source only. No deployment, App Store, TestFlight, signing/release action, PR #117 mutation, or release-readiness claim."
+}

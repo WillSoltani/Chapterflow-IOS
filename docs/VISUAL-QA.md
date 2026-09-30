@@ -36,12 +36,14 @@ made the paragraph this replaces wrong:
 
 | Workflow | Job | Runner | Runs |
 |----------|-----|--------|------|
-| `pr.yml` | Build & Test | `macos-26` | `swift test` for every package, then the app build |
-| `pr.yml` | UI Tests | `macos-26` | `xcodebuild test -only-testing:ChapterFlowUITests` |
+| `pr.yml` (legacy manual fallback: manual dispatch only, never on a pull request) | Build & Test | `macos-26` | `swift test` for every package, then the app build |
+| `pr.yml` (legacy manual fallback: manual dispatch only, never on a pull request) | XCUITest Flows | `macos-26` | `xcodebuild test -only-testing:ChapterFlowUITests` |
 | `pr-v2.yml` | Packages (sharded) | `macos-26` | `swift test` per package, via `scripts/ci/run_package_shard.py` |
 | `pr-v2.yml` | App & UI | `macos-26` | `xcodebuild test -only-testing:ChapterFlowUITests` |
 | `contract-drift.yml` | Generate, compare, and consume backend contract | **`macos-15`** | `swift test` for `Models`, `Networking` and **`SocialFeature`** — unfiltered |
-| `pr.yml` / `pr-v2.yml` | Lint, Plan, Contract semantics, Aggregate | `macos-15` / `ubuntu-latest` | no Swift tests |
+| `pr.yml` (legacy manual fallback: manual dispatch only) | Lint | `macos-15` | no Swift tests |
+| `pr-v2.yml` | Plan, Lint, Native Contract Semantics, Release Build (new; wired and run locally; first GitHub run is W8's PR), Aggregate | `ubuntu-latest` / `macos-26` | no Swift tests (Release Build compiles the app in Release and runs none) |
+| `pr-v2.yml` | Scheduled Guards (new; nightly schedule and manual `full` dispatch only; no GitHub run before W8) | `macos-26` | only the `scripts/perf-budget.sh` performance filters, plus builds; none of these suites |
 | `release.yml` | prepare / testflight | `ubuntu-latest` / `macos-26` | `xcodebuild archive`; no tests |
 
 So it is **not** true that every reference is only ever compared on `macos-26`.
@@ -169,8 +171,8 @@ runs on macOS — and the same close: running these suites on an iOS host.
 
 Dynamic Type is an iOS behaviour. Every package suite in this repository runs on
 macOS — three workflows reach them and all three are macOS hosts:
-`.github/workflows/pr.yml` and `.github/workflows/pr-v2.yml` run every package's
-`swift test` on `macos-26`, and `.github/workflows/contract-drift.yml` runs
+`.github/workflows/pr-v2.yml` (and the manual-only legacy fallback `.github/workflows/pr.yml`) run
+every package's `swift test` on `macos-26`, and `.github/workflows/contract-drift.yml` runs
 `Models`, `Networking` and `SocialFeature` on `macos-15`; the only simulator job
 in the repository is `-only-testing:ChapterFlowUITests`, and `release.yml` runs
 no tests (the full table is under "How the matrix is enforced in CI" above) —

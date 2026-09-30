@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | WP-CONTRACT-01 merged through iOS PR #120; WP-CONTRACT-01F remains unmerged, but its owner-authorized final local classification correction is complete and independently CLEAR; the merge verdict still requires exact-head draft-PR workflows |
+| **Status** | WP-CONTRACT-01 merged through iOS PR #120; WP-CONTRACT-01F MERGED as PR #122 (5df81f7722e856130854add1590585acddb9d6e7, 2026-07-14), ancestry verified by W0-RECONCILE on 2026-09-27. (The earlier status said WP-CONTRACT-01F remained unmerged pending exact-head draft-PR workflows.) |
 | **Severity** | was P0 for native launch (the app could not load *any* real data from production) |
 | **Date** | 2026-07-10 analysis and tolerant-client repair; backend-owned contract work finalized from merged source 2026-07-14 |
 | **Discovered** | First on-device run against production, during Phase 0 device bring-up |

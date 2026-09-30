@@ -502,10 +502,12 @@ install.
 
 ### What guards the harness after this package
 
-The committed CI lane, and nothing here. `.github/workflows/pr.yml`'s "Run
-XCUITest flows" step runs exactly this selection on an iPhone simulator for every
-PR, so a later edit to `JourneyRobot` that breaks an iPhone journey turns that
-step red. Two bounds on that, both worth knowing before relying on it:
+The committed CI lane, and nothing here. The "Run UI tests without rebuilding" step of the
+App & UI job in `.github/workflows/pr-v2.yml` (CI — Required) runs exactly this selection on an
+iPhone simulator whenever the plan selects UI tests, and any change under `ChapterFlowUITests/`
+selects them, so a later edit to `JourneyRobot` that breaks an iPhone journey turns that step red.
+(`.github/workflows/pr.yml`, the legacy manual fallback, runs the same selection only when someone
+dispatches it by hand.) Two bounds on that, both worth knowing before relying on it:
 
 - CI's step has **no freshness purge and no zero-executed floor** — the two
   guards `scripts/ipad-ui-lane.sh` grew (§2, §3). It runs on a fresh runner
@@ -517,8 +519,8 @@ step red. Two bounds on that, both worth knowing before relying on it:
 ## The lane
 
 `scripts/ipad-ui-lane.sh` — an iPad destination for
-`ChapterFlowUITests/IPadContextJourneyTests`. Both committed CI XCUITest lanes
-(`.github/workflows/pr.yml`, `pr-v2.yml`) run on an **iPhone** simulator, so
+`ChapterFlowUITests/IPadContextJourneyTests`. The committed CI XCUITest lane
+(`pr-v2.yml`, and the manual-only legacy fallback `pr.yml`) runs on an **iPhone** simulator, so
 nothing in CI exercises the iPad claim; this script is where it is exercised.
 
 A lane is itself a claim, and it has to be unable to lie in the four ways a

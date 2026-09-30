@@ -4,6 +4,8 @@ Last updated: 2026-07-15
 
 ## WP-OBS-01B rebased publication checkpoint
 
+> **MERGED as PR #127 (c6009cf2a4839bb46b78998d7eec92f42ec66bab, 2026-07-15).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
+
 Status: Implementation is rebased and focused validation is complete on the isolated branch. The merge-order gate opened when `WP-BOOT-01B: Complete storage recovery and launch evidence` merged as PR #126; this checkpoint is ready for the single authorized push and draft PR.
 
 - Finding: `CF-043`

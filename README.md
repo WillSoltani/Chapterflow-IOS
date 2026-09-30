@@ -86,13 +86,20 @@ See [docs/ios/SIGNING-AND-RELEASE.md](docs/ios/SIGNING-AND-RELEASE.md) for token
 
 ## CI
 
+**CI — Required** (`.github/workflows/pr-v2.yml`) is the only required merge gate: its aggregate job
+reports the one status check `CI / Required`. [AGENTS.md](AGENTS.md) §16 says what each of its jobs
+runs and when, what is red at this revision (Native Contract Semantics fails, so `CI / Required` is
+red wherever that job runs), and which jobs are wired and run locally but not yet run on GitHub,
+with when each first runs there (W8's PR for most).
+
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| **PR — Build, Test & Lint** | Every PR + push to `main` | Required merge gate |
-| **Release — Archive & TestFlight** | Tag `v*` or manual | TestFlight upload (secret-gated) |
-| **Contract Drift** | Weekly Sunday 02:00 UTC | RF2 schema regression |
+| **CI — Required** (`pr-v2.yml`) | Every PR into `main`, merge queue, push to `main`, nightly schedule, manual dispatch | The required merge gate, `CI / Required` |
+| **Contract Drift** (`contract-drift.yml`) | PRs that touch contract paths, weekly (Sunday 02:00 UTC), manual | Backend-owned native contract checks; not part of `CI / Required` |
+| **Release — Archive & TestFlight** (`release.yml`) | Tag `v*` or manual | TestFlight upload (secret-gated) |
+| **Legacy CI — Manual Fallback** (`pr.yml`) | Manual dispatch only | Legacy fallback: never runs on a pull request, and no branch rule may require it |
 
-The PR workflow is a required status check for merging to `main`. See [docs/ios/SIGNING-AND-RELEASE.md](docs/ios/SIGNING-AND-RELEASE.md) for how to configure branch protection and how to activate the signing/TestFlight and drift jobs.
+See [docs/ios/SIGNING-AND-RELEASE.md](docs/ios/SIGNING-AND-RELEASE.md) for how to configure branch protection and how to activate the signing/TestFlight jobs.
 
 ## Architecture
 

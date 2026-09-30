@@ -18,15 +18,41 @@
 
 ## Overview
 
-The CI system has three workflows:
+The CI system has four workflows:
 
 | Workflow | File | Trigger | Gating secret |
 |---|---|---|---|
-| **PR — Build, Test & Lint** | `.github/workflows/pr.yml` | Every PR + push to `main` | None (always runs) |
+| **CI — Required** | `.github/workflows/pr-v2.yml` | Every PR into `main`, merge queue, push to `main`, nightly schedule, manual dispatch | None (always runs) |
 | **Release — Archive & TestFlight** | `.github/workflows/release.yml` | Tag push `v*` or manual dispatch | `ASC_KEY_ID` |
-| **Contract Drift** | `.github/workflows/contract-drift.yml` | Weekly (Sunday 02:00 UTC) or manual | `CF_CI_TOKEN` |
+| **Contract Drift — Backend-Owned Native Contract** | `.github/workflows/contract-drift.yml` | PRs that touch contract paths, weekly (Sunday 02:00 UTC), or manual | None |
+| **Legacy CI — Manual Fallback** | `.github/workflows/pr.yml` | Manual dispatch only | None |
 
-The PR workflow is the **required merge gate**. The release and drift workflows are inert until secrets are configured.
+**CI — Required** is the only required merge gate. Its aggregate job reports the single check
+`CI / Required` (see [Branch protection](#branch-protection--required-status-checks)). `pr.yml` is the
+legacy manual fallback: it never runs on a pull request, so no branch rule may require its jobs. The
+release workflow is inert until its secrets are configured. The Release Build and Scheduled Guards jobs
+of CI — Required were added by W0-RECONCILE: wired and run locally; first GitHub run is W8's PR (Scheduled Guards: the first nightly
+or manual `full` run after W8).
+
+> **`CI / Required` is red wherever Native Contract Semantics runs (recorded by W0-RECONCILE,
+> 2026-09-27).** That required job runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`,
+> which exits 1 with `error: inventory generator changed; coordinated evidence regeneration is required`
+> at `ea093c9` and at W0-RECONCILE's head, so `CI / Required` fails on every run listed in the next
+> paragraph until an integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one
+> coordinated two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs
+> first in wave 8, after wave 7 is verified and before W8's pull request opens. Until it lands,
+> Native Contract Semantics stays red. Requiring the check is still right; expect it red until then.
+
+When Native Contract Semantics runs: it runs on every plan that sets `run_contract_semantics`, which
+`scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift source
+under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or its policy
+file. Force-full plans are every push to `main`, merge-queue run and nightly run; every `full`,
+`benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
+unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
+request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
+`AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
+lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
+outside `scripts/ci/` (the AGENTS.md §16 table and `scripts/ci/plan.py` have the complete rule).
 
 ---
 
@@ -127,21 +153,37 @@ After the workflow uploads the build:
 
 ## Branch protection & required status checks
 
-After pushing the PR workflow, configure branch protection to gate merges:
+Configure branch protection so that one check gates merges:
 
 1. Go to **Settings → Branches → Add rule** for `main`.
 2. Enable:
    - **Require status checks to pass before merging**
    - **Require branches to be up to date before merging**
-3. Add these checks (type the exact job name from `.github/workflows/pr.yml`):
-   - `Build & Test`
-   - `Lint`
+3. Require exactly one status check: `CI / Required`.
+   This is job `required` of workflow **CI — Required** (`.github/workflows/pr-v2.yml`). The job's
+   name is an expression that renders as `CI / Required` on `pull_request` and `merge_group` events
+   (other events render it as `CI Full / Required` or `CI Affected / Required`, which no branch rule
+   needs). It runs with `if: always()` and fails unless every job the plan selected succeeded and
+   every job it did not select was skipped, so the Packages, App & UI, Release Build and other
+   jobs need no rule of their own. Do not add `Build & Test` or `Lint`: those are jobs of the manual `pr.yml`
+   fallback and never report on a pull request, so requiring them would block every merge.
+
+   Until `contracts/native-ios/v1` is re-pinned, this one check is red on every run that selects
+   Native Contract Semantics (see the note in the [Overview](#overview)): that job fails with
+   `inventory generator changed`, and `CI / Required` fails with it. The re-pin is planned as
+   W8-CONTRACT-REPIN, first in wave 8 and before W8's pull request opens.
 4. Enable **Require pull request reviews before merging** (recommended: 1 review).
 5. Enable **Do not allow bypassing the above settings** to prevent force-pushing around CI.
 
 ---
 
 ## Contract-drift monitoring
+
+> **Out of date (recorded by W0-RECONCILE, 2026-09-27):** the rest of this section describes a live-token
+> drift check. `.github/workflows/contract-drift.yml` today reads no secret and calls no live API: it
+> checks out the pinned public backend source and verifies the committed backend-owned contract bundle
+> against it. The contract lane is W7-CI-QUALITY's scope (CL-070). Do not run
+> `scripts/refresh-fixtures.sh` without `--check`.
 
 The **Contract Drift** workflow runs weekly and validates that live API responses still decode correctly with the current `Codable` models.
 

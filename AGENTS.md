@@ -73,8 +73,11 @@ Skills and MCP servers accelerate the work; they do not replace engineering judg
 
 ## 2. Current checkpoint and deferred release branch
 
-Before substantial work, fetch `origin/main` and record the exact current revision. Do not treat a
-dated SHA in a plan, audit, or prior PR as the development baseline.
+Before substantial work, record the exact revision of the v05 integration line
+(`s-tier-v05-integration`) you start from: that line is the development baseline (OD-01, below).
+Fetch `origin/main` only to check that it is already merged into that revision
+(`git merge-base --is-ancestor origin/main <revision>`). Do not treat a dated SHA in a plan, audit,
+or prior PR as the development baseline.
 
 Durable checkpoint decisions:
 
@@ -85,6 +88,17 @@ Durable checkpoint decisions:
 - Deferred iOS PR: `#117`
 - PR `#117` checkpoint head: `7bb9b5a88494027832cfe1553cc3c6c464702ab6`
 - A merged iOS or backend change proves source integration only. **Merged does not mean deployed.**
+
+### Line of truth (owner decision OD-01)
+
+- The v05 integration line (`s-tier-v05-integration`) is the line of truth for iOS work.
+- iOS `origin/main` at `7d5bcb9` (the 34 commits of the Codex "upgrade program") is merged into it
+  by a real `--no-ff` merge (W0-RECONCILE, 2026-09-27). The Codex code that came with it stays: the
+  WP-HARD-01 CI hardening (`pr-v2.yml`, `scripts/ci/plan.py`, `scripts/ci/required_gate.py`), the
+  SocialFeature Release fix `99c0e76`, and the DesignSystem touch-minima fixes `210b2b3` and `53acdf5`.
+- The Codex upgrade program is archived at `docs/archive/codex-upgrade-program/`. Its
+  `SUPERSEDED.md` maps every Codex package, finding and decision to the work that now owns it.
+  The program is not resumed: do not run its prompts, plans or evidence tooling.
 
 ### PR #117 is frozen
 
@@ -570,12 +584,13 @@ swift test --package-path Packages/<PackageName> --parallel
 
 Run affected dependents after shared API/behavior changes.
 
-Audited main CI package suites:
+The 19 local packages under `Packages/`:
 
 ```text
 Models CoreKit Networking Fixtures DesignSystem AIFeature AuthKit
 EngagementFeature LibraryFeature NotificationsFeature OnboardingFeature
 PaywallFeature Persistence QuizFeature ReaderFeature SettingsFeature SocialFeature
+SyncEngine AppFeature
 ```
 
 The Share and Action extension sources are a package of their own, outside
@@ -585,7 +600,85 @@ The Share and Action extension sources are a package of their own, outside
 swift test --package-path SharedExtensionKit --parallel
 ```
 
-Reinspect `.github/workflows/pr.yml`; it is authoritative.
+### CI: "CI — Required" is authoritative
+
+`.github/workflows/pr-v2.yml` (workflow **CI — Required**) is the authoritative CI. Its aggregate
+job `required` reports the one status check `CI / Required` on pull requests and in the merge
+queue; `scripts/ci/required_gate.py` fails it unless every job the plan selected succeeded and every
+job it did not select was skipped. `.github/workflows/pr.yml` (**Legacy CI — Manual Fallback**) runs
+only on manual dispatch: it never runs on a pull request and nothing may depend on it. The planner
+(`scripts/ci/plan.py`) selects packages and lanes per change; push, schedule, merge-queue and `full`
+runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
+
+| Job in `pr-v2.yml` | Runs when | Guard scripts and checks it runs |
+|---|---|---|
+| Plan | Every run, including docs-only plans; required | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`, `scripts/ci/check_repository.py`, `scripts/concurrency-ratchet.sh`, `scripts/design-lint.sh`, `scripts/accessibility-custom-actions.sh` |
+| Native Contract Semantics | The plan sets `run_contract_semantics`: every force-full plan (push to `main`, merge queue, schedule, `full`/`benchmark`/`clean` dispatch, the `ci-full` label, or a change that forces a full plan, such as an `AGENTS.md` edit), and any change to Swift source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or to the verifier or its policy file; required | `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`, whose output must be the exact pass line, then the pinned inventory counts (83 operations / 92 producers / 29 matrix rows / 92 relations) and the verifier's policy digest. **Fails at this revision; see below.** |
+| Lint | The plan sets `run_lint`: every force-full plan and any change to a `.swift` file; required | Pinned, checksum-verified SwiftLint `swiftlint lint --strict --no-cache` over the whole checkout |
+| Packages (sharded) | The plan selects package tests; required | `swift test` for each selected package under `Packages/` |
+| App & UI | The plan sets `run_app_build` or `run_ui_tests`; required | Debug app build and the selected XCUITests; with `run_app_build` also `scripts/verify-wp-dev-01-compile-boundaries.sh` and the `SharedExtensionKit` suite |
+| Release Build | The plan sets `run_app_build` (always on push, schedule, merge-queue and `full`/`benchmark`/`clean` runs); required | `xcodebuild build -configuration Release -destination 'generic/platform=iOS'` with signing off and the committed `Secrets.example.xcconfig` values (no secret), then a check that `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and in the `ChapterflowWidgets`, `NotificationContent`, `ShareExtension` and `ActionExtension` extensions (`NotificationService` has no catalog by design) |
+| Scheduled Guards | Nightly schedule and manual `full` dispatch only, never on a pull request; required on those runs | `scripts/perf-budget.sh`, `scripts/l10n-verify.sh` (which runs `scripts/l10n-extract.sh`), `scripts/xcui-concurrency-ratchet.sh`, `scripts/release-package-warnings.sh` |
+| CI / Required (job `required`) | Every run (`if: ${{ always() }}`), after every job above | `scripts/ci/required_gate.py`: re-plans from the event and fails unless every job the plan selected succeeded and every job it did not select was skipped. This is the one status check branch protection requires |
+
+**Not yet run on GitHub.** W0-RECONCILE added the Release Build job, the three ratchet steps and the
+`test_*.py` discovery in Plan, and the Scheduled Guards job (and, in Contract Drift, the
+`scripts/contracts/test_compare_native_contract_surface.py` step and the `!cancelled()` canary
+conditions). Nothing is pushed before W8 (OD-02), so each is wired and run locally, and its first
+GitHub run is W8's PR. Scheduled Guards never runs on a pull request: its first GitHub run is the
+first nightly or manual `full` run after W8.
+
+**Native Contract Semantics is red, so `CI / Required` is red on every run that selects it.**
+`python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` exits 1 with
+`error: inventory generator changed; coordinated evidence regeneration is required` at `ea093c9`
+and at this revision (checked locally by W0-RECONCILE, 2026-09-27), so every run listed in the next
+paragraph fails `CI / Required` until an integrator re-pins `contracts/native-ios/v1`. The re-pin is
+planned as one coordinated two-repository regeneration owned by a gated package,
+W8-CONTRACT-REPIN, which runs first in wave 8, after wave 7 is verified and before W8's pull
+request opens. Until it lands, Native Contract Semantics stays red.
+
+When Native Contract Semantics runs: every plan that sets `run_contract_semantics` runs it, and
+`scripts/ci/plan.py` sets it on every force-full plan plus any pull request that changes Swift
+source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or
+its policy file. Force-full plans are every push to `main`, merge-queue run and nightly run; every
+`full`, `benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
+unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
+request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
+`AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
+lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
+outside `scripts/ci/` (`path_forces_full` and the unknown-path rule in `create_plan` are the
+complete list).
+
+At this revision `scripts/l10n-verify.sh` fails (re-extraction changes the app and widget catalogs;
+the same drift exists at `ea093c9`), so expect Scheduled Guards to fail until the catalogs are
+regenerated.
+
+`scripts/release-package-warnings.sh` builds each local package (and `SharedExtensionKit`) as the
+root of a Release build for `generic/platform=iOS`, so `#if canImport(UIKit)` code is compiled, and
+fails when a package's warning count exceeds `scripts/release-package-warnings-baseline.txt`. It
+counts nothing outside that configuration and no test target. It takes about 16 minutes on a local
+Mac, which is why it is scheduled rather than run on every pull request.
+
+`.github/workflows/contract-drift.yml` is not part of `CI / Required`. It runs on pull requests that
+touch contract paths, weekly and on manual dispatch, and runs the `scripts/contracts/test_*.py`
+modules, `scripts/verify-backend-contract-provenance.sh`, `scripts/test-backend-contract-provenance.sh`
+and `scripts/refresh-fixtures.sh --check`. At this revision two of those modules fail:
+`test_verify_ios_incremental_contract_drift.py` (97 failures and 45 errors of 162 tests, most
+raising "inventory generator changed") and `test_compare_native_contract_surface.py` (1 failure of
+12 tests: semantic finding count 15, expected 14). Both give the same results at `ea093c9`. Contract
+Drift already ran `test_verify_ios_incremental_contract_drift.py` at `ea093c9`, so it was failing
+there too; `test_compare_native_contract_surface.py` ran in no workflow at `ea093c9` and is newly
+wired here. Expect Contract Drift to fail on every run until they are repaired (reported to the
+owner for routing to W7-CI-QUALITY). The three `scripts/contracts/test_*.py` steps run with
+`if: ${{ !cancelled() }}`, so each runs whatever the others did; the steps after them
+(`scripts/refresh-fixtures.sh --check` and the Models, Networking and SocialFeature suites) keep the
+default condition and are skipped while a canary module fails.
+
+Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
+`scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,
+W7-CI-QUALITY), `l10n-pseudo-run.sh` (interactive) and `verify-wp-id-01a-identity-boundaries.sh`.
+`scripts/tests/test_ci_guard_inventory.py` fails when a `scripts/*.sh` is neither wired nor listed,
+or when a `test_*.py` under `scripts/` runs in no pull-request workflow.
 
 ### App build
 

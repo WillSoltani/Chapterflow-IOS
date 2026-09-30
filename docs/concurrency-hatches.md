@@ -295,6 +295,7 @@ measured below. The criterion's own words ask for the count trend to be
 exists and is correct, but **no workflow runs it**, so the *CI* half is not met.
 That gap is named — with what it would take to close it — under *Known gap*
 below, and is not counted as delivered here.
+(Update 2026-09-27: W0-RECONCILE wired the lane into CI; see *Known gap* below.)
 
 - Counted set: `46` (measured, non-comment). Every one has a row in this file.
   Verify with `scripts/concurrency-ratchet.sh --print` and the tables above.
@@ -432,41 +433,26 @@ one thing this package must not do. The real choice is whether snapshot-recordin
 rather than production source, and it belongs to whoever owns the snapshot
 tooling.
 
-### Known gap, not closed here
+### Known gap: now wired (W0-RECONCILE, 2026-09-27)
 
-**No GitHub Actions workflow runs this ratchet.** Acceptance 1 asks for a "CI
-grep lane"; `scripts/concurrency-ratchet.sh` is invoked by no workflow, so the
-lane catches a new hatch only when a person or an agent runs it.
+This section used to record that no workflow ran this ratchet (4 of the 15 `scripts/*.sh` were wired
+at `e833198`; that table is in git history). At W0-RECONCILE's head:
 
-What is true about the rest of `scripts/`, measured rather than generalised —
-of its 15 shell scripts, **4 are wired into workflows and 11 are not**:
+- `scripts/concurrency-ratchet.sh` is the "Concurrency escape-hatch ratchet" step of the **Plan** job
+  in `.github/workflows/pr-v2.yml` (CI — Required). The Plan job runs on every CI — Required run,
+  docs-only plans included, and `scripts/ci/required_gate.py` fails the `CI / Required` check when
+  that job does not succeed.
+- `scripts/xcui-concurrency-ratchet.sh` is a step of the **Scheduled Guards** job, which runs on the
+  nightly schedule and on a manual `full` dispatch, never on a pull request.
+- `scripts/tests/test_ci_guard_inventory.py` fails if either step is removed
+  (`test_cheap_ratchets_are_required_steps`, `test_every_guard_script_is_wired_or_declared_manual`),
+  and fails on any `scripts/*.sh` that is neither wired nor listed, with a reason and an owner, in
+  `scripts/ci/guard-inventory.json`.
 
-| | Scripts |
-|---|---|
-| **Wired today** | `verify-wp-dev-01-compile-boundaries.sh` (`.github/workflows/pr.yml:167`, again at `pr-v2.yml:551`), `verify-backend-contract-provenance.sh` (`contract-drift.yml:86`), `test-backend-contract-provenance.sh` (`contract-drift.yml:90`), `refresh-fixtures.sh --check` (`contract-drift.yml:131`) |
-| **Not wired** | `concurrency-ratchet.sh`, `design-lint.sh`, `perf-budget.sh`, `xcui-concurrency-ratchet.sh`, `accessibility-matrix.sh`, `accessibility-custom-actions.sh`, `ipad-ui-lane.sh`, `l10n-verify.sh`, `l10n-extract.sh`, `l10n-pseudo-run.sh`, `verify-wp-id-01a-identity-boundaries.sh` |
-
-So the accurate statement is narrower than "no guard script in `scripts/` is
-wired": **no lint or ratchet guard is wired, while the compile-boundary and
-contract-provenance guards are** — routinely, as single `run:` steps. Wiring
-this ratchet is therefore *not* a repo-wide decision affecting eight scripts.
-It is one `run:` line beside an already-wired sibling.
-
-The concrete follow-up, named so it can be done in one edit: in
-`.github/workflows/pr.yml`, job `build-and-test`, add a step after
-*Verify WP-DEV-01 non-Debug compile boundaries* (`:163`–`:167`) —
-
-```yaml
-      - name: Concurrency escape-hatch ratchet
-        shell: bash
-        run: scripts/concurrency-ratchet.sh
-```
-
-— and the mirror of it in `pr-v2.yml` beside its copy of that step at `:551`.
-The script needs no toolchain, no simulator and no secrets; it greps and exits.
-
-It is not done in this package because `.github/` is outside this package's
-write roots, which is the whole reason — the earlier claim that this was a
-"repo-wide wiring decision affecting eight or more scripts" was false, and
-resting a deferral on something the repository contradicts is worse than the
-deferral itself. Acceptance 1 is reported **MET-EXCEPT-CI** accordingly.
+The CI half of Acceptance 1 is therefore wired at that head and run locally. The Plan step's first
+GitHub run is W8's PR; the Scheduled Guards step's is the first nightly or manual `full` run after W8.
+The baseline stays
+`scripts/concurrency-hatches-baseline.txt`, a file edited by hand: the script has no mode that
+rewrites it. When the count falls it prints the command that lowers the baseline
+(`echo <count> > scripts/concurrency-hatches-baseline.txt`). Nothing in the script stops a change
+that raises the file; only review catches that.
