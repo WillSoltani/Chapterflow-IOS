@@ -273,7 +273,7 @@ public final class AudioPlayerModel {
     }
 
     // `togglePlayPause()`, `seek(to:)`, `skipForward()` and `skipBackward()`
-    // live in `AudioPlayerModel+Transport.swift` (this file is at its 600-line
+    // live in `AudioPlayerModel+AudioSession.swift` (this file is at its 600-line
     // budget); they write none of this model's published state.
 
     public func setRate(_ newRate: Float) async {
