@@ -169,39 +169,40 @@ struct ReadingFlowAudioEntryTests {
             .appending(path: "Sources/AppFeature")
     }
 
-    // MARK: - The reader cover inherits the player
+    // MARK: - The reader cover receives the player
 
     /// `ReadingFlowView` reads the player from the environment instead of taking
-    /// a new initializer argument, which is only sound while `AppRootView`
-    /// injects it ABOVE the `.fullScreenCover` that builds the reader. A source
-    /// pin, because an environment object missing at runtime is found by no
-    /// host test: the optional read would silently offer no narration.
-    @Test("the reader cover inherits the audio player from AppRootView's environment")
+    /// a new initializer argument. That is only sound where the reader cover
+    /// takes its environment from, and a presentation takes it from the place
+    /// its modifier sits — NOT from views nested inside that modifier.
+    /// `AppRootView` injects the player on the tab view INSIDE `.fullScreenCover`
+    /// (`:385`), so the cover does not receive it: the XCUI journey
+    /// `AudioListenJourneyTests` at `86c6be2` found no Listen control, and the
+    /// same journey passed once the line below was added (throwaway worktree,
+    /// W1-AUDIO-DOWNLOADS report).
+    ///
+    /// The line belongs to `AppRootView.swift`, which this package may not edit
+    /// this wave, so the missing injection is a KNOWN issue here. When the
+    /// integrator adds it, `withKnownIssue` fails ("known issue was not
+    /// recorded"): delete the wrapper in that commit and keep the expectation.
+    @Test("the reader cover receives the audio player (DEFERRED: one AppRootView line)")
     func readerCoverInheritsTheAudioPlayerEnvironment() throws {
         let sources = Self.appFeatureSources
         let root = try String(contentsOf: sources.appending(path: "AppRootView.swift"), encoding: .utf8)
-        // The cover that builds the reader, then the injection that precedes it
-        // in the same modifier chain (the view has other covers above it).
         let reader = try #require(root.range(of: "ReadingFlowView("))
-        let cover = try #require(root.range(of: ".fullScreenCover(", options: .backwards, range: root.startIndex..<reader.lowerBound))
-        // Same indentation as the cover: a modifier on the same chain, not the
-        // copy handed to the root mini-player inside its `safeAreaInset` closure.
-        let lineStart = try #require(root.range(of: "\n", options: .backwards, range: root.startIndex..<cover.lowerBound))
-        let indent = root[lineStart.upperBound..<cover.lowerBound]
-        #expect(!indent.isEmpty && indent.allSatisfy { $0 == " " })
-        let injection = try #require(
-            root.range(
-                of: "\n\(indent).environment(model.sessionCoordinator.audioPlayerModel)\n",
-                options: .backwards,
-                range: root.startIndex..<cover.lowerBound
-            ),
-            "no audio-player injection precedes the reader cover on its modifier chain"
-        )
-        let between = root[injection.upperBound..<cover.lowerBound]
-        #expect(between.count < 600, "the injection is not on the reader cover's modifier chain")
-        #expect(!between.contains("var body"), "the injection is in a different view")
+        let coverEnd = try #require(root.range(of: "#endif", range: reader.upperBound..<root.endIndex))
+        let coverContent = root[reader.lowerBound..<coverEnd.lowerBound]
 
         let flow = try String(contentsOf: sources.appending(path: "ReadingFlowView.swift"), encoding: .utf8)
         #expect(flow.contains("@Environment(AudioPlayerModel.self) private var audioPlayer"))
+
+        withKnownIssue(
+            "DEFERRED (CL-021): AppRootView.swift:414 needs .environment(model.sessionCoordinator.audioPlayerModel) on the ReadingFlowView inside the reader cover"
+        ) {
+            #expect(
+                coverContent.contains(".environment(model.sessionCoordinator.audioPlayerModel)"),
+                "the reader cover is built without the account's audio player"
+            )
+        }
     }
 }
