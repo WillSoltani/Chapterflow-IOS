@@ -2314,6 +2314,16 @@
         }
       }
     },
+    "Checking offline copy…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking offline copy…"
+          }
+        }
+      }
+    },
     "Checking what is stored on this device…" : {
       "localizations" : {
         "en" : {
@@ -2891,6 +2901,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't Load Quiz"
+          }
+        }
+      }
+    },
+    "Couldn't check this book's offline copy" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't check this book's offline copy"
           }
         }
       }
@@ -3806,6 +3826,16 @@
         }
       }
     },
+    "Download newly unlocked chapters" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download newly unlocked chapters"
+          }
+        }
+      }
+    },
     "Download over Wi-Fi only" : {
       "localizations" : {
         "en" : {
@@ -4504,6 +4534,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Finished chapter"
+          }
+        }
+      }
+    },
+    "First %lld of %lld chapters available offline" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First %1$lld of %2$lld chapters available offline"
           }
         }
       }
