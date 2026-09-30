@@ -52,16 +52,6 @@ public struct DownloadChapterCoverage: Sendable, Equatable {
     }
 }
 
-/// What a storage-cap pass did, so a screen can name what it removed (CL-088).
-public enum StorageCapOutcome: Sendable, Equatable {
-    /// Nothing needed removing, or no limit is set.
-    case withinLimit
-    /// These downloads were removed, oldest-completed first.
-    case evicted([DownloadedBookInfo])
-    /// The inventory could not be read, so nothing was measured or removed.
-    case unmeasured
-}
-
 /// The result of reading this account's verified inventory: measured, or not
 /// readable at all. Never an empty list standing in for "could not read".
 enum VerifiedInventoryRead: Sendable, Equatable {
@@ -395,5 +385,88 @@ extension BackgroundStore {
             try? fileStore.remove(named: name)
         }
         return adopted
+    }
+}
+
+// MARK: - Browse-cache prune (CL-136)
+
+/// The bounded time-to-live prune of the browse cache.
+///
+/// Opening a book caches its manifest, every chapter read and the quiz fetched,
+/// whether or not the book is ever downloaded, and before this pass nothing but
+/// an account erasure ever removed those rows: the account store grew with every
+/// book browsed. The pass removes a row only when ALL of these hold:
+///
+/// - it is a `CachedChapter`, a `CachedManifest`, or a `CachedQuizState` whose
+///   status is ``DownloadPayload/reclaimableQuizStatusRaw`` (a quiz holding the
+///   reader's unsubmitted answers is user work, and stays);
+/// - its book has no download record of any status (a download's payload is
+///   the download's own, reclaimed by delete and eviction, never by this pass);
+/// - its book is not one the caller spares (the book the audio player holds);
+/// - it was cached longer ago than ``timeToLive``.
+///
+/// It reads and deletes no other model, so annotations, notebook entries,
+/// reading state and pending mutations are out of its reach entirely. It runs
+/// when the account scope activates, before the feature models are installed,
+/// so no chapter of this account can be open in the reader while it runs.
+/// Each pass removes at most ``batchLimit`` rows of each kind; the rest wait
+/// for the next activation. The account store stays backed up: its outbox and
+/// user work cannot be rebuilt, so nothing here marks it excluded from backup.
+enum BrowseCachePrune {
+    static let timeToLive: TimeInterval = 30 * 24 * 60 * 60
+    static let batchLimit = 200
+}
+
+/// How many rows of each kind one prune pass removed.
+struct BrowseCachePruneResult: Sendable, Equatable {
+    let chapters: Int
+    let manifests: Int
+    let quizzes: Int
+}
+
+extension BackgroundStore {
+
+    /// One bounded pass of ``BrowseCachePrune`` for `userId`.
+    func pruneStaleBrowseCache(
+        userId: String,
+        cachedBefore cutoff: Date,
+        sparing spared: Set<String>,
+        limit: Int
+    ) throws -> BrowseCachePruneResult {
+        let uid = userId
+        let downloaded = try modelContext.fetch(
+            FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.userId == uid })
+        ).map(\.bookId)
+        let kept = Array(spared.union(downloaded))
+        let reclaimable = DownloadPayload.reclaimableQuizStatusRaw
+
+        var chapters = FetchDescriptor<CachedChapter>(predicate: #Predicate {
+            $0.userId == uid && $0.cachedAt < cutoff && !kept.contains($0.bookId)
+        })
+        chapters.fetchLimit = limit
+        var manifests = FetchDescriptor<CachedManifest>(predicate: #Predicate {
+            $0.userId == uid && $0.cachedAt < cutoff && !kept.contains($0.bookId)
+        })
+        manifests.fetchLimit = limit
+        var quizzes = FetchDescriptor<CachedQuizState>(predicate: #Predicate {
+            $0.userId == uid && $0.cachedAt < cutoff && $0.statusRaw == reclaimable
+                && !kept.contains($0.bookId)
+        })
+        quizzes.fetchLimit = limit
+
+        let staleChapters = try modelContext.fetch(chapters)
+        let staleManifests = try modelContext.fetch(manifests)
+        let staleQuizzes = try modelContext.fetch(quizzes)
+        staleChapters.forEach { modelContext.delete($0) }
+        staleManifests.forEach { modelContext.delete($0) }
+        staleQuizzes.forEach { modelContext.delete($0) }
+        if !(staleChapters.isEmpty && staleManifests.isEmpty && staleQuizzes.isEmpty) {
+            try modelContext.save()
+        }
+        return BrowseCachePruneResult(
+            chapters: staleChapters.count,
+            manifests: staleManifests.count,
+            quizzes: staleQuizzes.count
+        )
     }
 }

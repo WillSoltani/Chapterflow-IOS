@@ -349,3 +349,85 @@ struct DownloadBackgroundEventsTests {
         await sessionA.invalidate()
     }
 }
+
+// MARK: - W. The browse cache is pruned, user work never is (CL-136)
+
+@Suite("Browse-cache prune (CL-136)")
+@MainActor
+struct OfflineCachePruneTests {
+
+    private static let accountA = DownloadHarness.accountA
+    private static let browsed = "browsed-book"
+    private static let fresh = "fresh-book"
+    private static let listening = "listening-book"
+
+    @Test("activation prunes stale browse rows, never downloads, answered quizzes, user work or the held book")
+    func prunesStaleBrowseRowsButNeverDownloadsOrUserWork() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-prune-\(UUID().uuidString)")
+        try await DownloadStorageCapTests.seedOlderCompletedDownload(harness: harness)
+        let context = ModelContext(harness.resources.controller.container)
+        let stale = Date().addingTimeInterval(-(BrowseCachePrune.timeToLive + 86_400))
+        let recent = Date().addingTimeInterval(-86_400)
+        let uid = Self.accountA
+
+        func chapter(_ book: String, _ number: Int, _ at: Date) -> CachedChapter {
+            CachedChapter(
+                rowId: CachedChapter.makeRowId(userId: uid, bookId: book, number: number),
+                userId: uid, bookId: book, number: number, dataJSON: "{}", cachedAt: at
+            )
+        }
+        func quiz(_ book: String, _ number: Int, _ status: QuizCacheStatus) -> CachedQuizState {
+            CachedQuizState(
+                rowId: CachedQuizState.makeRowId(userId: uid, bookId: book, chapterNumber: number),
+                userId: uid, bookId: book, chapterNumber: number, dataJSON: "{}",
+                statusRaw: status.rawValue, cachedAt: stale
+            )
+        }
+        // Browsed, never downloaded, cached long ago: all three kinds go.
+        context.insert(chapter(Self.browsed, 1, stale))
+        context.insert(CachedManifest(
+            rowId: CachedManifest.makeRowId(userId: uid, bookId: Self.browsed),
+            userId: uid, bookId: Self.browsed, dataJSON: "{}", cachedAt: stale
+        ))
+        context.insert(quiz(Self.browsed, 1, .ready))
+        // The same book's answered quiz is user work waiting for the server.
+        context.insert(quiz(Self.browsed, 2, .draftPendingOnline))
+        // Cached inside the time to live, and the book the player holds.
+        context.insert(chapter(Self.fresh, 1, recent))
+        context.insert(chapter(Self.listening, 1, stale))
+        // User work on the pruned book, all of it old.
+        context.insert(CachedHighlight(
+            rowId: "\(uid):h1", userId: uid, bookId: Self.browsed, entryId: "h1", dataJSON: "{}", cachedAt: stale
+        ))
+        context.insert(CachedNotebookEntry(
+            rowId: "\(uid):n1", userId: uid, bookId: Self.browsed, entryId: "n1", typeRaw: "note",
+            dataJSON: "{}", cachedAt: stale
+        ))
+        context.insert(PendingMutation(userId: uid, kindRaw: "notebook", payloadJSON: "{}", createdAt: stale))
+        // The downloaded book's chapter is as old as the browsed one.
+        let downloadedRow = CachedChapter.makeRowId(
+            userId: uid, bookId: DownloadStorageCapTests.olderBookId, number: Fixtures.chapterEMHChapter.number
+        )
+        let downloadedChapter = try #require(try context.fetch(
+            FetchDescriptor<CachedChapter>(predicate: #Predicate { $0.rowId == downloadedRow })
+        ).first)
+        downloadedChapter.cachedAt = stale
+        try context.save()
+
+        await harness.manager.activateForSession(userId: uid) { Self.listening }
+
+        let check = ModelContext(harness.resources.controller.container)
+        let chapterBooks = Set(try check.fetch(FetchDescriptor<CachedChapter>()).map(\.bookId))
+        #expect(chapterBooks == [Self.fresh, Self.listening, DownloadStorageCapTests.olderBookId])
+        let manifestBooks = try check.fetch(FetchDescriptor<CachedManifest>()).map(\.bookId)
+        #expect(!manifestBooks.contains(Self.browsed), "a stale browse manifest survived")
+        let quizzes = try check.fetch(FetchDescriptor<CachedQuizState>())
+        #expect(quizzes.map(\.chapterNumber) == [2], "the prune took an answered quiz or left a stale one")
+        #expect(try check.fetchCount(FetchDescriptor<CachedHighlight>()) == 1)
+        #expect(try check.fetchCount(FetchDescriptor<CachedNotebookEntry>()) == 1)
+        #expect(try check.fetchCount(FetchDescriptor<PendingMutation>()) == 1)
+        #expect(await harness.manager.isDownloaded(
+            bookId: DownloadStorageCapTests.olderBookId, userId: uid
+        ), "the prune touched a downloaded book")
+    }
+}

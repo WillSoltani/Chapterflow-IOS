@@ -156,7 +156,8 @@ extension DownloadManager {
     /// background-session events for this account (CL-023), remember which
     /// book the audio player holds (eviction never takes it, CL-088), and
     /// enforce the storage limit (CL-087) — a limit lowered while this account
-    /// was signed out, or never enforced by an older build, holds from here.
+    /// was signed out, or never enforced by an older build, holds from here —
+    /// and prune the stale browse cache (CL-136).
     public func activateForSession(
         userId: String,
         audioHeldBook: @escaping @MainActor @Sendable () -> String?
@@ -166,6 +167,28 @@ extension DownloadManager {
         isClaimingBackgroundEvents = true
         claimBackgroundEvents()
         await enforceStorageCap(userId: userId)
+        await pruneStaleBrowseCache(userId: userId)
+    }
+
+    /// One bounded pass of ``BrowseCachePrune`` (CL-136), sparing the book the
+    /// audio player holds. `nil` when the manager is not active or the store
+    /// threw: nothing was measured, and nothing is claimed as removed.
+    @discardableResult
+    func pruneStaleBrowseCache(userId: String, now: Date = Date()) async -> BrowseCachePruneResult? {
+        guard lifecycleState == .active else { return nil }
+        let held = await audioHeldBook?()
+        let bg = BackgroundStore(modelContainer: container)
+        do {
+            return try await bg.pruneStaleBrowseCache(
+                userId: userId,
+                cachedBefore: now.addingTimeInterval(-BrowseCachePrune.timeToLive),
+                sparing: held.map { [$0] } ?? [],
+                limit: BrowseCachePrune.batchLimit
+            )
+        } catch {
+            logger.error("Browse-cache prune failed: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     func claimBackgroundEvents() {
