@@ -1140,7 +1140,7 @@ emitted fewer certificates than runs × certifying classes, fails there.
 | `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in all four runs — Ask presented every time here (AX-02-F5, whose ledger is where the count for this revision is stated, did not fire) |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
-| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
+| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 (at `47eb0fb`: the deferred reader-cover wiring) | — | — | — |
 | `AccessibilityRuleSelfTests` | the ten rules | 32 tests, all passing | — | — | — |
 | `AccessibilityExactnessSelfTests` | keys, the AX5 check, the ledger guards | 11 tests, all passing | — | — | — |
 
@@ -1154,6 +1154,16 @@ run then made four (187.5 s; 4 min 50 s wall), also 47 tests with 1 skipped and
 0 failures. Both invocations ended on their own post-condition line:
 `3/3 run(s), 9 certificate(s), exit 0` and `1/1 run(s), 3 certificate(s),
 exit 0`. No run restarted its test runner.
+
+**Re-run at `47eb0fb` (W1-AUDIO-DOWNLOADS; defaults only, one run — not the
+stability or reduced passes above).** `scripts/accessibility-matrix.sh` on a
+clean tree at `47eb0fb` executed 47 tests with 1 skipped
+(`AccessibilityAudioMatrixTests`, now naming the remaining reason under
+AX-02-F2: the reader cover does not yet receive the audio player) and 0
+failures, and ended `1/1 run(s), 3 certificate(s), exit 0`. The three
+certifying classes kept their verdicts and routed-defect counts (catalog 20,
+reading 21 with 4 not certified, review 0). The commit after `47eb0fb` changes
+this page only.
 
 The two abuse cases, re-run at this revision, still refuse before anything is
 built: `--repeat` → exit 2 in 0 s, `--repeat --reduced` → exit 2 in 0 s,
