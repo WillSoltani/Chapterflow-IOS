@@ -171,6 +171,9 @@ public struct MiniPlayerBar: View {
                 // needs no branch of its own.
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 44, height: 44)
+                // The frame is the target, not just the glyph (measured 11×15 pt
+                // by the accessibility matrix without it).
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
