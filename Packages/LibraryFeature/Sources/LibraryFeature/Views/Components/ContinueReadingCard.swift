@@ -72,7 +72,9 @@ public struct ContinueReadingCard: View {
         }
     }
 
-    private var titleText: Text {
+    /// The visible title: the catalog's title, or the neutral label for a book
+    /// the catalog does not list (an empty title is never drawn).
+    var titleText: Text {
         book.isUntitled ? Text("Book in progress") : Text(book.title)
     }
 

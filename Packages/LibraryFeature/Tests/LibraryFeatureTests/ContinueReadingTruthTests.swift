@@ -3,6 +3,7 @@ import Testing
 import CoreKit
 import Models
 import Networking
+import SwiftUI
 @testable import LibraryFeature
 
 /// Continue Reading keeps every book the server reports and never draws a
@@ -80,6 +81,23 @@ struct ContinueReadingTruthTests {
         card.onTap()
         #expect(opened == ["b-unlisted"])
         #expect(card.accessibilityLabel == "Book in progress, chapter 3")
+    }
+
+    @Test("an untitled Continue Reading card draws the neutral label, never an empty title")
+    func untitledCardDrawsNeutralTitle() throws {
+        let row = try #require(try Self.deployedProgress().progress.first)
+        let untitled = BookCatalogItem.progressOnly(bookId: row.bookId)
+        #expect(untitled.isUntitled)
+
+        let card = ContinueReadingCard(book: untitled, progress: row, onTap: {})
+        // The visible title is the localized neutral label, the same key the
+        // VoiceOver title resolves; the raw (empty) catalog title is never drawn.
+        #expect(card.titleText == Text("Book in progress"))
+        #expect(card.titleText != Text(untitled.title), "the empty catalog title must not be drawn")
+
+        // A listed book still draws its own title.
+        let listed = ContinueReadingCard(book: Self.listedBook, progress: row, onTap: {})
+        #expect(listed.titleText == Text(Self.listedBook.title))
     }
 
     @Test("with no catalog at all, the reader's books still appear")
