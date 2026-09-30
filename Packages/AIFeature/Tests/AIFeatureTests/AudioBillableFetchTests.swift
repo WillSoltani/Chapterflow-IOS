@@ -104,6 +104,64 @@ struct AudioBillableFetchTests {
         await player.stopForSessionBoundary()
     }
 
+    // MARK: - I: a new plan starts at its own position, not the last chapter's
+
+    @Test("loading another chapter does not inherit the previous chapter's position toward the prefetch threshold")
+    func loadingAnotherChapterDoesNotInheritListeningPosition() async throws {
+        let fixture = try AudioTransportFixtures.silentPlan(segmentDurations: [90, 90])
+        defer { fixture.cleanUp() }
+        let repository = CountingAudioPlanRepository(plan: fixture.plan)
+        let player = AudioPlayer(repository: repository)
+
+        // Chapter 1 played well past half: its successor was earned.
+        try await player.loadChapter(bookId: Self.bookId, chapterNumber: 1)
+        await player.seek(to: 170)
+
+        // The listener taps Listen on chapter 3 instead, from its start. What
+        // `AudioPlayerModel.play` runs right after the load must not buy
+        // chapter 4: not a second of chapter 3 has been heard.
+        try await player.loadChapter(bookId: Self.bookId, chapterNumber: 3)
+        #expect(await player.savedGlobalTimeForTest == 0, "the new chapter kept the old chapter's position")
+        await player.prefetchNextChapter()
+        #expect(await repository.fetches(chapter: 4) == 0, "chapter 4 was bought on chapter 1's listening")
+
+        // Earned in chapter 3 itself, it is bought once.
+        await player.seek(to: 100)
+        await player.prefetchNextChapter()
+        #expect(await repository.fetches(chapter: 4) == 1)
+
+        await player.stopForSessionBoundary()
+    }
+
+    @Test("an auto-advance does not buy the chapter after next until the new chapter's threshold")
+    func autoAdvanceDoesNotPrefetchBeforeNewChapterThreshold() async throws {
+        let fixture = try AudioTransportFixtures.silentPlan(segmentDurations: [90, 90])
+        defer { fixture.cleanUp() }
+        let repository = CountingAudioPlanRepository(plan: fixture.plan)
+        let player = AudioPlayer(repository: repository)
+
+        try await player.loadChapter(bookId: Self.bookId, chapterNumber: 1)
+        await player.seek(to: 175)
+        await player.prefetchNextChapter()
+        #expect(await repository.fetches(chapter: 2) == 1)
+
+        // Chapter 1 ends and chapter 2 (already held) starts from its top.
+        await player.handleChapterEndForTest()
+        #expect(await player.currentState.plan?.chapterNumber == 2)
+        // The chained prefetch the advance spawns, and the one the model runs:
+        // neither may buy chapter 3 on chapter 1's final position.
+        await player.prefetchNextChapter()
+        for _ in 0..<500 { await Task.yield() }
+        #expect(await repository.fetches(chapter: 3) == 0, "chapter 3 was bought on chapter 1's listening")
+
+        // Past chapter 2's own threshold it is bought once.
+        await player.seek(to: 100)
+        await player.prefetchNextChapter()
+        #expect(await repository.fetches(chapter: 3) == 1)
+
+        await player.stopForSessionBoundary()
+    }
+
     // MARK: - J: automatic paths never repeat a plan GET inside 60 s
 
     @Test("automatic paths never refetch the same plan within 60 s")

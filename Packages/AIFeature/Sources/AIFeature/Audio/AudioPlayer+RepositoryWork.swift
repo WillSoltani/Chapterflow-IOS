@@ -43,6 +43,7 @@ extension AudioPlayer {
             chapterEndReported = false
             let hints = next.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
+            currentGlobalTime = 0 // the finished chapter's end must not earn the next prefetch (CL-083)
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             emit(.planLoaded(next, timeline))
@@ -575,7 +576,8 @@ extension AudioPlayer {
         // Build timeline from server hints (updated with real durations as assets load).
         let hints = newPlan.segments.map { $0.durationSeconds ?? 60.0 }
         timeline = AudioTimeline(durations: hints)
-
+        // A new plan starts at 0 (then `startAt`), never at the previous plan's position (CL-083).
+        currentGlobalTime = 0
         await rebuildQueue(from: 0, localOffset: 0)
         guard acceptsSessionWork else { return }
 
