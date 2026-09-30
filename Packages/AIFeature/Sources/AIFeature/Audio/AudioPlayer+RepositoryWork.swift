@@ -374,8 +374,9 @@ extension AudioPlayer {
     // has been removed, together with the `AudioRepository.downloadSegment` it
     // was the only caller of. It had no caller in production (AGENTS §3), and it
     // wrote audio assets into storage owned by `DownloadManager` — the single
-    // owner that enforces the storage cap, LRU eviction, the Wi-Fi-only policy
-    // and the records the Settings storage figure is computed from. Files
+    // owner that enforces the storage cap, its oldest-completed-first eviction,
+    // the Wi-Fi-only policy and the records the Settings storage figure is
+    // computed from. Files
     // written around that owner cannot be counted, evicted or deleted by it.
     //
     // Playing what that owner downloaded is closed by WP-AUDIO-OFFLINE-01, and

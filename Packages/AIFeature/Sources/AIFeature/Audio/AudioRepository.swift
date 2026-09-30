@@ -23,9 +23,9 @@ public protocol AudioRepository: Sendable {
     /// been REMOVED (AGENTS §3): its only caller was `AudioPlayer.downloadChapter`,
     /// which this package deleted because nothing in production reached it and
     /// because it wrote audio assets into storage owned by `DownloadManager` —
-    /// the single owner that enforces the storage cap, LRU eviction, the
-    /// Wi-Fi-only policy and the records the Settings storage figure is computed
-    /// from. Reading a file that owner put on disk is safe; writing one around it
+    /// the single owner that enforces the storage cap, its oldest-completed-first
+    /// eviction, the Wi-Fi-only policy and the records the Settings storage
+    /// figure is computed from. Reading a file that owner put on disk is safe; writing one around it
     /// is not, so only the read survives.
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL?
 

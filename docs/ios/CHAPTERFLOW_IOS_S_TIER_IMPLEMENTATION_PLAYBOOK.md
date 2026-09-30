@@ -7941,7 +7941,7 @@ swiftlint lint --strict
 - Production Book Detail receives a required downloading capability and current AccountContext; Download never no-ops behind nil/default values.
 - Background URLSession task identifiers map to persistent domain records and reattach after suspension, termination, reboot, and system completion callback.
 - Manifest, chapters, quizzes, and audio segments validate responses and commit progress atomically; cancellation/resume and partial completion are deterministic.
-- Storage cap, Wi-Fi-only policy, disk-full, protected data, URL expiry, and LRU eviction are user-visible and safe.
+- Storage cap, Wi-Fi-only policy, disk-full, protected data, URL expiry, and oldest-completed-first eviction (by completion time, never the book the audio player holds) are user-visible and safe.
 - Downloaded content is usable offline only for the owning account and is purged/retained according to account policy.
 
 **Root cause.**
@@ -8142,7 +8142,7 @@ swiftlint lint --strict
 - Download state-machine and persistent task mapping tests.
 - Background URLSession delegate restoration tests using injected session/fixtures where possible plus physical-device kill/reboot validation.
 - Disk full, low storage, protected data, Wi-Fi/cellular, cancellation, duplicate start, URL expiry, checksum/MIME/status tests.
-- Account migration/purge and storage cap/LRU tests.
+- Account migration/purge and storage cap/eviction-order tests.
 - Offline reader/audio integration tests.
 
 **Commands**
@@ -15146,7 +15146,7 @@ These are likely ownership areas from the audited revision, not a blind edit lis
 - Production Book Detail receives a required downloading capability and current AccountContext; Download never no-ops behind nil/default values.
 - Background URLSession task identifiers map to persistent domain records and reattach after suspension, termination, reboot, and system completion callback.
 - Manifest, chapters, quizzes, and audio segments validate responses and commit progress atomically; cancellation/resume and partial completion are deterministic.
-- Storage cap, Wi-Fi-only policy, disk-full, protected data, URL expiry, and LRU eviction are user-visible and safe.
+- Storage cap, Wi-Fi-only policy, disk-full, protected data, URL expiry, and oldest-completed-first eviction (by completion time, never the book the audio player holds) are user-visible and safe.
 - Downloaded content is usable offline only for the owning account and is purged/retained according to account policy.
 
 ## Technical requirements
@@ -15265,7 +15265,7 @@ Before editing:
 - Download state-machine and persistent task mapping tests.
 - Background URLSession delegate restoration tests using injected session/fixtures where possible plus physical-device kill/reboot validation.
 - Disk full, low storage, protected data, Wi-Fi/cellular, cancellation, duplicate start, URL expiry, checksum/MIME/status tests.
-- Account migration/purge and storage cap/LRU tests.
+- Account migration/purge and storage cap/eviction-order tests.
 - Offline reader/audio integration tests.
 
 ## Commands
