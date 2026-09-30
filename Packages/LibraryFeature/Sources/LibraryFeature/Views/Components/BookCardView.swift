@@ -137,18 +137,25 @@ public struct BookCardView: View {
     }
 
     private func progressRow(_ p: ProgressOverviewItem) -> some View {
-        HStack(spacing: .cfSpacing4) {
-            switch progressCaption(p) {
-            case let .completedOfTotal(completed, total, fraction):
+        let caption = progressCaption(p)
+        return HStack(spacing: .cfSpacing4) {
+            if case let .completedOfTotal(_, _, fraction) = caption {
                 ProgressRingView(progress: fraction, size: 16, lineWidth: 2)
-                Text("\(completed) of \(total) ch.")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-            case let .currentChapter(number):
-                Text("Ch. \(number)")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfSecondaryLabel)
             }
+            // One styled label for both captions, so the row keeps the single
+            // caption-font site it had before the unknown-total case existed.
+            progressLabel(caption)
+                .font(.cfCaption)
+                .foregroundStyle(Color.cfSecondaryLabel)
+        }
+    }
+
+    private func progressLabel(_ caption: ProgressCaption) -> Text {
+        switch caption {
+        case let .completedOfTotal(completed, total, _):
+            Text("\(completed) of \(total) ch.")
+        case let .currentChapter(number):
+            Text("Ch. \(number)")
         }
     }
 
