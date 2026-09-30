@@ -364,7 +364,11 @@ struct SettingsModelTests {
         #expect(!signedOut)
     }
 
-    @Test("missing account-scoped download provider stays empty without legacy fallback")
+    /// Without a provider nothing was measured: the row says it could not read
+    /// the downloads, never "no downloads, 0 bytes" (CL-089). The model has no
+    /// delete API to exercise any more — nothing in production called it
+    /// (CL-024); deleting is the Downloads screen's.
+    @Test("missing account-scoped download provider is unreadable, not an empty zero-byte inventory")
     @MainActor
     func missingDownloadProviderFailsClosed() async throws {
         let prefs = AppPreferences(defaults: UserDefaults(suiteName: "test.settings.dlall"))
@@ -377,9 +381,8 @@ struct SettingsModelTests {
         )
 
         await model.load()
-        model.deleteAllDownloads()
-        #expect(model.downloadedFiles.isEmpty)
-        #expect(model.totalDownloadBytes == 0)
+        #expect(model.downloadsInventory == .unavailable)
+        #expect(model.downloadsInventory.totalBytes == nil)
     }
 }
 

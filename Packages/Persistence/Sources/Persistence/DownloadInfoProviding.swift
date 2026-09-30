@@ -58,6 +58,20 @@ public enum DownloadInventoryReading: Sendable, Equatable {
     case unavailable
 }
 
+/// What a storage-cap pass did, so a screen can name what it removed (CL-088).
+///
+/// Declared here, beside the protocol, so the Settings screens — which hold an
+/// `any DownloadInfoProviding`, never the download manager — can ask for the
+/// limit to be enforced and read the answer (CL-087).
+public enum StorageCapOutcome: Sendable, Equatable {
+    /// Nothing needed removing, or no limit is set.
+    case withinLimit
+    /// These downloads were removed, oldest-completed first.
+    case evicted([DownloadedBookInfo])
+    /// The inventory could not be read, so nothing was measured or removed.
+    case unmeasured
+}
+
 /// Exposes read-only download inventory and deletion for UI/Settings layers
 /// that don't need the full `DownloadManager` (no network dependency).
 public protocol DownloadInfoProviding: AnyObject, Sendable {
@@ -79,6 +93,9 @@ public protocol DownloadInfoProviding: AnyObject, Sendable {
     /// ``storedDownloads(userId:)`` as a measurement: the rows, or
     /// `unavailable` when they could not be read. One inventory pass.
     func readStoredDownloads(userId: String) async -> DownloadInventoryReading
+    /// The storage limit in preferences just changed: enforce it now and say
+    /// what that removed (CL-087, CL-088).
+    func storageLimitDidChange(userId: String) async -> StorageCapOutcome
 }
 
 public extension DownloadInfoProviding {
@@ -87,5 +104,11 @@ public extension DownloadInfoProviding {
     /// itself and answers `unavailable` when it cannot read.
     func readStoredDownloads(userId: String) async -> DownloadInventoryReading {
         .measured(await storedDownloads(userId: userId))
+    }
+
+    /// A provider that enforces no limit of its own measured nothing and
+    /// removed nothing. `DownloadManager` implements this itself.
+    func storageLimitDidChange(userId: String) async -> StorageCapOutcome {
+        .unmeasured
     }
 }
