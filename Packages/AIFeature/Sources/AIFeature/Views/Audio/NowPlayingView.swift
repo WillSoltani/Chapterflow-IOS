@@ -6,13 +6,14 @@ import Persistence
 /// Full-screen Now Playing view for the audio narration player.
 ///
 /// Shows artwork, chapter info, gapless scrubber, transport controls,
-/// speed, sleep timer, and AirPlay. Presented as a sheet from the
-/// ``MiniPlayerBar``.
+/// speed, sleep timer, and AirPlay. Presented full screen from the
+/// ``MiniPlayerBar`` — in the tab shell and inside the reader.
 public struct NowPlayingView: View {
 
     // MARK: - Dependencies
 
     @Environment(AudioPlayerModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
 
     // MARK: - Local state
 
@@ -32,8 +33,8 @@ public struct NowPlayingView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    // Drag handle
-                    dragHandle
+                    // The way out (see `closeButton`).
+                    closeButton
 
                     // Artwork
                     artworkSection
@@ -97,12 +98,29 @@ public struct NowPlayingView: View {
             .ignoresSafeArea()
     }
 
-    private var dragHandle: some View {
-        Capsule()
-            .fill(Color.cfTertiaryLabel.opacity(0.4))
-            .frame(width: 36, height: 4)
-            .padding(.top, .cfSpacing12)
-            .accessibilityHidden(true)
+    /// Closes Now Playing.
+    ///
+    /// This screen is a full-screen cover, which no swipe dismisses, and it
+    /// used to draw a sheet's drag handle in place of a control — so a listener
+    /// who opened it (from the reader too, since CL-021) had no way back to the
+    /// app. The handle promised a gesture that did not exist; this button is
+    /// the way out it implied.
+    private var closeButton: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.cfHeadline)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Now Playing")
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.top, .cfSpacing8)
     }
 
     private var artworkSection: some View {

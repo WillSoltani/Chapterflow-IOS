@@ -344,19 +344,29 @@ final class SessionPrivateGraph {
                 }
             )
         )
-        audioPlayerModel = AudioPlayerModel(player: audioPlayer, preferences: preferences)
 
+        // Built before the player so the player's single "offer Listen"
+        // predicate (invariant 12) can read the server-confirmed entitlement.
         let storeKitService = StoreKitService(
             apiClient: client,
             config: StoreKitConfig.from(config),
             accountBinding: Self.storeKitAccountBinding(for: context)
         )
         self.storeKitService = storeKitService
-        entitlementService = EntitlementService(
+        let entitlementService = EntitlementService(
             storeKitService: storeKitService,
             apiClient: client,
             storeKitConfig: StoreKitConfig.from(config),
             store: keyValueStore
+        )
+        self.entitlementService = entitlementService
+        // No audio session is touched here (CL-020): the model takes it on the
+        // first accepted play. Listen is offered only to a server-confirmed Pro
+        // account — `isPro` is false until the backend says otherwise.
+        audioPlayerModel = AudioPlayerModel(
+            player: audioPlayer,
+            preferences: preferences,
+            offersListen: { [weak entitlementService] in entitlementService?.isPro ?? false }
         )
 
         #if os(iOS)

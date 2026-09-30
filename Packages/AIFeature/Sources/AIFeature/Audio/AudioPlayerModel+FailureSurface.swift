@@ -41,7 +41,9 @@ extension AudioPlayerModel {
     /// Whether there is a request a retry could replay. Drives whether the
     /// failure surfaces offer "Try again" at all: a button that provably cannot
     /// do anything is worse than no button (AGENTS §3).
-    public var canRetryPlayback: Bool { lastPlayRequest != nil }
+    /// Never after ``AudioPlayerPhase/requiresPro``: the server refused the
+    /// account, and a retry would only re-send a billable request it refuses.
+    public var canRetryPlayback: Bool { lastPlayRequest != nil && phase != .requiresPro }
 
     /// Where the audio in the queue is coming from (WP-AUDIO-OFFLINE-01).
     ///

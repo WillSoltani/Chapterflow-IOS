@@ -32,12 +32,22 @@ public enum AudioPlayerPhase: Sendable, Equatable {
     /// Never reported as "not downloaded": telling someone to download a book
     /// they already downloaded hides that something was removed.
     case offlineIncompleteDownload
+    /// The server refused narration for this account.
+    ///
+    /// The plan route answers 403 `pro_required` to anyone whose server-side
+    /// plan is not Pro (`audio/route.ts:385-388`). `ErrorEnvelope` maps every
+    /// 403 to `.forbidden` and the code is lost, but on this route the only
+    /// other 403 is `account_deleted`, which no signed-in listener can reach.
+    /// It is a statement, not a load failure (invariant 11): the listener is
+    /// told narration needs Pro, and no "Try again" re-sends a billable request
+    /// the server has already refused.
+    case requiresPro
     case error(String)
 
     /// Whether this phase is a failure the user is being asked to act on.
     public var isFailure: Bool {
         switch self {
-        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .error:
+        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .requiresPro, .error:
             return true
         case .idle, .loading, .ready, .recovering:
             return false
@@ -71,6 +81,8 @@ public enum AudioPlayerPhase: Sendable, Equatable {
             return "You're offline. Download this book to listen without a connection."
         case .offlineIncompleteDownload:
             return "Part of this download is missing. Download the book again to listen offline."
+        case .requiresPro:
+            return "Listening to chapters is part of ChapterFlow Pro."
         case .error(let message):
             return message.isEmpty ? "Audio couldn't be played." : message
         }
@@ -86,6 +98,8 @@ public enum AudioPlayerPhase: Sendable, Equatable {
             return "wifi.slash"
         case .offlineIncompleteDownload, .error:
             return "exclamationmark.triangle"
+        case .requiresPro:
+            return "lock.fill"
         }
     }
 
@@ -104,7 +118,7 @@ public enum AudioPlayerPhase: Sendable, Equatable {
         // turn "you're offline" into an instruction the listener can act on.
         if let load = error as? AudioChapterLoadFailure {
             guard isConnectivityFailure(load.underlying) else {
-                return .error(load.underlying.localizedDescription)
+                return forFailure(load.underlying)
             }
             switch load.absence {
             case .notDownloaded: return .offlineNotDownloaded
@@ -116,7 +130,16 @@ public enum AudioPlayerPhase: Sendable, Equatable {
             case .undetermined: return .offline
             }
         }
-        return isConnectivityFailure(error) ? .offline : .error(error.localizedDescription)
+        if isConnectivityFailure(error) { return .offline }
+        // The plan route's Pro gate (see ``requiresPro``). Matched with a
+        // `default` arm so an `AppError` case another package adds compiles.
+        if let appError = error as? AppError {
+            switch appError {
+            case .forbidden: return .requiresPro
+            default: break
+            }
+        }
+        return .error(error.localizedDescription)
     }
 
     /// Whether this error means "the device could not reach the server", as
