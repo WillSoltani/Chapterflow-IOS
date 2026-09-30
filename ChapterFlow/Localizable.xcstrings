@@ -1682,6 +1682,16 @@
         }
       }
     },
+    "Book in progress" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Book in progress"
+          }
+        }
+      }
+    },
     "Book reading preferences" : {
       "localizations" : {
         "en" : {
@@ -2941,6 +2951,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't load the shop."
+          }
+        }
+      }
+    },
+    "Couldn't refresh. Showing books from the last update." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh. Showing books from the last update."
           }
         }
       }
