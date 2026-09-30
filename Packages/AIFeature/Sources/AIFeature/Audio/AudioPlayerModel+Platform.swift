@@ -105,9 +105,16 @@ extension AudioPlayerModel {
 
         #if canImport(UIKit)
         if let artwork = makeArtworkImage(emoji: plan.coverEmoji, colorHex: plan.coverColor) {
+            // `@Sendable`, and that is load-bearing: MediaPlayer calls this
+            // handler on its own queue (`_onQueue_pushNowPlayingInfoAndRetry`).
+            // Written as a plain closure inside this `@MainActor` extension it
+            // was inferred main-actor isolated, and the Swift 6 runtime check
+            // trapped (SIGTRAP in `dispatch_assert_queue`) the first time a
+            // plan loaded — measured in the XCUI Listen journey. It only hands
+            // back an image rendered above, on the main actor.
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
                 boundsSize: CGSize(width: 600, height: 600)
-            ) { _ in artwork }
+            ) { @Sendable _ in artwork }
         }
         #endif
 
