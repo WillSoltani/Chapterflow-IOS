@@ -99,12 +99,7 @@ struct OwnProfileTests {
     func initialsFromTwoWords() {
         let profile = OwnProfile(
             userId: "u1", displayName: "Alice Reader",
-            avatarUrl: nil, avatarEmoji: nil,
-            tier: .analyst, tierProgress: 0.5,
-            currentStreak: 7, longestStreak: 10,
-            booksFinished: 3, flowPoints: 100,
-            equippedFrame: nil, equippedTheme: nil,
-            badgeCount: 2, joinedAt: nil
+            avatarUrl: nil, avatarEmoji: nil
         )
         #expect(profile.initials == "AR")
     }
@@ -113,12 +108,7 @@ struct OwnProfileTests {
     func initialsFromSingleWord() {
         let profile = OwnProfile(
             userId: "u2", displayName: "Alice",
-            avatarUrl: nil, avatarEmoji: nil,
-            tier: .reader, tierProgress: nil,
-            currentStreak: 0, longestStreak: 0,
-            booksFinished: 0, flowPoints: 0,
-            equippedFrame: nil, equippedTheme: nil,
-            badgeCount: 0, joinedAt: nil
+            avatarUrl: nil, avatarEmoji: nil
         )
         #expect(profile.initials == "A")
     }
@@ -127,12 +117,7 @@ struct OwnProfileTests {
     func initialsNilDisplayName() {
         let profile = OwnProfile(
             userId: "u3", displayName: nil,
-            avatarUrl: nil, avatarEmoji: nil,
-            tier: .reader, tierProgress: nil,
-            currentStreak: 0, longestStreak: 0,
-            booksFinished: 0, flowPoints: 0,
-            equippedFrame: nil, equippedTheme: nil,
-            badgeCount: 0, joinedAt: nil
+            avatarUrl: nil, avatarEmoji: nil
         )
         #expect(profile.initials == "?")
     }
@@ -154,23 +139,19 @@ struct OwnProfileTests {
         """.data(using: .utf8)!
         let response = try JSONDecoder().decode(OwnProfileResponse.self, from: json)
         #expect(response.profile.userId == "user-123")
-        #expect(response.profile.tier == .analyst)
-        #expect(response.profile.currentStreak == 14)
+        #expect(response.profile.displayName == "Alice")
+        #expect(response.profile.avatarEmoji == "📚")
+        // The tier and streak this body carries are not read: figures come
+        // only from their own routes (DeployedShapeContractTests, target A).
     }
 
-    @Test("OwnProfileResponse tolerates unknown tier in nested profile")
-    func profileResponseToleratesUnknownTier() throws {
-        let json = """
-        {
-          "profile": {
-            "userId": "user-xyz", "displayName": "Future User",
-            "tier": "transcendent", "currentStreak": 0, "longestStreak": 0,
-            "booksFinished": 0, "flowPoints": 0, "badgeCount": 0
-          }
-        }
-        """.data(using: .utf8)!
-        let response = try JSONDecoder().decode(OwnProfileResponse.self, from: json)
-        if case .unknown(let raw) = response.profile.tier {
+    /// Moved from the profile body to the route that owns the tier
+    /// (`GET /book/me/tier`): an unknown tier name is preserved, never crashes.
+    @Test("the tier route tolerates an unknown tier name")
+    func tierRouteToleratesUnknownTier() throws {
+        let json = #"{"currentTier":"transcendent","loopsCompleted":0,"tiers":[]}"#.data(using: .utf8)!
+        let response = try JSONDecoder().decode(ProfileTierStatResponse.self, from: json)
+        if case .unknown(let raw) = response.currentTier {
             #expect(raw == "transcendent")
         } else {
             Issue.record("Expected .unknown tier")
@@ -260,9 +241,20 @@ struct FakeSocialRepositoryTests {
         let repo = FakeSocialRepository(error: .offline)
         var caughtCount = 0
         do { _ = try await repo.getMyProfile() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
-        do { _ = try await repo.getMyBadges() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.getMyBadgeAwards() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         do { _ = try await repo.updateSettings(UpdateSettingsBody()) } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         do { _ = try await repo.getPublicProfile(userId: "any") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        #expect(caughtCount == 4)
+    }
+
+    @Test("forced error propagates from the profile figure lanes")
+    func forcedErrorPropagatesFigureLanes() async {
+        let repo = FakeSocialRepository(error: .offline)
+        var caughtCount = 0
+        do { _ = try await repo.getMyCurrentStreak() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.getMyBooksCompleted() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.getMyFlowPointsBalance() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.getMyTier() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         #expect(caughtCount == 4)
     }
 

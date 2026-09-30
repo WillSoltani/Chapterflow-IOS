@@ -10,12 +10,6 @@ extension OwnProfile {
         displayName: "Alice Reader",
         avatarUrl: nil,
         avatarEmoji: nil,
-        tier: .analyst,
-        tierProgress: 0.65,
-        currentStreak: 14,
-        longestStreak: 21,
-        booksFinished: 7,
-        flowPoints: 4_200,
         equippedFrame: CosmeticItem(
             itemId: "frame-gold-wave",
             name: "Gold Wave",
@@ -28,7 +22,6 @@ extension OwnProfile {
             itemType: .profileTheme,
             rarity: "uncommon"
         ),
-        badgeCount: 8,
         joinedAt: "2024-01-01T00:00:00Z",
         privacySettings: .default
     )
@@ -38,15 +31,6 @@ extension OwnProfile {
         displayName: "Bob",
         avatarUrl: nil,
         avatarEmoji: "📚",
-        tier: .reader,
-        tierProgress: 0.20,
-        currentStreak: 3,
-        longestStreak: 7,
-        booksFinished: 1,
-        flowPoints: 200,
-        equippedFrame: nil,
-        equippedTheme: nil,
-        badgeCount: 1,
         joinedAt: "2024-06-01T00:00:00Z"
     )
 
@@ -55,21 +39,26 @@ extension OwnProfile {
         displayName: "Carol Luminary",
         avatarUrl: nil,
         avatarEmoji: "✨",
-        tier: .luminary,
-        tierProgress: 0.95,
-        currentStreak: 365,
-        longestStreak: 365,
-        booksFinished: 42,
-        flowPoints: 99_999,
         equippedFrame: CosmeticItem(
             itemId: "frame-stellar",
             name: "Stellar",
             itemType: .avatarFrame,
             rarity: "legendary"
         ),
-        equippedTheme: nil,
-        badgeCount: 30,
         joinedAt: "2023-01-01T00:00:00Z"
+    )
+}
+
+// MARK: - ProfileStats preview fixtures
+
+extension ProfileStats {
+    /// Every lane answered (the figures ``OwnProfile/preview`` used to carry).
+    public static let preview = ProfileStats(
+        currentStreak: 14,
+        booksFinished: 7,
+        flowPoints: 4_200,
+        tier: .analyst,
+        badgeCount: 8
     )
 }
 

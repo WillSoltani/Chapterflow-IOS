@@ -1,25 +1,18 @@
-/// The authenticated user's full profile, returned by `GET /book/me/profile`.
+/// The authenticated reader's own profile identity, from `GET /book/me/profile`.
 ///
-/// Includes social identity, engagement stats, and the currently equipped
-/// cosmetics from the inventory — everything the profile screen needs in a single
-/// API round-trip.
+/// Identity only: the account id, the display name and the avatar. The route
+/// sends no tier, streak, books, Flow Points or badge figure
+/// (`me/profile/route.ts:272-293`), so this type has no place for one and
+/// cannot invent one (CR1-thin-feature-correctness-01). The Profile tab reads
+/// each figure from the route that owns it (``ProfileStats``).
 public struct OwnProfile: Codable, Sendable, Equatable {
     public let userId: String
     public let displayName: String?
     public let avatarUrl: String?
     /// An emoji chosen as the user's avatar (e.g. "📚"). Takes precedence over initials.
     public let avatarEmoji: String?
-    public let tier: ProfileTier
-    /// 0…1 fraction of progress toward the next tier.
-    public let tierProgress: Double?
-    public let currentStreak: Int
-    public let longestStreak: Int
-    public let booksFinished: Int
-    public let flowPoints: Int
     public let equippedFrame: CosmeticItem?
     public let equippedTheme: CosmeticItem?
-    /// Total number of badges the user has earned.
-    public let badgeCount: Int
     /// ISO-8601 timestamp when the account was created.
     public let joinedAt: String?
     /// The user's privacy preferences (P7.8). `nil` when the server hasn't returned
@@ -31,31 +24,17 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         displayName: String?,
         avatarUrl: String?,
         avatarEmoji: String?,
-        tier: ProfileTier,
-        tierProgress: Double?,
-        currentStreak: Int,
-        longestStreak: Int,
-        booksFinished: Int,
-        flowPoints: Int,
-        equippedFrame: CosmeticItem?,
-        equippedTheme: CosmeticItem?,
-        badgeCount: Int,
-        joinedAt: String?,
+        equippedFrame: CosmeticItem? = nil,
+        equippedTheme: CosmeticItem? = nil,
+        joinedAt: String? = nil,
         privacySettings: PrivacySettings? = nil
     ) {
         self.userId = userId
         self.displayName = displayName
         self.avatarUrl = avatarUrl
         self.avatarEmoji = avatarEmoji
-        self.tier = tier
-        self.tierProgress = tierProgress
-        self.currentStreak = currentStreak
-        self.longestStreak = longestStreak
-        self.booksFinished = booksFinished
-        self.flowPoints = flowPoints
         self.equippedFrame = equippedFrame
         self.equippedTheme = equippedTheme
-        self.badgeCount = badgeCount
         self.joinedAt = joinedAt
         self.privacySettings = privacySettings
     }
@@ -68,14 +47,12 @@ public struct OwnProfile: Codable, Sendable, Equatable {
     }
 
     // MARK: - Wire-shape tolerance (contract reconciliation)
-    // Only `userId` is required; stats default to 0 (the profile screen
-    // overlays live stats from the dashboard/streak/points endpoints).
+    // Only `userId` is required. Stat keys in a body are ignored: a figure is
+    // stated only from its own route, never from this one.
 
     private enum WireKeys: String, CodingKey {
         case userId, displayName, avatarUrl, avatarEmoji
-        case tier, tierProgress, currentStreak, longestStreak
-        case booksFinished, flowPoints, equippedFrame, equippedTheme
-        case badgeCount, joinedAt, privacySettings
+        case equippedFrame, equippedTheme, joinedAt, privacySettings
     }
 
     public init(from decoder: any Decoder) throws {
@@ -84,15 +61,8 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         displayName = c.decodeFirst(String.self, keys: [.displayName])
         avatarUrl = c.decodeFirst(String.self, keys: [.avatarUrl])
         avatarEmoji = c.decodeFirst(String.self, keys: [.avatarEmoji])
-        tier = c.decodeFirst(ProfileTier.self, keys: [.tier]) ?? .reader
-        tierProgress = c.decodeFirst(Double.self, keys: [.tierProgress])
-        currentStreak = c.decodeFirst(Int.self, keys: [.currentStreak]) ?? 0
-        longestStreak = c.decodeFirst(Int.self, keys: [.longestStreak]) ?? 0
-        booksFinished = c.decodeFirst(Int.self, keys: [.booksFinished]) ?? 0
-        flowPoints = c.decodeFirst(Int.self, keys: [.flowPoints]) ?? 0
         equippedFrame = c.decodeFirst(CosmeticItem.self, keys: [.equippedFrame])
         equippedTheme = c.decodeFirst(CosmeticItem.self, keys: [.equippedTheme])
-        badgeCount = c.decodeFirst(Int.self, keys: [.badgeCount]) ?? 0
         joinedAt = c.decodeFirst(String.self, keys: [.joinedAt])
         privacySettings = c.decodeFirst(PrivacySettings.self, keys: [.privacySettings])
     }
@@ -102,12 +72,16 @@ public struct OwnProfile: Codable, Sendable, Equatable {
 ///
 /// ## Wire-shape tolerance (contract reconciliation)
 /// The deployed route returns `{profile: <settings>|null, identity: {sub,
-/// displayName, …}, inferredLocation, updatedAt}` — the `profile` object is
-/// the user's PROFILE SETTINGS (may be null for a fresh account), and the
-/// canonical identity lives under `identity`. When the canonical
-/// `{profile: OwnProfile}` shape doesn't decode, this adapter synthesizes the
-/// profile from `identity.sub` + whatever settings exist; stats default to 0
-/// and are overlaid from the engagement endpoints by the profile screen.
+/// displayName, …}, inferredLocation, updatedAt}` (`me/profile/route.ts:272-293`).
+/// The `profile` object is the user's PROFILE SETTINGS (null for a fresh
+/// account) and the account identity lives under `identity`, whose `sub` is
+/// required: a body without it fails to decode (fail-closed, pinned by
+/// `BackendOwnedAuthorityContractTests`). The legacy canonical
+/// `{profile: {userId, …}}` shape still decodes its identity fields.
+///
+/// In EVERY shape the result is identity only. No tier, streak, books, points
+/// or badge figure is read or synthesized here; ``ProfileStats`` carries them
+/// from their own routes.
 public struct OwnProfileResponse: Codable, Sendable {
     public let profile: OwnProfile
 
@@ -126,7 +100,7 @@ public struct OwnProfileResponse: Codable, Sendable {
             self.profile = canonical
             return
         }
-        // Deployed: synthesize from identity + optional settings.
+        // Deployed: identity + optional settings.
         let identity = try root.nestedContainer(keyedBy: IdentityK.self, forKey: .identity)
         let sub = try identity.decode(String.self, forKey: .sub)
         let identityName = ((try? identity.decodeIfPresent(String.self, forKey: .displayName)) ?? nil)
@@ -142,18 +116,8 @@ public struct OwnProfileResponse: Codable, Sendable {
             },
             avatarEmoji: settings.flatMap {
                 ((try? $0.decodeIfPresent(String.self, forKey: .avatarEmoji)) ?? nil)
-            },
-            tier: .reader,
-            tierProgress: nil,
-            currentStreak: 0,
-            longestStreak: 0,
-            booksFinished: 0,
-            flowPoints: 0,
-            equippedFrame: nil,
-            equippedTheme: nil,
-            badgeCount: 0,
-            joinedAt: nil,
-            privacySettings: nil)
+            }
+        )
     }
 
     public func encode(to encoder: any Encoder) throws {

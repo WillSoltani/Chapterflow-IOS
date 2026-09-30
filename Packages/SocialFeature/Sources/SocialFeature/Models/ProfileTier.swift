@@ -9,10 +9,24 @@ public enum ProfileTier: Sendable, Equatable {
     case synthesizer
     case polymath
     case luminary
-    /// A tier the client does not recognise. Treat as `.reader`; never crash.
+    /// A tier the client does not recognise. Never crash on it. The own-profile
+    /// header draws no badge for it (``isRecognised``); it is never shown there
+    /// as "Reader".
     case unknown(String)
 
+    /// Whether this is one of the five tiers the server defines
+    /// (`reader|analyst|synthesizer|polymath|luminary`, `tier-repo.ts:27-75`).
+    /// A badge is drawn only for a recognised tier the server sent.
+    public var isRecognised: Bool {
+        if case .unknown = self { return false }
+        return true
+    }
+
     /// A localised display label suitable for profile badges and cards.
+    ///
+    /// `.unknown` still answers "Reader" here because `PublicProfileView`
+    /// (W2-SOCIAL-SURFACES) reads it; the own-profile header never asks for the
+    /// label of an unrecognised tier.
     public var displayLabel: String {
         switch self {
         case .reader:       return "Reader"

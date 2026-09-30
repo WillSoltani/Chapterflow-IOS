@@ -13,11 +13,39 @@ public protocol SocialRepository: Sendable {
 
     // MARK: - Own profile
 
-    /// Fetches the authenticated user's full profile including engagement stats.
+    /// Fetches the authenticated user's profile identity (id, name, avatar).
+    ///
+    /// Maps to `GET /book/me/profile`. Carries no figure: each Profile figure
+    /// has its own read below (``ProfileStats``).
     func getMyProfile() async throws -> OwnProfile
 
-    /// Fetches all badges earned by the authenticated user.
-    func getMyBadges() async throws -> [BadgeItem]
+    // MARK: - Own profile figures (one route each; `nil` = unknown, never 0)
+
+    /// The badges lane: the number of `awards` and the earned awards to preview.
+    ///
+    /// Maps to `GET /book/me/badges`.
+    func getMyBadgeAwards() async throws -> ProfileBadgeAwards
+
+    /// `currentStreak`, or `nil` when the body has no integer for it.
+    ///
+    /// Maps to `GET /book/me/streak`.
+    func getMyCurrentStreak() async throws -> Int?
+
+    /// `summary.booksCompleted`, or `nil` when the body has no integer for it.
+    ///
+    /// Maps to `GET /book/me/progress`.
+    func getMyBooksCompleted() async throws -> Int?
+
+    /// `summary.balance`, or `nil` when the body has no integer for it.
+    ///
+    /// Maps to `GET /book/me/flow-points`.
+    func getMyFlowPointsBalance() async throws -> Int?
+
+    /// `currentTier` as the server named it (unknown names preserved), or
+    /// `nil` when the body has none.
+    ///
+    /// Maps to `GET /book/me/tier` (`Endpoints.postTier()`, which issues GET).
+    func getMyTier() async throws -> ProfileTier?
 
     /// Persists editable profile fields and returns the refreshed profile.
     ///

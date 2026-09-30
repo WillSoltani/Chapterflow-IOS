@@ -134,15 +134,19 @@ public struct ProfileView: View {
     private func loadedScrollView(profile: OwnProfile) -> some View {
         ScrollView {
             VStack(spacing: .cfSpacing24) {
+                if let notice = model.loadNotice {
+                    loadNoticeBanner(notice)
+                }
+
                 profileHeader(profile: profile)
-                statsGrid(profile: profile)
+                statsGrid
 
                 if profile.equippedFrame != nil || profile.equippedTheme != nil {
                     cosmeticsSection(profile: profile)
                 }
 
-                if !model.badges.isEmpty || profile.badgeCount > 0 {
-                    badgesSection(profile: profile)
+                if let badgeCount = model.stats.badgeCount, !model.badges.isEmpty || badgeCount > 0 {
+                    badgesSection(badgeCount: badgeCount)
                 }
 
                 Divider()
@@ -186,11 +190,21 @@ public struct ProfileView: View {
                     .font(.cfTitle2)
                     .foregroundStyle(Color.cfLabel)
 
-                tierBadge(profile.tier)
+                if let tier = Self.badgeTier(model.stats.tier) {
+                    tierBadge(tier)
+                }
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, .cfSpacing8)
+    }
+
+    /// The tier the header draws a badge for, or `nil` for no badge
+    /// (invariant 4): only a tier the server sent AND this app recognises. An
+    /// absent or unrecognised tier is never drawn, and never drawn as "Reader".
+    static func badgeTier(_ tier: ProfileTier?) -> ProfileTier? {
+        guard let tier, tier.isRecognised else { return nil }
+        return tier
     }
 
     private func tierBadge(_ tier: ProfileTier) -> some View {
@@ -208,26 +222,51 @@ public struct ProfileView: View {
 
     // MARK: - Stats grid
 
-    private func statsGrid(profile: OwnProfile) -> some View {
-        HStack(spacing: .cfSpacing8) {
-            // The social profile's own figure, read-only. The route to the
-            // streak screen is the Streak entry, which never shows this number.
-            ProfileStatItemView(
-                icon: "🔥",
-                value: "\(profile.currentStreak)",
-                label: "Streak"
-            )
-            ProfileStatItemView(
-                icon: "📚",
-                value: "\(profile.booksFinished)",
-                label: "Books"
-            )
-            ProfileStatItemView(
-                icon: "⚡",
-                value: Self.formatPoints(profile.flowPoints),
-                label: "Points"
-            )
+    private var statsGrid: some View {
+        let tiles = Self.statTiles(for: model.stats)
+        return HStack(spacing: .cfSpacing8) {
+            // Read-only figures, each from its own route; unknown until that
+            // route answers with an integer. The route to the streak screen is
+            // the Streak entry (``ProfileEngagementEntries``), which never
+            // shows this number, so this card is not a button or a link.
+            ForEach(tiles.indices, id: \.self) { index in
+                tiles[index]
+            }
         }
+    }
+
+    /// The three figure cards for `stats`, in order: streak, books, points.
+    /// Internal so a test can read what each card states.
+    static func statTiles(for stats: ProfileStats) -> [ProfileStatItemView] {
+        [
+            ProfileStatItemView(icon: "🔥", count: stats.currentStreak, label: "Streak"),
+            ProfileStatItemView(icon: "📚", count: stats.booksFinished, label: "Books"),
+            ProfileStatItemView(icon: "⚡", count: stats.flowPoints, label: "Points", format: formatPoints),
+        ]
+    }
+
+    // MARK: - Load notice
+
+    /// Non-blocking: part of a profile that is on screen could not be loaded
+    /// or refreshed. Everything already loaded stays where it is.
+    private func loadNoticeBanner(_ reason: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Text("Some of your profile couldn't be loaded. Pull down to try again.")
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfLabel)
+                Text(reason)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.cfSpacing12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Cosmetics section
@@ -277,21 +316,22 @@ public struct ProfileView: View {
 
     // MARK: - Badges section
 
-    private func badgesSection(profile: OwnProfile) -> some View {
+    /// Drawn only once the badges route answered with its `awards` count.
+    private func badgesSection(badgeCount: Int) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
             HStack {
                 Text("Badges")
                     .font(.cfSubheadline)
                     .foregroundStyle(Color.cfSecondaryLabel)
                 Spacer()
-                Text("\(profile.badgeCount)")
+                Text("\(badgeCount)")
                     .font(.cfCaption)
                     .foregroundStyle(Color.cfTertiaryLabel)
             }
 
             BadgePreviewView(
                 badges: model.badges,
-                badgeCount: profile.badgeCount
+                badgeCount: badgeCount
             )
         }
     }

@@ -161,9 +161,7 @@ struct FakeSocialRepositoryPrivacyTests {
         let initial = PrivacySettings(showStreak: true, leaderboardOptIn: true)
         let profile = OwnProfile(
             userId: "u1", displayName: "Test", avatarUrl: nil, avatarEmoji: nil,
-            tier: .reader, tierProgress: nil, currentStreak: 0, longestStreak: 0,
-            booksFinished: 0, flowPoints: 0, equippedFrame: nil, equippedTheme: nil,
-            badgeCount: 0, joinedAt: nil, privacySettings: initial
+            privacySettings: initial
         )
         let repo = FakeSocialRepository(profile: profile)
         // PATCH only display name — privacy should be untouched.

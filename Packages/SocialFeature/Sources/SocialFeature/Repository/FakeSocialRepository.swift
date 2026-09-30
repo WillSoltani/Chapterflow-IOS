@@ -12,6 +12,9 @@ public actor FakeSocialRepository: SocialRepository {
 
     private var profile: OwnProfile
     private var badges: [BadgeItem]
+    /// The figures each Profile lane answers with; a `nil` field answers `nil`
+    /// (the route sent no integer for it).
+    private var stats: ProfileStats
     private var publicProfiles: [String: PublicProfile]
     private var pairs: [ReadingPair]
     private var gifts: [String: Gift]
@@ -75,6 +78,7 @@ public actor FakeSocialRepository: SocialRepository {
     public init(
         profile: OwnProfile = OwnProfile.preview,
         badges: [BadgeItem] = BadgeItem.previewList,
+        stats: ProfileStats = .preview,
         publicProfiles: [String: PublicProfile] = [:],
         pairs: [ReadingPair] = [],
         gifts: [String: Gift] = [:],
@@ -87,6 +91,7 @@ public actor FakeSocialRepository: SocialRepository {
     ) {
         self.profile = profile
         self.badges = badges
+        self.stats = stats
         self.publicProfiles = publicProfiles
         self.pairs = pairs
         self.gifts = gifts
@@ -107,9 +112,29 @@ public actor FakeSocialRepository: SocialRepository {
         return profile
     }
 
-    public func getMyBadges() async throws -> [BadgeItem] {
+    public func getMyBadgeAwards() async throws -> ProfileBadgeAwards {
         if let err = forcedError { throw err }
-        return badges
+        return ProfileBadgeAwards(count: stats.badgeCount, earned: badges.filter(\.isEarned))
+    }
+
+    public func getMyCurrentStreak() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.currentStreak
+    }
+
+    public func getMyBooksCompleted() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.booksFinished
+    }
+
+    public func getMyFlowPointsBalance() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.flowPoints
+    }
+
+    public func getMyTier() async throws -> ProfileTier? {
+        if let err = forcedError { throw err }
+        return stats.tier
     }
 
     public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
@@ -120,15 +145,8 @@ public actor FakeSocialRepository: SocialRepository {
             displayName: body.displayName ?? profile.displayName,
             avatarUrl: profile.avatarUrl,
             avatarEmoji: body.avatarEmoji ?? profile.avatarEmoji,
-            tier: profile.tier,
-            tierProgress: profile.tierProgress,
-            currentStreak: profile.currentStreak,
-            longestStreak: profile.longestStreak,
-            booksFinished: profile.booksFinished,
-            flowPoints: profile.flowPoints,
             equippedFrame: profile.equippedFrame,
             equippedTheme: profile.equippedTheme,
-            badgeCount: profile.badgeCount,
             joinedAt: profile.joinedAt,
             privacySettings: body.privacySettings ?? profile.privacySettings
         )

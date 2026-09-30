@@ -56,9 +56,33 @@ public actor LiveSocialRepository: SocialRepository {
         return response.profile
     }
 
-    public func getMyBadges() async throws -> [BadgeItem] {
-        let response: BadgesResponse = try await client.send(Endpoints.getBadges())
-        return response.badges
+    // MARK: - Own profile figures
+
+    public func getMyBadgeAwards() async throws -> ProfileBadgeAwards {
+        let response: ProfileBadgeAwardsResponse = try await client.send(Endpoints.getBadges())
+        return response.awards
+    }
+
+    public func getMyCurrentStreak() async throws -> Int? {
+        let response: ProfileStreakStatResponse = try await client.send(Endpoints.getStreak())
+        return response.currentStreak
+    }
+
+    public func getMyBooksCompleted() async throws -> Int? {
+        let response: ProfileBooksStatResponse = try await client.send(Endpoints.getProgressOverview())
+        return response.booksCompleted
+    }
+
+    public func getMyFlowPointsBalance() async throws -> Int? {
+        let response: ProfileFlowPointsStatResponse = try await client.send(Endpoints.getFlowPoints())
+        return response.balance
+    }
+
+    public func getMyTier() async throws -> ProfileTier? {
+        // `postTier()` issues GET /book/me/tier despite its name; the symbol is
+        // an inventory producer and keeps it.
+        let response: ProfileTierStatResponse = try await client.send(try Endpoints.postTier())
+        return response.currentTier
     }
 
     public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
