@@ -101,27 +101,38 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
 
     // MARK: - Chapter loading
 
+    /// The chapter with the progress it opened with. With no measured progress
+    /// (cached without it, and offline) there is nothing honest to put in
+    /// `ChapterResponse.progress`, so this throws ``AppError/offline``; the
+    /// reader opens through ``openChapter(bookId:n:mode:)`` and reads it cached.
     public func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
+        let opened = try await openChapter(bookId: bookId, n: n, mode: mode)
+        guard let progress = opened.progress else {
+            guard let server = await opened.serverProgress?.value else { throw AppError.offline }
+            return ChapterResponse(chapter: opened.chapter, progress: server)
+        }
+        return ChapterResponse(chapter: opened.chapter, progress: progress)
+    }
+
+    public func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen {
         let ticket = try workPermit.begin()
         // Cache-first: serve any cached chapter immediately.
         if let cached = try loadCachedChapter(bookId: bookId, n: n) {
-            if isConnected() {
-                Task {
-                    try? await fetchAndCacheChapter(
-                        bookId: bookId,
-                        n: n,
-                        mode: mode,
-                        ticket: ticket
-                    )
-                }
-            }
-            return cached
+            // Online, the open's one chapter GET revalidates in the background;
+            // its progress is handed to the reader instead of being discarded.
+            let serverProgress: Task<BookProgress?, Never>? = isConnected() ? Task {
+                try? await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket).progress
+            } : nil
+            return ReaderChapterOpen(chapter: cached.chapter, progress: cached.progress, serverProgress: serverProgress)
         }
         guard isConnected() else { throw AppError.offline }
-        return try await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket)
+        let response = try await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket)
+        return ReaderChapterOpen(chapter: response.chapter, progress: response.progress)
     }
 
-    private func loadCachedChapter(bookId: String, n: Int) throws -> ChapterResponse? {
+    /// The cached chapter and its cached progress; progress is `nil` when none
+    /// was cached. It is never made up.
+    private func loadCachedChapter(bookId: String, n: Int) throws -> (chapter: Chapter, progress: BookProgress?)? {
         guard let container else { return nil }
         let ctx = ModelContext(container)
         // Use the composite rowId (has @Attribute(.unique) → SQLite index) instead of
@@ -130,10 +141,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         let rowId = CachedChapter.makeRowId(userId: uid, bookId: bookId, number: n)
         let descriptor = FetchDescriptor<CachedChapter>(predicate: #Predicate { $0.rowId == rowId })
         guard let row = try ctx.fetch(descriptor).first else { return nil }
-        let chapter = try row.toDomain()
-        let progress = try loadCachedProgress(bookId: bookId, userId: uid, ctx: ctx)
-            ?? .placeholder(chapterNumber: n)
-        return ChapterResponse(chapter: chapter, progress: progress)
+        return (try row.toDomain(), try loadCachedProgress(bookId: bookId, userId: uid, ctx: ctx))
     }
 
     // userId is threaded from the caller so both reads hit the same indexed rowId format.
@@ -564,21 +572,6 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
 
     private func positionKey(bookId: String, chapterNumber: Int) -> String {
         "reader.position.v1.\(accountID).\(bookId).\(chapterNumber)"
-    }
-}
-
-// MARK: - BookProgress placeholder
-
-private extension BookProgress {
-    static func placeholder(chapterNumber: Int) -> BookProgress {
-        BookProgress(
-            currentChapterNumber: chapterNumber,
-            unlockedThroughChapterNumber: chapterNumber,
-            completedChapters: [],
-            bestScoreByChapter: [:],
-            preferredVariant: nil,
-            progressRev: nil
-        )
     }
 }
 

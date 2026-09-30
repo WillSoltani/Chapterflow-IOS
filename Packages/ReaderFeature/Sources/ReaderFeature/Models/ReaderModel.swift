@@ -427,24 +427,13 @@ public final class ReaderModel {
 
     private func performLoad(ticket: UInt64) async {
         do {
-            let response = try await repository.getChapter(
-                bookId: bookId,
-                n: chapterNumber,
-                mode: nil
-            )
+            let opened = try await repository.openChapter(bookId: bookId, n: chapterNumber, mode: nil)
             guard !Task.isCancelled else { return }
             try workPermit.validate(ticket)
 
-            let chapter = response.chapter
-            let progress = response.progress
-
-            try workPermit.commit(ticket) {
-                serverCursorChapterNumber = progress.currentChapterNumber
-                lastPatchedChapterNumber = progress.currentChapterNumber
-
-                // Derive knowledge-complete from server progress (never computed client-side).
-                isKnowledgeComplete = progress.completedChapters.contains(chapterNumber)
-            }
+            let chapter = opened.chapter
+            // Unknown progress (`nil`) adopts nothing: the forward PATCH still goes out.
+            if let progress = opened.progress { try adoptServerProgress(progress, ticket: ticket) }
 
             let controlsModel = ReaderControlsModel(
                 chapter: chapter,
@@ -504,8 +493,14 @@ public final class ReaderModel {
             applyDepthRecommendation(to: controlsModel, ticket: ticket)
 
             // Fetch manifest for in-reader ToC (best-effort, does not block loading).
-            fetchNavModel(progress: progress, ticket: ticket)
+            if let progress = opened.progress { fetchNavModel(progress: progress, ticket: ticket) }
 
+            // Online from cache: the open's one chapter GET answers later. Adopt
+            // the server's progress unless this load was superseded or torn down.
+            if let fresh = await opened.serverProgress?.value, !Task.isCancelled {
+                try adoptServerProgress(fresh, ticket: ticket)
+                if opened.progress == nil { fetchNavModel(progress: fresh, ticket: ticket) }
+            }
         } catch is CancellationError {
             // Cancelled — phase remains loading; the next load() call will retry.
         } catch {
@@ -515,6 +510,16 @@ public final class ReaderModel {
             try? workPermit.commit(ticket) {
                 phase = .failed(userFacing)
             }
+        }
+    }
+
+    /// Adopts server-confirmed progress; never lowers the confirmed forward cursor.
+    func adoptServerProgress(_ progress: BookProgress, ticket: UInt64) throws {
+        try workPermit.commit(ticket) {
+            serverCursorChapterNumber = progress.currentChapterNumber
+            lastPatchedChapterNumber = max(lastPatchedChapterNumber, progress.currentChapterNumber)
+            // Knowledge-complete comes from server progress (never computed client-side).
+            isKnowledgeComplete = progress.completedChapters.contains(chapterNumber)
         }
     }
 

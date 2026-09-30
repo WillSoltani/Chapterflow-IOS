@@ -18,6 +18,12 @@ public protocol ReaderRepository: Sendable {
     /// Fetches a chapter and the user's current progress from the server.
     func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse
 
+    /// Opens a chapter for the reader: the content, the progress known now (or
+    /// `nil` when nothing measured it), and the server's answer when the one
+    /// chapter GET this open made is still in flight. The default reads
+    /// ``getChapter(bookId:n:mode:)``, whose progress is always known.
+    func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen
+
     /// Advances the server cursor to `chapterId` (PATCH is forward-only;
     /// the caller is responsible for never sending a lower chapter number).
     func patchBookCursor(bookId: String, chapterId: String) async throws
@@ -127,4 +133,37 @@ public protocol ReaderRepository: Sendable {
     /// Used to populate the in-reader table of contents.
     /// Failures are handled gracefully by the caller — the reader still works without it.
     func getBookManifest(bookId: String) async throws -> BookManifest
+}
+
+// MARK: - Opening a chapter
+
+/// A chapter as the reader opens it.
+///
+/// `ChapterResponse.progress` is non-optional, but a cache-first open cannot
+/// always know progress: a chapter cached without its progress row has none,
+/// and fabricating one (`currentChapterNumber = n`) suppressed chapter `n`'s
+/// forward cursor PATCH. So "unknown" lives here, as `nil`.
+public struct ReaderChapterOpen: Sendable {
+    public let chapter: Chapter
+    /// Progress known when the chapter opened; `nil` when nothing measured it.
+    public let progress: BookProgress?
+    /// The server's progress from the chapter GET this open already issued in
+    /// the background (online, served from cache): `nil` when no request was
+    /// made, and the task answers `nil` when it failed or its scope ended. The
+    /// reader adopts it when it lands; no second chapter GET is ever made,
+    /// because each one runs `ensureUserBookStarted` server-side.
+    public let serverProgress: Task<BookProgress?, Never>?
+
+    public init(chapter: Chapter, progress: BookProgress?, serverProgress: Task<BookProgress?, Never>? = nil) {
+        self.chapter = chapter
+        self.progress = progress
+        self.serverProgress = serverProgress
+    }
+}
+
+extension ReaderRepository {
+    public func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen {
+        let response = try await getChapter(bookId: bookId, n: n, mode: mode)
+        return ReaderChapterOpen(chapter: response.chapter, progress: response.progress)
+    }
 }
