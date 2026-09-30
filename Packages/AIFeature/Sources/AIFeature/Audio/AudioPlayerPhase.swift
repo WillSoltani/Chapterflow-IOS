@@ -127,12 +127,12 @@ public enum AudioPlayerPhase: Sendable, Equatable {
     /// a rejected chapter sends them to fix something that is not broken.
     public static func isConnectivityFailure(_ error: Error) -> Bool {
         if let appError = error as? AppError {
+            // Only `.offline` is connectivity; every other case — including any
+            // a later package adds — is the server (or the app) saying no.
             switch appError {
             case .offline:
                 return true
-            case .unauthenticated, .reauthRequired, .verifierUnavailable,
-                 .rateLimited, .forbidden, .invalidInput, .notFound,
-                 .server, .decoding:
+            default:
                 return false
             }
         }

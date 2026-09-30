@@ -239,28 +239,28 @@ struct OfflineAudioHarness {
             PlanSegment(
                 id: "book-intro",
                 path: "/narration/books/\(bookId)/intro.wav",
-                kind: .unknown("bookIntro")
+                kind: .bookIntro
             ),
             PlanSegment(
                 id: "chapter-number-\(chapter)",
                 path: "/narration/chapter-numbers/\(chapter).wav",
-                kind: .unknown("chapterNumber")
+                kind: .chapterNumber
             ),
             PlanSegment(
-                id: "summary", path: bodyPath(chapter: chapter, segment: "summary"), kind: .body
+                id: "summary", path: bodyPath(chapter: chapter, segment: "summary"), kind: .summary
             ),
             PlanSegment(
                 id: "takeaways",
                 path: bodyPath(chapter: chapter, segment: "takeaways"),
-                kind: .takeaway
+                kind: .takeaways
             ),
             PlanSegment(
-                id: "recap", path: bodyPath(chapter: chapter, segment: "recap"), kind: .body
+                id: "recap", path: bodyPath(chapter: chapter, segment: "recap"), kind: .recap
             ),
             PlanSegment(
                 id: "closing-standard",
                 path: "/narration/closings/standard.wav",
-                kind: .unknown("closing")
+                kind: .closing
             )
         ]
     }
@@ -359,7 +359,7 @@ struct OfflineAudioHarness {
                 Fixtures.quizSession, for: "/book/books/\(bookId)/chapters/\(number)/quiz"
             )
             try await api.setStub(
-                AudioNarrationResponse(plan: plan(chapter: number)),
+                plan(chapter: number),
                 for: "/book/books/\(bookId)/chapters/\(number)/audio"
             )
         }
@@ -502,7 +502,7 @@ struct OfflineAudioHarness {
                 segments: [
                     AudioSegment(
                         segmentId: "leftover-seg",
-                        kind: .body,
+                        kind: .summary,
                         url: URL(string: "https://example.invalid/leftover.wav")!,
                         durationSeconds: 2
                     )

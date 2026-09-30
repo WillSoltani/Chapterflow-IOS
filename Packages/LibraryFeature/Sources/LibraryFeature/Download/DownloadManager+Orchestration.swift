@@ -142,7 +142,9 @@ extension DownloadManager {
 
         for chapter in manifest.chapters {
             try Task.checkCancellation()
-            let plan: AudioNarrationResponse = try await apiClient.send(
+            // The deployed route answers with the RAW plan (`audio/route.ts:549`);
+            // pinned by `DownloadDeployedPlanTests.audioPhaseDecodesDeployedBody`.
+            let plan: AudioNarrationPlan = try await apiClient.send(
                 Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
             )
             // This run is the only thing that will ever see this plan for a
@@ -159,8 +161,8 @@ extension DownloadManager {
             // claiming a durable asset it never committed (AGENTS §15) — and
             // the Downloads screen would then say "downloaded" while the audio
             // surface told the same listener to download it.
-            try DownloadedAudioPlanFile.write(plan.plan, in: fileStore)
-            for seg in plan.plan.segments {
+            try DownloadedAudioPlanFile.write(plan, in: fileStore)
+            for seg in plan.segments {
                 // A segment whose plan names no object cannot be filed under a
                 // name that identifies it, and a name that identifies nothing is
                 // how one chapter ends up narrating another's audio.

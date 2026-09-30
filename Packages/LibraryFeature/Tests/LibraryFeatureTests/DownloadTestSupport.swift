@@ -291,7 +291,7 @@ struct DownloadHarness {
             for: "/book/books/\(bookId)/chapters/\(chapter.number)/quiz"
         )
         try await api.setStub(
-            AudioNarrationResponse(plan: AudioNarrationPlan(
+            AudioNarrationPlan(
                 bookId: bookId,
                 chapterNumber: chapter.number,
                 chapterTitle: chapter.title,
@@ -301,11 +301,11 @@ struct DownloadHarness {
                 segments: [
                     AudioSegment(
                         segmentId: segmentId,
-                        kind: .body,
+                        kind: .summary,
                         url: URL(string: "https://example.invalid\(segmentSourcePath)")!
                     )
                 ]
-            )),
+            ),
             for: "/book/books/\(bookId)/chapters/\(chapter.number)/audio"
         )
 

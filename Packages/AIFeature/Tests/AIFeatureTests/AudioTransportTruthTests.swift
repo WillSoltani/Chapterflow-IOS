@@ -109,7 +109,7 @@ struct AudioTransportTruthTests {
         // The actor used to emit it and only THEN await the plan refetch, having
         // touched neither `AVQueuePlayer` nor `isPlaybackRequested` — the first
         // pause on the success path is inside `rebuildQueue`, on the far side of
-        // the round trip. `isLikelyExpiry` accepts ANY `NSURLErrorDomain` error,
+        // the round trip. `isLikelyExpiry` then accepted ANY `NSURLErrorDomain` error,
         // so a connection dropped on one segment leaves the NEXT one audible for
         // the whole refetch (tens of seconds against a dead link) while the app
         // shows "Reconnecting…" and banks nothing — and the `!isRecovering` guard
@@ -133,7 +133,9 @@ struct AudioTransportTruthTests {
         #expect(await player.isPlaybackRequestedForTest)
 
         await repository.armGate()
-        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        // Expiry-shaped: a URL failure the server answered. A connectivity code
+        // no longer reaches the refetch at all (CL-084).
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: failure) }
 
         // Hold the test at the exact moment the old code was lying: the refetch
@@ -201,7 +203,9 @@ struct AudioTransportTruthTests {
 
         await player.play()
         await repository.armGate()
-        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        // Expiry-shaped: a URL failure the server answered. A connectivity code
+        // no longer reaches the refetch at all (CL-084).
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: failure) }
 
         var turns = 0
@@ -418,7 +422,7 @@ enum AudioTransportFixtures {
             segments: segmentDurations.enumerated().map { index, seconds in
                 AudioSegment(
                     segmentId: "silence-\(index)",
-                    kind: index == 0 ? .greeting : .body,
+                    kind: index == 0 ? .userGreeting : .summary,
                     url: filesByDuration[seconds] ?? directory.appending(path: "missing.wav"),
                     durationSeconds: seconds
                 )
@@ -473,6 +477,9 @@ enum AudioTransportLog {
             case .recovering: seen.append("recovering")
             case .planLoaded: seen.append("loaded")
             case .error(let message): seen.append("error:\(message)")
+            // A terminal failure that carries its phase (CL-084) is the same
+            // claim as `.error`, and is logged as one.
+            case .failed(let phase): seen.append("error:\(phase.statusMessage ?? "")")
             default: break
             }
         }

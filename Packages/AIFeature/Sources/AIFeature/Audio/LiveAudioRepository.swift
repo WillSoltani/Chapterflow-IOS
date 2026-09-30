@@ -34,10 +34,13 @@ public actor LiveAudioRepository: AudioRepository {
 
     // MARK: - AudioRepository
 
+    /// The deployed route answers with the RAW plan (`audio/route.ts:549`), so
+    /// the body decodes straight into ``AudioNarrationPlan`` — which still
+    /// accepts a `{ plan }` envelope as a fallback. Pinned against the deployed
+    /// bytes by `AudioRepositoryContractTests.liveFetchPlanDecodesDeployedBody`.
     public func fetchPlan(bookId: String, chapterNumber: Int) async throws -> AudioNarrationPlan {
         let endpoint = Endpoints.getAudioPlan(bookId: bookId, chapterNumber: chapterNumber)
-        let response: AudioNarrationResponse = try await client.send(endpoint)
-        return response.plan
+        return try await client.send(endpoint)
     }
 
     public nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? {

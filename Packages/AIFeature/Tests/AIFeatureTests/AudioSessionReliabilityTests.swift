@@ -192,6 +192,10 @@ struct AudioSessionReliabilityTests {
         let repository = FakeAudioRepository(plan: fixture.plan)
         let player = AudioPlayer(repository: repository)
         try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+        // A chapter boundary is reached by listening to the chapter, and a
+        // STREAMED next chapter is bought only once the listener is past the
+        // CL-083 threshold (half the chapter, or its last minute).
+        await player.seek(to: 110)
         await player.prefetchNextChapter()
 
         let updates = await player.updates()
@@ -289,6 +293,10 @@ struct AudioSessionReliabilityTests {
         let repository = FakeAudioRepository(plan: fixture.plan)
         let player = AudioPlayer(repository: repository)
         try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
+        // A chapter boundary is reached by listening to the chapter, and a
+        // STREAMED next chapter is bought only once the listener is past the
+        // CL-083 threshold (half the chapter, or its last minute).
+        await player.seek(to: 110)
         await player.prefetchNextChapter()
         await player.setSleepTimer(.endOfChapter)
 

@@ -157,7 +157,8 @@ public actor FakeAudioRepository: AudioRepository {
 // MARK: - AudioNarrationPlan fake factory
 
 public extension AudioNarrationPlan {
-    /// A minimal synthetic plan suitable for previews and tests.
+    /// A minimal synthetic plan suitable for previews and tests, with roles the
+    /// deployed route actually sends (`audio-narration-core.ts:62-72`).
     static func makeFake(
         bookId: String = "b-atomic-habits",
         chapterNumber: Int = 1,
@@ -166,7 +167,7 @@ public extension AudioNarrationPlan {
         segmentDurations: [Double] = [10, 120, 185, 45]
     ) -> AudioNarrationPlan {
         let base = URL(string: "https://audio.example.com/")!
-        let kinds: [AudioSegmentKind] = [.greeting, .body, .body, .takeaway]
+        let kinds: [AudioSegmentKind] = [.userGreeting, .summary, .takeaways, .recap]
         let segments: [AudioSegment] = zip(
             zip(kinds, segmentDurations).enumerated(),
             ["greeting-1", "body-1", "body-2", "takeaway-1"].prefix(segmentDurations.count)

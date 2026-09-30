@@ -51,7 +51,9 @@ struct AudioRecoveryAbandonmentTests {
         #expect(await AudioTransportFixtures.awaitRate(1, on: player), "playback never started")
 
         await repository.armGate()
-        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        // Expiry-shaped: a URL failure the server answered. A connectivity code
+        // no longer reaches the refetch at all (CL-084).
+        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: expiry) }
 
         // Hold inside the window: the refetch is in flight and `.recovering` has

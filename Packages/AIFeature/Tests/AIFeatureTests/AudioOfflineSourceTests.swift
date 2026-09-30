@@ -93,6 +93,7 @@ struct AudioOfflineSourceTests {
             for await update in updates {
                 switch update {
                 case .error(let message): seen.append("error:\(message)")
+                case .failed(let phase): seen.append("error:\(phase.statusMessage ?? "")")
                 case .recovering: seen.append("recovering")
                 default: break
                 }
@@ -183,7 +184,7 @@ struct AudioOfflineSourceTests {
             segments: fixture.plan.segments + [
                 AudioSegment(
                     segmentId: "remote-1",
-                    kind: .body,
+                    kind: .summary,
                     url: URL(string: "https://example.invalid/remote-1.mp3")!,
                     durationSeconds: 30
                 )
