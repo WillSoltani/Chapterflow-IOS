@@ -6,7 +6,7 @@ AppFeature 65
 AuthKit 2
 CoreKit 2
 DesignSystem 57
-EngagementFeature 335
+EngagementFeature 331
 Fixtures 0
 LibraryFeature 68
 Models 0
@@ -18,6 +18,6 @@ Persistence 0
 QuizFeature 39
 ReaderFeature 124
 SettingsFeature 35
-SocialFeature 238
+SocialFeature 235
 SyncEngine 0
 SharedExtensionKit 0

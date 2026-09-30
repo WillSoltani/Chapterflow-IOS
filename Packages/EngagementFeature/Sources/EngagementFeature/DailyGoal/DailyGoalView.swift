@@ -78,13 +78,13 @@ public struct DailyGoalView: View {
                     VStack(spacing: .cfSpacing4) {
                         if let todayMinutes = state.todayMinutes {
                             Text("\(todayMinutes)")
-                                .font(.cfLargeTitle)
+                                .font(.cf(.display))
                                 .foregroundStyle(state.isGoalMet ? Color.green : Color.cfAccent)
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .animation(.easeInOut(duration: 0.3), value: todayMinutes)
                             Text("of \(state.goalMinutes) min")
-                                .font(.cfCaption)
+                                .font(.cf(.caption))
                                 .foregroundStyle(Color.cfTertiaryLabel)
                         } else {
                             // Unknown is not zero: no number, and no "0 of N".
@@ -237,19 +237,19 @@ private struct DayActivityPill: View {
             ZStack(alignment: .bottom) {
                 if day.barStyle == .unknown {
                     // Unknown is not an empty day: an outlined track, no fill, a dash.
-                    RoundedRectangle(cornerRadius: .cfRadius4)
+                    RoundedRectangle(cornerRadius: CFCornerRadius.badge)
                         .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                         .frame(width: 24, height: 36)
                     Text(verbatim: "–")
-                        .font(.cfCaption2)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.cfTertiaryLabel)
                         .frame(width: 24, height: 36)
                 } else {
-                    RoundedRectangle(cornerRadius: .cfRadius4)
+                    RoundedRectangle(cornerRadius: CFCornerRadius.badge)
                         .fill(Color.cfFill)
                         .frame(width: 24, height: 36)
 
-                    RoundedRectangle(cornerRadius: .cfRadius4)
+                    RoundedRectangle(cornerRadius: CFCornerRadius.badge)
                         .fill(barColor(for: day))
                         .frame(width: 24, height: max(4, 36 * day.fraction))
                         .animation(.easeInOut(duration: 0.4), value: day.fraction)

@@ -456,10 +456,10 @@ public struct ProfileView: View {
                 Circle()
                     .fill(Color.cfFill)
                     .frame(width: 84, height: 84)
-                RoundedRectangle(cornerRadius: .cfRadius8)
+                RoundedRectangle(cornerRadius: CFCornerRadius.cover)
                     .fill(Color.cfFill)
                     .frame(width: 140, height: 22)
-                RoundedRectangle(cornerRadius: .cfRadius8)
+                RoundedRectangle(cornerRadius: CFCornerRadius.cover)
                     .fill(Color.cfFill)
                     .frame(width: 80, height: 16)
             }
@@ -467,7 +467,7 @@ public struct ProfileView: View {
 
             HStack(spacing: .cfSpacing8) {
                 ForEach(0..<3, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: .cfRadius12)
+                    RoundedRectangle(cornerRadius: CFCornerRadius.control)
                         .fill(Color.cfFill)
                         .frame(height: 72)
                         .frame(maxWidth: .infinity)
