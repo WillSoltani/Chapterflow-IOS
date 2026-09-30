@@ -204,9 +204,6 @@ public struct CategoryDetailView: View {
                     trailing: .cfSpacing16
                 ))
                 .listRowBackground(Color.cfBackground)
-                .contextMenu {
-                    contextMenu(for: book)
-                }
             }
         }
         .listStyle(.plain)
@@ -224,22 +221,6 @@ public struct CategoryDetailView: View {
     private func saveAction(for bookId: String) -> (() -> Void)? {
         guard let onToggleSaved else { return nil }
         return { onToggleSaved(bookId) }
-    }
-
-    @ViewBuilder
-    private func contextMenu(for book: BookCatalogItem) -> some View {
-        let saved = savedBookIds.contains(book.bookId)
-        if let save = saveAction(for: book.bookId) {
-            Button(action: save) {
-                Label(saved ? "Remove from Saved" : "Save",
-                      systemImage: saved ? "bookmark.slash" : "bookmark")
-            }
-        }
-        Button {
-            router.push(LibraryRoute.bookDetail(bookId: book.bookId))
-        } label: {
-            Label("Open Book", systemImage: "book")
-        }
     }
 }
 

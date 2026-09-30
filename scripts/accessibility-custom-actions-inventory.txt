@@ -24,15 +24,12 @@ Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swi
 Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierView.swift pull_to_refresh 1
-Packages/LibraryFeature/Sources/LibraryFeature/Views/CategoryDetailView.swift context_menu 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift context_menu 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift drag_and_drop 2
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift context_menu 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift drag_and_drop 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift pull_to_refresh 1
-Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift context_menu 2
 Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift pull_to_refresh 1
-Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift context_menu 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift pull_to_refresh 1
 Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotatedBlock.swift context_menu 1
 Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotationsListView.swift swipe_actions 3

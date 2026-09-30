@@ -4,9 +4,14 @@ import DesignSystem
 
 /// A horizontal book card showing the cover, title, author, and optional progress.
 ///
-/// Used in list rows across HomeView and LibraryView. The `onSave` closure
-/// fires when the user taps the bookmark icon or triggers the context-menu save
-/// action. Pass `nil` for `onSave` to hide the bookmark affordance.
+/// Used in list rows across HomeView, LibraryView and CategoryDetailView. A tap
+/// anywhere on the card except the bookmark calls `onTap` (``openBook()``); the
+/// bookmark and the context-menu save call `onSave` (``bookmarkAction``) and
+/// never open the book. Pass `nil` for `onSave` to hide the bookmark affordance.
+///
+/// The card's context menu is the only one its rows carry: a second
+/// `.contextMenu` on a `List` row replaces this one (measured on the Library
+/// catalog, where it offered a "Start Reading" that only opened Book Detail).
 ///
 /// **P8.6 additions:** rich context-menu preview thumbnail, ShareLink, drag
 /// (`chapterflow://book/{id}` URL), and drop support (drops any chapterflow
@@ -34,7 +39,7 @@ public struct BookCardView: View {
     }
 
     public var body: some View {
-        Button { onTap?() } label: {
+        Button(action: openBook) {
             HStack(spacing: .cfSpacing12) {
                 BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
 
@@ -58,8 +63,8 @@ public struct BookCardView: View {
 
                 Spacer(minLength: 0)
 
-                if let onSave {
-                    Button(action: onSave) {
+                if let bookmarkAction {
+                    Button(action: bookmarkAction) {
                         Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(isSaved ? Color.cfAccent : Color.cfTertiaryLabel)
                             .font(.body)
@@ -69,9 +74,16 @@ public struct BookCardView: View {
                 }
             }
             .padding(.vertical, .cfSpacing8)
+            // The whole card opens the book, including the `Spacer` between the
+            // text and the bookmark. A `.plain` button hit-tests only what its
+            // label draws, and a `.contentShape` applied OUTSIDE the button does
+            // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
+            // the middle of the card is that empty run, so a tap there did
+            // nothing while the cover and the title still opened the book.
+            // The nested bookmark stays its own, deeper hit target.
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contentShape(Rectangle())
         .accessibilityLabel(accessibilityLabel)
         .contextMenu {
             contextMenuItems
@@ -88,6 +100,21 @@ public struct BookCardView: View {
             onSave()
             return true
         }
+    }
+
+    // MARK: - Actions
+
+    /// What the card does when tapped, when VoiceOver activates it, and when
+    /// its menu's Open Book is chosen: open the book, nothing else.
+    func openBook() {
+        onTap?()
+    }
+
+    /// The bookmark's own action: save or unsave, and never open the book.
+    /// `nil` when the presenting screen offered no save, so the control is
+    /// absent rather than inert.
+    var bookmarkAction: (() -> Void)? {
+        onSave
     }
 
     // MARK: - Subviews
@@ -112,15 +139,11 @@ public struct BookCardView: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        Button {
-            onTap?()
-        } label: {
+        Button(action: openBook) {
             Label("Open Book", systemImage: "book.open")
         }
-        if let onSave {
-            Button {
-                onSave()
-            } label: {
+        if let bookmarkAction {
+            Button(action: bookmarkAction) {
                 Label(
                     isSaved ? "Remove from Saved" : "Save",
                     systemImage: isSaved ? "bookmark.slash" : "bookmark"

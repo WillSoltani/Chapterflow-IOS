@@ -406,9 +406,6 @@ public struct HomeView: View {
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
                 .padding(.horizontal, Space.md)
-                .contextMenu {
-                    savedContextMenu(for: book)
-                }
                 Divider().padding(.leading, Self.rowDividerInset)
             }
         }
@@ -443,7 +440,6 @@ public struct HomeView: View {
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
                 .padding(.horizontal, Space.md)
-                .contextMenu { savedContextMenu(for: book) }
                 Divider().padding(.leading, Self.rowDividerInset)
             }
         }
@@ -488,24 +484,6 @@ public struct HomeView: View {
 
     private func progressItem(for bookId: String) -> ProgressOverviewItem? {
         model.progressItems.first { $0.bookId == bookId }
-    }
-
-    @ViewBuilder
-    private func savedContextMenu(for book: BookCatalogItem) -> some View {
-        let isSaved = model.savedBookIds.contains(book.bookId)
-        // Same gate as the row bookmark: a menu item that cannot act is not
-        // offered at all.
-        if let save = saveAction(for: book.bookId) {
-            Button(action: save) {
-                Label(isSaved ? "Remove from Saved" : "Save",
-                      systemImage: isSaved ? "bookmark.slash" : "bookmark")
-            }
-        }
-        Button {
-            router.push(LibraryRoute.bookDetail(bookId: book.bookId))
-        } label: {
-            Label("Open Book", systemImage: "book")
-        }
     }
 }
 

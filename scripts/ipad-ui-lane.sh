@@ -400,6 +400,7 @@ REQUIRED_EXECUTED_TESTS=(
   testEveryPrimaryTabIsReachableAtRegularWidth
   testTheIPadShellComesBackAtRegularWidthAfterRelaunch
   testTheKeyboardShortcutHostIsNotInTheAccessibilityTree
+  testTappingACatalogCardOpensBookDetail
 )
 
 # --- Multiwindow: one claim, checked against the built artifact ---------------
