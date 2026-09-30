@@ -91,6 +91,16 @@ struct SessionScopedAPIClient: APIClientProtocol {
         return value
     }
 
+    /// Forwarded, not defaulted: the protocol default is a plain `send`, so a
+    /// wrapper that left this out would turn the signed-in user's refresh back
+    /// into a read `URLCache` can answer (`CatalogRefreshForwardingTests`).
+    func sendBypassingCache<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        let ticket = try await authorizeStart()
+        let value: T = try await base.sendBypassingCache(endpoint)
+        try await authorizeCompletion(ticket)
+        return value
+    }
+
     func sendData(_ endpoint: Endpoint) async throws -> Data {
         let ticket = try await authorizeStart()
         let value = try await base.sendData(endpoint)

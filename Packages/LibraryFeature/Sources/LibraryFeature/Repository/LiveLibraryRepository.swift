@@ -84,6 +84,18 @@ public actor LiveLibraryRepository: LibraryRepository {
         return LibraryPayload(value: try await fetchAndCacheCatalog(), origin: .network)
     }
 
+    /// The reader's pull-to-refresh: online, `GET /book/books` from the origin
+    /// now, whatever the disk cache holds and however fresh it is. The route is
+    /// `public, max-age=3600`, so the request also bypasses `URLCache`, which
+    /// would otherwise answer it with the bytes it already has. A failure
+    /// throws and leaves the disk cache as it was; the caller keeps the catalog
+    /// on screen. Offline it is exactly ``loadCatalog()``, `.offlineCache` label
+    /// included. Cache-first reads are unchanged: only this path bypasses.
+    public func refreshCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        guard isConnected() else { return try await loadCatalog() }
+        return LibraryPayload(value: try await fetchAndCacheCatalog(bypassingHTTPCache: true), origin: .network)
+    }
+
     private func isCatalogStale() -> Bool {
         guard let container else { return true }
         let ctx = ModelContext(container)
@@ -107,8 +119,13 @@ public actor LiveLibraryRepository: LibraryRepository {
     }
 
     @discardableResult
-    private func fetchAndCacheCatalog() async throws -> [BookCatalogItem] {
-        let response: CatalogResponse = try await client.send(Endpoints.getBooks())
+    private func fetchAndCacheCatalog(bypassingHTTPCache: Bool = false) async throws -> [BookCatalogItem] {
+        let response: CatalogResponse
+        if bypassingHTTPCache {
+            response = try await client.sendBypassingCache(Endpoints.getBooks())
+        } else {
+            response = try await client.send(Endpoints.getBooks())
+        }
         if let container {
             try storeCatalog(response, in: container)
         }
@@ -148,18 +165,20 @@ public actor LiveLibraryRepository: LibraryRepository {
 
     /// The deployed progress endpoint omits `totalChapters` (contract
     /// reconciliation): fill it from the cached catalog's `chapterCount` so
-    /// progress rings and "x of y ch." labels stay meaningful.
+    /// progress rings and "x of y ch." labels stay meaningful. A row neither
+    /// source can total stays unknown (`knownTotalChapters == nil`); a catalog
+    /// count of 0 is no total either, so it never becomes a known "of 0".
     private func enrichWithChapterTotals(
         _ response: ProgressOverviewResponse
     ) -> ProgressOverviewResponse {
-        guard response.progress.contains(where: { $0.totalChapters == 0 }),
+        guard response.progress.contains(where: { $0.knownTotalChapters == nil }),
               let catalog = try? loadCachedCatalog(allowStale: true)
         else { return response }
         let counts: [String: Int] = Dictionary(
             catalog.compactMap { book in book.chapterCount.map { (book.bookId, $0) } },
             uniquingKeysWith: { first, _ in first })
         let enriched = response.progress.map { item -> ProgressOverviewItem in
-            guard item.totalChapters == 0, let total = counts[item.bookId] else { return item }
+            guard item.knownTotalChapters == nil, let total = counts[item.bookId], total > 0 else { return item }
             return ProgressOverviewItem(
                 bookId: item.bookId,
                 currentChapterNumber: item.currentChapterNumber,

@@ -119,12 +119,36 @@ public struct BookCardView: View {
 
     // MARK: - Subviews
 
+    /// What the progress row says. Over a known total: "x of y ch." and its
+    /// ring, exactly as before. Over an unknown one (the deployed progress rows
+    /// carry no total, and the catalog may have no `chapterCount`): the current
+    /// chapter, and no ring, because "of 0" and an empty ring would be a
+    /// measurement nobody made.
+    enum ProgressCaption: Equatable {
+        case completedOfTotal(completed: Int, total: Int, fraction: Double)
+        case currentChapter(Int)
+    }
+
+    func progressCaption(_ p: ProgressOverviewItem) -> ProgressCaption {
+        guard let total = p.knownTotalChapters(totalChapterHint: book.chapterCount),
+              let fraction = p.knownCompletionFraction(totalChapterHint: book.chapterCount)
+        else { return .currentChapter(p.currentChapterNumber) }
+        return .completedOfTotal(completed: p.completedChapterCount, total: total, fraction: fraction)
+    }
+
     private func progressRow(_ p: ProgressOverviewItem) -> some View {
         HStack(spacing: .cfSpacing4) {
-            ProgressRingView(progress: p.completionFraction, size: 16, lineWidth: 2)
-            Text("\(p.completedChapterCount) of \(p.totalChapters) ch.")
-                .font(.cfCaption)
-                .foregroundStyle(Color.cfSecondaryLabel)
+            switch progressCaption(p) {
+            case let .completedOfTotal(completed, total, fraction):
+                ProgressRingView(progress: fraction, size: 16, lineWidth: 2)
+                Text("\(completed) of \(total) ch.")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            case let .currentChapter(number):
+                Text("Ch. \(number)")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
         }
     }
 
@@ -190,10 +214,15 @@ public struct BookCardView: View {
         URL(string: "chapterflow://book/\(book.bookId)") ?? URL(string: "chapterflow://library")!
     }
 
-    private var accessibilityLabel: String {
+    var accessibilityLabel: String {
         var parts = [book.title, "by \(book.author)"]
         if let p = progress {
-            parts.append("\(p.completedChapterCount) of \(p.totalChapters) chapters complete")
+            switch progressCaption(p) {
+            case let .completedOfTotal(completed, total, _):
+                parts.append("\(completed) of \(total) chapters complete")
+            case let .currentChapter(number):
+                parts.append("chapter \(number)")
+            }
         }
         if isSaved { parts.append("Saved") }
         return parts.joined(separator: ", ")

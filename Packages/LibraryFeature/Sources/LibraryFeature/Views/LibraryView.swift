@@ -201,7 +201,7 @@ public struct LibraryView: View {
                 #endif
                 .searchable(text: $model.searchQuery, prompt: "Filter books, authors, tags…")
                 .toolbar { toolbarContent }
-                .refreshable { await model.fetch() }
+                .refreshable { await model.refresh() }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     destinationView(for: route)
@@ -237,6 +237,18 @@ public struct LibraryView: View {
                 Section {
                     OfflineBannerView(isOffline: true)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
+                                                  bottom: 0, trailing: .cfSpacing16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            // A pull-to-refresh the origin refused keeps the catalog below and
+            // says so; it is not offline, so the banner above stays down.
+            if model.catalogRefreshFailed {
+                Section {
+                    CatalogRefreshFailedNotice()
                         .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
                                                   bottom: 0, trailing: .cfSpacing16))
                         .listRowBackground(Color.clear)

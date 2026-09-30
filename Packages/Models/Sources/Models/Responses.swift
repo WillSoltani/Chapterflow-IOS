@@ -28,13 +28,36 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     public let bookId: String
     public let currentChapterNumber: Int
     /// 0 when the server omits totals (deployed shape) — join with the
-    /// catalog's `chapterCount` for display fractions in that case.
+    /// catalog's `chapterCount` for display fractions in that case. 0 means
+    /// **unknown**, not "no chapters": display code reads
+    /// ``knownTotalChapters`` so an unknown total is never drawn as "of 0".
     public let totalChapters: Int
     public let completedChapterCount: Int
     /// ISO-8601 timestamp of the user's last reading session for this book.
     public let lastReadAt: String?
 
     public var id: String { bookId }
+
+    /// The chapter total, or `nil` when nobody measured it. The deployed
+    /// `GET /book/me/progress` rows carry no `totalChapters`
+    /// (`me/progress/route.ts:40-53`), so unless something filled it in (the
+    /// catalog's `chapterCount`) the total is unknown, and unknown is not 0.
+    public var knownTotalChapters: Int? { totalChapters > 0 ? totalChapters : nil }
+
+    /// ``knownTotalChapters``, else `totalChapterHint` (the catalog's
+    /// `chapterCount`) when it is a real count, else `nil`.
+    public func knownTotalChapters(totalChapterHint: Int?) -> Int? {
+        knownTotalChapters ?? totalChapterHint.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// ``completionFraction`` when a total is known from this row or from
+    /// `totalChapterHint` (the catalog's `chapterCount`), else `nil`: a fraction
+    /// over an unknown total would be a made-up 0%.
+    public func knownCompletionFraction(totalChapterHint: Int?) -> Double? {
+        if knownTotalChapters != nil { return completionFraction }
+        guard let hint = totalChapterHint, hint > 0 else { return nil }
+        return completionFraction(totalChapterHint: hint)
+    }
 
     /// 0…1 fraction of chapters completed.
     public var completionFraction: Double {

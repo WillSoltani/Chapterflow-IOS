@@ -59,6 +59,11 @@ public final class DiscoverModel {
     /// the public catalog lane so the concurrent saved lane cannot race it.
     public private(set) var isShowingCachedContentOffline = false
 
+    /// True when the reader's last pull-to-refresh could not reach the origin
+    /// for a reason other than being offline, while the catalog on screen was
+    /// kept. Mirrors ``HomeModel/catalogRefreshFailed``.
+    public private(set) var catalogRefreshFailed = false
+
     /// True when a loaded catalog has no books — the designed empty-state signal.
     public var isContentEmpty: Bool {
         if case .loaded = catalogState { return books.isEmpty }
@@ -164,8 +169,19 @@ public final class DiscoverModel {
 
     /// Fetches the catalog (public) and saved state (private) as independent
     /// lanes: the shelves render even when the saved lane fails, and for guests
-    /// the saved lane is skipped entirely (absent, not errored).
+    /// the saved lane is skipped entirely (absent, not errored). The catalog
+    /// lane is a cache-first read.
     public func fetch() async {
+        await load(refreshingCatalog: false)
+    }
+
+    /// Pull-to-refresh: as ``fetch()``, but the catalog comes from
+    /// ``LibraryRepository/refreshCatalog()`` (the origin, not the cache).
+    public func refresh() async {
+        await load(refreshingCatalog: true)
+    }
+
+    private func load(refreshingCatalog: Bool) async {
         catalogGeneration &+= 1
         let catalogGen = catalogGeneration
         catalogState = .loading
@@ -176,7 +192,7 @@ public final class DiscoverModel {
         guard !isGuest else {
             savedState = .idle
             savedBooksStore.reset()
-            await loadCatalog(generation: catalogGen)
+            await loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
             return
         }
 
@@ -184,7 +200,7 @@ public final class DiscoverModel {
         let savedGen = savedGeneration
         savedState = .loading
 
-        async let catalog: Void = loadCatalog(generation: catalogGen)
+        async let catalog: Void = loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
         async let saved: Void = loadSaved(generation: savedGen)
         _ = await (catalog, saved)
     }
@@ -208,28 +224,41 @@ public final class DiscoverModel {
 
     // MARK: - Lane loaders
 
-    private func loadCatalog(generation: UInt64) async {
+    private func loadCatalog(generation: UInt64, refreshing: Bool = false) async {
         do {
-            let catalog = try await repository.getCatalog()
+            let payload: LibraryPayload<[BookCatalogItem]>
+            if refreshing {
+                payload = try await repository.refreshCatalog()
+            } else {
+                payload = try await repository.loadCatalog()
+            }
             guard generation == catalogGeneration else { return }
-            books = catalog
-            isShowingCachedContentOffline = false
+            books = payload.value
+            // `.offlineCache` is the offline signal for a cache-first read that
+            // succeeded; `.unknown` keeps the pre-provenance behaviour.
+            isShowingCachedContentOffline = payload.origin == .offlineCache
+            catalogRefreshFailed = false
             catalogState = .loaded
         } catch is CancellationError {
             return
-        } catch let appErr as AppError {
+        } catch {
             guard generation == catalogGeneration else { return }
-            if case .offline = appErr, !books.isEmpty {
+            let appErr = error as? AppError
+            if case .offline? = appErr, !books.isEmpty {
                 isShowingCachedContentOffline = true
+                catalogRefreshFailed = false
+                catalogState = .loaded
+            } else if refreshing, !books.isEmpty {
+                // The origin refused a refresh: keep the last confirmed catalog
+                // and say the refresh failed (not offline).
+                isShowingCachedContentOffline = false
+                catalogRefreshFailed = true
                 catalogState = .loaded
             } else {
                 isShowingCachedContentOffline = false
-                catalogState = .error(appErr.errorDescription ?? appErr.code)
+                catalogRefreshFailed = false
+                catalogState = .error(appErr.map { $0.errorDescription ?? $0.code } ?? error.localizedDescription)
             }
-        } catch {
-            guard generation == catalogGeneration else { return }
-            isShowingCachedContentOffline = false
-            catalogState = .error(error.localizedDescription)
         }
     }
 

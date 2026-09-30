@@ -48,6 +48,12 @@ struct GuestPublicLibraryRepository: LibraryRepository {
     func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
         try await base.loadCatalog()
     }
+
+    // A guest's pull-to-refresh must reach the origin exactly as a member's
+    // does; the protocol default would make it a cache-first read.
+    func refreshCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        try await base.refreshCatalog()
+    }
 }
 
 /// Public book metadata remains available to guests; every private operation

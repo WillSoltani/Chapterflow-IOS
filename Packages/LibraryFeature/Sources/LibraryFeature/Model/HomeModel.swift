@@ -72,8 +72,25 @@ public final class HomeModel {
     /// public catalog lane so concurrent private lanes cannot race it.
     public private(set) var isShowingCachedContentOffline = false
 
+    /// True when the reader's last pull-to-refresh could not reach the origin
+    /// for a reason other than being offline (that one raises
+    /// ``isShowingCachedContentOffline``), while the catalog already on screen
+    /// was kept. The refresh gesture then ends with a notice, not in silence
+    /// and not behind an error wall that would hide content that is still good.
+    public private(set) var catalogRefreshFailed = false
+
     /// O(1) lookup map rebuilt once per fetch — avoids O(n×m) scan in `continueReadingBooks`.
     @ObservationIgnored private var bookMap: [String: BookCatalogItem] = [:]
+
+    /// Catalog grouped by primary category for the Discover section, computed
+    /// once per committed catalog (``commitCatalog(_:)``), never per read: Home's
+    /// body reads it on every pass, and regrouping and resorting the whole
+    /// catalogue each time was CL-137.
+    public private(set) var booksByCategory: [(category: String, books: [BookCatalogItem])] = []
+
+    /// How many times the category grouping has run. A counting seam for the
+    /// memoization test only.
+    @ObservationIgnored private(set) var categoryGroupingCount = 0
 
     private let repository: any LibraryRepository
     private let isGuest: Bool
@@ -159,12 +176,19 @@ public final class HomeModel {
 
     /// Books the user is currently reading, sorted by most-recently-opened first.
     ///
+    /// Every row the server reported is here. A row whose book the catalog does
+    /// not list (withdrawn, not yet in this device's catalog, or a catalog that
+    /// has not loaded) still appears: it is paired with
+    /// ``BookCatalogItem/progressOnly(bookId:)``, which carries its `bookId` and
+    /// nothing the app does not know, so its card opens that book and shows a
+    /// neutral label instead of a title. Dropping it would silently lose a book
+    /// the reader is in the middle of.
+    ///
     /// Uses the pre-built `bookMap` dictionary (O(1) per lookup) built in `fetch()`.
     public var continueReadingBooks: [(book: BookCatalogItem, progress: ProgressOverviewItem)] {
         progressItems
-            .compactMap { item -> (BookCatalogItem, ProgressOverviewItem)? in
-                guard let book = bookMap[item.bookId] else { return nil }
-                return (book, item)
+            .map { item -> (BookCatalogItem, ProgressOverviewItem) in
+                (bookMap[item.bookId] ?? .progressOnly(bookId: item.bookId), item)
             }
             .sorted { ($0.1.lastReadAt ?? "") > ($1.1.lastReadAt ?? "") }
     }
@@ -174,10 +198,10 @@ public final class HomeModel {
         books.filter { savedBookIds.contains($0.bookId) }
     }
 
-    /// Catalog grouped by primary category for the Discover section.
-    public var booksByCategory: [(category: String, books: [BookCatalogItem])] {
+    private func groupByCategory(_ catalog: [BookCatalogItem]) -> [(category: String, books: [BookCatalogItem])] {
+        categoryGroupingCount += 1
         var grouped: [String: [BookCatalogItem]] = [:]
-        for book in books {
+        for book in catalog {
             let cat = book.categories.first ?? "Other"
             grouped[cat, default: []].append(book)
         }
@@ -193,7 +217,19 @@ public final class HomeModel {
     /// The lanes run concurrently but commit their results separately, so the
     /// public catalog renders even when a private lane fails, and vice versa.
     /// For guests the private lanes are skipped entirely (absent, not errored).
+    /// The catalog lane is a cache-first read.
     public func fetch() async {
+        await load(refreshingCatalog: false)
+    }
+
+    /// Pull-to-refresh: the same lanes as ``fetch()``, but the catalog comes
+    /// from ``LibraryRepository/refreshCatalog()``, so it reaches the origin
+    /// instead of being answered by the cache the screen was already showing.
+    public func refresh() async {
+        await load(refreshingCatalog: true)
+    }
+
+    private func load(refreshingCatalog: Bool) async {
         catalogGeneration &+= 1
         let catalogGen = catalogGeneration
         catalogState = .loading
@@ -207,7 +243,7 @@ public final class HomeModel {
             savedState = .idle
             progressItems = []
             savedBooksStore.reset()
-            await loadCatalog(generation: catalogGen)
+            await loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
             return
         }
 
@@ -218,7 +254,7 @@ public final class HomeModel {
         progressState = .loading
         savedState = .loading
 
-        async let catalog: Void = loadCatalog(generation: catalogGen)
+        async let catalog: Void = loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
         async let progress: Void = loadProgress(generation: progressGen)
         async let saved: Void = loadSaved(generation: savedGen)
         _ = await (catalog, progress, saved)
@@ -252,31 +288,58 @@ public final class HomeModel {
 
     // MARK: - Lane loaders
 
-    private func loadCatalog(generation: UInt64) async {
+    /// - Parameter refreshing: `true` for pull-to-refresh (origin), `false` for
+    ///   the cache-first read.
+    private func loadCatalog(generation: UInt64, refreshing: Bool = false) async {
         do {
-            let catalog = try await repository.getCatalog()
+            let payload: LibraryPayload<[BookCatalogItem]>
+            if refreshing {
+                payload = try await repository.refreshCatalog()
+            } else {
+                payload = try await repository.loadCatalog()
+            }
             guard generation == catalogGeneration else { return } // superseded
-            books = catalog
-            bookMap = Dictionary(uniqueKeysWithValues: catalog.map { ($0.bookId, $0) })
-            isShowingCachedContentOffline = false
+            commitCatalog(payload.value)
+            // Provenance, not the absence of an error, says whether this is
+            // current: a cache-first repository answers offline SUCCESSFULLY
+            // off its disk cache, labelled `.offlineCache`. `.unknown` keeps the
+            // pre-provenance behaviour (no claim either way).
+            isShowingCachedContentOffline = payload.origin == .offlineCache
+            catalogRefreshFailed = false
             catalogState = .loaded
         } catch is CancellationError {
             return // benign stop — never a user-facing failure (AGENTS §9)
-        } catch let appErr as AppError {
-            guard generation == catalogGeneration else { return }
-            // Offline with a prior catalog on screen: retain it behind the quiet
-            // offline banner rather than replacing it with an error wall.
-            if case .offline = appErr, !books.isEmpty {
-                isShowingCachedContentOffline = true
-                catalogState = .loaded
-            } else {
-                isShowingCachedContentOffline = false
-                catalogState = .error(appErr.errorDescription ?? appErr.code)
-            }
         } catch {
             guard generation == catalogGeneration else { return }
+            catalogFailed(error, refreshing: refreshing)
+        }
+    }
+
+    private func commitCatalog(_ catalog: [BookCatalogItem]) {
+        books = catalog
+        bookMap = Dictionary(uniqueKeysWithValues: catalog.map { ($0.bookId, $0) })
+        booksByCategory = groupByCategory(catalog)
+    }
+
+    private func catalogFailed(_ error: any Error, refreshing: Bool) {
+        let appErr = error as? AppError
+        if case .offline? = appErr, !books.isEmpty {
+            // Offline with a prior catalog on screen: retain it behind the quiet
+            // offline banner rather than replacing it with an error wall.
+            isShowingCachedContentOffline = true
+            catalogRefreshFailed = false
+            catalogState = .loaded
+        } else if refreshing, !books.isEmpty {
+            // A refresh the origin refused: the catalog on screen is still the
+            // last one confirmed, so it stays, and the notice says the refresh
+            // failed. It is not offline, so the offline banner does not claim it.
             isShowingCachedContentOffline = false
-            catalogState = .error(error.localizedDescription)
+            catalogRefreshFailed = true
+            catalogState = .loaded
+        } else {
+            isShowingCachedContentOffline = false
+            catalogRefreshFailed = false
+            catalogState = .error(appErr.map { $0.errorDescription ?? $0.code } ?? error.localizedDescription)
         }
     }
 
@@ -346,4 +409,24 @@ public final class HomeModel {
 
     /// Clears the save-failure notice.
     public func dismissSaveFailure() { saveFailure = nil }
+}
+
+// MARK: - Continue Reading for a book the catalog does not list
+
+public extension BookCatalogItem {
+    /// The stand-in ``HomeModel/continueReadingBooks`` pairs with a progress row
+    /// whose book is not in the loaded catalog. It carries the `bookId` (so the
+    /// card opens that book) and nothing else it could not know: no title, no
+    /// author, no categories, no cover, no chapter count, an unrecognised variant
+    /// family. ``isUntitled`` is how a card knows to show a neutral label.
+    static func progressOnly(bookId: String) -> BookCatalogItem {
+        BookCatalogItem(
+            bookId: bookId, title: "", author: "", categories: [], tags: [],
+            cover: nil, variantFamily: .unknown("")
+        )
+    }
+
+    /// `true` for a catalog item with no title to show: the
+    /// ``progressOnly(bookId:)`` stand-in, or a row the server sent untitled.
+    var isUntitled: Bool { title.isEmpty }
 }

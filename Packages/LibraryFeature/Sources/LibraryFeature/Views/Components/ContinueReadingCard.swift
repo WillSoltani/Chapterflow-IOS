@@ -6,6 +6,12 @@ import DesignSystem
 ///
 /// Shows the book cover with an overlaid progress ring, the book title, and the
 /// chapter the user is currently on.
+///
+/// A total nobody measured is not drawn: with no chapter total from the server
+/// or the catalog there is no ring and the VoiceOver label names the current
+/// chapter only, never "of 0" or "0%". A book the catalog does not list
+/// (``BookCatalogItem/progressOnly(bookId:)``) shows a neutral label for its
+/// missing title and still opens the book.
 public struct ContinueReadingCard: View {
 
     let book: BookCatalogItem
@@ -41,18 +47,20 @@ public struct ContinueReadingCard: View {
     private var coverWithRing: some View {
         ZStack(alignment: .bottomTrailing) {
             BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 72)
-            ProgressRingView(progress: progress.completionFraction, size: 26, lineWidth: 3)
-                .background(
-                    Circle().fill(Color.cfBackground).padding(-3)
-                )
-                .offset(x: 4, y: 4)
+            if let ringFraction {
+                ProgressRingView(progress: ringFraction, size: 26, lineWidth: 3)
+                    .background(
+                        Circle().fill(Color.cfBackground).padding(-3)
+                    )
+                    .offset(x: 4, y: 4)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var titleStack: some View {
         VStack(alignment: .leading, spacing: .cfSpacing2) {
-            Text(book.title)
+            titleText
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfLabel)
                 .lineLimit(2)
@@ -64,9 +72,24 @@ public struct ContinueReadingCard: View {
         }
     }
 
-    private var accessibilityLabel: String {
-        "\(book.title), chapter \(progress.currentChapterNumber) of \(progress.totalChapters), " +
-        "\(Int((progress.completionFraction * 100).rounded()))% complete"
+    private var titleText: Text {
+        book.isUntitled ? Text("Book in progress") : Text(book.title)
+    }
+
+    /// The fraction the ring draws, or `nil` (no ring) when no total is known.
+    var ringFraction: Double? {
+        progress.knownCompletionFraction(totalChapterHint: book.chapterCount)
+    }
+
+    var accessibilityLabel: String {
+        let title = book.isUntitled ? "Book in progress" : book.title
+        guard let total = progress.knownTotalChapters(totalChapterHint: book.chapterCount),
+              let fraction = ringFraction
+        else {
+            return "\(title), chapter \(progress.currentChapterNumber)"
+        }
+        return "\(title), chapter \(progress.currentChapterNumber) of \(total), " +
+        "\(Int((fraction * 100).rounded()))% complete"
     }
 }
 

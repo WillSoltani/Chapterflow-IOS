@@ -90,6 +90,19 @@ public protocol LibraryRepository: Sendable {
     /// Returns the catalog together with its provenance. Same contract as
     /// ``loadSearchIndex()``; used by search's degraded catalog fallback.
     func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]>
+
+    /// The reader's explicit refresh of the catalog (pull-to-refresh).
+    ///
+    /// Online, the answer must come from the origin during this call
+    /// (``LibraryDataOrigin/network``): neither a local cache nor the HTTP
+    /// cache may satisfy it, and a failure throws so the caller keeps what it
+    /// already shows. Offline, nothing can reach the origin, so it answers what
+    /// ``loadCatalog()`` would, provenance included.
+    ///
+    /// The default delegates to ``loadCatalog()``, which is exact for a
+    /// conformer with no cache. A forwarding wrapper must forward this too
+    /// (the rule above), or every refresh behind it becomes a cache-first read.
+    func refreshCatalog() async throws -> LibraryPayload<[BookCatalogItem]>
 }
 
 public extension LibraryRepository {
@@ -99,6 +112,10 @@ public extension LibraryRepository {
 
     func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
         LibraryPayload(value: try await getCatalog(), origin: .unknown)
+    }
+
+    func refreshCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        try await loadCatalog()
     }
 }
 

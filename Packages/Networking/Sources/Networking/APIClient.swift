@@ -17,6 +17,10 @@ public protocol APIClientProtocol: Sendable {
     /// Sends the endpoint and returns the raw response bytes without JSON decoding.
     /// Used for binary/export endpoints where the caller needs the raw payload.
     func sendData(_ endpoint: Endpoint) async throws -> Data
+
+    /// ``send(_:)`` answered by the transport, never by `URLCache` (a user's explicit refresh of a public, max-age route).
+    /// A forwarding wrapper must forward it, or it silently becomes a plain send (see `APIClient+CacheBypass.swift`).
+    func sendBypassingCache<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T
 }
 
 // Default implementations so existing conformers only need to implement `send`.
@@ -167,9 +171,10 @@ public actor APIClient: APIClientProtocol {
 
     /// Runs the full retry/refresh loop and returns the accepted final attempt.
     /// The caller records success only after validating or decoding its body.
-    private func performRequest(
+    func performRequest(
         _ endpoint: Endpoint,
-        terminalTransportFailurePolicy: APIClientTerminalTransportFailurePolicy
+        terminalTransportFailurePolicy: APIClientTerminalTransportFailurePolicy,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
     ) async throws -> APIClientSuccessfulHTTPAttempt {
         let observationContext = observer.captureContext()
         var retryState = APIClientRetryState()
@@ -187,7 +192,7 @@ public actor APIClient: APIClientProtocol {
                 policy: policy,
                 since: operationStart
             )
-            let request = try await makeRequest(for: endpoint)
+            let request = try await makeRequest(for: endpoint, cachePolicy: cachePolicy)
             logger?.logRequest(request)
             attemptNumber += 1
             let observation = APIClientObservationAttempt(
@@ -357,7 +362,7 @@ public actor APIClient: APIClientProtocol {
         return .retry(nextBackoffAttempt: nextBackoffAttempt)
     }
 
-    private func decodeSuccessfulResponse<T: Decodable & Sendable>(
+    func decodeSuccessfulResponse<T: Decodable & Sendable>(
         _ successfulAttempt: APIClientSuccessfulHTTPAttempt,
         policy: EndpointReliabilityPolicy
     ) throws -> (T, HTTPURLResponse) {
@@ -519,7 +524,7 @@ public actor APIClient: APIClientProtocol {
 
     // MARK: - Request building
 
-    private func makeRequest(for endpoint: Endpoint) async throws -> URLRequest {
+    private func makeRequest(for endpoint: Endpoint, cachePolicy: URLRequest.CachePolicy) async throws -> URLRequest {
         // Join base + path via string so a multi-segment path with a leading
         // slash is preserved exactly (`appendingPathComponent` percent-encodes
         // interior slashes).
@@ -535,7 +540,7 @@ public actor APIClient: APIClientProtocol {
             throw AppError.offline
         }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
         request.timeoutInterval = endpoint.reliabilityPolicy.timeout
         request.httpMethod = endpoint.method.rawValue
         if let body = endpoint.httpBody {

@@ -111,7 +111,7 @@ public struct DiscoverView: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.large)
                 #endif
-                .refreshable { await model.fetch() }
+                .refreshable { await model.refresh() }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     switch route {
@@ -167,6 +167,9 @@ public struct DiscoverView: View {
 
                 if model.isShowingCachedContentOffline {
                     offlineBanner
+                }
+                if model.catalogRefreshFailed {
+                    CatalogRefreshFailedNotice().padding(.horizontal, Space.md)
                 }
 
                 // A save that did not settle answers the reader's own tap, so it

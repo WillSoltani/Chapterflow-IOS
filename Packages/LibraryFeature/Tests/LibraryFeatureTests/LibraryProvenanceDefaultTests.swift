@@ -60,6 +60,9 @@ struct LibraryProvenanceDefaultTests {
         func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
             try await base.loadCatalog()
         }
+        func refreshCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+            try await base.refreshCatalog()
+        }
     }
 
     private static func store() -> KeyValueStore {
