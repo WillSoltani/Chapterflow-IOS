@@ -138,6 +138,8 @@ func makeEngagementTestSessionFeatureModels(
         dailyGoal: DailyGoalModel(
             repository: engagementRepository,
             store: stores.dailyGoalStore,
+            // The same publisher as the repository's, as production composes it.
+            sharedState: sharedState,
             workPermit: scope.permit
         ),
         dashboard: DashboardModel(repository: engagementRepository),

@@ -260,14 +260,18 @@ final class SessionFeatureModels {
     /// still queued (invariant 12). Called by `SessionCoordinator` whenever it
     /// drops this owner.
     ///
-    /// The streak model is ended FIRST. On the authoritative signed-out and
-    /// account-replacement paths the scope's permit stays valid for several
-    /// awaits after this returns, so without the fence a streak answer in
-    /// flight would commit in that gap and re-present this account's
-    /// countdown — or queue its milestone — after the withdrawal below.
+    /// The models that reach those surfaces are ended FIRST. On the
+    /// authoritative signed-out and account-replacement paths the scope's
+    /// permit stays valid for several awaits after this returns, so without
+    /// these fences a streak answer in flight would commit in that gap and
+    /// re-present this account's countdown — or queue its milestone — after
+    /// the withdrawal below, and a goal write still queued would land in the
+    /// App Group after the scope ended. (The background publish is fenced by
+    /// its own window, closed by `cancelBackgroundPublish()`.)
     func endScope() {
         cancelBackgroundPublish()
         streak.endScope()
+        dailyGoal.endScope()
         streak.activityHook.withdrawForScopeEnd()
         celebrations.dismissAll()
     }

@@ -18,7 +18,9 @@ import Persistence
 /// ``setGoal(_:)`` rebuilds the loaded state without a round-trip.
 ///
 /// Bound to the scope's ``SessionWorkPermit``: once the scope ends, a load
-/// commits nothing and a goal change changes and publishes nothing.
+/// commits nothing and a goal change changes and publishes nothing. The
+/// session owner also ends this model directly (``endScope()``), before the
+/// permit closes, so a goal write still queued cannot land in between.
 @Observable
 @MainActor
 public final class DailyGoalModel {
@@ -62,6 +64,16 @@ public final class DailyGoalModel {
     private struct Loaded {
         let dashboard: Dashboard
     }
+
+    /// Closed for good by ``endScope()``.
+    ///
+    /// The scope's permit is not enough on its own: on the authoritative
+    /// signed-out and account-replacement paths the session owner ends this
+    /// model several awaits BEFORE the permit is invalidated. A goal write
+    /// still queued on the App Group writer would commit in that gap, after
+    /// the account's surfaces were withdrawn, so the write commits under this
+    /// window as well as the permit.
+    private let ownerWindow = SessionWorkPermit()
 
     private let loadSlot = TaskSlot()
     /// The goal's App Group write, retained: a newer goal change cancels one
@@ -126,16 +138,31 @@ public final class DailyGoalModel {
     /// publishes no progress at all rather than a zero it never measured.
     public func setGoal(_ minutes: Int) {
         // The scope ended: this account's goal is no longer this screen's to change.
-        guard let ticket = try? workPermit.begin() else { return }
+        guard let ticket = try? workPermit.begin(),
+              let ownerTicket = try? ownerWindow.begin() else { return }
         store.dailyGoalMinutes = minutes
         rebuildState()
         let measured = measuredTodayMinutes()
-        let seal = SessionPermitWriteSeal(permit: workPermit, ticket: ticket)
+        // Checked when the writer flushes, not now: the write lands only while
+        // this model has not been ended AND the scope's permit is open.
+        let seal = WindowedWriteSeal(
+            session: SessionPermitWriteSeal(permit: workPermit, ticket: ticket),
+            window: SessionPermitWriteSeal(permit: ownerWindow, ticket: ownerTicket)
+        )
         goalWriteSlot.start { [sharedState] in
             // Superseded by a newer goal change before it could run.
             guard !Task.isCancelled else { return }
             await sharedState.updateGoalState(goalMinutes: minutes, progressMinutes: measured, seal: seal)
         }
+    }
+
+    /// Ends this model with its session scope: a goal change afterwards
+    /// changes nothing, and a goal write already queued commits nothing.
+    ///
+    /// Called by the session owner before the scope's permit closes. Final:
+    /// the next scope gets a new model.
+    public func endScope() {
+        ownerWindow.invalidate()
     }
 
     // MARK: - Exposed for widgets / reminders

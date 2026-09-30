@@ -20,8 +20,13 @@ import Testing
 /// once-a-day celebration). Ending the scope now fences the streak model
 /// itself, whatever the permit says.
 ///
+/// The same gap held for a goal change: its App Group write is queued on the
+/// writer and commits under a seal checked at flush time, so a write still
+/// queued at the owner's end landed in the gap too (same-class audit).
+///
 /// RED PROOF (`54e36a0`): every test below failed — `present:12` after
-/// `end:scopeEnded`, and a milestone queued after `dismissAll()`.
+/// `end:scopeEnded`, a milestone queued after `dismissAll()`, and a queued
+/// goal write committed after the owner ended.
 @Suite("Session engagement scope-end race", .serialized)
 @MainActor
 struct SessionEngagementScopeEndRaceTests {
@@ -105,6 +110,33 @@ struct SessionEngagementScopeEndRaceTests {
         #expect(owner.streak.streakActivityTruth?.streakDays == 6)
     }
 
+    @Test("a goal write still queued when the owner ends commits nothing, and a later goal change changes nothing")
+    func aQueuedGoalWriteInTheTeardownGapCommitsNothing() async throws {
+        let scope = SessionScope(context: try raceContext("engage02-goal"))
+        let appGroup = DeferredGoalWriter()
+        let owner = makeEngagementTestSessionFeatureModels(
+            scope: scope,
+            model: nil,
+            engagementClient: ScriptedStreakClient(streaks: [DeployedEngagementWire.streak(current: 12, lastActiveDate: EveningClock.yesterday)]),
+            sharedState: appGroup
+        )
+        let (changed, later) = try goalChanges(from: owner.dailyGoal.goalMinutes)
+        owner.dailyGoal.setGoal(changed)
+        await settleOnMain(reason: "the goal write to queue") { appGroup.queuedGoalWrites == 1 }
+        #expect(appGroup.queuedGoalWrites == 1)
+
+        owner.endScope()
+        // Exactly the teardown's gap: the owner has ended, the permit has not.
+        #expect((try? scope.permit.begin()) != nil)
+        appGroup.flushQueuedGoalWrites()
+        #expect(appGroup.committedGoals.isEmpty)
+
+        // A goal change after the end — the screen can still be up in the gap —
+        // changes neither this account's goal nor the App Group.
+        owner.dailyGoal.setGoal(later)
+        #expect(owner.dailyGoal.goalMinutes == changed)
+    }
+
     // MARK: - Through the two coordinator paths
 
     @Test("the authoritative signed-out teardown leaves no countdown and no snapshot of A behind")
@@ -120,6 +152,8 @@ struct SessionEngagementScopeEndRaceTests {
         #expect(race.lockScreen.events == ["present:12", "end:scopeEnded"])
         #expect(race.lockScreen.liveClaim == nil)
         #expect(race.group.object(forKey: SharedStateKeys.streakDays) == nil)
+        #expect(race.appGroup.flushedGoalWrites == 1)
+        #expect(race.appGroup.committedGoals.isEmpty)
     }
 
     @Test("replacing the account leaves no countdown and no snapshot of A behind")
@@ -135,22 +169,26 @@ struct SessionEngagementScopeEndRaceTests {
         #expect(race.lockScreen.events == ["present:12", "end:scopeEnded"])
         #expect(race.lockScreen.liveClaim == nil)
         #expect(race.group.object(forKey: SharedStateKeys.streakDays) == nil)
+        #expect(race.appGroup.flushedGoalWrites == 1)
+        #expect(race.appGroup.committedGoals.isEmpty)
     }
 }
 
 // MARK: - The armed race
 
 /// Account A signed in, its countdown up, a pull-to-refresh held at
-/// `/book/me/streak` and a background publish held at `/book/me/dashboard`.
-/// The lock screen releases both the moment the teardown withdraws A's
-/// countdown — so the answers land in the gap between that withdrawal and the
-/// permit's invalidation, which is where the defect lived.
+/// `/book/me/streak`, a background publish held at `/book/me/dashboard` and a
+/// goal write queued on the App Group writer. The lock screen releases all
+/// three the moment the teardown withdraws A's countdown — so they land in the
+/// gap between that withdrawal and the permit's invalidation, which is where
+/// the defect lived.
 @MainActor
 private struct ArmedRace {
     let model: AppModel
     let owner: SessionFeatureModels
     let lockScreen: GapLockScreen
     let group: UserDefaults
+    let appGroup: DeferredGoalWriter
     let pull: Task<Void, Never>
 
     func publishResolved() async {
@@ -167,7 +205,8 @@ private func armedRace(session: SessionManager) async throws -> ArmedRace {
     let lockScreen = GapLockScreen()
     let suite = "cf-race-\(UUID().uuidString)"
     let group = try #require(UserDefaults(suiteName: suite))
-    let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0)
+    // Snapshots go to a real writer on a private suite; goal writes queue.
+    let appGroup = DeferredGoalWriter(forwardingSnapshotsTo: SharedStateWriter(suiteName: suite, debounceInterval: 0))
     let clientA = ScriptedStreakClient(streaks: [DeployedEngagementWire.streak(current: 12, lastActiveDate: EveningClock.yesterday)])
     let clientB = ScriptedStreakClient(streaks: [DeployedEngagementWire.streak(current: 5, lastActiveDate: EveningClock.yesterday)])
     let model = makeTestAppModel(
@@ -178,7 +217,7 @@ private func armedRace(session: SessionManager) async throws -> ArmedRace {
                 scope: scope,
                 model: model,
                 engagementClient: scope.context.accountID == "engage02-a" ? clientA : clientB,
-                sharedState: writer,
+                sharedState: appGroup,
                 backgroundTasks: FakeBackgroundTasks(log: EventLog(), group: group)
             )
             owner.streak.now = { EveningClock.evening }
@@ -199,8 +238,21 @@ private func armedRace(session: SessionManager) async throws -> ArmedRace {
         clientA.requests(to: "/book/me/streak") == 2 && clientA.requests(to: "/book/me/dashboard") == 1
     }
     #expect(clientA.requests(to: "/book/me/streak") == 2)
-    lockScreen.onScopeEnded = { clientA.release() }
-    return ArmedRace(model: model, owner: owner, lockScreen: lockScreen, group: group, pull: pull)
+    owner.dailyGoal.setGoal(try goalChanges(from: owner.dailyGoal.goalMinutes).changed)
+    await settleOnMain(reason: "A's goal write to queue") { appGroup.queuedGoalWrites == 1 }
+    #expect(appGroup.queuedGoalWrites == 1)
+    lockScreen.onScopeEnded = {
+        clientA.release()
+        appGroup.flushQueuedGoalWrites()
+    }
+    return ArmedRace(model: model, owner: owner, lockScreen: lockScreen, group: group, appGroup: appGroup, pull: pull)
+}
+
+/// Two goals, each different from the one before it.
+private func goalChanges(from current: Int) throws -> (changed: Int, later: Int) {
+    let changed = try #require(DailyGoalStore.tiers.first { $0 != current })
+    let later = try #require(DailyGoalStore.tiers.first { $0 != changed })
+    return (changed, later)
 }
 
 @MainActor
@@ -248,6 +300,63 @@ private final class GapLockScreen: StreakActivityPresenting {
         events.append("end:\(reason.rawValue)")
         liveClaim = nil
         if reason == .scopeEnded { onScopeEnded?() }
+    }
+}
+
+/// The App Group writer with its goal queue made visible.
+///
+/// The real writer accepts a goal write, queues it behind whatever it is
+/// flushing, and checks the write's seal only when the write runs. This keeps
+/// the queue until ``flushQueuedGoalWrites()`` runs it — through the SAME
+/// seal the model handed over — so a test can run it at an exact moment.
+/// Snapshots, if a writer is given, go straight to it.
+private final class DeferredGoalWriter: SharedAppStatePublishing {
+    private struct State {
+        var queued: [(goal: Int, seal: (any SharedStateWriteSeal)?)] = []
+        var queuedCount = 0
+        var flushedCount = 0
+        var committed: [Int] = []
+    }
+
+    private let snapshots: (any SharedAppStatePublishing)?
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    init(forwardingSnapshotsTo snapshots: (any SharedAppStatePublishing)? = nil) {
+        self.snapshots = snapshots
+    }
+
+    var queuedGoalWrites: Int { state.withLockUnchecked { $0.queuedCount } }
+    var flushedGoalWrites: Int { state.withLockUnchecked { $0.flushedCount } }
+    var committedGoals: [Int] { state.withLockUnchecked { $0.committed } }
+
+    /// Runs every queued goal write now, each under its own seal.
+    func flushQueuedGoalWrites() {
+        let queued = state.withLockUnchecked { state in
+            defer { state.queued = [] }
+            return state.queued
+        }
+        for write in queued {
+            let wrote = write.seal?.commitWrite {} ?? true
+            state.withLockUnchecked { state in
+                state.flushedCount += 1
+                if wrote { state.committed.append(write.goal) }
+            }
+        }
+    }
+
+    func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        await snapshots?.publish(snapshot, seal: seal)
+    }
+
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async {
+        await snapshots?.publishNow(snapshot, seal: seal)
+    }
+
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async {
+        state.withLockUnchecked { state in
+            state.queued.append((goalMinutes, seal))
+            state.queuedCount += 1
+        }
     }
 }
 
