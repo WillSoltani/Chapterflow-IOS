@@ -65,11 +65,16 @@ extension AudioPlayerModel {
     /// mini-player and Now Playing play buttons, the lock screen's play
     /// command). The session is taken first, so the first sample is never
     /// played into a session this app does not hold.
+    ///
+    /// A tap with nothing queued (no chapter loaded, or a queue a chapter end
+    /// drained) takes nothing: silencing the listener's other audio for a play
+    /// the actor is going to refuse is the defect this file exists to remove.
+    /// If the actor refuses anyway (a race), the session is given straight back.
     func resumePlayback() async {
-        guard acceptsSessionWork else { return }
+        guard acceptsSessionWork, await player.hasPlayableQueue else { return }
         guard await activateAudioSession() else { return }
         guard acceptsSessionWork else { return }
-        await player.play()
+        if await player.play() == false { deactivateAudioSession() }
     }
 
     // MARK: - Interruptions, route changes, media-services reset (CL-085)

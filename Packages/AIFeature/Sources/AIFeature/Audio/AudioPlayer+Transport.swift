@@ -65,6 +65,11 @@ extension AudioPlayer {
     ///   millisecond it is handed, and it is worth nothing if the caller starts
     ///   the wall clock regardless — which is precisely what the Listen entry
     ///   point used to do.
+    /// Whether ``play()`` would be accepted right now: a plan is loaded and the
+    /// queue still holds an item. Lets the model decline to take the audio
+    /// session for a play that would be refused (CL-020).
+    var hasPlayableQueue: Bool { plan != nil && player.currentItem != nil }
+
     @discardableResult
     public func play() -> Bool {
         guard acceptsSessionWork else { return false }

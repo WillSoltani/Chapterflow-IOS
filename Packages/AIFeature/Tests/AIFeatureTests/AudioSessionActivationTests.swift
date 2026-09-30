@@ -167,6 +167,20 @@ struct AudioSessionActivationTests {
         #expect(session.calls.filter { $0 == .deactivateNotifyingOthers }.count == 1)
     }
 
+    @Test("a play with nothing queued takes no session", .timeLimit(.minutes(1)))
+    func playWithNothingQueuedTakesNoSession() async {
+        let session = RecordingAudioSession()
+        let model = AudioListeningHarness.makeModel(clock: AudioListeningClock(), audioSession: session)
+
+        // The mini-player / lock-screen play with no chapter loaded.
+        await model.togglePlayPause()
+        await AudioSessionWait.quiesce()
+
+        #expect(session.calls.isEmpty, "a refused play took the session: \(session.calls)")
+        #expect(await model.player.isPlaybackRequestedForTest == false)
+        await model.stopForSessionBoundary()
+    }
+
     @Test("a listener's own pause keeps the session, and playing again after an end re-takes it",
           .timeLimit(.minutes(1)))
     func pauseKeepsSessionAndReplayRetakesIt() async throws {
