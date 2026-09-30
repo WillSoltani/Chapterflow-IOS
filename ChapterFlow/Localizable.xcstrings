@@ -2374,6 +2374,16 @@
         }
       }
     },
+    "Close Now Playing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Now Playing"
+          }
+        }
+      }
+    },
     "Close What's New" : {
       "localizations" : {
         "en" : {
@@ -5632,6 +5642,36 @@
         }
       }
     },
+    "Listen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listen"
+          }
+        }
+      }
+    },
+    "Listen to this chapter" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listen to this chapter"
+          }
+        }
+      }
+    },
+    "Listening to chapters is part of ChapterFlow Pro." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening to chapters is part of ChapterFlow Pro."
+          }
+        }
+      }
+    },
     "Loading" : {
       "localizations" : {
         "en" : {
@@ -5998,6 +6038,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Name Display"
+          }
+        }
+      }
+    },
+    "Narration needs ChapterFlow Pro" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration needs ChapterFlow Pro"
           }
         }
       }
