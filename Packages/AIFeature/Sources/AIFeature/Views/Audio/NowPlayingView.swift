@@ -111,7 +111,7 @@ public struct NowPlayingView: View {
                 dismiss()
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.cfHeadline)
+                    .font(.cf(.headline))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())

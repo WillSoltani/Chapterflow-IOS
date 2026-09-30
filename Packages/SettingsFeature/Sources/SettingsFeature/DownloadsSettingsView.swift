@@ -95,7 +95,7 @@ public struct DownloadsSettingsView: View {
     private func outcomeSection(_ outcome: DownloadsSettingsOutcome) -> some View {
         Section {
             outcomeText(outcome)
-                .font(.cfSubheadline)
+                .font(.cf(.subhead))
                 .foregroundStyle(outcome.isProblem ? Color.red : Color.cfLabel)
                 .accessibilityFocused($outcomeFocused)
         }
@@ -229,17 +229,17 @@ public struct DownloadsSettingsView: View {
                     .foregroundStyle(Color.cfSecondaryLabel)
                 if let covered = book.coveredChapterCount {
                     Text("First ^[\(covered) chapter](inflect: true) on this device")
-                        .font(.cfCaption)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
                 if book.includesNarration == false {
                     Text("Text only, no narration")
-                        .font(.cfCaption)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
                 if deleteFailed {
                     Text("Couldn't delete this book. Try again.")
-                        .font(.cfCaption)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.red)
                 }
             }
@@ -280,14 +280,14 @@ struct DownloadsUnreadableRow: View {
                 .foregroundStyle(Color.orange)
                 .accessibilityHidden(true)
             Text("Couldn't read your downloads")
-                .font(.cfSubheadline)
+                .font(.cf(.subhead))
                 .foregroundStyle(Color.cfLabel)
             Spacer()
             if isRetrying {
                 ProgressView()
             } else {
                 Button("Try Again", action: retry)
-                    .font(.cfSubheadline)
+                    .font(.cf(.subhead))
             }
         }
     }
