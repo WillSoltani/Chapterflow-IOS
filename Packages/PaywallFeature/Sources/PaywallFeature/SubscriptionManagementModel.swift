@@ -142,6 +142,14 @@ public final class SubscriptionManagementModel {
     /// The last refresh's failure, rendered by the screen; `nil` after a success.
     public private(set) var errorMessage: String?
 
+    /// What the plan-status row says, with Retry beside it: the last load error,
+    /// or "not confirmed yet" while the plan is ``SubscriptionDetailState/unknown``.
+    /// `nil` when the screen shows a server-confirmed plan and the last load worked.
+    public var planStatusMessage: String? {
+        if let errorMessage { return errorMessage }
+        return detailState == .unknown ? SubscriptionCopy.unknownPlanDetail : nil
+    }
+
     /// A purchase the server will never accept, from the account's rejection
     /// memory (CL-051 / CL-118, invariant 13). Clears when the server confirms Pro.
     public private(set) var needsHelp: PurchaseNeedsHelp?

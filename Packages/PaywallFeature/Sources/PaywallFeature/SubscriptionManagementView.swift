@@ -107,9 +107,9 @@ public struct SubscriptionManagementView: View {
     /// any failed refresh (the last confirmed state stays on screen above it).
     @ViewBuilder
     private var planStatusSection: some View {
-        if model.detailState == .unknown || model.errorMessage != nil {
+        if let message = model.planStatusMessage {
             Section {
-                Text(model.errorMessage ?? SubscriptionCopy.unknownPlanDetail)
+                Text(message)
                     .font(.cfFootnote)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .accessibilityIdentifier("subscription-plan-status")

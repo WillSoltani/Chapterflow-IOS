@@ -89,6 +89,7 @@ struct SubscriptionManagementUnknownStateTests {
         #expect(model.detailState != .free)
         #expect(!model.detailState.isPro)
         #expect(model.errorMessage == nil)
+        #expect(model.planStatusMessage == SubscriptionCopy.unknownPlanDetail)
         #expect(SubscriptionCopy.planLabel(model.detailState) == SubscriptionCopy.unknownPlanTitle)
     }
 
@@ -102,6 +103,7 @@ struct SubscriptionManagementUnknownStateTests {
 
         #expect(model.detailState == .unknown)
         #expect(model.errorMessage == SubscriptionCopy.loadFailedMessage)
+        #expect(model.planStatusMessage == SubscriptionCopy.loadFailedMessage)
         let strings = SubscriptionCopy.strings(for: model.detailState)
         #expect(strings.contains(SubscriptionCopy.retryLabel))
         for forbidden in ["Free", "ChapterFlow Free", "No active subscription"] {
@@ -122,6 +124,7 @@ struct SubscriptionManagementUnknownStateTests {
 
         #expect(model.detailState == .free)
         #expect(model.errorMessage == nil)
+        #expect(model.planStatusMessage == nil)
     }
 
     @Test("an honored cached PRO seeds the first frame, and a failed refresh keeps it with the error")
@@ -141,6 +144,7 @@ struct SubscriptionManagementUnknownStateTests {
 
         #expect(model.detailState.isPro)
         #expect(model.errorMessage == SubscriptionCopy.loadFailedMessage)
+        #expect(model.planStatusMessage == SubscriptionCopy.loadFailedMessage)
     }
 
     /// Production wiring, pinned at the source (`SessionCoordinator` needs a
