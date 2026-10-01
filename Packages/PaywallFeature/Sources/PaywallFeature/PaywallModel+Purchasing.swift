@@ -214,12 +214,13 @@ extension PaywallModel {
         }
     }
 
-    /// The server confirmed Pro: the needs-help state and the account's remembered
-    /// rejections clear (invariant 13), and a purchase that was waiting for
-    /// approval or for confirmation is now confirmed.
+    /// The server confirmed Pro: the needs-help state clears and the account's
+    /// remembered rejections are marked resolved (invariant 13), never forgotten,
+    /// so the automatic paths still never post them again (invariant 12). A
+    /// purchase that was waiting for approval or for confirmation is now confirmed.
     func serverConfirmedPro() {
         needsHelp = nil
-        rejectionMemory?.clearAll()
+        rejectionMemory?.resolveAll()
         switch purchaseState {
         case .pendingApproval, .awaitingConfirmation:
             purchaseState = .success(productID: awaitingProductID ?? "")
@@ -230,9 +231,10 @@ extension PaywallModel {
     }
 
     /// Seeds ``needsHelp`` from the account's rejection memory (the most recent
-    /// record). Never clears it: only a server-confirmed Pro does.
+    /// record a server-confirmed Pro has not resolved). Never clears it: only a
+    /// server-confirmed Pro does.
     func syncNeedsHelpFromMemory() {
-        if let latest = rejectionMemory?.rejections.last {
+        if let latest = rejectionMemory?.unresolvedRejections.last {
             needsHelp = PurchaseNeedsHelp(reason: latest.reason)
         }
     }

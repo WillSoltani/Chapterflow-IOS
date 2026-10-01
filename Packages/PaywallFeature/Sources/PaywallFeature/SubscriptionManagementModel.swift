@@ -238,9 +238,10 @@ public final class SubscriptionManagementModel {
             detailState = Self.computeState(entitlement: response.entitlement, skStatus: skStatus)
             activeTransactionID = await storeKitService.currentTransactionID()
             if response.entitlement.plan == .pro, response.entitlement.proStatus == "active" {
-                // The server confirmed Pro: the needs-help state clears (invariant 13).
+                // The server confirmed Pro: the needs-help state clears and the
+                // records are marked resolved, never forgotten (invariants 12-13).
                 needsHelp = nil
-                rejectionMemory?.clearAll()
+                rejectionMemory?.resolveAll()
             }
         } catch {
             // The state stays as it was: the last server answer, or `.unknown`.
@@ -251,9 +252,10 @@ public final class SubscriptionManagementModel {
     }
 
     /// Seeds ``needsHelp`` from the account's rejection memory (the most recent
-    /// record). Never clears it: only a server-confirmed Pro does.
+    /// record a server-confirmed Pro has not resolved). Never clears it: only a
+    /// server-confirmed Pro does.
     private func syncNeedsHelpFromMemory() {
-        if let latest = rejectionMemory?.rejections.last {
+        if let latest = rejectionMemory?.unresolvedRejections.last {
             needsHelp = PurchaseNeedsHelp(reason: latest.reason)
         }
     }

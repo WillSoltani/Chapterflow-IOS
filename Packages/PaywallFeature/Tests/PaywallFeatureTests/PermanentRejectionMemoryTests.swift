@@ -199,4 +199,94 @@ struct PermanentRejectionMemoryTests {
         #expect(await verifyPostCount(api) == 1)
         await entitlementService.stop()
     }
+
+    @Test("a server-confirmed Pro hides needs-help but keeps the record: automatic passes POST 0 more, hidden after relaunch")
+    func serverConfirmedProResolvesWithoutForgetting() async throws {
+        let fixture = AccountDefaultsFixture()
+        let memory = PermanentRejectionStore(store: fixture.store(account: "A"))
+        let api = MockAPIClient()
+        await stubVerify(api, failure: serverError("product_not_allowed"))
+        let finishes = FinishCounter()
+        let source = CandidateSource([verifiedCandidate(transactionID: 700, finishes: finishes)])
+        let service = makeVerdictService(api: api, source: source, memory: memory)
+        _ = try await service.verifyCurrentEntitlements()
+        #expect(await verifyPostCount(api) == 1)
+
+        // Support grants Pro (or the account has web Pro): the paywall read and the
+        // Subscription screen refresh both see a server-confirmed Pro.
+        let entitlementAPI = MockAPIClient()
+        await stubEntitlements(entitlementAPI, body: DeployedEntitlementBodies.proApple)
+        let paywall = PaywallModel(
+            storeKitService: ScriptedStoreKitService(), apiClient: entitlementAPI, rejectionMemory: memory
+        )
+        #expect(paywall.needsHelp == PurchaseNeedsHelp(reason: .purchaseNotSupported))
+        await paywall.refreshEntitlement()
+        #expect(paywall.needsHelp == nil)
+        let subscription = SubscriptionManagementModel(
+            storeKitService: ScriptedStoreKitService(), apiClient: entitlementAPI, rejectionMemory: memory
+        )
+        await subscription.refresh()
+        #expect(subscription.needsHelp == nil)
+
+        // Two automatic passes and a listener delivery still never post it again.
+        let second = try await service.verifyCurrentEntitlements()
+        let third = try await service.verifyCurrentEntitlements()
+        #expect(second.map(\.result) == [.skippedPreviouslyRejected(.purchaseNotSupported)])
+        #expect(third.map(\.result) == [.skippedPreviouslyRejected(.purchaseNotSupported)])
+        let listener = await service.processTransactionUpdate(
+            candidate: verifiedCandidate(transactionID: 701, originalTransactionID: 700, finishes: finishes)
+        )
+        #expect(listener?.result == .skippedPreviouslyRejected(.purchaseNotSupported))
+        #expect(await verifyPostCount(api) == 1)
+        #expect(await finishes.calls == 0)
+        await service.stop()
+
+        // Relaunch: the record is still there (still skipped), and needs-help stays
+        // hidden on both surfaces until a new rejection is recorded.
+        let relaunchedMemory = PermanentRejectionStore(store: fixture.store(account: "A"))
+        #expect(relaunchedMemory.rejection(forOriginalTransactionID: 700)?.reason == .purchaseNotSupported)
+        #expect(relaunchedMemory.unresolvedRejections.isEmpty)
+        let relaunchedService = makeVerdictService(api: api, source: source, memory: relaunchedMemory)
+        let afterRelaunch = try await relaunchedService.verifyCurrentEntitlements()
+        #expect(afterRelaunch.map(\.result) == [.skippedPreviouslyRejected(.purchaseNotSupported)])
+        #expect(await verifyPostCount(api) == 1)
+        await relaunchedService.stop()
+        let relaunchedPaywall = PaywallModel(
+            storeKitService: ScriptedStoreKitService(), apiClient: MockAPIClient(), rejectionMemory: relaunchedMemory
+        )
+        #expect(relaunchedPaywall.needsHelp == nil)
+        let relaunchedSubscription = SubscriptionManagementModel(
+            storeKitService: ScriptedStoreKitService(), apiClient: MockAPIClient(), rejectionMemory: relaunchedMemory
+        )
+        #expect(relaunchedSubscription.needsHelp == nil)
+    }
+
+    @Test("a different transaction rejected after the resolution shows needs-help again")
+    func resolutionDoesNotHideLaterRejections() {
+        let fixture = AccountDefaultsFixture()
+        let memory = PermanentRejectionStore(store: fixture.store(account: "A"))
+        let at = Date(timeIntervalSince1970: 1_790_000_000)
+        memory.record(PermanentRejection(
+            originalTransactionID: 800, productID: "com.chapterflow.pro.monthly",
+            reason: .purchaseNotSupported, serverCode: "product_not_allowed", recordedAt: at
+        ))
+        memory.resolveAll(at: at.addingTimeInterval(60))
+        // Re-recording the resolved transaction (as a family-shared pass would) keeps it resolved.
+        memory.record(PermanentRejection(
+            originalTransactionID: 800, productID: "com.chapterflow.pro.monthly",
+            reason: .purchaseNotSupported, serverCode: "product_not_allowed", recordedAt: at.addingTimeInterval(120)
+        ))
+        #expect(memory.unresolvedRejections.isEmpty)
+
+        memory.record(PermanentRejection(
+            originalTransactionID: 801, productID: "com.chapterflow.pro.annual",
+            reason: .linkedToAnotherAccount, serverCode: "account_token_mismatch", recordedAt: at.addingTimeInterval(180)
+        ))
+        let relaunched = PaywallModel(
+            storeKitService: ScriptedStoreKitService(), apiClient: MockAPIClient(),
+            rejectionMemory: PermanentRejectionStore(store: fixture.store(account: "A"))
+        )
+        #expect(relaunched.needsHelp == PurchaseNeedsHelp(reason: .linkedToAnotherAccount))
+        #expect(PermanentRejectionStore(store: fixture.store(account: "A")).rejections.count == 2)
+    }
 }

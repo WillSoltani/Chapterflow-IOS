@@ -15,6 +15,12 @@ public struct PermanentRejection: Codable, Sendable, Equatable {
     /// The server's error code, when the rejection came from the server.
     public let serverCode: String?
     public let recordedAt: Date
+    /// When a server-confirmed Pro resolved the needs-help state this record raised
+    /// (invariant 13), or `nil` while it is still unresolved. A resolved record is
+    /// KEPT, so the automatic paths go on skipping the transaction (invariant 12);
+    /// only the visible needs-help state clears. Absent in records persisted before
+    /// this field existed, which decode as unresolved.
+    public internal(set) var resolvedAt: Date?
 
     public init(
         originalTransactionID: UInt64,
@@ -53,6 +59,11 @@ public struct PermanentRejection: Codable, Sendable, Equatable {
 /// has not handed it the account store yet, which then absorbs anything recorded.
 /// A corrupt persisted value reads back as empty: the next automatic pass posts
 /// the transaction once more and re-records it (it never grants access).
+///
+/// A server-confirmed Pro never forgets a record: it marks every record resolved
+/// (``resolveAll(at:)``), which hides the needs-help state (``unresolvedRejections``)
+/// while the automatic paths keep skipping the transaction. A record leaves the
+/// memory only when the server accepts that transaction (``clear(originalTransactionID:)``).
 @MainActor
 public final class PermanentRejectionStore {
 
@@ -87,12 +98,22 @@ public final class PermanentRejectionStore {
         }
     }
 
-    /// The remembered rejection for a transaction's original id, if any.
+    /// The remembered rejections a server-confirmed Pro has not resolved yet, oldest
+    /// first: what the needs-help state shows (invariant 13).
+    public var unresolvedRejections: [PermanentRejection] {
+        rejections.filter { $0.resolvedAt == nil }
+    }
+
+    /// The remembered rejection for a transaction's original id, if any, resolved or
+    /// not: the automatic paths skip both (invariant 12).
     public func rejection(forOriginalTransactionID originalTransactionID: UInt64) -> PermanentRejection? {
         recordsByFingerprint[PermanentRejection.fingerprint(originalTransactionID)]
     }
 
-    /// Records a rejection. A transaction already remembered keeps its first record.
+    /// Records a rejection. A transaction already remembered keeps its first record,
+    /// including its resolution, so an automatic pass that re-records it (a
+    /// family-shared transaction is recorded on every pass, never posted) cannot
+    /// bring back a needs-help state the server already resolved.
     public func record(_ rejection: PermanentRejection) {
         guard recordsByFingerprint[rejection.originalTransactionFingerprint] == nil else { return }
         recordsByFingerprint[rejection.originalTransactionFingerprint] = rejection
@@ -106,11 +127,17 @@ public final class PermanentRejectionStore {
         persist()
     }
 
-    /// Forgets every remembered rejection for this account.
-    public func clearAll() {
-        guard !recordsByFingerprint.isEmpty else { return }
-        recordsByFingerprint.removeAll()
-        persist()
+    /// The server confirmed Pro for this account: every unresolved record is marked
+    /// resolved and persisted, so the needs-help state stays hidden across relaunch.
+    /// The records themselves stay, so the automatic paths never post those
+    /// transactions again (invariant 12).
+    public func resolveAll(at date: Date = Date()) {
+        var changed = false
+        for (key, record) in recordsByFingerprint where record.resolvedAt == nil {
+            recordsByFingerprint[key]?.resolvedAt = date
+            changed = true
+        }
+        if changed { persist() }
     }
 
     /// Takes over every record of `other` this memory does not hold yet.

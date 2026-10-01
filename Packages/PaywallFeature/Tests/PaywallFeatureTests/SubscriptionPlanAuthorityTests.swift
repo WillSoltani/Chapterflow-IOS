@@ -361,7 +361,7 @@ struct SubscriptionNeedsHelpTests {
         await stubEntitlements(api, body: DeployedEntitlementBodies.proApple)
         await model.refresh()
         #expect(model.needsHelp == nil)
-        #expect(memory.rejections.isEmpty)
+        #expect(memory.rejections.count == 1 && memory.unresolvedRejections.isEmpty)
     }
 }
 

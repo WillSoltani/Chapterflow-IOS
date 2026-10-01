@@ -97,7 +97,10 @@ struct PurchaseNeedsHelpStateTests {
         await model.refreshEntitlement()
         #expect(model.needsHelp == nil)
         #expect(model.notices.isEmpty)
-        #expect(memory.rejections.isEmpty)
+        // Resolved, never forgotten: the automatic paths keep skipping the
+        // transaction (invariant 12; PermanentRejectionMemoryTests).
+        #expect(memory.rejections.count == 1)
+        #expect(memory.unresolvedRejections.isEmpty)
 
         let relaunched = PaywallModel(
             storeKitService: ScriptedStoreKitService(),
