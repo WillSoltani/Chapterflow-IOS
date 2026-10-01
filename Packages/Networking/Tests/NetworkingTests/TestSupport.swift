@@ -15,11 +15,31 @@ final class StubURLProtocol: URLProtocol {
         var statusCode: Int
         var body: Data
         var headers: [String: String]
+        /// When set, the body is delivered as these chunks, one `didLoad` per
+        /// chunk, in order (`body` is then ignored). A stream test uses it to
+        /// put byte splits on the wire.
+        var chunks: [Data]?
+        /// When `false`, the load stays open after the last chunk: it ends only
+        /// when the client cancels it (``stopLoadingCount``) or the test calls
+        /// ``finishHeldLoad()``. More bytes go out through ``pushChunk(_:)``.
+        var finishes: Bool
+        /// When `true`, nothing is sent at all (no headers): the load is held.
+        var silent: Bool
 
-        init(statusCode: Int, body: Data = Data(), headers: [String: String] = [:]) {
+        init(
+            statusCode: Int,
+            body: Data = Data(),
+            headers: [String: String] = [:],
+            chunks: [Data]? = nil,
+            finishes: Bool = true,
+            silent: Bool = false
+        ) {
             self.statusCode = statusCode
             self.body = body
             self.headers = headers
+            self.chunks = chunks
+            self.finishes = finishes
+            self.silent = silent
         }
     }
 
@@ -32,6 +52,46 @@ final class StubURLProtocol: URLProtocol {
     static func reset() {
         responder = nil
         recordedRequests = []
+        heldLoadLock.withLock {
+            heldLoad = nil
+            stopCount = 0
+        }
+    }
+
+    // A held (unfinished) load, and how many loads the client cancelled. Locked:
+    // the URL loading thread writes them while the test thread reads them.
+    private static let heldLoadLock = NSLock()
+    nonisolated(unsafe) private static var heldLoad: (load: StubURLProtocol, thread: Thread)?
+    nonisolated(unsafe) private static var stopCount = 0
+
+    /// How many loads the client stopped (`stopLoading`), i.e. URL tasks cancelled.
+    static var stopLoadingCount: Int { heldLoadLock.withLock { stopCount } }
+
+    /// Sends more bytes on the held load (a stub with `finishes: false`), on the
+    /// thread that started it, as `URLProtocol` requires.
+    static func pushChunk(_ data: Data) {
+        guard let held = heldLoadLock.withLock({ heldLoad }) else { return }
+        held.load.perform(#selector(deliverChunk(_:)), on: held.thread, with: data as NSData, waitUntilDone: true)
+    }
+
+    /// Ends the held load normally.
+    static func finishHeldLoad() {
+        guard let held = heldLoadLock.withLock({ heldLoad }) else { return }
+        held.load.perform(#selector(finishLoad), on: held.thread, with: nil, waitUntilDone: true)
+    }
+
+    @objc private func deliverChunk(_ data: NSData) {
+        guard !isStopped else { return }
+        client?.urlProtocol(self, didLoad: data as Data)
+    }
+
+    @objc private func finishLoad() {
+        guard !isStopped else { return }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private var isStopped: Bool {
+        Self.heldLoadLock.withLock { Self.heldLoad?.load !== self }
     }
 
     static var requestCount: Int { recordedRequests.count }
@@ -54,15 +114,28 @@ final class StubURLProtocol: URLProtocol {
                 httpVersion: "HTTP/1.1",
                 headerFields: stub.headers
             )!
+            if stub.silent || !stub.finishes {
+                Self.heldLoadLock.withLock { Self.heldLoad = (self, Thread.current) }
+            }
+            if stub.silent { return }
             client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: stub.body)
-            client?.urlProtocolDidFinishLoading(self)
+            for chunk in stub.chunks ?? [stub.body] {
+                client?.urlProtocol(self, didLoad: chunk)
+            }
+            if stub.finishes {
+                client?.urlProtocolDidFinishLoading(self)
+            }
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.heldLoadLock.withLock {
+            Self.stopCount += 1
+            if Self.heldLoad?.load === self { Self.heldLoad = nil }
+        }
+    }
 }
 
 // MARK: - Fake token provider
@@ -238,6 +311,68 @@ final class FakeClock: Clock, @unchecked Sendable {
         }
         try onSleep?(index)
         try Task.checkCancellation()
+    }
+}
+
+/// A clock that moves only when the test calls ``advance(by:)``. A sleeper
+/// wakes once `now` reaches its deadline, or throws when its task is cancelled.
+/// Stream tests use it to fire the no-bytes timeout and the overall ceiling
+/// deterministically, with no real time passing.
+final class ManualClock: Clock, @unchecked Sendable {
+    typealias Instant = FakeInstant
+
+    private struct Sleeper {
+        let deadline: FakeInstant
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private let lock = NSLock()
+    private var _now = FakeInstant(offset: .zero)
+    private var sleepers: [UInt64: Sleeper] = [:]
+    private var cancelled: Set<UInt64> = []
+    private var nextID: UInt64 = 0
+
+    var now: FakeInstant { lock.withLock { _now } }
+    var minimumResolution: Duration { .zero }
+
+    /// How many tasks are currently suspended in `sleep`.
+    var sleeperCount: Int { lock.withLock { sleepers.count } }
+
+    func advance(by duration: Duration) {
+        let woken: [Sleeper] = lock.withLock {
+            _now = _now.advanced(by: duration)
+            let due = sleepers.filter { $0.value.deadline <= _now }
+            due.keys.forEach { sleepers[$0] = nil }
+            return Array(due.values)
+        }
+        woken.forEach { $0.continuation.resume() }
+    }
+
+    func sleep(until deadline: FakeInstant, tolerance: Duration?) async throws {
+        let id: UInt64 = lock.withLock {
+            nextID += 1
+            return nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let immediate: Result<Void, any Error>? = lock.withLock {
+                    if cancelled.remove(id) != nil { return .failure(CancellationError()) }
+                    if deadline <= _now { return .success(()) }
+                    sleepers[id] = Sleeper(deadline: deadline, continuation: continuation)
+                    return nil
+                }
+                if let immediate { continuation.resume(with: immediate) }
+            }
+        } onCancel: {
+            let sleeper: Sleeper? = lock.withLock {
+                guard let sleeper = sleepers.removeValue(forKey: id) else {
+                    cancelled.insert(id)
+                    return nil
+                }
+                return sleeper
+            }
+            sleeper?.continuation.resume(throwing: CancellationError())
+        }
     }
 }
 
