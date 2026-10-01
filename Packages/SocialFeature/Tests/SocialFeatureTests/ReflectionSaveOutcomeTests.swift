@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import CoreKit
+import Models
 @testable import SocialFeature
 
 // CL-114, invariants 6 and 7 (repository half), and the CL-065 `getReflections`
@@ -335,5 +336,182 @@ struct ReflectionSaveOutcomeTests {
 
         SocialHTTPStub.setAnswer(Wire.w1Get([]), for: Wire.get, host: host)
         #expect(try await repo.getReflections(bookId: Wire.bookId, chapterN: Wire.chapterN).isEmpty)
+    }
+}
+
+// MARK: - The part's model (stage 4: invariants 1, 5-8)
+
+private func example(_ id: String?) -> ResolvedExample {
+    ResolvedExample(
+        exampleId: id, title: id, scenario: "A scenario.", whatToDo: [], whyItMatters: "",
+        contexts: [], category: nil
+    )
+}
+
+/// A model over the live repository, answered by real HTTP statuses and bodies.
+@MainActor
+private func liveModel(
+    _ routes: [String: SocialHTTPAnswer],
+    storageNamespace: String,
+    examples: [ResolvedExample] = [example(Wire.exampleId)]
+) throws -> (model: ReflectionsModel, host: String) {
+    let (repo, host) = try SocialHTTPStub.liveRepository(routes, storageNamespace: storageNamespace)
+    return (ReflectionsModel(repository: repo, bookId: Wire.bookId, chapterN: Wire.chapterN, examples: examples), host)
+}
+
+@MainActor
+@Suite("CL-114: the reflections part states only what the server confirmed")
+struct ReflectionsPartModelTests {
+
+    /// Target D. The deployed history read is a 405 (the route exports POST
+    /// only); it reads "couldn't load", never an empty list, and a reflection
+    /// still on the device stays listed as not saved.
+    @Test("a failed history read is unknown, never an empty list")
+    func historyFailureIsUnknownNeverEmpty() async throws {
+        let namespace = freshStorageNamespace()
+        defer { try? FileManager.default.removeItem(at: Wire.accountDirectory(namespace)) }
+        let (model, _) = try liveModel([Wire.get: Wire.deployedGet405, Wire.post: .offline], storageNamespace: namespace)
+
+        await model.load()
+        #expect(model.historyPhase == .failed)
+        #expect(ReflectionsCopy.historyFailed == "Couldn't load your reflections")
+
+        #expect(model.startComposing(exampleId: Wire.exampleId))
+        model.draftText = Wire.text
+        await model.submitReflection()
+        await model.load()
+        #expect(model.historyPhase == .failed, "pending items must not turn a failed history into a loaded one")
+        #expect(model.rows(for: Wire.exampleId).map(\.status) == [.notSavedYet])
+        #expect(model.rows(for: Wire.exampleId).map(\.text) == [Wire.text])
+    }
+
+    /// Target G (composer half): only an example with an id gets a composer,
+    /// and the save names it.
+    @Test("the composer is offered only for examples that carry an id")
+    func composerOffersOnlyExamplesWithIds() async throws {
+        let namespace = freshStorageNamespace()
+        defer { try? FileManager.default.removeItem(at: Wire.accountDirectory(namespace)) }
+        let (model, host) = try liveModel(
+            [Wire.post: Wire.w1Post2xx(Wire.text)],
+            storageNamespace: namespace,
+            examples: [example(nil), example(""), example("  "), example(Wire.exampleId), example(Wire.exampleId)]
+        )
+        #expect(model.composableExamples.map(\.id) == [Wire.exampleId])
+        #expect(!model.startComposing(exampleId: ""))
+        #expect(!model.startComposing(exampleId: "ex-not-in-this-chapter"))
+        #expect(model.composingExampleId == nil)
+        model.draftText = Wire.text
+        await model.submitReflection()
+        #expect(SocialHTTPStub.requests(host: host).isEmpty, "a save without an example was sent")
+
+        #expect(model.startComposing(exampleId: Wire.exampleId))
+        model.draftText = Wire.text
+        await model.submitReflection()
+        let sent = try #require(SocialHTTPStub.requests(host: host).first)
+        #expect(sent.jsonBody?["exampleId"] as? String == Wire.exampleId)
+        #expect(model.rows(for: Wire.exampleId).map(\.status) == [.saved])
+        // That answer awarded nothing (`alreadyClaimed`), so no points are shown.
+        #expect(model.lastAward == ReflectionAward(awarded: false, amount: 0))
+        #expect(model.awardNote == nil)
+    }
+
+    /// Target G (model half): a base-format item without an id is listed, as
+    /// not saved, with its text, and never sent.
+    @Test("a legacy item without an example id stays visible as not saved and is never sent")
+    func pendingItemWithoutExampleIdIsNeverSentOrDropped() async throws {
+        let namespace = freshStorageNamespace()
+        let directory = try Wire.accountDirectory(namespace)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("""
+        [{"syncState":"pending","createdAt":"2026-09-21T14:13:20Z","localId":"legacy-1","feedbackState":"none",\
+        "chapterN":3,"bookId":"atomic-habits","text":"I stack the cue onto brushing my teeth every night."}]
+        """.utf8).write(to: directory.appending(path: "pending_reflections.json"))
+        let (model, host) = try liveModel(
+            [Wire.post: Wire.w1Post2xx(Wire.text), Wire.get: Wire.w1Get([])], storageNamespace: namespace
+        )
+
+        await model.load()
+        await model.load()
+        #expect(model.historyPhase == .loaded)
+        #expect(model.otherRows.map(\.text) == ["I stack the cue onto brushing my teeth every night."])
+        #expect(model.otherRows.map(\.status) == [.notSaved(reason: ReflectionsCopy.notLinked)])
+        #expect(model.rows(for: Wire.exampleId).isEmpty)
+        #expect(SocialHTTPStub.requests(host: host).allSatisfy { $0.method == "GET" })
+    }
+
+    /// Target H: the form refuses, with the reason, text the route would
+    /// refuse (`reflectionText.trim().length < 20`), and sends nothing.
+    @Test("a reflection under 20 characters is refused in the form and never sent")
+    func shortReflectionIsRefusedInTheFormAndNeverSent() async throws {
+        let namespace = freshStorageNamespace()
+        defer { try? FileManager.default.removeItem(at: Wire.accountDirectory(namespace)) }
+        let (model, host) = try liveModel([Wire.post: Wire.w1Post2xx(Wire.text)], storageNamespace: namespace)
+        let nineteen = "Cues shape my days."
+        #expect(nineteen.count == 19)
+
+        #expect(model.startComposing(exampleId: Wire.exampleId))
+        for draft in [nineteen, "  \(nineteen)\n\n  "] {
+            model.draftText = draft
+            await model.submitReflection()
+            #expect(model.formIssue == ReflectionsCopy.tooShort)
+            #expect(model.draftText == draft, "the draft must stay")
+            #expect(model.composingExampleId == Wire.exampleId)
+        }
+        #expect(SocialHTTPStub.requests(host: host).isEmpty, "a 19-character reflection reached transport")
+
+        model.draftText = nineteen + "!"
+        await model.submitReflection()
+        #expect(model.formIssue == nil)
+        #expect(SocialHTTPStub.requests(host: host).map { $0.jsonBody?["reflectionText"] as? String } == [nineteen + "!"])
+    }
+
+    /// Target E (UI half): the deployed 2xx reads "sent, not yet confirmed"
+    /// (with the award it reported) until a history read returns the text.
+    @Test("a 2xx without the stored item reads sent, not yet confirmed, until the history returns the text")
+    func deployed2xxReadsSentUntilTheHistoryReturnsTheText() async throws {
+        let namespace = freshStorageNamespace()
+        defer { try? FileManager.default.removeItem(at: Wire.accountDirectory(namespace)) }
+        let (model, host) = try liveModel([Wire.post: Wire.deployed2xx, Wire.get: Wire.deployedGet405], storageNamespace: namespace)
+
+        #expect(model.startComposing(exampleId: Wire.exampleId))
+        model.draftText = Wire.text
+        await model.submitReflection()
+        #expect(model.rows(for: Wire.exampleId).map(\.status) == [.sentUnconfirmed])
+        #expect(model.awardNote == "+5 Insight Points")
+        #expect(model.draftText.isEmpty && model.composingExampleId == nil)
+        #expect(SocialHTTPStub.requests(host: host).map(\.method) == ["POST", "GET"], "the save is confirmed by a refetch")
+
+        SocialHTTPStub.setAnswer(Wire.w1Get([(Wire.exampleId, Wire.text)]), for: Wire.get, host: host)
+        await model.load()
+        #expect(model.rows(for: Wire.exampleId).map(\.status) == [.saved])
+        #expect(model.localItems.isEmpty)
+    }
+
+    /// Target F (composer half): a final refusal shows its reason, keeps the
+    /// draft open, queues nothing, and claims no award.
+    @Test(
+        "a final refusal shows the reason, keeps the draft and queues nothing",
+        arguments: [
+            Wire.refusal(400, "empty_reflection", "Reflection must be at least 20 characters."),
+            Wire.refusal(403, "chapter_locked", "This chapter is locked."),
+        ]
+    )
+    func rejectedSaveShowsReasonAndKeepsDraft(_ refusal: SocialHTTPAnswer) async throws {
+        let namespace = freshStorageNamespace()
+        defer { try? FileManager.default.removeItem(at: Wire.accountDirectory(namespace)) }
+        let (model, _) = try liveModel([Wire.post: refusal], storageNamespace: namespace)
+
+        #expect(model.startComposing(exampleId: Wire.exampleId))
+        model.draftText = Wire.text
+        await model.submitReflection()
+        let message = try #require(model.submitError)
+        #expect(!message.isEmpty)
+        if refusal.status == 400 { #expect(message == "Reflection must be at least 20 characters.") }
+        #expect(model.draftText == Wire.text)
+        #expect(model.composingExampleId == Wire.exampleId)
+        #expect(model.rows(for: Wire.exampleId).isEmpty)
+        #expect(model.awardNote == nil)
+        #expect(await model.repository.getPendingReflections(bookId: Wire.bookId, chapterN: Wire.chapterN).isEmpty)
     }
 }

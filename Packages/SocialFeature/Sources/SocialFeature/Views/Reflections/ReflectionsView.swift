@@ -1,255 +1,248 @@
 import SwiftUI
 import DesignSystem
+import Models
 
-/// The full reflections screen for a single chapter.
+/// The chapter sheet's reflections part, for one `(bookId, chapterN)` (CL-114).
 ///
-/// Shows a compose area at the top (so writing is the natural first action),
-/// followed by the history of past reflections with AI feedback.
-/// Calm, encouraging — no grading, no scores.
+/// A part, not a screen: it draws no navigation chrome and no scroll view, so
+/// the chapter sheet that hosts it owns both. It offers a composer only for an
+/// example of the loaded chapter that carries an `exampleId`, and states for
+/// every reflection only what the server confirmed (``ReflectionRowStatus``).
+/// A history that cannot be read says so, with a retry, and is never drawn as
+/// an empty list. Built by AppFeature's session composition from the session
+/// scope's repository; it lays out without fixed widths (iPad).
 public struct ReflectionsView: View {
 
     @State private var model: ReflectionsModel
     @FocusState private var composeFocused: Bool
 
-    public init(repository: any SocialRepository, bookId: String, chapterN: Int) {
-        _model = State(initialValue: ReflectionsModel(
+    public init(model: ReflectionsModel) {
+        _model = State(initialValue: model)
+    }
+
+    public init(
+        repository: any SocialRepository,
+        bookId: String,
+        chapterN: Int,
+        examples: [ResolvedExample]
+    ) {
+        self.init(model: ReflectionsModel(
             repository: repository,
             bookId: bookId,
-            chapterN: chapterN
+            chapterN: chapterN,
+            examples: examples
         ))
     }
 
     public var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: .cfSpacing24) {
-                    introHeader
-                    composeCard
-                    historySection
-                }
-                .padding(.horizontal, .cfSpacing16)
-                .padding(.vertical, .cfSpacing20)
+        VStack(alignment: .leading, spacing: .cfSpacing16) {
+            header
+            if let note = model.awardNote {
+                Label(note, systemImage: "sparkles")
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfAccent)
             }
-            .background(Color.cfGroupedBackground.ignoresSafeArea())
-            .navigationTitle("Reflect")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
-            #endif
-            .refreshable { await model.load() }
+            historyStatus
+            if model.composableExamples.isEmpty {
+                Text("This chapter has no examples to reflect on.")
+                    .font(.cf(.callout))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+            ForEach(model.composableExamples) { example in
+                exampleCard(example)
+            }
+            if !model.otherRows.isEmpty {
+                otherSection
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task { await model.load() }
     }
 
-    // MARK: - Intro
+    // MARK: - Header
 
-    private var introHeader: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing8) {
-            Text("What stayed with you?")
-                .font(.cfTitle2)
+    private var header: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing4) {
+            Text("Reflect")
+                .font(.cf(.titleS))
                 .foregroundStyle(Color.cfLabel)
-            Text("Write what resonated — no right answers, just your honest reaction. AI can offer a perspective when you're ready.")
-                .font(.cfCallout)
+                .accessibilityAddTraits(.isHeader)
+            Text("Pick an example and write how it applies to you. Reflections are private to your account.")
+                .font(.cf(.callout))
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Compose card
+    // MARK: - History status
 
-    private var composeCard: some View {
+    @ViewBuilder
+    private var historyStatus: some View {
+        switch model.historyPhase {
+        case .idle, .loading:
+            HStack(spacing: .cfSpacing8) {
+                ProgressView()
+                Text("Loading your reflections…")
+                    .font(.cf(.callout))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+        case .failed:
+            VStack(alignment: .leading, spacing: .cfSpacing8) {
+                Label(ReflectionsCopy.historyFailed, systemImage: "exclamationmark.triangle")
+                    .font(.cf(.headline))
+                    .foregroundStyle(Color.cfLabel)
+                Text("Reflections you wrote on this device are still listed below.")
+                    .font(.cf(.callout))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Try again") {
+                    Task { await model.load() }
+                }
+                .font(.cf(.subhead))
+                .frame(minHeight: 44)
+            }
+        case .loaded:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Examples
+
+    private func exampleCard(_ example: ReflectableExample) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                if let title = example.title {
+                    Text(title)
+                        .font(.cf(.headline))
+                        .foregroundStyle(Color.cfLabel)
+                }
+                Text(example.scenario)
+                    .font(.cf(.callout))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .lineLimit(4)
+            }
+            ForEach(model.rows(for: example.id)) { row in
+                ReflectionRowView(row: row)
+            }
+            if model.composingExampleId == example.id {
+                composer
+            } else {
+                Button {
+                    if model.startComposing(exampleId: example.id) { composeFocused = true }
+                } label: {
+                    model.rows(for: example.id).isEmpty ? Text("Write a reflection") : Text("Write a new reflection")
+                }
+                .font(.cf(.subhead))
+                .frame(minHeight: 44)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.cfSpacing16)
+        .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
+    }
+
+    // MARK: - Composer
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
             TextEditor(text: $model.draftText)
-                .font(.cfBody)
+                .font(.cf(.body))
                 .foregroundStyle(Color.cfLabel)
                 .frame(minHeight: 100)
                 .scrollContentBackground(.hidden)
+                .padding(.cfSpacing4)
+                .background(Color.cfBackground, in: RoundedRectangle(cornerRadius: .cfRadius8))
                 .focused($composeFocused)
-                .accessibilityLabel("Write your reflection here")
-                .overlay(alignment: .topLeading) {
-                    if model.draftText.isEmpty {
-                        Text("Jot down your thoughts…")
-                            .font(.cfBody)
-                            .foregroundStyle(Color.cfTertiaryLabel)
-                            .padding(.top, 8)
-                            .padding(.leading, 4)
-                            .allowsHitTesting(false)
-                    }
-                }
-
+                .accessibilityLabel("Your reflection")
+            Text("At least 20 characters.")
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
+            if let issue = model.formIssue {
+                Text(issue)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfStateDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let error = model.submitError {
                 Text(error)
-                    .font(.cfCaption)
-                    .foregroundStyle(.red)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfStateDanger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
             HStack {
+                Button("Cancel") { model.stopComposing() }
+                    .frame(minHeight: 44)
                 Spacer()
-                submitButton
-            }
-        }
-        .padding(.cfSpacing16)
-        .background(Color.cfBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
-    }
-
-    private var submitButton: some View {
-        Button {
-            composeFocused = false
-            Task { await model.submitReflection() }
-        } label: {
-            Group {
-                if model.isSubmitting {
-                    ProgressView()
-                        .scaleEffect(0.8)
-                        .frame(width: 20, height: 20)
-                } else {
-                    Label("Save reflection", systemImage: "arrow.up.circle.fill")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-            .font(.cfSubheadline)
-            .foregroundStyle(model.canSubmit ? Color.cfAccent : Color.cfTertiaryLabel)
-        }
-        .buttonStyle(.plain)
-        .disabled(!model.canSubmit)
-        .accessibilityLabel("Save reflection")
-        .accessibilityHint("Saves your reflection and attempts to sync it")
-    }
-
-    // MARK: - History
-
-    @ViewBuilder
-    private var historySection: some View {
-        switch model.loadPhase {
-        case .idle where model.items.isEmpty,
-             .loading where model.items.isEmpty:
-            historyPlaceholder
-        case .error(let message) where model.items.isEmpty:
-            errorView(message)
-        default:
-            historyList
-        }
-    }
-
-    private var historyPlaceholder: some View {
-        VStack(spacing: .cfSpacing12) {
-            ProgressView()
-            Text("Loading reflections…")
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.cfSpacing32)
-    }
-
-    private func errorView(_ message: String) -> some View {
-        VStack(spacing: .cfSpacing12) {
-            Image(systemName: "wifi.slash")
-                .font(.system(size: .cfIconLarge))
-                .foregroundStyle(Color.cfTertiaryLabel)
-            Text("Couldn't load reflections")
-                .font(.cfHeadline)
-                .foregroundStyle(Color.cfLabel)
-            Text(message)
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.cfSpacing32)
-    }
-
-    private var historyList: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
-            if !model.items.isEmpty {
-                Text("Your reflections")
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfLabel)
-            }
-
-            if let error = model.feedbackError {
-                feedbackErrorBanner(error)
-            }
-
-            ForEach(model.items) { item in
-                ReflectionRowView(
-                    item: item,
-                    isFetchingFeedback: model.fetchingFeedbackForIds.contains(item.id),
-                    onRequestFeedback: {
-                        Task { await model.requestFeedback(for: item) }
+                Button {
+                    composeFocused = false
+                    Task { await model.submitReflection() }
+                } label: {
+                    if model.isSubmitting {
+                        ProgressView()
+                    } else {
+                        Text("Save reflection")
                     }
-                )
+                }
+                .frame(minHeight: 44)
+                .disabled(model.isSubmitting)
+                .accessibilityLabel("Save reflection")
             }
-
-            if model.items.isEmpty {
-                emptyHistory
-            }
+            .font(.cf(.subhead))
         }
     }
 
-    private var emptyHistory: some View {
-        VStack(spacing: .cfSpacing12) {
-            Image(systemName: "text.bubble")
-                .font(.system(size: .cfIconLarge))
-                .foregroundStyle(Color.cfTertiaryLabel)
-            Text("No reflections yet")
-                .font(.cfHeadline)
+    // MARK: - Other reflections
+
+    private var otherSection: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            Text("Other reflections")
+                .font(.cf(.headline))
                 .foregroundStyle(Color.cfLabel)
-            Text("Write your first reflection above — it stays private and helps cement what you've learned.")
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
+            ForEach(model.otherRows) { row in
+                ReflectionRowView(row: row)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.cfSpacing32)
-    }
-
-    private func feedbackErrorBanner(_ message: String) -> some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: "exclamationmark.triangle")
-            Text(message)
-                .font(.cfCaption)
-        }
-        .foregroundStyle(.red)
-        .padding(.cfSpacing12)
-        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: .cfRadius8))
-    }
-}
-
-// MARK: - ReflectionsModel convenience
-
-private extension ReflectionsModel {
-    var canSubmit: Bool {
-        !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
     }
 }
 
 // MARK: - Previews
 
 #if DEBUG
-#Preview("Loaded – light") {
-    let repo = FakeSocialRepository.reflectionsPreview
-    ReflectionsView(repository: repo, bookId: "atomic-habits", chapterN: 3)
+#Preview("Loaded") {
+    ScrollView {
+        ReflectionsView(
+            repository: FakeSocialRepository.reflectionsPreview,
+            bookId: "atomic-habits",
+            chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        .padding()
+    }
 }
 
-#Preview("Loaded – dark") {
-    let repo = FakeSocialRepository.reflectionsPreview
-    ReflectionsView(repository: repo, bookId: "atomic-habits", chapterN: 3)
-        .preferredColorScheme(.dark)
+#Preview("Loaded, dark, XXL type") {
+    ScrollView {
+        ReflectionsView(
+            repository: FakeSocialRepository.reflectionsPreview,
+            bookId: "atomic-habits",
+            chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        .padding()
+    }
+    .preferredColorScheme(.dark)
+    .dynamicTypeSize(.accessibility3)
 }
 
-#Preview("Empty state") {
-    let repo = FakeSocialRepository()
-    ReflectionsView(repository: repo, bookId: "atomic-habits", chapterN: 1)
-}
-
-#Preview("XXL Dynamic Type") {
-    let repo = FakeSocialRepository.reflectionsPreview
-    ReflectionsView(repository: repo, bookId: "atomic-habits", chapterN: 3)
-        .dynamicTypeSize(.accessibility3)
-}
-
-#Preview("Offline / error") {
-    let repo = FakeSocialRepository(error: .offline)
-    ReflectionsView(repository: repo, bookId: "atomic-habits", chapterN: 1)
+#Preview("History unavailable") {
+    ScrollView {
+        ReflectionsView(
+            repository: FakeSocialRepository(error: .offline),
+            bookId: "atomic-habits",
+            chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        .padding()
+    }
 }
 #endif

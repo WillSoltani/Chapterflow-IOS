@@ -220,3 +220,66 @@ struct PublicProfileRenderGuardTests {
         #expect(PublicProfileView.tierBadgeLabel(for: .unknown("archmage")) == nil)
     }
 }
+
+// MARK: - Chapter reflections part (CL-114)
+
+@MainActor
+@Suite("Social — chapter reflections part render guards (CL-114)")
+struct ReflectionsPartRenderGuardTests {
+
+    /// The part in a loaded state and in the failed-history state, across the
+    /// matrix (iPad included: no fixed widths, OD-16).
+    @Test("the reflections part renders loaded and history-unavailable states")
+    func reflectionsPartMatrix() async {
+        let loaded = ReflectionsModel(
+            repository: FakeSocialRepository.reflectionsPreview, bookId: "atomic-habits", chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        await loaded.load()
+        #expect(loaded.historyPhase == .loaded)
+        let failed = ReflectionsModel(
+            repository: FakeSocialRepository(error: .offline), bookId: "atomic-habits", chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        await failed.load()
+        #expect(failed.historyPhase == .failed)
+        assertMatrix("Reflections part (loaded)") { ScrollView { ReflectionsView(model: loaded).padding() } }
+        assertMatrix("Reflections part (history unavailable)") { ScrollView { ReflectionsView(model: failed).padding() } }
+    }
+
+    /// Target J (invariant 20, OD-09, Q2). Asking for AI feedback sends the
+    /// reader's text to an AI processor, which needs the consent W2-AI-ASK
+    /// builds. Until then no UI may reach `requestFeedback` or
+    /// `queueFeedbackForPending`: their only callers are the repository files
+    /// that declare and implement them. Every non-comment line of every Swift
+    /// source in the packages and the app host is read.
+    @Test("no feedback control is drawn and nothing outside the repository asks for feedback")
+    func feedbackControlIsNotDrawn() throws {
+        let packages = URL(fileURLWithPath: "\(#filePath)")
+            .deletingLastPathComponent() // SocialFeatureTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // SocialFeature
+            .deletingLastPathComponent() // Packages
+        let roots = try FileManager.default.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)
+            .map { $0.appending(path: "Sources") }
+            + [packages.deletingLastPathComponent().appending(path: "ChapterFlow")]
+        let banned = ["requestFeedback(", "queueFeedbackForPending(", "onRequestFeedback", "Get AI feedback"]
+        var scanned: [String] = []
+        var offenders: [String] = []
+        for root in roots {
+            guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
+            for case let file as URL in files where file.pathExtension == "swift" {
+                scanned.append(file.path)
+                if file.path.contains("/SocialFeature/Repository/") { continue }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                for line in source.split(separator: "\n")
+                where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                    if banned.contains(where: { line.contains($0) }) { offenders.append("\(file.lastPathComponent): \(line)") }
+                }
+            }
+        }
+        #expect(scanned.contains { $0.hasSuffix("/Views/Reflections/ReflectionRowView.swift") }, "the scan missed the reflections views")
+        #expect(scanned.contains { $0.hasSuffix("/AppFeature/Sources/AppFeature/AppRootView.swift") }, "the scan missed the shell")
+        #expect(offenders.isEmpty, "a UI path reaches AI feedback: \(offenders)")
+    }
+}

@@ -1,304 +1,324 @@
 import Foundation
 import Observation
 import CoreKit
+import Models
 
-// MARK: - Display item
+// MARK: - What a row may claim
 
-/// A unified representation for the reflections list — wraps both locally-queued
-/// items (not yet on the server) and server-fetched items (full history).
-public enum ReflectionDisplayItem: Sendable, Identifiable {
-    case pending(PendingReflectionItem)
-    case synced(ChapterReflection)
+/// What the app knows about one reflection, and nothing more (CL-114,
+/// invariants 6 and 7).
+public enum ReflectionRowStatus: Equatable, Sendable {
+    /// The server holds this text: a history read returned it, or a save
+    /// answer carried the stored item.
+    case saved
+    /// The server answered 2xx without the stored item (the deployed server
+    /// until W8), and no history read has returned the text yet.
+    case sentUnconfirmed
+    /// Not confirmed to have reached the server. Retried on a later load.
+    case notSavedYet
+    /// Will not be sent: the server refused it (`reason` is its message), or it
+    /// was queued before reflections named their example (`reason` says so).
+    case notSaved(reason: String)
+}
 
-    public var id: String {
-        switch self {
-        case .pending(let item): "pending-\(item.localId)"
-        case .synced(let item): "synced-\(item.reflectionId)"
+/// One reflection as the part lists it.
+public struct ReflectionRow: Identifiable, Equatable, Sendable {
+    public let id: String
+    /// The example it answers; `nil` only for an item queued before
+    /// reflections named their example.
+    public let exampleId: String?
+    public let text: String
+    public let date: Date
+    public let status: ReflectionRowStatus
+    /// Cached AI feedback, only ever from a history item that carries one
+    /// (invariant 4). A local item never shows feedback.
+    public let feedbackText: String?
+
+    /// A reflection the server listed.
+    init(server reflection: ChapterReflection) {
+        id = "server-\(reflection.reflectionId)"
+        exampleId = reflection.exampleId
+        text = reflection.text
+        date = reflection.lastWritten
+        status = .saved
+        feedbackText = reflection.feedbackText
+    }
+
+    /// A reflection only this device holds.
+    init(local item: PendingReflectionItem) {
+        id = "local-\(item.localId)"
+        exampleId = item.exampleId
+        text = item.text
+        date = item.createdAt
+        feedbackText = nil
+        switch item.syncState {
+        case .pending:
+            status = item.exampleId == nil ? .notSaved(reason: ReflectionsCopy.notLinked) : .notSavedYet
+        case .sent, .synced:
+            // `.synced` is a base-format state no history read has confirmed.
+            status = .sentUnconfirmed
+        case .rejected:
+            status = .notSaved(reason: item.rejection?.message ?? ReflectionsCopy.refused)
         }
     }
+}
 
-    public var text: String {
-        switch self {
-        case .pending(let item): item.text
-        case .synced(let item): item.text
-        }
-    }
+/// An example of the loaded chapter that a reflection can be written for: one
+/// that carries an `exampleId` (invariant 5).
+public struct ReflectableExample: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String?
+    public let scenario: String
+}
 
-    public var createdAt: Date {
-        switch self {
-        case .pending(let item): item.createdAt
-        case .synced(let item): item.createdAt
-        }
-    }
+/// The part's fixed copy, in one place so tests read what the screen says.
+enum ReflectionsCopy {
+    static let historyFailed = String(localized: "Couldn't load your reflections")
+    static let tooShort = String(localized: "Write at least 20 characters so your reflection can be saved.")
+    static let notLinked = String(
+        localized: "This reflection isn't linked to an example, so it can't be sent. Your text is kept here."
+    )
+    static let refused = String(localized: "The server didn't accept this reflection.")
 
-    public var feedbackText: String? {
-        switch self {
-        case .pending(let item): item.feedbackText
-        case .synced(let item): item.feedbackText
-        }
-    }
-
-    /// `true` when the server is not confirmed to hold the reflection
-    /// (pending, sent but unconfirmed, or refused).
-    public var isLocalPending: Bool {
-        if case .pending(let item) = self { return item.syncState != .synced }
-        return false
-    }
-
-    /// The chapter example the reflection answers, when known.
-    var exampleId: String? {
-        switch self {
-        case .pending(let item): item.exampleId
-        case .synced(let item): item.exampleId
-        }
-    }
-
-    /// `true` when the AI feedback has been explicitly requested but not yet received.
-    public var isFeedbackLoading: Bool {
-        if case .pending(let item) = self { return item.feedbackState == .pending }
-        return false
-    }
-
-    /// `true` when feedback has been received (from the server or local cache).
-    public var hasFeedback: Bool { feedbackText != nil }
-
-    /// The localId for pending items, used to queue feedback.
-    var localId: String? {
-        if case .pending(let item) = self { return item.localId }
-        return nil
-    }
-
-    /// The server reflection ID, used to request feedback.
-    var serverReflectionId: String? {
-        switch self {
-        case .pending(let item): item.serverReflectionId
-        case .synced(let item): item.reflectionId
-        }
+    static func award(_ amount: Int) -> String {
+        String(localized: "+\(amount) Insight Points")
     }
 }
 
 // MARK: - ReflectionsModel
 
-/// Observable model for the chapter reflections screen.
+/// The chapter reflections part's model, for one `(bookId, chapterN)` and the
+/// examples it was given (CL-114).
 ///
-/// Orchestrates: fetching history, composing new reflections, requesting AI
-/// feedback, and syncing the offline outbox on load.
+/// - A reflection is written for one example that carries an `exampleId`, and
+///   every save names it. Text shorter than ``minimumLength`` (trimmed, counted
+///   as the server counts it) is refused here, with the reason, and never sent.
+/// - A save reads saved only when the server confirmed the text; a 2xx without
+///   the stored item reads "sent, not yet confirmed" until a history read
+///   returns it; a final refusal shows its reason and keeps the draft; anything
+///   else reads "not saved yet".
+/// - A history read that fails is a failure with a retry, never an empty list.
+/// - Drafts live in this model only, so they end with it, and with the session
+///   scope whose repository it was built from.
 @Observable
 @MainActor
 public final class ReflectionsModel {
 
-    public enum LoadPhase: Equatable {
+    public enum HistoryPhase: Equatable, Sendable {
         case idle
         case loading
         case loaded
-        case error(String)
+        /// The history could not be read: unknown, never empty.
+        case failed
     }
 
-    // MARK: - Public state
-
-    public private(set) var loadPhase: LoadPhase = .idle
-    /// Merged + sorted reflection list (most-recent first). Pending items at top.
-    public private(set) var items: [ReflectionDisplayItem] = []
-
-    // Compose state
-    public var draftText: String = ""
-    /// The example the composer writes for. Without one nothing is sent: every
-    /// save names its example (invariant 5).
-    public var composingExampleId: String?
-    public var isSubmitting: Bool = false
-    public var submitError: String?
-
-    // Feedback state — IDs currently waiting for AI feedback from the server.
-    public private(set) var fetchingFeedbackForIds: Set<String> = []
-    public private(set) var feedbackError: String?
+    /// The route's minimum (`REFLECTION_MIN_LENGTH`, `reflectionText.trim().length`,
+    /// UTF-16 units).
+    public static let minimumLength = 20
 
     // MARK: - Config
 
     public let bookId: String
     public let chapterN: Int
+    /// The loaded chapter's examples, as given.
+    public let examples: [ResolvedExample]
+    /// The account's repository, the session scope's.
+    let repository: any SocialRepository
 
-    // MARK: - Dependencies
+    // MARK: - State
 
-    private let repository: any SocialRepository
+    public private(set) var historyPhase: HistoryPhase = .idle
+    /// What the server confirmed holding: the last history read, plus any save
+    /// answer that carried the stored item.
+    public private(set) var serverReflections: [ChapterReflection] = []
+    /// What only this device holds: pending, sent-unconfirmed and refused items.
+    public private(set) var localItems: [PendingReflectionItem] = []
+
+    /// The example the composer is open for, always one of ``composableExamples``.
+    public private(set) var composingExampleId: String?
+    /// Unsent drafts, per example.
+    private var drafts: [String: String] = [:]
+    public private(set) var isSubmitting = false
+    /// Why the form refused the draft before sending.
+    public private(set) var formIssue: String?
+    /// Why the server refused the last save, or why it could not be attempted.
+    public private(set) var submitError: String?
+    /// The Insight Points the last save reported (`awarded`, `amount`), as sent.
+    public private(set) var lastAward: ReflectionAward?
 
     // MARK: - Init
 
-    public init(repository: any SocialRepository, bookId: String, chapterN: Int) {
+    public init(
+        repository: any SocialRepository,
+        bookId: String,
+        chapterN: Int,
+        examples: [ResolvedExample] = []
+    ) {
         self.repository = repository
         self.bookId = bookId
         self.chapterN = chapterN
+        self.examples = examples
+    }
+
+    // MARK: - Examples
+
+    /// The given examples a reflection can be written for: those with a
+    /// non-empty `exampleId`, each id once.
+    public var composableExamples: [ReflectableExample] {
+        var seen: Set<String> = []
+        return examples.compactMap { example in
+            guard let id = example.exampleId,
+                  !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  seen.insert(id).inserted else { return nil }
+            return ReflectableExample(id: id, title: example.title, scenario: example.scenario)
+        }
+    }
+
+    // MARK: - Rows
+
+    /// The rows for one example: what the server holds, then anything newer
+    /// only this device holds.
+    public func rows(for exampleId: String) -> [ReflectionRow] {
+        allRows.filter { $0.exampleId == exampleId }
+    }
+
+    /// Rows for no example of this chapter (an item queued before reflections
+    /// named their example, or one for an example the chapter no longer lists),
+    /// so nothing the reader wrote is dropped from view.
+    public var otherRows: [ReflectionRow] {
+        let listed = Set(composableExamples.map(\.id))
+        return allRows.filter { row in row.exampleId.map { !listed.contains($0) } ?? true }
+    }
+
+    private var allRows: [ReflectionRow] {
+        serverReflections.map(ReflectionRow.init(server:))
+            + localItems.sorted { $0.createdAt > $1.createdAt }.map(ReflectionRow.init(local:))
+    }
+
+    /// The Insight Points line, only from what the last save answer said.
+    public var awardNote: String? {
+        guard let lastAward, lastAward.awarded, lastAward.amount > 0 else { return nil }
+        return ReflectionsCopy.award(lastAward.amount)
     }
 
     // MARK: - Load
 
-    /// Fetches/syncs reflections. Safe to call on appear and on pull-to-refresh.
+    /// Retries this chapter's queued items once, then reads the history.
     public func load() async {
-        loadPhase = .loading
-
+        guard historyPhase != .loading else { return }
+        historyPhase = .loading
         do {
-            // 1. Flush the offline outbox first (no-op if nothing pending).
             _ = try await repository.syncPendingReflections(bookId: bookId, chapterN: chapterN)
-
-            // 2. Fetch server history.
-            let serverItems = try await repository.getReflections(bookId: bookId, chapterN: chapterN)
-            // 3. Fetch still-pending items (those that couldn't be synced).
-            let stillPending = await repository.getPendingReflections(bookId: bookId, chapterN: chapterN)
-            rebuild(server: serverItems, pending: stillPending)
-            loadPhase = .loaded
         } catch is CancellationError {
+            historyPhase = .idle
             return
         } catch {
-            // If offline, show whatever we have in the outbox + an error.
-            let pending = await repository.getPendingReflections(bookId: bookId, chapterN: chapterN)
-            rebuild(server: [], pending: pending)
-            if items.isEmpty {
-                loadPhase = .error(AppError.localizedDescription(error))
-            } else {
-                loadPhase = .loaded  // Show pending items even when offline
-            }
+            // A retry that could not run leaves the items queued; the history
+            // read below says what is known.
         }
+        await readHistory()
+    }
 
+    /// Reads the history and this device's items. A failed read keeps what
+    /// was confirmed before and says the history could not be loaded.
+    private func readHistory() async {
+        do {
+            serverReflections = try await repository.getReflections(bookId: bookId, chapterN: chapterN)
+            historyPhase = .loaded
+        } catch is CancellationError {
+            if historyPhase == .loading { historyPhase = .idle }
+            return
+        } catch {
+            historyPhase = .failed
+        }
+        localItems = await repository.getPendingReflections(bookId: bookId, chapterN: chapterN)
     }
 
     // MARK: - Compose
 
-    /// Submits the current `draftText` as a new reflection.
-    public func submitReflection() async {
-        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSubmitting, let exampleId = composingExampleId else { return }
+    /// The draft for the open composer.
+    public var draftText: String {
+        get { composingExampleId.flatMap { drafts[$0] } ?? "" }
+        set {
+            guard let composingExampleId else { return }
+            drafts[composingExampleId] = newValue
+        }
+    }
 
-        isSubmitting = true
+    /// Opens the composer for `exampleId`, only if it is one of
+    /// ``composableExamples``. Returns whether it opened.
+    @discardableResult
+    public func startComposing(exampleId: String) -> Bool {
+        guard composableExamples.contains(where: { $0.id == exampleId }) else { return false }
+        if composingExampleId != exampleId {
+            formIssue = nil
+            submitError = nil
+        }
+        composingExampleId = exampleId
+        return true
+    }
+
+    /// Closes the composer. Its draft is kept for this model's lifetime.
+    public func stopComposing() {
+        composingExampleId = nil
+        formIssue = nil
         submitError = nil
+    }
+
+    /// Saves the open draft for its example, and shows what the server
+    /// established.
+    public func submitReflection() async {
+        guard !isSubmitting,
+              let exampleId = composingExampleId,
+              composableExamples.contains(where: { $0.id == exampleId }) else { return }
+        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        submitError = nil
+        guard text.utf16.count >= Self.minimumLength else {
+            formIssue = ReflectionsCopy.tooShort
+            return
+        }
+        formIssue = nil
+        isSubmitting = true
         defer { isSubmitting = false }
 
+        let outcome: ReflectionSaveOutcome
         do {
-            let outcome = try await repository.postReflection(
+            outcome = try await repository.postReflection(
                 bookId: bookId,
                 chapterN: chapterN,
                 exampleId: exampleId,
                 text: text
             )
-            switch outcome {
-            case .saved(let reflection, _):
-                draftText = ""
-                items.removeAll { $0.exampleId == exampleId }
-                items.insert(.synced(reflection), at: 0)
-            case .sentUnconfirmed(let item, _), .pending(let item):
-                draftText = ""
-                items.removeAll { $0.exampleId == exampleId }
-                items.insert(.pending(item), at: 0)
-            case .rejected(let rejection):
-                // Final: the draft stays, nothing is queued.
-                submitError = rejection.message
-            }
         } catch is CancellationError {
             return
         } catch {
-            submitError = AppError.localizedDescription(error)
+            // Not attempted (the account scope closed): the draft stays.
+            submitError = (error as? AppError)?.errorDescription ?? error.localizedDescription
+            return
+        }
+
+        switch outcome {
+        case .rejected(let rejection):
+            // Final: the reason is shown, the draft stays, nothing is queued.
+            submitError = rejection.message
+        case .saved(let stored, let award):
+            finishDraft(for: exampleId, award: award)
+            serverReflections.removeAll { $0.exampleId == stored.exampleId }
+            serverReflections.append(stored)
+            localItems = await repository.getPendingReflections(bookId: bookId, chapterN: chapterN)
+        case .sentUnconfirmed(_, let award):
+            finishDraft(for: exampleId, award: award)
+            // Saved only once a history read returns the text.
+            await readHistory()
+        case .pending:
+            finishDraft(for: exampleId, award: nil)
+            localItems = await repository.getPendingReflections(bookId: bookId, chapterN: chapterN)
         }
     }
 
-    // MARK: - AI feedback
-
-    /// Requests AI feedback for a reflection.
-    ///
-    /// If the reflection is still pending (not yet synced), marks it in the outbox
-    /// so feedback is fetched automatically once connectivity returns.
-    /// If it's synced, fetches feedback immediately.
-    public func requestFeedback(for item: ReflectionDisplayItem) async {
-        feedbackError = nil
-        fetchingFeedbackForIds.insert(item.id)
-        defer { fetchingFeedbackForIds.remove(item.id) }
-
-        if item.serverReflectionId != nil, let exampleId = item.exampleId {
-            // Synced (or pending item that got its serverReflectionId): fetch now.
-            do {
-                let text = try await repository.requestFeedback(
-                    bookId: bookId,
-                    chapterN: chapterN,
-                    exampleId: exampleId,
-                    reflectionText: item.text
-                )
-                applyFeedback(text, to: item)
-            } catch is CancellationError {
-                return
-            } catch {
-                feedbackError = AppError.localizedDescription(error)
-            }
-        } else if let localId = item.localId {
-            // Pure offline item: queue feedback for when it syncs.
-            do {
-                _ = try await repository.queueFeedbackForPending(localId: localId)
-                updatePendingFeedbackState(localId: localId)
-            } catch is CancellationError {
-                return
-            } catch {
-                feedbackError = AppError.localizedDescription(error)
-            }
-        }
-    }
-
-    // MARK: - Private helpers
-
-    private func rebuild(server: [ChapterReflection], pending: [PendingReflectionItem]) {
-        // Exclude pending items that have already been synced to the server
-        // (the server response is authoritative for those).
-        let syncedIds = Set(server.map { $0.reflectionId })
-        let filteredPending = pending.filter { item in
-            guard let serverId = item.serverReflectionId else { return true }
-            return !syncedIds.contains(serverId)
-        }
-
-        let pendingDisplay = filteredPending.map { ReflectionDisplayItem.pending($0) }
-        let serverDisplay = server.map { ReflectionDisplayItem.synced($0) }
-
-        // Sort each group by date descending, then merge (pending at top).
-        let sortedPending = pendingDisplay.sorted { $0.createdAt > $1.createdAt }
-        let sortedServer  = serverDisplay.sorted { $0.createdAt > $1.createdAt }
-        items = sortedPending + sortedServer
-    }
-
-    private func applyFeedback(_ text: String, to displayItem: ReflectionDisplayItem) {
-        guard let idx = items.firstIndex(where: { $0.id == displayItem.id }) else { return }
-        switch items[idx] {
-        case .pending(var pending):
-            pending.feedbackState = .received
-            pending.feedbackText = text
-            items[idx] = .pending(pending)
-        case .synced(let reflection):
-            let updated = ChapterReflection(
-                reflectionId: reflection.reflectionId,
-                bookId: reflection.bookId,
-                chapterN: reflection.chapterN,
-                text: reflection.text,
-                createdAt: reflection.createdAt,
-                feedbackText: text,
-                exampleId: reflection.exampleId,
-                updatedAt: reflection.updatedAt
-            )
-            items[idx] = .synced(updated)
-        }
-    }
-
-    private func updatePendingFeedbackState(localId: String) {
-        guard let idx = items.firstIndex(where: {
-            if case .pending(let item) = $0 { return item.localId == localId }
-            return false
-        }) else { return }
-        if case .pending(var item) = items[idx] {
-            item.feedbackState = .pending
-            items[idx] = .pending(item)
-        }
-    }
-}
-
-// MARK: - AppError convenience
-
-private extension AppError {
-    static func localizedDescription(_ error: any Error) -> String {
-        if let appError = error as? AppError {
-            return appError.errorDescription ?? appError.code
-        }
-        return error.localizedDescription
+    private func finishDraft(for exampleId: String, award: ReflectionAward?) {
+        drafts[exampleId] = nil
+        composingExampleId = nil
+        lastAward = award
     }
 }

@@ -512,64 +512,54 @@ struct ReflectionOutboxTests {
     }
 }
 
-// MARK: - ReflectionDisplayItem tests
+// MARK: - ReflectionRow tests
 
-@Suite("ReflectionDisplayItem")
-struct ReflectionDisplayItemTests {
+/// What one listed reflection may claim (CL-114, invariants 4, 6 and 7).
+/// `ReflectionRow` replaced `ReflectionDisplayItem` in stage 4: the old type
+/// showed a local item's queued feedback text and exposed the feedback
+/// request ids that invariant 20 removes from the UI.
+@Suite("ReflectionRow")
+struct ReflectionRowTests {
 
-    @Test("pending item reports isLocalPending correctly")
-    func pendingItemIsLocalPending() {
-        let item = PendingReflectionItem(bookId: "bk", chapterN: 1, text: "Test", syncState: .pending)
-        let display = ReflectionDisplayItem.pending(item)
-        #expect(display.isLocalPending)
-        #expect(!display.hasFeedback)
-    }
-
-    @Test("synced item is not local pending")
-    func syncedItemNotLocalPending() {
+    @Test("a history item reads saved and carries its cached feedback")
+    func serverItemIsSavedWithItsFeedback() {
         let refl = ChapterReflection(
-            reflectionId: "r1", bookId: "bk", chapterN: 1,
-            text: "Text", createdAt: Date()
+            reflectionId: "atomic-habits:3:ex-1", bookId: "bk", chapterN: 3,
+            text: "Text", createdAt: Date(), feedbackText: "Excellent!", exampleId: "ex-1"
         )
-        let display = ReflectionDisplayItem.synced(refl)
-        #expect(!display.isLocalPending)
+        let row = ReflectionRow(server: refl)
+        #expect(row.status == .saved)
+        #expect(row.exampleId == "ex-1")
+        #expect(row.feedbackText == "Excellent!")
+        #expect(ReflectionRow(server: .preview(feedbackText: nil)).feedbackText == nil)
     }
 
-    @Test("feedbackText proxied from pending item")
-    func feedbackTextFromPending() {
-        var item = PendingReflectionItem(bookId: "bk", chapterN: 1, text: "Hi")
+    @Test("a local item never shows feedback, even one the base outbox received")
+    func localItemNeverShowsFeedback() {
+        var item = PendingReflectionItem(bookId: "bk", chapterN: 1, exampleId: "ex-1", text: "Hi")
+        item.feedbackState = .received
         item.feedbackText = "Good job!"
-        let display = ReflectionDisplayItem.pending(item)
-        #expect(display.feedbackText == "Good job!")
-        #expect(display.hasFeedback)
+        #expect(ReflectionRow(local: item).feedbackText == nil)
     }
 
-    @Test("feedbackText proxied from synced reflection")
-    func feedbackTextFromSynced() {
-        let refl = ChapterReflection(
-            reflectionId: "r1", bookId: "bk", chapterN: 1,
-            text: "Text", createdAt: Date(), feedbackText: "Excellent!"
-        )
-        let display = ReflectionDisplayItem.synced(refl)
-        #expect(display.feedbackText == "Excellent!")
-        #expect(display.hasFeedback)
-    }
-
-    @Test("isFeedbackLoading only true for pending item with feedbackState == .pending")
-    func isFeedbackLoadingState() {
-        var item = PendingReflectionItem(bookId: "bk", chapterN: 1, text: "Hi")
-        item.feedbackState = .pending
-        let display = ReflectionDisplayItem.pending(item)
-        #expect(display.isFeedbackLoading)
-    }
-
-    @Test("serverReflectionId from synced uses reflectionId")
-    func serverReflectionIdFromSynced() {
-        let refl = ChapterReflection(
-            reflectionId: "srv-abc", bookId: "bk", chapterN: 1,
-            text: "Text", createdAt: Date()
-        )
-        let display = ReflectionDisplayItem.synced(refl)
-        #expect(display.serverReflectionId == "srv-abc")
+    @Test("each local state reads only what it established")
+    func localStatesReadHonestly() {
+        func status(_ state: PendingReflectionItem.SyncState, exampleId: String? = "ex-1",
+                    rejection: ReflectionSaveRejection? = nil) -> ReflectionRowStatus {
+            ReflectionRow(local: PendingReflectionItem(
+                bookId: "bk", chapterN: 1, exampleId: exampleId, text: "Hi",
+                syncState: state, rejection: rejection
+            )).status
+        }
+        #expect(status(.pending) == .notSavedYet)
+        #expect(status(.sent) == .sentUnconfirmed)
+        #expect(status(.synced) == .sentUnconfirmed, "a base-format synced item was never confirmed by a history read")
+        let locked = ReflectionSaveRejection(code: "chapter_locked", message: "This chapter is locked.")
+        #expect(status(.rejected, rejection: locked) == .notSaved(reason: "This chapter is locked."))
+        #expect(status(.pending, exampleId: nil) == .notSaved(reason: ReflectionsCopy.notLinked))
+        #expect(ReflectionRowView.statusTitle(.saved) == "Saved")
+        #expect(ReflectionRowView.statusTitle(.sentUnconfirmed) == "Sent, not yet confirmed")
+        #expect(ReflectionRowView.statusTitle(.notSavedYet) == "Not saved yet")
+        #expect(ReflectionRowView.statusTitle(.notSaved(reason: "x")) == "Not saved")
     }
 }
