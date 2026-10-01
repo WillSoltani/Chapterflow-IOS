@@ -100,18 +100,18 @@ public struct JourneyLinkView: View {
                 if let journey = model.journey(id: journeyId) {
                     JourneyDetailView(model: model.detailModel(for: journey), onOpenBook: onOpenBook)
                 } else {
-                    CFEmptyState(
+                    ContentUnavailableView(
+                        "Journey Not Available",
                         systemImage: "map",
-                        title: "Journey Not Available",
-                        description: "This journey isn't offered any more."
+                        description: Text("This journey isn't offered any more.")
                     )
                     .navigationTitle("Journeys")
                 }
-            case .error(let error):
-                CFEmptyState(
+            case .error:
+                ContentUnavailableView(
+                    "Couldn't Load This Journey",
                     systemImage: "exclamationmark.triangle",
-                    title: "Couldn't Load Journeys",
-                    description: error.localizedDescription
+                    description: Text("The journeys list could not be loaded. Go back and try again.")
                 )
                 .navigationTitle("Journeys")
             }

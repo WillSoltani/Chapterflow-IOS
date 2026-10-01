@@ -458,7 +458,6 @@ extension LocalizationGuardTests {
         "%lld Badge%@ Earned",                     // PublicProfileView:285
         "%lld book%@",                             // CategoryCoverageChart:64
         "%lld result%@",                           // NotebookView:149
-        "%lld submission%@ will sync when online", // ScenariosView:161
         // Not a plural: ProgressRingWidget:117 appends a " ✓" marker onto the
         // unit word. Same defect shape — a word with a hole in it — and it is
         // held here rather than fixed only because of the 20-file ceiling.

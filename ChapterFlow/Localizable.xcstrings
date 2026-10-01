@@ -2902,6 +2902,16 @@
         }
       }
     },
+    "Couldn't Load This Journey" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't Load This Journey"
+          }
+        }
+      }
+    },
     "Couldn't check this book's offline copy" : {
       "localizations" : {
         "en" : {
@@ -5266,6 +5276,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Journey Complete!"
+          }
+        }
+      }
+    },
+    "Journey Not Available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Journey Not Available"
           }
         }
       }
@@ -10246,6 +10266,16 @@
         }
       }
     },
+    "The journeys list could not be loaded. Go back and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The journeys list could not be loaded. Go back and try again."
+          }
+        }
+      }
+    },
     "The quiz changed on the server. Review it before submitting again." : {
       "localizations" : {
         "en" : {
@@ -10523,6 +10553,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This is how your name appears to reading partners."
+          }
+        }
+      }
+    },
+    "This journey isn't offered any more." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This journey isn't offered any more."
           }
         }
       }
