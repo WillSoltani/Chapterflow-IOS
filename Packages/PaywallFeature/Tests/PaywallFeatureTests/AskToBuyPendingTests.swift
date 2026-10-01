@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import CoreKit
 import Networking
+import SwiftUI
 @testable import PaywallFeature
 
 /// CL-117 (ASK-TO-BUY); red-team target L. While a deferred purchase waits for
@@ -67,5 +68,45 @@ struct AskToBuyPendingTests {
         await model.refreshEntitlement()
         #expect(model.purchaseState == .success(productID: "com.chapterflow.pro.annual"))
         #expect(model.notices.isEmpty)
+    }
+}
+
+// Render guards for the W2-PAYWALL notice states (Ask-to-Buy, unconfirmed
+// purchase, restore outcomes, needs help): renders the real screen off-screen
+// with `ImageRenderer` at phone size, light/dark and AX5 type, and asserts a
+// non-empty bitmap (same harness as PaywallRenderGuardTests).
+
+@MainActor
+@Suite("Paywall — notice render guards")
+struct PaywallNoticeRenderGuardTests {
+
+    private func renders(_ view: some View) -> Bool {
+        let renderer = ImageRenderer(content: view.frame(width: 393, height: 852))
+        renderer.scale = 2
+#if canImport(AppKit)
+        return renderer.nsImage != nil
+#else
+        return renderer.uiImage != nil
+#endif
+    }
+
+    @Test("every notice state renders in light, dark and AX5")
+    func noticeStatesRender() {
+        let models: [(String, () -> PaywallModel)] = [
+            ("pending approval", { previewPaywallModelWithNotices(purchaseState: .pendingApproval) }),
+            ("awaiting confirmation", { previewPaywallModelWithNotices(purchaseState: .awaitingConfirmation) }),
+            ("nothing to restore", { previewPaywallModelWithNotices(restoreOutcome: .nothingToRestore) }),
+            ("restore not confirmed", { previewPaywallModelWithNotices(restoreOutcome: .foundButNotConfirmed) }),
+            ("restore failed", { previewPaywallModelWithNotices(restoreOutcome: .failed("Offline")) }),
+            ("needs help", {
+                previewPaywallModelWithNotices(needsHelp: PurchaseNeedsHelp(reason: .familySharingUnsupported))
+            }),
+        ]
+        for (name, make) in models {
+            #expect(!make().notices.isEmpty, "\(name) has a notice")
+            #expect(renders(PaywallView(model: make()).environment(\.colorScheme, .light)), "\(name) — light")
+            #expect(renders(PaywallView(model: make()).environment(\.colorScheme, .dark)), "\(name) — dark")
+            #expect(renders(PaywallView(model: make()).environment(\.dynamicTypeSize, .accessibility5)), "\(name) — AX5")
+        }
     }
 }
