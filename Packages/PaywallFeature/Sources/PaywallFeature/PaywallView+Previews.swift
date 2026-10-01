@@ -138,6 +138,26 @@ import DesignSystem
         .dynamicTypeSize(.accessibility3)
 }
 
+// MARK: - Purchase / restore / needs-help notices (W2-PAYWALL)
+
+#Preview("Ask-to-Buy — waiting for approval") {
+    PaywallView(model: previewPaywallModelWithNotices(purchaseState: .pendingApproval))
+}
+
+#Preview("Purchase not confirmed yet") {
+    PaywallView(model: previewPaywallModelWithNotices(purchaseState: .awaitingConfirmation))
+}
+
+#Preview("Restore — nothing found") {
+    PaywallView(model: previewPaywallModelWithNotices(restoreOutcome: .nothingToRestore))
+}
+
+#Preview("Needs help — linked to another account") {
+    PaywallView(model: previewPaywallModelWithNotices(
+        needsHelp: PurchaseNeedsHelp(reason: .linkedToAnotherAccount)
+    ))
+}
+
 // MARK: - Dark / XXL baseline
 
 #Preview("Dark mode") {
@@ -263,6 +283,23 @@ private func previewPaywallModelWithBenefits() -> PaywallModel {
             "Unlimited spaced-repetition quizzes",
             "Highlights, notes & export"
         ]
+    )
+    return model
+}
+
+@MainActor
+func previewPaywallModelWithNotices(
+    purchaseState: PurchaseState = .idle,
+    restoreOutcome: PaywallRestoreOutcome? = nil,
+    needsHelp: PurchaseNeedsHelp? = nil
+) -> PaywallModel {
+    let model = previewPaywallModel(status: .notSubscribed, products: previewSampleProducts)
+    model.inject(
+        productInfos: previewSampleProducts,
+        status: .notSubscribed,
+        purchaseState: purchaseState,
+        restoreOutcome: restoreOutcome,
+        needsHelp: needsHelp
     )
     return model
 }

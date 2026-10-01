@@ -711,14 +711,16 @@ final class SessionCoordinator {
 
     // MARK: - Paywall factories
 
-    /// Creates a fresh `PaywallModel` for the given context.
+    /// Creates a fresh `PaywallModel` for the given context, wired to the
+    /// account's rejection memory so the needs-help state survives relaunch.
     func makePaywallModel(context: PaywallContext) -> PaywallModel {
         let graph = requiredGraph
         return PaywallModel(
             storeKitService: graph.storeKitService,
             apiClient: graph.apiClient,
             analytics: graph.analytics,
-            context: context
+            context: context,
+            rejectionMemory: graph.entitlementService.rejectionMemory
         )
     }
 
