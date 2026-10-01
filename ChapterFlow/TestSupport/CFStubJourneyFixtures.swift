@@ -103,11 +103,26 @@ nonisolated enum CFStubJourneyFixtures {
         """
     }
 
-    /// `POST /book/me/books/{id}/start` — a `BookStateResponse`, which is what
-    /// the caller decodes. The `{}` this replaced could never decode, so the
-    /// first-use Start Reading path failed on every run.
+    /// `POST /book/me/books/{id}/start` — the body the DEPLOYED route sends,
+    /// `app/app/api/book/me/books/[bookId]/start/route.ts:37-51` (backend-ref
+    /// `ef6f6a7ee`):
+    ///
+    /// ```ts
+    /// const response = bookOk({
+    ///   bookId,
+    ///   entitlement: { plan, proStatus: ... ?? "inactive", freeBookSlots, unlockedBookIds },
+    ///   progress: { pinnedBookVersion, currentChapterNumber,
+    ///               unlockedThroughChapterNumber, completedChapters },
+    /// });
+    /// ```
+    ///
+    /// There is no `state` key. The fixture this replaced served
+    /// `{"state":…,"applicationStates":{}}` — the shape the client wanted, not
+    /// the one the server sends — so every hermetic journey passed Start Reading
+    /// while every real account failed it (CR1-contract-decode-exhaustive-01).
+    /// The entitlement mirrors ``CFStubRoutes`` `entitlementFree`.
     static let bookStateStart = """
-    {"state":\(bookStateBody),"applicationStates":{}}
+    {"bookId":"b-atomic-habits","entitlement":{"plan":"FREE","proStatus":"inactive","freeBookSlots":2,"unlockedBookIds":["b-atomic-habits"]},"progress":{"pinnedBookVersion":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[]}}
     """
 
     // MARK: - Reviews

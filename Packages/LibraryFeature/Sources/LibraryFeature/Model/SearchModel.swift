@@ -50,7 +50,10 @@ public final class SearchModel {
     public struct ChapterResult: Identifiable {
         public let book: SearchIndexBook
         public let chapter: SearchIndexChapter
-        public var id: String { chapter.chapterId }
+        /// Unique across books: a chapter id is only unique within its book (the
+        /// deployed index carries none at all), and two results sharing an id
+        /// make `ForEach` silently drop one of them.
+        public var id: String { "\(book.bookId)#\(chapter.number)#\(chapter.chapterId)" }
     }
 
     // MARK: - State
@@ -273,6 +276,14 @@ public final class SearchModel {
         do {
             let payload = try await repository.loadSearchIndex()
             guard generation == indexGeneration else { return }
+            // An index with no books is unknown, not "no books": the route
+            // answers a failed read with the same `200 []`. It never replaces an
+            // index already on screen and is never a "no results" verdict; with
+            // nothing on screen it takes the catalog fallback below.
+            guard !payload.value.books.isEmpty else {
+                if isIndexReady && !indexBooks.isEmpty { return }
+                throw SearchIndexUnknown()
+            }
             commitIndex(payload.value.books, origin: payload.origin)
         } catch is CancellationError {
             return
@@ -330,6 +341,9 @@ public final class SearchModel {
         isShowingCachedResultsOffline = issue.category == .connection
         loadState = .loaded
     }
+
+    /// The index answered with no books: unknown, so the catalog fallback runs.
+    private struct SearchIndexUnknown: Error {}
 
     private static func indexBook(from book: BookCatalogItem) -> SearchIndexBook {
         SearchIndexBook(

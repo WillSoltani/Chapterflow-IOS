@@ -7,9 +7,21 @@ import Foundation
 /// lossily — one malformed book is dropped while the rest survive.
 ///
 /// ## Wire-shape tolerance (contract reconciliation)
-/// The deployed route returns a BARE ARRAY of index entries; caches/fixtures
-/// use the canonical `{"books": […]}` envelope. Both decode; encoding stays
-/// canonical. See docs/API-CONTRACT-MISMATCH-AND-RECONCILIATION-PLAN.md.
+/// The deployed route returns a BARE ARRAY of search *documents*
+/// (`lib/search-types.ts:2-14`), written by the publish step's
+/// `search-index-builder.ts:58-168`: one `type:"book"` document per book, one
+/// `type:"chapter"` document per chapter (`chapterNumber`, `chapterTitle`, no
+/// `chapterId`), and `type:"takeaway"` / `type:"example"` documents. Decoding
+/// groups them by `bookId` into one ``SearchIndexBook`` per book, folds the
+/// chapter documents into its ``SearchIndexBook/chapters`` (ordered by number),
+/// and ignores every other document type. Caches and fixtures use the canonical
+/// `{"books": […]}` envelope. Both decode; encoding stays canonical. See
+/// docs/API-CONTRACT-MISMATCH-AND-RECONCILIATION-PLAN.md.
+///
+/// An index with no books is **unknown**, never "the catalog has no books": the
+/// route answers a failed or empty S3 read with the same `200 []` it would send
+/// for a genuinely empty index (`search-index/route.ts:42-47`). Callers must not
+/// store it over a non-empty cache or commit it as a search verdict.
 public struct SearchIndexResponse: Codable, Sendable {
     public let books: [SearchIndexBook]
 
@@ -20,9 +32,9 @@ public struct SearchIndexResponse: Codable, Sendable {
     }
 
     public init(from decoder: any Decoder) throws {
-        // Deployed shape: a bare top-level array.
-        if let bare = try? LossyArray<SearchIndexBook>(from: decoder) {
-            self.books = bare.elements
+        // Deployed shape: a bare top-level array of search documents.
+        if let bare = try? LossyArray<SearchIndexDocument>(from: decoder) {
+            self.books = SearchIndexDocument.group(bare.elements)
             return
         }
         // Canonical shape: {"books": […]}.
@@ -111,5 +123,112 @@ public struct SearchIndexChapter: Codable, Sendable, Identifiable {
         self.chapterId = chapterId
         self.number = number
         self.title = title
+    }
+}
+
+// MARK: - Deployed document decoding
+
+/// One element of the deployed bare-array index (`lib/search-types.ts:2-14`).
+///
+/// Only `book` and `chapter` documents contribute: a `book` document supplies a
+/// book row's metadata, a `chapter` document one chapter. `takeaway`, `example`
+/// and any type this client does not know decode as ``Kind/other`` and are
+/// dropped by ``group(_:)``. An element with no `type` key at all is a legacy
+/// per-book entry (the pre-document shape) and is read as a book row.
+struct SearchIndexDocument: Decodable {
+    enum Kind { case book, chapter, other }
+
+    let kind: Kind
+    let bookId: String
+    let title: String?
+    let author: String?
+    let categories: [String]?
+    let tags: [String]?
+    let cover: Cover?
+    /// Chapters this document contributes: a `chapter` document's own entry, or
+    /// a legacy per-book entry's inline `chapters` list.
+    let chapters: [SearchIndexChapter]
+
+    private enum CodingKeys: String, CodingKey {
+        case type, bookId, id, bookTitle, title, author, categories, tags, cover, chapters
+        case chapterId, chapterNumber, chapterTitle
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind: Kind
+        if c.contains(.type) {
+            switch c.decodeFirst(String.self, keys: [.type]) {
+            case "book": kind = .book
+            case "chapter": kind = .chapter
+            default: kind = .other
+            }
+        } else {
+            kind = .book
+        }
+        // A chapter document names its book only by `bookId`: its `id` is the
+        // composite "chapter:<book>:<n>", never a book identity.
+        bookId = kind == .chapter
+            ? try c.decode(String.self, forKey: .bookId)
+            : try c.decodeRequiredFirst(String.self, keys: [.bookId, .id])
+        title = c.decodeFirst(String.self, keys: [.title, .bookTitle])
+        author = c.decodeFirst(String.self, keys: [.author])
+        categories = c.decodeFirst([String].self, keys: [.categories])
+        tags = c.decodeFirst([String].self, keys: [.tags])
+        cover = c.decodeFirst(Cover.self, keys: [.cover])
+        switch kind {
+        case .chapter:
+            // A chapter document with no readable number or title cannot be a
+            // chapter row; it contributes nothing rather than a made-up one.
+            guard let number = c.decodeFirst(Int.self, keys: [.chapterNumber]),
+                  let chapterTitle = c.decodeFirst(String.self, keys: [.chapterTitle]),
+                  !chapterTitle.isEmpty else {
+                self.kind = .other
+                chapters = []
+                return
+            }
+            // The builder never sets `chapterId`, so the synthesized identity
+            // carries the book: a per-book id would collide across books.
+            let chapterId = c.decodeFirst(String.self, keys: [.chapterId]) ?? "chapter:\(bookId):\(number)"
+            chapters = [SearchIndexChapter(chapterId: chapterId, number: number, title: chapterTitle)]
+        case .book:
+            chapters = (try? c.decodeLossy(SearchIndexChapter.self, forKey: .chapters)) ?? []
+        case .other:
+            chapters = []
+        }
+        self.kind = kind
+    }
+
+    /// Groups documents into one book row per distinct `bookId`, in first-seen
+    /// order. A `book` document's metadata wins over a `chapter` document's;
+    /// chapters are de-duplicated by number and ordered by it.
+    static func group(_ documents: [SearchIndexDocument]) -> [SearchIndexBook] {
+        var order: [String] = []
+        var heads: [String: SearchIndexDocument] = [:]
+        var chapters: [String: [Int: SearchIndexChapter]] = [:]
+        for document in documents where document.kind != .other {
+            let id = document.bookId
+            if let head = heads[id] {
+                if head.kind == .chapter && document.kind == .book { heads[id] = document }
+            } else {
+                order.append(id)
+                heads[id] = document
+            }
+            for chapter in document.chapters where chapters[id]?[chapter.number] == nil {
+                chapters[id, default: [:]][chapter.number] = chapter
+            }
+        }
+        return order.compactMap { id in
+            guard let head = heads[id] else { return nil }
+            return SearchIndexBook(
+                bookId: id,
+                title: head.title ?? "",
+                author: head.author ?? "",
+                categories: head.categories ?? [],
+                tags: head.tags ?? [],
+                cover: head.cover,
+                chapters: (chapters[id] ?? [:]).values.sorted { $0.number < $1.number }
+            )
+        }
     }
 }

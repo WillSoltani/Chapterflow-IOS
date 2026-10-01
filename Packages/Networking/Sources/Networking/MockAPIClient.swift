@@ -21,6 +21,10 @@ public actor MockAPIClient: APIClientProtocol {
     /// Every endpoint the mock has been asked to send, in order.
     public private(set) var recordedEndpoints: [Endpoint] = []
 
+    /// The paths sent through ``sendBypassingCache(_:)``, in order. They are in
+    /// ``recordedEndpoints`` too; this says which of them had to reach the origin.
+    public private(set) var cacheBypassingPaths: [String] = []
+
     public init() {}
 
     /// Stubs a raw JSON body for requests to `path`.
@@ -54,6 +58,11 @@ public actor MockAPIClient: APIClientProtocol {
         case .failure(let error):
             throw error
         }
+    }
+
+    public func sendBypassingCache<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        cacheBypassingPaths.append(endpoint.path)
+        return try await send(endpoint)
     }
 
     public func sendData(_ endpoint: Endpoint) async throws -> Data {

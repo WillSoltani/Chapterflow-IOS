@@ -4,9 +4,14 @@ import DesignSystem
 
 /// A horizontal book card showing the cover, title, author, and optional progress.
 ///
-/// Used in list rows across HomeView and LibraryView. The `onSave` closure
-/// fires when the user taps the bookmark icon or triggers the context-menu save
-/// action. Pass `nil` for `onSave` to hide the bookmark affordance.
+/// Used in list rows across HomeView, LibraryView and CategoryDetailView. A tap
+/// anywhere on the card except the bookmark calls `onTap` (``openBook()``); the
+/// bookmark and the context-menu save call `onSave` (``bookmarkAction``) and
+/// never open the book. Pass `nil` for `onSave` to hide the bookmark affordance.
+///
+/// The card's context menu is the only one its rows carry: a second
+/// `.contextMenu` on a `List` row replaces this one (measured on the Library
+/// catalog, where it offered a "Start Reading" that only opened Book Detail).
 ///
 /// **P8.6 additions:** rich context-menu preview thumbnail, ShareLink, drag
 /// (`chapterflow://book/{id}` URL), and drop support (drops any chapterflow
@@ -34,7 +39,7 @@ public struct BookCardView: View {
     }
 
     public var body: some View {
-        Button { onTap?() } label: {
+        Button(action: openBook) {
             HStack(spacing: .cfSpacing12) {
                 BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
 
@@ -58,8 +63,8 @@ public struct BookCardView: View {
 
                 Spacer(minLength: 0)
 
-                if let onSave {
-                    Button(action: onSave) {
+                if let bookmarkAction {
+                    Button(action: bookmarkAction) {
                         Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(isSaved ? Color.cfAccent : Color.cfTertiaryLabel)
                             .font(.body)
@@ -69,9 +74,16 @@ public struct BookCardView: View {
                 }
             }
             .padding(.vertical, .cfSpacing8)
+            // The whole card opens the book, including the `Spacer` between the
+            // text and the bookmark. A `.plain` button hit-tests only what its
+            // label draws, and a `.contentShape` applied OUTSIDE the button does
+            // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
+            // the middle of the card is that empty run, so a tap there did
+            // nothing while the cover and the title still opened the book.
+            // The nested bookmark stays its own, deeper hit target.
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contentShape(Rectangle())
         .accessibilityLabel(accessibilityLabel)
         .contextMenu {
             contextMenuItems
@@ -90,14 +102,60 @@ public struct BookCardView: View {
         }
     }
 
+    // MARK: - Actions
+
+    /// What the card does when tapped, when VoiceOver activates it, and when
+    /// its menu's Open Book is chosen: open the book, nothing else.
+    func openBook() {
+        onTap?()
+    }
+
+    /// The bookmark's own action: save or unsave, and never open the book.
+    /// `nil` when the presenting screen offered no save, so the control is
+    /// absent rather than inert.
+    var bookmarkAction: (() -> Void)? {
+        onSave
+    }
+
     // MARK: - Subviews
 
+    /// What the progress row says. Over a known total: "x of y ch." and its
+    /// ring, exactly as before. Over an unknown one (the deployed progress rows
+    /// carry no total, and the catalog may have no `chapterCount`): the current
+    /// chapter, and no ring, because "of 0" and an empty ring would be a
+    /// measurement nobody made.
+    enum ProgressCaption: Equatable {
+        case completedOfTotal(completed: Int, total: Int, fraction: Double)
+        case currentChapter(Int)
+    }
+
+    func progressCaption(_ p: ProgressOverviewItem) -> ProgressCaption {
+        guard let total = p.knownTotalChapters(totalChapterHint: book.chapterCount),
+              let fraction = p.knownCompletionFraction(totalChapterHint: book.chapterCount)
+        else { return .currentChapter(p.currentChapterNumber) }
+        return .completedOfTotal(completed: p.completedChapterCount, total: total, fraction: fraction)
+    }
+
     private func progressRow(_ p: ProgressOverviewItem) -> some View {
-        HStack(spacing: .cfSpacing4) {
-            ProgressRingView(progress: p.completionFraction, size: 16, lineWidth: 2)
-            Text("\(p.completedChapterCount) of \(p.totalChapters) ch.")
+        let caption = progressCaption(p)
+        return HStack(spacing: .cfSpacing4) {
+            if case let .completedOfTotal(_, _, fraction) = caption {
+                ProgressRingView(progress: fraction, size: 16, lineWidth: 2)
+            }
+            // One styled label for both captions, so the row keeps the single
+            // caption-font site it had before the unknown-total case existed.
+            progressLabel(caption)
                 .font(.cfCaption)
                 .foregroundStyle(Color.cfSecondaryLabel)
+        }
+    }
+
+    private func progressLabel(_ caption: ProgressCaption) -> Text {
+        switch caption {
+        case let .completedOfTotal(completed, total, _):
+            Text("\(completed) of \(total) ch.")
+        case let .currentChapter(number):
+            Text("Ch. \(number)")
         }
     }
 
@@ -112,15 +170,11 @@ public struct BookCardView: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        Button {
-            onTap?()
-        } label: {
+        Button(action: openBook) {
             Label("Open Book", systemImage: "book.open")
         }
-        if let onSave {
-            Button {
-                onSave()
-            } label: {
+        if let bookmarkAction {
+            Button(action: bookmarkAction) {
                 Label(
                     isSaved ? "Remove from Saved" : "Save",
                     systemImage: isSaved ? "bookmark.slash" : "bookmark"
@@ -167,10 +221,15 @@ public struct BookCardView: View {
         URL(string: "chapterflow://book/\(book.bookId)") ?? URL(string: "chapterflow://library")!
     }
 
-    private var accessibilityLabel: String {
+    var accessibilityLabel: String {
         var parts = [book.title, "by \(book.author)"]
         if let p = progress {
-            parts.append("\(p.completedChapterCount) of \(p.totalChapters) chapters complete")
+            switch progressCaption(p) {
+            case let .completedOfTotal(completed, total, _):
+                parts.append("\(completed) of \(total) chapters complete")
+            case let .currentChapter(number):
+                parts.append("chapter \(number)")
+            }
         }
         if isSaved { parts.append("Saved") }
         return parts.joined(separator: ", ")

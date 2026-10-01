@@ -99,6 +99,11 @@ public final class LibraryModel {
     private var isCatalogOffline = false
     private var isSavedLaneOffline = false
 
+    /// True when the reader's last pull-to-refresh could not reach the origin
+    /// for a reason other than being offline, while the catalog on screen was
+    /// kept. Mirrors ``HomeModel/catalogRefreshFailed``.
+    public private(set) var catalogRefreshFailed = false
+
     public var searchQuery: String = ""
     public var selectedCategory: String? = nil
     public var showSavedOnly: Bool = false
@@ -173,8 +178,19 @@ public final class LibraryModel {
     /// keeps BOTH the cached catalog and the last confirmed saved set on screen
     /// behind the quiet offline banner: unreachable is unknown, not empty, so
     /// nothing is adopted and no bookmark disappears. For guests the private
-    /// lane is skipped entirely (absent, not errored).
+    /// lane is skipped entirely (absent, not errored). The catalog lane is a
+    /// cache-first read.
     public func fetch() async {
+        await load(refreshingCatalog: false)
+    }
+
+    /// Pull-to-refresh: as ``fetch()``, but the catalog comes from
+    /// ``LibraryRepository/refreshCatalog()`` (the origin, not the cache).
+    public func refresh() async {
+        await load(refreshingCatalog: true)
+    }
+
+    private func load(refreshingCatalog: Bool) async {
         catalogGeneration &+= 1
         let catalogGen = catalogGeneration
         catalogState = .loading
@@ -186,7 +202,7 @@ public final class LibraryModel {
             savedState = .idle
             isSavedLaneOffline = false
             savedBooksStore.reset()
-            await loadCatalog(generation: catalogGen)
+            await loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
             return
         }
 
@@ -194,7 +210,7 @@ public final class LibraryModel {
         let savedGen = savedGeneration
         savedState = .loading
 
-        async let catalog: Void = loadCatalog(generation: catalogGen)
+        async let catalog: Void = loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
         async let saved: Void = loadSaved(generation: savedGen)
         _ = await (catalog, saved)
     }
@@ -218,30 +234,43 @@ public final class LibraryModel {
 
     // MARK: - Lane loaders
 
-    private func loadCatalog(generation: UInt64) async {
+    private func loadCatalog(generation: UInt64, refreshing: Bool = false) async {
         do {
-            let catalog = try await repository.getCatalog()
+            let payload: LibraryPayload<[BookCatalogItem]>
+            if refreshing {
+                payload = try await repository.refreshCatalog()
+            } else {
+                payload = try await repository.loadCatalog()
+            }
             guard generation == catalogGeneration else { return } // superseded
-            allBooks = catalog
-            isCatalogOffline = false
+            allBooks = payload.value
+            // A cache-first repository answers offline successfully, labelled
+            // `.offlineCache`; that label, not a thrown error, is the signal.
+            isCatalogOffline = payload.origin == .offlineCache
+            catalogRefreshFailed = false
             catalogState = .loaded
         } catch is CancellationError {
             return // benign stop — never a user-facing failure (AGENTS §9)
-        } catch let appErr as AppError {
+        } catch {
             guard generation == catalogGeneration else { return }
-            // Offline with a prior catalog on screen: retain it behind the quiet
-            // offline banner rather than replacing it with an error wall.
-            if case .offline = appErr, !allBooks.isEmpty {
+            let appErr = error as? AppError
+            if case .offline? = appErr, !allBooks.isEmpty {
+                // Offline with a prior catalog on screen: retain it behind the
+                // quiet offline banner rather than replacing it with an error wall.
                 isCatalogOffline = true
+                catalogRefreshFailed = false
+                catalogState = .loaded
+            } else if refreshing, !allBooks.isEmpty {
+                // The origin refused a refresh: keep the last confirmed catalog
+                // and say the refresh failed (not offline).
+                isCatalogOffline = false
+                catalogRefreshFailed = true
                 catalogState = .loaded
             } else {
                 isCatalogOffline = false
-                catalogState = .error(appErr.errorDescription ?? appErr.code)
+                catalogRefreshFailed = false
+                catalogState = .error(appErr.map { $0.errorDescription ?? $0.code } ?? error.localizedDescription)
             }
-        } catch {
-            guard generation == catalogGeneration else { return }
-            isCatalogOffline = false
-            catalogState = .error(error.localizedDescription)
         }
     }
 

@@ -16,7 +16,7 @@ import UIKit
 /// - Global search (books + chapters) via the search button → ``GlobalSearchView``.
 /// - Category chip filters.
 /// - A "Saved" toggle to show only bookmarked books.
-/// - Long-press / context-menu: save, start reading.
+/// - Long-press / context-menu: the book card's own menu (`BookCardView`).
 public struct LibraryView: View {
 
     @State var model: LibraryModel
@@ -201,7 +201,7 @@ public struct LibraryView: View {
                 #endif
                 .searchable(text: $model.searchQuery, prompt: "Filter books, authors, tags…")
                 .toolbar { toolbarContent }
-                .refreshable { await model.fetch() }
+                .refreshable { await model.refresh() }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     destinationView(for: route)
@@ -237,6 +237,18 @@ public struct LibraryView: View {
                 Section {
                     OfflineBannerView(isOffline: true)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
+                                                  bottom: 0, trailing: .cfSpacing16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            // A pull-to-refresh the origin refused keeps the catalog below and
+            // says so; it is not offline, so the banner above stays down.
+            if model.catalogRefreshFailed {
+                Section {
+                    CatalogRefreshFailedNotice()
                         .listRowInsets(EdgeInsets(top: .cfSpacing8, leading: .cfSpacing16,
                                                   bottom: 0, trailing: .cfSpacing16))
                         .listRowBackground(Color.clear)
@@ -302,7 +314,6 @@ public struct LibraryView: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: .cfSpacing16,
                                                   bottom: 0, trailing: .cfSpacing16))
                         .listRowBackground(Color.cfBackground)
-                        .contextMenu { bookContextMenu(for: book) }
                     }
                 }
             }
@@ -428,41 +439,6 @@ public struct LibraryView: View {
             Button("Try Again") { Task { await model.fetch() } }
                 .buttonStyle(.borderedProminent)
                 .tint(.cfAccent)
-        }
-    }
-
-    // MARK: - Context menu
-
-    @ViewBuilder
-    private func bookContextMenu(for book: BookCatalogItem) -> some View {
-        let isSaved = model.savedBookIds.contains(book.bookId)
-
-        // Same gate as the row bookmark: a menu item that cannot act is not
-        // offered at all.
-        if let save = saveAction(for: book.bookId) {
-            Button(action: save) {
-                Label(isSaved ? "Remove from Saved" : "Save",
-                      systemImage: isSaved ? "bookmark.slash" : "bookmark")
-            }
-        }
-
-        Button {
-            router.push(LibraryRoute.bookDetail(bookId: book.bookId))
-        } label: {
-            Label("Start Reading", systemImage: "book")
-        }
-
-        Button {
-            #if canImport(UIKit)
-            let text = "\(book.title) by \(book.author)"
-            let av = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-               let root = scene.windows.first?.rootViewController {
-                root.present(av, animated: true)
-            }
-            #endif
-        } label: {
-            Label("Share", systemImage: "square.and.arrow.up")
         }
     }
 

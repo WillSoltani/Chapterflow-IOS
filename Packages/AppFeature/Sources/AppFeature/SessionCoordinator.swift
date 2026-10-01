@@ -790,19 +790,28 @@ final class SessionCoordinator {
 
         switch intent {
         case .startBook(let bookId, let variantFamily):
+            let repository = bookDetailRepository
+            let reply: StartBookResponse
             do {
-                async let stateTask = bookDetailRepository.startBook(id: bookId)
-                let stateResponse = try await stateTask
-                let chapterNumber = resolveChapterNumber(from: stateResponse.state)
+                // A 2xx confirms the start; the reply carries no reading state.
+                reply = try await repository.startBook(id: bookId)
+            } catch {
+                // If start fails (e.g. no entitlement), just navigate to library so
+                // the user can see the book detail with the paywall.
+                router.selectedTab = .library
+                break
+            }
+            // Confirmed: open only a chapter the server named. With none readable
+            // the user stays where they are (never the Library fallback, which
+            // means "not started", and never a default chapter 1).
+            if let chapterNumber = await resolveChapterNumber(
+                bookId: bookId, reply: reply, repository: repository
+            ) {
                 readingFlowSetter(ReadingFlow(
                     bookId: bookId,
                     chapterNumber: chapterNumber,
                     variantFamily: variantFamily
                 ))
-            } catch {
-                // If start fails (e.g. no entitlement), just navigate to library so
-                // the user can see the book detail with the paywall.
-                router.selectedTab = .library
             }
 
         case .none:
@@ -827,13 +836,22 @@ final class SessionCoordinator {
         router.bindPendingNavigationRequest(to: accountID)
     }
 
-    private func resolveChapterNumber(from state: BookUserBookState) -> Int {
-        guard let chapterId = state.currentChapterId ?? state.lastReadChapterId else { return 1 }
-        // Without the manifest in scope here, we fall back to chapter 1. The
-        // reader loads its own manifest and handles an invalid chapter number
-        // gracefully by opening the first available chapter.
-        _ = chapterId
-        return 1
+    /// The chapter the server named after a confirmed start: the re-read
+    /// state's `currentChapterId` resolved against the manifest (`getBook`),
+    /// else the start reply's `progress.currentChapterNumber`, else `nil`.
+    private func resolveChapterNumber(
+        bookId: String,
+        reply: StartBookResponse,
+        repository: any BookDetailRepository
+    ) async -> Int? {
+        if let state = try? await repository.getBookState(id: bookId),
+           state.stateStatus == .started,
+           let chapterId = state.state.currentChapterId,
+           let manifest = try? await repository.getBook(id: bookId),
+           let chapter = manifest.chapters.first(where: { $0.chapterId == chapterId }) {
+            return chapter.number
+        }
+        return reply.currentChapterNumber
     }
 
     // MARK: - Display name

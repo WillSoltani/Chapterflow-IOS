@@ -139,7 +139,7 @@ public struct HomeView: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.large)
                 #endif
-                .refreshable { await model.fetch() }
+                .refreshable { await model.refresh() }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .toolbar { searchToolbarItem }
                 .navigationDestination(for: LibraryRoute.self) { route in
@@ -247,6 +247,10 @@ public struct HomeView: View {
             LazyVStack(alignment: .leading, spacing: Space.xxl) {
                 if model.isShowingCachedContentOffline {
                     OfflineBannerView(isOffline: true)
+                        .padding(.horizontal, Space.md)
+                }
+                if model.catalogRefreshFailed {
+                    CatalogRefreshFailedNotice()
                         .padding(.horizontal, Space.md)
                 }
                 // A save that did not settle answers the reader's own tap, so it
@@ -406,9 +410,6 @@ public struct HomeView: View {
                     onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
                 )
                 .padding(.horizontal, Space.md)
-                .contextMenu {
-                    savedContextMenu(for: book)
-                }
                 Divider().padding(.leading, Self.rowDividerInset)
             }
         }
@@ -416,17 +417,30 @@ public struct HomeView: View {
 
     // MARK: - Discover
 
+    /// Every catalog book, grouped by category, as rows of a LAZY stack (CL-137).
+    ///
+    /// Each category title and each card row is a direct child of this
+    /// `LazyVStack`, so a row is built when it scrolls near the viewport, not
+    /// when Discover first appears: the lane used to be one `VStack` of every
+    /// card, which the outer lazy stack could only build whole. All books are
+    /// still here (no cap), so every one stays reachable from Home.
+    /// `HomeViewLazyDiscoverStructureTests` pins this shape.
     private var discoverSection: some View {
-        VStack(alignment: .leading, spacing: Space.xl) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             sectionHeader("Discover")
                 .padding(.horizontal, Space.md)
             ForEach(model.booksByCategory, id: \.category) { group in
-                categorySection(group.category, books: group.books)
+                categoryTitle(group.category)
+                ForEach(group.books) { book in
+                    discoverRow(book)
+                }
             }
         }
     }
 
-    private func categorySection(_ category: String, books: [BookCatalogItem]) -> some View {
+    /// A category's title and rule. The top padding reproduces the `Space.xl`
+    /// the former `VStack(spacing: Space.xl)` put before each category.
+    private func categoryTitle(_ category: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(category)
                 .cfTextStyle(.title)
@@ -435,17 +449,20 @@ public struct HomeView: View {
                 .padding(.horizontal, Space.md)
                 .padding(.bottom, Space.xs)
             Divider().padding(.leading, Space.md)
-            ForEach(books) { book in
-                BookCardView(
-                    book: book,
-                    isSaved: model.savedBookIds.contains(book.bookId),
-                    onSave: saveAction(for: book.bookId),
-                    onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
-                )
-                .padding(.horizontal, Space.md)
-                .contextMenu { savedContextMenu(for: book) }
-                Divider().padding(.leading, Self.rowDividerInset)
-            }
+        }
+        .padding(.top, Space.xl)
+    }
+
+    private func discoverRow(_ book: BookCatalogItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BookCardView(
+                book: book,
+                isSaved: model.savedBookIds.contains(book.bookId),
+                onSave: saveAction(for: book.bookId),
+                onTap: { router.push(LibraryRoute.bookDetail(bookId: book.bookId)) }
+            )
+            .padding(.horizontal, Space.md)
+            Divider().padding(.leading, Self.rowDividerInset)
         }
     }
 
@@ -489,23 +506,21 @@ public struct HomeView: View {
     private func progressItem(for bookId: String) -> ProgressOverviewItem? {
         model.progressItems.first { $0.bookId == bookId }
     }
+}
 
-    @ViewBuilder
-    private func savedContextMenu(for book: BookCatalogItem) -> some View {
-        let isSaved = model.savedBookIds.contains(book.bookId)
-        // Same gate as the row bookmark: a menu item that cannot act is not
-        // offered at all.
-        if let save = saveAction(for: book.bookId) {
-            Button(action: save) {
-                Label(isSaved ? "Remove from Saved" : "Save",
-                      systemImage: isSaved ? "bookmark.slash" : "bookmark")
-            }
-        }
-        Button {
-            router.push(LibraryRoute.bookDetail(bookId: book.bookId))
-        } label: {
-            Label("Open Book", systemImage: "book")
-        }
+// MARK: - Refresh that the origin refused
+
+/// What a pull-to-refresh leaves on screen when the origin refused it for a
+/// reason other than being offline and the catalog already shown was kept
+/// (`catalogRefreshFailed` on Home, Library and Discover). The offline case has
+/// its own banner; this one never claims the device is offline.
+struct CatalogRefreshFailedNotice: View {
+    var body: some View {
+        Label("Couldn't refresh. Showing books from the last update.", systemImage: "exclamationmark.arrow.circlepath")
+            .cfTextStyle(.footnote)
+            .foregroundStyle(Color.cfContentSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("catalog-refresh-failed")
     }
 }
 

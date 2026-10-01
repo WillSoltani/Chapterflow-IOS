@@ -38,10 +38,10 @@ import XCTest
 ///   ``testTheKeyboardShortcutHostIsNotInTheAccessibilityTree()`` and
 ///   ``skipBlockedByIntermittentTabSelection()``. The app ships no ⌘ shortcuts.
 /// - `testTheContentsSidebarCanBeClosedAgain` failed, and the WP-IPAD-02 re-gate
-///   established that it failed **before reaching its subject** — see
-///   ``skipBlockedByDetailEntry(_:)``: no iPad journey can get into the reader
-///   at all, so this file has never executed a single assertion about the
-///   contents sidebar and must not be read as having done so.
+///   established that it failed **before reaching its subject**: a tap on a
+///   catalog card did not open the book, so no iPad journey reached the reader.
+///   That was the card's hit area (W1-CATALOG-CONTRACT), and
+///   ``testTappingACatalogCardOpensBookDetail()`` now holds the catalog tap.
 ///
 ///   The defect it was written for is nonetheless real and is a **code** fact,
 ///   not a measurement: `ReaderToolbar.tocButton` only ever wrote
@@ -152,76 +152,39 @@ final class IPadContextJourneyTests: JourneyTestCase {
         )
     }
 
-    /// Flip to `true` to run the journeys blocked by `IPAD-JOURNEY-DETAIL-ENTRY`.
-    static let runsJourneysBlockedByDetailEntry = false
+    // MARK: - The catalog at regular width
 
-    /// Skips a journey the **product** cannot currently be driven through on
-    /// iPad, because tapping a book card there does not open the book.
+    /// A tap on a book card in the Library catalog opens Book Detail for that
+    /// book, and a tap on the card's bookmark does not.
     ///
-    /// This was recorded as a harness gap when the file was written, and the
-    /// WP-IPAD-02 re-gate measured it instead. It is a product defect, and the
-    /// re-gate is what changed the wording: nothing about the code moved.
-    ///
-    /// Measured at `bcf0c2f` on iPad Pro 11-inch (M5) / iOS 26.5, 4 runs,
-    /// `-parallel-testing-enabled NO`, app uninstalled between runs and the
-    /// runner NOT verified fresh (see the runner-id correction above):
-    ///
-    /// - XCUI resolves the card, waits for it to be hittable, and synthesises
-    ///   the tap on it — the run log shows `Tap "Atomic Habits, by James Clear"
-    ///   Button` followed by `Wait for com.chapterflow.ios to idle` returning.
-    ///   So the tap is delivered to the right element and the app settles.
-    /// - `navigationBars["Atomic Habits"]` never appears within 20 s. The
-    ///   accessibility dump taken at the failure (raised to 60 000 characters
-    ///   for the diagnosis) still shows `NavigationBar identifier: 'Library'`
-    ///   with the same card sitting under it at `{{0, 192}, {834, 94.5}}`.
-    /// - It is **not** the search: with the search step removed entirely and the
-    ///   card tapped straight off the unfiltered catalog, the tap behaves the
-    ///   same way.
-    /// - It is **not** keyboard focus: pressing Return to commit the filter
-    ///   first (so the field is no longer `Keyboard Focused`) does not change it.
-    /// - It is **not** this package's scene-manifest change: reverting
-    ///   `Config/Info.plist` and `INFOPLIST_KEY_UIApplicationSceneManifest_Generation`
-    ///   to their pre-WP-IPAD-02 values reproduces it unchanged, so it is
-    ///   pre-existing.
-    ///
-    /// Not diagnosed here, and not this package's to fix: the push itself works
-    /// on iPad (`AppRouter.showGlobalSearch()` pushes onto the same
-    /// `libraryRouter` and search has been seen to land), so the lead is the
-    /// card's own action on the catalog surface. **Routed to LibraryFeature /
-    /// the WP-NAV-02 navigation line** as an iPad-only reachability defect: on
-    /// iPad, the app's own catalog cannot open a book, which is the top of every
-    /// reading path the product sells.
-    ///
-    /// Everything below this gate is therefore blocked on that defect, not on
-    /// the harness — including the reader-durability journeys this package owes.
-    /// They are kept exactly as they would run, so closing the defect is one
-    /// constant. Until then the ContentsSidebar and reader-position claims rest
-    /// on their package tests (`ChapterNavToCPresentationTests`), which are NOT
-    /// a substitute for the end-to-end proof and are reported as such.
-    private func skipBlockedByDetailEntry(_ flow: String) throws {
-        guard !Self.runsJourneysBlockedByDetailEntry else { return }
-        throw XCTSkip(
-            """
-            BLOCKED by product defect IPAD-JOURNEY-DETAIL-ENTRY \
-            (docs/ios/IPAD-SUPPORT.md) — \(flow).
+    /// `tap()` lands on the centre of the card, which at iPad widths is the
+    /// empty run between the text and the bookmark: until the card's whole row
+    /// was its hit area, that tap did nothing here and on iPhone 17 Pro Max
+    /// (docs/ios/IPAD-SUPPORT.md, "The catalog opens a book"). The bookmark is
+    /// found by frame, inside this card, so it cannot be another card's.
+    func testTappingACatalogCardOpensBookDetail() throws {
+        try requireIPad()
+        let title = JourneyRobot.bookTitle
+        robot.waitForShell()
+        robot.tap(robot.primaryTabControl("Library"), "the Library tab")
+        let card = robot.bookCard(titled: title)
+        robot.waitUntil("the Library catalog to show \(title)") { card.exists && card.isHittable }
 
-            On iPad, tapping a book card in the Library catalog does not open \
-            Book Detail. XCUI synthesises the tap on the resolved \
-            "Atomic Habits, by James Clear" Button, the app returns to idle, and \
-            `navigationBars["Atomic Habits"]` never appears (20 s bound). \
-            Measured at bcf0c2f on iPad Pro 11-inch (M5) / iOS 26.5, 4 runs. \
-            Independent of the catalog search (reproduced with the search step \
-            removed), of keyboard focus (reproduced after committing the filter \
-            with Return), and of this package's scene-manifest change \
-            (reproduced with it reverted, so it is pre-existing).
-
-            Routed to LibraryFeature / the WP-NAV-02 navigation line. Do not \
-            re-file it as a harness gap: the tap lands on the right element.
-
-            To reproduce: set `runsJourneysBlockedByDetailEntry = true` here and \
-            run scripts/ipad-ui-lane.sh.
-            """
+        let bookmark = try XCTUnwrap(
+            app.buttons.matching(identifier: "bookmark").allElementsBoundByIndex.first {
+                card.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+            },
+            "the \(title) card offers a bookmark (the saved set is confirmed by the stub)"
         )
+        robot.tap(bookmark, "the \(title) card's bookmark")
+        robot.requireHolds("Book Detail to stay closed — the bookmark saves, it does not open the book") {
+            !self.app.navigationBars[title].exists
+        }
+
+        robot.tap(card, "the \(title) card")
+        robot.waitUntil("Book Detail for \(title) to appear") {
+            self.app.navigationBars[title].exists && self.robot.detailPrimaryAction.exists
+        }
     }
 
     // MARK: - The shell at regular width
@@ -321,11 +284,9 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// The app comes back to a usable iPad shell after being killed and
     /// relaunched.
     ///
-    /// The weakest of the context-stability claims WP-IPAD-02 owes, and the only
-    /// one currently reachable: every claim about what the *reader* keeps across
-    /// a relaunch is blocked by `IPAD-JOURNEY-DETAIL-ENTRY` (see
-    /// ``skipBlockedByDetailEntry(_:)``), because no iPad journey can open a
-    /// book. Reported as exactly this and nothing more.
+    /// The weakest of the context-stability claims WP-IPAD-02 owes: it says
+    /// nothing about what the *reader* keeps across a relaunch, which no journey
+    /// in this file asserts. Reported as exactly this and nothing more.
     ///
     /// It asserts the window width as well as the tabs, so it cannot be
     /// satisfied by an app that came back in a compact tile — which would make
@@ -490,7 +451,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
     func testTheReadersMeasuredPositionSurvivesRotation() throws {
         try requireIPad()
         try skipBlockedByUndriveableRotation()
-        try skipBlockedByDetailEntry("rotating the iPad mid-read")
         let readingAt = try enterTheReaderAndMoveOffTheChapterOpening()
 
         robot.rotate(to: .landscapeLeft, named: "landscape")
@@ -520,10 +480,12 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// reader asked to look at the contents; they did not ask to be moved.
     func testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar() throws {
         try requireIPad()
-        try skipBlockedByDetailEntry("opening the contents beside the chapter mid-read")
+        robot.waitForShell()
+        try skipBlockedByUnanchoredReflow()
         let readingAt = try enterTheReaderAndMoveOffTheChapterOpening()
 
         robot.openReaderContents()
+        requireContentsSidebar(shown: true)
 
         robot.requireHolds(
             "the reader's measured position at \(readingAt) while the contents "
@@ -535,6 +497,25 @@ final class IPadContextJourneyTests: JourneyTestCase {
         }
     }
 
+    /// Skips the journey above where the 300 pt sidebar leaves a reading column
+    /// under the 680 pt measure cap (`IPAD-READER-REFLOW-UNANCHORED`); on iPad
+    /// Pro 13-inch (M5) the column stays above it and the journey runs.
+    private func skipBlockedByUnanchoredReflow() throws {
+        let column = robot.windowWidth - 300
+        guard column < 680 else { return }
+        throw XCTSkip(
+            """
+            BLOCKED by product defect IPAD-READER-REFLOW-UNANCHORED \
+            (docs/ios/IPAD-SUPPORT.md) — the contents sidebar leaves a \
+            \(Int(column)) pt reading column, under the 680 pt measure cap, so \
+            the chapter re-flows and nothing re-anchors the reader. Measured at \
+            1fb4736, 2 of 2 runs on iPad Pro 11-inch (M5): the position left \
+            9 percent read within 0.5 s. Routed to ReaderFeature (the \
+            WP-READER-SEEK line). On iPad Pro 13-inch (M5) this journey runs.
+            """
+        )
+    }
+
     /// The contents the reader opened beside the chapter must be closable.
     ///
     /// At regular width the contents are not a sheet: there is no Done button
@@ -544,18 +525,35 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// read the rest of the chapter in a column 300 pt narrower with no way back.
     func testTheContentsSidebarCanBeClosedAgain() throws {
         try requireIPad()
-        try skipBlockedByDetailEntry("closing the reader's contents sidebar")
         robot.waitForShell()
         robot.openBookFromCatalog()
         robot.startReading()
 
         robot.openReaderContents()
-        robot.closeReaderContents()
+        requireContentsSidebar(shown: true)
+        robot.tap(hideContentsControl, "the sidebar's Hide Contents control")
+        requireContentsSidebar(shown: false)
 
-        // And it re-opens: the control has to be a real toggle, not a control
-        // that has become an "off" switch.
+        // And it re-opens, and the toolbar's Contents control puts it away too:
+        // that control has to be a real toggle, not an "open" switch.
         robot.openReaderContents()
-        robot.closeReaderContents()
+        requireContentsSidebar(shown: true)
+        robot.tap(robot.tableOfContentsButton, "the reader's Contents control")
+        requireContentsSidebar(shown: false)
+    }
+
+    /// The sidebar's own control, present only while the sidebar is up — so it,
+    /// not `robot.readerContentsSidebarHeader`, is what says the sidebar is on
+    /// screen. Measured on iPad Pro 13-inch (M5) at `cc202e9`: that header
+    /// locator (`staticTexts["Contents"]`) also matches the reader toolbar's
+    /// Contents button text, so it never leaves the screen and `openReaderContents`'
+    /// own wait is met before the sidebar opens.
+    private var hideContentsControl: XCUIElement { app.buttons["Hide Contents"] }
+
+    private func requireContentsSidebar(shown: Bool) {
+        robot.waitUntil(shown ? "the contents sidebar to be on screen" : "the contents sidebar to leave the screen") {
+            self.hideContentsControl.exists == shown
+        }
     }
 
     // MARK: - Shared arrangement

@@ -140,15 +140,29 @@ rather than a rewrite.
 > [the freshness bound](#3-it-cannot-report-a-scope-wider-than-it-covers) for
 > which measurements in this file were taken before the correction.
 
-### `IPAD-JOURNEY-DETAIL-ENTRY` — open, and it is a PRODUCT defect
+### The catalog opens a book (`IPAD-JOURNEY-DETAIL-ENTRY`, closed)
 
-**On iPad, tapping a book card in the Library catalog does not open the book.**
-This was filed as a harness gap when the lane was written. The WP-IPAD-02
-re-gate measured it at `bcf0c2f` on iPad Pro 11-inch (M5) / iOS 26.5,
-`-parallel-testing-enabled NO`, 4 runs — and it is not the harness. (Provenance:
-the app was uninstalled between runs; the runner uninstall of the day named a
-bundle id that does not exist, so read these as "runner not verified fresh". See
-[the freshness bound](#3-it-cannot-report-a-scope-wider-than-it-covers).)
+**A tap on a book card in the Library catalog opens Book Detail on iPad.**
+Enforced by `IPadContextJourneyTests.testTappingACatalogCardOpensBookDetail`,
+which `scripts/ipad-ui-lane.sh` requires to execute. It taps the card's bookmark
+and requires Book Detail to stay closed for 3 s, then taps the card and requires
+Book Detail to open. It passed in that lane at `4ba2a51` on iPad Pro 13-inch (M5)
+and on iPad Pro 11-inch (M5), iOS 26.5 ([Provenance](#provenance--which-revision-each-number-here-was-taken-at)).
+
+**What it was.** `BookCardView` is a `.plain` button, and a plain button
+hit-tests only what its label draws. Its `.contentShape(Rectangle())` sat
+outside the button, which does not widen that. XCUI taps the centre of an
+element, and at these widths the centre of a card is the empty run between the
+text and the bookmark. Measured on iPhone 17 Pro Max (a 440 pt window, where the
+centre falls in the same run) at `56ff789`, which does not have the fix: taps at
+the centre and at 75 % of the card's width did not open the book, taps on the
+cover and on the title did. W1-CATALOG-CONTRACT moved the content shape onto the
+label (`cc202e9`).
+
+The hypothesis table WP-IPAD-02 measured at `bcf0c2f` (iPad Pro 11-inch (M5),
+4 runs, runner not verified fresh) stands as measured. It is consistent with the
+cause: the tap was delivered to the resolved card, on a point the button did not
+claim.
 
 | Hypothesis | Result |
 |---|---|
@@ -157,20 +171,7 @@ bundle id that does not exist, so read these as "runner not verified fresh". See
 | The catalog search overlay swallowed it | **Refuted.** With the search step removed entirely and the card tapped off the unfiltered catalog, identical. |
 | The search field's keyboard focus ate the first tap | **Refuted.** Committing the filter with Return first (field no longer `Keyboard Focused`) — identical. |
 | WP-IPAD-02's scene-manifest change caused it | **Refuted.** Reverting `Config/Info.plist` and `INFOPLIST_KEY_UIApplicationSceneManifest_Generation` reproduces it unchanged. Pre-existing. |
-| It is iPad-specific | **WITHDRAWN — it reproduces on an iPhone.** This row read "Held" on one passing run on one iPhone (iPhone 17 Pro, `ReaderPositionPathsJourneyTests.testTurningPagesMovesTheReadersMeasuredPosition`, 14.7 s). On **iPhone 17 Pro Max** the same catalog tap fails to open the book in 9 runs of 9, including 3 at the branch base. See [the measurement](#ipad-journey-detail-entry-is-not-ipad-specific-and-that-claim-is-withdrawn). |
-
-Not diagnosed further here, and deliberately so: pushing onto the Library stack
-does work on iPad (`AppRouter.showGlobalSearch()` pushes onto the same
-`libraryRouter`), so the lead is the card's own action on the catalog surface.
-**Routed to LibraryFeature / the WP-NAV-02 navigation line.**
-
-Its consequence for this package is the whole reason to state it plainly: the
-catalog is the top of every reading path ChapterFlow sells, so **no iPad journey
-in this file has ever reached the reader.** Everything WP-IPAD-02 owes about
-what the reader keeps across a layout change is blocked behind it, and the
-contents-sidebar and reader-position claims rest on package tests
-(`ChapterNavToCPresentationTests`) which are **not** a substitute for the
-end-to-end proof.
+| It is iPad-specific | **WITHDRAWN — it reproduces on an iPhone.** This row read "Held" on one passing run on one iPhone (iPhone 17 Pro, `ReaderPositionPathsJourneyTests.testTurningPagesMovesTheReadersMeasuredPosition`, 14.7 s). On **iPhone 17 Pro Max** the same catalog tap fails to open the book in 9 runs of 9, including 3 at the branch base. See "The same catalog tap on iPhone 17 Pro Max" below. |
 
 ### `IPAD-ROTATION-UNDRIVEABLE` — open
 
@@ -259,14 +260,10 @@ drive both idioms.
 **What that is worth, exactly.** On iPhone it is measured: the seven journeys
 that use it passed at `4487ccb` (see [The shared harness](#the-shared-harness--the-part-of-this-package-that-is-not-ipad-only)),
 and the log shows the inline field taken directly without the collapsed branch.
-On iPad the collapsed branch was *reached* at `bcf0c2f`, in the runs that
-produced the detail-entry hypothesis table — the journeys got past the search
-step and failed at the card tap. It has **not** been exercised since: the two
-iPad journeys that call the catalog helper are both gated by
-`IPAD-JOURNEY-DETAIL-ENTRY`, so the current lane skips them and no run at
-`89a568e` touches that branch at all. "Runs on both idioms" therefore means the
-helper was idiom-correct as far as the catalog when it was last driven there; it
-does not mean a catalog journey passes on iPad. None does.
+On iPad it is measured too: at `4ba2a51` the lane's two sidebar journeys enter
+through `robot.openBookFromCatalog()`, which taps the collapsed **Search** button,
+types into the field and opens the filtered card (the lane log shows the
+collapsed branch taken). The close journey executes on both iPad sizes.
 
 ## The reader at regular width
 
@@ -289,10 +286,9 @@ Prose measure is capped by `ReaderBlockListView` at 680 pt
 (`.frame(maxWidth: 680)`), so the reading column does not stretch to the full
 1210 pt of a landscape iPad. The inference usually drawn from that — that
 rotating between two widths which both exceed the cap cannot re-flow the chapter
-— is **reasoning from the source, not a measurement**: no lane has laid this
-view out at two widths (`IPAD-ROTATION-UNDRIVEABLE`, `IPAD-JOURNEY-DETAIL-ENTRY`),
-so it is a reason to expect the reader to hold its place, not evidence that it
-does. And it only covers *rotation*: the cap is 680 pt, and the widths a Split
+— is **reasoning from the source, not a measurement**: no lane rotates the
+device (`IPAD-ROTATION-UNDRIVEABLE`), so it is a reason to expect the reader to
+hold its place, not evidence that it does. And it only covers *rotation*: the cap is 680 pt, and the widths a Split
 View, a Stage Manager tile or the contents sidebar itself leave for the reading
 column are **below** it. See `IPAD-READER-REFLOW-UNANCHORED` next.
 
@@ -328,12 +324,14 @@ What follows from that, and what does not:
   rotation) does **not** re-flow. Widths that put the reading column under the
   cap do: the contents sidebar (834 − 300 = 534 pt), a half-and-half Split View
   (~507 pt), Slide Over (~375 pt, also a size-class change).
-- **This is source reading, not a measurement.** No lane in this repo lays the
-  reader out at two widths: `IPAD-JOURNEY-DETAIL-ENTRY` blocks every iPad route
-  into the reader and `IPAD-ROTATION-UNDRIVEABLE` blocks the only geometry
-  change XCUITest can request. The two journeys that would settle it are written
-  and gated — `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar`
-  and `testTheReadersMeasuredPositionSurvivesRotation`.
+- **Measured for the contents sidebar.** At `1fb4736`, on iPad Pro 11-inch
+  (M5), `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar` failed
+  2 runs of 2: with the sidebar open (a 534 pt column) the measured position left
+  "9 percent read" within 0.5 s. On iPad Pro 13-inch (M5) (a 732 pt column,
+  above the cap) it passes, at `1fb4736` and at `4ba2a51`. The journey now skips,
+  naming this defect, wherever the column would fall under the cap. Rotation is
+  still unmeasured (`IPAD-ROTATION-UNDRIVEABLE`), and XCUITest cannot drive Split
+  View or Slide Over at all.
 - One half **is** width-invariant by construction, and that can be said without
   a lane: `ReaderPagination` splits a chapter on headings and takes no width
   argument at all, so a resize cannot re-paginate paginated reading. That is the
@@ -360,11 +358,9 @@ What is out of scope is **this** defect: re-anchoring the reader on a width
 change touches `ReaderControlsModel.pendingScrollAnchor`, the currency every
 seek in the app speaks on every idiom, and it belongs beside the
 presentation-switch re-anchor in `ReaderControlSurface` on the WP-READER-SEEK
-line rather than in an iPad package. The end-to-end proof belongs to whoever
-closes `IPAD-JOURNEY-DETAIL-ENTRY` — no iPad lane can reach the reader until
-then, so shipping the fix here would ship it unmeasured. Recorded because the
-alternative is letting "the reader survives a layout change" stand as an
-unexamined claim.
+line rather than in an iPad package. The end-to-end check now exists: the
+sidebar journey reaches the reader on iPad, is red where the column re-flows, and
+skips there naming this defect until the fix lands.
 
 ## The shared harness — the part of this package that is not iPad-only
 
@@ -448,7 +444,7 @@ It also uses `AppRobot`, not `JourneyRobot`, so no edit in this package is on it
 path. **Routed, not fixed here** — it belongs to whoever owns the artwork-delay
 flow.
 
-### `IPAD-JOURNEY-DETAIL-ENTRY` is not iPad-specific, and that claim is withdrawn
+### The same catalog tap on iPhone 17 Pro Max
 
 Chasing the failure above turned up something bigger. On **iPhone 17 Pro Max**,
 `CentralLoopJourneyTests.testRepeatedStartTapsLandInOneWorkingReader` fails at
@@ -467,13 +463,9 @@ Two conclusions, and only these two. First, the harness edits are **not** the
 cause: reverting them changes nothing and the base fails identically. Second, the
 row in the hypothesis table above that read "**It is iPad-specific — Held**" is
 **withdrawn**: it rested on one passing run on one iPhone, and a second iPhone
-reproduces the defect 9 runs out of 9. The lead is therefore geometry or device,
-not idiom. What is measured about that: the failure dump gives the Max a
-`Window (Main)` of **440 × 956 pt**, and this file has no measurement of the
-17 Pro's window at all — so "the wider phone fails" is the *shape* of the lead,
-with one of its two numbers missing, and no experiment here varies width alone.
-A *lead*, not a diagnosis. **Routed to LibraryFeature / the WP-NAV-02 line** with
-the wider scope attached.
+reproduces the defect 9 runs out of 9. The lead was geometry, and it held: the card's hit area,
+described under "The catalog opens a book" above. At `4ba2a51`,
+`CentralLoopJourneyTests` passes 3 runs of 3 on iPhone 17 Pro Max (2 tests each).
 
 ### A run that measured another session's revision
 
@@ -749,8 +741,9 @@ xcrun simctl uninstall <udid> com.chapterflow.ios.uitests.xctrunner
 be assumed.** Even fully green it covers: **one** simulated device
 (`CF_IPAD_DEVICE`, default iPad Pro 11-inch (M5) / iOS 26.5), in **one**
 geometry (full-screen, portrait — it drives no rotation, Split View, Slide Over
-or Stage Manager), running **three** journeys plus the multiwindow assertion on
-the built app. Every other iPad claim in this file is enforced somewhere else or
+or Stage Manager), requiring **four** journeys to execute (six executed at
+`4ba2a51` on the 13-inch, five on the 11-inch) plus the multiwindow assertion on the
+built app. Every other iPad claim in this file is enforced somewhere else or
 is listed as not enforced.
 
 The journeys skip with the idiom named when the destination is not an iPad.
@@ -809,37 +802,40 @@ this file, not over the app**, and each row names the lane that holds it up.
 Two lanes and two package suites hold this table up, and all four were run on
 the revisions named in [Provenance](#provenance--which-revision-each-number-here-was-taken-at):
 the iPad lane, the full iPhone `ChapterFlowUITests` lane, and `swift test` for
-AppFeature and ReaderFeature. Nothing here rests on a run older than the code it
-describes.
+AppFeature and ReaderFeature. The iPad-lane rows were re-run at `4ba2a51`; the
+package-suite rows rest on the `89a568e` runs Provenance names, and describe that
+revision.
 
-`scripts/ipad-ui-lane.sh` at **`89a568e`** against iPad Pro 11-inch (M5) /
-iOS 26.5, started **2026-08-14T09:19:25Z**, finished **09:22:22Z**: **9 tests,
-3 executed, 6 skipped, 0 failures, `** TEST SUCCEEDED **`, exit 0**, plus the
-multiwindow assertion on the built app and the runner-provenance check ("all 9
-test name(s) in this run are declared in ChapterFlowUITests").
-
-"Both bundles uninstalled first" is no longer a claim about what the operator
-remembered to type — it is the lane's own phase 3. The lane then prints the
-run's figures back from the log it produced, and those lines — not the exit
-status — are what this table is read against:
+`scripts/ipad-ui-lane.sh` at **`4ba2a51`** against iPad Pro 13-inch (M5) /
+iOS 26.5, started **2026-09-30T19:36:34Z**, finished **19:39:56Z**: **10 tests,
+6 executed, 4 skipped, 0 failures, exit 0**, plus the multiwindow assertion on
+the built app and the runner-provenance check ("all 10 test name(s) in this run
+are declared in ChapterFlowUITests"). The lane's figures, read back from its own
+log:
 
 ```
 Multiwindow declaration: UIApplicationSupportsMultipleScenes = false
-Executed 3 test(s), skipped 6, failed 0.
+Executed 6 test(s), skipped 4, failed 0.
   executed: testEveryPrimaryTabIsReachableAtRegularWidth,
+            testTappingACatalogCardOpensBookDetail,
+            testTheContentsSidebarCanBeClosedAgain,
             testTheIPadShellComesBackAtRegularWidthAfterRelaunch,
-            testTheKeyboardShortcutHostIsNotInTheAccessibilityTree
+            testTheKeyboardShortcutHostIsNotInTheAccessibilityTree,
+            testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar
   skipped:  testCommandFOpensTheSearchItIsNamedFor,
             testCommandNumberShortcutsReachThePrimaryTabs,
             testEveryPrimaryTabIsStillReachableAfterRotation,
-            testTheContentsSidebarCanBeClosedAgain,
-            testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar,
             testTheReadersMeasuredPositionSurvivesRotation
 ```
 
-**3 executed, 6 skipped** is the whole of what a green run of this lane means.
-Six of the nine journeys in the file did not run, each behind a named blocker in
-this document.
+The same revision on the lane's default device, iPad Pro 11-inch (M5), started
+**2026-09-30T19:39:57Z**, finished **19:42:55Z**: **10 tests, 5 executed, 5 skipped,
+0 failures, exit 0**. The sixth, the sidebar-position journey, skips there on
+`IPAD-READER-REFLOW-UNANCHORED`.
+
+Four of those journeys are **required** to execute (`REQUIRED_EXECUTED_TESTS`):
+a skip of any of them fails the lane. The two sidebar journeys are not: a failure
+in either fails the lane, a skip would not.
 
 Phase 3's own two lines are deliberately **not** quoted as a property of the
 revision, because which of its two branches prints is a fact about the machine: a
@@ -856,22 +852,26 @@ Which of these rows have been **watched fail**, and at which revision — becaus
 | Row | Seen red |
 |---|---|
 | `showGlobalSearch()` routing | **Re-taken at `2a06a43`**, 2026-08-14 08:47 UTC. With `LibraryRoute.notebook` pushed instead, exactly 3 of the suite's 4 tests fail (`⌘F routes to search…`, `Repeated ⌘F…`, `⌘F from a pushed book detail…`); the fourth is the guard proving path equality distinguishes two one-deep stacks, and it passes. Reverted: 4/4 green |
-| The accessibility row | Seen red at `3fc9338`, when the host was mounted with all three removal techniques applied: it failed on all six phantoms. **Not re-taken since** — re-taking it means re-mounting the host, running the lane, and unmounting again. What can be checked instead, and is: `git diff 3fc9338..HEAD -- ChapterFlowUITests/Journeys/IPadContextJourneyTests.swift` changes exactly one line of code (`static let primaryTabs` now reads `JourneyRobot.primaryTabTitles`, the same five strings) and is otherwise comments and skip messages; `git diff 3fc9338..HEAD -- Packages/AppFeature/Sources/AppFeature/AppRootView*.swift` is empty. So the assertion and the code it asserts on are byte-identical to the red run's, which is weaker than a re-run and is said here rather than implied |
+| The accessibility row | Seen red at `3fc9338`, when the host was mounted with all three removal techniques applied: it failed on all six phantoms. **Not re-taken since** — re-taking it means re-mounting the host, running the lane, and unmounting again. What can be checked instead, and is: `git diff 3fc9338..89a568e -- ChapterFlowUITests/Journeys/IPadContextJourneyTests.swift` changes exactly one line of code (`static let primaryTabs` now reads `JourneyRobot.primaryTabTitles`, the same five strings) and is otherwise comments and skip messages; `git diff 3fc9338..89a568e -- Packages/AppFeature/Sources/AppFeature/AppRootView*.swift` is empty, and W1-CATALOG-CONTRACT's later edits to the file do not touch this test or the labels it reads. So the assertion and the code it asserts on are byte-identical to the red run's, which is weaker than a re-run and is said here rather than implied |
 | The runner-provenance row | **Re-taken at `2a06a43`**: 47 foreign names out of 97 in the contaminated log → fail; 0 out of 50 in the clean log → pass |
+| The catalog-tap row | Not seen red on iPad in this form. The same tap was red at `bcf0c2f` on iPad Pro 11-inch (M5) (4 runs), and at `d615269` on iPhone 17 Pro Max (`CentralLoopJourneyTests` 0 of 2) |
 | Every other row | Reported as passing. Not proven capable of failing |
 
 | Enforced | By |
 |---|---|
 | The five primary tabs are present **and hittable** at regular width — asserted on `isHittable`, so a present-but-untouchable control fails | `testEveryPrimaryTabIsReachableAtRegularWidth` |
 | The iPad shell comes back at regular width after the app is killed, with all five tabs reachable again | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` |
+| A tap on a book card in the Library catalog opens Book Detail, and a tap on the card's bookmark does not | `testTappingACatalogCardOpensBookDetail` |
+| The reader's contents sidebar opens from the reader's Contents control and closes again, once through its Hide Contents control and once through the Contents control. Executed, not required: a skip would not fail the lane | `testTheContentsSidebarCanBeClosedAgain` |
+| The reader's measured position holds for 3 s after the sidebar opens, **where the sidebar leaves the column above the 680 pt cap** (iPad Pro 13-inch). Executed there, not required; it skips on the 11-inch (`IPAD-READER-REFLOW-UNANCHORED`) | `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar` |
 | The built app declares `UIApplicationSupportsMultipleScenes = false` | `scripts/ipad-ui-lane.sh`, `assert_single_scene_declaration` |
 | The destination the lane ran on is an iPad — refused before the build, because every journey skips on anything else | `scripts/ipad-ui-lane.sh`, the `deviceTypeIdentifier` guard |
-| The run executed at least one test, and a default run executed all three journeys above | `scripts/ipad-ui-lane.sh`, `assert_the_run_certified_something` |
+| The run executed at least one test, and a default run executed the four required journeys above | `scripts/ipad-ui-lane.sh`, `assert_the_run_certified_something` |
 | No phase of the lane can outlast its bound — all thirteen phases run under `run_bounded`, each reaped at a wall-clock deadline and all clamped by `CF_IPAD_LANE_TIMEOUT` | `scripts/ipad-ui-lane.sh`, `run_bounded` |
 | The run names the revision it measured — HEAD, its commit time and the working-tree state, printed at the start, re-read at the end and **required to be unchanged**; a dirty tree is reported as certifying no commit | `scripts/ipad-ui-lane.sh`, phase 0 and phase 6 |
 | Neither the app nor the XCTest runner is left installed from a previous run when the test phase starts, with the identifiers read from `project.pbxproj` and each removal verified — so the executed-tests guard above reads a fresh runner rather than last run's | `scripts/ipad-ui-lane.sh`, `purge_bundle` |
 | No button carrying a primary tab's name is in the accessibility tree without being hittable — the check that keeps `IPadKeyboardShortcutsView` unmounted, on the iPad destination | `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree` |
-| `ChapterNavModel.toggleTableOfContents()` flips `isToCPresented` both ways and keeps flipping — **that the reader's Contents control calls it is NOT enforced** | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
+| `ChapterNavModel.toggleTableOfContents()` flips `isToCPresented` both ways and keeps flipping. That the Contents control is wired to it is held on iPad only by the sidebar journey above | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
 | Calling `AppModel.showGlobalSearch()` selects the Library tab and leaves a stack holding exactly `LibraryRoute.globalSearch` — **not** that anything invokes it; nothing in production does | `GlobalSearchShortcutTests` (AppFeature package test — not an iPad lane) |
 
 **NOT enforced by anything.** Stated here because a claim nobody checks is worth
@@ -881,24 +881,15 @@ less than an admission:
   the journeys that press the keys are gated by `IPAD-KEYCOMMAND-UNPROVEN`.
   `GlobalSearchShortcutTests` calls the action directly; it does not press a key,
   and nothing in production calls it either.
-- That `ReaderToolbar`'s Contents control is **wired** to
-  `toggleTableOfContents()` at all. Nothing renders that toolbar: reverting
-  `tocButton` to `nav.isToCPresented = true` — the exact regression that strands
-  an iPad reader behind a sidebar with no Done button — leaves all 293
-  ReaderFeature tests green (**re-taken at `2a06a43`**, 2026-08-14 08:47 UTC —
-  the same ReaderFeature sources `89a568e` ships: 293 tests in 34 suites, still
-  passing with the wiring reverted), and the
-  end-to-end journey that would catch it is
-  blocked by `IPAD-JOURNEY-DETAIL-ENTRY`. There is no button-driving view
-  harness in this repo (the render guards in other packages assert only that a
-  bitmap comes out), so this is narrowed rather than fixed, and it is the
-  strongest single reason to close `IPAD-JOURNEY-DETAIL-ENTRY`.
-- That the sidebar can be closed on a real screen, or that its 44×44 **Hide
-  Contents** button exists in a laid-out view — gated by
-  `IPAD-JOURNEY-DETAIL-ENTRY`.
-- That the reader keeps its measured position across **any** layout change on
-  iPad — gated by `IPAD-JOURNEY-DETAIL-ENTRY` (opening the contents beside the
-  chapter) and additionally by `IPAD-ROTATION-UNDRIVEABLE` (turning the device).
+- That the Contents control is wired to the toggle anywhere but the iPad
+  lane. Reverting `tocButton` to `nav.isToCPresented = true` leaves all 293
+  ReaderFeature tests green (**taken at `2a06a43`**); only the sidebar journey,
+  run by hand on the iPad lane, would catch it.
+- That the sidebar's Hide Contents control is 44×44 pt in a laid-out view. The
+  close journey taps it; it does not measure it.
+- That the reader keeps its measured position across a layout change that
+  re-flows the chapter. It does not (`IPAD-READER-REFLOW-UNANCHORED`, measured
+  on the 11-inch), and rotation cannot be driven (`IPAD-ROTATION-UNDRIVEABLE`).
 - That the ⌘-host stays out of the accessibility tree on **iPhone**. The check
   above runs on the iPad destination only (`requireIPad()`); iPhone rests on the
   fact that it is the same `#if os(iOS)` view behind both shells.
@@ -910,28 +901,27 @@ less than an admission:
 The reason this package exists: the app ships universal, so rotation, resize,
 Split View, Stage Manager and relaunch must not lose the reader's position, the
 open book, an in-flight action or unsaved work. Here is each of those, with what
-is true of it at `89a568e` and what makes it true. **One row is measured on
+is true of it at `4ba2a51` and what makes it true. **Three rows are measured on
 iPad. The rest are not, and are labelled with what is missing rather than with a
 reason to expect them to be fine.**
 
 | Context change | Status on iPad | What that rests on |
 |---|---|---|
-| **Relaunch — the app shell** | **TRUE, measured at `89a568e`** (2026-08-14T09:19–09:22Z) | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` executed on iPad Pro 11-inch (M5) / iOS 26.5: after `relaunchApp()` the window is > 700 pt and all five tabs are hittable again |
-| **Relaunch — the reader's place in a book** | **NOT PROVEN on iPad** | The journeys that prove it (`ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch`, `…testTheReadersOwnNoteSurvivesRelaunch`) enter through `robot.openBookFromCatalog()`, which `IPAD-JOURNEY-DETAIL-ENTRY` blocks on iPad. The mechanism is covered off-device by `ReaderDurabilityTests` ("the reading position survives a force quit and restores on relaunch") — a package test, not an iPad run |
+| **Relaunch — the app shell** | **TRUE, measured at `4ba2a51`** (and at `89a568e`) | `testTheIPadShellComesBackAtRegularWidthAfterRelaunch` executed on iPad Pro 13-inch and 11-inch (M5) / iOS 26.5: after `relaunchApp()` the window is > 700 pt and all five tabs are hittable again |
+| **Relaunch — the reader's place in a book** | **NOT PROVEN on iPad** | The journeys that prove it (`ExactResumeJourneyTests.testTheExactReadPositionSurvivesRelaunch`, `…testTheReadersOwnNoteSurvivesRelaunch`) run on the iPhone lane only; the iPad lane does not run them. The mechanism is covered off-device by `ReaderDurabilityTests` ("the reading position survives a force quit and restores on relaunch") — a package test, not an iPad run |
 | **Rotation — the shell** | **UNEVALUABLE** | `IPAD-ROTATION-UNDRIVEABLE`: `XCUIDevice.orientation` did not turn this simulator, the window stayed 834 pt for the full 30 s bound. `testEveryPrimaryTabIsStillReachableAfterRotation` is written and gated |
-| **Rotation — the reader's position** | **UNEVALUABLE**, and doubly blocked | `IPAD-ROTATION-UNDRIVEABLE` plus `IPAD-JOURNEY-DETAIL-ENTRY`. Source reading says a rotation between 834 pt and 1210 pt cannot re-flow a column capped at 680 pt — a reason to expect it to hold, not evidence that it does |
+| **Rotation — the reader's position** | **UNEVALUABLE** | `IPAD-ROTATION-UNDRIVEABLE`. Source reading says a rotation between 834 pt and 1210 pt cannot re-flow a column capped at 680 pt — a reason to expect it to hold, not evidence that it does |
 | **Split View / Slide Over resize** | **UNEVALUABLE**, and the source says the position is unanchored | XCUITest cannot drive the system's window resizing at all. `IPAD-READER-REFLOW-UNANCHORED`: nothing re-anchors the reader on a width change, and both of those widths put the reading column under the 680 pt cap |
 | **Stage Manager** | **UNEVALUABLE** as a resize; **the second tile is deliberately not offered** | Same harness gap. What *is* enforced is that the built app declares `UIApplicationSupportsMultipleScenes = false`, so iPadOS offers no "New Window" and no second tile for a capability the app does not have |
-| **The contents sidebar opening beside the chapter** | **NOT PROVEN, and the source says it moves the reader** | `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar` is written and blocked by `IPAD-JOURNEY-DETAIL-ENTRY`; `IPAD-READER-REFLOW-UNANCHORED` explains why it is the likeliest of these to be red when it can finally run |
-| **An in-flight action / unsaved work** | **NOT ASSERTED BY ANY iPad LANE** | Annotation and position writes are covered by `ReaderDurabilityTests` and `ReaderRepositoryDurabilityTests` in ReaderFeature, on no device. No iPad journey reaches the reader to try it |
-| **The open book itself** | **FALSE on iPad — it cannot be opened** | `IPAD-JOURNEY-DETAIL-ENTRY`: tapping a book card in the Library catalog does not open the book on iPad. Everything above it in this table that mentions the reader is downstream of that one defect |
+| **The contents sidebar opening beside the chapter** | **FALSE on iPad Pro 11-inch** (measured at `1fb4736`), **TRUE on iPad Pro 13-inch** (measured at `1fb4736` and `4ba2a51`) | `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar`: on the 11-inch the 534 pt column re-flows and the position moves (2 of 2, `IPAD-READER-REFLOW-UNANCHORED`), so the journey skips there; on the 13-inch the column stays above the cap and it passes |
+| **An in-flight action / unsaved work** | **NOT ASSERTED BY ANY iPad LANE** | Annotation and position writes are covered by `ReaderDurabilityTests` and `ReaderRepositoryDurabilityTests` in ReaderFeature, on no device. The sidebar journeys reach the reader on iPad and one adds a note, but none asserts that a write survives a context change |
+| **Opening a book** | **TRUE, measured at `4ba2a51`** | `testTappingACatalogCardOpensBookDetail`, required by the iPad lane, on iPad Pro 13-inch and 11-inch (M5) |
 
-So the honest one-line summary of the iPad outcome at `89a568e`: **the shell
-is stable and proven stable across a relaunch; the reader is not reachable on
-iPad at all, so nothing about what the reader keeps across a layout change is
-proven, and one specific mechanism (`IPAD-READER-REFLOW-UNANCHORED`) says it
-would not hold.** Closing `IPAD-JOURNEY-DETAIL-ENTRY` is the single change that
-converts six of the rows above from unmeasurable to measurable.
+So the one-line summary of the iPad outcome at `4ba2a51`: **the shell is stable
+across a relaunch, a book opens from the catalog, and the contents sidebar opens
+and closes. Opening the sidebar moves the reader wherever it re-flows the chapter
+(`IPAD-READER-REFLOW-UNANCHORED`, the 11-inch), and rotation, Split View and
+Stage Manager stay unmeasured.**
 
 ## Known gaps (measured, not estimated)
 
@@ -958,6 +948,11 @@ certifies nothing about that revision.**
 |---|---|---|---|
 | Full iPhone `ChapterFlowUITests`: 50 tests, 37 passed, 1 failed, 12 skipped | **`89a568e`** | 2026-08-14 09:22:42 → 09:33:28 | iPhone 17 Pro / iOS 26.5 (23F77) |
 | The same, at the two earlier revisions carrying the fix, identical both times | `4487ccb`, `48bc751` | 2026-08-14 08:08:25 → 08:18:44, 09:05:06 → 09:15:47 | iPhone 17 Pro |
+| iPad lane: 10 tests, 6 executed, 4 skipped, 0 failures, multiwindow `false`, runner provenance clean | **`4ba2a51`** | 2026-09-30T19:36:34Z → 19:39:56Z | iPad Pro 13-inch (M5) / iOS 26.5 |
+| iPad lane: 10 tests, 5 executed, 5 skipped, 0 failures | **`4ba2a51`** | 2026-09-30T19:39:57Z → 19:42:55Z | iPad Pro 11-inch (M5) / iOS 26.5 |
+| Sidebar-position journey without its gate: failed 2 of 2 (position left 9 percent read), once in the lane and once alone | `1fb4736` | 2026-09-30 11:50:24 → 11:54:55, 11:57:51 → 11:59:20 | iPad Pro 11-inch (M5) |
+| Catalog-card tap probe: centre and 75 % taps do not open the book, cover and title taps do | `56ff789` | 2026-09-30 10:47:52 → 10:49:19 | iPhone 17 Pro Max |
+| `CentralLoopJourneyTests` 2 of 2, three runs | **`4ba2a51`** | 2026-09-30T19:30:13Z → 19:36:33Z | iPhone 17 Pro Max / iOS 26.5 |
 | iPad lane: 9 tests, 3 executed, 6 skipped, 0 failures, multiwindow `false`, runner provenance clean | **`89a568e`** | 2026-08-14 09:19:25 → 09:22:22 | iPad Pro 11-inch (M5) / iOS 26.5 |
 | The same, at the two earlier revisions, identical both times | `2a06a43`, `48bc751` | 2026-08-14 08:38:18 → 08:42:28, 08:57:54 → 09:00:36 | iPad Pro 11-inch (M5) |
 | `swift test` AppFeature ×3: **174 tests in 33 suites**, all passed | **`89a568e`** | 2026-08-14 09:23 → 09:24 | macOS host |
@@ -980,10 +975,13 @@ mutations and the lane abuse cases — and the check that lets them stand is
 a shortened comment (`git diff 2a06a43..89a568e -- ChapterFlowUITests` is four
 lines of comment and one `static let` initialiser reading the same five strings).
 Neither the AppFeature nor the ReaderFeature sources those controls mutate moved
-at all. Commits after `89a568e` change **this file only** —
-`git diff --name-only 89a568e..HEAD` is the check, and if it ever lists anything
-under `Packages/`, `ChapterFlow/`, `ChapterFlowUITests/` or `scripts/`, this
-table is stale and should be read as such.
+at all. Later waves changed code after `89a568e`, so every row dated `89a568e`
+describes that revision and nothing later. The rows dated `4ba2a51` were taken by
+W1-CATALOG-CONTRACT at that revision, its last code change; the one commit after
+it on the branch changes this file only (`git diff --name-only 4ba2a51..HEAD`).
+They replace the rows it first took at `ea4071b`, which predated its later search,
+Spotlight, reader, Home, Library and book-card commits and so no longer described
+the branch.
 
 The rows dated 2026-08-13 are the ones **not** re-taken, and each says above what
 that costs. They are kept rather than deleted because a measurement with a known

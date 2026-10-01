@@ -144,4 +144,74 @@ struct LiveLibraryRepositoryProvenanceTests {
 
         #expect(plain.books.map(\.bookId) == payload.value.books.map(\.bookId))
     }
+
+    // MARK: - Pull-to-refresh reaches the origin (CR1-thin-feature-correctness-07)
+
+    private static func catalogRequests(_ client: MockAPIClient) async -> Int {
+        await client.recordedEndpoints.filter { $0.path == "/book/books" }.count
+    }
+
+    /// A catalog body the origin answers with after the cache was warmed, so a
+    /// refresh that returned the cached copy is visible in the value too.
+    private static let refreshedCatalogJSON = Data("""
+    {"books":[{"bookId":"b-cached","title":"Cached Book","author":"A. Author","categories":["Focus"],"tags":[],"variantFamily":"emh"},{"bookId":"b-new","title":"New Book","author":"B. Author","categories":["Focus"],"tags":[],"variantFamily":"emh"}]}
+    """.utf8)
+
+    @Test("refresh with a fresh cache issues GET /book/books, bypassing the HTTP cache, and returns origin .network")
+    func refreshWithFreshCacheReachesOrigin() async throws {
+        let container = try Self.container()
+        let client = try await Self.client()
+        let repo = Self.repository(client: client, container: container, online: true)
+
+        // Warm the disk cache; a second cache-first read inside the TTL stays
+        // cache-first and sends nothing (invariant 17).
+        #expect(try await repo.loadCatalog().origin == .network)
+        #expect(try await repo.loadCatalog().origin == .cache)
+        #expect(await Self.catalogRequests(client) == 1)
+
+        await client.setStub(.success(Self.refreshedCatalogJSON), for: "/book/books")
+        let refreshed = try await repo.refreshCatalog()
+
+        #expect(refreshed.origin == .network)
+        #expect(refreshed.value.map(\.bookId) == ["b-cached", "b-new"], "the origin's answer, not the cached one")
+        #expect(await Self.catalogRequests(client) == 2, "the refresh reached the client")
+        #expect(
+            await client.cacheBypassingPaths == ["/book/books"],
+            "the refresh must bypass URLCache: /book/books is public, max-age=3600"
+        )
+        // …and the fresh answer is what the cache-first read serves next.
+        #expect(try await repo.loadCatalog().value.map(\.bookId) == ["b-cached", "b-new"])
+    }
+
+    @Test("a refused refresh throws and leaves the cached catalog intact")
+    func refusedRefreshKeepsCache() async throws {
+        let container = try Self.container()
+        let client = try await Self.client()
+        let repo = Self.repository(client: client, container: container, online: true)
+        _ = try await repo.loadCatalog()
+
+        await client.setStub(
+            .failure(.server(code: "internal", message: "down", requestId: nil)), for: "/book/books"
+        )
+        await #expect(throws: AppError.self) { _ = try await repo.refreshCatalog() }
+
+        let after = try await repo.loadCatalog()
+        #expect(after.origin == .cache)
+        #expect(after.value.map(\.bookId) == ["b-cached"])
+    }
+
+    @Test("an offline refresh answers the offline cache, labelled, and sends nothing")
+    func offlineRefreshIsLabelledCache() async throws {
+        let container = try Self.container()
+        let client = try await Self.client()
+        _ = try await Self.repository(client: client, container: container, online: true).loadCatalog()
+
+        let offline = Self.repository(client: client, container: container, online: false)
+        let payload = try await offline.refreshCatalog()
+
+        #expect(payload.origin == .offlineCache)
+        #expect(payload.value.map(\.bookId) == ["b-cached"])
+        #expect(await Self.catalogRequests(client) == 1)
+        #expect(await client.cacheBypassingPaths.isEmpty)
+    }
 }
