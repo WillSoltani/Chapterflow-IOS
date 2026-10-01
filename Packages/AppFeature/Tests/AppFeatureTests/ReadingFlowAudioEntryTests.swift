@@ -164,6 +164,34 @@ struct ReadingFlowAudioEntryTests {
         #expect(scope.components(separatedBy: "offersListen:").count == 2, "a second Listen predicate entered the scope")
     }
 
+    // MARK: - The cover's own content injects the player (no known-issue history)
+
+    /// A second pin on CL-021, one that never sat inside `withKnownIssue`.
+    /// `readerCoverInheritsTheAudioPlayerEnvironment` lost its wrapper in the
+    /// same commit that added the `AppRootView` line (`1f693c6`), so reverting
+    /// that whole commit brings the wrapper back and the missing line is
+    /// recorded as a known issue, not a failure. This test has no wrapper to
+    /// restore: deleting the line, or reverting `1f693c6`, fails it.
+    ///
+    /// It is anchored on the presentation, not on the view. The injections on
+    /// the tab view and on the mini player sit BEFORE the cover's modifier and
+    /// do not reach the cover, so only an injection between the
+    /// `.fullScreenCover(` that builds `ReadingFlowView` and its `#endif`
+    /// counts, and there must be exactly one.
+    @Test("the reader cover's content injects the account's audio player exactly once")
+    func readerCoverContentInjectsThePlayerOnce() throws {
+        let root = try String(contentsOf: Self.appFeatureSources.appending(path: "AppRootView.swift"), encoding: .utf8)
+        let reader = try #require(root.range(of: "ReadingFlowView("), "AppRootView no longer builds the reader")
+        let cover = try #require(
+            root.range(of: ".fullScreenCover(", options: .backwards, range: root.startIndex..<reader.lowerBound),
+            "the reader is not built inside a .fullScreenCover"
+        )
+        let coverEnd = try #require(root.range(of: "#endif", range: reader.upperBound..<root.endIndex))
+        let injections = root[cover.lowerBound..<coverEnd.lowerBound]
+            .components(separatedBy: ".environment(model.sessionCoordinator.audioPlayerModel)").count - 1
+        #expect(injections == 1, "the reader cover injects the account's audio player \(injections) time(s), not exactly once")
+    }
+
     private static var appFeatureSources: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
