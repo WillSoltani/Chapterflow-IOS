@@ -295,21 +295,20 @@ public struct PairDetailView: View {
     }
 
     /// The partner figures, in order: current streak, books in progress, last
-    /// active day. Each is the server's value or the unknown placeholder.
+    /// active day. Each is the server's value, "Hidden by your partner" when
+    /// the partner's toggle is off, or the unknown placeholder (V1-05).
     /// Internal so a test can read what each card states.
     static func partnerTiles(for pair: ReadingPair) -> [ProfileStatItemView] {
         [
-            ProfileStatItemView(icon: "🔥", count: pair.partnerCurrentStreak, label: "Streak"),
-            ProfileStatItemView(icon: "📖", count: pair.partnerBooksInProgress, label: "Reading"),
-            lastActiveTile(pair.partnerLastActiveDate),
+            tile("🔥", pair.streakFigure.statedText { $0.formatted() }, label: "Streak"),
+            tile("📖", pair.booksInProgressFigure.statedText { $0.formatted() }, label: "Reading"),
+            tile("🗓️", pair.lastActiveFigure.statedText(lastActiveText), label: "Last active"),
         ]
     }
 
-    private static func lastActiveTile(_ day: String?) -> ProfileStatItemView {
-        guard let day else {
-            return ProfileStatItemView(icon: "🗓️", count: nil, label: "Last active")
-        }
-        return ProfileStatItemView(icon: "🗓️", value: lastActiveText(day), label: "Last active")
+    private static func tile(_ icon: String, _ stated: String?, label: String) -> ProfileStatItemView {
+        stated.map { ProfileStatItemView(icon: icon, value: $0, label: label) }
+            ?? ProfileStatItemView(icon: icon, count: nil, label: label)
     }
 
     /// The server's coarse `YYYY-MM-DD` last-active day, shown as that calendar

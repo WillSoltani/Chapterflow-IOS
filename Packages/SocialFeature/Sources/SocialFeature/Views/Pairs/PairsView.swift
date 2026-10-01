@@ -241,10 +241,11 @@ public struct PairsView: View {
 
     // MARK: - Pair row
 
-    /// The streak a row states: the server's `partner.currentStreak`, or a dash
-    /// while it is unknown. Internal for tests.
+    /// The streak a row states: the server's `partner.currentStreak`, "Hidden
+    /// by your partner" when their `showStreak` toggle is off, or a dash while
+    /// it is unknown (``ReadingPair/streakFigure``, V1-05). Internal for tests.
     static func streakText(for pair: ReadingPair) -> String {
-        pair.partnerCurrentStreak.map { $0.formatted() } ?? "—"
+        pair.streakFigure.statedText { $0.formatted() } ?? PartnerFigureCopy.unknown
     }
 
     private func pairRow(_ pair: ReadingPair) -> some View {
@@ -278,7 +279,7 @@ public struct PairsView: View {
             }
             .padding(.vertical, .cfSpacing4)
         }
-        .accessibilityLabel(rowAccessibilityLabel(pair))
+        .accessibilityLabel(Self.rowAccessibilityLabel(pair))
         // A surface that renders another person's name and activity must offer a
         // remedy for it. Swipe reaches it one-handed; the context menu is the
         // discoverable and VoiceOver-reachable path to the same two actions.
@@ -305,12 +306,18 @@ public struct PairsView: View {
         }
     }
 
-    private func rowAccessibilityLabel(_ pair: ReadingPair) -> String {
+    /// What VoiceOver reads for a row: the streak as ``streakText(for:)``
+    /// states it, never 0 for a hidden or unknown streak. Internal for tests.
+    static func rowAccessibilityLabel(_ pair: ReadingPair) -> String {
         let name = pair.partnerDisplayName ?? String(localized: "Partner")
-        guard let streak = pair.partnerCurrentStreak else {
+        switch pair.streakFigure {
+        case .shown(let streak):
+            return String(localized: "\(name), streak \(streak), \(pair.status.displayLabel)")
+        case .hiddenByPartner:
+            return String(localized: "\(name), streak: \(PartnerFigureCopy.hidden), \(pair.status.displayLabel)")
+        case .unknown:
             return String(localized: "\(name), streak not available, \(pair.status.displayLabel)")
         }
-        return String(localized: "\(name), streak \(streak), \(pair.status.displayLabel)")
     }
 
     private func statusPill(_ status: PairStatus) -> some View {

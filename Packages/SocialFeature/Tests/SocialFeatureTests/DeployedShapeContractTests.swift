@@ -237,3 +237,149 @@ struct DeployedPublicProfileTests {
         #expect(profile.equippedTheme == nil)
     }
 }
+
+// Provenance (V1-05, the iOS half of V1-02; OD-33): the W2-BE-WEB-LEGAL branch
+// `w2/be-web-legal` @ 68efafe33. The fixture is the `pairs.get` `responseBody`
+// copied verbatim from `app/app/api/book/_contracts/native-contract-registry.ts:3313-3343`
+// at that SHA; its `optionality` reads: "partner.currentStreak, booksInProgress
+// and lastActiveDate are nullable and follow the partner's
+// settings.privacy.publicProfile toggles in partner.visibility (V1-02, OD-33):
+// a hidden figure is null with its flag false, a failed read is null with its
+// flag true, never 0; lastActiveDate follows showStreak. Older deployed
+// responses omit visibility." The semantics are `app/app/api/book/_lib/pair-partner-core.ts`
+// at the same SHA, :1-40 ("A hidden value is `null` with its flag `false` ...
+// A visible value whose read failed is `null` with its flag `true`: unknown,
+// never a fabricated 0. `lastActiveDate` is a streak signal and follows
+// `showStreak`.") and :88-117 (a hidden figure is never read; an unreadable
+// settings row answers null figures with both flags `true`). The deployed
+// server (`ef6f6a7ee`) sends no `visibility` until W8.
+@Suite("W2 shape — GET /book/me/pairs partner visibility (SocialFeature)")
+@MainActor
+struct PairsPartnerVisibilityTests {
+
+    static let registrySample = #"""
+    {"pair":{"userId":"user-1","partnerId":"partner-1","pairedAt":"2026-09-01T00:00:00.000Z","status":"active","createdAt":"2026-09-01T00:00:00.000Z","updatedAt":"2026-09-01T00:00:00.000Z"},"partner":{"displayName":"Sam","currentStreak":12,"booksInProgress":null,"lastActiveDate":"2026-09-30","visibility":{"showStreak":true,"showBooksFinished":false}}}
+    """#
+
+    /// The registry sample with its `partner` object replaced.
+    static func body(partner: String) -> String {
+        #"{"pair":{"userId":"user-1","partnerId":"partner-1","status":"active"},"partner":"#
+            + partner + "}"
+    }
+
+    static func pair(_ json: String) throws -> ReadingPair {
+        try #require(try decode(PairsListResponse.self, json).pairs.first)
+    }
+
+    /// What the pairs row and the three detail cards state, in that order.
+    static func stated(_ pair: ReadingPair) -> [String] {
+        [PairsView.streakText(for: pair)]
+            + PairDetailView.partnerTiles(for: pair).map(\.statedContent.valueText)
+    }
+
+    static let hidden = "Hidden by your partner"
+
+    @Test("the 68efafe registry sample decodes: a shown streak and day, hidden books")
+    func registrySampleDecodes() throws {
+        let pair = try Self.pair(Self.registrySample)
+        #expect(pair.partnerId == "partner-1")
+        #expect(pair.partnerDisplayName == "Sam")
+        #expect(pair.partnerCurrentStreak == 12)
+        #expect(pair.partnerBooksInProgress == nil)
+        #expect(pair.partnerLastActiveDate == "2026-09-30")
+        #expect(pair.status == .active)
+        let stated = Self.stated(pair)
+        #expect(stated == ["12", "12", Self.hidden, PairDetailView.lastActiveText("2026-09-30")])
+    }
+
+    @Test("a figure the partner hid reads 'Hidden by your partner', never the placeholder or 0")
+    func hiddenFiguresReadHidden() throws {
+        let pair = try Self.pair(Self.body(partner: #"""
+        {"displayName":"Sam","currentStreak":null,"booksInProgress":null,"lastActiveDate":null,
+         "visibility":{"showStreak":false,"showBooksFinished":false}}
+        """#))
+        #expect(Self.stated(pair) == [Self.hidden, Self.hidden, Self.hidden, Self.hidden])
+    }
+
+    @Test("a shown figure whose read failed is the unknown placeholder, never hidden or 0")
+    func unreadFiguresAreUnknown() throws {
+        let pair = try Self.pair(Self.body(partner: #"""
+        {"displayName":"Sam","currentStreak":null,"booksInProgress":null,"lastActiveDate":null,
+         "visibility":{"showStreak":true,"showBooksFinished":true}}
+        """#))
+        #expect(Self.stated(pair) == ["—", "—", "—", "—"])
+        #expect(PairDetailView.partnerTiles(for: pair).allSatisfy { !$0.statedContent.isKnown })
+    }
+
+    @Test("lastActiveDate follows showStreak and booksInProgress follows showBooksFinished")
+    func lastActiveFollowsStreakBooksFollowBooksFinished() throws {
+        let streakHidden = try Self.pair(Self.body(partner: #"""
+        {"currentStreak":null,"booksInProgress":3,"lastActiveDate":null,
+         "visibility":{"showStreak":false,"showBooksFinished":true}}
+        """#))
+        #expect(Self.stated(streakHidden) == [Self.hidden, Self.hidden, "3", Self.hidden])
+    }
+
+    @Test("a body without visibility (deployed until W8) is unknown visibility: non-null shown, null unknown")
+    func missingVisibilityIsUnknown() throws {
+        let pair = try Self.pair(Self.body(partner: #"""
+        {"displayName":"Sam","currentStreak":5,"booksInProgress":null,"lastActiveDate":null}
+        """#))
+        #expect(Self.stated(pair) == ["5", "5", "—", "—"])
+        #expect(!Self.stated(pair).contains(Self.hidden), "hidden is claimed without the setting")
+    }
+
+    @Test("a null figure is never stated as 0 on the row, the cards or VoiceOver")
+    func nullIsNeverZero() throws {
+        let partners = [
+            #"{"currentStreak":null,"booksInProgress":null,"visibility":{"showStreak":false,"showBooksFinished":false}}"#,
+            #"{"currentStreak":null,"booksInProgress":null,"visibility":{"showStreak":true,"showBooksFinished":true}}"#,
+            #"{"currentStreak":null,"booksInProgress":null}"#,
+        ]
+        for partner in partners {
+            let pair = try Self.pair(Self.body(partner: partner))
+            #expect(!Self.stated(pair).contains { $0.contains("0") }, "\(partner) states a 0")
+            let spoken = PairDetailView.partnerTiles(for: pair).map { $0.statedContent.spokenLabel(for: "Streak") }
+                + [PairsView.rowAccessibilityLabel(pair)]
+            #expect(!spoken.contains { $0.contains("0") }, "\(partner) speaks a 0")
+        }
+    }
+
+    @Test("VoiceOver reads a row's streak as the row states it: hidden, unknown or the value")
+    func rowSpeaksHiddenUnknownShown() throws {
+        let hidden = try Self.pair(Self.body(partner: #"""
+        {"displayName":"Sam","currentStreak":null,"visibility":{"showStreak":false,"showBooksFinished":true}}
+        """#))
+        let unread = try Self.pair(Self.body(partner: #"""
+        {"displayName":"Sam","currentStreak":null,"visibility":{"showStreak":true,"showBooksFinished":true}}
+        """#))
+        #expect(PairsView.rowAccessibilityLabel(hidden) == "Sam, streak: \(Self.hidden), Active")
+        #expect(PairsView.rowAccessibilityLabel(unread) == "Sam, streak not available, Active")
+        #expect(PairsView.rowAccessibilityLabel(try Self.pair(Self.registrySample)) == "Sam, streak 12, Active")
+        let card = try #require(PairDetailView.partnerTiles(for: hidden).first).statedContent
+        #expect(card.spokenLabel(for: "Streak").contains(Self.hidden), "the hidden card is not spoken as hidden")
+    }
+
+    @Test("a flag that is false hides its figures even when values came with them")
+    func falseFlagWinsOverAValue() throws {
+        let pair = try Self.pair(Self.body(partner: #"""
+        {"currentStreak":9,"booksInProgress":4,"lastActiveDate":"2026-09-30",
+         "visibility":{"showStreak":false,"showBooksFinished":false}}
+        """#))
+        #expect(Self.stated(pair) == [Self.hidden, Self.hidden, Self.hidden, Self.hidden])
+    }
+
+    @Test("a malformed visibility is unknown, never a guessed hidden; the pair round-trips its visibility")
+    func malformedVisibilityIsUnknownAndRoundTrips() throws {
+        let malformed = try Self.pair(Self.body(partner: #"""
+        {"currentStreak":null,"booksInProgress":2,"visibility":{"showStreak":"no"}}
+        """#))
+        #expect(malformed.partnerVisibility == nil)
+        #expect(Self.stated(malformed) == ["—", "—", "2", "—"])
+
+        let sample = try Self.pair(Self.registrySample)
+        #expect(sample.partnerVisibility == PartnerVisibility(showStreak: true, showBooksFinished: false))
+        let copy = try JSONDecoder.chapterFlow.decode(ReadingPair.self, from: try JSONEncoder().encode(sample))
+        #expect(copy == sample)
+    }
+}
