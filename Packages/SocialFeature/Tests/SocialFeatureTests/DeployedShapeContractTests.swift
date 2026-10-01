@@ -202,3 +202,38 @@ struct DeployedBlockedUsersTests {
         #expect(response.blockedUsers.first?.userId == "u2")
     }
 }
+
+// Provenance: the W1-BE-PROFILE-PREFS route, backend base e2326db
+// `app/app/api/book/users/[userId]/profile/route.ts` (GET; the body is
+// `bookOk(buildPublicProfile(...))`, its keys fixed by
+// `_lib/public-profile-core.ts` `PUBLIC_PROFILE_FIELDS`: userId, displayName,
+// avatarUrl, avatarEmoji, tier, currentStreak, booksFinished, equippedFrame,
+// equippedTheme, badgeCount, joinedAt). The fixture is the 200 body copied
+// verbatim from `PLAN/state/waves/packages/W1-BE-PROFILE-PREFS.md` ("New:
+// `GET /book/users/{userId}/profile`"). The route is absent on the deployed
+// server (`ef6f6a7ee`) until W8, which answers 404 (LiveHTTPSurfaceTests).
+@Suite("W1 shape — GET /book/users/{userId}/profile (SocialFeature)")
+struct DeployedPublicProfileTests {
+
+    static let w1Fixture = #"""
+    {"profile":{"userId":"user-partner-synthetic","displayName":"Synthetic Partner","avatarUrl":null,"avatarEmoji":null,"tier":"analyst","currentStreak":null,"booksFinished":null,"equippedFrame":null,"equippedTheme":null,"badgeCount":3,"joinedAt":"2026-01-01T00:00:00.000Z"}}
+    """#
+
+    /// Target K. The W1 200 body decodes as sent: every figure the owner hid is
+    /// `nil` (unknown, never 0), and the v1 cosmetic fields are `nil`.
+    @Test("the W1 public-profile 200 body decodes verbatim")
+    func publicProfileDecodesW1Fixture() throws {
+        let profile = try decode(PublicProfileResponse.self, Self.w1Fixture).profile
+        #expect(profile.userId == "user-partner-synthetic")
+        #expect(profile.displayName == "Synthetic Partner")
+        #expect(profile.tier == .analyst)
+        #expect(profile.badgeCount == 3)
+        #expect(profile.joinedAt == "2026-01-01T00:00:00.000Z")
+        #expect(profile.currentStreak == nil, "a hidden streak is unknown, never 0")
+        #expect(profile.booksFinished == nil, "a hidden books figure is unknown, never 0")
+        #expect(profile.avatarUrl == nil)
+        #expect(profile.avatarEmoji == nil)
+        #expect(profile.equippedFrame == nil)
+        #expect(profile.equippedTheme == nil)
+    }
+}

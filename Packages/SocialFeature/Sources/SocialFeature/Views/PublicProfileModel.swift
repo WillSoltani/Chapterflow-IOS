@@ -11,6 +11,16 @@ public final class PublicProfileModel {
         case idle
         case loading
         case loaded
+        /// The server refused this viewer: a block stands between the two
+        /// accounts, or the viewer's own account may not read it (403). Reads
+        /// "You can't view this profile" and shows nothing about the person.
+        case forbidden
+        /// There is no profile this viewer may see (404 `not_found`, which is
+        /// also the deployed server's answer until the route ships, or 400
+        /// `invalid_user_id`). Reads "Profile not available", never as an
+        /// empty profile.
+        case unavailable
+        /// Any other failure: retryable, with the reason.
         case error(String)
     }
 
@@ -56,7 +66,9 @@ public final class PublicProfileModel {
         safetyError != nil && !showReportSheet && !showBlockConfirmation
     }
 
-    private let userId: String
+    /// The person this screen is about. Internal so the entry that opens the
+    /// screen can be proved to name the partner and nobody else.
+    let userId: String
     private let repository: any SocialRepository
 
     // MARK: - Init
@@ -79,10 +91,20 @@ public final class PublicProfileModel {
         do {
             profile = try await repository.getPublicProfile(userId: userId)
             phase = .loaded
-        } catch let appError as AppError {
-            phase = .error(appError.errorDescription ?? appError.code)
         } catch {
-            phase = .error(error.localizedDescription)
+            switch PublicProfileRefusal(error) {
+            case .forbidden?:
+                // A refusal is final for what was on screen: once a block
+                // stands, nothing about the person stays drawn.
+                profile = nil
+                phase = .forbidden
+            case .unavailable?:
+                profile = nil
+                phase = .unavailable
+            case nil:
+                let appError = error as? AppError
+                phase = .error(appError.map { $0.errorDescription ?? $0.code } ?? error.localizedDescription)
+            }
         }
     }
 

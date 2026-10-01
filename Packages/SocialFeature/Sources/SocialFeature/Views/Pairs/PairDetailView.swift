@@ -73,6 +73,11 @@ public struct PairDetailView: View {
         offersPartnerActions(pair) && model.offersNudge(partnerId: pair.partnerId)
     }
 
+    /// "View profile" (CL-115): offered with the partner actions, by `partnerId` only.
+    func partnerProfileEntry(_ pair: ReadingPair) -> PartnerProfileEntry? {
+        offersPartnerActions(pair) ? PartnerProfileEntry(pair: pair, repository: model.profileRepository) : nil
+    }
+
     public var body: some View {
         ScrollView {
             VStack(spacing: .cfSpacing24) {
@@ -81,6 +86,7 @@ public struct PairDetailView: View {
                 } else {
                     partnerHeader
                     statsGrid
+                    if let profileEntry = partnerProfileEntry(currentPair) { profileEntry }
                     if offersPartnerActions(currentPair) {
                         actionButtons
                     }
