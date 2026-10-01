@@ -520,3 +520,28 @@ public struct SeasonalEventView: View {
     }
     .dynamicTypeSize(.accessibility3)
 }
+
+// MARK: - SeasonalEventLinkView
+
+/// The active event as an `events` link or push names it.
+///
+/// Opens the event screen; once the server says no event is running it calls
+/// `onNoneActive` (the shell returns the reader to Profile), so a link never
+/// leaves the reader on an empty event screen it named.
+public struct SeasonalEventLinkView: View {
+
+    private let model: SeasonalEventModel
+    private let onNoneActive: @MainActor () -> Void
+
+    public init(model: SeasonalEventModel, onNoneActive: @escaping @MainActor () -> Void) {
+        self.model = model
+        self.onNoneActive = onNoneActive
+    }
+
+    public var body: some View {
+        SeasonalEventView(model: model)
+            .onChange(of: model.isKnownToHaveNoActiveEvent, initial: true) { _, noneActive in
+                if noneActive { onNoneActive() }
+            }
+    }
+}

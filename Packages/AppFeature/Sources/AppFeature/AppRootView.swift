@@ -410,7 +410,8 @@ public struct AppRootView: View {
                 reachability: model.reachability,
                 analytics: model.sessionCoordinator.analytics,
                 onDismiss: { readingFlow = nil },
-                onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) }
+                onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) },
+                chapterApply: chapterApplyEntry // Reflect CTA → this chapter's Apply sheet
             )
             .environment(model.sessionCoordinator.audioPlayerModel)
         }
@@ -503,7 +504,8 @@ public struct AppRootView: View {
                 },
                 onShowNotificationInbox: {
                     model.showNotificationInbox = true
-                }
+                },
+                today: homeTodayInputs // AppRootView+TabContent.swift (CL-108)
             )
         case .library:
             LibraryView(

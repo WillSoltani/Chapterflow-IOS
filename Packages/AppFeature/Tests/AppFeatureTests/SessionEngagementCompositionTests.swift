@@ -6,6 +6,7 @@ import Networking
 import Persistence
 import SocialFeature
 import SwiftData
+import SwiftUI
 import Testing
 @testable import AppFeature
 
@@ -243,6 +244,8 @@ struct SessionEngagementCompositionTests {
         let root = AppRootView(model: model)
         let destinations = try #require(root.profileEngagementDestinations)
 
+        // This owner was assembled without a graph, so it has no W2-SURFACES
+        // surfaces; the full list is pinned by the graph-built owner below.
         #expect(destinations.routes == [.streak, .dailyGoal])
         #expect(destinations.offers(.streak))
         #expect(destinations.offers(.dailyGoal))
@@ -250,7 +253,204 @@ struct SessionEngagementCompositionTests {
         // chevron over nothing.
         #expect(destinations.destination(for: .streak) != nil)
         #expect(destinations.destination(for: .dailyGoal) != nil)
+        // The Profile stack a link pushes onto is the shell's own.
+        #expect(destinations.router === model.profileRouter)
     }
+
+    // MARK: - (g) W2-SURFACES: every OD-07 surface, owned once per scope (CL-044)
+
+    @Test("Profile offers every OD-07 surface from the session's own models")
+    func profileOffersEveryOD07SurfaceFromSessionModels() async throws {
+        let graph = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        let owner = makeOwner(graph: graph)
+        let surfaces = try #require(owner.engagementSurfaces)
+
+        // One owner per scope; the repository is the graph's, shared with the
+        // streak and goal models (so the Today lane reads the same truth).
+        #expect(owner.engagementSurfaces === surfaces)
+        #expect(surfaces.engagementRepository === graph.engagementRepository)
+        // Reopening reuses: the hub hands back the same chapter model.
+        #expect(surfaces.chapterApply.model(bookId: "b", chapterNumber: 1)
+            === surfaces.chapterApply.model(bookId: "b", chapterNumber: 1))
+
+        // Until the server says an event is running, none is listed.
+        #expect(surfaces.profileRoutes == [.badges, .tier, .insightPoints, .journeys, .commitments])
+        surfaces.loadProfileFacts()
+        await settleOnMain(reason: "the running event") { surfaces.seasonalEvent.activeEvent != nil }
+        #expect(surfaces.profileRoutes == [.badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments])
+
+        // Every listed and link route builds its screen from this owner.
+        let opened: [ProfileRoute] = [.streak, .dailyGoal] + surfaces.profileRoutes
+            + SessionEngagementSurfaces.profileLinkRoutes + [.journey(id: "j-habits")]
+        for route in opened {
+            #expect(destination(route, owner: owner, graph: graph) != nil, "\(route) has no screen")
+        }
+
+        // An owner with no surfaces offers Streak and Today's Goal only, and
+        // builds nothing it does not offer.
+        let bare = SessionFeatureModels(
+            scopeID: UUID(), notebook: owner.notebook, reviews: owner.reviews, settings: owner.settings,
+            streak: owner.streak, celebrations: owner.celebrations, dailyGoal: owner.dailyGoal,
+            dashboard: owner.dashboard
+        )
+        #expect(destination(.tier, owner: bare, graph: graph) == nil)
+        #expect(destination(.streak, owner: bare, graph: graph) != nil)
+    }
+
+    @Test("an account switch carries no surface state of account A")
+    func accountSwitchCarriesNoSurfaceStateOfAccountA() async throws {
+        let graphA = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        let ownerA = makeOwner(graph: graphA)
+        let surfacesA = try #require(ownerA.engagementSurfaces)
+        surfacesA.tier.load()
+        surfacesA.loadProfileFacts()
+        await settleOnMain(reason: "account A's tier and event") {
+            if case .loaded = surfacesA.tier.loadState { return surfacesA.seasonalEvent.activeEvent != nil }
+            return false
+        }
+        ownerA.endScope()
+
+        let graphB = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        let ownerB = makeOwner(graph: graphB)
+        let surfacesB = try #require(ownerB.engagementSurfaces)
+
+        #expect(surfacesB !== surfacesA)
+        #expect(surfacesB.tier !== surfacesA.tier)
+        #expect(surfacesB.journeysRepository !== surfacesA.journeysRepository)
+        #expect(surfacesB.chapterApply.model(bookId: "b", chapterNumber: 1)
+            !== surfacesA.chapterApply.model(bookId: "b", chapterNumber: 1))
+        // Nothing A loaded is visible under B: no tier, no listed event.
+        if case .loaded = surfacesB.tier.loadState {
+            Issue.record("account B must not start with account A's tier")
+        }
+        #expect(surfacesB.seasonalEvent.activeEvent == nil)
+        #expect(!surfacesB.profileRoutes.contains(.seasonalEvent))
+        // A's celebration record is in A's store under A's account, not B's.
+        let keyA = TierModel.celebratedTierKey(account: graphA.context.accountID)
+        #expect(graphA.keyValueStore.value(String.self, forKey: keyA) == "analyst")
+        #expect(graphB.keyValueStore.value(String.self, forKey: keyA) == nil)
+    }
+
+    /// Invariant 26 at the composition seam: the tier guard reads THIS
+    /// account's store under THIS account's key, so account A having
+    /// celebrated a tier cannot suppress account B's own promotion.
+    @Test("the tier celebration guard is per account")
+    func tierCelebrationGuardIsPerAccount() async throws {
+        let graphA = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        let graphB = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        // A has already celebrated analyst; B last celebrated reader.
+        try graphA.keyValueStore.set("analyst", forKey: TierModel.celebratedTierKey(account: graphA.context.accountID))
+        try graphB.keyValueStore.set("reader", forKey: TierModel.celebratedTierKey(account: graphB.context.accountID))
+
+        let ownerA = makeOwner(graph: graphA)
+        let ownerB = makeOwner(graph: graphB)
+        ownerA.engagementSurfaces?.tier.load()
+        ownerB.engagementSurfaces?.tier.load()
+
+        // The server says analyst for both: B was promoted, A was not.
+        #expect(await firstCelebration(of: ownerB) == .tierUp(newTier: "analyst", previousTier: "reader"))
+        #expect(ownerA.celebrations.currentEvent == nil)
+    }
+
+    /// OD-07: the standalone dashboard is not a screen. Its model produces the
+    /// widgets' snapshot; its view has no production constructor anywhere.
+    @Test("the standalone DashboardView has no production constructor")
+    func dashboardViewHasNoProductionConstructor() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var scanned = 0
+        var offenders: [String] = []
+        for top in ["Packages", "ChapterFlow", "ChapterflowWidgets", "SharedExtensionKit"] {
+            let base = repoRoot.appending(path: top)
+            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
+            for case let file as URL in files where file.pathExtension == "swift" {
+                let path = file.path
+                if path.contains("/.build/") || path.contains("/Tests/") { continue }
+                scanned += 1
+                let text = try String(contentsOf: file, encoding: .utf8)
+                var inPreviews = false
+                for (index, line) in text.components(separatedBy: "\n").enumerated() {
+                    if line.hasPrefix("#Preview") { inPreviews = true }
+                    if line.contains("DashboardView("), !inPreviews {
+                        offenders.append("\(path.replacingOccurrences(of: repoRoot.path, with: "")):\(index + 1)")
+                    }
+                }
+            }
+        }
+        #expect(scanned > 500, "the scan must actually read the sources (read \(scanned))")
+        #expect(offenders.isEmpty, "DashboardView is constructed outside previews: \(offenders)")
+    }
+}
+
+// MARK: - W2-SURFACES helpers
+
+@MainActor
+private func destination(_ route: ProfileRoute, owner: SessionFeatureModels, graph: SessionPrivateGraph) -> AnyView? {
+    AppRootView.profileDestination(
+        route,
+        models: owner,
+        socialRepository: { graph.socialRepository },
+        openBook: { _ in },
+        returnToProfile: {}
+    )
+}
+
+/// The deployed tier and running-event bodies, over every other deployed
+/// engagement shape ``DeployedEngagementWire`` serves.
+final class SurfaceWireURLProtocol: URLProtocol, @unchecked Sendable {
+    // `@unchecked`: no stored state; instances are driven by the URL loading system.
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SurfaceWireURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    /// `GET /book/me/tier`: `me/tier/route.ts:16-36`, `_lib/tier-repo.ts:374-434`.
+    static let tier = Data(#"""
+    {"currentTier":"analyst","currentTierDisplay":"Analyst","loopsCompleted":31,"avgQuizScore":78,"categoriesExplored":3,
+     "nextTier":{"name":"synthesizer","displayName":"Synthesizer","loopsRequired":100,"loopsRemaining":69,"loopsPercent":31,
+                 "avgScoreRequired":75,"avgScoreMet":true,"categoriesRequired":5,"categoriesRemaining":2,"categoriesPercent":60},
+     "tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,"avgScoreRequired":0,"categoriesRequired":0,
+               "identityStatement":"I'm engaging with ideas","reached":true}]}
+    """#.utf8)
+
+    /// `GET /book/events/active`: `events/active/route.ts:16-43`, definition per
+    /// `_lib/types.ts:1059-1070`; not joined, so no `participation`.
+    static let activeEvents = Data(#"""
+    {"events":[{"eventId":"autumn","title":"Autumn Sprint","description":"Ten chapters.","startDate":"2026-09-15T00:00:00.000Z",
+     "endDate":"2099-10-15T00:00:00.000Z","books":["b1"],"dailyChapterTarget":2,"targetChapters":10,
+     "badge":{"badgeId":"event-autumn","name":"Autumn Reader","icon":"leaf"},"bonusIP":200}]}
+    """#.utf8)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let path = url.path
+        let body: Data? = if path.hasSuffix("/book/me/tier") {
+            Self.tier
+        } else if path.hasSuffix("/book/events/active") {
+            Self.activeEvents
+        } else {
+            DeployedEngagementWire.body(
+                forPath: path,
+                streak: DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25")
+            )
+        }
+        if let response = HTTPURLResponse(
+            url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        ) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        }
+        client?.urlProtocol(self, didLoad: body ?? Data(#"{"error":{"code":"not_found"}}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 // MARK: - The real production graph, built directly
@@ -286,7 +486,8 @@ private func makeEngagementSeamSession(
 
 @MainActor
 func makeEngagementSeamGraph(
-    streak: Data = DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25")
+    streak: Data = DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25"),
+    urlSession: URLSession = DeployedEngagementURLProtocol.session()
 ) async throws -> SessionPrivateGraph {
     let config = makeTestValidatedConfig()
     let session = try makeEngagementSeamSession(streak: streak)
@@ -294,7 +495,7 @@ func makeEngagementSeamGraph(
         config: config,
         apiClientFactory: LiveAPIClientFactory(
             config: config.value,
-            session: DeployedEngagementURLProtocol.session(),
+            session: urlSession,
             observer: NoopAPIClientObserver()
         ),
         session: session,

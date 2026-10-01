@@ -48,7 +48,7 @@ extension AppRootView {
 
     // MARK: - Profile tab
 
-    /// The Profile tab, plus the two engagement screens it can push.
+    /// The Profile tab, plus the engagement screens it can push.
     ///
     /// `SocialFeature` does not depend on `EngagementFeature` and must not
     /// start to (`scripts/ci/package-graph.json`). This shell depends on both,
@@ -67,20 +67,106 @@ extension AppRootView {
             pendingPairAcceptCode: $model.pendingPairAcceptCode,
             engagement: profileEngagementDestinations
         )
+        // Whether an event is running decides whether Profile lists it.
+        .task(id: model.activeScopeInstanceID) {
+            model.activeSessionFeatureModels?.engagementSurfaces?.loadProfileFacts()
+        }
     }
 
     var profileEngagementDestinations: ProfileEngagementDestinations? {
         guard let models = model.activeSessionFeatureModels else { return nil }
+        let surfaces = models.engagementSurfaces
+        let profileRouter = model.profileRouter
+        let openBook: (String) -> Void = { [model] bookId in model.handle(deepLink: .book(id: bookId)) }
         return ProfileEngagementDestinations(
-            routes: [.streak, .dailyGoal],
+            routes: [.streak, .dailyGoal] + (surfaces?.profileRoutes ?? []),
+            linkRoutes: surfaces == nil ? [] : SessionEngagementSurfaces.profileLinkRoutes,
+            router: profileRouter,
             build: { route in
-                switch route {
-                case .streak:
-                    AnyView(StreakView(model: models.streak))
-                case .dailyGoal:
-                    AnyView(DailyGoalView(model: models.dailyGoal))
-                }
+                Self.profileDestination(
+                    route,
+                    models: models,
+                    // Read when a route is built, never while listing routes.
+                    socialRepository: { [model] in model.sessionCoordinator.socialRepository },
+                    openBook: openBook,
+                    returnToProfile: { profileRouter.popToRoot() }
+                ) ?? AnyView(EmptyView())
             }
+        )
+    }
+
+    /// The screen behind each Profile route, from the session's own models;
+    /// `nil` for a route this owner has no model for (it is then not offered).
+    static func profileDestination(
+        _ route: ProfileRoute,
+        models: SessionFeatureModels,
+        socialRepository: () -> any SocialRepository,
+        openBook: @escaping (String) -> Void,
+        returnToProfile: @escaping @MainActor () -> Void
+    ) -> AnyView? {
+        switch route {
+        case .streak:
+            return AnyView(StreakView(model: models.streak))
+        case .dailyGoal:
+            return AnyView(DailyGoalView(model: models.dailyGoal))
+        case .partners:
+            // Offered only as a link route, i.e. only with the scope's surfaces.
+            guard models.engagementSurfaces != nil else { return nil }
+            return AnyView(PairsView(repository: socialRepository()))
+        default:
+            break
+        }
+        // Every other route is offered only with the scope's surfaces.
+        guard let surfaces = models.engagementSurfaces else { return nil }
+        switch route {
+        case .badges:
+            return AnyView(BadgesView(model: surfaces.badges))
+        case .tier:
+            return AnyView(TierView(model: surfaces.tier))
+        case .insightPoints:
+            return AnyView(FlowPointsView(model: surfaces.flowPoints))
+        case .journeys:
+            return AnyView(JourneysListView(model: surfaces.journeys, onOpenBook: openBook))
+        case .journey(let id):
+            return AnyView(JourneyLinkView(model: surfaces.journeys, journeyId: id, onOpenBook: openBook))
+        case .seasonalEvent:
+            return AnyView(SeasonalEventLinkView(model: surfaces.seasonalEvent, onNoneActive: returnToProfile))
+        case .commitments:
+            return AnyView(CommitmentsView(model: surfaces.commitments))
+        case .streak, .dailyGoal, .partners:
+            return nil  // built above
+        }
+    }
+
+    // MARK: - Home Today lane (CL-108, invariant 23)
+
+    /// The Today lane's inputs: the SAME engagement repository, goal and streak
+    /// models the scope owns, and a tap that starts the review session. `nil`
+    /// without an active scope's surfaces — guests get no Today lane.
+    var homeTodayInputs: HomeTodayInputs? {
+        guard let models = model.activeSessionFeatureModels,
+              let surfaces = models.engagementSurfaces else { return nil }
+        let reviews = models.reviews
+        return HomeTodayInputs(
+            engagementRepository: surfaces.engagementRepository,
+            dailyGoal: models.dailyGoal,
+            streak: models.streak,
+            onStartReview: { [model] in
+                model.selectedTab = .reviews
+                reviews.startSession()
+            }
+        )
+    }
+
+    // MARK: - Chapter-end Apply sheet (invariant 21)
+
+    /// The chapter sheet's models and Report producer, only with an active
+    /// scope's surfaces. Without it the reader draws no Reflect CTA.
+    var chapterApplyEntry: ChapterApplyEntry? {
+        guard let surfaces = model.activeSessionFeatureModels?.engagementSurfaces else { return nil }
+        return ChapterApplyEntry(
+            hub: surfaces.chapterApply,
+            reporter: CommunityScenarioReporter(repository: model.sessionCoordinator.socialRepository)
         )
     }
 

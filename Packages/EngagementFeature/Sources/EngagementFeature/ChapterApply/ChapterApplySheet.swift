@@ -34,6 +34,7 @@ public struct ChapterApplySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isCreatingCommitment = false
     @State private var isComposingScenario = false
+    @State private var isRefreshing = false
 
     public init(
         model: ChapterApplyModel,
@@ -69,6 +70,15 @@ public struct ChapterApplySheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+                // A visible control, not pull-to-refresh: this sheet adds no
+                // custom-action site the accessibility inventory has not verified.
+                ToolbarItem(placement: .navigation) {
+                    Button("Refresh") {
+                        Task { await refresh() }
+                    }
+                    .disabled(isRefreshing)
+                    .accessibilityIdentifier("chapterApply.refresh")
+                }
             }
             .sheet(isPresented: $isCreatingCommitment) {
                 CreateCommitmentView(model: model.commitments, context: model.commitmentContext)
@@ -77,12 +87,16 @@ public struct ChapterApplySheet: View {
                 ComposeScenarioView(model: model.scenarios)
             }
             .task { model.load() }
-            .refreshable {
-                await model.scenarios.refresh()
-                await model.commitments.refresh()
-            }
         }
         .accessibilityIdentifier("chapterApply.sheet")
+    }
+
+    private func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await model.scenarios.refresh()
+        await model.commitments.refresh()
     }
 
     // MARK: - Commitment
@@ -103,7 +117,7 @@ public struct ChapterApplySheet: View {
                     }
                     .accessibilityIdentifier("chapterApply.makeCommitment")
                 case .error:
-                    Text("Couldn't load your commitments. Pull to refresh.")
+                    Text("Couldn't load your commitments. Tap Refresh to try again.")
                         .font(.cf(.footnote))
                         .foregroundStyle(Color.cfSecondaryLabel)
                 case .idle, .loading:

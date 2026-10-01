@@ -70,6 +70,14 @@ public final class JourneysModel {
         await performFetch(forceRefresh: true)
     }
 
+    /// The listed journey with `journeyId`, once the catalog has loaded. `nil`
+    /// while loading, after a failure, or when the server lists no such
+    /// journey — a link to it then says so instead of opening a detail.
+    public func journey(id journeyId: String) -> JourneyCatalogItem? {
+        guard case .loaded(let journeys) = loadState else { return nil }
+        return journeys.first { $0.journeyId == journeyId }
+    }
+
     /// The one detail model for `journey` in this session.
     public func detailModel(for journey: JourneyCatalogItem) -> JourneyDetailModel {
         if let existing = detailModels[journey.journeyId] { return existing }

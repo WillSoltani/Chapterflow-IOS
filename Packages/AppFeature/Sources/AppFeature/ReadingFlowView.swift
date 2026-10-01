@@ -1,5 +1,6 @@
 import SwiftUI
 import AIFeature
+import EngagementFeature
 import Models
 import Persistence
 import ReaderFeature
@@ -53,11 +54,20 @@ struct ReadingFlowView: View {
     /// without a player (a preview) offers no narration rather than crashing.
     @Environment(AudioPlayerModel.self) private var audioPlayer: AudioPlayerModel?
     @State private var narrationNeedsPro = false
+    /// The chapter the Reflect CTA asked to apply, presenting its sheet.
+    @State private var applyRequest: ChapterApplyRequest?
 
     private let quizRepository: any QuizRepository
     private let workPermit: SessionWorkPermit
     private let onDismiss: () -> Void
     private let onQuizPassed: () -> Void
+    /// The session's chapter sheets; `nil` without an active scope, and then
+    /// the Reflect CTA is not drawn (invariant 21).
+    private let chapterApply: ChapterApplyEntry?
+    /// The chapter sheet's reflections part — the one argument the W2
+    /// integrator connects to W2-SOCIAL-SURFACES' builder (WAVE_PLAN
+    /// wiring[2]). `nil` on this branch: the sheet draws no reflections part.
+    let reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)?
 
     @MainActor
     init(
@@ -71,7 +81,9 @@ struct ReadingFlowView: View {
         reachability: ReachabilityService,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         onDismiss: @escaping () -> Void,
-        onQuizPassed: @escaping () -> Void = {}
+        onQuizPassed: @escaping () -> Void = {},
+        chapterApply: ChapterApplyEntry? = nil,
+        reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)? = nil
     ) {
         _readerModel = State(initialValue: ReaderModel(
             bookId: flow.bookId,
@@ -92,6 +104,8 @@ struct ReadingFlowView: View {
         self.workPermit = workPermit
         self.onDismiss = onDismiss
         self.onQuizPassed = onQuizPassed
+        self.chapterApply = chapterApply
+        self.reflections = reflections
     }
 
     var body: some View {
@@ -133,8 +147,14 @@ struct ReadingFlowView: View {
                 onQuizPassed: onQuizPassed
             )
         }
+        .sheet(item: $applyRequest) { request in
+            if let chapterApply {
+                ChapterApplyHostView(request: request, entry: chapterApply, reflections: reflections)
+            }
+        }
         .task {
             wireQuizCTA()
+            wireReflectCTA()
             wireNarrationEntry()
         }
         // The entitlement is refreshed after the reader may already be open, so
@@ -178,6 +198,36 @@ struct ReadingFlowView: View {
                 chapterNumber: rm.chapterNumber,
                 toneKey: controls.selectedTone
             )
+        }
+    }
+
+    /// The chapter-end Reflect CTA (CL-044, invariant 21): opens the Apply sheet
+    /// for the chapter the reader has loaded. Assigned only with an active
+    /// scope's chapter sheets; otherwise `onReflect` stays `nil` and
+    /// `ChapterEndCTA` draws no Reflect.
+    @MainActor
+    private func wireReflectCTA() {
+        Self.wireReflect(readerModel: readerModel, available: chapterApply != nil) { applyRequest = $0 }
+    }
+
+    @MainActor
+    static func wireReflect(
+        readerModel: ReaderModel,
+        available: Bool,
+        open: @escaping @MainActor (ChapterApplyRequest) -> Void
+    ) {
+        guard available else {
+            readerModel.onReflect = nil
+            return
+        }
+        readerModel.onReflect = { [weak readerModel] in
+            // Read when tapped: a reader that moved on applies the chapter on screen.
+            guard let readerModel, case .loaded(let controls) = readerModel.phase else { return }
+            open(ChapterApplyRequest(
+                bookId: readerModel.bookId,
+                chapterNumber: readerModel.chapterNumber,
+                examples: controls.resolvedChapter.examples
+            ))
         }
     }
 

@@ -3,13 +3,17 @@ import Foundation
 import LibraryFeature
 import Observation
 import PaywallFeature
+import SocialFeature
 import SwiftUI
 
 /// One exact external navigation request owned by the application shell.
 ///
-/// This intentionally covers only WP-NAV-01A. Journey and event destinations
-/// retain their existing safe tab fallback until WP-NAV-01B owns them.
+/// Every engagement link and push names a mounted screen (CL-057, invariant
+/// 24): the Profile tab plus, when the link names one, the Profile route.
 enum AppNavigationRequest: Sendable, Equatable {
+    case home
+    /// The Profile tab, and the route pushed on it (`nil`: Profile's root).
+    case profile(ProfileRoute?)
     case book(id: String)
     case chapter(bookId: String, chapter: Int)
     case library(scope: LibraryRequestScope)
@@ -20,11 +24,11 @@ enum AppNavigationRequest: Sendable, Equatable {
 
     var requiresActiveScope: Bool {
         switch self {
-        case .book:
+        case .book, .home:
             return false
         case .library(let scope):
             return scope == .personal
-        case .chapter, .review, .pairAccept, .notifications, .paywall:
+        case .chapter, .review, .pairAccept, .notifications, .paywall, .profile:
             return true
         }
     }
@@ -252,35 +256,15 @@ final class AppRouter {
         currentAccountID: String?,
         authIsSignedOutOrUnknown: Bool
     ) {
-        if let request = navigationRequest(from: deepLink) {
-            route(
-                request,
-                hasActiveScope: hasActiveScope,
-                currentAccountID: currentAccountID,
-                authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
-            )
-            return
-        }
-
-        // WP-NAV-01B owns exact journey/event and external-source routing.
-        // Preserve the existing safe tab fallback without inventing a detail.
-        switch deepLink {
-        case .journey, .event:
-            if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
-        case .profile:
-            if hasActiveScope { selectedTab = .profile } else { requestAuth(intent: .none) }
-        case .engagement:
-            if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
-        case .book, .chapter, .library, .review, .pairAccept, .notifications,
-             .paywall, .unknown:
-            break
-        // The server's route vocabulary (CL-057). Compile-only at this stage:
-        // these parsed to `.unknown` before and still navigate nowhere; their
-        // mounted destinations arrive with the W2-SURFACES router stage.
-        case .home, .progress, .streak, .tier, .achievements, .events,
-             .commitments, .commitment, .scenarios, .scenario, .partner:
-            break
-        }
+        // `nil` names nothing this shell can open — an unknown route, or a
+        // known one carrying an empty value — and navigates nowhere.
+        guard let request = navigationRequest(from: deepLink) else { return }
+        route(
+            request,
+            hasActiveScope: hasActiveScope,
+            currentAccountID: currentAccountID,
+            authIsSignedOutOrUnknown: authIsSignedOutOrUnknown
+        )
     }
 
     // MARK: - App Intent entry
@@ -419,6 +403,15 @@ final class AppRouter {
 
     private func consumeNavigationRequest(_ request: AppNavigationRequest) {
         switch request {
+        case .home:
+            selectedTab = .home
+            homeRouter.popToRoot()
+        case .profile(let route):
+            // Pops first, so the link's screen is the one on top — not pushed
+            // over whatever the last session left on the Profile stack.
+            selectedTab = .profile
+            profileRouter.popToRoot()
+            if let route { profileRouter.push(route) }
         case .book(let id):
             selectedTab = .library
             libraryRouter.popToRoot()
@@ -467,6 +460,42 @@ final class AppRouter {
             .notifications
         case .paywall:
             .paywall
+        default:
+            Self.engagementRequest(from: deepLink)
+        }
+    }
+
+    /// The server's engagement route vocabulary (CL-057, invariant 24): each
+    /// names a mounted screen, never a bare switch to Home.
+    private static func engagementRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
+        switch deepLink {
+        case .home:
+            .home
+        case .progress, .profile, .engagement:
+            .profile(nil)
+        case .streak:
+            .profile(.streak)
+        case .tier:
+            .profile(.tier)
+        case .achievements:
+            .profile(.badges)
+        case .journey(let id) where isValidRouteValue(id):
+            .profile(.journey(id: id))
+        // The only event screen is the running event's; it returns the reader
+        // to Profile when the server says none is running.
+        case .event(let id) where isValidRouteValue(id):
+            .profile(.seasonalEvent)
+        case .events:
+            .profile(.seasonalEvent)
+        // Commitment detail is derived from the list (OD-07, CL-065).
+        case .commitments, .commitment:
+            .profile(.commitments)
+        case .partner:
+            .profile(.partners)
+        // Scenarios are listed per chapter only, so no screen can locate one
+        // from a link: the inbox is the server's documented fallback.
+        case .scenarios, .scenario:
+            .notifications
         default:
             nil
         }

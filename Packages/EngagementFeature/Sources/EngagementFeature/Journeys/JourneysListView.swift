@@ -72,6 +72,54 @@ public struct JourneysListView: View {
     }
 }
 
+// MARK: - JourneyLinkView
+
+/// One journey's detail as a link names it (`chapterflow://journeys/<id>`).
+///
+/// The detail model comes from the session's ``JourneysModel`` — the same one
+/// the list hands out — once the catalog has loaded. A journey the server does
+/// not list is said to be unavailable, never drawn as an empty detail.
+public struct JourneyLinkView: View {
+
+    private let model: JourneysModel
+    private let journeyId: String
+    private let onOpenBook: (String) -> Void
+
+    public init(model: JourneysModel, journeyId: String, onOpenBook: @escaping (String) -> Void) {
+        self.model = model
+        self.journeyId = journeyId
+        self.onOpenBook = onOpenBook
+    }
+
+    public var body: some View {
+        Group {
+            switch model.loadState {
+            case .loading:
+                JourneysSkeletonView()
+            case .loaded:
+                if let journey = model.journey(id: journeyId) {
+                    JourneyDetailView(model: model.detailModel(for: journey), onOpenBook: onOpenBook)
+                } else {
+                    CFEmptyState(
+                        systemImage: "map",
+                        title: "Journey Not Available",
+                        description: "This journey isn't offered any more."
+                    )
+                    .navigationTitle("Journeys")
+                }
+            case .error(let error):
+                CFEmptyState(
+                    systemImage: "exclamationmark.triangle",
+                    title: "Couldn't Load Journeys",
+                    description: error.localizedDescription
+                )
+                .navigationTitle("Journeys")
+            }
+        }
+        .task { model.load() }
+    }
+}
+
 // MARK: - JourneyCardView
 
 /// A card in the journeys list — shows the gradient cover, title, duration, and book count.

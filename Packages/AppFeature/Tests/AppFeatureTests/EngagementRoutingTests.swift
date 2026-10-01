@@ -1,0 +1,208 @@
+import CoreKit
+import Foundation
+import Models
+import Networking
+import Persistence
+import ReaderFeature
+import SocialFeature
+import SwiftUI
+import Testing
+@testable import AppFeature
+@testable import EngagementFeature
+
+// W2-SURFACES — every engagement link and push opens the screen it names
+// (CL-057, invariant 24), and the chapter-end Reflect CTA opens that chapter's
+// Apply sheet (CL-044, invariant 21).
+//
+// RED PROOF at `fcb766b`: `AppRouter.handle(deepLink:)` sent `.journey`,
+// `.event` and `.engagement` to `selectedTab = .home` and nothing else, and the
+// server's own vocabulary (`progress/*`, `journeys/<id>`, `events`,
+// `commitments`, `scenarios`, `partner`, `home`) parsed to `.unknown`. At the
+// stage-3 head those parsed, but their router arms were `break`. Reverting
+// the router destinations fails `engagementLinksOpenTheirScreenNeverBareHome`.
+
+/// One row of the server's route table (`docs/ios/PUSH-CONTRACT.md` §5, plus
+/// the id-less hubs `_lib/push-payload-core.ts` `routeSpecFor` emits).
+struct EngagementLinkCase: Sendable, CustomTestStringConvertible {
+    let url: String
+    let tab: AppTab
+    /// What the Profile stack holds afterwards (`nil`: nothing pushed).
+    let profileRoute: ProfileRoute?
+    let opensInbox: Bool
+    /// `home` and `library` are public: a guest may open them.
+    let isPrivate: Bool
+
+    var testDescription: String { url }
+
+    static func profile(_ url: String, _ route: ProfileRoute?) -> Self {
+        Self(url: url, tab: .profile, profileRoute: route, opensInbox: false, isPrivate: true)
+    }
+
+    static func inbox(_ url: String) -> Self {
+        Self(url: url, tab: .home, profileRoute: nil, opensInbox: true, isPrivate: true)
+    }
+}
+
+let engagementLinkCases: [EngagementLinkCase] = [
+    .profile("chapterflow://progress", nil),
+    .profile("chapterflow://progress/streak", .streak),
+    .profile("chapterflow://progress/tier", .tier),
+    .profile("chapterflow://progress/achievements", .badges),
+    .profile("chapterflow://journeys/j-habits", .journey(id: "j-habits")),
+    .profile("chapterflow://events/autumn", .seasonalEvent),
+    .profile("chapterflow://events", .seasonalEvent),
+    .profile("chapterflow://commitments", .commitments),
+    .profile("chapterflow://commitments/c-1", .commitments),
+    .profile("chapterflow://partner", .partners),
+    // Legacy spellings name the same screens.
+    .profile("chapterflow://journey/j-habits", .journey(id: "j-habits")),
+    .profile("chapterflow://event/autumn", .seasonalEvent),
+    .profile("chapterflow://engagement", nil),
+    .profile("chapterflow://profile", nil),
+    // Scenarios are listed per chapter only: the inbox is the documented fallback.
+    .inbox("chapterflow://scenarios"),
+    .inbox("chapterflow://scenarios/s-1"),
+    .inbox("chapterflow://notifications"),
+    EngagementLinkCase(url: "chapterflow://home", tab: .home, profileRoute: nil, opensInbox: false, isPrivate: false),
+    EngagementLinkCase(url: "chapterflow://library", tab: .library, profileRoute: nil, opensInbox: false, isPrivate: false),
+]
+
+@Suite("Engagement routing (CL-057)")
+@MainActor
+struct EngagementRoutingTests {
+
+    @Test("each engagement link opens its screen, never a bare switch to Home", arguments: engagementLinkCases)
+    func engagementLinksOpenTheirScreenNeverBareHome(_ link: EngagementLinkCase) async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        try await activate(model: model, session: session, subject: "engagement-routes")
+        // A stale screen on the Profile stack must not survive the link.
+        model.selectedTab = .settings
+        model.profileRouter.push(ProfileRoute.tier)
+        model.profileRouter.push(ProfileRoute.badges)
+
+        model.handle(url: try #require(URL(string: link.url)))
+
+        expectDestination(link, on: model)
+    }
+
+    @Test("a link received with no scope replays to its screen after sign-in", arguments: engagementLinkCases.filter(\.isPrivate))
+    func engagementLinkReplaysAfterAuth(_ link: EngagementLinkCase) async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        model.handle(url: try #require(URL(string: link.url)))
+
+        // Held for sign-in, not dropped and not opened without an account.
+        #expect(model.pendingNavigationRequest != nil)
+        #expect(model.showAuthGate)
+        #expect(model.profileRouter.isAtRoot)
+
+        try await activate(model: model, session: session, subject: "engagement-replay")
+        model.replayPendingNavigationRequest()
+
+        expectDestination(link, on: model)
+        #expect(model.pendingNavigationRequest == nil)
+    }
+
+    private func expectDestination(_ link: EngagementLinkCase, on model: AppModel) {
+        #expect(model.selectedTab == link.tab, "\(link.url) selected \(model.selectedTab)")
+        #expect(model.showNotificationInbox == link.opensInbox, "\(link.url) inbox")
+        if link.tab == .profile {
+            let expected = link.profileRoute.map { NavigationPath([$0]) } ?? NavigationPath()
+            #expect(model.profileRouter.path == expected, "\(link.url) pushed the wrong Profile screen")
+        }
+        if link.url != "chapterflow://home", link.tab == .home {
+            #expect(model.showNotificationInbox, "\(link.url) must not be a bare tab switch to Home")
+        }
+    }
+
+    // MARK: - Chapter end (invariant 21)
+
+    @Test("the chapter-end Reflect opens the Apply sheet for the chapter the reader loaded")
+    func chapterEndReflectOpensApplySheetForTheLoadedChapter() async throws {
+        let reader = Self.makeReader(chapter: 1)
+        reader.load()
+        await settleOnMain(reason: "the fake chapter to load") {
+            if case .loaded = reader.phase { return true }
+            return false
+        }
+        guard case .loaded(let controls) = reader.phase else {
+            Issue.record("the fake chapter must load, got \(reader.phase)")
+            return
+        }
+
+        var opened: [ChapterApplyRequest] = []
+        ReadingFlowView.wireReflect(readerModel: reader, available: true) { opened.append($0) }
+        let onReflect = try #require(reader.onReflect, "an active scope must draw Reflect")
+        onReflect()
+
+        let request = try #require(opened.first)
+        #expect(opened.count == 1)
+        #expect(request.bookId == reader.bookId)
+        #expect(request.chapterNumber == 1)
+        #expect(request.examples.count == controls.resolvedChapter.examples.count)
+
+        // Without a scope's chapter sheets the CTA is withdrawn, not left dead.
+        ReadingFlowView.wireReflect(readerModel: reader, available: false) { opened.append($0) }
+        #expect(reader.onReflect == nil)
+    }
+
+    @Test("with no reflections builder the Apply sheet draws no reflections part")
+    func applySheetDrawsNoReflectionsPartWithoutABuilder() {
+        let entry = Self.makeEntry(reports: FakeSocialRepository())
+        let request = ChapterApplyRequest(bookId: "b-atomic-habits", chapterNumber: 1, examples: [])
+
+        let bare = ChapterApplyHostView(request: request, entry: entry, reflections: nil)
+        #expect(bare.parts == [.commitment, .scenarios])
+
+        // The seam the integrator connects (WAVE_PLAN wiring[2]) adds exactly one part.
+        let wired = ChapterApplyHostView(request: request, entry: entry) { _, _, _ in AnyView(Text("reflections")) }
+        #expect(wired.parts == [.commitment, .scenarios, .reflections])
+    }
+
+    @Test("a community scenario report reaches the social report producer as community_scenario")
+    func reportCarriesCommunityScenarioContentType() async {
+        let social = FakeSocialRepository()
+        let reporter = CommunityScenarioReporter(repository: social)
+        let row = CommunityScenario(
+            id: "community-sub-7",
+            title: "Morning pages",
+            scenario: "A scenario long enough to be a real community submission body for the route.",
+            whatToDo: "Write three pages first.",
+            whyItMatters: "It clears the noise.",
+            scope: .work,
+            authorName: nil,
+            createdAt: Date(timeIntervalSince1970: 1_790_000_000)
+        )
+
+        let outcome = await reporter.submit(CommunityScenarioReportTarget(scenario: row), reason: .spam, details: "")
+
+        #expect(outcome == .recorded)
+        let recorded = await social.recordedReportContent
+        #expect(recorded.count == 1)
+        #expect(recorded.first?.contentId == "community-sub-7")
+        #expect(recorded.first?.contentType == "community_scenario")
+    }
+
+    // MARK: - Support
+
+    private static func makeReader(chapter: Int) -> ReaderModel {
+        let suite = "EngagementRoutingTests.\(UUID().uuidString)"
+        return ReaderModel(
+            bookId: "b-atomic-habits",
+            chapterNumber: chapter,
+            variantFamily: .emh,
+            repository: FakeReaderRepository(),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)!, keyPrefix: "a."),
+            reachability: ReachabilityService(),
+            connectivityCheck: { true }
+        )
+    }
+
+    private static func makeEntry(reports: FakeSocialRepository) -> ChapterApplyEntry {
+        let client = MockAPIClient()
+        let commitments = CommitmentsModel(repository: CommitmentRepository(apiClient: client))
+        return ChapterApplyEntry(
+            hub: ChapterApplyHub(scenarioRepository: ScenarioRepository(apiClient: client), commitments: commitments),
+            reporter: CommunityScenarioReporter(repository: reports)
+        )
+    }
+}

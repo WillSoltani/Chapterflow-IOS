@@ -6,6 +6,48 @@ import CoreKit
 import Networking
 import Persistence
 
+// MARK: - Link target (W2-SURFACES, CL-057)
+
+@Suite("Journey link target")
+@MainActor
+struct JourneyLinkTargetTests {
+
+    /// A `journeys/<id>` link opens the listed journey's detail, from the same
+    /// session model the list uses — and says unavailable for an id the
+    /// server does not list, never an empty detail.
+    @Test("a journey link resolves only to a journey the server listed")
+    func journeyLinkResolvesOnlyListedJourneys() async {
+        let listed = JourneyCatalogItem(
+            journeyId: "j-habits", title: "Habits", description: "d", durationWeeks: 4, books: [],
+            completionBadge: nil, bonusFlowPoints: 0, gradient: nil
+        )
+        let model = JourneysModel(
+            repository: JourneysRepository(apiClient: LinkJourneysClient(journeys: [listed])),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        // Unknown before the catalog loads: nothing to open yet.
+        #expect(model.journey(id: "j-habits") == nil)
+        model.load()
+        await waitUntil { if case .loaded = model.loadState { return true } else { return false } }
+
+        let found = model.journey(id: "j-habits")
+        #expect(found?.journeyId == "j-habits")
+        #expect(model.journey(id: "j-gone") == nil)
+        // The link's detail is the list's detail: one instance per journey.
+        if let found {
+            #expect(model.detailModel(for: found) === model.detailModel(for: found))
+        }
+    }
+}
+
+private struct LinkJourneysClient: APIClientProtocol {
+    let journeys: [JourneyCatalogItem]
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        let data = try JSONCoding.encoder.encode(JourneysListResponse(journeys: journeys))
+        return try JSONCoding.decoder.decode(T.self, from: data)
+    }
+}
+
 // MARK: - JourneysRepository tests
 
 @Suite("JourneysRepository")

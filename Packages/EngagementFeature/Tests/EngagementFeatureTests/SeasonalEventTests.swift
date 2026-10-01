@@ -179,6 +179,41 @@ struct SeasonalEventModelTests {
         #expect(e?.eventId == "evt-1")
     }
 
+    /// W2-SURFACES (invariants 18, 24): Profile lists the event, and an event
+    /// link stays on it, only once the server said one is running; "none is
+    /// running" is known only from the server's answer, never from a failure.
+    @Test("whether an event is running is known only from the server's answer")
+    func runningEventIsKnownOnlyFromTheServer() async throws {
+        let running = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: EventTestClient(event: testEvent(), progress: nil)),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        #expect(running.activeEvent == nil)
+        #expect(!running.isKnownToHaveNoActiveEvent)
+        running.load()
+        await waitUntil { if case .loading = running.loadState { return false } else { return true } }
+        #expect(running.activeEvent?.eventId == "evt-1")
+        #expect(!running.isKnownToHaveNoActiveEvent)
+
+        let none = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: EventTestClient(event: nil, progress: nil)),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        none.load()
+        await waitUntil { if case .loading = none.loadState { return false } else { return true } }
+        #expect(none.activeEvent == nil)
+        #expect(none.isKnownToHaveNoActiveEvent)
+
+        let failed = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: FailingEventTestClient()),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        failed.load()
+        await waitUntil { if case .loading = failed.loadState { return false } else { return true } }
+        #expect(failed.activeEvent == nil)
+        #expect(!failed.isKnownToHaveNoActiveEvent, "a failed read is unknown, not 'no event'")
+    }
+
     @Test("load transitions to .error on failure")
     func loadTransitionsToError() async throws {
         let client = FailingEventTestClient()

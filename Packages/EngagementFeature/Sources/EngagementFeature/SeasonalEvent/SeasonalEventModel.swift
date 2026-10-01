@@ -45,6 +45,20 @@ public final class SeasonalEventModel {
     /// no event is loaded or its end date is unknown (no countdown is drawn).
     public private(set) var secondsRemaining: TimeInterval?
 
+    /// The event the server says is running, once loaded; `nil` while
+    /// loading, after a failure, or when none is running.
+    public var activeEvent: SeasonalEvent? {
+        if case .loaded(let event?, _) = loadState { return event }
+        return nil
+    }
+
+    /// `true` only once the server has said no event is running — never while
+    /// that is still unknown (loading, or a failed read).
+    public var isKnownToHaveNoActiveEvent: Bool {
+        if case .loaded(nil, _) = loadState { return true }
+        return false
+    }
+
     // MARK: Dependencies
 
     private let repository: SeasonalEventRepository

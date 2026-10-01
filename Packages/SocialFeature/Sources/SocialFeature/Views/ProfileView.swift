@@ -30,6 +30,10 @@ public struct ProfileView: View {
     /// none — in which case no affordance for them is drawn.
     private let engagement: ProfileEngagementDestinations?
 
+    /// This screen's own stack, used only when the shell supplies none (a
+    /// preview). With the shell's router a link can push a Profile route.
+    @State private var ownRouter = Router()
+
     public init(
         repository: any SocialRepository,
         pendingPairAcceptCode: Binding<String> = .constant(""),
@@ -59,7 +63,8 @@ public struct ProfileView: View {
     }
 
     public var body: some View {
-        NavigationStack {
+        @Bindable var router = engagement?.router ?? ownRouter
+        NavigationStack(path: $router.path) {
             content
                 .navigationDestination(for: ProfileRoute.self) { route in
                     if let destination = engagement?.destination(for: route) {
