@@ -42,17 +42,20 @@ public final class ProfileModel {
 
     // MARK: - Edit profile state
 
+    /// The editor's text. Assign through ``cappedDisplayName(_:)`` so it never
+    /// holds more than the route stores.
     public var editDisplayName: String = ""
     public private(set) var isSaving: Bool = false
     public private(set) var saveError: String?
 
-    // MARK: - Privacy settings
+    /// The most the profile route keeps of a display name: `cleanDisplayName`
+    /// trims and cuts to 80 (`me/profile/route.ts:114-116`), a JavaScript
+    /// `slice`, so the unit is UTF-16 code units.
+    public static let displayNameLimit = 80
 
-    /// The user's current privacy settings, or the privacy-respecting defaults
-    /// when the server hasn't returned them yet.
-    public var currentPrivacySettings: PrivacySettings {
-        profile?.privacySettings ?? .default
-    }
+    /// Shown when a save returned 200 but the stored name is not the one sent.
+    public static let displayNameNotConfirmedMessage =
+        "Your new name wasn't confirmed by the server. Please try again."
 
     // MARK: - Dependencies
 
@@ -97,22 +100,51 @@ public final class ProfileModel {
         loadNotice = (phase == .loaded) ? firstFailure : nil
     }
 
-    /// Persists `editDisplayName` via `PATCH /book/me/settings` and refreshes
-    /// the profile view.
-    public func saveDisplayName() async {
-        guard !isSaving else { return }
+    /// `text` cut to at most ``displayNameLimit`` UTF-16 code units, never
+    /// inside a character, so the route never cuts what the editor shows.
+    public static func cappedDisplayName(_ text: String) -> String {
+        guard text.utf16.count > displayNameLimit else { return text }
+        var kept = ""
+        var units = 0
+        for character in text {
+            let width = character.utf16.count
+            guard units + width <= displayNameLimit else { break }
+            kept.append(character)
+            units += width
+        }
+        return kept
+    }
+
+    /// Saves `editDisplayName` (trimmed, capped) with `PATCH /book/me/profile`.
+    ///
+    /// Returns `true` only when the server's stored `profile.displayName` equals
+    /// the name that was sent (CL-005 iOS half, invariant 21). Otherwise
+    /// ``saveError`` says why (a 400 carries the server's own message) and the
+    /// editor keeps the reader's text. The header shows whatever identity the
+    /// server answered with, saved or not.
+    @discardableResult
+    public func saveDisplayName() async -> Bool {
+        guard !isSaving else { return false }
+        let name = Self.cappedDisplayName(editDisplayName)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
         do {
-            let body = UpdateSettingsBody(displayName: editDisplayName.trimmingCharacters(in: .whitespaces))
-            let updated = try await repository.updateSettings(body)
-            profile = updated
+            let update = try await repository.updateDisplayName(name)
+            profile = update.profile
+            guard update.storedDisplayName == name else {
+                saveError = Self.displayNameNotConfirmedMessage
+                return false
+            }
+            return true
         } catch let appError as AppError {
             saveError = appError.errorDescription ?? appError.code
         } catch {
             saveError = error.localizedDescription
         }
+        return false
     }
 
     // MARK: - Lanes

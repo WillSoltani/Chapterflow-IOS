@@ -5352,6 +5352,16 @@
         }
       }
     },
+    "Loading your privacy settings…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading your privacy settings…"
+          }
+        }
+      }
+    },
     "Local Notifications" : {
       "localizations" : {
         "en" : {
@@ -5588,16 +5598,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "My Scenarios"
-          }
-        }
-      }
-    },
-    "Name Display" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Name Display"
           }
         }
       }
@@ -6588,16 +6588,6 @@
         }
       }
     },
-    "Opting out removes you from leaderboards and search results immediately. Your existing reading partners are not affected." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opting out removes you from leaderboards and search results immediately. Your existing reading partners are not affected."
-          }
-        }
-      }
-    },
     "Or share the code" : {
       "localizations" : {
         "en" : {
@@ -6694,6 +6684,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Partner"
+          }
+        }
+      }
+    },
+    "Partners can see how many books you've completed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partners can see how many books you've completed"
+          }
+        }
+      }
+    },
+    "Partners can see your current streak" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partners can see your current streak"
           }
         }
       }
@@ -8632,6 +8642,26 @@
         }
       }
     },
+    "Show Books Finished" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Books Finished"
+          }
+        }
+      }
+    },
+    "Show Reading Streak" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Reading Streak"
+          }
+        }
+      }
+    },
     "Show password" : {
       "localizations" : {
         "en" : {
@@ -8828,16 +8858,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sleep timer: %@"
-          }
-        }
-      }
-    },
-    "Social Surfaces" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Social Surfaces"
           }
         }
       }
@@ -10296,6 +10316,16 @@
         }
       }
     },
+    "Up to 80 characters." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Up to 80 characters."
+          }
+        }
+      }
+    },
     "Update" : {
       "localizations" : {
         "en" : {
@@ -11180,16 +11210,6 @@
         }
       }
     },
-    "Your display name is what you set in Edit Profile. Turning this off would show your account name instead." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your display name is what you set in Edit Profile. Turning this off would show your account name instead."
-          }
-        }
-      }
-    },
     "Your new reading partner will appear in Reading Partners." : {
       "localizations" : {
         "en" : {
@@ -11226,6 +11246,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your previous subscription has ended. Subscribe again to restore Pro access."
+          }
+        }
+      }
+    },
+    "Your privacy settings couldn't be loaded." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your privacy settings couldn't be loaded."
           }
         }
       }

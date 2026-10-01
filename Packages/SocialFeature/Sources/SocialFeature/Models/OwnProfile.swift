@@ -15,9 +15,6 @@ public struct OwnProfile: Codable, Sendable, Equatable {
     public let equippedTheme: CosmeticItem?
     /// ISO-8601 timestamp when the account was created.
     public let joinedAt: String?
-    /// The user's privacy preferences (P7.8). `nil` when the server hasn't returned
-    /// them yet; treat as ``PrivacySettings/default`` in that case.
-    public let privacySettings: PrivacySettings?
 
     public init(
         userId: String,
@@ -26,8 +23,7 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         avatarEmoji: String?,
         equippedFrame: CosmeticItem? = nil,
         equippedTheme: CosmeticItem? = nil,
-        joinedAt: String? = nil,
-        privacySettings: PrivacySettings? = nil
+        joinedAt: String? = nil
     ) {
         self.userId = userId
         self.displayName = displayName
@@ -36,7 +32,6 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         self.equippedFrame = equippedFrame
         self.equippedTheme = equippedTheme
         self.joinedAt = joinedAt
-        self.privacySettings = privacySettings
     }
 
     /// Two-letter initials derived from the display name, used as the avatar fallback.
@@ -52,7 +47,7 @@ public struct OwnProfile: Codable, Sendable, Equatable {
 
     private enum WireKeys: String, CodingKey {
         case userId, displayName, avatarUrl, avatarEmoji
-        case equippedFrame, equippedTheme, joinedAt, privacySettings
+        case equippedFrame, equippedTheme, joinedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -64,7 +59,6 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         equippedFrame = c.decodeFirst(CosmeticItem.self, keys: [.equippedFrame])
         equippedTheme = c.decodeFirst(CosmeticItem.self, keys: [.equippedTheme])
         joinedAt = c.decodeFirst(String.self, keys: [.joinedAt])
-        privacySettings = c.decodeFirst(PrivacySettings.self, keys: [.privacySettings])
     }
 }
 
@@ -126,28 +120,61 @@ public struct OwnProfileResponse: Codable, Sendable {
     }
 }
 
-/// Fields the user may update via `PATCH /book/me/settings`.
-///
-/// All fields are optional — only the fields present in the encoded JSON are
-/// applied by the server. Pass only the fields you want to change.
-public struct UpdateSettingsBody: Encodable, Sendable, Equatable {
-    public let displayName: String?
-    public let avatarEmoji: String?
-    /// Privacy-settings update (P7.8). When non-nil, the entire settings object
-    /// is patched atomically on the server.
-    public let privacySettings: PrivacySettings?
+// MARK: - Display-name save (`PATCH /book/me/profile`)
 
-    public init(
-        displayName: String? = nil,
-        avatarEmoji: String? = nil,
-        privacySettings: PrivacySettings? = nil
-    ) {
+/// The body that saves the display name: exactly
+/// `{"profile":{"displayName":"<trimmed>"}}`.
+///
+/// The deployed route reads `profile` (`me/profile/route.ts:320-323`). The
+/// settings route rejects a top-level `displayName` as an unknown key
+/// (`me/settings/route.ts:110-120`), so the name never goes there (CL-005).
+public struct ProfileDisplayNamePatchBody: Encodable, Sendable, Equatable {
+    public let displayName: String
+
+    public init(displayName: String) {
         self.displayName = displayName
-        self.avatarEmoji = avatarEmoji
-        self.privacySettings = privacySettings
+    }
+
+    private enum RootKeys: String, CodingKey { case profile }
+    private enum ProfileKeys: String, CodingKey { case displayName }
+
+    public func encode(to encoder: any Encoder) throws {
+        var root = encoder.container(keyedBy: RootKeys.self)
+        var profile = root.nestedContainer(keyedBy: ProfileKeys.self, forKey: .profile)
+        try profile.encode(displayName, forKey: .displayName)
     }
 }
 
-/// Minimal acknowledgement from `PATCH /book/me/settings`.
-/// We re-fetch the canonical profile after a successful patch.
-struct SettingsUpdateResponse: Codable, Sendable {}
+/// What a display-name save left on the server.
+public struct DisplayNameUpdate: Sendable, Equatable {
+    /// The profile identity the route answered with.
+    public let profile: OwnProfile
+    /// The response's `profile.displayName`: the name the server STORED, or
+    /// `nil` when it stored none. The save is confirmed only when this equals
+    /// the name that was sent: the route drops what it does not store without
+    /// an error, so a 200 alone confirms nothing.
+    public let storedDisplayName: String?
+
+    public init(profile: OwnProfile, storedDisplayName: String?) {
+        self.profile = profile
+        self.storedDisplayName = storedDisplayName
+    }
+}
+
+/// The answer to `PATCH /book/me/profile`: the GET shape (`me/profile/route.ts:490`
+/// calls `buildProfileResponse`), read for the identity AND the stored
+/// `profile.displayName` the save is confirmed against.
+struct OwnProfilePatchResponse: Decodable, Sendable {
+    let update: DisplayNameUpdate
+
+    private enum Keys: String, CodingKey { case profile }
+    private enum StoredKeys: String, CodingKey { case displayName }
+
+    init(from decoder: any Decoder) throws {
+        let identity = try OwnProfileResponse(from: decoder)
+        let root = try decoder.container(keyedBy: Keys.self)
+        let stored = try? root.nestedContainer(keyedBy: StoredKeys.self, forKey: .profile)
+        let storedName = stored.flatMap { ((try? $0.decodeIfPresent(String.self, forKey: .displayName)) ?? nil) }
+        update = DisplayNameUpdate(profile: identity.profile, storedDisplayName: storedName)
+    }
+}

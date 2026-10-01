@@ -145,3 +145,90 @@ struct ProfileBadgeAwardsResponse: Decodable, Sendable {
         awards = ProfileBadgeAwards(count: count, earned: earned.filter(\.isEarned))
     }
 }
+
+// MARK: - Partner visibility (`settings.privacy.publicProfile`)
+
+/// The two things a reading partner may see that the server stores and acts on:
+/// `settings.privacy.publicProfile.showStreak` and `.showBooksFinished`
+/// (W1-BE-PROFILE-PREFS; OD-30 keeps exactly these two).
+///
+/// Read from `GET /book/me/settings` and saved with `PATCH /book/me/settings`.
+/// An absent key is `false`, as the server treats it.
+public struct PartnerVisibility: Sendable, Equatable {
+    public var showStreak: Bool
+    public var showBooksFinished: Bool
+
+    public init(showStreak: Bool, showBooksFinished: Bool) {
+        self.showStreak = showStreak
+        self.showBooksFinished = showBooksFinished
+    }
+}
+
+/// `GET /book/me/settings` (`me/settings/route.ts:81-91`) and the `PATCH` answer
+/// (`:171-174`, the MERGED stored object): reads `settings.privacy.publicProfile`.
+///
+/// `settings` must be present (`null` means nothing stored: both off). A
+/// missing `privacy`, `publicProfile` or toggle key, or `null`, is off. A body
+/// without `settings`, or a value of the wrong type, does not decode: what the
+/// server stored is then unknown, and unknown is not "off".
+struct PartnerVisibilitySettingsResponse: Decodable, Sendable {
+    let visibility: PartnerVisibility
+
+    private enum Keys: String, CodingKey { case settings }
+    private enum SettingsKeys: String, CodingKey { case privacy }
+    private enum PrivacyKeys: String, CodingKey { case publicProfile }
+    private enum PublicProfileKeys: String, CodingKey { case showStreak, showBooksFinished }
+
+    init(from decoder: any Decoder) throws {
+        let root = try decoder.container(keyedBy: Keys.self)
+        guard root.contains(.settings) else {
+            throw DecodingError.keyNotFound(
+                Keys.settings,
+                DecodingError.Context(codingPath: root.codingPath, debugDescription: "no settings key")
+            )
+        }
+        guard try !root.decodeNil(forKey: .settings) else {
+            visibility = PartnerVisibility(showStreak: false, showBooksFinished: false)
+            return
+        }
+        let settings = try root.nestedContainer(keyedBy: SettingsKeys.self, forKey: .settings)
+        guard settings.contains(.privacy), try !settings.decodeNil(forKey: .privacy) else {
+            visibility = PartnerVisibility(showStreak: false, showBooksFinished: false)
+            return
+        }
+        let privacy = try settings.nestedContainer(keyedBy: PrivacyKeys.self, forKey: .privacy)
+        guard privacy.contains(.publicProfile), try !privacy.decodeNil(forKey: .publicProfile) else {
+            visibility = PartnerVisibility(showStreak: false, showBooksFinished: false)
+            return
+        }
+        let publicProfile = try privacy.nestedContainer(keyedBy: PublicProfileKeys.self, forKey: .publicProfile)
+        visibility = PartnerVisibility(
+            showStreak: try publicProfile.decodeIfPresent(Bool.self, forKey: .showStreak) ?? false,
+            showBooksFinished: try publicProfile.decodeIfPresent(Bool.self, forKey: .showBooksFinished) ?? false
+        )
+    }
+}
+
+/// The body that saves partner visibility: exactly
+/// `{"settings":{"privacy":{"publicProfile":{"showStreak":b,"showBooksFinished":b}}}}`.
+///
+/// `privacy` is an allowed settings key (`me/settings/route.ts:23-38`) and the
+/// route deep-merges it (`mergeSettings`, `:64-79`), so the reader's other
+/// privacy settings are untouched. No other key is ever sent (invariant 23).
+struct PartnerVisibilityPatchBody: Encodable, Sendable {
+    let visibility: PartnerVisibility
+
+    private enum Keys: String, CodingKey { case settings }
+    private enum SettingsKeys: String, CodingKey { case privacy }
+    private enum PrivacyKeys: String, CodingKey { case publicProfile }
+    private enum PublicProfileKeys: String, CodingKey { case showStreak, showBooksFinished }
+
+    func encode(to encoder: any Encoder) throws {
+        var root = encoder.container(keyedBy: Keys.self)
+        var settings = root.nestedContainer(keyedBy: SettingsKeys.self, forKey: .settings)
+        var privacy = settings.nestedContainer(keyedBy: PrivacyKeys.self, forKey: .privacy)
+        var publicProfile = privacy.nestedContainer(keyedBy: PublicProfileKeys.self, forKey: .publicProfile)
+        try publicProfile.encode(visibility.showStreak, forKey: .showStreak)
+        try publicProfile.encode(visibility.showBooksFinished, forKey: .showBooksFinished)
+    }
+}

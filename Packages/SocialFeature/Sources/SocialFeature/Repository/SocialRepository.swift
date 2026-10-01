@@ -48,11 +48,28 @@ public protocol SocialRepository: Sendable {
     /// Maps to `GET /book/me/tier` (`Endpoints.postTier()`, which issues GET).
     func getMyTier() async throws -> ProfileTier?
 
-    /// Persists editable profile fields and returns the refreshed profile.
+    // MARK: - Own profile writes (CL-005 iOS half)
+
+    /// Saves the display name and returns what the server stored.
     ///
-    /// Maps to `PATCH /book/me/settings`. Re-fetches the canonical profile
-    /// immediately after to return consistent state.
-    func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile
+    /// Maps to `PATCH /book/me/profile` with `{"profile":{"displayName":…}}`.
+    /// The caller confirms the save against
+    /// ``DisplayNameUpdate/storedDisplayName``, never against the 200 alone.
+    func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate
+
+    /// What a reading partner may see, as stored in
+    /// `settings.privacy.publicProfile` (an absent key is off).
+    ///
+    /// Maps to `GET /book/me/settings`. Throws when it cannot be read: the
+    /// caller shows the toggles as unavailable, never as defaulted.
+    func getPartnerVisibility() async throws -> PartnerVisibility
+
+    /// Saves both partner-visibility toggles and returns what the server stored
+    /// afterwards (the merged settings it answers with).
+    ///
+    /// Maps to `PATCH /book/me/settings` with exactly
+    /// `{"settings":{"privacy":{"publicProfile":{"showStreak":b,"showBooksFinished":b}}}}`.
+    func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility
 
     // MARK: - Public / partner profiles
 

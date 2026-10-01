@@ -22,8 +22,7 @@ extension OwnProfile {
             itemType: .profileTheme,
             rarity: "uncommon"
         ),
-        joinedAt: "2024-01-01T00:00:00Z",
-        privacySettings: .default
+        joinedAt: "2024-01-01T00:00:00Z"
     )
 
     public static let previewNoCosmetics = OwnProfile(

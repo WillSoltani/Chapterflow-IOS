@@ -6,7 +6,8 @@ import CoreKit
 /// In-memory ``SocialRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with fixture data at construction; inject into ``ProfileModel`` /
-/// ``PublicProfileModel``; observe mutations via `recordedUpdates`.
+/// ``PublicProfileModel``; observe saves via `recordedDisplayNameSaves` and
+/// `recordedVisibilitySaves`.
 /// An optional `forcedError` makes every method throw — useful for error-state tests.
 public actor FakeSocialRepository: SocialRepository {
 
@@ -53,8 +54,14 @@ public actor FakeSocialRepository: SocialRepository {
     /// just took could not be written down.
     private let safetyError: AppError?
 
-    /// Every `UpdateSettingsBody` that `updateSettings` has been called with, in order.
-    public private(set) var recordedUpdates: [UpdateSettingsBody] = []
+    /// What partner visibility this fake reports as stored.
+    private var partnerVisibility: PartnerVisibility
+
+    /// Every name `updateDisplayName` was asked to save, in order.
+    public private(set) var recordedDisplayNameSaves: [String] = []
+
+    /// Every partner visibility `updatePartnerVisibility` was asked to save, in order.
+    public private(set) var recordedVisibilitySaves: [PartnerVisibility] = []
 
     /// Partner IDs that have been nudged (for test assertions).
     public private(set) var recordedNudges: [String] = []
@@ -92,6 +99,7 @@ public actor FakeSocialRepository: SocialRepository {
         stats: ProfileStats = .preview,
         publicProfiles: [String: PublicProfile] = [:],
         pairs: [ReadingPair] = [],
+        partnerVisibility: PartnerVisibility = PartnerVisibility(showStreak: false, showBooksFinished: false),
         accountID: String? = "fake-account",
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
@@ -104,6 +112,7 @@ public actor FakeSocialRepository: SocialRepository {
         self.stats = stats
         self.publicProfiles = publicProfiles
         self.pairs = pairs
+        self.partnerVisibility = partnerVisibility
         self.accountID = accountID
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
@@ -146,21 +155,32 @@ public actor FakeSocialRepository: SocialRepository {
         return stats.tier
     }
 
-    public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
+    public func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate {
         if let err = forcedError { throw err }
-        recordedUpdates.append(body)
+        recordedDisplayNameSaves.append(displayName)
         let updated = OwnProfile(
             userId: profile.userId,
-            displayName: body.displayName ?? profile.displayName,
+            displayName: displayName,
             avatarUrl: profile.avatarUrl,
-            avatarEmoji: body.avatarEmoji ?? profile.avatarEmoji,
+            avatarEmoji: profile.avatarEmoji,
             equippedFrame: profile.equippedFrame,
             equippedTheme: profile.equippedTheme,
-            joinedAt: profile.joinedAt,
-            privacySettings: body.privacySettings ?? profile.privacySettings
+            joinedAt: profile.joinedAt
         )
         profile = updated
-        return updated
+        return DisplayNameUpdate(profile: updated, storedDisplayName: displayName)
+    }
+
+    public func getPartnerVisibility() async throws -> PartnerVisibility {
+        if let err = forcedError { throw err }
+        return partnerVisibility
+    }
+
+    public func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility {
+        if let err = forcedError { throw err }
+        recordedVisibilitySaves.append(visibility)
+        partnerVisibility = visibility
+        return visibility
     }
 
     public func getPublicProfile(userId: String) async throws -> PublicProfile {

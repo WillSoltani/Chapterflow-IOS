@@ -1,9 +1,13 @@
 import SwiftUI
 import DesignSystem
 
-/// A sheet for editing the user's display name (and future editable fields).
+/// A sheet for editing the reader's display name.
 ///
-/// Calls `ProfileModel.saveDisplayName()` on save; dismisses on success or cancel.
+/// Save calls ``ProfileModel/saveDisplayName()``, which sends
+/// `PATCH /book/me/profile`. The sheet closes only when the server confirmed
+/// the name it stored; any other outcome keeps the editor open with the reason
+/// (a 400 shows the server's own message). The field holds at most
+/// ``ProfileModel/displayNameLimit`` characters, what the route keeps.
 public struct EditProfileView: View {
 
     @Bindable private var model: ProfileModel
@@ -17,20 +21,23 @@ public struct EditProfileView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Display name", text: $model.editDisplayName)
+                    TextField("Display name", text: cappedName)
                         .autocorrectionDisabled()
                         .accessibilityLabel("Display name")
                 } header: {
                     Text("Display Name")
                 } footer: {
-                    Text("This is how your name appears to reading partners.")
-                        .font(.cfCaption)
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        Text("This is how your name appears to reading partners.")
+                        Text("Up to 80 characters.")
+                    }
+                    .font(.cf(.caption))
                 }
 
                 if let error = model.saveError {
                     Section {
                         Text(error)
-                            .font(.cfFootnote)
+                            .font(.cf(.footnote))
                             .foregroundStyle(.red)
                     }
                 }
@@ -46,13 +53,12 @@ public struct EditProfileView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task {
-                            await model.saveDisplayName()
-                            if model.saveError == nil {
+                            if await model.saveDisplayName() {
                                 dismiss()
                             }
                         }
                     }
-                    .disabled(model.isSaving || model.editDisplayName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(model.isSaving || model.editDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .overlay {
                         if model.isSaving {
                             ProgressView().scaleEffect(0.8)
@@ -62,6 +68,14 @@ public struct EditProfileView: View {
             }
         }
         .presentationDetents([.medium])
+    }
+
+    /// The editor's text, cut to what the route stores as the reader types.
+    private var cappedName: Binding<String> {
+        Binding(
+            get: { model.editDisplayName },
+            set: { model.editDisplayName = ProfileModel.cappedDisplayName($0) }
+        )
     }
 }
 

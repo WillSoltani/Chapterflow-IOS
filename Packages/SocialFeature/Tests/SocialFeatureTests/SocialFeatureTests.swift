@@ -216,24 +216,23 @@ struct FakeSocialRepositoryTests {
         #expect(profile.userId == OwnProfile.preview.userId)
     }
 
-    @Test("updateSettings mutates the display name")
-    func updateSettingsMutatesDisplayName() async throws {
+    @Test("updateDisplayName mutates the display name and echoes it")
+    func updateDisplayNameMutatesDisplayName() async throws {
         let repo = FakeSocialRepository(profile: .preview)
-        let updated = try await repo.updateSettings(UpdateSettingsBody(displayName: "New Name"))
-        #expect(updated.displayName == "New Name")
+        let update = try await repo.updateDisplayName("New Name")
+        #expect(update.profile.displayName == "New Name")
+        #expect(update.storedDisplayName == "New Name")
         let refetched = try await repo.getMyProfile()
         #expect(refetched.displayName == "New Name")
     }
 
-    @Test("recordedUpdates tracks every call to updateSettings")
-    func recordedUpdatesTracked() async throws {
+    @Test("recordedDisplayNameSaves tracks every call to updateDisplayName")
+    func recordedDisplayNameSavesTracked() async throws {
         let repo = FakeSocialRepository(profile: .preview)
-        _ = try await repo.updateSettings(UpdateSettingsBody(displayName: "A"))
-        _ = try await repo.updateSettings(UpdateSettingsBody(displayName: "B"))
-        let recorded = await repo.recordedUpdates
-        #expect(recorded.count == 2)
-        #expect(recorded[0].displayName == "A")
-        #expect(recorded[1].displayName == "B")
+        _ = try await repo.updateDisplayName("A")
+        _ = try await repo.updateDisplayName("B")
+        let recorded = await repo.recordedDisplayNameSaves
+        #expect(recorded == ["A", "B"])
     }
 
     @Test("forced error propagates from profile methods")
@@ -242,7 +241,7 @@ struct FakeSocialRepositoryTests {
         var caughtCount = 0
         do { _ = try await repo.getMyProfile() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         do { _ = try await repo.getMyBadgeAwards() } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
-        do { _ = try await repo.updateSettings(UpdateSettingsBody()) } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
+        do { _ = try await repo.updateDisplayName("Any") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         do { _ = try await repo.getPublicProfile(userId: "any") } catch let e as AppError { #expect(e.code == "offline"); caughtCount += 1 } catch { Issue.record("unexpected: \(error)") }
         #expect(caughtCount == 4)
     }
@@ -354,6 +353,19 @@ struct SocialEndpointsTests {
         #expect(endpoint.path == "/book/me/settings")
         #expect(endpoint.httpBody != nil)
         #expect(endpoint.requiresAuth)
+    }
+
+    /// CL-005 iOS half: the display name has its own producer, in
+    /// `Endpoint+Profile.swift` (registry id `own-profile.patch`).
+    @Test("patchMyProfile builds PATCH /book/me/profile with the body as given")
+    func patchMyProfileEndpoint() throws {
+        let endpoint = try Endpoints.patchMyProfile(ProfileDisplayNamePatchBody(displayName: "Alice"))
+        #expect(endpoint.method == .patch)
+        #expect(endpoint.path == "/book/me/profile")
+        #expect(endpoint.requiresAuth)
+        let body = try #require(endpoint.httpBody)
+        let object = try JSONSerialization.jsonObject(with: body) as? NSDictionary
+        #expect(object == ["profile": ["displayName": "Alice"]] as NSDictionary)
     }
 
     @Test("getPairs builds GET /book/me/pairs")

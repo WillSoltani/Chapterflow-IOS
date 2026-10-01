@@ -344,10 +344,7 @@ public struct ProfileView: View {
 
     private var privacyRow: some View {
         NavigationLink {
-            PrivacySettingsView(
-                settings: model.currentPrivacySettings,
-                repository: repository
-            )
+            PrivacySettingsView(repository: repository)
         } label: {
             HStack {
                 Image(systemName: "lock.shield")

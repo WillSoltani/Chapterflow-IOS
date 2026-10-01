@@ -88,12 +88,23 @@ public actor LiveSocialRepository: SocialRepository {
         return response.currentTier
     }
 
-    public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
-        let endpoint = try Endpoints.updateSettings(body)
-        // PATCH returns a SettingsUpdateResponse; we re-fetch the profile for a
-        // canonical, consistent view (avoids modelling the partial-overlap settings shape).
-        let _: SettingsUpdateResponse = try await client.send(endpoint)
-        return try await getMyProfile()
+    // MARK: - Own profile writes
+
+    public func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate {
+        let endpoint = try Endpoints.patchMyProfile(ProfileDisplayNamePatchBody(displayName: displayName))
+        let response: OwnProfilePatchResponse = try await client.send(endpoint)
+        return response.update
+    }
+
+    public func getPartnerVisibility() async throws -> PartnerVisibility {
+        let response: PartnerVisibilitySettingsResponse = try await client.send(Endpoints.getSettings())
+        return response.visibility
+    }
+
+    public func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility {
+        let endpoint = try Endpoints.updateSettings(PartnerVisibilityPatchBody(visibility: visibility))
+        let response: PartnerVisibilitySettingsResponse = try await client.send(endpoint)
+        return response.visibility
     }
 
     // MARK: - Public / partner profiles

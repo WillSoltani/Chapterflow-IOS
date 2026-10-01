@@ -1,7 +1,13 @@
-/// The user's privacy preferences — persisted server-side via `PATCH /book/me/settings`.
+/// A privacy-preferences value used for client-side enforcement on
+/// ``PublicProfile`` (the visibility helpers below). It is NOT what the app
+/// saves: the server stores only `showStreak` and `showBooksFinished`, under
+/// `settings.privacy.publicProfile`, and the Privacy screen reads and writes
+/// exactly those through ``PartnerVisibility`` (CL-005 iOS half). The other four
+/// fields are never sent and never shown as saved; W4-SETTINGS-ANALYTICS removes
+/// them under OD-30.
 ///
 /// All toggles default to the MORE-private option: no sharing, no leaderboards,
-/// not discoverable. Users opt in on the Profile → Privacy Settings screen (P7.8).
+/// not discoverable.
 ///
 /// **Server contract:** The server applies these settings when building the
 /// ``PublicProfile`` for a partner; fields the user has hidden are returned as `nil`.
