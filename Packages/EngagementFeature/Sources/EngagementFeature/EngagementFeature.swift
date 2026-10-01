@@ -16,25 +16,28 @@
 /// - ``StreakModel`` — `@Observable` view model; fires one-per-day streak celebrations
 /// - ``HeatmapDay`` — a single day entry for the heatmap grid
 ///
-/// Public API added in P5.3:
-/// - ``BadgesView`` — earned/locked badge grid with track filtering
+/// Public API added in P5.3 (reworked W2-SURFACES):
+/// - ``BadgesView`` — the earned badges the server lists, with track filtering
 /// - ``BadgesModel`` — `@Observable` view model; detects newly earned badges and routes them
 ///   through ``CelebrationPresenter``
-/// - ``AchievementTrack`` — display enum for the four badge tracks (mastery/consistency/exploration/hidden)
+/// - ``BadgeCatalog`` — names award ids from the backend's badge definitions (never the raw id)
+/// - ``AchievementTrack`` — display enum for the badge tracks
 ///
-/// Public API added in P5.4:
-/// - ``FlowPointsView`` — balance hero, transaction ledger, and shop with buy/equip
-/// - ``FlowPointsModel`` — `@Observable` view model for the economy screen
-/// - ``ShopItemAction`` — action enum driving shop item buttons (buy/equip/owned/equipped)
-/// - ``EngagementRepository.fetchFlowPoints(forceRefresh:)`` — balance + ledger + equipped cosmetics
-/// - ``EngagementRepository.fetchShop(forceRefresh:)`` — shop catalogue
-/// - ``EngagementRepository.redeemItem(itemId:action:)`` — buy or equip (server-authoritative)
-/// - ``EngagementRepository.currentEquippedCosmetics`` — active theme/frame for Profile and Reader
+/// Public API added in P5.4 (reworked W2-SURFACES):
+/// - ``FlowPointsView`` — Insight Points: balance hero ("—" until stated), ledger, cosmetics shop
+/// - ``FlowPointsModel`` — `@Observable` view model; `rewardsOffered` gates rewards (Q1)
+/// - ``ShopItemAction`` — buy / cannot afford / needs tier / balance unknown (no equip or owned)
+/// - ``ShopPurchaseOutcome`` — the one place the shop purchase's error codes are matched
+/// - ``EngagementRepository.readFlowPoints(forceRefresh:)`` — balance + ledger + rewards, with freshness
+/// - ``EngagementRepository.readShop(forceRefresh:)`` — the cosmetics catalogue, with freshness
+/// - ``EngagementRepository.purchaseShopItem(itemId:)`` — `POST /book/me/shop {itemId}`
+/// - ``EngagementRepository.redeemReward(rewardId:)`` — `POST /book/me/flow-points/redeem {rewardId}`
 ///
-/// Public API added in P5.5:
-/// - ``TierView`` — current tier, per-metric progress (loops/score/categories), tier-ladder mini-map
-/// - ``TierModel`` — `@Observable` view model; fires a one-per-tier `.tierUp` celebration
-/// - ``EngagementRepository.fetchTier(forceRefresh:)`` — detailed tier state from `POST /book/me/tier`
+/// Public API added in P5.5 (reworked W2-SURFACES):
+/// - ``TierView`` — current tier, the server's per-metric progress, the server's ladder
+/// - ``TierModel`` — `@Observable` view model; a per-account `.tierUp` celebration guard
+/// - ``EngagementRepository.readTier(forceRefresh:)`` — the tier body from `GET /book/me/tier`
+/// - ``EngagementRead`` / ``EngagementFreshness`` — a cached value's server time and source (CL-111)
 ///
 /// Public API added in P5.6:
 /// - ``JourneysListView`` — list of all available curated multi-book paths with gradient covers
