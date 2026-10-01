@@ -73,9 +73,11 @@ public actor DownloadManager: DownloadInfoProviding {
     /// Bytes the device can still take for this account's downloads, or `nil`
     /// when that cannot be read (then nothing is refused on it).
     let availableCapacity: @Sendable () -> Int64?
-    /// The book the audio player holds right now, which eviction never takes
-    /// (CL-088). Set when the account's scope activates.
-    var audioHeldBook: (@MainActor @Sendable () -> String?)?
+    /// The books the audio player holds right now (at most one; empty when it
+    /// holds none), which eviction never takes (CL-088). Set when the
+    /// account's scope activates. A set of book ids, not an optional string:
+    /// this is never an identity provider (WP-ID-01A).
+    var audioHeldBooks: (@MainActor @Sendable () -> Set<String>)?
     /// Whether the scope activated this manager, so a resume re-claims its
     /// background events and a pause lets them wait (CL-023).
     var isClaimingBackgroundEvents = false

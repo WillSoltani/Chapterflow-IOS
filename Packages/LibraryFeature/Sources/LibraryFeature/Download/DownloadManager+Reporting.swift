@@ -160,10 +160,10 @@ extension DownloadManager {
     /// and prune the stale browse cache (CL-136).
     public func activateForSession(
         userId: String,
-        audioHeldBook: @escaping @MainActor @Sendable () -> String?
+        audioHeldBooks: @escaping @MainActor @Sendable () -> Set<String>
     ) async {
         guard lifecycleState == .active else { return }
-        self.audioHeldBook = audioHeldBook
+        self.audioHeldBooks = audioHeldBooks
         isClaimingBackgroundEvents = true
         claimBackgroundEvents()
         await enforceStorageCap(userId: userId)
@@ -176,13 +176,13 @@ extension DownloadManager {
     @discardableResult
     func pruneStaleBrowseCache(userId: String, now: Date = Date()) async -> BrowseCachePruneResult? {
         guard lifecycleState == .active else { return nil }
-        let held = await audioHeldBook?()
+        let held = await audioHeldBooks?() ?? []
         let bg = BackgroundStore(modelContainer: container)
         do {
             return try await bg.pruneStaleBrowseCache(
                 userId: userId,
                 cachedBefore: now.addingTimeInterval(-BrowseCachePrune.timeToLive),
-                sparing: held.map { [$0] } ?? [],
+                sparing: held,
                 limit: BrowseCachePrune.batchLimit
             )
         } catch {
@@ -232,9 +232,9 @@ extension DownloadManager {
         }
         var remaining = inventory.reduce(Int64(0)) { $0 + $1.totalBytes }
         guard remaining > limitBytes else { return .withinLimit }
-        let held = await audioHeldBook?()
+        let held = await audioHeldBooks?() ?? []
         let evictable = inventory
-            .filter { $0.status == .downloaded && !hasRun(bookId: $0.bookId) && $0.bookId != held }
+            .filter { $0.status == .downloaded && !hasRun(bookId: $0.bookId) && !held.contains($0.bookId) }
             .sorted { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
         var evicted: [DownloadedBookInfo] = []
         for download in evictable {

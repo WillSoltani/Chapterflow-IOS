@@ -459,7 +459,7 @@ final class SessionPrivateGraph {
         apnsManager.start()
         // Background-session events, the held book, the storage cap (CL-023/088/087).
         await downloadManager.activateForSession(userId: context.accountID) { [weak player = audioPlayerModel] in
-            player?.plan?.bookId
+            player?.plan.map { [$0.bookId] } ?? []
         }
         await syncEngine.start(userId: context.accountID)
         await backgroundBroker.install(backgroundWork)

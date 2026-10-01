@@ -102,7 +102,7 @@ struct DownloadStorageCapTests {
         try await Self.seedOlderCompletedDownload(harness: harness)
         harness.preferences.downloadStorageLimitGB = Self.oneByteGB
 
-        await harness.manager.activateForSession(userId: Self.accountA) { nil }
+        await harness.manager.activateForSession(userId: Self.accountA) { [] }
 
         #expect(!harness.resources.downloadFileStore.exists(Self.olderSegmentKey), "activation left storage over the limit")
         #expect(await harness.manager.storedDownloads(userId: Self.accountA).isEmpty)
@@ -149,7 +149,7 @@ struct DownloadStorageCapTests {
         try await Self.seedOlderCompletedDownload(harness: harness)
         harness.preferences.downloadStorageLimitGB = Self.oneByteGB
 
-        await harness.manager.activateForSession(userId: Self.accountA) { Self.olderBookId }
+        await harness.manager.activateForSession(userId: Self.accountA) { [Self.olderBookId] }
 
         #expect(
             harness.resources.downloadFileStore.exists(Self.olderSegmentKey),
@@ -414,7 +414,7 @@ struct OfflineCachePruneTests {
         downloadedChapter.cachedAt = stale
         try context.save()
 
-        await harness.manager.activateForSession(userId: uid) { Self.listening }
+        await harness.manager.activateForSession(userId: uid) { [Self.listening] }
 
         let check = ModelContext(harness.resources.controller.container)
         let chapterBooks = Set(try check.fetch(FetchDescriptor<CachedChapter>()).map(\.bookId))
