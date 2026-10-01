@@ -361,7 +361,7 @@ extension JourneyCatalogItem {
                              cover: Cover(emoji: "🎯", color: "#5E2E2E"),
                              reason: "Choose fewer, better things to focus on.", order: 2),
         ],
-        completionBadge: JourneyBadge(badgeId: "journey-productivity", name: "Productivity Master", icon: "🏆"),
+        completionBadge: JourneyBadge(badgeId: "journey-productivity", name: "Productivity Master", icon: "trophy"),
         bonusFlowPoints: 500,
         gradient: JourneyGradient(startColor: "#1A3B6E", endColor: "#2E5E2E")
     )
@@ -374,11 +374,11 @@ extension JourneysRepository {
         let journey = JourneyCatalogItem.preview
         let userJourney = UserJourney(
             journeyId: journey.journeyId,
-            currentBookIndex: 1,
-            completedBookIds: ["deep-work"],
-            isCompleted: false,
-            startedAt: "2026-06-01T10:00:00Z",
-            completedAt: nil
+            progress: JourneyProgress(
+                currentBookIndex: 1, completedBookIds: ["deep-work"],
+                startedAt: "2026-06-01T10:00:00.000Z", completedAt: nil
+            ),
+            books: journey.books
         )
         let client = PreviewAPIClient { endpoint in
             if endpoint.path == "/book/books/journeys" {
@@ -399,17 +399,20 @@ extension JourneysRepository {
                 return try JSONCoding.encoder.encode(JourneysListResponse(journeys: [journey]))
             }
             if endpoint.path.hasPrefix("/book/me/journeys/"), endpoint.method == .post {
-                let userJourney = UserJourney(
+                let started = UserJourney(
                     journeyId: journey.journeyId,
-                    currentBookIndex: 0,
-                    completedBookIds: [],
-                    isCompleted: false,
-                    startedAt: "2026-07-03T10:00:00Z",
-                    completedAt: nil
+                    progress: JourneyProgress(
+                        currentBookIndex: 0, completedBookIds: [],
+                        startedAt: "2026-07-03T10:00:00.000Z", completedAt: nil
+                    )
                 )
-                return try JSONCoding.encoder.encode(UserJourneyResponse(journey: userJourney))
+                return try JSONCoding.encoder.encode(UserJourneyResponse(journey: started, started: true))
             }
-            // Unenrolled: 404
+            if endpoint.path.hasPrefix("/book/me/journeys/") {
+                // Not started: the detail carries no `progress`.
+                let detail = UserJourney(journeyId: journey.journeyId, progress: nil, books: journey.books)
+                return try JSONCoding.encoder.encode(UserJourneyResponse(journey: detail))
+            }
             throw AppError.notFound
         }
         return JourneysRepository(apiClient: client, modelContainer: nil)
@@ -420,7 +423,7 @@ extension JourneysRepository {
 
 extension JourneysModel {
     @MainActor static var preview: JourneysModel {
-        JourneysModel(repository: .preview)
+        JourneysModel(repository: .preview, celebrationPresenter: CelebrationPresenter())
     }
 }
 
@@ -523,7 +526,7 @@ extension ScenarioRepository {
                 return try JSONCoding.encoder.encode(resp)
             }
             if endpoint.path.hasSuffix("/scenarios") && endpoint.method == .post {
-                return try JSONCoding.encoder.encode(ScenarioResponse(scenario: previewScenario))
+                return try JSONCoding.encoder.encode(ScenarioResponse(submission: previewScenario, points: 140))
             }
             throw AppError.notFound
         }

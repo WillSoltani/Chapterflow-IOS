@@ -5210,24 +5210,12 @@ def _scenario_outbox_witness(
     producer_source_path: str,
     type_index: Mapping[str, Sequence[tuple[str, str, str]]],
 ) -> dict:
-    enqueue = _function_region_in_scope(
-        source,
-        "enqueueUpload",
-        "ScenarioRepository.enqueueUpload",
-    )
     submit = _function_region_in_scope(
         source,
         "submitScenario",
         "ScenarioRepository.submitScenario",
     )
-    return {
-        "enqueueParameters": _canonical_swift_tokens(enqueue[:enqueue.find("{")]),
-        "bodyPersistenceGuard": _guard_binding_witness(
-            enqueue,
-            ("body", "json"),
-            "ScenarioRepository.enqueueUpload body persistence guard",
-        ),
-        "ticketCalls": _call_witnesses(enqueue, (r"PendingScenarioUpload",)),
+    witness = {
         "enqueueCalls": _call_witnesses(submit, (r"enqueueUpload",)),
         "submitEndpointCalls": _call_witnesses(
             submit,
@@ -5240,6 +5228,37 @@ def _scenario_outbox_witness(
             type_index=type_index,
         ),
     }
+    if not _has_function_in_scope(source, "enqueueUpload"):
+        # W2-SURFACES (CL-109): the outbox has no producer. submitScenario no
+        # longer enqueues and no ticket is constructed anywhere in the file, so
+        # the witness records exactly that; a re-added ticket write changes it.
+        witness["enqueueParameters"] = None
+        witness["bodyPersistenceGuard"] = None
+        witness["ticketCalls"] = _call_witnesses(source, (r"PendingScenarioUpload",))
+        return witness
+    enqueue = _function_region_in_scope(
+        source,
+        "enqueueUpload",
+        "ScenarioRepository.enqueueUpload",
+    )
+    witness["enqueueParameters"] = _canonical_swift_tokens(enqueue[:enqueue.find("{")])
+    witness["bodyPersistenceGuard"] = _guard_binding_witness(
+        enqueue,
+        ("body", "json"),
+        "ScenarioRepository.enqueueUpload body persistence guard",
+    )
+    witness["ticketCalls"] = _call_witnesses(enqueue, (r"PendingScenarioUpload",))
+    return witness
+
+
+def _has_function_in_scope(scope: str, function_symbol: str) -> bool:
+    pattern = re.compile(
+        rf"^\s*(?:(?:public|private|internal|fileprivate|package)\s+)?"
+        rf"(?:nonisolated\s+)?func\s+{re.escape(function_symbol)}"
+        r"(?:<[^>{}]*>)?\s*\(",
+        re.MULTILINE,
+    )
+    return pattern.search(inventory._swift_code_projection(scope)) is not None
 
 
 def _request_assignment_witnesses(source: str) -> list[str]:

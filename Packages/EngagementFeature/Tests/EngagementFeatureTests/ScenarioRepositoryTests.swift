@@ -3,6 +3,8 @@ import Foundation
 @testable import EngagementFeature
 import Models
 import Networking
+import SwiftData
+import Persistence
 import CoreKit
 
 // MARK: - Shared body helpers
@@ -101,31 +103,35 @@ struct ScenarioRepositoryTests {
         let result = try await repo.submitScenario(
             bookId: "atomic-habits",
             chapterNumber: 3,
-            body: makeBody(),
-            scope: .work
+            body: makeBody()
         )
 
-        #expect(result.status == .pending)
-        #expect(result.title == "New scenario") // preview stub returns this title
+        guard case .accepted(let submission) = result else {
+            Issue.record("Expected the server's submission, got \(result)")
+            return
+        }
+        #expect(submission.status == .pending)
+        #expect(submission.title == "New scenario") // preview stub returns this title
     }
 
-    @Test("submitScenario offline creates local placeholder")
+    @Test("submitScenario offline throws and creates no local placeholder")
     func submitScenarioOfflineCreatesLocal() async throws {
         let client = MockAPIClient()
         await client.setDefault(.failure(AppError.offline))
         let repo = ScenarioRepository(apiClient: client, modelContainer: nil)
 
-        let result = try await repo.submitScenario(
-            bookId: "book-1",
-            chapterNumber: 1,
-            body: makeBody(title: "Offline Title", scope: "personal"),
-            scope: .personal
-        )
-
-        #expect(result.id.hasPrefix("local-"))
-        #expect(result.status == .pending)
-        #expect(result.pointsAwarded == nil)
-        #expect(result.scope == .personal)
+        do {
+            _ = try await repo.submitScenario(
+                bookId: "book-1",
+                chapterNumber: 1,
+                body: makeBody(title: "Offline Title", scope: "personal")
+            )
+            Issue.record("An offline submit must not be reported as submitted")
+        } catch AppError.offline {
+            // Expected: the outcome is unknown and nothing is queued.
+        }
+        let recorded = await client.recordedEndpoints
+        #expect(recorded.count == 1) // one attempt, no automatic retry
     }
 
     @Test("submitScenario offline never grants points")
@@ -134,22 +140,25 @@ struct ScenarioRepositoryTests {
         await client.setDefault(.failure(AppError.offline))
         let repo = ScenarioRepository(apiClient: client, modelContainer: nil)
 
-        let result = try await repo.submitScenario(
-            bookId: "book-1",
-            chapterNumber: 1,
-            body: makeBody(),
-            scope: .work
-        )
-
-        #expect(result.pointsAwarded == nil)
-        #expect(result.status == .pending)
+        let result = try? await repo.submitScenario(bookId: "book-1", chapterNumber: 1, body: makeBody())
+        #expect(result == nil) // no placeholder, so no points either
     }
 
-    @Test("pendingUploadCount returns 0 with no container")
-    func pendingCountNoContainer() async {
-        let repo = ScenarioRepository(apiClient: MockAPIClient(), modelContainer: nil)
-        let count = await repo.pendingUploadCount()
-        #expect(count == 0)
+    @Test("an offline submit writes no outbox row, even with a real store")
+    func offlineScenarioSubmitFailsAndWritesNoOutboxRow() async throws {
+        let container = try PersistenceController(storage: .inMemory).container
+        let client = MockAPIClient()
+        await client.setDefault(.failure(AppError.offline))
+        let repo = ScenarioRepository(apiClient: client, modelContainer: container)
+
+        do {
+            _ = try await repo.submitScenario(bookId: "book-1", chapterNumber: 1, body: makeBody())
+            Issue.record("An offline submit must not be reported as submitted")
+        } catch AppError.offline {}
+
+        let context = ModelContext(container)
+        #expect(try context.fetchCount(FetchDescriptor<PendingScenarioUpload>()) == 0)
+        #expect(try context.fetchCount(FetchDescriptor<PendingCommitmentUpload>()) == 0)
     }
 
     @Test("invalidateAll clears cache")
@@ -399,12 +408,15 @@ struct ScenariosModelTests {
             bookId: "book-1",
             chapterNumber: 1
         )
+        // Within the route's bounds (scenarios/route.ts:167-184).
         model.title = "My Title"
-        model.scenario = "My scenario"
-        model.whatToDo = "My action"
-        model.whyItMatters = "My reason"
+        model.scenario = "When my coffee brews each morning I open the book."
+        model.whatToDo = "Read one page while I wait."
+        model.whyItMatters = "It anchors a habit I keep."
         model.selectedScope = .work
         #expect(model.isFormValid)
+        model.scenario = "Too short to be a scenario."
+        #expect(!model.isFormValid)
     }
 
     @Test("isTitleOverLimit flags correctly at limit+1")

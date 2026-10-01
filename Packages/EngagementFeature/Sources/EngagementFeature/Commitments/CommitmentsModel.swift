@@ -2,6 +2,59 @@ import Foundation
 import Observation
 import CoreKit
 import Models
+import Networking
+
+// MARK: - CommitmentDraft
+
+/// What the create form holds for one chapter. It reaches the wire as
+/// `ifThenPlan` by ``CommitmentPlan``'s one composition rule.
+public struct CommitmentDraft: Equatable, Sendable {
+    public let bookId: String
+    public let chapterNumber: Int
+    public var trigger: String
+    public var action: String
+    public var followUpDays: Int
+
+    public init(bookId: String, chapterNumber: Int, trigger: String = "", action: String = "", followUpDays: Int = 7) {
+        self.bookId = bookId
+        self.chapterNumber = chapterNumber
+        self.trigger = trigger
+        self.action = action
+        self.followUpDays = followUpDays
+    }
+
+    /// The plan exactly as it will be sent.
+    public var plan: CommitmentPlan { CommitmentPlan(trigger: trigger, action: action) }
+
+    /// Both parts written, the composed plan inside the route's bounds, and a
+    /// real chapter. Over-length is refused here, never truncated.
+    public var isSendable: Bool {
+        !trigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && plan.check == .ok
+            && chapterNumber >= 1
+            && CommitmentPlan.followUpChoices.contains(followUpDays)
+    }
+}
+
+extension CommitmentPlan {
+    /// The route's follow-up choices (`route.ts:30`).
+    static let followUpChoices = [3, 7]
+}
+
+// MARK: - CommitmentWriteResult
+
+/// The honest result of a commitment write, for the form to show.
+public enum CommitmentWriteResult: Equatable, Sendable {
+    /// The server confirmed the write; the commitment is the server's.
+    case saved(Commitment)
+    /// Nothing reached the server: "not saved — you're offline". Keep the draft.
+    case notSavedOffline
+    /// The route refused (its code's own meaning).
+    case refused(CommitmentWriteRefusal)
+    /// Any other failure; nothing is claimed saved.
+    case failed(message: String)
+}
 
 // MARK: - CommitmentsModel
 
@@ -28,10 +81,22 @@ public final class CommitmentsModel {
 
     private let repository: CommitmentRepository
 
+    /// The last create attempt that did not get a confirmed answer. Its key is
+    /// reused only when exactly that draft is sent again (a retry of the same
+    /// attempt); any edit starts a new attempt with a new key.
+    private var unconfirmedAttempt: (draft: CommitmentDraft, key: String)?
+    private let makeKey: @Sendable () -> String
+
     // MARK: Init
 
     public init(repository: CommitmentRepository) {
         self.repository = repository
+        self.makeKey = { UUID().uuidString }
+    }
+
+    init(repository: CommitmentRepository, makeKey: @escaping @Sendable () -> String) {
+        self.repository = repository
+        self.makeKey = makeKey
     }
 
     // MARK: - Load
@@ -47,57 +112,95 @@ public final class CommitmentsModel {
 
     // MARK: - Create
 
-    /// Returns the newly created commitment, or throws on failure.
-    public func createCommitment(
-        bookId: String,
-        chapterId: String,
-        ifStatement: String,
-        thenStatement: String,
-        followUpDays: Int
-    ) async throws -> Commitment {
+    /// Sends `draft` once. The list is re-read from the server afterwards.
+    public func create(_ draft: CommitmentDraft) async -> CommitmentWriteResult {
+        guard draft.isSendable else {
+            return .failed(message: "Write both parts of the plan, 10 to 500 characters in all.")
+        }
         isCreating = true
         defer { isCreating = false }
-        let commitment = try await repository.createCommitment(
-            bookId: bookId,
-            chapterId: chapterId,
-            ifStatement: ifStatement,
-            thenStatement: thenStatement,
-            followUpDays: followUpDays
-        )
-        // Refresh the list so the new item appears immediately.
-        await fetchCommitments(forceRefresh: true)
-        return commitment
+        let key: String
+        if let attempt = unconfirmedAttempt, attempt.draft == draft {
+            key = attempt.key
+        } else {
+            key = makeKey()
+        }
+        do {
+            let commitment = try await repository.createCommitment(
+                bookId: draft.bookId,
+                chapterNumber: draft.chapterNumber,
+                ifThenPlan: draft.plan.text,
+                followUpDays: draft.followUpDays,
+                idempotencyKey: key
+            )
+            unconfirmedAttempt = nil
+            await fetchCommitments(forceRefresh: true)
+            return .saved(commitment)
+        } catch let refusal as CommitmentWriteRefusal {
+            unconfirmedAttempt = nil
+            if refusal == .alreadyExists { await fetchCommitments(forceRefresh: true) }
+            return .refused(refusal)
+        } catch AppError.offline {
+            unconfirmedAttempt = (draft, key)
+            return .notSavedOffline
+        } catch {
+            // The outcome is unknown: a retry of this same draft reuses the key.
+            unconfirmedAttempt = (draft, key)
+            return .failed(message: (error as? AppError)?.errorDescription ?? "Couldn't save the commitment.")
+        }
     }
 
-    // MARK: - Reflect
+    // MARK: - Follow-up
 
-    /// Submits a reflection for a commitment's follow-up. Returns the updated commitment.
-    public func submitReflection(
+    /// Completes (`reflection`, optional `outcome`) or skips a commitment.
+    public func followUp(
         commitmentId: String,
-        reflection: String,
-        outcome: CommitmentOutcome
-    ) async throws -> Commitment {
+        action: CommitmentFollowUpAction,
+        reflection: String? = nil,
+        outcome: CommitmentOutcome? = nil
+    ) async -> CommitmentWriteResult {
         isSubmittingReflection = true
         defer { isSubmittingReflection = false }
-        let updated = try await repository.submitReflection(
-            commitmentId: commitmentId,
-            reflection: reflection,
-            outcome: outcome
-        )
-        await fetchCommitments(forceRefresh: true)
-        return updated
+        do {
+            let response = try await repository.followUp(
+                commitmentId: commitmentId, action: action, reflection: reflection, outcome: outcome
+            )
+            await fetchCommitments(forceRefresh: true)
+            return .saved(response.commitment)
+        } catch let refusal as CommitmentWriteRefusal {
+            await fetchCommitments(forceRefresh: true)
+            return .refused(refusal)
+        } catch AppError.offline {
+            return .notSavedOffline
+        } catch {
+            return .failed(message: (error as? AppError)?.errorDescription ?? "Couldn't save your follow-up.")
+        }
     }
 
     // MARK: - Accessors
+
+    /// One commitment, derived from the loaded list (there is no item GET).
+    public func commitment(id: String) -> Commitment? {
+        guard case .loaded(let all) = loadState else { return nil }
+        return all.first { $0.id == id }
+    }
 
     public var activeCommitments: [Commitment] {
         guard case .loaded(let all) = loadState else { return [] }
         return all.filter { $0.status == .active }
     }
 
+    /// The server's `completed` commitments.
     public var doneCommitments: [Commitment] {
         guard case .loaded(let all) = loadState else { return [] }
         return all.filter { $0.status == .done }
+    }
+
+    /// Every commitment that is not active (completed, skipped, expired, or a
+    /// status this client does not know), each shown with its own status.
+    public var pastCommitments: [Commitment] {
+        guard case .loaded(let all) = loadState else { return [] }
+        return all.filter { $0.status != .active }
     }
 
     /// Commitments whose follow-up date has passed and are still active.
@@ -106,10 +209,15 @@ public final class CommitmentsModel {
         return activeCommitments.filter { $0.followUpDate <= now }
     }
 
+    /// The active commitment for a chapter, if the server lists one.
+    public func activeCommitment(bookId: String, chapterNumber: Int) -> Commitment? {
+        activeCommitments.first { $0.bookId == bookId && $0.chapterNumber == chapterNumber }
+    }
+
     // MARK: - Private
 
     private func fetchCommitments(forceRefresh: Bool = false) async {
-        if !forceRefresh {
+        if !forceRefresh, case .idle = loadState {
             loadState = .loading
         }
         do {

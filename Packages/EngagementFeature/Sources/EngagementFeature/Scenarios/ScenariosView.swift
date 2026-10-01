@@ -9,7 +9,9 @@ import CoreKit
 ///
 /// Shows:
 /// - My submitted scenarios with moderation status and points
-/// - Community approved scenarios as inspiration (when server exposes them)
+/// - Community approved scenarios as inspiration — only when the shell injected
+///   a working Report action (``CommunityScenarioReportAction``); otherwise no
+///   community section is drawn at all
 /// - A compose button to write a new scenario
 ///
 /// Points and status are server-authoritative and reflected directly from the
@@ -17,11 +19,13 @@ import CoreKit
 public struct ScenariosView: View {
 
     private let model: ScenariosModel
+    private let reportAction: CommunityScenarioReportAction?
     @State private var isComposing: Bool = false
     @State private var selectedScenario: UserScenario?
 
-    public init(model: ScenariosModel) {
+    public init(model: ScenariosModel, reportAction: CommunityScenarioReportAction? = nil) {
         self.model = model
+        self.reportAction = reportAction
     }
 
     public var body: some View {
@@ -43,7 +47,7 @@ public struct ScenariosView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    model.resetForm()
+                    // The draft is kept until the server accepts it.
                     isComposing = true
                 } label: {
                     Image(systemName: "square.and.pencil")
@@ -93,13 +97,10 @@ public struct ScenariosView: View {
     @ViewBuilder
     private var loadedContent: some View {
         List {
-            if model.pendingCount > 0 {
-                pendingBanner
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .padding(.bottom, .cfSpacing8)
-            }
+            submitResultBanner
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
 
             // My scenarios
             Section {
@@ -127,12 +128,14 @@ public struct ScenariosView: View {
                     .tracking(0.5)
             }
 
-            // Community scenarios (only if server returns them)
-            if !model.communityScenarios.isEmpty {
+            // Community scenarios: only with a working Report control.
+            if let reportAction, let rows = model.communityRows(reportAction: reportAction), !rows.isEmpty {
                 Section {
                     ForEach(model.communityScenarios) { scenario in
-                        CommunityScenarioRow(scenario: scenario)
-                            .listRowBackground(Color.cfSecondaryBackground)
+                        CommunityScenarioRow(scenario: scenario) {
+                            reportAction(CommunityScenarioReportTarget(scenario: scenario))
+                        }
+                        .listRowBackground(Color.cfSecondaryBackground)
                     }
                 } header: {
                     Text("From the Community")
@@ -151,21 +154,36 @@ public struct ScenariosView: View {
         .scrollContentBackground(.hidden)
     }
 
-    // MARK: Pending outbox banner
+    // MARK: Submit result
 
-    private var pendingBanner: some View {
-        HStack(spacing: .cfSpacing10) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.cfAccent)
-            Text("\(model.pendingCount) submission\(model.pendingCount == 1 ? "" : "s") will sync when online")
+    /// The server's answer to the last submit: its status, or "details
+    /// unavailable" while the list is refetched.
+    @ViewBuilder
+    private var submitResultBanner: some View {
+        switch model.submitState {
+        case .accepted(let submission):
+            HStack(spacing: .cfSpacing8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.cfAccent)
+                    .accessibilityHidden(true)
+                Text("Submitted")
+                    .font(.cfSubheadline)
+                    .foregroundStyle(Color.cfLabel)
+                Spacer()
+                ScenarioStatusBadge(status: submission.status, pointsAwarded: submission.pointsAwarded)
+            }
+            .padding(.horizontal, .cfSpacing16)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("scenario.submit.result")
+        case .acceptedDetailsUnavailable:
+            Text("Submitted — details unavailable. Pull to refresh to see its status.")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
-            Spacer()
+                .padding(.horizontal, .cfSpacing16)
+                .accessibilityIdentifier("scenario.submit.result")
+        case .idle, .submitting, .mayHaveBeenSubmitted, .refused, .failed:
+            EmptyView()
         }
-        .padding(.cfSpacing12)
-        .background(Color.cfAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: .cfRadius10))
-        .padding(.horizontal, .cfSpacing16)
     }
 
     // MARK: Empty state
@@ -180,14 +198,13 @@ public struct ScenariosView: View {
                 Text("No scenarios yet")
                     .font(.cfBody.weight(.semibold))
                     .foregroundStyle(Color.cfLabel)
-                Text("Write your first real-world application for this chapter and earn Flow Points when it's approved.")
+                Text("Write your first real-world application for this chapter and earn Insight Points when it's approved.")
                     .font(.cfSubheadline)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)
             }
 
             Button {
-                model.resetForm()
                 isComposing = true
             } label: {
                 Text("Write a Scenario")
@@ -227,6 +244,7 @@ public struct ScenariosView: View {
 /// A row showing an approved community scenario as inspiration.
 private struct CommunityScenarioRow: View {
     let scenario: CommunityScenario
+    let onReport: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
@@ -247,9 +265,16 @@ private struct CommunityScenarioRow: View {
                     .font(.cfCaption2)
                     .foregroundStyle(Color.cfTertiaryLabel)
             }
+            // A visible control (not a gesture): reports this row to moderation.
+            Button(role: .destructive, action: onReport) {
+                Label("Report", systemImage: "flag")
+                    .font(.cfCaption)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Report this scenario")
         }
         .padding(.vertical, .cfSpacing4)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private var scopeTag: some View {
@@ -275,6 +300,4 @@ private struct CommunityScenarioRow: View {
 
 private extension CGFloat {
     static let cfSpacing6: CGFloat = 6
-    static let cfSpacing10: CGFloat = 10
-    static let cfRadius10: CGFloat = 10
 }

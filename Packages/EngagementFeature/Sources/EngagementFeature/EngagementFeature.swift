@@ -42,10 +42,13 @@
 /// Public API added in P5.6:
 /// - ``JourneysListView`` — list of all available curated multi-book paths with gradient covers
 /// - ``JourneyDetailView`` — ordered book sequence, user progress, and Start/Continue action
-/// - ``JourneysModel`` — `@Observable` view model for the journey catalog
+/// - ``JourneysModel`` — `@Observable` view model for the journey catalog; owns one
+///   ``JourneyDetailModel`` per journey
 /// - ``JourneyDetailModel`` — `@Observable` view model for a single journey's progress
+///   ("not started" is the server's absent `progress`, never an error)
 /// - ``JourneysRepository`` — data layer for `GET /book/books/journeys`,
-///   `GET /book/me/journeys/{id}`, `POST /book/me/journeys/{id}/start`
+///   `GET /book/me/journeys/{id}`, `POST /book/me/journeys/{id}/start` (409
+///   `already_started` re-reads; 400 `max_journeys` is a ``JourneyStartRefusal``)
 ///
 /// Public API added in P5.9:
 /// - ``ReviewsView`` — hub: due-count hero, start session CTA, pending/held grade badges
@@ -71,7 +74,8 @@
 ///   anchored to server time (via HTTP `Date` header offset) and routes completion through
 ///   ``CelebrationPresenter``
 /// - ``SeasonalEventRepository`` — actor-based data layer for `GET /book/events/active`,
-///   `POST /book/me/events/{id}/join`, `GET|POST /book/me/events/{id}/progress`
+///   `POST /book/me/events/{id}/join`, `GET /book/me/events/{id}/progress` (404 = not
+///   joined). There is no progress POST: event progress is server-derived (OD-07)
 ///
 /// Public API added in P5.8:
 /// - ``NotebookView`` — searchable, tag-filterable notebook; pushed from the
@@ -90,8 +94,10 @@
 /// - ``CreateCommitmentView`` — modal sheet for composing a new if-then plan with 3/7-day follow-up
 /// - ``CommitmentReflectionView`` — follow-up modal: outcome selection + free-text reflection
 /// - ``CommitmentsModel`` — `@Observable` view model owning load/create/reflect lifecycle
-/// - ``CommitmentRepository`` — actor; GET|POST /book/me/commitments, GET|PATCH /{id};
-///   schedules UNCalendarNotificationTrigger for follow-up; offline outbox via PendingCommitmentUpload
+/// - ``CommitmentRepository`` — actor; GET|POST /book/me/commitments, PATCH /{id} (a
+///   detail is derived from the list: there is no item GET); schedules
+///   UNCalendarNotificationTrigger for a server-confirmed commitment's follow-up. No
+///   offline queue: an offline write fails and the form keeps the draft (CL-109)
 ///
 /// Public API added in P5.11:
 /// - ``ScenariosView`` — hub: my past submissions (status + points), community inspiration
@@ -100,8 +106,9 @@
 /// - ``ScenarioRow`` — list row for a user scenario with scope tag and status badge
 /// - ``ScenarioStatusBadge`` — pill badge conveying pending/approved/rejected + points
 /// - ``ScenariosModel`` — `@Observable` view model; owns fetch, validation, submit lifecycle
-/// - ``ScenarioRepository`` — actor; GET|POST /book/me/books/{bookId}/chapters/{n}/scenarios;
-///   offline outbox via PendingScenarioUpload; syncPendingUploads() for reconnect sync
+/// - ``ScenarioRepository`` — actor; GET|POST /book/me/books/{bookId}/chapters/{n}/scenarios.
+///   A submit is sent once, never queued or auto-retried; `syncPendingUploads()` is an
+///   inert drainer with no production producer (CL-109)
 ///
 /// Public API added in P5.13:
 /// - ``DailyGoalView`` — today's progress ring, seven-day habit week view, nudge message,

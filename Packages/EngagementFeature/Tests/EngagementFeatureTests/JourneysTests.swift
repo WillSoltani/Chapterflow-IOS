@@ -4,6 +4,7 @@ import Foundation
 import Models
 import CoreKit
 import Networking
+import Persistence
 
 // MARK: - JourneysRepository tests
 
@@ -35,12 +36,10 @@ struct JourneysRepositoryTests {
     }
 
     private static func makeUserJourney(id: String = "j-1", completed: Bool = false) -> UserJourney {
-        UserJourney(
-            journeyId: id,
+        startedJourney(
+            id: id,
             currentBookIndex: completed ? 2 : 0,
             completedBookIds: completed ? ["b-1", "b-2"] : [],
-            isCompleted: completed,
-            startedAt: "2026-06-01T10:00:00Z",
             completedAt: completed ? "2026-07-01T10:00:00Z" : nil
         )
     }
@@ -104,7 +103,7 @@ struct JourneysRepositoryTests {
         #expect(!result.isCompleted)
     }
 
-    @Test("fetchUserJourney propagates notFound for unenrolled user")
+    @Test("fetchUserJourney propagates notFound for a journey the server does not have")
     func fetchUserJourneyNotFound() async throws {
         let client = OfflineTestClient(error: .notFound)
         let sut = JourneysRepository(apiClient: client)
@@ -191,17 +190,32 @@ struct JourneyDetailModelTests {
         #expect(model.activeBook == nil)
     }
 
-    @Test("refresh sets notStarted on 404")
-    func refreshSetsNotStartedOn404() async throws {
-        let repo = JourneysRepository(apiClient: OfflineTestClient(error: .notFound))
+    @Test("a detail without progress is 'not started', not an error; a 404 is an error")
+    func notStartedIsTheServersAnswerAnd404IsAnError() async throws {
+        let notStarted = UserJourney(journeyId: "j-1", progress: nil)
+        let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: notStarted))
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
             repository: repo,
             celebrationPresenter: CelebrationPresenter()
         )
         await model.refresh()
-        if case .notStarted = model.loadState { } else {
-            Issue.record("Expected .notStarted, got \(model.loadState)")
+        if case .loaded(let journey) = model.loadState {
+            #expect(!journey.isStarted)
+        } else {
+            Issue.record("Expected .loaded(not started), got \(model.loadState)")
+        }
+        #expect(!model.isEnrolled)
+        #expect(model.activeBook == nil)
+
+        let missing = JourneyDetailModel(
+            journey: Self.makeJourney(),
+            repository: JourneysRepository(apiClient: OfflineTestClient(error: .notFound)),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        await missing.refresh()
+        if case .error(.notFound) = missing.loadState { } else {
+            Issue.record("Expected .error(.notFound), got \(missing.loadState)")
         }
     }
 
@@ -221,11 +235,7 @@ struct JourneyDetailModelTests {
 
     @Test("activeBook returns entry at currentBookIndex")
     func activeBookReturnsCorrectEntry() async throws {
-        let uj = UserJourney(
-            journeyId: "j-1", currentBookIndex: 1,
-            completedBookIds: ["b-1"], isCompleted: false,
-            startedAt: nil, completedAt: nil
-        )
+        let uj = startedJourney(currentBookIndex: 1, completedBookIds: ["b-1"])
         let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj))
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
@@ -238,11 +248,7 @@ struct JourneyDetailModelTests {
 
     @Test("progressFraction is 0.5 when one of two books completed")
     func progressFractionHalfDone() async throws {
-        let uj = UserJourney(
-            journeyId: "j-1", currentBookIndex: 1,
-            completedBookIds: ["b-1"], isCompleted: false,
-            startedAt: nil, completedAt: nil
-        )
+        let uj = startedJourney(currentBookIndex: 1, completedBookIds: ["b-1"])
         let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj))
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
@@ -255,11 +261,7 @@ struct JourneyDetailModelTests {
 
     @Test("completedBookIds reflects server state")
     func completedBookIdsMatchServer() async throws {
-        let uj = UserJourney(
-            journeyId: "j-1", currentBookIndex: 1,
-            completedBookIds: ["b-1"], isCompleted: false,
-            startedAt: nil, completedAt: nil
-        )
+        let uj = startedJourney(currentBookIndex: 1, completedBookIds: ["b-1"])
         let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj))
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
@@ -272,19 +274,17 @@ struct JourneyDetailModelTests {
 
     @Test("completion celebration fires on first completed load")
     func completionCelebrationFiresOnce() async throws {
-        let uj = UserJourney(
-            journeyId: "j-1", currentBookIndex: 2,
-            completedBookIds: ["b-1", "b-2"], isCompleted: true,
-            startedAt: nil, completedAt: "2026-07-03T00:00:00Z"
+        let uj = startedJourney(
+            currentBookIndex: 2, completedBookIds: ["b-1", "b-2"], completedAt: "2026-07-03T00:00:00Z"
         )
         let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj))
         let presenter = CelebrationPresenter()
-        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
             repository: repo,
             celebrationPresenter: presenter,
-            userDefaults: defaults
+            celebrationStore: accountStore("a"),
+            accountKey: "a"
         )
         await model.refresh()
         #expect(model.isCompleted)
@@ -299,21 +299,20 @@ struct JourneyDetailModelTests {
 
     @Test("completion celebration does not fire when already seen")
     func completionCelebrationSkippedWhenSeen() async throws {
-        let uj = UserJourney(
-            journeyId: "j-1", currentBookIndex: 2,
-            completedBookIds: ["b-1", "b-2"], isCompleted: true,
-            startedAt: nil, completedAt: "2026-07-03T00:00:00Z"
+        let uj = startedJourney(
+            currentBookIndex: 2, completedBookIds: ["b-1", "b-2"], completedAt: "2026-07-03T00:00:00Z"
         )
         let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj))
         let presenter = CelebrationPresenter()
-        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
-        // Pre-seed to simulate that celebration already fired once
-        defaults.set(true, forKey: "com.chapterflow.journey.completion.j-1")
+        let store = accountStore("a")
+        // Pre-seed to simulate that this account's celebration already fired once
+        try store.set(true, forKey: JourneyDetailModel.celebrationKey(account: "a", journeyId: "j-1"))
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
             repository: repo,
             celebrationPresenter: presenter,
-            userDefaults: defaults
+            celebrationStore: store,
+            accountKey: "a"
         )
         await model.refresh()
         #expect(model.isCompleted)
@@ -321,13 +320,31 @@ struct JourneyDetailModelTests {
         #expect(presenter.currentEvent == nil)
     }
 
+    @Test("another account's celebration record never suppresses this account's")
+    func completionCelebrationGuardIsPerAccount() async throws {
+        let uj = startedJourney(
+            currentBookIndex: 2, completedBookIds: ["b-1", "b-2"], completedAt: "2026-07-03T00:00:00Z"
+        )
+        let defaults = UserDefaults(suiteName: "journey-celebration.\(UUID().uuidString)")!
+        let storeA = KeyValueStore(defaults: defaults, keyPrefix: "account.a.")
+        try storeA.set(true, forKey: JourneyDetailModel.celebrationKey(account: "a", journeyId: "j-1"))
+        let presenter = CelebrationPresenter()
+        let model = JourneyDetailModel(
+            journey: Self.makeJourney(),
+            repository: JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj)),
+            celebrationPresenter: presenter,
+            celebrationStore: KeyValueStore(defaults: defaults, keyPrefix: "account.b."),
+            accountKey: "b"
+        )
+        await model.refresh()
+        if case .journeyComplete = presenter.currentEvent { } else {
+            Issue.record("Account B's first completed load must celebrate, got \(String(describing: presenter.currentEvent))")
+        }
+    }
+
     @Test("isCompleted false for in-progress journey")
     func isCompletedFalseForInProgress() async throws {
-        let uj = UserJourney(
-            journeyId: "j-1", currentBookIndex: 0,
-            completedBookIds: [], isCompleted: false,
-            startedAt: nil, completedAt: nil
-        )
+        let uj = startedJourney(currentBookIndex: 0, completedBookIds: [])
         let repo = JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj))
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
@@ -340,6 +357,27 @@ struct JourneyDetailModelTests {
 }
 
 // MARK: - Test helpers
+
+private func startedJourney(
+    id: String = "j-1",
+    currentBookIndex: Int,
+    completedBookIds: [String],
+    completedAt: String? = nil
+) -> UserJourney {
+    UserJourney(
+        journeyId: id,
+        progress: JourneyProgress(
+            currentBookIndex: currentBookIndex,
+            completedBookIds: completedBookIds,
+            startedAt: "2026-06-01T10:00:00Z",
+            completedAt: completedAt
+        )
+    )
+}
+
+private func accountStore(_ account: String) -> KeyValueStore {
+    KeyValueStore(defaults: UserDefaults(suiteName: "journey.\(UUID().uuidString)")!, keyPrefix: "account.\(account).")
+}
 
 /// Happy-path API client that returns canned journeys catalog and/or user journey.
 private actor JourneysTestClient: APIClientProtocol {

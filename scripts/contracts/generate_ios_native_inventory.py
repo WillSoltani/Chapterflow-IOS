@@ -64,11 +64,25 @@ GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
 # ({"rewardId"} replacing {"itemId","action"}) are not part of the records;
 # W8-CONTRACT-REPIN registers the operation and the corrected request fixtures.
 #
+# 84 -> 82 operations, 94 -> 92 producers, matrix rows unchanged at 29
+# (W2-SURFACES stage 2, 2026-10-01, CL-044 / the CL-065 client halves, OD-07):
+# Endpoints.getCommitment (GET /book/me/commitments/{id}: the deployed route
+# exports PATCH only) and Endpoints.postEventProgress (POST
+# /book/me/events/{id}/progress: the route is GET-only and event progress is
+# server-derived) were deleted with their records commitment.get:getcommitment
+# and event-progress.post:posteventprogress. Each was the only producer of its
+# operation, so operations and producers each move by two; the commitments row
+# keeps commitments.get, commitment.post and commitment.patch, and
+# event-progress.post had no matrix row. The commitment.post and
+# commitment.patch bodies changed ({bookId, chapterNumber, ifThenPlan,
+# followUpDays}; {action, followThroughReflection?, outcome?}) under the same
+# symbols and path expressions; W8-CONTRACT-REPIN carries the bodies.
+#
 # .github/workflows/pr-v2.yml pins the same census against the COMMITTED
 # manifest, which is deliberately still at 83/92 (see regenerationDebt in the
 # ledger); those two sites move when the regenerated manifest lands, not before.
-EXPECTED_OPERATION_COUNT = 84
-EXPECTED_PRODUCER_COUNT = 94
+EXPECTED_OPERATION_COUNT = 82
+EXPECTED_PRODUCER_COUNT = 92
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(

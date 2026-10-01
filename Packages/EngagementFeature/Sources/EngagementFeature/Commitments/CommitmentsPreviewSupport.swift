@@ -11,8 +11,8 @@ extension Commitment {
         id: "cmt-001",
         bookId: "atomic-habits",
         chapterId: "ch-4",
-        ifStatement: "I sit down at my desk at 8 am",
-        thenStatement: "I will open my writing app and write for 20 minutes before checking email",
+        ifStatement: "If I sit down at my desk at 8 am, then I open my writing app and write for 20 minutes before email",
+        thenStatement: "",
         followUpDate: Calendar.current.date(byAdding: .day, value: 2, to: Date()) ?? Date(),
         status: .active,
         outcome: nil,
@@ -24,8 +24,8 @@ extension Commitment {
         id: "cmt-002",
         bookId: "deep-work",
         chapterId: "ch-2",
-        ifStatement: "I feel the urge to check social media during work hours",
-        thenStatement: "I will close my browser and put my phone face-down for 25 minutes",
+        ifStatement: "If I feel the urge to check social media at work, then I put my phone face-down for 25 minutes",
+        thenStatement: "",
         followUpDate: Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date(),
         status: .active,
         outcome: nil,
@@ -37,8 +37,8 @@ extension Commitment {
         id: "cmt-003",
         bookId: "atomic-habits",
         chapterId: "ch-2",
-        ifStatement: "I make my morning coffee",
-        thenStatement: "I will immediately journal for 5 minutes",
+        ifStatement: "If I make my morning coffee, then I journal for 5 minutes",
+        thenStatement: "",
         followUpDate: Calendar.current.date(byAdding: .day, value: -10, to: Date()) ?? Date(),
         status: .done,
         outcome: .helped,
@@ -50,8 +50,8 @@ extension Commitment {
         id: "cmt-004",
         bookId: "essentialism",
         chapterId: "ch-7",
-        ifStatement: "someone asks me to do something new",
-        thenStatement: "I will pause and ask myself if it's essential before saying yes",
+        ifStatement: "If someone asks me to take on something new, then I pause and ask whether it is essential",
+        thenStatement: "",
         followUpDate: Calendar.current.date(byAdding: .day, value: -5, to: Date()) ?? Date(),
         status: .done,
         outcome: .partly,
@@ -74,7 +74,7 @@ extension CommitmentRepository {
 
     private static func makePreview(commitments: [Commitment]) -> CommitmentRepository {
         let client = PreviewCommitmentAPIClient(commitments: commitments)
-        return CommitmentRepository(apiClient: client, modelContainer: nil)
+        return CommitmentRepository(apiClient: client)
     }
 }
 
@@ -114,12 +114,6 @@ private final class PreviewCommitmentAPIClient: APIClientProtocol, @unchecked Se
         switch endpoint.path {
         case "/book/me/commitments" where endpoint.method == .get:
             data = try JSONCoding.encoder.encode(CommitmentsResponse(commitments: commitments))
-        case let path where path.hasPrefix("/book/me/commitments/") && endpoint.method == .get:
-            let id = String(path.dropFirst("/book/me/commitments/".count))
-            guard let found = commitments.first(where: { $0.id == id }) else {
-                throw AppError.notFound
-            }
-            data = try JSONCoding.encoder.encode(CommitmentResponse(commitment: found))
         case let path where path.hasPrefix("/book/me/commitments/") && endpoint.method == .patch:
             let id = String(path.dropFirst("/book/me/commitments/".count))
             guard let existing = commitments.first(where: { $0.id == id }) else {
@@ -137,21 +131,21 @@ private final class PreviewCommitmentAPIClient: APIClientProtocol, @unchecked Se
                 reflection: "Preview reflection",
                 createdAt: existing.createdAt
             )
-            data = try JSONCoding.encoder.encode(CommitmentResponse(commitment: updated))
+            data = try JSONCoding.encoder.encode(CommitmentResponse(commitment: updated, ipAwarded: 15))
         case "/book/me/commitments" where endpoint.method == .post:
             let created = Commitment(
                 id: "cmt-new-\(UUID().uuidString.prefix(8))",
                 bookId: "preview-book",
                 chapterId: "preview-chapter",
-                ifStatement: "I start my workday",
-                thenStatement: "I will review my top priorities first",
+                ifStatement: "If I start my workday, then I review my top priorities first",
+                thenStatement: "",
                 followUpDate: Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date(),
                 status: .active,
                 outcome: nil,
                 reflection: nil,
                 createdAt: Date()
             )
-            data = try JSONCoding.encoder.encode(CommitmentResponse(commitment: created))
+            data = try JSONCoding.encoder.encode(CommitmentResponse(commitment: created, created: true))
         default:
             throw AppError.notFound
         }

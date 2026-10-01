@@ -2,13 +2,16 @@ import Foundation
 import Observation
 import CoreKit
 import Models
+import Persistence
 
 // MARK: - JourneysModel
 
 /// View model for the journeys list screen.
 ///
-/// Loads all available journey paths from ``JourneysRepository``.
-/// The detail view handles loading individual user-journey progress.
+/// Loads all available journey paths from ``JourneysRepository`` and owns one
+/// ``JourneyDetailModel`` per journey, so opening, closing and reopening a
+/// journey reuses the same instance and no view body builds an account-owned
+/// model.
 @Observable
 @MainActor
 public final class JourneysModel {
@@ -29,13 +32,31 @@ public final class JourneysModel {
     // MARK: Dependencies
 
     private let repository: JourneysRepository
+    private let celebrationPresenter: CelebrationPresenter
+    private let celebrationStore: KeyValueStore?
+    private let accountKey: String?
     private let loadSlot = TaskSlot()
+    @ObservationIgnored private var detailModels: [String: JourneyDetailModel] = [:]
 
     // MARK: Init
 
-    public init(repository: JourneysRepository) {
+    /// - Parameters:
+    ///   - celebrationPresenter: the session's presenter (journey completion).
+    ///   - celebrationStore: this account's key-value store for the
+    ///     "already celebrated" record; with none, no completion is celebrated.
+    ///   - accountKey: the signed-in account's identifier.
+    public init(
+        repository: JourneysRepository,
+        celebrationPresenter: CelebrationPresenter,
+        celebrationStore: KeyValueStore? = nil,
+        accountKey: String? = nil
+    ) {
         self.repository = repository
+        self.celebrationPresenter = celebrationPresenter
+        self.celebrationStore = celebrationStore
+        self.accountKey = accountKey
     }
+
     // MARK: - Intents
 
     public func load() {
@@ -47,6 +68,20 @@ public final class JourneysModel {
         isRefreshing = true
         defer { isRefreshing = false }
         await performFetch(forceRefresh: true)
+    }
+
+    /// The one detail model for `journey` in this session.
+    public func detailModel(for journey: JourneyCatalogItem) -> JourneyDetailModel {
+        if let existing = detailModels[journey.journeyId] { return existing }
+        let model = JourneyDetailModel(
+            journey: journey,
+            repository: repository,
+            celebrationPresenter: celebrationPresenter,
+            celebrationStore: celebrationStore,
+            accountKey: accountKey
+        )
+        detailModels[journey.journeyId] = model
+        return model
     }
 
     // MARK: - Private

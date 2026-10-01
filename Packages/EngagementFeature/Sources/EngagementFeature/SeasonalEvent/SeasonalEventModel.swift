@@ -2,19 +2,25 @@ import Foundation
 import Observation
 import CoreKit
 import Models
+import Persistence
 
 // MARK: - SeasonalEventModel
 
 /// View model for the seasonal-events screen.
 ///
-/// Loads the active event from ``SeasonalEventRepository``, tracks the user's
-/// progress, drives the join flow, maintains a live countdown to the event end,
-/// and routes the completion/badge-award moment through ``CelebrationPresenter``.
+/// Loads the active event from ``SeasonalEventRepository`` (its `participation`
+/// is the user's server-recorded progress), drives the join flow, maintains a
+/// live countdown to the event end, and routes the completion moment through
+/// ``CelebrationPresenter`` once per account and event.
+///
+/// Progress is server-derived (OD-07): nothing here posts a chapter. Reading a
+/// chapter changes progress on the server; this model shows it on the next load.
 ///
 /// ### Countdown
 /// The countdown anchors to **server time** using the offset captured by the
-/// repository from the HTTP `Date` response header, not device time. This
-/// prevents spurious countdowns on devices with incorrect clocks.
+/// repository from the HTTP `Date` response header, not device time. An event
+/// whose end date is absent or unparseable has no countdown (`nil`), never one
+/// counted from 1970.
 @Observable
 @MainActor
 public final class SeasonalEventModel {
@@ -32,15 +38,19 @@ public final class SeasonalEventModel {
     public private(set) var loadState: LoadState = .loading
     public private(set) var isJoining = false
     public private(set) var isRefreshing = false
+    /// The last join refusal or failure; the loaded event stays on screen.
+    public private(set) var joinError: AppError?
 
-    /// Remaining seconds until the event ends, based on server time.
-    /// Zero when no event is loaded or the event has already ended.
-    public private(set) var secondsRemaining: TimeInterval = 0
+    /// Remaining seconds until the event ends, based on server time; `nil` when
+    /// no event is loaded or its end date is unknown (no countdown is drawn).
+    public private(set) var secondsRemaining: TimeInterval?
 
     // MARK: Dependencies
 
     private let repository: SeasonalEventRepository
     private let celebrationPresenter: CelebrationPresenter
+    private let celebrationStore: KeyValueStore?
+    private let accountKey: String?
 
     /// Cached copy of ``SeasonalEventRepository/serverTimeOffset`` — updated
     /// each time we successfully fetch the active event. Stored here to avoid
@@ -52,14 +62,28 @@ public final class SeasonalEventModel {
     private let loadSlot = TaskSlot()
     private let countdownSlot = TaskSlot()
 
+    /// The key a celebrated event completion is stored under, in the account's store.
+    static func celebratedEventKey(account: String, eventId: String) -> String {
+        "engagement.event.celebrated.\(account).\(eventId)"
+    }
+
     // MARK: Init
 
+    /// - Parameters:
+    ///   - celebrationStore: this account's key-value store. Without one (and an
+    ///     `accountKey`) no completion is celebrated: there is no honest
+    ///     "already celebrated" record to check against.
+    ///   - accountKey: the signed-in account's identifier.
     public init(
         repository: SeasonalEventRepository,
-        celebrationPresenter: CelebrationPresenter
+        celebrationPresenter: CelebrationPresenter,
+        celebrationStore: KeyValueStore? = nil,
+        accountKey: String? = nil
     ) {
         self.repository = repository
         self.celebrationPresenter = celebrationPresenter
+        self.celebrationStore = celebrationStore
+        self.accountKey = accountKey
     }
 
     // MARK: - Intents
@@ -70,58 +94,32 @@ public final class SeasonalEventModel {
         beginLoad()
     }
 
-    /// Force-refresh both event and progress.
+    /// Force-refresh the event and its participation.
     public func refresh() async {
         isRefreshing = true
         defer { isRefreshing = false }
         await performFetch(forceRefresh: true)
     }
 
-    /// Join the active event.
+    /// Join the active event. The joined state shown afterwards is the server's.
     public func join() {
         guard case .loaded(let event, _) = loadState,
               let event, !event.hasJoined, !isJoining else { return }
 
         isJoining = true
+        joinError = nil
         loadSlot.start { [weak self] in
             guard let self else { return }
             do {
                 try await self.repository.joinEvent(eventId: event.eventId)
-                // Re-fetch to get the server-confirmed joined state + initial progress.
-                await self.performFetch(forceRefresh: true)
             } catch let appErr as AppError {
-                self.loadState = .error(appErr)
+                self.joinError = appErr
             } catch {
-                self.loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+                self.joinError = .server(code: "unknown", message: error.localizedDescription, requestId: nil)
             }
+            // Re-read the feed either way: it is the server's answer to "joined?".
+            await self.performFetch(forceRefresh: true)
             self.isJoining = false
-        }
-    }
-
-    /// Called by the reading loop after the server confirms a chapter completed.
-    ///
-    /// Posts the progress update and — if the event is now complete — fires the
-    /// badge-award celebration through ``CelebrationPresenter``.
-    public func onChapterCompleted() {
-        guard case .loaded(let event, let progress) = loadState,
-              let event, event.hasJoined,
-              let progress, !progress.isCompleted else { return }
-
-        loadSlot.start { [weak self] in
-            guard let self else { return }
-            do {
-                let updated = try await self.repository.postEventProgress(eventId: event.eventId)
-                // Re-fetch the event to refresh hasJoined / isActive.
-                let latestEvent = try await self.repository.fetchActiveEvent(forceRefresh: false)
-                self.loadState = .loaded(event: latestEvent, progress: updated)
-                self.updateCountdown(for: latestEvent)
-                if updated.isCompleted {
-                    self.fireCelebration(event: event, progress: updated)
-                }
-            } catch {
-                // Progress update failures are non-fatal — the UI stays in its
-                // current state and the server will correct on next fetch.
-            }
         }
     }
 
@@ -140,11 +138,15 @@ public final class SeasonalEventModel {
             serverTimeOffset = await repository.serverTimeOffset
             var progress: EventProgress?
             if let event, event.hasJoined {
-                progress = try await repository.fetchEventProgress(eventId: event.eventId, forceRefresh: forceRefresh)
+                // Seeded from the feed's `participation`; a 404 is "not joined".
+                progress = try await repository.fetchEventProgress(eventId: event.eventId)
             }
             loadState = .loaded(event: event, progress: progress)
             updateCountdown(for: event)
             startCountdownLoop(for: event)
+            if let event, let progress, progress.isCompleted {
+                celebrateCompletionOnce(event: event)
+            }
         } catch let appErr as AppError {
             if case .loaded = loadState { return }
             loadState = .error(appErr)
@@ -157,20 +159,16 @@ public final class SeasonalEventModel {
     // MARK: - Countdown
 
     private func updateCountdown(for event: SeasonalEvent?) {
-        guard let event, event.isActive else {
-            secondsRemaining = 0
+        guard let event, event.isActive, let endDate = event.endDate else {
+            secondsRemaining = nil
             return
         }
         let serverNow = Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate + serverTimeOffset)
-        guard let endsAt = JSONDecoder.chapterFlow.dateFromString(event.endsAt) else {
-            secondsRemaining = 0
-            return
-        }
-        secondsRemaining = max(0, endsAt.timeIntervalSince(serverNow))
+        secondsRemaining = max(0, endDate.timeIntervalSince(serverNow))
     }
 
     private func startCountdownLoop(for event: SeasonalEvent?) {
-        guard let event, event.isActive else {
+        guard let event, event.isActive, event.endDate != nil else {
             countdownSlot.cancel()
             return
         }
@@ -189,17 +187,22 @@ public final class SeasonalEventModel {
 
     // MARK: - Celebration
 
-    private func fireCelebration(event: SeasonalEvent, progress: EventProgress) {
+    /// Celebrates a server-confirmed completion once per account and event.
+    private func celebrateCompletionOnce(event: SeasonalEvent) {
+        guard let celebrationStore, let accountKey else { return }
+        let key = Self.celebratedEventKey(account: accountKey, eventId: event.eventId)
+        guard celebrationStore.value(Bool.self, forKey: key) != true else { return }
+        try? celebrationStore.set(true, forKey: key)
         // Milestones (event completion, badge) survive the MilestonePolicy gate
-        // in the presenter; the bonus flow-points enqueue is dropped there. The
+        // in the presenter; the bonus Insight Points enqueue is dropped there. The
         // milestone haptic is owned by the celebration layer (CelebrationView →
         // DesignSystem `Haptics.milestone`), not fired directly here.
         celebrationPresenter.enqueue(.eventComplete(eventTitle: event.title, badge: event.badge))
         if let badge = event.badge {
             celebrationPresenter.enqueue(.badgeEarned(badge: badge))
         }
-        if event.bonusIp > 0 {
-            celebrationPresenter.enqueue(.flowPointsGained(points: event.bonusIp))
+        if let bonus = event.bonusIp, bonus > 0 {
+            celebrationPresenter.enqueue(.flowPointsGained(points: bonus))
         }
         celebrationPresenter.present()
     }
@@ -209,9 +212,10 @@ public final class SeasonalEventModel {
 
 extension SeasonalEventModel {
 
-    /// Formats `secondsRemaining` as "Xd Xh Xm" or "Xh Xm Xs".
-    public var countdownText: String {
-        Self.formatCountdown(seconds: secondsRemaining)
+    /// Formats `secondsRemaining` as "Xd Xh Xm" or "Xh Xm Xs"; `nil` when
+    /// there is no countdown.
+    public var countdownText: String? {
+        secondsRemaining.map { Self.formatCountdown(seconds: $0) }
     }
 
     /// Formats a raw seconds value into a human-readable countdown string.
@@ -230,22 +234,6 @@ extension SeasonalEventModel {
             return String(format: "%dh %dm %ds", hours, minutes, secs)
         } else {
             return String(format: "%dm %ds", minutes, secs)
-        }
-    }
-}
-
-// MARK: - JSONDecoder helper
-
-private extension JSONDecoder {
-    func dateFromString(_ string: String) -> Date? {
-        try? decode(DateWrapper.self, from: Data("\"\(string)\"".utf8)).date
-    }
-
-    private struct DateWrapper: Decodable {
-        let date: Date
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            self.date = try container.decode(Date.self)
         }
     }
 }

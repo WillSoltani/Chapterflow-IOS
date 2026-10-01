@@ -7,46 +7,20 @@ import CoreKit
 
 /// Modal sheet for composing and submitting a new real-world application scenario.
 ///
-/// Validation runs inline as the user types. The submit button is disabled until
-/// all fields are non-empty and within character limits. Points and status are
-/// server-authoritative — never shown until after approval.
+/// The draft lives in ``ScenariosModel`` so it survives a dismissed sheet and a
+/// failed send. Validation uses the route's bounds (``ScenarioBounds``, trimmed
+/// UTF-16 lengths). The screen states, before anything is sent, that the text
+/// is reviewed automatically by the AI provider and may be shown to other
+/// readers. A send is never retried automatically; status and points are
+/// server-authoritative.
 public struct ComposeScenarioView: View {
 
-    private let model: ScenariosModel
+    @Bindable private var model: ScenariosModel
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: Field?
 
-    // Local form state — passed to model.submitScenario() on submit
-    @State private var title: String = ""
-    @State private var scenario: String = ""
-    @State private var whatToDo: String = ""
-    @State private var whyItMatters: String = ""
-    @State private var selectedScope: ScenarioScope = .work
-    @State private var isSubmitting: Bool = false
-    @State private var errorMessage: String?
-
     private enum Field: Hashable {
         case title, scenario, whatToDo, whyItMatters
-    }
-
-    // MARK: Validation
-
-    private var isFormValid: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        && !scenario.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        && !whatToDo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        && !whyItMatters.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        && {
-            if case .unknown = selectedScope { return false }
-            return true
-        }()
-    }
-
-    private var hasAnyOverLimit: Bool {
-        title.count > ScenariosModel.titleLimit
-        || scenario.count > ScenariosModel.fieldLimit
-        || whatToDo.count > ScenariosModel.fieldLimit
-        || whyItMatters.count > ScenariosModel.fieldLimit
     }
 
     public init(model: ScenariosModel) {
@@ -63,7 +37,9 @@ public struct ComposeScenarioView: View {
 
                     composeFields
 
-                    if let err = errorMessage {
+                    moderationDisclosure
+
+                    if let err = model.submitError {
                         Text(err)
                             .font(.cfSubheadline)
                             .foregroundStyle(Color(red: 0.80, green: 0.25, blue: 0.20))
@@ -109,12 +85,29 @@ public struct ComposeScenarioView: View {
         .background(Color.cfAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: .cfRadius12))
     }
 
+    // MARK: Disclosure (factual; the consent gate is an owner question, Q3)
+
+    private var moderationDisclosure: some View {
+        Label {
+            Text("Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "info.circle")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("scenario.compose.disclosure")
+    }
+
     // MARK: Scope picker
 
     private var scopePicker: some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
             fieldLabel("Context")
-            Picker("Scope", selection: $selectedScope) {
+            Picker("Scope", selection: $model.selectedScope) {
                 Text("Work").tag(ScenarioScope.work)
                 Text("School").tag(ScenarioScope.school)
                 Text("Personal").tag(ScenarioScope.personal)
@@ -128,7 +121,7 @@ public struct ComposeScenarioView: View {
     private struct FieldConfig {
         let label: String
         let placeholder: String
-        let limit: Int
+        let bounds: ClosedRange<Int>
         let focusField: Field
         let minHeight: CGFloat
     }
@@ -138,40 +131,41 @@ public struct ComposeScenarioView: View {
             fieldBlock(FieldConfig(
                 label: "Headline",
                 placeholder: "A short, memorable title for your scenario",
-                limit: ScenariosModel.titleLimit,
+                bounds: ScenarioBounds.title,
                 focusField: .title,
                 minHeight: 44
-            ), text: $title)
+            ), text: $model.title)
 
             fieldBlock(FieldConfig(
                 label: "The Scenario",
                 placeholder: "Describe a specific situation where you'll apply this…",
-                limit: ScenariosModel.fieldLimit,
+                bounds: ScenarioBounds.scenario,
                 focusField: .scenario,
                 minHeight: 100
-            ), text: $scenario)
+            ), text: $model.scenario)
 
             fieldBlock(FieldConfig(
                 label: "What To Do",
                 placeholder: "Concretely, what action will you take?",
-                limit: ScenariosModel.fieldLimit,
+                bounds: ScenarioBounds.whatToDo,
                 focusField: .whatToDo,
                 minHeight: 80
-            ), text: $whatToDo)
+            ), text: $model.whatToDo)
 
             fieldBlock(FieldConfig(
                 label: "Why It Matters",
                 placeholder: "Why does this application matter to you?",
-                limit: ScenariosModel.fieldLimit,
+                bounds: ScenarioBounds.whyItMatters,
                 focusField: .whyItMatters,
                 minHeight: 80
-            ), text: $whyItMatters)
+            ), text: $model.whyItMatters)
         }
     }
 
     @ViewBuilder
     private func fieldBlock(_ config: FieldConfig, text: Binding<String>) -> some View {
-        let isOver = text.wrappedValue.count > config.limit
+        let count = ScenarioBounds.serverLength(text.wrappedValue)
+        let isOver = count > config.bounds.upperBound
         VStack(alignment: .leading, spacing: .cfSpacing6) {
             fieldLabel(config.label)
 
@@ -208,9 +202,13 @@ public struct ComposeScenarioView: View {
                     Text("Over limit")
                         .font(.cfCaption2)
                         .foregroundStyle(Color(red: 0.80, green: 0.25, blue: 0.20))
+                } else if count < config.bounds.lowerBound {
+                    Text("At least \(config.bounds.lowerBound) characters")
+                        .font(.cfCaption2)
+                        .foregroundStyle(Color.cfTertiaryLabel)
                 }
                 Spacer()
-                Text("\(text.wrappedValue.count) / \(config.limit)")
+                Text("\(count) / \(config.bounds.upperBound)")
                     .font(.cfCaption2)
                     .foregroundStyle(isOver
                         ? Color(red: 0.80, green: 0.25, blue: 0.20)
@@ -223,7 +221,8 @@ public struct ComposeScenarioView: View {
     // MARK: Submit button
 
     private var submitButton: some View {
-        let canSubmit = isFormValid && !hasAnyOverLimit && !isSubmitting
+        let isSubmitting = model.isSubmitting
+        let canSubmit = model.isFormValid && !isSubmitting
         return Button {
             Task { await submit() }
         } label: {
@@ -247,26 +246,20 @@ public struct ComposeScenarioView: View {
         }
         .disabled(!canSubmit)
         .accessibilityLabel("Submit scenario")
-        .accessibilityHint(isFormValid ? "Double-tap to submit" : "Complete all fields to enable")
+        .accessibilityHint(model.isFormValid ? "Double-tap to submit" : "Complete all fields to enable")
     }
 
     // MARK: Submit action
 
     private func submit() async {
-        isSubmitting = true
-        errorMessage = nil
-        defer { isSubmitting = false }
-        // Sync local state into model before calling submit
-        model.title = title
-        model.scenario = scenario
-        model.whatToDo = whatToDo
-        model.whyItMatters = whyItMatters
-        model.selectedScope = selectedScope
-        do {
-            _ = try await model.submitScenario()
+        await model.submitScenario()
+        switch model.submitState {
+        case .accepted, .acceptedDetailsUnavailable:
+            // Recorded by the server; the hub shows its status.
             dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+        case .idle, .submitting, .mayHaveBeenSubmitted, .refused, .failed:
+            // The draft stays in the form with the message above.
+            break
         }
     }
 

@@ -308,19 +308,6 @@
       "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(chapterNumber)\""
     },
     {
-      "operationId": "commitment.get",
-      "method": "GET",
-      "routeTemplate": "/book/me/commitments/{commitmentId}",
-      "matrixRowId": "commitments",
-      "operationVariantId": "commitment.get:getcommitment",
-      "producerKind": "endpoint_factory",
-      "producerSymbol": "getCommitment",
-      "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
-      "stableVariantSuffix": "getcommitment",
-      "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/commitments/\\(id)\""
-    },
-    {
       "operationId": "commitment.patch",
       "method": "PATCH",
       "routeTemplate": "/book/me/commitments/{commitmentId}",
@@ -461,19 +448,6 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "geteventprogress",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/events/\\(eventId)/progress\""
-    },
-    {
-      "operationId": "event-progress.post",
-      "method": "POST",
-      "routeTemplate": "/book/me/events/{eventId}/progress",
-      "matrixRowId": null,
-      "operationVariantId": "event-progress.post:posteventprogress",
-      "producerKind": "endpoint_factory",
-      "producerSymbol": "postEventProgress",
-      "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
-      "stableVariantSuffix": "posteventprogress",
-      "sourceMethodExpression": "method: .post",
       "sourcePathExpression": "\"/book/me/events/\\(eventId)/progress\""
     },
     {

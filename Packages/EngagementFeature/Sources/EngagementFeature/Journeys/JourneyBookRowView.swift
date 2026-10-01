@@ -62,10 +62,13 @@ struct JourneyBookRowView: View {
 
     private var textContent: some View {
         VStack(alignment: .leading, spacing: .cfSpacing4) {
-            Text(book.title)
-                .font(.cfSubheadline)
-                .foregroundStyle(isCurrent || isCompleted ? .primary : .secondary)
-                .lineLimit(2)
+            // The detail route always names its books; the catalog does not.
+            if let title = book.title {
+                Text(title)
+                    .font(.cfSubheadline)
+                    .foregroundStyle(isCurrent || isCompleted ? .primary : .secondary)
+                    .lineLimit(2)
+            }
 
             if let author = book.author {
                 Text(author)
@@ -121,7 +124,8 @@ struct JourneyBookRowView: View {
     // MARK: - Accessibility
 
     private var accessibilityLabel: String {
-        var parts = ["Book \(index + 1)", book.title]
+        var parts = ["Book \(index + 1)"]
+        if let title = book.title { parts.append(title) }
         if let author = book.author { parts.append("by \(author)") }
         if isCompleted { parts.append("Completed") } else if isCurrent { parts.append("Currently reading") } else { parts.append("Locked") }
         return parts.joined(separator: ", ")

@@ -269,9 +269,11 @@ public struct ShopResponse: Codable, Sendable {
 
 // MARK: - Journeys
 
-/// Response from `GET /book/books/journeys`.
+/// Response from `GET /book/books/journeys` (`books/journeys/route.ts:14-29`:
+/// `{journeys:[JourneyDefinition & {progress?}]}`).
 /// Decodes the `journeys` array lossily — one malformed journey is dropped and
-/// logged while the rest of the collection survives.
+/// logged while the rest of the collection survives. A body without the
+/// `journeys` key is a decode failure, never an empty catalog.
 public struct JourneysListResponse: Codable, Sendable {
     public let journeys: [JourneyCatalogItem]
 
@@ -287,12 +289,18 @@ public struct JourneysListResponse: Codable, Sendable {
     }
 }
 
-/// Response from `GET /book/me/journeys/{id}` and `POST /book/me/journeys/{id}/start`.
+/// Response from `GET /book/me/journeys/{id}` (`{journey}` with nested optional
+/// `progress`) and `POST /book/me/journeys/{id}/start` (`{journey:<flat
+/// progress item>, started:true}`, `start/route.ts:40`). ``UserJourney`` reads
+/// both journey shapes.
 public struct UserJourneyResponse: Codable, Sendable {
     public let journey: UserJourney
+    /// `true` on the start answer; `nil` on the detail answer.
+    public let started: Bool?
 
-    public init(journey: UserJourney) {
+    public init(journey: UserJourney, started: Bool? = nil) {
         self.journey = journey
+        self.started = started
     }
 }
 
