@@ -59,6 +59,8 @@ final class ProfileSocialJourneyTests: JourneyTestCase {
         )
 
         // Decline sends nothing: no code, and the way back to consent is offered.
+        // The answer buttons sit below the sheet's explanation and Code of Conduct.
+        steps.reveal(app.buttons["Decline"], "Decline on the consent sheet")
         robot.tap(app.buttons["Decline"], "Decline on the consent sheet")
         robot.waitUntil("the invite screen offering to create a code", timeout: 20) {
             self.app.buttons["Create Invite Code"].exists
@@ -74,6 +76,7 @@ final class ProfileSocialJourneyTests: JourneyTestCase {
         robot.waitUntil("the pairing consent sheet again", timeout: 20) {
             self.app.navigationBars["Reading Partner Request"].exists
         }
+        steps.reveal(steps.labelled("Agree and start pairing"), "I Agree on the consent sheet")
         robot.tap(steps.labelled("Agree and start pairing"), "I Agree on the consent sheet")
         robot.waitUntil("the invite code the server sent", timeout: 30) {
             steps.labelled(Self.stubInviteCode).exists
@@ -95,6 +98,15 @@ struct ProfileSocialSteps {
         robot.tap(robot.primaryTabControl("Profile"), "the Profile tab")
         robot.waitUntil("the profile to load the server's display name", timeout: 40) {
             self.app.staticTexts["Journey Reader"].exists
+        }
+    }
+
+    /// Scrolls the frontmost screen up, a few swipes at most, until `element`
+    /// can be tapped. The tap that follows still fails if it never can.
+    func reveal(_ element: XCUIElement, _ description: String) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            guard robot.checkBudget("scrolling to \(description)") else { return }
+            app.swipeUp()
         }
     }
 
