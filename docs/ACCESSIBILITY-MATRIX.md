@@ -713,6 +713,16 @@ having been surfaced late. **None of them is fixed here.**
 
 ### AX-02-F5 — Book Detail's Ask sheet can present empty
 
+**FIXED at `d490bec`** (W2-AI-ASK, CL-122). `BookDetailView` now presents Ask
+with `.sheet(item: $askModel)`: the model is the sheet's identity, so no path can
+present the sheet without it, and the boolean is gone. The race cannot be forced
+to fire on demand, so the fix is pinned by construction
+(`BookDetailAskPresentationTests` in `Packages/LibraryFeature`) and measured with
+the ledger protocol at `d490bec` (the ledger's last row). From that revision the
+matrix no longer records an empty Ask sheet and moves on: it **fails the run**,
+and still names the miss in the certificate in the words the protocol counts.
+The record below is kept whole.
+
 - **Surface:** Ask.
 - **Owner:** `Packages/LibraryFeature` — `BookDetailView`.
 - **Failing expectation:** a control that appears to do something must actually
@@ -725,10 +735,11 @@ having been surfaced late. **None of them is fixed here.**
   field — and does not recover.
 - **Suggested shape of the fix (owner's call):** `.sheet(item: $askModel)`,
   which cannot present without its model.
-- **Effect on this package:** the matrix bounds the wait and records
-  `Ask: … did not present its content` in the certificate rather than retrying
-  the tap (which would hide it) or failing the lane (which would report a
-  LibraryFeature race as an accessibility regression).
+- **Effect on this package (until `d490bec`):** the matrix bounded the wait and
+  recorded `Ask: … did not present its content` in the certificate rather than
+  retrying the tap (which would hide it) or failing the lane (which would report a
+  LibraryFeature race as an accessibility regression). Since `d490bec` the same
+  miss fails the run.
 
 **Incidence — measured per revision, never carried forward.** A race that did
 not fire is not a race that was fixed, and one that fired is not a regression:
@@ -755,13 +766,22 @@ measured at.
 | `10fa4bf` | 2 of 4 runs | `--repeat 3` then `--reduced` |
 | `6a9d644` | 1 of 1 run | `--reduced` only — the clean-tree confirmation |
 | `cceb4f2` | 0 of 4 runs | `--repeat 3` then `--reduced` |
+| `d490bec` | 0 of 4 runs | `--repeat 3` then `--reduced` — the fix revision (item-bound sheet) |
 <!-- END AX-02-F5 INCIDENCE LEDGER -->
 
 Rows are in commit order, and each is the number that revision's own results
 section measured — not the number the finding carried, which is the copy that
-went stale. The last row is the certified revision; the commit that added it to
-this table is a documentation commit and has no row, because a results section
-can only be committed after the runs it reports.
+went stale. `cceb4f2` is the page's certified revision. The last row, `d490bec`,
+is the revision that made the sheet item-bound (W2-AI-ASK), measured with the same
+protocol on a clean tree: iPhone 17 Pro / iOS 26.5, `--repeat 3` ended
+`3/3 run(s), 12 certificate(s), exit 0` and `--reduced` ended
+`1/1 run(s), 4 certificate(s), exit 0`, four certificate files with four blocks
+each, none naming the miss; every catalog block read `surfaces: Discover — Home,
+Discover — Library catalog, Book Detail, Ask` with `notCertified: 0`. A fixed race
+is still a race that can only be shown not to fire, which is why the run now fails
+if it ever does. The commit that added a row to this table is a documentation
+commit and has no row, because a results section can only be committed after the
+runs it reports.
 
 **How a row is produced**, because a count with no command behind it is a
 recollection:
