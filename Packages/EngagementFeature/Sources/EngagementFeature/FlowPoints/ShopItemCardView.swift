@@ -88,16 +88,16 @@ struct ShopItemCardView: View {
             }
             .accessibilityLabel("Buy \(item.name)")
         case .cannotAfford:
-            statusText("Not enough IP")
+            statusText(Text("Not enough IP"))
         case .needsTier(let tier):
-            statusText("\(tier.displayName) tier")
+            statusText(Text("\(tier.displayName) tier"))
         case .balanceUnknown:
-            statusText("—")
+            statusText(Text(verbatim: "—"))
         }
     }
 
-    private func statusText(_ text: String) -> some View {
-        Text(text)
+    private func statusText(_ text: Text) -> some View {
+        text
             .font(.cfCaption.weight(.medium))
             .foregroundStyle(Color.cfTertiaryLabel)
             .multilineTextAlignment(.trailing)
