@@ -95,6 +95,11 @@ public final class HomeModel {
     private let repository: any LibraryRepository
     private let isGuest: Bool
 
+    /// The Today lane (CL-108): due reviews, today's goal and the streak, or
+    /// `nil` for a guest or a shell that injected no inputs. Its parts load
+    /// alongside the library lanes and never gate them, nor each other.
+    public let todayLane: HomeTodayLaneModel?
+
     // Per-lane generation tokens. Each lane commits its result only while its
     // token is still current, so a stale completion cannot overwrite a newer
     // refresh, and a per-lane retry invalidates only its own in-flight load.
@@ -112,14 +117,18 @@ public final class HomeModel {
     ///   - savedBooks: the saved-books owner to share. Pass the SAME instance to
     ///     every screen that should converge on one saved set (at minimum the
     ///     ``BookDetailView`` this screen pushes); omit it to own a private one.
+    ///   - today: the Today lane's inputs from the session's engagement graph.
+    ///     Ignored for a guest: guests get no Today lane.
     public init(
         repository: any LibraryRepository,
         isGuest: Bool = false,
-        savedBooks: SavedBooksStore? = nil
+        savedBooks: SavedBooksStore? = nil,
+        today: HomeTodayInputs? = nil
     ) {
         self.repository = repository
         self.isGuest = isGuest
         self.savedBooksStore = savedBooks ?? SavedBooksStore(repository: repository)
+        self.todayLane = isGuest ? nil : today.map(HomeTodayLaneModel.init(inputs:))
     }
 
     // MARK: - Today-first structure (CF-050)
@@ -130,6 +139,10 @@ public final class HomeModel {
     /// lead is always an actionable next step (DESIGN_LANGUAGE_SPEC: "remove one
     /// thing and it gets worse"; CF-050: Today-first Home).
     public enum HomeSection: String, CaseIterable, Hashable, Sendable {
+        /// The Today lane (CL-108): due reviews, today's goal, the streak.
+        /// Present for a signed-in reader whose shell injected its inputs; it
+        /// leads, and its due part is always an action (start the reviews).
+        case todayLane
         /// Continue-reading rail — the next meaningful action.
         case today
         /// Saved books ("Your Library").
@@ -141,15 +154,18 @@ public final class HomeModel {
     /// The present, ordered Home lanes (Today-first). Omits empty lanes.
     public var orderedSections: [HomeSection] {
         var sections: [HomeSection] = []
+        if todayLane != nil { sections.append(.todayLane) }
         if !continueReadingBooks.isEmpty { sections.append(.today) }
         if !savedBooks.isEmpty { sections.append(.saved) }
         if !booksByCategory.isEmpty { sections.append(.discover) }
         return sections
     }
 
-    /// True when a loaded screen has no actionable content in any lane — the
-    /// signal to show the designed empty state instead of a bare scroll view.
-    public var isContentEmpty: Bool { orderedSections.isEmpty }
+    /// True when a loaded screen has no actionable content in any library lane
+    /// — the signal to show the designed empty state instead of a bare scroll
+    /// view. The Today lane is not library content: it is drawn above that
+    /// state rather than standing in for it.
+    public var isContentEmpty: Bool { orderedSections.allSatisfy { $0 == .todayLane } }
 
     // MARK: - Inline lane-error visibility (fault isolation — CF-040)
 
@@ -257,7 +273,13 @@ public final class HomeModel {
         async let catalog: Void = loadCatalog(generation: catalogGen, refreshing: refreshingCatalog)
         async let progress: Void = loadProgress(generation: progressGen)
         async let saved: Void = loadSaved(generation: savedGen)
-        _ = await (catalog, progress, saved)
+        async let today: Void = loadToday(refreshing: refreshingCatalog)
+        _ = await (catalog, progress, saved, today)
+    }
+
+    /// The Today lane's parts, beside (never in front of) the library lanes.
+    private func loadToday(refreshing: Bool) async {
+        await todayLane?.load(refreshing: refreshing)
     }
 
     /// Reloads ONLY the public catalog lane, leaving the private lanes untouched.

@@ -60,13 +60,15 @@ public struct HomeView: View {
         onShowPaywall: (() -> Void)? = nil,
         onRequireAuth: (() -> Void)? = nil,
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
-        onShowNotificationInbox: (() -> Void)? = nil
+        onShowNotificationInbox: (() -> Void)? = nil,
+        today: HomeTodayInputs? = nil
     ) {
         _model = State(initialValue: HomeModel(
             repository: repository,
             isGuest: isGuest,
             savedBooks: savedBooks
-                ?? SavedBooksStore(repository: repository, workPermit: workPermit)
+                ?? SavedBooksStore(repository: repository, workPermit: workPermit),
+            today: today
         ))
         self.repository = repository
         self.bookDetailRepository = bookDetailRepository
@@ -232,10 +234,10 @@ public struct HomeView: View {
             BookListSkeleton()
                 .padding(.top, Space.xs)
         case .error(let msg):
-            errorView(msg)
+            HomeTodayLaneLeading(lane: model.todayLane) { errorView(msg) }
         default:
             if model.isContentEmpty {
-                emptyView
+                HomeTodayLaneLeading(lane: model.todayLane) { emptyView }
             } else {
                 loadedScrollView
             }
@@ -280,6 +282,7 @@ public struct HomeView: View {
                 // Today-first: lanes render in the model's ordered, actionable order.
                 ForEach(model.orderedSections, id: \.self) { section in
                     switch section {
+                    case .todayLane: if let lane = model.todayLane { HomeTodayLane(model: lane) }
                     case .today: continueReadingSection
                     case .saved: savedBooksSection
                     case .discover: discoverSection
