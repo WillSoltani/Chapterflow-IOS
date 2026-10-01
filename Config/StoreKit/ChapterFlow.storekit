@@ -32,7 +32,7 @@
               "locale" : "en_US"
             }
           ],
-          "productID" : "com.chapterflow.ios.pro_monthly",
+          "productID" : "com.chapterflow.pro.monthly",
           "referenceName" : "Pro Monthly",
           "recurringSubscriptionPeriod" : "P1M",
           "type" : "RecurringSubscription"
@@ -51,7 +51,7 @@
               "locale" : "en_US"
             }
           ],
-          "productID" : "com.chapterflow.ios.pro_annual",
+          "productID" : "com.chapterflow.pro.annual",
           "referenceName" : "Pro Annual",
           "recurringSubscriptionPeriod" : "P1Y",
           "type" : "RecurringSubscription"
