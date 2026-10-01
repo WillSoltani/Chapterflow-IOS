@@ -31,12 +31,12 @@
         }
       }
     },
-    "%@ already purchased" : {
+    "%@ / %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ already purchased"
+            "value" : "%1$@ / %2$@"
           }
         }
       }
@@ -57,16 +57,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ depth%2$@"
-          }
-        }
-      }
-    },
-    "%@ is currently equipped" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ is currently equipped"
           }
         }
       }
@@ -127,6 +117,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ theme"
+          }
+        }
+      }
+    },
+    "%@ tier" : {
+      "comment" : "Shop item lock: the item needs the named reader tier, e.g. 'Analyst tier'. %@ is the tier's display name.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tier"
           }
         }
       }
@@ -321,22 +322,22 @@
         }
       }
     },
-    "%@: %@. %lld percent complete." : {
+    "%@: %@ of %@ chapters" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@: %2$@. %3$lld percent complete."
+            "value" : "%1$@: %2$@ of %3$@ chapters"
           }
         }
       }
     },
-    "%@: %lld of %lld chapters" : {
+    "%@: ^[%lld minute](inflect: true)" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@: %2$lld of %3$lld chapters"
+            "value" : "%1$@: ^[%2$lld minute](inflect: true)"
           }
         }
       }
@@ -361,12 +362,33 @@
         }
       }
     },
+    "%@: current tier" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: current tier"
+          }
+        }
+      }
+    },
     "%@: minutes not available" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@: minutes not available"
+          }
+        }
+      }
+    },
+    "%@: no data" : {
+      "comment" : "Accessibility label of a streak-heatmap day the server did not report. %@ is the date. 'No data' means unknown, not zero reading.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: no data"
           }
         }
       }
@@ -381,12 +403,43 @@
         }
       }
     },
+    "%@: no reading recorded" : {
+      "comment" : "Accessibility label of a streak-heatmap day the server reported with zero reading minutes. %@ is the date.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: no reading recorded"
+          }
+        }
+      }
+    },
     "%@: not available" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@: not available"
+          }
+        }
+      }
+    },
+    "%@: not yet reached" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: not yet reached"
+          }
+        }
+      }
+    },
+    "%@: reached" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: reached"
           }
         }
       }
@@ -431,12 +484,13 @@
         }
       }
     },
-    "%lld FP" : {
+    "%lld IP" : {
+      "comment" : "Insight Points amount, e.g. '400 IP'. IP = Insight Points, the app's reward points.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld FP"
+            "value" : "%lld IP"
           }
         }
       }
@@ -602,6 +656,26 @@
         }
       }
     },
+    "%lld of %lld characters" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld of %2$lld characters"
+          }
+        }
+      }
+    },
+    "%lld of %lld characters (at least %lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld of %2$lld characters (at least %3$lld)"
+          }
+        }
+      }
+    },
     "%lld of %lld correct" : {
       "localizations" : {
         "en" : {
@@ -618,16 +692,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$lld of %2$lld questions answered"
-          }
-        }
-      }
-    },
-    "%lld of 100" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld of 100"
           }
         }
       }
@@ -678,16 +742,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$lld result%2$@"
-          }
-        }
-      }
-    },
-    "%lld submission%@ will sync when online" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld submission%2$@ will sync when online"
           }
         }
       }
@@ -752,22 +806,23 @@
         }
       }
     },
-    "+%lld FP" : {
+    "+%lld IP" : {
+      "comment" : "Insight Points earned, e.g. '+50 IP'. IP = Insight Points, the app's reward points.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "+%lld FP"
+            "value" : "+%lld IP"
           }
         }
       }
     },
-    "+%lld Flow Points" : {
+    "+%lld Insight Points" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "+%lld Flow Points"
+            "value" : "+%lld Insight Points"
           }
         }
       }
@@ -1212,6 +1267,16 @@
         }
       }
     },
+    "An if-then plan for this chapter, with a check-in after 3 or 7 days." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An if-then plan for this chapter, with a check-in after 3 or 7 days."
+          }
+        }
+      }
+    },
     "An invite is created only after you agree to the pairing terms." : {
       "localizations" : {
         "en" : {
@@ -1298,6 +1363,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apply recommended depth: %@"
+          }
+        }
+      }
+    },
+    "Apply this chapter" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply this chapter"
           }
         }
       }
@@ -1398,6 +1473,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Asks you to confirm first."
+          }
+        }
+      }
+    },
+    "At least %lld characters" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At least %lld characters"
           }
         }
       }
@@ -1522,12 +1607,22 @@
         }
       }
     },
-    "Balance: %lld Flow Points" : {
+    "Balance not available yet" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Balance: %lld Flow Points"
+            "value" : "Balance not available yet"
+          }
+        }
+      }
+    },
+    "Balance: %lld Insight Points" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Balance: %lld Insight Points"
           }
         }
       }
@@ -1618,26 +1713,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Book"
-          }
-        }
-      }
-    },
-    "Book ID" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Book ID"
-          }
-        }
-      }
-    },
-    "Book context" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Book context"
           }
         }
       }
@@ -1802,12 +1877,12 @@
         }
       }
     },
-    "Buy %@ for %lld flow points" : {
+    "Buy %@ for %lld Insight Points" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Buy %1$@ for %2$lld flow points"
+            "value" : "Buy %1$@ for %2$lld Insight Points"
           }
         }
       }
@@ -2029,16 +2104,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chapter Complete"
-          }
-        }
-      }
-    },
-    "Chapter ID" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chapter ID"
           }
         }
       }
@@ -2384,6 +2449,16 @@
         }
       }
     },
+    "Closes this commitment without a reflection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closes this commitment without a reflection"
+          }
+        }
+      }
+    },
     "Code of Conduct" : {
       "localizations" : {
         "en" : {
@@ -2400,6 +2475,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Coming Soon"
+          }
+        }
+      }
+    },
+    "Commitment" : {
+      "comment" : "Section header: an if-then plan the reader commits to for this chapter.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment"
           }
         }
       }
@@ -2470,16 +2556,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Complete hermetic sign-in"
-          }
-        }
-      }
-    },
-    "Completed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Completed"
           }
         }
       }
@@ -2625,6 +2701,16 @@
         }
       }
     },
+    "Continue reading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue reading"
+          }
+        }
+      }
+    },
     "Continue reading %@" : {
       "localizations" : {
         "en" : {
@@ -2761,6 +2847,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Correct: %@"
+          }
+        }
+      }
+    },
+    "Cosmetics" : {
+      "comment" : "Shop section of visual items (themes, frames) bought with Insight Points.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cosmetics"
           }
         }
       }
@@ -2905,6 +3002,16 @@
         }
       }
     },
+    "Couldn't load your commitments. Tap Refresh to try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load your commitments. Tap Refresh to try again."
+          }
+        }
+      }
+    },
     "Couldn't read your downloads" : {
       "localizations" : {
         "en" : {
@@ -3011,6 +3118,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Current"
+          }
+        }
+      }
+    },
+    "Current streak: ^[%lld day](inflect: true)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current streak: ^[%lld day](inflect: true)"
           }
         }
       }
@@ -3166,12 +3283,33 @@
         }
       }
     },
+    "Day streak" : {
+      "comment" : "Caption under the number of consecutive reading days on the Home Today lane, e.g. '3' / 'Day streak'.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Day streak"
+          }
+        }
+      }
+    },
     "Days are counted in UTC." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Days are counted in UTC."
+          }
+        }
+      }
+    },
+    "Days are counted in the %@ time zone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Days are counted in the %@ time zone."
           }
         }
       }
@@ -4117,36 +4255,6 @@
         }
       }
     },
-    "Equip" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Equip"
-          }
-        }
-      }
-    },
-    "Equip %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Equip %@"
-          }
-        }
-      }
-    },
-    "Equip Item" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Equip Item"
-          }
-        }
-      }
-    },
     "Equipped" : {
       "localizations" : {
         "en" : {
@@ -4173,6 +4281,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Error: %@"
+          }
+        }
+      }
+    },
+    "Event" : {
+      "comment" : "Profile row and screen for the limited-time seasonal reading event running now (a reading challenge), not a calendar event.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Event"
           }
         }
       }
@@ -4414,16 +4533,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "First ^[%lld chapter](inflect: true) on this device"
-          }
-        }
-      }
-    },
-    "Flow Points" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flow Points"
           }
         }
       }
@@ -4890,16 +4999,6 @@
         }
       }
     },
-    "If %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "If %@"
-          }
-        }
-      }
-    },
     "If %@, then %@" : {
       "localizations" : {
         "en" : {
@@ -4950,12 +5049,23 @@
         }
       }
     },
-    "Insufficient balance. You need %lld more Flow Points." : {
+    "Insight Points" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Insufficient balance. You need %lld more Flow Points."
+            "value" : "Insight Points"
+          }
+        }
+      }
+    },
+    "Insight Points & Shop" : {
+      "comment" : "Profile row that opens the Insight Points (reward points) balance and the cosmetic shop.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insight Points & Shop"
           }
         }
       }
@@ -5592,6 +5702,16 @@
         }
       }
     },
+    "Make a commitment" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make a commitment"
+          }
+        }
+      }
+    },
     "Make a selection to continue" : {
       "localizations" : {
         "en" : {
@@ -6115,12 +6235,34 @@
         }
       }
     },
+    "Not Purchased" : {
+      "comment" : "Shop: the purchase did not go through.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Purchased"
+          }
+        }
+      }
+    },
     "Not Quite" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not Quite"
+          }
+        }
+      }
+    },
+    "Not available" : {
+      "comment" : "Shown in place of a value the app could not measure (e.g. today's reading). Means unknown, never zero.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not available"
           }
         }
       }
@@ -6145,22 +6287,13 @@
         }
       }
     },
-    "Not enough Flow Points" : {
+    "Not enough IP" : {
+      "comment" : "Shop button state: the reader's Insight Points (IP) balance is below the item's cost. IP = Insight Points, the app's reward points.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Not enough Flow Points"
-          }
-        }
-      }
-    },
-    "Not enough Flow Points to buy %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not enough Flow Points to buy %@"
+            "value" : "Not enough IP"
           }
         }
       }
@@ -6658,6 +6791,16 @@
         }
       }
     },
+    "Opens curated multi-book journeys" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens curated multi-book journeys"
+          }
+        }
+      }
+    },
     "Opens the App Store offer code redemption sheet" : {
       "localizations" : {
         "en" : {
@@ -6678,12 +6821,42 @@
         }
       }
     },
+    "Opens the badges you have earned" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the badges you have earned"
+          }
+        }
+      }
+    },
     "Opens the chapter where this entry was made" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens the chapter where this entry was made"
+          }
+        }
+      }
+    },
+    "Opens the commitments you made at the end of chapters" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the commitments you made at the end of chapters"
+          }
+        }
+      }
+    },
+    "Opens the event running now" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the event running now"
           }
         }
       }
@@ -6724,6 +6897,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens your ChapterFlow library without using an unverified reading position."
+          }
+        }
+      }
+    },
+    "Opens your Insight Points balance and the shop" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens your Insight Points balance and the shop"
           }
         }
       }
@@ -6778,6 +6961,16 @@
         }
       }
     },
+    "Opens your tier and your progress to the next one" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens your tier and your progress to the next one"
+          }
+        }
+      }
+    },
     "Or share the code" : {
       "localizations" : {
         "en" : {
@@ -6804,26 +6997,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Over limit"
-          }
-        }
-      }
-    },
-    "Overall progress to %@: %lld percent" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Overall progress to %1$@: %2$lld percent"
-          }
-        }
-      }
-    },
-    "Owned" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Owned"
           }
         }
       }
@@ -6914,6 +7087,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Password strength: %@"
+          }
+        }
+      }
+    },
+    "Past" : {
+      "comment" : "Section header for commitments that are no longer active (completed, skipped or expired).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Past"
           }
         }
       }
@@ -7199,16 +7383,6 @@
         }
       }
     },
-    "Progress Metrics" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Progress Metrics"
-          }
-        }
-      }
-    },
     "Progress to %@" : {
       "localizations" : {
         "en" : {
@@ -7225,6 +7399,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Purchase successful. You're now a Pro member."
+          }
+        }
+      }
+    },
+    "Purchased" : {
+      "comment" : "Shop: the purchase was confirmed by the server.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purchased"
           }
         }
       }
@@ -7689,16 +7874,6 @@
         }
       }
     },
-    "Redemption Failed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redemption Failed"
-          }
-        }
-      }
-    },
     "Reflect" : {
       "localizations" : {
         "en" : {
@@ -7725,6 +7900,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reflection text"
+          }
+        }
+      }
+    },
+    "Refresh" : {
+      "comment" : "Button that reloads the chapter's scenarios and commitments from the server.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh"
           }
         }
       }
@@ -7966,6 +8152,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Report User"
+          }
+        }
+      }
+    },
+    "Report this scenario" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Report this scenario"
           }
         }
       }
@@ -8300,6 +8496,48 @@
         }
       }
     },
+    "Reviews due" : {
+      "comment" : "Caption under the number of spaced-repetition review cards due now, on the Home Today lane.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews due"
+          }
+        }
+      }
+    },
+    "Reviews due: loading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews due: loading"
+          }
+        }
+      }
+    },
+    "Reviews due: not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews due: not available"
+          }
+        }
+      }
+    },
+    "Rewards" : {
+      "comment" : "Section of rewards redeemable with Insight Points.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rewards"
+          }
+        }
+      }
+    },
     "Runs on your device · Private" : {
       "localizations" : {
         "en" : {
@@ -8420,6 +8658,17 @@
         }
       }
     },
+    "Saved as" : {
+      "comment" : "Label before the exact if-then plan text that will be saved for a commitment.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved as"
+          }
+        }
+      }
+    },
     "Saved on this device · waiting to sync" : {
       "localizations" : {
         "en" : {
@@ -8507,6 +8756,27 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saving your setup"
+          }
+        }
+      }
+    },
+    "Scenarios" : {
+      "comment" : "Section header: real-world applications of the chapter, written by the reader or other readers.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scenarios"
+          }
+        }
+      }
+    },
+    "Scenarios from other readers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scenarios from other readers"
           }
         }
       }
@@ -9022,6 +9292,27 @@
         }
       }
     },
+    "Skip this commitment" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip this commitment"
+          }
+        }
+      }
+    },
+    "Skipped" : {
+      "comment" : "Status of a commitment the reader chose to skip.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped"
+          }
+        }
+      }
+    },
     "Sleep Timer" : {
       "localizations" : {
         "en" : {
@@ -9204,6 +9495,16 @@
         }
       }
     },
+    "Starts your review session." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starts your review session."
+          }
+        }
+      }
+    },
     "Status" : {
       "localizations" : {
         "en" : {
@@ -9354,6 +9655,26 @@
         }
       }
     },
+    "Streak: loading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Streak: loading"
+          }
+        }
+      }
+    },
+    "Streak: not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Streak: not available"
+          }
+        }
+      }
+    },
     "Submit" : {
       "localizations" : {
         "en" : {
@@ -9420,6 +9741,37 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Submit scenario"
+          }
+        }
+      }
+    },
+    "Submitted" : {
+      "comment" : "Status of a reader's scenario the server has received, before review.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submitted"
+          }
+        }
+      }
+    },
+    "Submitted — details unavailable. Pull to refresh to see its status." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submitted — details unavailable. Pull to refresh to see its status."
+          }
+        }
+      }
+    },
+    "Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it."
           }
         }
       }
@@ -10305,12 +10657,63 @@
         }
       }
     },
+    "Today" : {
+      "comment" : "Header of the Home 'Today' lane: today's due reviews, reading goal and streak.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
+          }
+        }
+      }
+    },
     "Today's Goal" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today's Goal"
+          }
+        }
+      }
+    },
+    "Today's goal" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's goal"
+          }
+        }
+      }
+    },
+    "Today's goal: loading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's goal: loading"
+          }
+        }
+      }
+    },
+    "Today's reading: %lld of %lld minutes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: %1$lld of %2$lld minutes"
+          }
+        }
+      }
+    },
+    "Today's reading: not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: not available"
           }
         }
       }
@@ -10331,6 +10734,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tone"
+          }
+        }
+      }
+    },
+    "Too long: %lld of %lld characters. Shorten it to save." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too long: %1$lld of %2$lld characters. Shorten it to save."
+          }
+        }
+      }
+    },
+    "Too long: %lld of %lld characters. Shorten it to submit." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too long: %1$lld of %2$lld characters. Shorten it to submit."
           }
         }
       }
@@ -10482,6 +10905,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unblock %@?"
+          }
+        }
+      }
+    },
+    "Unknown status" : {
+      "comment" : "Shown when the server sent a status the app does not recognize.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown status"
           }
         }
       }
@@ -11058,6 +11492,16 @@
         }
       }
     },
+    "Write a little more: at least %lld characters." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write a little more: at least %lld characters."
+          }
+        }
+      }
+    },
     "Write a scenario" : {
       "localizations" : {
         "en" : {
@@ -11078,12 +11522,12 @@
         }
       }
     },
-    "Write your first real-world application for this chapter and earn Flow Points when it's approved." : {
+    "Write your first real-world application for this chapter and earn Insight Points when it's approved." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Write your first real-world application for this chapter and earn Flow Points when it's approved."
+            "value" : "Write your first real-world application for this chapter and earn Insight Points when it's approved."
           }
         }
       }
@@ -11340,12 +11784,12 @@
         }
       }
     },
-    "You've reached the highest level of mastery. Keep learning to maintain your Luminary status." : {
+    "You've reached the highest tier." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You've reached the highest level of mastery. Keep learning to maintain your Luminary status."
+            "value" : "You've reached the highest tier."
           }
         }
       }
@@ -11721,6 +12165,16 @@
         }
       }
     },
+    "^[%lld review](inflect: true) due" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld review](inflect: true) due"
+          }
+        }
+      }
+    },
     "^[%lld saved item](inflect: true) can't be read" : {
       "localizations" : {
         "en" : {
@@ -11953,6 +12407,17 @@
         }
       }
     },
+    "of %lld min today" : {
+      "comment" : "Caption after today's reading minutes on the Home Today lane, e.g. '12' / 'of 10 min today'. %lld is the daily goal in minutes.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "of %lld min today"
+          }
+        }
+      }
+    },
     "reading progress" : {
       "localizations" : {
         "en" : {
@@ -11989,16 +12454,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "shields held"
-          }
-        }
-      }
-    },
-    "then %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "then %@"
           }
         }
       }
