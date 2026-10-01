@@ -225,3 +225,13 @@ private let pastDate = "2024-01-01T00:00:00Z"
         model: previewModel(plan: .free)
     )
 }
+
+#Preview("Plan not confirmed") {
+    // No seed and no answer: the CL-049 unknown state with Retry, never Free.
+    SubscriptionManagementView(
+        model: SubscriptionManagementModel(
+            storeKitService: PreviewSKService(),
+            apiClient: MockAPIClient()
+        )
+    )
+}

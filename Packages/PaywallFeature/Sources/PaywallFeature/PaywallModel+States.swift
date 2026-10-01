@@ -183,3 +183,193 @@ public struct PaywallNotice: Sendable, Equatable, Identifiable {
         }
     }
 }
+
+// MARK: - Subscription screen copy
+//
+// The Subscription screen's copy table lives beside the paywall's (`PaywallNotice`)
+// so both surfaces' billing strings sit in one reviewed place.
+
+/// Every state-dependent string the Subscription screen shows, visible text and
+/// accessibility labels alike, in one table so `BillingCopySteeringTests` can
+/// enumerate them per state (CR2-third-party-extensions-policy-02, OD-11).
+///
+/// No string asks the user to pay, renew, update payment, purchase or subscribe
+/// on the web, or names a web price. A Stripe subscriber gets a neutral "manage
+/// on the web" link to the OD-21 account-billing page, and nothing else links to
+/// the web. "Free", "ChapterFlow Free" and "No active subscription" appear only
+/// for ``SubscriptionDetailState/free``, which the server said (CL-049).
+enum SubscriptionCopy {
+
+    // MARK: Unknown plan and load errors (CL-049)
+
+    static let unknownPlanTitle = String(localized: "Plan not confirmed")
+    static let unknownPlanDetail = String(localized: "ChapterFlow hasn't confirmed your plan yet.")
+    static let unknownPlanChip = String(localized: "Not confirmed")
+    static let loadFailedMessage = String(localized: "We couldn't load your subscription details. Check your connection and try again.")
+    static let retryLabel = String(localized: "Try Again")
+    static let retryAccessibilityLabel = String(localized: "Try loading your plan again")
+
+    // MARK: Web billing (Stripe only, CL-048)
+
+    static let webBillingLabel = String(localized: "Manage on the Web")
+    static let webBillingAccessibilityLabel = String(localized: "Manage on the web. Opens your ChapterFlow account in your browser.")
+
+    // MARK: License (no web link)
+
+    static let licenseTitle = String(localized: "License Management")
+    static let licenseMessage = String(localized: "Your license is managed with your ChapterFlow account.")
+    static let licenseAccessibilityLabel = String(localized: "License management. Your license is managed with your ChapterFlow account.")
+
+    // MARK: App Store billing attention (Apple only)
+
+    static let appStorePaymentLabel = String(localized: "Update Payment Method")
+    static let appStorePaymentAccessibilityLabel = String(localized: "Update payment method in the App Store")
+
+    // MARK: Header
+
+    static func planLabel(_ state: SubscriptionDetailState) -> String {
+        switch state {
+        case .free: return String(localized: "ChapterFlow Free")
+        case .unknown: return unknownPlanTitle
+        default: return String(localized: "ChapterFlow Pro")
+        }
+    }
+
+    static func sourceLabel(_ state: SubscriptionDetailState) -> String {
+        switch state {
+        case .appleActive, .applyCancelling, .appleGracePeriod, .appleBillingRetry, .applePending:
+            return String(localized: "Apple subscription")
+        case .appleExpired:        return String(localized: "Apple subscription (expired)")
+        case .appleRevoked:        return String(localized: "Apple subscription (refunded)")
+        case .stripeActive, .stripePastDue:
+            return String(localized: "Web subscription")
+        case .licenseActive:       return String(localized: "License")
+        case .giftActive:          return String(localized: "Gift")
+        case .adminOrOther(let rawSource, _):
+            return sentenceCased(ProSourceKind(rawSource: rawSource).displayName)
+        case .free:                return String(localized: "No active subscription")
+        case .unknown:             return unknownPlanDetail
+        }
+    }
+
+    static func statusChipLabel(_ state: SubscriptionDetailState) -> String {
+        switch state {
+        case .appleActive:         return String(localized: "Active")
+        case .applyCancelling:     return String(localized: "Cancelling")
+        case .appleGracePeriod:    return String(localized: "Grace Period")
+        case .appleBillingRetry:   return String(localized: "Payment Issue")
+        case .appleExpired:        return String(localized: "Expired")
+        case .appleRevoked:        return String(localized: "Refunded")
+        case .applePending:        return String(localized: "Pending")
+        case .stripeActive(_, let cancels):
+            return cancels ? String(localized: "Cancelling") : String(localized: "Active")
+        case .stripePastDue:       return String(localized: "Billing Issue")
+        case .licenseActive, .giftActive, .adminOrOther:
+            return String(localized: "Active")
+        case .free:                return String(localized: "Free")
+        case .unknown:             return unknownPlanChip
+        }
+    }
+
+    static func headerAccessibilityLabel(_ state: SubscriptionDetailState) -> String {
+        String(localized: "\(planLabel(state)) — \(sourceLabel(state)) — Status: \(statusChipLabel(state))")
+    }
+
+    // MARK: Billing attention banner
+
+    static func bannerTitle(_ state: SubscriptionDetailState) -> String {
+        switch state {
+        case .appleGracePeriod: return String(localized: "Payment Failed")
+        case .appleBillingRetry: return String(localized: "Billing Unavailable")
+        case .stripePastDue: return String(localized: "Billing Issue")
+        default: return String(localized: "Attention Required")
+        }
+    }
+
+    static func bannerMessage(_ state: SubscriptionDetailState) -> String {
+        switch state {
+        case .appleGracePeriod:
+            return String(localized: "Your payment failed. Apple will retry billing before your grace period ends. Update your payment method to keep Pro access.")
+        case .appleBillingRetry:
+            return String(localized: "Your grace period has ended and billing is still failing. Update your payment method immediately to restore full Pro access.")
+        case .stripePastDue:
+            return String(localized: "Your web subscription has a billing issue. Pro access may end if it isn't resolved.")
+        default:
+            return String(localized: "Your subscription requires attention.")
+        }
+    }
+
+    static func bannerAccessibilityLabel(_ state: SubscriptionDetailState) -> String {
+        String(localized: "\(bannerTitle(state)). \(bannerMessage(state))")
+    }
+
+    /// Only Apple's billing states offer the App Store payment button.
+    static func bannerOffersAppStorePayment(_ state: SubscriptionDetailState) -> Bool {
+        switch state {
+        case .appleGracePeriod, .appleBillingRetry: return true
+        default: return false
+        }
+    }
+
+    // MARK: Recovery
+
+    static func recoveryMessage(_ state: SubscriptionDetailState) -> String? {
+        switch state {
+        case .appleExpired, .appleRevoked:
+            return String(localized: "Your previous subscription has ended. Subscribe again to restore Pro access.")
+        case .stripePastDue:
+            return String(localized: "Your web subscription has a billing issue. You can review it in your ChapterFlow account.")
+        default:
+            return nil
+        }
+    }
+
+    // MARK: Enumeration
+
+    /// Every string the table can produce for `state`, for the steering test.
+    static func strings(for state: SubscriptionDetailState) -> [String] {
+        var strings = [
+            planLabel(state), sourceLabel(state), statusChipLabel(state), headerAccessibilityLabel(state),
+        ]
+        if state.requiresBillingAttention {
+            strings += [bannerTitle(state), bannerMessage(state), bannerAccessibilityLabel(state)]
+            if bannerOffersAppStorePayment(state) {
+                strings += [appStorePaymentLabel, appStorePaymentAccessibilityLabel]
+            }
+        }
+        if let recovery = recoveryMessage(state) { strings.append(recovery) }
+        if SubscriptionManagementLinks.webBillingURL(for: state) != nil {
+            strings += [webBillingLabel, webBillingAccessibilityLabel]
+        }
+        if case .licenseActive = state {
+            strings += [licenseTitle, licenseMessage, licenseAccessibilityLabel]
+        }
+        if case .unknown = state {
+            strings += [unknownPlanDetail, retryLabel, retryAccessibilityLabel]
+        }
+        strings += [loadFailedMessage, retryLabel, retryAccessibilityLabel]
+        return strings
+    }
+
+    private static func sentenceCased(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.uppercased() + text.dropFirst()
+    }
+}
+
+// MARK: - Links
+
+/// The only web link on the Subscription screen (CL-048, invariant 17).
+enum SubscriptionManagementLinks {
+    /// The OD-21 account-billing page, offered only to a server-confirmed Stripe
+    /// subscriber. Every other state, including license, gift, admin and an
+    /// unknown source, gets no web link.
+    static func webBillingURL(for state: SubscriptionDetailState) -> URL? {
+        switch state {
+        case .stripeActive, .stripePastDue:
+            return ChapterFlowWebLinks.accountBilling
+        default:
+            return nil
+        }
+    }
+}

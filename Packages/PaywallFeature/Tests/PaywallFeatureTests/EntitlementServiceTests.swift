@@ -181,7 +181,9 @@ struct EntitlementServiceIsProTests {
         )
         await fixture.service.refresh()
         #expect(!fixture.service.isPro)
-        #expect(!fixture.service.canStartNewBook)
+        // Re-expressed from the deleted free-start gate (CL-121): with no backend
+        // answer the plan is unconfirmed, which grants nothing and is not Free.
+        #expect(fixture.service.planAuthority == .unknown)
         #expect(fixture.service.isAwaitingBackendVerification)
     }
 
@@ -192,193 +194,6 @@ struct EntitlementServiceIsProTests {
         )
         await fixture.service.refresh()
         #expect(!fixture.service.isPro)
-    }
-}
-
-// MARK: - canStartNewBook tests
-
-@Suite("EntitlementService — canStartNewBook")
-@MainActor
-struct EntitlementServiceCanStartTests {
-
-    @Test("true — Pro user can always start a new book")
-    func canStartPro() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .pro, proStatus: "active")
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.canStartNewBook)
-    }
-
-    @Test("true — free user with remaining free starts")
-    func canStartFreeWithStarts() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, remainingFreeStarts: 3)
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.canStartNewBook)
-    }
-
-    @Test("true — exactly 1 remaining free start")
-    func canStartOneRemaining() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, remainingFreeStarts: 1)
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.canStartNewBook)
-    }
-
-    @Test("false — free user, 0 remaining free starts")
-    func canStartFreeNoStarts() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, remainingFreeStarts: 0)
-        )
-        await fixture.service.refresh()
-        #expect(!fixture.service.canStartNewBook)
-    }
-
-    @Test("false — local StoreKit cannot create a backend free start")
-    func canStartRequiresBackendAuthority() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, remainingFreeStarts: 0),
-            storeKitIsPro: true
-        )
-        await fixture.service.refresh()
-        #expect(!fixture.service.canStartNewBook)
-        #expect(fixture.service.isAwaitingBackendVerification)
-    }
-}
-
-// MARK: - isBookUnlocked tests
-
-@Suite("EntitlementService — isBookUnlocked")
-@MainActor
-struct EntitlementServiceBookUnlockedTests {
-
-    @Test("true — Pro user can access any book")
-    func proUnlocksAll() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .pro, proStatus: "active")
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.isBookUnlocked("any-book-id"))
-        #expect(fixture.service.isBookUnlocked("another-book"))
-    }
-
-    @Test("true — book appears in unlockedBookIds")
-    func specificBookUnlocked() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, unlockedBookIds: ["book-abc", "book-xyz"])
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.isBookUnlocked("book-abc"))
-        #expect(fixture.service.isBookUnlocked("book-xyz"))
-    }
-
-    @Test("false — book not in unlockedBookIds for free user")
-    func bookNotInList() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, unlockedBookIds: ["book-abc"])
-        )
-        await fixture.service.refresh()
-        #expect(!fixture.service.isBookUnlocked("book-def"))
-    }
-
-    @Test("false — no entitlement, no StoreKit Pro")
-    func noEntitlementFree() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free)
-        )
-        await fixture.service.refresh()
-        #expect(!fixture.service.isBookUnlocked("some-book"))
-    }
-}
-
-// MARK: - lockReason tests
-
-@Suite("EntitlementService — lockReason")
-@MainActor
-struct EntitlementServiceLockReasonTests {
-
-    @Test("nil — Pro user, no lock on any book")
-    func noLockForPro() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .pro, proStatus: "active")
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.lockReason(for: "any-book") == nil)
-    }
-
-    @Test("nil — free user with remaining starts")
-    func noLockWithFreeStarts() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, remainingFreeStarts: 2)
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.lockReason(for: "some-book") == nil)
-    }
-
-    @Test("nil — book is explicitly unlocked for this user")
-    func noLockForUnlockedBook() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(
-                plan: .free,
-                remainingFreeStarts: 0,
-                unlockedBookIds: ["book-owned"]
-            )
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.lockReason(for: "book-owned") == nil)
-    }
-
-    @Test(".needsPro — no free starts, never had slots")
-    func needsProWhenNoSlots() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(
-                plan: .free,
-                remainingFreeStarts: 0,
-                freeBookSlots: 0
-            )
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.lockReason(for: "locked-book") == .needsPro)
-    }
-
-    @Test(".needsFreeSlotOrPro — used all free starts, had slots before")
-    func needsFreeSlotOrPro() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(
-                plan: .free,
-                remainingFreeStarts: 0,
-                freeBookSlots: 3
-            )
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.lockReason(for: "locked-book") == .needsFreeSlotOrPro)
-    }
-
-    @Test(".lockedBehindQuiz — quiz flag overrides entitlement-based reason")
-    func lockedBehindQuiz() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(
-                plan: .free,
-                remainingFreeStarts: 0,
-                freeBookSlots: 0
-            )
-        )
-        await fixture.service.refresh()
-        #expect(fixture.service.lockReason(for: "book-seq", isLockedByQuiz: true) == .lockedBehindQuiz)
-    }
-
-    @Test(".lockedBehindQuiz — quiz flag works even with remaining starts")
-    func lockedBehindQuizWithStarts() async throws {
-        let fixture = try await makeSUT(
-            entitlement: makeEntitlement(plan: .free, remainingFreeStarts: 3)
-        )
-        await fixture.service.refresh()
-        // canStartNewBook is true, so lockReason would normally be nil;
-        // isLockedByQuiz=true does NOT override — nil is returned when accessible.
-        #expect(fixture.service.lockReason(for: "book-seq", isLockedByQuiz: true) == nil)
     }
 }
 
@@ -505,7 +320,8 @@ struct EntitlementServiceInitTests {
             store: freshStore()
         )
         #expect(!service.isPro)
-        #expect(!service.canStartNewBook)
+        // Re-expressed from the deleted free-start gate (CL-121).
+        #expect(service.planAuthority == .unknown)
     }
 
     @Test("isPro true from cache on init — no network needed")
@@ -527,27 +343,5 @@ struct EntitlementServiceInitTests {
             store: store
         )
         #expect(service.isPro)
-    }
-
-    @Test("canStartNewBook true from cached free entitlement with starts")
-    func canStartFromCache() throws {
-        let store = freshStore()
-        try store.set(
-            makeEntitlement(plan: .free, remainingFreeStarts: 2),
-            forKey: "com.chapterflow.entitlement.v1"
-        )
-        // CF2-019: a cached free entitlement's start allowance is also honored only
-        // under a fresh lease.
-        let verifiedNow = Date()
-        EntitlementLeaseStore(store: store).save(
-            EntitlementLeaseRecord(lastVerifiedAt: verifiedNow, highWaterMark: verifiedNow)
-        )
-        let service = EntitlementService(
-            storeKitService: StubSKService(),
-            apiClient: MockAPIClient(),
-            store: store
-        )
-        #expect(!service.isPro)
-        #expect(service.canStartNewBook)
     }
 }

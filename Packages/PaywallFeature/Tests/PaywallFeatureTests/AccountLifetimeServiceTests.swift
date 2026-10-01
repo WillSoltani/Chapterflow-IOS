@@ -164,7 +164,8 @@ struct AccountLifetimeServiceTests {
         #expect(snapshot.state == .stopped)
         #expect(!snapshot.hasStoreKitListener)
         #expect(!service.isPro)
-        #expect(!service.canStartNewBook)
+        // Re-expressed through the plan authority (the free-start gate is deleted, CL-121).
+        #expect(service.planAuthority == .unknown)
         #expect(await storeKit.stopCount == 1)
 
         let restored = EntitlementService(

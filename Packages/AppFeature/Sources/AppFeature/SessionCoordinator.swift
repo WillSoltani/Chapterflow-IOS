@@ -724,12 +724,17 @@ final class SessionCoordinator {
         )
     }
 
-    /// Creates a fresh `SubscriptionManagementModel`.
+    /// Creates a fresh `SubscriptionManagementModel`, seeded with the account's
+    /// lease-honored cached entitlement (so a Pro opening the screen offline sees
+    /// Pro on the first frame, never a Free flash; CL-049) and wired to the
+    /// account's rejection memory for the needs-help state (CL-051).
     func makeSubscriptionManagementModel() -> SubscriptionManagementModel {
         let graph = requiredGraph
         return SubscriptionManagementModel(
             storeKitService: graph.storeKitService,
-            apiClient: graph.apiClient
+            apiClient: graph.apiClient,
+            seed: graph.entitlementService.honoredEntitlement,
+            rejectionMemory: graph.entitlementService.rejectionMemory
         )
     }
 

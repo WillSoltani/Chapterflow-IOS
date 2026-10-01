@@ -5,14 +5,18 @@ import Persistence
 import NotificationsFeature
 import SyncEngine
 
-// MARK: - Legal URL constants (company website)
+// MARK: - Legal URL constants
 
 /// Internal rather than private: the Privacy & Safety section lives in
 /// `SettingsView+PrivacySafetySection.swift`, extracted to keep this file inside
 /// the 600-line budget.
+///
+/// Terms and Privacy are the OD-21 app-host pages, shared with the paywall footer
+/// through ``ChapterFlowWebLinks``. Refund and data rights stay on the company
+/// website: OD-21 names no app-host page for them.
 enum LegalURL {
-    static let privacy   = URL(string: "https://chapterflow.ca/legal/privacy")!
-    static let terms     = URL(string: "https://chapterflow.ca/legal/terms")!
+    static let privacy   = ChapterFlowWebLinks.privacy
+    static let terms     = ChapterFlowWebLinks.terms
     static let refund    = URL(string: "https://chapterflow.ca/legal/refund")!
     static let dataRights = URL(string: "https://chapterflow.ca/legal/data-rights")!
 }
@@ -25,16 +29,19 @@ enum LegalURL {
 /// options, and general app preferences. Keeps subscription upgrade prompts
 /// non-intrusive — they are informational rows, not modal banners.
 ///
-/// All subscription state is injected from `AppFeature` via `EntitlementService`;
-/// SettingsFeature itself has no StoreKit dependency.
+/// All subscription state is injected from `AppFeature` via `EntitlementService`
+/// as an explicit ``SettingsPlanState``; SettingsFeature itself has no StoreKit
+/// dependency. A plan the server has not confirmed renders "couldn't confirm"
+/// with Retry, never Free (CL-049). The subscription rows live in
+/// `SettingsView+SubscriptionSection.swift`.
 public struct SettingsView: View {
 
     // MARK: Subscription / plan (passed from AppModel.entitlementService)
 
-    let isPro: Bool
-    let remainingFreeStarts: Int
-    let currentPeriodEnd: Date?
-    let cancelAtPeriodEnd: Bool?
+    /// What the server has said about the plan. Production passes it explicitly.
+    let planState: SettingsPlanState
+    /// Re-reads the plan from the server (the "couldn't confirm" state's Retry).
+    let onRetryPlan: (() -> Void)?
     let onShowPaywall: (() -> Void)?
     let onManageSubscription: (() -> Void)?
 
@@ -119,11 +126,12 @@ public struct SettingsView: View {
 
     // MARK: - Init
 
+    /// The production initializer: the plan state is explicit, so no default can
+    /// turn an unconfirmed plan into Free. `SettingsView(isPro:remainingFreeStarts:)`
+    /// in `SettingsView+SubscriptionSection.swift` remains for tests and previews.
     public init(
-        isPro: Bool = false,
-        remainingFreeStarts: Int = 0,
-        currentPeriodEnd: Date? = nil,
-        cancelAtPeriodEnd: Bool? = nil,
+        planState: SettingsPlanState,
+        onRetryPlan: (() -> Void)?,
         onShowPaywall: (() -> Void)? = nil,
         onManageSubscription: (() -> Void)? = nil,
         pushStatus: NotificationPermissionStatus? = nil,
@@ -141,10 +149,8 @@ public struct SettingsView: View {
         userEmail: String? = nil,
         onSignOut: (() async -> Void)? = nil
     ) {
-        self.isPro = isPro
-        self.remainingFreeStarts = remainingFreeStarts
-        self.currentPeriodEnd = currentPeriodEnd
-        self.cancelAtPeriodEnd = cancelAtPeriodEnd
+        self.planState = planState
+        self.onRetryPlan = onRetryPlan
         self.onShowPaywall = onShowPaywall
         self.onManageSubscription = onManageSubscription
         self.pushStatus = pushStatus
@@ -248,104 +254,6 @@ public struct SettingsView: View {
                     .accessibilityLabel("Account email: \(email)")
             }
         }
-    }
-
-    // MARK: - Subscription section
-
-    private var subscriptionSection: some View {
-        Section("Subscription") {
-            planRow
-            if isPro {
-                periodEndRow
-                manageSubscriptionRow
-            } else {
-                if remainingFreeStarts > 0 {
-                    freeStartsRow
-                }
-                upgradeRow
-            }
-        }
-    }
-
-    private var planRow: some View {
-        HStack {
-            Text("Plan")
-                .foregroundStyle(Color.cfLabel)
-            Spacer()
-            Text(isPro ? "Pro" : "Free")
-                .font(.cfSubheadline.weight(isPro ? .semibold : .regular))
-                .foregroundStyle(isPro ? Color.cfAccent : Color.cfSecondaryLabel)
-                .padding(.horizontal, .cfSpacing8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(isPro ? Color.cfAccent.opacity(0.12) : Color.cfSecondaryFill))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Subscription plan: \(isPro ? "Pro" : "Free")")
-    }
-
-    @ViewBuilder
-    private var periodEndRow: some View {
-        if let date = currentPeriodEnd {
-            let isCancelling = cancelAtPeriodEnd == true
-            HStack {
-                Text(isCancelling ? "Cancels" : "Renews")
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                Spacer()
-                Text(date, style: .date)
-                    .foregroundStyle(isCancelling ? Color.orange : Color.cfSecondaryLabel)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(
-                isCancelling
-                    ? "Subscription cancels on \(date.formatted(date: .long, time: .omitted))"
-                    : "Subscription renews on \(date.formatted(date: .long, time: .omitted))"
-            )
-        }
-    }
-
-    private var manageSubscriptionRow: some View {
-        Button {
-            onManageSubscription?()
-        } label: {
-            Label("Manage Subscription", systemImage: "creditcard")
-                .foregroundStyle(Color.cfAccent)
-        }
-        .accessibilityLabel("Manage your subscription in the App Store")
-    }
-
-    private var freeStartsRow: some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: "books.vertical")
-                .foregroundStyle(Color.cfSecondaryLabel)
-            Text(remainingFreeStarts == 1
-                 ? "1 free book start remaining"
-                 : "\(remainingFreeStarts) free book starts remaining")
-                .font(.cfSubheadline)
-                .foregroundStyle(Color.cfSecondaryLabel)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "\(remainingFreeStarts) free book \(remainingFreeStarts == 1 ? "start" : "starts") remaining"
-        )
-    }
-
-    private var upgradeRow: some View {
-        Button {
-            onShowPaywall?()
-        } label: {
-            HStack {
-                Label("Upgrade to ChapterFlow Pro", systemImage: "crown")
-                    .foregroundStyle(Color.cfAccent)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings-upgrade-to-pro")
-        .accessibilityLabel("Upgrade to ChapterFlow Pro")
-        .accessibilityHint("Opens the subscription upgrade screen")
     }
 
     // MARK: - Reading preferences section
