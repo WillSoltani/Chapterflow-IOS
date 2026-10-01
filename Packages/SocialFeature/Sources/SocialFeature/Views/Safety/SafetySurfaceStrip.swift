@@ -17,13 +17,15 @@ import DesignSystem
 /// - **the delivery outcome** — what the server did with the report. Reporting
 ///   someone does not hide them (``PublicProfileView`` §"Content states"), so
 ///   the outcome has to be visible on the surface the report was filed from,
-///   whatever that surface is doing now. Filed from a gift preview, it must
-///   still be there once the gift is claimed; filed from an invite
-///   confirmation, once the confirmation is gone.
+///   whatever that surface is doing now. Filed from an invite confirmation,
+///   it must still be there once the confirmation is gone.
 ///
 /// Both are values in, closures out. The strip decides nothing about safety —
-/// it renders what the model was told and calls back — so the same component
-/// serves ``GiftModel`` and ``PairsModel`` without either one leaking into it.
+/// it renders what the model was told and calls back — so ``PairsModel`` does
+/// not leak into it. Its production caller is the invite screen
+/// (``AcceptInviteView``), which passes no `errorTitle` and no `onRetryAction`
+/// (see that view for why); both stay for a surface that can name its failure
+/// and re-run the work behind it.
 struct SafetySurfaceStrip: View {
 
     /// The failure of the last safety action, or `nil` when there is none.
@@ -108,7 +110,7 @@ struct SafetySurfaceStrip: View {
 #Preview("Safety strip — a refused unblock, with a retry") {
     SafetySurfaceStrip(
         error: "You appear to be offline.",
-        errorTitle: GiftSafetyAction.unblock.failureTitle,
+        errorTitle: String(localized: "Unblock not applied"),
         reportState: .unknown,
         onRetryAction: {}
     )

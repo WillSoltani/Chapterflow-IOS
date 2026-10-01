@@ -420,30 +420,6 @@ public struct AppRootView: View {
         )) {
             PaywallView(model: model.sessionCoordinator.makePaywallModel(context: model.paywallContext))
         }
-        // Gift-claim sheet — presented when a chapterflow://gift/{code} deep link
-        // lands or the user taps "Redeem Gift Code" from the Profile tab.
-        .sheet(isPresented: Binding(
-            get: { model.pendingGiftCode != nil },
-            set: { if !$0 { model.pendingGiftCode = nil } }
-        )) {
-            if let code = model.pendingGiftCode {
-                GiftClaimView(
-                    code: code,
-                    repository: model.sessionCoordinator.socialRepository,
-                    onClaimed: { model.pendingGiftCode = nil }
-                )
-            }
-        }
-        // Referral links activate the existing referral flow directly rather
-        // than leaving the exact code behind an unselected NavigationLink.
-        .sheet(isPresented: Binding(
-            get: { !model.pendingReferralCode.isEmpty },
-            set: { if !$0 { model.pendingReferralCode = "" } }
-        )) {
-            if !model.pendingReferralCode.isEmpty {
-                referralSheetContent
-            }
-        }
         // Subscription management sheet — full billing lifecycle detail and CTAs.
         .sheet(isPresented: Binding(
             get: { model.showSubscriptionManagement },

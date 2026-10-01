@@ -165,12 +165,20 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/progress", method: nil), { progress }),
         (Route(path: "/book/me/dashboard", method: nil), { dashboard }),
         (Route(path: "/book/me/streak", method: nil), { streak }),
-        // The Profile tab's own social data. The streak and daily-goal entries
-        // no longer depend on it (they are drawn in every profile phase), so
-        // these two only keep the rest of the tab populated. CANONICAL shapes,
-        // NOT deployed: see ``ownProfile``.
+        // The Profile tab's own social data, in the DEPLOYED shapes. The streak
+        // and daily-goal entries do not depend on it (they are drawn in every
+        // profile phase). `/book/me/progress` above stays in its non-deployed
+        // shape, so the Books figure is honestly unknown in XCUI.
         (Route(path: "/book/me/profile", method: nil), { ownProfile }),
         (Route(path: "/book/me/badges", method: nil), { badges }),
+        (Route(path: "/book/me/tier", method: "GET"), { tier }),
+        (Route(path: "/book/me/flow-points", method: "GET"), { flowPoints }),
+        // GET only: a prefix route with no method would also answer the accept
+        // POST (`/book/me/pairs/accept/{code}`), the nudge POST and the pair
+        // DELETE with the list body. Longest-prefix wins, so the invite POST
+        // below is never shadowed by the list.
+        (Route(path: "/book/me/pairs", method: "GET"), { pairs }),
+        (Route(path: "/book/me/pairs/invite", method: "POST"), { pairInvite }),
         (Route(path: "/book/me/saved", method: nil), { savedBooks }),
         // The deck is empty unless a journey asks for one, so enabling the
         // review journey cannot change what every other test sees.
@@ -394,20 +402,43 @@ nonisolated enum CFStubRoutes {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    /// `GET /book/me/profile` — CANONICAL `{profile: OwnProfile}` shape, NOT the
-    /// deployed one. The deployed route answers `{profile, identity,
-    /// inferredLocation, updatedAt}` (`me/profile/route.ts:280-285`); that
-    /// contract, and this stub and ``badges`` with it, belong to
-    /// W1-SOCIAL-CONTRACT. No engagement journey depends on this body: the
-    /// Streak and Today's Goal entries are drawn in every profile phase.
+    /// `GET /book/me/profile` (and the `PATCH` answer) — the DEPLOYED shape,
+    /// `buildProfileResponse`, `me/profile/route.ts:272-293`, `identity` from
+    /// `_lib/identity.ts:44-56` (`source:"profile"`). No figure and no avatar
+    /// emoji: the route sends neither. The name is what journeys look for.
     private static let ownProfile = """
-    {"profile":{"userId":"stub-reader","displayName":"Journey Reader","avatarEmoji":"📚","tier":"reader","tierProgress":0.25,"currentStreak":3,"longestStreak":7,"booksFinished":1,"flowPoints":120,"badgeCount":0}}
+    {"profile":{"displayName":"Journey Reader"},"identity":{"sub":"stub-reader","email":null,"emailVerified":false,"displayName":"Journey Reader","authDisplayName":null,"profileDisplayName":"Journey Reader","givenName":null,"familyName":null,"preferredUsername":null,"source":"profile"},"inferredLocation":null,"updatedAt":"2026-07-09T10:00:00.000Z"}
     """
 
-    /// `GET /book/me/badges` — CANONICAL, NOT deployed: the deployed route
-    /// answers `{awards}` (`me/badges/route.ts:34`). Owned by W1-SOCIAL-CONTRACT.
+    /// `GET /book/me/badges` — the DEPLOYED `{awards}` body
+    /// (`me/badges/route.ts:29-35`): this reader has earned none.
     private static let badges = """
-    {"badges":[]}
+    {"awards":[]}
+    """
+
+    /// `GET /book/me/tier` — the DEPLOYED body, `me/tier/route.ts:23-34`,
+    /// fields from `computeTierProgress`, `_lib/tier-repo.ts:394-420`, and the
+    /// first two of the five `TIER_DEFINITIONS` (`:27-75`).
+    private static let tier = """
+    {"currentTier":"reader","currentTierDisplay":"Reader","loopsCompleted":1,"avgQuizScore":80,"categoriesExplored":1,"nextTier":{"name":"analyst","displayName":"Analyst","loopsRequired":25,"loopsRemaining":24,"loopsPercent":4,"avgScoreRequired":70,"avgScoreMet":true,"categoriesRequired":2,"categoriesRemaining":1,"categoriesPercent":50},"tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,"avgScoreRequired":0,"categoriesRequired":0,"identityStatement":"I'm engaging with ideas","reached":true},{"name":"analyst","displayName":"Analyst","loopsRequired":25,"avgScoreRequired":70,"categoriesRequired":2,"identityStatement":"I understand what I read","reached":false}]}
+    """
+
+    /// `GET /book/me/flow-points` — the DEPLOYED body,
+    /// `me/flow-points/route.ts:83-133` (the Profile reads `summary.balance`).
+    private static let flowPoints = """
+    {"summary":{"balance":120,"lifetimeEarned":120,"lifetimeSpent":0,"rewardReadyCount":0,"nextReward":null},"rewards":[],"recentTransactions":[],"referral":{"code":"STUBREF1","path":"/ref/STUBREF1","pendingInvites":0,"activatedInvites":0,"proInvites":0,"activationPointsEarned":0,"proPointsEarned":0},"waysToEarn":[]}
+    """
+
+    /// `GET /book/me/pairs` — the DEPLOYED body, `me/pairs/route.ts:10-21`: no
+    /// active pair, so the partners list is empty and offers an invite.
+    private static let pairs = """
+    {"pair":null,"partner":null}
+    """
+
+    /// `POST /book/me/pairs/invite` — the DEPLOYED body,
+    /// `me/pairs/invite/route.ts:23-27`. Journeys look for this `inviteCode`.
+    private static let pairInvite = """
+    {"inviteCode":"STUB2345","inviteUrl":"https://app.chapterflow.ca/pair/STUB2345","expiresAt":"2099-01-01T00:00:00.000Z"}
     """
 
     /// `GET /book/me/streak` — the DEPLOYED flat body:

@@ -1,7 +1,8 @@
 import Models
 
 /// The single async data-layer contract for all of Lane S — profile, pairs,
-/// gifts, reflections, share cards, and referrals.
+/// reflections, share cards, and safety. Gifts and referrals are not here:
+/// OD-11 removed them from iOS, and no production path calls their routes.
 ///
 /// Concrete implementations:
 /// - ``LiveSocialRepository`` — production, network-backed.
@@ -13,17 +14,62 @@ public protocol SocialRepository: Sendable {
 
     // MARK: - Own profile
 
-    /// Fetches the authenticated user's full profile including engagement stats.
+    /// Fetches the authenticated user's profile identity (id, name, avatar).
+    ///
+    /// Maps to `GET /book/me/profile`. Carries no figure: each Profile figure
+    /// has its own read below (``ProfileStats``).
     func getMyProfile() async throws -> OwnProfile
 
-    /// Fetches all badges earned by the authenticated user.
-    func getMyBadges() async throws -> [BadgeItem]
+    // MARK: - Own profile figures (one route each; `nil` = unknown, never 0)
 
-    /// Persists editable profile fields and returns the refreshed profile.
+    /// The badges lane: the number of `awards` and the earned awards to preview.
     ///
-    /// Maps to `PATCH /book/me/settings`. Re-fetches the canonical profile
-    /// immediately after to return consistent state.
-    func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile
+    /// Maps to `GET /book/me/badges`.
+    func getMyBadgeAwards() async throws -> ProfileBadgeAwards
+
+    /// `currentStreak`, or `nil` when the body has no integer for it.
+    ///
+    /// Maps to `GET /book/me/streak`.
+    func getMyCurrentStreak() async throws -> Int?
+
+    /// `summary.booksCompleted`, or `nil` when the body has no integer for it.
+    ///
+    /// Maps to `GET /book/me/progress`.
+    func getMyBooksCompleted() async throws -> Int?
+
+    /// `summary.balance`, or `nil` when the body has no integer for it.
+    ///
+    /// Maps to `GET /book/me/flow-points`.
+    func getMyFlowPointsBalance() async throws -> Int?
+
+    /// `currentTier` as the server named it (unknown names preserved), or
+    /// `nil` when the body has none.
+    ///
+    /// Maps to `GET /book/me/tier` (`Endpoints.postTier()`, which issues GET).
+    func getMyTier() async throws -> ProfileTier?
+
+    // MARK: - Own profile writes (CL-005 iOS half)
+
+    /// Saves the display name and returns what the server stored.
+    ///
+    /// Maps to `PATCH /book/me/profile` with `{"profile":{"displayName":…}}`.
+    /// The caller confirms the save against
+    /// ``DisplayNameUpdate/storedDisplayName``, never against the 200 alone.
+    func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate
+
+    /// What a reading partner may see, as stored in
+    /// `settings.privacy.publicProfile` (an absent key is off).
+    ///
+    /// Maps to `GET /book/me/settings`. Throws when it cannot be read: the
+    /// caller shows the toggles as unavailable, never as defaulted.
+    func getPartnerVisibility() async throws -> PartnerVisibility
+
+    /// Saves both partner-visibility toggles and returns what the server stored
+    /// afterwards (the merged settings it answers with).
+    ///
+    /// Maps to `PATCH /book/me/settings` with exactly
+    /// `{"settings":{"privacy":{"publicProfile":{"showStreak":b,"showBooksFinished":b}}}}`.
+    func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility
 
     // MARK: - Public / partner profiles
 
@@ -34,27 +80,35 @@ public protocol SocialRepository: Sendable {
 
     // MARK: - Reading pairs
 
-    /// Returns all active and pending reading pairs for the authenticated user.
+    /// The session's own account id (the Cognito `sub`), or `nil` when this
+    /// repository was built without one.
     ///
-    /// Maps to `GET /book/me/pairs`.
+    /// A pair whose `partnerId` equals it is never stored, rendered, nudged,
+    /// blocked or reported.
+    func sessionAccountID() async -> String?
+
+    /// Returns the reader's reading pairs, never one naming the reader's own
+    /// account as partner.
+    ///
+    /// Maps to `GET /book/me/pairs` (`pairs.get`). This list is the only source
+    /// of pair detail: see ``getPair(partnerId:)``.
     func getPairs() async throws -> [ReadingPair]
 
-    /// Creates a new invite and returns its code + shareable Universal Link.
+    /// Creates a new invite and returns its code and the server's share URL.
     ///
-    /// Maps to `POST /book/me/pairs/invite`.
-    func createInvite() async throws -> PairInvite
+    /// Maps to `POST /book/me/pairs/invite`. `consent` proves the reader tapped
+    /// I Agree in ``PairingConsentView`` in this presentation.
+    func createInvite(consent: PairingConsent) async throws -> PairInvite
 
-    /// Accepts a reading-pair invite by code.
+    /// Accepts a reading-pair invite by code, then re-reads the pairs list.
     ///
-    /// Maps to `POST /book/me/pairs/accept/{code}`.
-    /// - Returns: The newly created `ReadingPair`.
-    /// - Throws: `.notFound` for an unknown code, `.server` for expired codes.
-    func acceptInvite(code: String) async throws -> ReadingPair
-
-    /// Fetches a single pair by the partner's user ID.
-    ///
-    /// Maps to `GET /book/me/pairs/{partnerId}`.
-    func getPair(partnerId: String) async throws -> ReadingPair
+    /// Maps to `POST /book/me/pairs/accept/{code}`, then `GET /book/me/pairs`.
+    /// The accept response's row names the accepting reader as `partnerId`, so
+    /// the partner comes only from the re-read; a failed re-read is
+    /// ``PairAcceptance/partnerUnknown``, not an accept failure. `consent`
+    /// proves the reader tapped I Agree in this presentation.
+    /// - Throws: whatever the accept POST throws (400 `pair_error`, 403 `blocked`, …).
+    func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance
 
     /// Ends the reading partnership with the given partner (server-side delete).
     ///
@@ -67,33 +121,14 @@ public protocol SocialRepository: Sendable {
     /// - Throws: `.rateLimited` when the server enforces a cooldown.
     func nudgePartner(partnerId: String) async throws
 
-    // MARK: - Gifts
-
-    /// Fetches a gift by code for preview — shows type, sender, and expiry
-    /// before the user commits to claiming.
-    ///
-    /// Maps to `GET /book/me/gifts/{code}`.
-    /// Throws `AppError.notFound` when the code does not exist.
-    func getGift(code: String) async throws -> Gift
-
-    /// Claims a gift code, activating the entitlement server-side.
-    ///
-    /// Maps to `POST /book/me/gifts/{code}/claim`.
-    /// After a successful claim, re-fetch entitlements — never grant Pro client-side.
-    func claimGift(code: String) async throws -> GiftClaimResult
-
-    /// Creates a new shareable gift code.
-    ///
-    /// Maps to `POST /book/me/gifts`.
-    /// - Parameter giftType: The product to gift (e.g. `"pro_week"`).
-    func createGift(giftType: String) async throws -> Gift
-
     // MARK: - Share events
 
     /// Logs a share event to the server after the user shares a card.
     ///
-    /// Maps to `POST /book/me/share-events`. Fire-and-forget: the caller should
-    /// not surface a failure to the user (a dropped analytics event is not fatal).
+    /// Maps to `POST /book/me/share-events`, body `{cardType, destination}` only
+    /// (no `referralCode`: referrals are cut). Call it only after the share sheet
+    /// reported a completed share (``ShareCardModel/shareSheetDidFinish(activityType:completed:)``).
+    /// Fire-and-forget: the caller does not surface a failure to the user.
     func postShareEvent(cardType: ShareCardType, destination: ShareEventDestination) async throws
 
     // MARK: - Reflections
@@ -265,23 +300,19 @@ public protocol SocialRepository: Sendable {
     ///   banner will be back and the caller must not imply it was dismissed.
     @discardableResult
     func retireLatestReport(reportKey: String) async -> Bool
+}
 
-    // MARK: - Referrals
+// MARK: - Pair detail (derived)
 
-    /// Fetches the authenticated user's referral programme profile.
+extension SocialRepository {
+    /// The pair with `partnerId`, taken from `GET /book/me/pairs` (`pairs.get`).
     ///
-    /// Maps to `GET /book/me/referrals`.
-    /// Returns the invite code, share URL, stats (pending / activated / pro),
-    /// and the server-authoritative reward list. Reward state is never computed
-    /// client-side — display exactly what the server returns.
-    func getReferralProfile() async throws -> ReferralProfile
-
-    /// Attributes a referral code to the current user.
-    ///
-    /// Maps to `POST /book/me/referrals/apply`.
-    /// Used when the user types or pastes a friend's code after installing without
-    /// clicking a referral link (iOS has no deferred deep-link API).
-    /// After a successful apply the caller should re-fetch the referral profile so
-    /// the reward list reflects any newly-granted rewards from the server.
-    func applyReferralCode(_ code: String) async throws -> ReferralApplyResult
+    /// No deployed route serves `GET /book/me/pairs/{partnerId}` (that path
+    /// exports DELETE only), so pair detail is always derived from the list.
+    /// A partner the list does not return means there is no active pair with
+    /// them: `nil`, never an error for the reader to retry (CL-065 `pair.get`
+    /// client half).
+    public func getPair(partnerId: String) async throws -> ReadingPair? {
+        try await getPairs().first { $0.partnerId == partnerId }
+    }
 }

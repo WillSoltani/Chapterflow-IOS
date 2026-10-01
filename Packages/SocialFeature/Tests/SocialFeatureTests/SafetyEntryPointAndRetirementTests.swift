@@ -105,9 +105,7 @@ private func pair(_ id: String) -> ReadingPair {
         partnerDisplayName: "Partner \(id)",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: nil,
-        partnerTier: .reader,
         partnerCurrentStreak: 3,
-        partnerBooksFinished: 1,
         status: .active,
         pairedAt: nil
     )
@@ -138,7 +136,7 @@ struct BlockedInviteEntryPointTests {
         await model.load()
 
         await #expect(throws: AppError.self) {
-            _ = try await model.acceptInvite(code: code)
+            _ = try await model.acceptConsented(code: code)
         }
         #expect(
             !model.pairs.contains { $0.partnerId == blocked },
@@ -166,7 +164,7 @@ struct BlockedInviteEntryPointTests {
         #expect(model.blockedUserIds.isEmpty)
 
         await #expect(throws: AppError.self) {
-            _ = try await model.acceptInvite(code: code)
+            _ = try await model.acceptConsented(code: code)
         }
         #expect(
             model.pairs.isEmpty,
@@ -184,7 +182,7 @@ struct BlockedInviteEntryPointTests {
         await model.load()
 
         do {
-            _ = try await model.acceptInvite(code: code)
+            _ = try await model.acceptConsented(code: code)
             Issue.record("accepting an invite from a blocked person was allowed")
         } catch let error as AppError {
             #expect(error.code == "invalid_input")
@@ -202,7 +200,7 @@ struct BlockedInviteEntryPointTests {
         let model = PairsModel(repository: repo)
         await model.load()
 
-        let accepted = try await model.acceptInvite(code: "GOOD-1")
+        let accepted = try await model.acceptConsented(code: "GOOD-1")
         #expect(accepted.partnerId == acceptedPartnerId(for: "GOOD-1"))
         #expect(model.pairs.map(\.partnerId) == [acceptedPartnerId(for: "GOOD-1")])
         #expect(model.hiddenByBlockCount == 0)

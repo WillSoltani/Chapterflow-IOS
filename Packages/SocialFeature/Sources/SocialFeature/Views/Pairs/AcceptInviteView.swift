@@ -11,7 +11,12 @@ import CoreKit
 ///
 /// It can also be shown pre-filled when the app receives the deep link while
 /// already installed (the code is extracted from the URL and injected via
-/// ``PairsView``).
+/// ``PairsView`` or ``ProfileView``'s deep-link sheet).
+///
+/// Every accept passes through ``PairingConsentView`` first (CL-033, OD-20):
+/// no `POST /book/me/pairs/accept/{code}` is sent until the reader taps I Agree
+/// in this presentation. The consent is held by this view's own gate, so it
+/// lasts exactly as long as this presentation and is never stored.
 public struct AcceptInviteView: View {
 
     private let model: PairsModel
@@ -33,6 +38,8 @@ public struct AcceptInviteView: View {
     /// would greet the user with a confirmation for an acceptance they finished
     /// with minutes ago.
     @State private var didAccept = false
+    /// This presentation's pairing consent. A new presentation asks again.
+    @State private var consent = PairingConsentGate()
     @Environment(\.dismiss) private var dismiss
     /// A report filed from the confirmation is settled by a drain this screen
     /// never observes, and it may well finish while the app is backgrounded, so
@@ -69,6 +76,7 @@ public struct AcceptInviteView: View {
                 Button("Cancel") { dismiss() }
             }
         }
+        .pairingConsent(consent)
         .sheet(isPresented: successSheetBinding) {
             successSheet
         }
@@ -111,7 +119,7 @@ public struct AcceptInviteView: View {
     /// name it was showing.
     private var successSheetBinding: Binding<Bool> {
         Binding(
-            get: { didAccept && model.acceptedPair != nil },
+            get: { didAccept && Self.hasAcceptToConfirm(model) },
             set: {
                 if !$0 {
                     didAccept = false
@@ -119,6 +127,13 @@ public struct AcceptInviteView: View {
                 }
             }
         )
+    }
+
+    /// Whether the model holds an accept to confirm: a named partner, or an
+    /// accepted invite whose partner the re-read could not name (invariant 10).
+    /// Internal for tests.
+    static func hasAcceptToConfirm(_ model: PairsModel) -> Bool {
+        model.acceptedPair != nil || model.acceptedWithUnknownPartner
     }
 
     // MARK: - Header
@@ -189,7 +204,9 @@ public struct AcceptInviteView: View {
 
     private var acceptButton: some View {
         Button {
-            Task { await performAccept() }
+            Task {
+                await consent.perform { granted in await performAccept(consent: granted) }
+            }
         } label: {
             HStack(spacing: .cfSpacing8) {
                 if model.isAccepting {
@@ -216,6 +233,8 @@ public struct AcceptInviteView: View {
 
     private var isAcceptEnabled: Bool {
         !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.isAccepting
+            // Not re-offered for a code the server refused as `blocked`.
+            && model.offersAccept(code: code)
     }
 
     // MARK: - Manual hint
@@ -255,12 +274,22 @@ public struct AcceptInviteView: View {
                 .foregroundStyle(Color.cfAccent)
 
             VStack(spacing: .cfSpacing8) {
-                Text("You're Now Partners!")
-                    .font(.cfTitle2)
-                    .foregroundStyle(Color.cfLabel)
-
                 if let pair = model.acceptedPair {
+                    Text("You're Now Partners!")
+                        .font(.cf(.title))
+                        .foregroundStyle(Color.cfLabel)
                     partnerLine(pair)
+                } else {
+                    // Accepted, but the pairs list could not name the partner:
+                    // say so and name nobody. The list reloads when it next
+                    // appears.
+                    Text("Invite Accepted")
+                        .font(.cf(.title))
+                        .foregroundStyle(Color.cfLabel)
+                    Text("Your new reading partner will appear in Reading Partners.")
+                        .font(.cf(.body))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .multilineTextAlignment(.center)
                 }
             }
 
@@ -358,9 +387,9 @@ public struct AcceptInviteView: View {
 
     // MARK: - Actions
 
-    private func performAccept() async {
+    private func performAccept(consent granted: PairingConsent) async {
         do {
-            _ = try await model.acceptInvite(code: code)
+            _ = try await model.acceptInvite(code: code, consent: granted)
             didAccept = true
         } catch let appError as AppError {
             model.operationError = appError.errorDescription ?? appError.code

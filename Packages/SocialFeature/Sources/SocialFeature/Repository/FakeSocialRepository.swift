@@ -6,16 +6,25 @@ import CoreKit
 /// In-memory ``SocialRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with fixture data at construction; inject into ``ProfileModel`` /
-/// ``PublicProfileModel``; observe mutations via `recordedUpdates`.
+/// ``PublicProfileModel``; observe saves via `recordedDisplayNameSaves` and
+/// `recordedVisibilitySaves`.
 /// An optional `forcedError` makes every method throw — useful for error-state tests.
 public actor FakeSocialRepository: SocialRepository {
 
     private var profile: OwnProfile
     private var badges: [BadgeItem]
+    /// The figures each Profile lane answers with; a `nil` field answers `nil`
+    /// (the route sent no integer for it).
+    private var stats: ProfileStats
     private var publicProfiles: [String: PublicProfile]
     private var pairs: [ReadingPair]
-    private var gifts: [String: Gift]
-    private var giftCodeCounter: Int = 0
+    /// The account this fake acts as. It does NOT filter pairs by it: the fake
+    /// answers with what it was seeded with, so a model's own guard can be
+    /// exercised. The Live repository's filter is pinned over `MockAPIClient`.
+    private let accountID: String?
+    /// When set, an accepted invite's re-read names nobody (the list read after
+    /// a 200 accept failed).
+    private var acceptRereadFails = false
     private var serverReflections: [String: [String: [ChapterReflection]]] = [:]  // bookId → chapterN.string → [reflection]
     private var pendingReflections: [PendingReflectionItem] = []
     private var reflectionIdCounter: Int = 0
@@ -41,15 +50,27 @@ public actor FakeSocialRepository: SocialRepository {
     private let forcedError: AppError?
     /// Fails the safety WRITES only — block, unblock, report — while reads keep
     /// working, which is the shape of the failure a surface has to survive: the
-    /// screen is up, the gift or the partner is on it, and the action the user
+    /// screen is up, the partner is on it, and the action the user
     /// just took could not be written down.
     private let safetyError: AppError?
 
-    /// Every `UpdateSettingsBody` that `updateSettings` has been called with, in order.
-    public private(set) var recordedUpdates: [UpdateSettingsBody] = []
+    /// What partner visibility this fake reports as stored.
+    private var partnerVisibility: PartnerVisibility
+
+    /// Every name `updateDisplayName` was asked to save, in order.
+    public private(set) var recordedDisplayNameSaves: [String] = []
+
+    /// Every partner visibility `updatePartnerVisibility` was asked to save, in order.
+    public private(set) var recordedVisibilitySaves: [PartnerVisibility] = []
 
     /// Partner IDs that have been nudged (for test assertions).
     public private(set) var recordedNudges: [String] = []
+
+    /// Invite codes this fake was asked to accept, in order.
+    public private(set) var recordedAccepts: [String] = []
+
+    /// How many invites this fake was asked to create.
+    public private(set) var recordedInviteCreations: Int = 0
 
     /// Partner IDs that have been deleted (for test assertions).
     public private(set) var recordedDeletes: [String] = []
@@ -67,35 +88,37 @@ public actor FakeSocialRepository: SocialRepository {
 
     /// What each report named as CONTENT, in the same order.
     ///
-    /// Separate from ``recordedReports`` so the surfaces that report a piece of
-    /// content rather than a person — a gift, whose sender the deployed backend
-    /// declines to identify — can be checked for naming the thing they reported.
+    /// Separate from ``recordedReports`` so a surface that reports a piece of
+    /// content rather than a person can be checked for naming the thing it
+    /// reported.
     public private(set) var recordedReportContent: [(contentId: String?, contentType: String?)] = []
 
     public init(
         profile: OwnProfile = OwnProfile.preview,
         badges: [BadgeItem] = BadgeItem.previewList,
+        stats: ProfileStats = .preview,
         publicProfiles: [String: PublicProfile] = [:],
         pairs: [ReadingPair] = [],
-        gifts: [String: Gift] = [:],
+        partnerVisibility: PartnerVisibility = PartnerVisibility(showStreak: false, showBooksFinished: false),
+        accountID: String? = "fake-account",
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
         blockedPersonNames: [String: String] = [:],
-        referralProfile: ReferralProfile = ReferralProfile.preview,
         safetyError: AppError? = nil,
         error: AppError? = nil
     ) {
         self.profile = profile
         self.badges = badges
+        self.stats = stats
         self.publicProfiles = publicProfiles
         self.pairs = pairs
-        self.gifts = gifts
+        self.partnerVisibility = partnerVisibility
+        self.accountID = accountID
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
         self.blockedPersonLabels = blockedPersonNames.mapValues {
             BlockedPersonLabel(name: $0, blockedAt: Date(timeIntervalSince1970: 1_700_000_000))
         }
-        self.referralProfile = referralProfile
         self.safetyError = safetyError
         self.forcedError = error
     }
@@ -107,33 +130,57 @@ public actor FakeSocialRepository: SocialRepository {
         return profile
     }
 
-    public func getMyBadges() async throws -> [BadgeItem] {
+    public func getMyBadgeAwards() async throws -> ProfileBadgeAwards {
         if let err = forcedError { throw err }
-        return badges
+        return ProfileBadgeAwards(count: stats.badgeCount, earned: badges.filter(\.isEarned))
     }
 
-    public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
+    public func getMyCurrentStreak() async throws -> Int? {
         if let err = forcedError { throw err }
-        recordedUpdates.append(body)
+        return stats.currentStreak
+    }
+
+    public func getMyBooksCompleted() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.booksFinished
+    }
+
+    public func getMyFlowPointsBalance() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.flowPoints
+    }
+
+    public func getMyTier() async throws -> ProfileTier? {
+        if let err = forcedError { throw err }
+        return stats.tier
+    }
+
+    public func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate {
+        if let err = forcedError { throw err }
+        recordedDisplayNameSaves.append(displayName)
         let updated = OwnProfile(
             userId: profile.userId,
-            displayName: body.displayName ?? profile.displayName,
+            displayName: displayName,
             avatarUrl: profile.avatarUrl,
-            avatarEmoji: body.avatarEmoji ?? profile.avatarEmoji,
-            tier: profile.tier,
-            tierProgress: profile.tierProgress,
-            currentStreak: profile.currentStreak,
-            longestStreak: profile.longestStreak,
-            booksFinished: profile.booksFinished,
-            flowPoints: profile.flowPoints,
+            avatarEmoji: profile.avatarEmoji,
             equippedFrame: profile.equippedFrame,
             equippedTheme: profile.equippedTheme,
-            badgeCount: profile.badgeCount,
-            joinedAt: profile.joinedAt,
-            privacySettings: body.privacySettings ?? profile.privacySettings
+            joinedAt: profile.joinedAt
         )
         profile = updated
-        return updated
+        return DisplayNameUpdate(profile: updated, storedDisplayName: displayName)
+    }
+
+    public func getPartnerVisibility() async throws -> PartnerVisibility {
+        if let err = forcedError { throw err }
+        return partnerVisibility
+    }
+
+    public func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility {
+        if let err = forcedError { throw err }
+        recordedVisibilitySaves.append(visibility)
+        partnerVisibility = visibility
+        return visibility
     }
 
     public func getPublicProfile(userId: String) async throws -> PublicProfile {
@@ -143,30 +190,36 @@ public actor FakeSocialRepository: SocialRepository {
 
     // MARK: - Reading pairs
 
+    public func sessionAccountID() async -> String? { accountID }
+
     public func getPairs() async throws -> [ReadingPair] {
         if let err = forcedError { throw err }
         return pairs
     }
 
-    public func createInvite() async throws -> PairInvite {
+    public func createInvite(consent: PairingConsent) async throws -> PairInvite {
         if let err = forcedError { throw err }
+        recordedInviteCreations += 1
         return PairInvite(
-            code: "FAKE-CODE-1234",
-            inviteLink: "https://app.chapterflow.ca/pair/accept/FAKE-CODE-1234",
+            inviteCode: "FAKE1234",
+            inviteUrl: "https://app.chapterflow.ca/pair/FAKE1234",
             expiresAt: "2026-07-10T00:00:00Z"
         )
     }
 
-    public func acceptInvite(code: String) async throws -> ReadingPair {
+    public func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance {
         if let err = forcedError { throw err }
+        recordedAccepts.append(code)
         let newPair = ReadingPair.preview(partnerId: "accepted-\(code)")
         pairs.append(newPair)
-        return newPair
+        // The re-read: what the list now says, as seeded (unfiltered).
+        guard !acceptRereadFails, let reread = pairs.last else { return .partnerUnknown }
+        return .partner(reread)
     }
 
-    public func getPair(partnerId: String) async throws -> ReadingPair {
-        if let err = forcedError { throw err }
-        return pairs.first { $0.partnerId == partnerId } ?? .preview(partnerId: partnerId)
+    /// Makes the next accepts' list re-read fail (the invite is still accepted).
+    public func setAcceptRereadFails(_ fails: Bool) {
+        acceptRereadFails = fails
     }
 
     public func deletePair(partnerId: String) async throws {
@@ -178,66 +231,6 @@ public actor FakeSocialRepository: SocialRepository {
     public func nudgePartner(partnerId: String) async throws {
         if let err = forcedError { throw err }
         recordedNudges.append(partnerId)
-    }
-
-    // MARK: - Gifts
-
-    public func getGift(code: String) async throws -> Gift {
-        if let err = forcedError { throw err }
-        guard let gift = gifts[code] else {
-            throw AppError.notFound
-        }
-        return gift
-    }
-
-    public func claimGift(code: String) async throws -> GiftClaimResult {
-        if let err = forcedError { throw err }
-        guard let gift = gifts[code] else {
-            throw AppError.notFound
-        }
-        switch gift.status {
-        case .claimed:
-            throw AppError.server(
-                code: "gift_already_claimed",
-                message: "This gift has already been redeemed.",
-                requestId: nil
-            )
-        case .expired:
-            throw AppError.server(
-                code: "gift_expired",
-                message: "This gift code has expired.",
-                requestId: nil
-            )
-        case .pending, .unknown:
-            let claimed = Gift(
-                code: gift.code,
-                giftType: gift.giftType,
-                senderDisplayName: gift.senderDisplayName,
-                senderUserId: gift.senderUserId,
-                status: .claimed,
-                createdAt: gift.createdAt,
-                expiresAt: gift.expiresAt
-            )
-            gifts[code] = claimed
-            return GiftClaimResult(gift: claimed, message: "Pro access activated for 7 days!")
-        }
-    }
-
-    public func createGift(giftType: String) async throws -> Gift {
-        if let err = forcedError { throw err }
-        giftCodeCounter += 1
-        let code = "GIFT\(String(format: "%04d", giftCodeCounter))"
-        let gift = Gift(
-            code: code,
-            giftType: giftType,
-            senderDisplayName: profile.displayName,
-            senderUserId: profile.userId,
-            status: .pending,
-            createdAt: nil,
-            expiresAt: nil
-        )
-        gifts[code] = gift
-        return gift
     }
 
     // MARK: - Share events
@@ -455,24 +448,6 @@ public actor FakeSocialRepository: SocialRepository {
         simulatedServerAnswer = state
         for key in reportStates.keys { reportStates[key] = state }
         for key in blockStates.keys { blockStates[key] = state }
-    }
-
-    // MARK: - Referrals
-
-    private var referralProfile: ReferralProfile = ReferralProfile.preview
-
-    /// Applied referral codes (for test assertions).
-    public private(set) var recordedAppliedCodes: [String] = []
-
-    public func getReferralProfile() async throws -> ReferralProfile {
-        if let err = forcedError { throw err }
-        return referralProfile
-    }
-
-    public func applyReferralCode(_ code: String) async throws -> ReferralApplyResult {
-        if let err = forcedError { throw err }
-        recordedAppliedCodes.append(code)
-        return ReferralApplyResult(success: true, message: "Referral code applied! Your friend will receive their reward.")
     }
 }
 #endif

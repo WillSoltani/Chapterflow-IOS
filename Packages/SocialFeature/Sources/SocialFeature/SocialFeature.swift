@@ -1,4 +1,5 @@
-// SocialFeature — Profile, pairs, gifts, reflections, share cards, referrals, and safety.
+// SocialFeature — Profile, pairs, reflections, share cards, and safety. Gifts and referrals
+// were removed from iOS under OD-11.
 //
 // Key entry points:
 //   ProfileView             — own-profile tab (display name, avatar, tier, stats, cosmetics, badges)
@@ -13,10 +14,6 @@
 //   SafetyMenuButton        — toolbar menu exposing block/report actions on public profiles (P7.7);
 //                             `canBlock: false` gives the report-only form for a surface that
 //                             knows a name but no blockable identity (WP-SAFE-03)
-//   GiftSenderAttribution   — whether a gift may name its sender: identified / blocked /
-//                             unattributed. A name this device cannot check is not printed
-//                             (WP-SAFE-03)
-//   NudgeRateLimiter        — client-side per-partner nudge cap (3/24 h); server is authoritative (P7.7)
 //   SocialRepository        — single async data layer for all of Lane S (incl. safety methods, P7.7)
 //   LiveSocialRepository    — production network implementation
 //   FakeSocialRepository    — in-memory fake for tests and previews

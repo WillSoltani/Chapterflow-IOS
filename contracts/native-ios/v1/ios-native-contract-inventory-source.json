@@ -737,6 +737,19 @@
       "sourcePathExpression": "\"/book/me/profile\""
     },
     {
+      "operationId": "own-profile.patch",
+      "method": "PATCH",
+      "routeTemplate": "/book/me/profile",
+      "matrixRowId": "profile-social",
+      "operationVariantId": "own-profile.patch:patchmyprofile",
+      "producerKind": "endpoint_factory",
+      "producerSymbol": "patchMyProfile",
+      "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Profile.swift",
+      "stableVariantSuffix": "patchmyprofile",
+      "sourceMethodExpression": "method: .patch",
+      "sourcePathExpression": "\"/book/me/profile\""
+    },
+    {
       "operationId": "pair-accept.post",
       "method": "POST",
       "routeTemplate": "/book/me/pairs/accept/{code}",

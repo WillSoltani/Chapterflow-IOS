@@ -19,6 +19,15 @@ public final class PairsModel {
     public private(set) var phase: Phase = .idle
     public private(set) var pairs: [ReadingPair] = []
 
+    /// Non-blocking: a refresh failed after the list had loaded. The loaded
+    /// pairs stay on screen and this says why they may be stale
+    /// (CR1-thin-feature-correctness-14). Cleared by the next successful load.
+    public private(set) var loadNotice: String?
+
+    /// Whether a list has ever loaded on this model. The full-screen error is
+    /// only for a first load that failed with nothing to show.
+    private var hasLoaded = false
+
     /// Set after a successful nudge; drives a transient confirmation toast.
     public private(set) var lastNudgedPartnerId: String?
 
@@ -40,6 +49,20 @@ public final class PairsModel {
     /// that sheet must stop it naming them at once, and a rule kept in a view's
     /// `@State` can be neither driven nor proven.
     public private(set) var acceptedPair: ReadingPair?
+
+    /// The invite was accepted (200) but the pairs list re-read afterwards
+    /// named nobody this app may show, so the confirmation says the invite was
+    /// accepted and names no partner. Never an accept failure (invariant 10).
+    public private(set) var acceptedWithUnknownPartner = false
+
+    /// The code the server last refused as `blocked`. The accept control is
+    /// not offered again for it: a request the server refused between these
+    /// accounts is not retried from here.
+    public private(set) var acceptRefusedAsBlockedCode: String?
+
+    /// Partners whose nudge the server refused as `blocked`. The nudge is not
+    /// offered again for them in this session.
+    public private(set) var nudgeRefusedAsBlocked: Set<String> = []
 
     /// Error message surfaced by accept / nudge / unpair operations.
     public var operationError: String?
@@ -87,6 +110,7 @@ public final class PairsModel {
     // MARK: - Load
 
     public func load() async {
+        let hadLoaded = hasLoaded
         phase = .loading
         // Give the server a chance to speak about the block list before the
         // filter is applied. A failure here is tolerated on purpose: the durable
@@ -96,14 +120,25 @@ public final class PairsModel {
         blockedUserIds = await repository.blockedUserIds()
         await adoptLatestReport()
         do {
-            applyBlockFilter(to: try await repository.getPairs())
+            let fetched = try await repository.getPairs()
+            let accountID = await repository.sessionAccountID()
+            applyBlockFilter(to: fetched.filter { !Self.isSessionAccount($0.partnerId, accountID) })
+            hasLoaded = true
+            loadNotice = nil
             phase = .loaded
         } catch is CancellationError {
+            if hadLoaded { phase = .loaded }
             return
-        } catch let appError as AppError {
-            phase = .error(appError.errorDescription ?? appError.code)
         } catch {
-            phase = .error(error.localizedDescription)
+            let message = (error as? AppError).map { $0.errorDescription ?? $0.code }
+                ?? error.localizedDescription
+            if hadLoaded {
+                // A refresh that failed keeps what is on screen.
+                loadNotice = message
+                phase = .loaded
+            } else {
+                phase = .error(message)
+            }
         }
     }
 
@@ -115,25 +150,49 @@ public final class PairsModel {
         pairs = visible
     }
 
+    /// Whether `partnerId` is the session's own account. A pair naming the
+    /// reader as their own partner is never stored, rendered, nudged, blocked
+    /// or reported (invariant 9). With no account id there is nothing to
+    /// compare, so nothing is treated as the reader.
+    nonisolated static func isSessionAccount(_ partnerId: String, _ accountID: String?) -> Bool {
+        guard let accountID, !accountID.isEmpty else { return false }
+        return partnerId == accountID
+    }
+
+    private func isSessionAccount(_ partnerId: String) async -> Bool {
+        Self.isSessionAccount(partnerId, await repository.sessionAccountID())
+    }
+
+    /// Whether the server refused a request as `blocked` (be-moderation-01
+    /// `_lib/safety-core.ts:44-56`). Such a request is never offered again as
+    /// a retry.
+    nonisolated static func isBlockedRefusal(_ error: any Error) -> Bool {
+        (error as? AppError)?.code == "blocked"
+    }
+
     // MARK: - Accept invite
 
-    /// Returns the accepted pair on success so the caller can navigate to it.
+    /// Accepts an invite the reader consented to in this presentation.
+    ///
+    /// The partner is whoever a fresh `GET /book/me/pairs` names after the 200
+    /// (the repository re-reads it): the accept response's `pair` row names
+    /// the accepting reader as `partnerId` and is never used
+    /// (CR1-thin-feature-correctness-02). That re-read row is what is adopted
+    /// into the list, what the confirmation names, and what the block check
+    /// runs on (CR1-contract-decode-exhaustive-04).
     ///
     /// An invite is the sibling entry point into ``pairs``: it appends straight
     /// to the list, so the filter `load()` applies to a fetched list never sees
-    /// it. A blocked person who sends an invite code or an invite deep link
-    /// would otherwise walk back onto this surface — name, avatar, streak, and,
-    /// being `.active`, a live Send-a-Nudge — until the next `load()`, which is
-    /// precisely the guarantee this package's red proof was built around.
+    /// it. An invite from someone the user has blocked is therefore REFUSED
+    /// here and the reason is said out loud. The durable set is re-read here
+    /// rather than trusted from the last `load()`, because this screen is
+    /// reachable by deep link before any load has run.
     ///
-    /// So an invite from someone the user has blocked is REFUSED and the reason
-    /// is said out loud, rather than silently swallowed: the user chose to keep
-    /// this person away, and a partnership that exists but is invisible is its
-    /// own kind of lie. The durable set is re-read here rather than trusted from
-    /// the last `load()`, because this screen is reachable by deep link before
-    /// any load has run.
+    /// When the re-read fails, or names the reader's own account, the invite
+    /// is still accepted: the confirmation says so and names nobody, and the
+    /// list reloads when it next appears.
     @discardableResult
-    public func acceptInvite(code: String) async throws -> ReadingPair {
+    public func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance {
         isAccepting = true
         operationError = nil
         defer { isAccepting = false }
@@ -141,7 +200,18 @@ public final class PairsModel {
         guard !trimmed.isEmpty else {
             throw AppError.invalidInput("Please enter an invite code.")
         }
-        let pair = try await repository.acceptInvite(code: trimmed)
+        let outcome: PairAcceptance
+        do {
+            outcome = try await repository.acceptInvite(code: trimmed, consent: consent)
+        } catch {
+            if Self.isBlockedRefusal(error) { acceptRefusedAsBlockedCode = trimmed }
+            throw error
+        }
+        guard let pair = outcome.partner, !(await isSessionAccount(pair.partnerId)) else {
+            acceptedPair = nil
+            acceptedWithUnknownPartner = true
+            return .partnerUnknown
+        }
         blockedUserIds = await repository.blockedUserIds()
         guard !blockedUserIds.contains(pair.partnerId) else {
             // Never rendered, and counted as hidden so the empty state says it is
@@ -154,35 +224,62 @@ public final class PairsModel {
                 "You blocked this person. Unblock them in Settings › Blocked People before pairing."
             )
         }
-        // Refresh the full list after accepting.
         if let idx = pairs.firstIndex(where: { $0.partnerId == pair.partnerId }) {
             pairs[idx] = pair
         } else {
             pairs.append(pair)
         }
         acceptedPair = pair
-        return pair
+        acceptedWithUnknownPartner = false
+        return .partner(pair)
+    }
+
+    /// Whether the accept control may be offered for `code`: not for a code
+    /// the server refused as `blocked`.
+    public func offersAccept(code: String) -> Bool {
+        acceptRefusedAsBlockedCode != code.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Retires the post-accept confirmation. The partnership is untouched — this
     /// closes a sheet, it does not undo an accept.
-    public func dismissAcceptedPair() { acceptedPair = nil }
+    public func dismissAcceptedPair() {
+        acceptedPair = nil
+        acceptedWithUnknownPartner = false
+    }
 
     // MARK: - Nudge
 
+    /// The copy for the nudge route's 429 `nudge_limit`
+    /// (`me/pairs/[partnerId]/nudge/route.ts:30-33`), the server's only cap.
+    static let nudgeLimitMessage = String(
+        localized: "You can nudge a partner once per day. Try again tomorrow."
+    )
+
     public func nudge(partnerId: String) async {
         guard nudgingPartnerId == nil else { return }
+        guard !(await isSessionAccount(partnerId)) else { return }
         nudgingPartnerId = partnerId
         operationError = nil
         defer { nudgingPartnerId = nil }
         do {
             try await repository.nudgePartner(partnerId: partnerId)
             lastNudgedPartnerId = partnerId
+        } catch AppError.rateLimited {
+            // The nudge route's only 429 is `nudge_limit`: once per partner
+            // per day. The generic rate-limit text would misstate the cap.
+            operationError = Self.nudgeLimitMessage
         } catch let appError as AppError {
+            if Self.isBlockedRefusal(appError) { nudgeRefusedAsBlocked.insert(partnerId) }
             operationError = appError.errorDescription ?? appError.code
         } catch {
             operationError = error.localizedDescription
         }
+    }
+
+    /// Whether "Send a Nudge" may be offered for `partnerId`: not after the
+    /// server refused a nudge to them as `blocked`.
+    public func offersNudge(partnerId: String) -> Bool {
+        !nudgeRefusedAsBlocked.contains(partnerId)
     }
 
     // MARK: - Unpair
@@ -221,6 +318,7 @@ public final class PairsModel {
     @discardableResult
     public func block(partnerId: String, displayName: String? = nil) async -> Bool {
         guard !isSubmittingBlock else { return false }
+        guard !(await isSessionAccount(partnerId)) else { return false }
         isSubmittingBlock = true
         safetyError = nil
         defer { isSubmittingBlock = false }
@@ -275,6 +373,7 @@ public final class PairsModel {
     @discardableResult
     public func report(partnerId: String, reason: ReportReason, details: String) async -> Bool {
         guard !isSubmittingReport else { return false }
+        guard !(await isSessionAccount(partnerId)) else { return false }
         isSubmittingReport = true
         safetyError = nil
         defer { isSubmittingReport = false }

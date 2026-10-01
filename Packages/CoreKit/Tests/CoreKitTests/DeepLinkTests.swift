@@ -24,14 +24,27 @@ struct DeepLinkTests {
         #expect(link("chapterflow://pair/accept/XYZ") == .pairAccept(code: "XYZ"))
     }
 
-    @Test("parses a gift link")
-    func gift() {
-        #expect(link("chapterflow://gift/GIFT99") == .gift(code: "GIFT99"))
+    /// OD-11 removed in-app gift redemption: a gift link, custom scheme or
+    /// Universal Link on either domain, names no destination (W1 invariant 17).
+    @Test("gift links parse as .unknown", arguments: [
+        "chapterflow://gift/GIFT99",
+        "https://app.chapterflow.ca/gift/GIFTCODE",
+        "https://chapterflow.ca/gift/GIFTCODE",
+    ])
+    func giftLinksParseAsUnknown(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
     }
 
-    @Test("parses a referral invite link")
-    func referral() {
-        #expect(link("chapterflow://ref/ALICE42") == .referral(code: "ALICE42"))
+    /// OD-11 cut referrals: a referral link names no destination either.
+    @Test("referral links parse as .unknown", arguments: [
+        "chapterflow://ref/ALICE42",
+        "https://app.chapterflow.ca/ref/ALICE42",
+        "https://chapterflow.ca/ref/ALICE42",
+    ])
+    func referralLinksParseAsUnknown(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
     }
 
     @Test("referral link with missing code resolves to .unknown")
@@ -157,16 +170,6 @@ struct DeepLinkAppDomainTests {
     @Test("UL app-domain: pair accept")
     func pairAcceptUniversalLink() {
         #expect(link("https://app.chapterflow.ca/pair/accept/XYZ") == .pairAccept(code: "XYZ"))
-    }
-
-    @Test("UL app-domain: gift")
-    func giftUniversalLink() {
-        #expect(link("https://app.chapterflow.ca/gift/GIFTCODE") == .gift(code: "GIFTCODE"))
-    }
-
-    @Test("UL app-domain: referral")
-    func referralUniversalLink() {
-        #expect(link("https://app.chapterflow.ca/ref/ALICE42") == .referral(code: "ALICE42"))
     }
 
     @Test("UL app-domain: review")

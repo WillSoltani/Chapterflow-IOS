@@ -206,7 +206,7 @@ extension LocalizationComponentGuardTests {
     ]
 
     /// String literals currently passed to a file-local
-    /// `func x(_ title: String) -> some View` — 25 sites in 10 files.
+    /// `func x(_ title: String) -> some View` — 18 sites in 7 files.
     ///
     /// One scope down from a shared component and the same defect: the helper's
     /// signature makes the literal verbatim. These are cheaper to fix (the
@@ -220,8 +220,6 @@ extension LocalizationComponentGuardTests {
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift": 3,
         "Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderToolbar.swift": 3,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/Blocks/ExampleBlockView.swift": 3,
-        "Packages/SocialFeature/Sources/SocialFeature/Views/GiftClaimView.swift": 2,
-        "Packages/SocialFeature/Sources/SocialFeature/Views/GiftSendView.swift": 2,
     ]
 
     struct DroppedKey: Sendable {

@@ -50,19 +50,34 @@ extension PairStatus: Codable {
 
 // MARK: - ReadingPair
 
-/// A reading partnership between the authenticated user and one other person.
+/// The reader's reading partnership, as `GET /book/me/pairs` reports it.
 ///
-/// Returned in the list from `GET /book/me/pairs` and individually from
-/// `GET /book/me/pairs/{partnerId}`.
-public struct ReadingPair: Codable, Sendable, Identifiable {
-    /// Unique partnership identifier (also the partner's user ID).
+/// The deployed route (`me/pairs/route.ts:10-21`) returns ONE active pairing:
+/// the stored pair item plus a PII-safe `partner` summary
+/// (`_lib/pair-repo.ts:238-245`): `displayName`, `currentStreak`,
+/// `booksInProgress` and `lastActiveDate`. Those are the only partner figures
+/// the server has, so they are the only ones modelled. There is no partner tier
+/// and no books-finished count on any route, and a figure the body does not
+/// carry is `nil` (unknown), never 0 (CR1-thin-feature-correctness-10).
+///
+/// There is no per-partner `GET /book/me/pairs/{partnerId}` (that route exports
+/// DELETE only); a pair's detail always comes from this list
+/// (``SocialRepository/getPair(partnerId:)``).
+public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
+    /// The partner's user id (also this row's identity).
     public let partnerId: String
     public let partnerDisplayName: String?
     public let partnerAvatarUrl: String?
     public let partnerAvatarEmoji: String?
-    public let partnerTier: ProfileTier
-    public let partnerCurrentStreak: Int
-    public let partnerBooksFinished: Int
+    /// `partner.currentStreak`; `nil` when the body carried no partner summary.
+    /// The server sends 0 when it could not read the partner's streak, so this
+    /// is never presented as more than the number.
+    public let partnerCurrentStreak: Int?
+    /// `partner.booksInProgress`; `nil` when unknown.
+    public let partnerBooksInProgress: Int?
+    /// `partner.lastActiveDate`, a coarse `YYYY-MM-DD` day; `nil` when the
+    /// partner has no recorded activity or the summary is absent.
+    public let partnerLastActiveDate: String?
     public let status: PairStatus
     public let pairedAt: String?
 
@@ -73,9 +88,9 @@ public struct ReadingPair: Codable, Sendable, Identifiable {
         partnerDisplayName: String?,
         partnerAvatarUrl: String?,
         partnerAvatarEmoji: String?,
-        partnerTier: ProfileTier,
-        partnerCurrentStreak: Int,
-        partnerBooksFinished: Int,
+        partnerCurrentStreak: Int?,
+        partnerBooksInProgress: Int? = nil,
+        partnerLastActiveDate: String? = nil,
         status: PairStatus,
         pairedAt: String?
     ) {
@@ -83,9 +98,9 @@ public struct ReadingPair: Codable, Sendable, Identifiable {
         self.partnerDisplayName = partnerDisplayName
         self.partnerAvatarUrl = partnerAvatarUrl
         self.partnerAvatarEmoji = partnerAvatarEmoji
-        self.partnerTier = partnerTier
         self.partnerCurrentStreak = partnerCurrentStreak
-        self.partnerBooksFinished = partnerBooksFinished
+        self.partnerBooksInProgress = partnerBooksInProgress
+        self.partnerLastActiveDate = partnerLastActiveDate
         self.status = status
         self.pairedAt = pairedAt
     }
@@ -97,14 +112,29 @@ public struct ReadingPair: Codable, Sendable, Identifiable {
         return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
     }
 
+    /// The same pairing with the partner summary's fields merged in.
+    func merging(summary: PartnerSummary) -> ReadingPair {
+        ReadingPair(
+            partnerId: partnerId,
+            partnerDisplayName: summary.displayName ?? partnerDisplayName,
+            partnerAvatarUrl: partnerAvatarUrl,
+            partnerAvatarEmoji: partnerAvatarEmoji,
+            partnerCurrentStreak: summary.currentStreak ?? partnerCurrentStreak,
+            partnerBooksInProgress: summary.booksInProgress ?? partnerBooksInProgress,
+            partnerLastActiveDate: summary.lastActiveDate ?? partnerLastActiveDate,
+            status: status,
+            pairedAt: pairedAt
+        )
+    }
+
     // MARK: - Wire-shape tolerance (contract reconciliation)
-    // Only `partnerId` is required; the deployed pair record carries no
-    // partner stats (they arrive in a separate `partner` summary — merged by
-    // `PairsListResponse`), so counters default to 0.
+    // Only `partnerId` is required. The deployed pair item carries no partner
+    // figures (they arrive in the separate `partner` summary, merged by
+    // `PairsListResponse`), so each figure stays unknown until one arrives.
 
     private enum WireKeys: String, CodingKey {
         case partnerId, partnerDisplayName, partnerAvatarUrl, partnerAvatarEmoji
-        case partnerTier, partnerCurrentStreak, partnerBooksFinished
+        case partnerCurrentStreak, partnerBooksInProgress, partnerLastActiveDate
         case status, pairedAt
     }
 
@@ -114,42 +144,103 @@ public struct ReadingPair: Codable, Sendable, Identifiable {
         partnerDisplayName = c.decodeFirst(String.self, keys: [.partnerDisplayName])
         partnerAvatarUrl = c.decodeFirst(String.self, keys: [.partnerAvatarUrl])
         partnerAvatarEmoji = c.decodeFirst(String.self, keys: [.partnerAvatarEmoji])
-        partnerTier = c.decodeFirst(ProfileTier.self, keys: [.partnerTier]) ?? .reader
-        partnerCurrentStreak = c.decodeFirst(Int.self, keys: [.partnerCurrentStreak]) ?? 0
-        partnerBooksFinished = c.decodeFirst(Int.self, keys: [.partnerBooksFinished]) ?? 0
+        partnerCurrentStreak = c.decodeFirst(Int.self, keys: [.partnerCurrentStreak])
+        partnerBooksInProgress = c.decodeFirst(Int.self, keys: [.partnerBooksInProgress])
+        partnerLastActiveDate = c.decodeFirst(String.self, keys: [.partnerLastActiveDate])
         status = c.decodeFirst(PairStatus.self, keys: [.status]) ?? .unknown("")
         pairedAt = c.decodeFirst(String.self, keys: [.pairedAt])
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: WireKeys.self)
+        try c.encode(partnerId, forKey: .partnerId)
+        try c.encodeIfPresent(partnerDisplayName, forKey: .partnerDisplayName)
+        try c.encodeIfPresent(partnerAvatarUrl, forKey: .partnerAvatarUrl)
+        try c.encodeIfPresent(partnerAvatarEmoji, forKey: .partnerAvatarEmoji)
+        try c.encodeIfPresent(partnerCurrentStreak, forKey: .partnerCurrentStreak)
+        try c.encodeIfPresent(partnerBooksInProgress, forKey: .partnerBooksInProgress)
+        try c.encodeIfPresent(partnerLastActiveDate, forKey: .partnerLastActiveDate)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(pairedAt, forKey: .pairedAt)
+    }
+}
+
+// MARK: - Partner summary
+
+/// The deployed `partner` object of `GET /book/me/pairs`
+/// (`_lib/pair-repo.ts:238-245`, built at `:314-363`). A field that is absent
+/// or not of its type decodes as `nil`.
+struct PartnerSummary: Decodable, Sendable {
+    let displayName: String?
+    let currentStreak: Int?
+    let booksInProgress: Int?
+    let lastActiveDate: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case displayName, currentStreak, booksInProgress, lastActiveDate
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        displayName = c.decodeFirst(String.self, keys: [.displayName])
+        currentStreak = c.decodeFirst(Int.self, keys: [.currentStreak])
+        booksInProgress = c.decodeFirst(Int.self, keys: [.booksInProgress])
+        lastActiveDate = c.decodeFirst(String.self, keys: [.lastActiveDate])
     }
 }
 
 // MARK: - PairInvite
 
-/// The server-generated invite returned by `POST /book/me/pairs/invite`.
+/// The invite returned by `POST /book/me/pairs/invite`.
 ///
-/// Contains the shareable `inviteLink` (a Universal Link) and the raw `code`
-/// for the manual-entry fallback on iOS (since iOS has no deferred deep linking).
-public struct PairInvite: Codable, Sendable {
-    public let code: String
-    public let inviteLink: String
+/// Deployed body (`me/pairs/invite/route.ts:23-27`):
+/// `{"inviteCode","inviteUrl","expiresAt"}`. The code is shown for manual
+/// entry (iOS has no deferred deep linking) and `inviteUrl` is shared exactly
+/// as the server sent it; the app never builds an invite URL itself.
+public struct PairInvite: Codable, Sendable, Equatable {
+    public let inviteCode: String
+    public let inviteUrl: String
     public let expiresAt: String?
 
-    public init(code: String, inviteLink: String, expiresAt: String?) {
-        self.code = code
-        self.inviteLink = inviteLink
+    public init(inviteCode: String, inviteUrl: String, expiresAt: String?) {
+        self.inviteCode = inviteCode
+        self.inviteUrl = inviteUrl
         self.expiresAt = expiresAt
+    }
+}
+
+// MARK: - Accept outcome
+
+/// What an accepted invite is known to have produced.
+///
+/// A 200 from `POST /book/me/pairs/accept/{code}` means the pairing exists, but
+/// its `pair` row is the INVITER's item, whose `partnerId` is the accepting
+/// reader (`_lib/pair-repo.ts:135-142, 212`), so it can never name the partner.
+/// The partner comes from a fresh `GET /book/me/pairs` only.
+public enum PairAcceptance: Sendable, Equatable {
+    /// The partner, as the pairs list re-read after the accept reports them.
+    case partner(ReadingPair)
+    /// The invite was accepted, but the re-read failed or named nobody this
+    /// app may show (for example the reader's own account). The accept is not
+    /// a failure; the partner is simply not known yet.
+    case partnerUnknown
+
+    /// The re-read partner, if one is known.
+    public var partner: ReadingPair? {
+        if case .partner(let pair) = self { return pair }
+        return nil
     }
 }
 
 // MARK: - Response envelopes
 
-/// Decodes `pairs` lossily — one malformed pair must never blank the whole
-/// partners screen (contract-reconciliation trap §5.4).
+/// Decodes `GET /book/me/pairs`.
 ///
-/// ## Wire-shape tolerance (contract reconciliation)
-/// The deployed `GET /book/me/pairs` returns a SINGLE active pairing as
-/// `{pair: {partnerId, pairedAt, status, …}|null, partner: <PII-safe
-/// summary>|null}` — not a list. Both shapes decode: the single form merges
-/// the partner summary's display name into the one `ReadingPair`.
+/// The deployed route returns a SINGLE active pairing as
+/// `{pair: <stored item>|null, partner: <PII-safe summary>|null}`; the summary's
+/// fields are merged into the one ``ReadingPair``. A `pairs` array (no deployed
+/// route sends one) is still decoded lossily so one malformed row never blanks
+/// the partners screen.
 public struct PairsListResponse: Codable, Sendable {
     public let pairs: [ReadingPair]
 
@@ -158,10 +249,6 @@ public struct PairsListResponse: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case pairs, pair, partner }
-    private enum PartnerK: String, CodingKey {
-        case displayName, partnerDisplayName, avatarEmoji, avatarUrl
-        case tier, currentStreak, booksFinished
-    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -175,26 +262,8 @@ public struct PairsListResponse: Codable, Sendable {
             self.pairs = []
             return
         }
-        if let partner = try? container.nestedContainer(keyedBy: PartnerK.self, forKey: .partner) {
-            self.pairs = [
-                ReadingPair(
-                    partnerId: base.partnerId,
-                    partnerDisplayName: partner.decodeFirst(
-                        String.self, keys: [.displayName, .partnerDisplayName])
-                        ?? base.partnerDisplayName,
-                    partnerAvatarUrl: partner.decodeFirst(String.self, keys: [.avatarUrl])
-                        ?? base.partnerAvatarUrl,
-                    partnerAvatarEmoji: partner.decodeFirst(String.self, keys: [.avatarEmoji])
-                        ?? base.partnerAvatarEmoji,
-                    partnerTier: partner.decodeFirst(ProfileTier.self, keys: [.tier])
-                        ?? base.partnerTier,
-                    partnerCurrentStreak: partner.decodeFirst(Int.self, keys: [.currentStreak])
-                        ?? base.partnerCurrentStreak,
-                    partnerBooksFinished: partner.decodeFirst(Int.self, keys: [.booksFinished])
-                        ?? base.partnerBooksFinished,
-                    status: base.status,
-                    pairedAt: base.pairedAt)
-            ]
+        if let summary = (try? container.decodeIfPresent(PartnerSummary.self, forKey: .partner)) ?? nil {
+            self.pairs = [base.merging(summary: summary)]
         } else {
             self.pairs = [base]
         }
@@ -206,17 +275,22 @@ public struct PairsListResponse: Codable, Sendable {
     }
 }
 
-public struct PairResponse: Codable, Sendable {
-    public let pair: ReadingPair
+/// The 200 body of `POST /book/me/pairs/accept/{code}`
+/// (`me/pairs/accept/[code]/route.ts:24`: `{pair, accepted: true}`). Only the
+/// acknowledgement is read: the `pair` row names the accepting reader as
+/// `partnerId` and is never used for partner identity.
+public struct PairAcceptResponse: Codable, Sendable {
+    public let accepted: Bool?
 }
 
+/// The 200 body of `POST /book/me/pairs/invite` (`me/pairs/invite/route.ts:23-27`).
 public struct PairInviteResponse: Codable, Sendable {
-    public let code: String
-    public let inviteLink: String
+    public let inviteCode: String
+    public let inviteUrl: String
     public let expiresAt: String?
 
     public var invite: PairInvite {
-        PairInvite(code: code, inviteLink: inviteLink, expiresAt: expiresAt)
+        PairInvite(inviteCode: inviteCode, inviteUrl: inviteUrl, expiresAt: expiresAt)
     }
 }
 

@@ -48,47 +48,36 @@ extension ShareCardType: Codable {
 
 // MARK: - Share destination
 
-/// The surface/platform where the user chose to share. Server-evolution: unknown
-/// raw values map to `.unknown(rawValue)`.
-public enum ShareEventDestination: Sendable, Equatable {
-    case instagram
+/// Where the reader shared a card, as `POST /book/me/share-events` names it.
+///
+/// Closed on purpose: the deployed route accepts exactly these four
+/// (`me/share-events/route.ts:19`, `VALID_DESTINATIONS`) and answers anything
+/// else with 400 `invalid_destination` (`:39-41`), so the client has no way to
+/// spell a destination the server refuses.
+public enum ShareEventDestination: String, Sendable, Equatable, CaseIterable, Codable {
+    case clipboard
     case twitter
-    case messages
-    case other
-    case unknown(String)
+    case linkedin
+    case download
 
-    public var rawValue: String {
-        switch self {
-        case .instagram:        return "instagram"
-        case .twitter:          return "twitter"
-        case .messages:         return "messages"
-        case .other:            return "other"
-        case .unknown(let s):   return s
-        }
-    }
+    /// `UIActivity.ActivityType` raw values the share sheet reports, and the
+    /// destination each one is. Raw strings rather than UIKit's constants so the
+    /// mapping (and its tests) compile on the macOS host. The UIKit spellings:
+    /// `.copyToPasteboard`, `.postToTwitter`, `.saveToCameraRoll`; the last is
+    /// LinkedIn's share extension bundle identifier.
+    static let activityTypes: [String: ShareEventDestination] = [
+        "com.apple.UIKit.activity.CopyToPasteboard": .clipboard,
+        "com.apple.UIKit.activity.PostToTwitter": .twitter,
+        "com.apple.UIKit.activity.SaveToCameraRoll": .download,
+        "com.linkedin.LinkedIn.ShareExtension": .linkedin,
+    ]
 
-    public init(rawValue: String) {
-        switch rawValue.lowercased() {
-        case "instagram":  self = .instagram
-        case "twitter":    self = .twitter
-        case "messages":   self = .messages
-        case "other":      self = .other
-        default:           self = .unknown(rawValue)
-        }
-    }
-}
-
-extension ShareEventDestination: RawRepresentable {}
-
-extension ShareEventDestination: Codable {
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        self = ShareEventDestination(rawValue: try container.decode(String.self))
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
+    /// The destination for a share-sheet activity, or `nil` when the route has
+    /// no destination for it (Messages, AirDrop, Mail, an unknown extension, or
+    /// no activity at all). A `nil` posts nothing: there is no `other`.
+    public init?(activityType: String?) {
+        guard let activityType, let destination = Self.activityTypes[activityType] else { return nil }
+        self = destination
     }
 }
 
@@ -118,9 +107,8 @@ public struct ShareEventResponse: Codable, Sendable {
 
 /// Typed input for rendering each share card variant.
 ///
-/// Carries only the data the card view needs — no network types, no UI state.
-/// The referral code is embedded as an optional string; when absent the card
-/// renders without a personal referral link (graceful degradation).
+/// Carries only the data the card view needs — no network types, no UI state,
+/// and no referral code: referrals are cut (OD-11), so a card links nobody to one.
 public enum ShareCardInput: Sendable, Equatable {
     /// A completed chapter.
     case chapter(
@@ -129,8 +117,7 @@ public enum ShareCardInput: Sendable, Equatable {
         chapterNumber: Int,
         chapterTitle: String,
         userName: String?,
-        tier: ProfileTier,
-        referralCode: String?
+        tier: ProfileTier
     )
 
     /// An earned badge.
@@ -140,16 +127,14 @@ public enum ShareCardInput: Sendable, Equatable {
         badgeIcon: String?,
         category: String,
         userName: String?,
-        tier: ProfileTier,
-        referralCode: String?
+        tier: ProfileTier
     )
 
     /// A streak milestone.
     case streak(
         days: Int,
         userName: String?,
-        tier: ProfileTier,
-        referralCode: String?
+        tier: ProfileTier
     )
 
     /// A completed book.
@@ -159,8 +144,7 @@ public enum ShareCardInput: Sendable, Equatable {
         authorName: String?,
         totalChapters: Int,
         userName: String?,
-        tier: ProfileTier,
-        referralCode: String?
+        tier: ProfileTier
     )
 
     /// The `ShareCardType` corresponding to this input.
@@ -170,21 +154,6 @@ public enum ShareCardInput: Sendable, Equatable {
         case .badge:   return .badge
         case .streak:  return .streak
         case .book:    return .book
-        }
-    }
-
-    /// The referral link to embed in the card, if a code is available.
-    public var referralLink: String? {
-        guard let code = referralCode else { return nil }
-        return "app.chapterflow.ca/ref/\(code)"
-    }
-
-    private var referralCode: String? {
-        switch self {
-        case .chapter(_, _, _, _, _, _, let code):  return code
-        case .badge(_, _, _, _, _, _, let code):    return code
-        case .streak(_, _, _, let code):            return code
-        case .book(_, _, _, _, _, _, let code):     return code
         }
     }
 }

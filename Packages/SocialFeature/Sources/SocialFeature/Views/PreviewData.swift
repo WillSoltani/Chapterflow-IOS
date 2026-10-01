@@ -10,12 +10,6 @@ extension OwnProfile {
         displayName: "Alice Reader",
         avatarUrl: nil,
         avatarEmoji: nil,
-        tier: .analyst,
-        tierProgress: 0.65,
-        currentStreak: 14,
-        longestStreak: 21,
-        booksFinished: 7,
-        flowPoints: 4_200,
         equippedFrame: CosmeticItem(
             itemId: "frame-gold-wave",
             name: "Gold Wave",
@@ -28,9 +22,7 @@ extension OwnProfile {
             itemType: .profileTheme,
             rarity: "uncommon"
         ),
-        badgeCount: 8,
-        joinedAt: "2024-01-01T00:00:00Z",
-        privacySettings: .default
+        joinedAt: "2024-01-01T00:00:00Z"
     )
 
     public static let previewNoCosmetics = OwnProfile(
@@ -38,15 +30,6 @@ extension OwnProfile {
         displayName: "Bob",
         avatarUrl: nil,
         avatarEmoji: "📚",
-        tier: .reader,
-        tierProgress: 0.20,
-        currentStreak: 3,
-        longestStreak: 7,
-        booksFinished: 1,
-        flowPoints: 200,
-        equippedFrame: nil,
-        equippedTheme: nil,
-        badgeCount: 1,
         joinedAt: "2024-06-01T00:00:00Z"
     )
 
@@ -55,21 +38,26 @@ extension OwnProfile {
         displayName: "Carol Luminary",
         avatarUrl: nil,
         avatarEmoji: "✨",
-        tier: .luminary,
-        tierProgress: 0.95,
-        currentStreak: 365,
-        longestStreak: 365,
-        booksFinished: 42,
-        flowPoints: 99_999,
         equippedFrame: CosmeticItem(
             itemId: "frame-stellar",
             name: "Stellar",
             itemType: .avatarFrame,
             rarity: "legendary"
         ),
-        equippedTheme: nil,
-        badgeCount: 30,
         joinedAt: "2023-01-01T00:00:00Z"
+    )
+}
+
+// MARK: - ProfileStats preview fixtures
+
+extension ProfileStats {
+    /// Every lane answered (the figures ``OwnProfile/preview`` used to carry).
+    public static let preview = ProfileStats(
+        currentStreak: 14,
+        booksFinished: 7,
+        flowPoints: 4_200,
+        tier: .analyst,
+        badgeCount: 8
     )
 }
 
@@ -149,9 +137,9 @@ extension ReadingPair {
         partnerDisplayName: "Bob Smith",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: "📚",
-        partnerTier: .analyst,
         partnerCurrentStreak: 7,
-        partnerBooksFinished: 4,
+        partnerBooksInProgress: 2,
+        partnerLastActiveDate: "2026-09-25",
         status: .active,
         pairedAt: "2024-03-01T00:00:00Z"
     )
@@ -161,9 +149,7 @@ extension ReadingPair {
         partnerDisplayName: "Carol",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: "✨",
-        partnerTier: .reader,
-        partnerCurrentStreak: 0,
-        partnerBooksFinished: 0,
+        partnerCurrentStreak: nil,
         status: .pending,
         pairedAt: nil
     )
@@ -173,9 +159,7 @@ extension ReadingPair {
         partnerDisplayName: "Dave",
         partnerAvatarUrl: nil,
         partnerAvatarEmoji: "📖",
-        partnerTier: .reader,
-        partnerCurrentStreak: 0,
-        partnerBooksFinished: 0,
+        partnerCurrentStreak: nil,
         status: .expired,
         pairedAt: nil
     )
@@ -186,62 +170,13 @@ extension ReadingPair {
             partnerDisplayName: displayName ?? "Partner \(partnerId.prefix(4).uppercased())",
             partnerAvatarUrl: nil,
             partnerAvatarEmoji: "🤝",
-            partnerTier: .analyst,
             partnerCurrentStreak: 5,
-            partnerBooksFinished: 3,
+            partnerBooksInProgress: 1,
+            partnerLastActiveDate: "2026-09-24",
             status: .active,
             pairedAt: "2024-04-01T00:00:00Z"
         )
     }
-}
-
-// MARK: - Gift preview fixtures
-
-extension Gift {
-    /// A pending gift ready to be claimed.
-    public static let previewPending = Gift(
-        code: "GIFT0001",
-        giftType: "pro_week",
-        senderDisplayName: "Alice Reader",
-        senderUserId: "gift-sender-1",
-        status: .pending,
-        createdAt: "2026-07-03T10:00:00Z",
-        expiresAt: "2026-07-10T10:00:00Z"
-    )
-
-    /// A gift that has already been redeemed.
-    public static let previewClaimed = Gift(
-        code: "CLMD0001",
-        giftType: "pro_week",
-        senderDisplayName: "Bob",
-        senderUserId: "gift-sender-2",
-        status: .claimed,
-        createdAt: "2026-06-01T09:00:00Z",
-        expiresAt: nil
-    )
-
-    /// A gift whose sender the backend did not identify — the DEPLOYED shape
-    /// (`GET /book/me/gifts/{code}` returns a name and no id). The surface
-    /// cannot tell whether the sender is blocked, so it names nobody.
-    public static let previewUnattributed = Gift(
-        code: "ANON0001",
-        giftType: "pro_week",
-        senderDisplayName: "Alice Reader",
-        senderUserId: nil,
-        status: .pending,
-        createdAt: "2026-07-03T10:00:00Z",
-        expiresAt: "2026-07-10T10:00:00Z"
-    )
-
-    /// A gift that has expired.
-    public static let previewExpired = Gift(
-        code: "EXPD0001",
-        giftType: "pro_week",
-        senderDisplayName: nil,
-        status: .expired,
-        createdAt: "2026-06-01T09:00:00Z",
-        expiresAt: "2026-06-08T09:00:00Z"
-    )
 }
 
 // MARK: - FakeSocialRepository preview helpers
@@ -253,45 +188,6 @@ extension FakeSocialRepository {
             profile: .preview,
             badges: BadgeItem.previewList,
             publicProfiles: ["user-partner": .preview()]
-        )
-    }
-
-    /// Repository with a pending gift for claim-flow previews.
-    public static var withPendingGift: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["GIFT0001": .previewPending]
-        )
-    }
-
-    /// Repository with a gift from somebody the user has blocked — the state
-    /// where the preview stays claimable and says no name at all.
-    public static var withGiftFromBlockedSender: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["GIFT0001": .previewPending],
-            blockedUserIds: ["gift-sender-1"],
-            blockedPersonNames: ["gift-sender-1": "Alice Reader"]
-        )
-    }
-
-    /// Repository with a gift whose sender the backend did not identify.
-    public static var withUnattributedGift: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["ANON0001": .previewUnattributed]
-        )
-    }
-
-    /// Repository with an already-claimed gift (triggers the "already redeemed" error).
-    public static var withClaimedGift: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["CLMD0001": .previewClaimed]
         )
     }
 
@@ -346,39 +242,6 @@ extension FakeSocialRepository {
             serverReflections: ["atomic-habits": ["3": reflections]]
         )
     }
-}
-
-// MARK: - ReferralProfile preview fixtures
-
-extension ReferralProfile {
-    public static let preview = ReferralProfile(
-        code: "ALICE42",
-        shareUrl: nil,
-        stats: ReferralStats(pending: 3, activated: 5, pro: 2),
-        rewards: [
-            ReferralReward(
-                kind: .proWeek,
-                title: "7 Days of Pro",
-                description: "Earned when a friend signs up with your code.",
-                earnedAt: "2024-02-01T10:00:00Z",
-                isEarned: true
-            ),
-            ReferralReward(
-                kind: .proMonth,
-                title: "30 Days of Pro",
-                description: "Earned when a friend upgrades to Pro.",
-                earnedAt: nil,
-                isEarned: false
-            ),
-        ]
-    )
-
-    public static let previewEmpty = ReferralProfile(
-        code: "BOB007",
-        shareUrl: nil,
-        stats: ReferralStats(pending: 0, activated: 0, pro: 0),
-        rewards: []
-    )
 }
 
 // MARK: - ChapterReflection preview fixtures

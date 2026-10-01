@@ -17,6 +17,8 @@ public actor LiveSocialRepository: SocialRepository {
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "LiveSocialRepo")
     private let journal: SafetyJournal
+    /// The session's account id (Cognito `sub`), from `SessionScope`.
+    private let accountID: String?
     private let instanceID = UUID().uuidString
     private var sequence: UInt64 = 0
 
@@ -43,6 +45,7 @@ public actor LiveSocialRepository: SocialRepository {
         self.client = client
         self.workPermit = workPermit
         self.journal = SafetyJournal(container: container, accountID: accountID)
+        self.accountID = accountID
         self.outbox = try ReflectionOutbox(
             storageNamespace: storageNamespace,
             workPermit: workPermit
@@ -56,17 +59,60 @@ public actor LiveSocialRepository: SocialRepository {
         return response.profile
     }
 
-    public func getMyBadges() async throws -> [BadgeItem] {
-        let response: BadgesResponse = try await client.send(Endpoints.getBadges())
-        return response.badges
+    // MARK: - Own profile figures
+
+    public func getMyBadgeAwards() async throws -> ProfileBadgeAwards {
+        let response: ProfileBadgeAwardsResponse = try await client.send(Endpoints.getBadges())
+        return response.awards
     }
 
-    public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
+    public func getMyCurrentStreak() async throws -> Int? {
+        let response: ProfileStreakStatResponse = try await client.send(Endpoints.getStreak())
+        return response.currentStreak
+    }
+
+    public func getMyBooksCompleted() async throws -> Int? {
+        let response: ProfileBooksStatResponse = try await client.send(Endpoints.getProgressOverview())
+        return response.booksCompleted
+    }
+
+    public func getMyFlowPointsBalance() async throws -> Int? {
+        let response: ProfileFlowPointsStatResponse = try await client.send(Endpoints.getFlowPoints())
+        return response.balance
+    }
+
+    public func getMyTier() async throws -> ProfileTier? {
+        // `postTier()` issues GET /book/me/tier despite its name; the symbol is
+        // an inventory producer and keeps it.
+        let response: ProfileTierStatResponse = try await client.send(try Endpoints.postTier())
+        return response.currentTier
+    }
+
+    // MARK: - Own profile writes
+
+    public func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate {
+        let endpoint = try Endpoints.patchMyProfile(ProfileDisplayNamePatchBody(displayName: displayName))
+        let response: OwnProfilePatchResponse = try await client.send(endpoint)
+        return response.update
+    }
+
+    public func getPartnerVisibility() async throws -> PartnerVisibility {
+        let response: PartnerVisibilitySettingsResponse = try await client.send(Endpoints.getSettings())
+        return response.visibility
+    }
+
+    public func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility {
+        try await updateSettings(UpdateSettingsBody(visibility))
+    }
+
+    /// This repository's one call of the generic `Endpoints.updateSettings`
+    /// (the native contract verifier binds the call site by this function and
+    /// its `body: UpdateSettingsBody` parameter). Returns the stored partner
+    /// visibility from the merged settings the route answers with.
+    private func updateSettings(_ body: UpdateSettingsBody) async throws -> PartnerVisibility {
         let endpoint = try Endpoints.updateSettings(body)
-        // PATCH returns a SettingsUpdateResponse; we re-fetch the profile for a
-        // canonical, consistent view (avoids modelling the partial-overlap settings shape).
-        let _: SettingsUpdateResponse = try await client.send(endpoint)
-        return try await getMyProfile()
+        let response: PartnerVisibilitySettingsResponse = try await client.send(endpoint)
+        return response.visibility
     }
 
     // MARK: - Public / partner profiles
@@ -80,26 +126,34 @@ public actor LiveSocialRepository: SocialRepository {
 
     // MARK: - Reading pairs
 
+    public func sessionAccountID() async -> String? { accountID }
+
     public func getPairs() async throws -> [ReadingPair] {
         let response: PairsListResponse = try await client.send(Endpoints.getPairs())
-        return response.pairs
+        // Never a pair naming the reader as their own partner.
+        return response.pairs.filter { !PairsModel.isSessionAccount($0.partnerId, accountID) }
     }
 
-    public func createInvite() async throws -> PairInvite {
+    public func createInvite(consent: PairingConsent) async throws -> PairInvite {
         let endpoint = try Endpoints.createPairInvite()
         let response: PairInviteResponse = try await client.send(endpoint)
         return response.invite
     }
 
-    public func acceptInvite(code: String) async throws -> ReadingPair {
+    public func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance {
         let endpoint = try Endpoints.acceptPairInvite(code: code)
-        let response: PairResponse = try await client.send(endpoint)
-        return response.pair
-    }
-
-    public func getPair(partnerId: String) async throws -> ReadingPair {
-        let response: PairResponse = try await client.send(Endpoints.getPair(partnerId: partnerId))
-        return response.pair
+        // The 200 row is the inviter's item: its `partnerId` is this reader
+        // (`_lib/pair-repo.ts:135-142, 212`). Only the acknowledgement is read.
+        let _: PairAcceptResponse = try await client.send(endpoint)
+        // The partner comes from a fresh list read. The invite IS accepted from
+        // here on, so a failed read is "partner unknown", never a failure.
+        do {
+            guard let partner = try await getPairs().first else { return .partnerUnknown }
+            return .partner(partner)
+        } catch {
+            logger.warning("Pairs re-read after accept failed: \(error.localizedDescription)")
+            return .partnerUnknown
+        }
     }
 
     public func deletePair(partnerId: String) async throws {
@@ -109,25 +163,6 @@ public actor LiveSocialRepository: SocialRepository {
     public func nudgePartner(partnerId: String) async throws {
         let endpoint = try Endpoints.nudgePartner(partnerId: partnerId)
         let _: PairAckResponse = try await client.send(endpoint)
-    }
-
-    // MARK: - Gifts
-
-    public func getGift(code: String) async throws -> Gift {
-        let response: GiftPreviewResponse = try await client.send(Endpoints.getGift(code: code))
-        return response.gift
-    }
-
-    public func claimGift(code: String) async throws -> GiftClaimResult {
-        let endpoint = try Endpoints.claimGift(code: code)
-        let response: GiftClaimResponse = try await client.send(endpoint)
-        return GiftClaimResult(gift: response.gift, message: response.message)
-    }
-
-    public func createGift(giftType: String) async throws -> Gift {
-        let endpoint = try Endpoints.createGift(giftType: giftType)
-        let response: CreateGiftResponse = try await client.send(endpoint)
-        return response.gift
     }
 
     // MARK: - Share events
@@ -436,19 +471,6 @@ public actor LiveSocialRepository: SocialRepository {
     private func nextSequence() -> UInt64 {
         sequence &+= 1
         return sequence
-    }
-
-    // MARK: - Referrals
-
-    public func getReferralProfile() async throws -> ReferralProfile {
-        let response: ReferralProfileResponse = try await client.send(Endpoints.getReferralProfile())
-        return response.referral
-    }
-
-    public func applyReferralCode(_ code: String) async throws -> ReferralApplyResult {
-        let endpoint = try Endpoints.applyReferralCode(code)
-        let response: ReferralApplyResponse = try await client.send(endpoint)
-        return response.result
     }
 
     public func syncPendingReflections(

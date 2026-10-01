@@ -37,6 +37,14 @@ struct APIErrorEnvelope: Decodable {
 /// canonical `AppError`. This is the single source of truth for turning server
 /// error codes into typed client errors.
 enum ErrorMapper {
+    /// The one code every blocked-relationship refusal uses (`BLOCK_REFUSAL_CODE`).
+    static let blockedRefusalCode = "blocked"
+
+    /// The server's own wording (`BLOCK_REFUSAL_MESSAGE`), used when a `blocked`
+    /// refusal arrives with an empty message. Deliberately symmetric: it does not
+    /// say which side placed the block.
+    static let blockedRefusalMessage = "This action isn't available between these accounts."
+
     /// - Parameters:
     ///   - status: the HTTP status code (guaranteed non-2xx by the caller).
     ///   - data: the raw response body; decoded as an `APIErrorEnvelope` when possible.
@@ -56,6 +64,15 @@ enum ErrorMapper {
                 return .reauthRequired
             }
             return .unauthenticated
+        case 403 where code == blockedRefusalCode:
+            // A blocked-relationship refusal (be-moderation-01 `_lib/safety-core.ts:44-56`).
+            // It keeps its code, so a surface can tell it from a retryable failure,
+            // and reads as the server's symmetric copy, never as "no access".
+            return .server(
+                code: blockedRefusalCode,
+                message: message.isEmpty ? blockedRefusalMessage : message,
+                requestId: requestId
+            )
         case 403:
             // Includes `forbidden_origin` (the web CSRF guard) and any other 403.
             return .forbidden

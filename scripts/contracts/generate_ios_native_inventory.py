@@ -46,11 +46,19 @@ GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
 # mapped as reviews.get:getreviewstats. Its query (mode=stats) is not part of
 # the record; W8-CONTRACT-REPIN carries it into the regenerated manifest.
 #
+# 82 -> 83 operations, 92 -> 93 producers, matrix rows unchanged at 29
+# (W1-SOCIAL-CONTRACT, CL-005 iOS half): Endpoints.patchMyProfile
+# (PATCH /book/me/profile, the display-name save) is a new producer of the new
+# operation own-profile.patch, declared in Networking's Endpoint+Profile.swift
+# and mapped as own-profile.patch:patchmyprofile in the existing profile-social
+# row. Its body ({"profile":{"displayName"}}) is not part of the record;
+# W8-CONTRACT-REPIN registers the operation when it mirrors the final manifest.
+#
 # .github/workflows/pr-v2.yml pins the same census against the COMMITTED
 # manifest, which is deliberately still at 83/92 (see regenerationDebt in the
 # ledger); those two sites move when the regenerated manifest lands, not before.
-EXPECTED_OPERATION_COUNT = 82
-EXPECTED_PRODUCER_COUNT = 92
+EXPECTED_OPERATION_COUNT = 83
+EXPECTED_PRODUCER_COUNT = 93
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(

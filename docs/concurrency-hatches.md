@@ -235,7 +235,6 @@ their `// concurrency-invariant:` annotations is deferred to the owner.
 | `Persistence/Keychain.swift` (`InMemoryKeychain`) | In-memory keychain | KEEP — lock/serialized (test/support) |
 | `ReaderFeature/Repository/FakeReaderRepository.swift` (`FakeReaderRepository`) | Fake repo in Sources | KEEP — test/preview-support |
 | `SettingsFeature/SettingsRepository.swift` (`FakeSettingsRepository`) | Fake repo in Sources | KEEP — test/preview-support |
-| `SocialFeature/Safety/NudgeRateLimiter.swift` (`NudgeRateLimiter`) | Rate limiter | KEEP — internal synchronization |
 | `SyncEngine/SyncStatus.swift` (`SyncStatus`) | Main-actor-observed status | KEEP — reads on `@MainActor`; documented in file |
 | `AIFeature/Audio/AudioPlayer.swift` (`timeObserverToken`) | AVPlayer time-observer token reachable from `deinit` | KEEP — the token must be reachable from a nonisolated `deinit` or AVFoundation traps on a live observer. The balance it depends on is now pinned by `AudioObserverBalanceTests` (see the close-out below) |
 

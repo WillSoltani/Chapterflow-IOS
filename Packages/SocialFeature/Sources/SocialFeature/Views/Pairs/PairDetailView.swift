@@ -4,7 +4,10 @@ import CoreKit
 
 /// Detail view for a reading partnership.
 ///
-/// Shows the partner's avatar, name, tier, streak + books stats, and lets the
+/// Shows the partner's avatar and name and what the server's partner summary
+/// knows (`_lib/pair-repo.ts:238-245`): current streak, books in progress and
+/// last active day. There is no partner tier and no books-finished figure on
+/// any route, so none is drawn (CR1-thin-feature-correctness-10). Lets the
 /// user send a nudge or end the partnership. Reuses the ``AvatarView`` component
 /// from the existing profile surface.
 public struct PairDetailView: View {
@@ -62,6 +65,12 @@ public struct PairDetailView: View {
     /// partnership that is already over for them — may be offered at all.
     func offersPartnerActions(_ pair: ReadingPair) -> Bool {
         !hasBlocked(pair) && pair.status == .active
+    }
+
+    /// Whether "Send a Nudge" is offered: not after the server refused a nudge
+    /// to this partner as `blocked` (no retry of a blocked refusal).
+    func offersNudge(_ pair: ReadingPair) -> Bool {
+        offersPartnerActions(pair) && model.offersNudge(partnerId: pair.partnerId)
     }
 
     public var body: some View {
@@ -250,7 +259,12 @@ public struct PairDetailView: View {
                     .font(.cfTitle2)
                     .foregroundStyle(Color.cfLabel)
 
-                tierBadge(currentPair.partnerTier)
+                Text(currentPair.status.displayLabel)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfAccent)
+                    .padding(.horizontal, .cfSpacing12)
+                    .padding(.vertical, .cfSpacing4)
+                    .background(Color.cfAccent.opacity(0.12), in: Capsule())
             }
 
             if let pairedAt = currentPair.pairedAt {
@@ -263,46 +277,54 @@ public struct PairDetailView: View {
         .padding(.vertical, .cfSpacing8)
     }
 
-    private func tierBadge(_ tier: ProfileTier) -> some View {
-        HStack(spacing: .cfSpacing4) {
-            Image(systemName: tier.systemImageName)
-                .font(.cfCaption)
-            Text(tier.displayLabel)
-                .font(.cfCaption)
-        }
-        .foregroundStyle(Color.cfAccent)
-        .padding(.horizontal, .cfSpacing12)
-        .padding(.vertical, .cfSpacing4)
-        .background(Color.cfAccent.opacity(0.12), in: Capsule())
-    }
-
     // MARK: - Stats
 
     private var statsGrid: some View {
-        HStack(spacing: .cfSpacing8) {
-            ProfileStatItemView(
-                icon: "🔥",
-                value: "\(currentPair.partnerCurrentStreak)",
-                label: "Streak"
-            )
-            ProfileStatItemView(
-                icon: "📚",
-                value: "\(currentPair.partnerBooksFinished)",
-                label: "Books"
-            )
-            ProfileStatItemView(
-                icon: "🤝",
-                value: currentPair.status.displayLabel,
-                label: "Status"
-            )
+        let tiles = Self.partnerTiles(for: currentPair)
+        return HStack(spacing: .cfSpacing8) {
+            ForEach(tiles.indices, id: \.self) { index in
+                tiles[index]
+            }
         }
+    }
+
+    /// The partner figures, in order: current streak, books in progress, last
+    /// active day. Each is the server's value or the unknown placeholder.
+    /// Internal so a test can read what each card states.
+    static func partnerTiles(for pair: ReadingPair) -> [ProfileStatItemView] {
+        [
+            ProfileStatItemView(icon: "🔥", count: pair.partnerCurrentStreak, label: "Streak"),
+            ProfileStatItemView(icon: "📖", count: pair.partnerBooksInProgress, label: "Reading"),
+            lastActiveTile(pair.partnerLastActiveDate),
+        ]
+    }
+
+    private static func lastActiveTile(_ day: String?) -> ProfileStatItemView {
+        guard let day else {
+            return ProfileStatItemView(icon: "🗓️", count: nil, label: "Last active")
+        }
+        return ProfileStatItemView(icon: "🗓️", value: lastActiveText(day), label: "Last active")
+    }
+
+    /// The server's coarse `YYYY-MM-DD` last-active day, shown as that calendar
+    /// day. A value that is not a day key is shown as sent.
+    static func lastActiveText(_ day: String) -> String {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let date = Calendar.current.date(
+                  from: DateComponents(year: parts[0], month: parts[1], day: parts[2])
+              )
+        else { return day }
+        return date.formatted(date: .abbreviated, time: .omitted)
     }
 
     // MARK: - Action buttons
 
     private var actionButtons: some View {
         VStack(spacing: .cfSpacing12) {
-            nudgeButton
+            if offersNudge(currentPair) {
+                nudgeButton
+            }
             unpairButton
         }
     }
