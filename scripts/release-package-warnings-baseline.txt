@@ -18,6 +18,6 @@ Persistence 0
 QuizFeature 39
 ReaderFeature 124
 SettingsFeature 35
-SocialFeature 235
+SocialFeature 137
 SyncEngine 0
 SharedExtensionKit 0
