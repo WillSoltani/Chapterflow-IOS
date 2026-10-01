@@ -47,7 +47,10 @@ public struct StreakView: View {
                     atRiskBanner(streak)
                 }
 
-                heatmapSection
+                // Only a history the server sent (CL-110): none, no section.
+                if !model.heatmapDays.isEmpty {
+                    heatmapSection
+                }
 
                 statsRow(streak)
 
@@ -144,6 +147,12 @@ public struct StreakView: View {
 
             CFCard {
                 HeatmapGridView(days: model.heatmapDays)
+            }
+
+            if let zoneNote = model.heatmapTimeZoneNote() {
+                Text(zoneNote)
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfTertiaryLabel)
             }
         }
     }
@@ -386,7 +395,14 @@ private struct HeatmapCell: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: .cfRadius4)
-            .fill(cellColor)
+            .fill(day.isCovered ? cellColor : Color.clear)
+            .overlay {
+                if !day.isCovered {
+                    // No data is not an empty day: an outlined, dashed cell.
+                    RoundedRectangle(cornerRadius: .cfRadius4)
+                        .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
             .aspectRatio(1, contentMode: .fit)
             .accessibilityLabel(day.accessibilityLabel)
     }

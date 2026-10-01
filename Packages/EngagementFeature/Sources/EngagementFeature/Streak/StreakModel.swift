@@ -10,25 +10,94 @@ let streakMilestoneDays = [7, 14, 30, 60, 100, 365]
 
 // MARK: - HeatmapDay
 
-/// A single day in the 30-day reading heatmap.
-public struct HeatmapDay: Sendable {
-    public let date: Date
-    public let minutesRead: Int
+/// One day of the 30-day reading heatmap, exactly as the server reported it
+/// (CL-110).
+///
+/// Keyed by the server's own `yyyy-MM-dd` string in the zone the server named
+/// (`consistencyTimezone`), never re-keyed to the device calendar: a reader in
+/// Toronto at 22:30 on 26 September reads a UTC history whose newest day is
+/// 27 September, and that day is labelled 27 September.
+public struct HeatmapDay: Sendable, Equatable {
+    /// The server's day key (`yyyy-MM-dd`), as sent.
+    public let dayKey: String
+    /// The minutes the server recorded that day, or `nil` when the server's
+    /// array did not cover it: no data, which is not "no reading".
+    public let minutesRead: Int?
+    /// The zone the server named for its dates, kept as the value it sent.
+    public let timeZoneIdentifier: String?
 
-    public var hasActivity: Bool { minutesRead > 0 }
+    public init(dayKey: String, minutesRead: Int?, timeZoneIdentifier: String? = nil) {
+        self.dayKey = dayKey
+        self.minutesRead = minutesRead
+        self.timeZoneIdentifier = timeZoneIdentifier
+    }
+
+    /// Whether the server reported this day at all.
+    public var isCovered: Bool { minutesRead != nil }
+
+    public var hasActivity: Bool { (minutesRead ?? 0) > 0 }
 
     /// Heat intensity 0–1 (capped at 60 minutes = full intensity).
     public var intensity: Double {
-        guard minutesRead > 0 else { return 0 }
+        guard let minutesRead, minutesRead > 0 else { return 0 }
         return min(1.0, Double(minutesRead) / 60.0)
     }
 
-    public var accessibilityLabel: String {
-        let dateStr = DateFormatter.localizedString(from: date, dateStyle: .short, timeStyle: .none)
-        if minutesRead == 0 {
-            return "\(dateStr): no reading"
+    /// The server's calendar date for this cell, formatted for reading. The key
+    /// is parsed and formatted in ONE fixed zone, so the date shown is the
+    /// server's date whatever zone the device is in; the zone it belongs to is
+    /// ``timeZoneIdentifier``. An unparseable key is shown as sent.
+    public var dateLabel: String {
+        guard let parts = Self.components(of: dayKey), let date = Self.keyCalendar.date(from: parts) else {
+            return dayKey
         }
-        return "\(dateStr): \(minutesRead) \(minutesRead == 1 ? "minute" : "minutes")"
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.timeZone = Self.keyCalendar.timeZone
+        return date.formatted(style)
+    }
+
+    /// One whole localized sentence per state. A recorded zero and a day the
+    /// server did not cover are different facts and are spoken differently.
+    public var accessibilityLabel: String {
+        let day = dateLabel
+        guard let minutesRead else {
+            return String(localized: "\(day): no data")
+        }
+        guard minutesRead > 0 else {
+            return String(localized: "\(day): no reading recorded")
+        }
+        return String(AttributedString(localized: "\(day): ^[\(minutesRead) minute](inflect: true)").characters)
+    }
+
+    // MARK: Day-key arithmetic (calendar dates, not instants)
+
+    /// Gregorian in a fixed zone, used ONLY to step between calendar dates
+    /// and to print one: never to decide which day "today" is.
+    static let keyCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return calendar
+    }()
+
+    static func components(of key: String) -> DateComponents? {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        let components = DateComponents(year: year, month: month, day: day)
+        // Round-trip: "2026-02-30" is not a date.
+        guard let date = keyCalendar.date(from: components),
+              keyCalendar.dateComponents([.year, .month, .day], from: date) == components else { return nil }
+        return components
+    }
+
+    /// The `count` consecutive day keys ending at `newest`, oldest first.
+    static func window(endingAt newest: String, count: Int) -> [String] {
+        guard let end = components(of: newest).flatMap({ keyCalendar.date(from: $0) }) else { return [] }
+        return (0..<count).reversed().compactMap { offset in
+            guard let day = keyCalendar.date(byAdding: .day, value: -offset, to: end) else { return nil }
+            let c = keyCalendar.dateComponents([.year, .month, .day], from: day)
+            return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        }
     }
 }
 
@@ -181,19 +250,37 @@ public final class StreakModel {
 
     // MARK: - Derived state
 
-    /// 30-day heatmap ordered oldest → newest, padded with zero-minute days.
+    /// The heatmap's length: the server's `consistencyLast30` window.
+    static let heatmapWindowDays = 30
+
+    /// The 30-day heatmap, oldest first, or empty when there is nothing the
+    /// server measured to show (CL-110).
+    ///
+    /// Drawn only from a `consistencyLast30` ARRAY: `null` (history off) and
+    /// absent (the deployed route) both mean the server said nothing, so the
+    /// section is hidden rather than filled with 30 "no reading" days. The
+    /// window ends at the server's newest date key and steps back by calendar
+    /// date; no device clock or calendar decides which cells exist. A day the
+    /// array does not cover is "no data" (`minutesRead == nil`), never zero.
     public var heatmapDays: [HeatmapDay] {
-        guard case .loaded(let streak) = loadState else { return [] }
-        let days = streak.consistencyLast30 ?? streak.streakHistory ?? []
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        return (0..<30).reversed().map { offset in
-            // swiftlint:disable:next force_unwrapping
-            let date = calendar.date(byAdding: .day, value: -offset, to: today)!
-            let dateStr = Self.iso8601String(from: date)
-            let match = days.first { $0.date == dateStr }
-            return HeatmapDay(date: date, minutesRead: match?.minutesRead ?? 0)
+        guard case .loaded(let streak) = loadState, let history = streak.consistencyLast30 else { return [] }
+        var minutesByKey: [String: Int] = [:]
+        for day in history where HeatmapDay.components(of: day.date) != nil {
+            minutesByKey[day.date] = max(0, day.minutesRead)
         }
+        guard let newest = minutesByKey.keys.max() else { return [] }
+        return HeatmapDay.window(endingAt: newest, count: Self.heatmapWindowDays).map { key in
+            HeatmapDay(dayKey: key, minutesRead: minutesByKey[key], timeZoneIdentifier: streak.consistencyTimezone)
+        }
+    }
+
+    /// The zone the heatmap's days belong to, as the server named it, when it
+    /// is not the device's zone; `nil` when it is, or when the server named none.
+    public func heatmapTimeZoneNote(deviceTimeZone: TimeZone = .current) -> String? {
+        guard case .loaded(let streak) = loadState, streak.consistencyLast30 != nil,
+              let zone = streak.consistencyTimezone, !zone.isEmpty,
+              zone != deviceTimeZone.identifier else { return nil }
+        return String(localized: "Days are counted in the \(zone) time zone.")
     }
 
     /// True when the streak is > 0, no activity has landed today, and it's past 8 pm.
@@ -218,8 +305,22 @@ public final class StreakModel {
         return StreakActivityHook.Truth(
             streakDays: streak.currentStreak,
             isAtRisk: isAtRisk,
-            deadline: Self.nextMidnight(after: now())
+            deadline: Self.nextMidnight(after: now()),
+            readToday: serverConfirmsReadingToday
         )
+    }
+
+    /// Whether the server confirms a reading on the reader's current day: its
+    /// `lastActiveDate` IS today's date key, on a live streak (V0-01).
+    ///
+    /// The server keys `lastActiveDate` in the zone the app sent with the
+    /// activity (the device's, `QuizTypes.swift` `timezone`), so today is the
+    /// device's date. "Not at risk" is not this: before 8 pm on a new day, and
+    /// at a zero streak, nothing is at risk and nobody has read.
+    var serverConfirmsReadingToday: Bool {
+        guard case .loaded(let streak) = loadState, streak.currentStreak > 0,
+              let lastActivity = streak.lastActivityDate else { return false }
+        return lastActivity == Self.iso8601String(from: Calendar.current.startOfDay(for: now()))
     }
 
     /// Milestones the user has already crossed (derived from server data or currentStreak).

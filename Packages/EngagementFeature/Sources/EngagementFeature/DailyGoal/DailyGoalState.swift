@@ -157,6 +157,28 @@ public struct DailyGoalState: Sendable {
 
     public var isGoalMet: Bool { goalFraction >= 1.0 }
 
+    /// How today's ring is drawn (V0-02).
+    public enum RingStyle: Sendable, Equatable {
+        /// Today's minutes are unknown: an outlined, dashed track with no fill,
+        /// never the empty track of a measured zero.
+        case unknown
+        /// A measured fraction (0–1), zero included.
+        case progress(Double)
+    }
+
+    /// The ring's look. ``goalFraction`` stays 0 for an unknown day (widgets
+    /// read it); the ring never draws from it without asking this first.
+    public var ringStyle: RingStyle {
+        todayMinutes == nil ? .unknown : .progress(goalFraction)
+    }
+
+    /// The ring's accessibility value for an unknown day ("Not available"),
+    /// never "0 percent" for a day nobody measured; `nil` for a measured day,
+    /// whose label already states its percentage.
+    public var ringAccessibilityValue: String? {
+        ringStyle == .unknown ? String(localized: "Not available") : nil
+    }
+
     public var minutesRemaining: Int {
         max(0, goalMinutes - (todayMinutes ?? 0))
     }

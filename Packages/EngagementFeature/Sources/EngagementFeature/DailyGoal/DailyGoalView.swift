@@ -71,7 +71,7 @@ public struct DailyGoalView: View {
         CFCard {
             VStack(spacing: .cfSpacing16) {
                 ZStack {
-                    CFProgressRing(progress: state.goalFraction, lineWidth: 12)
+                    ring(state)
                         .frame(width: 160, height: 160)
                         .accessibilityHidden(true)
 
@@ -110,6 +110,22 @@ public struct DailyGoalView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(ringAccessibilityLabel(state))
+        .accessibilityValue(state.ringAccessibilityValue.map { Text($0) } ?? Text(verbatim: ""))
+    }
+
+    /// The ring itself (V0-02): a measured day draws its fraction, zero
+    /// included; an unknown day draws a dashed outline with no fill, so it
+    /// never reads as a 0% ring.
+    @ViewBuilder
+    private func ring(_ state: DailyGoalState) -> some View {
+        switch state.ringStyle {
+        case .progress(let fraction):
+            CFProgressRing(progress: fraction, lineWidth: 12)
+        case .unknown:
+            Circle()
+                .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
+                .padding(5)
+        }
     }
 
     /// The ring's spoken summary: "not available" when today is unknown, never
