@@ -12,17 +12,22 @@ import DesignSystem
 /// caller passes `onSaveToNotebook`; the production sheet does not (CL-055:
 /// the write it queues has no chapter and quarantines, so W3-NOTEBOOK
 /// re-enables it on the notebook contract).
+///
+/// Citation chips are buttons only when a caller can open that chapter
+/// (`onJumpToChapter`); without one (a past thread of another book in Ask
+/// history) the cited chapters are listed as plain text, never as a control
+/// that does nothing.
 struct AskMessageView: View {
     let message: AskMessage
     let isPinned: Bool
-    let onJumpToChapter: (Int) -> Void
+    let onJumpToChapter: ((Int) -> Void)?
     var onSaveToNotebook: ((AskMessage) -> Void)?
     var shareText: String?
 
     init(
         message: AskMessage,
         isPinned: Bool = false,
-        onJumpToChapter: @escaping (Int) -> Void,
+        onJumpToChapter: ((Int) -> Void)?,
         onSaveToNotebook: ((AskMessage) -> Void)? = nil,
         shareText: String? = nil
     ) {
@@ -135,10 +140,20 @@ struct AskMessageView: View {
                 .font(.cfCaption)
                 .foregroundStyle(Color.cfSecondaryLabel)
 
-            FlowLayout(spacing: .cfSpacing6) {
-                ForEach(message.citations, id: \.self) { chapter in
-                    CitationChipView(chapterNumber: chapter) {
-                        onJumpToChapter(chapter)
+            if let onJumpToChapter {
+                FlowLayout(spacing: .cfSpacing6) {
+                    ForEach(message.citations, id: \.self) { chapter in
+                        CitationChipView(chapterNumber: chapter) {
+                            onJumpToChapter(chapter)
+                        }
+                    }
+                }
+            } else {
+                FlowLayout(spacing: .cfSpacing6) {
+                    ForEach(message.citations, id: \.self) { chapter in
+                        Text("Ch. \(chapter)")
+                            .font(.cfCaption)
+                            .foregroundStyle(Color.cfSecondaryLabel)
                     }
                 }
             }

@@ -16,6 +16,7 @@ import Networking
 final class GatedAIRepository: AIRepository, @unchecked Sendable {
     nonisolated let accountID = "gated-account"
     nonisolated let consentNamespace = "account-v1-gated"
+    nonisolated let historyContainer: ModelContainer? = nil
 
     private let continuations = OSAllocatedUnfairLock(initialState: [AsyncThrowingStream<AskStreamUpdate, any Error>.Continuation]())
 

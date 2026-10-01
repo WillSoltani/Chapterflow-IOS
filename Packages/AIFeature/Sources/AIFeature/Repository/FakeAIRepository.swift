@@ -1,4 +1,5 @@
 #if DEBUG
+import SwiftData
 import CoreKit
 import Models
 import Networking
@@ -34,6 +35,7 @@ public actor FakeAIRepository: AIRepository {
 
     public nonisolated let accountID: String
     public nonisolated let consentNamespace: String
+    public nonisolated let historyContainer: ModelContainer?
 
     private let response: Answer?
     private let ending: Ending
@@ -49,10 +51,12 @@ public actor FakeAIRepository: AIRepository {
         error: AppError? = nil,
         delay: Double = 0.0,
         accountID: String = "preview-user",
-        consentNamespace: String = "account-v1-preview"
+        consentNamespace: String = "account-v1-preview",
+        historyContainer: ModelContainer? = nil
     ) {
         self.accountID = accountID
         self.consentNamespace = consentNamespace
+        self.historyContainer = historyContainer
         self.response = response
         self.ending = ending
         self.depthResponse = depth

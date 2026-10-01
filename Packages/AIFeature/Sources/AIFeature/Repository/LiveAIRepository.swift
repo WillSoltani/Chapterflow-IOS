@@ -1,3 +1,4 @@
+import SwiftData
 import Networking
 import Models
 import CoreKit
@@ -8,13 +9,24 @@ public actor LiveAIRepository: AIRepository {
     private let client: any APIClientProtocol
     public nonisolated let accountID: String
     public nonisolated let consentNamespace: String
+    public nonisolated let historyContainer: ModelContainer?
 
-    /// - Parameter consentNamespace: The account's opaque
-    ///   `AccountContext.storageNamespace` (see ``AIRepository/consentNamespace``).
-    public init(client: any APIClientProtocol, accountID: String, consentNamespace: String) {
+    /// - Parameters:
+    ///   - consentNamespace: The account's opaque `AccountContext.storageNamespace`
+    ///     (see ``AIRepository/consentNamespace``).
+    ///   - historyContainer: The account's SwiftData container (see
+    ///     ``AIRepository/historyContainer``). Production passes the account's
+    ///     `persistence.controller.container`; there is no default.
+    public init(
+        client: any APIClientProtocol,
+        accountID: String,
+        consentNamespace: String,
+        historyContainer: ModelContainer?
+    ) {
         self.client = client
         self.accountID = accountID
         self.consentNamespace = consentNamespace
+        self.historyContainer = historyContainer
     }
 
     /// Streams the deployed SSE answer (`route.ts:202-245` cached, `:276-391` live).

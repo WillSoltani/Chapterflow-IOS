@@ -13,6 +13,7 @@ import Persistence
 /// disclosure; nothing is sent until the reader agrees. Long-press an answer
 /// card to copy it or share it with attribution. Follow-up questions include
 /// recent completed exchanges so the server can answer coherently.
+/// **History** (top leading) lists every thread the account has kept.
 public struct AskTheBookSheet: View {
 
     @State private var model: AskTheBookModel
@@ -352,6 +353,25 @@ public struct AskTheBookSheet: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Ask history, one tap away (CL-124). Offered only when the thread is kept
+        // in an account store the history can read; with none it would list nothing.
+        if let container = model.historyContainer {
+            ToolbarItem(placement: .navigation) {
+                NavigationLink {
+                    AskHistoryBrowser(
+                        userId: model.accountID,
+                        container: container,
+                        chapterJump: { [model] bookId in
+                            guard bookId == model.bookId, model.onJumpToChapter != nil else { return nil }
+                            return { model.jumpToChapter($0) }
+                        }
+                    )
+                } label: {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+                .accessibilityIdentifier("ask-history")
+            }
+        }
         ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }
                 .fontWeight(.semibold)

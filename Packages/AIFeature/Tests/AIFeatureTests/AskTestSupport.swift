@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SwiftData
 import os
 import CoreKit
 import Models
@@ -216,6 +217,7 @@ final class ScriptedAIRepository: AIRepository, @unchecked Sendable {
 
     nonisolated let accountID: String
     nonisolated let consentNamespace: String
+    nonisolated let historyContainer: ModelContainer? = nil
 
     private struct State {
         var scripts: [Script]

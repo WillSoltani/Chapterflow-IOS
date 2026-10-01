@@ -32,7 +32,7 @@ struct AskStreamContractTests {
     }
 
     private static func model(bookId: String, chapterCount: Int? = 12) -> AskTheBookModel {
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
         return AskTheBookModel(
             bookId: bookId,
             repository: repository,
@@ -89,7 +89,7 @@ struct AskStreamContractTests {
         AskStubURLProtocol.stub(path: path, .init(
             status: 200, headers: DeployedAsk.sseHeaders, chunks: AskStub.chunks(body, cuts: cuts)
         ))
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
             repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
@@ -103,7 +103,7 @@ struct AskStreamContractTests {
     func errorEventIsARetryableFailure() async throws {
         let (bookId, path) = AskStub.freshBook()
         Self.stub(path, chunks: AskStub.chunks(DeployedAsk.failedBody(["In Chapter 3, "])))
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
             repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
@@ -125,7 +125,7 @@ struct AskStreamContractTests {
     func closeWithoutDoneIsIncomplete() async throws {
         let (bookId, path) = AskStub.freshBook()
         Self.stub(path, chunks: AskStub.chunks(DeployedAsk.truncatedBody(DeployedAsk.liveTokens)))
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
             repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
@@ -144,7 +144,7 @@ struct AskStreamContractTests {
             + DeployedAsk.tokenLine("two.")
             + DeployedAsk.doneLine
         Self.stub(path, chunks: AskStub.chunks(body))
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
             repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
@@ -163,7 +163,7 @@ struct AskStreamContractTests {
             headers: ["Content-Type": "application/json"],
             chunks: [DeployedAsk.envelope("question_limit", DeployedAsk.questionLimitMessage)]
         )
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
             repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
@@ -219,7 +219,7 @@ struct AskRequestBodyTests {
         AskStubURLProtocol.stub(path: path, .init(
             status: 200, headers: DeployedAsk.sseHeaders, chunks: AskStub.chunks(DeployedAsk.answerBody(["A1."]))
         ))
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
         let model = AskTheBookModel(
             bookId: bookId,
             repository: repository,

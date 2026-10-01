@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Models
 import Networking
 
@@ -14,6 +15,16 @@ public protocol AIRepository: Sendable {
     /// `AIProcessingConsent` decision (NL-app-store-submission-07). It is never
     /// derived from ``accountID``; an empty value is never granted.
     nonisolated var consentNamespace: String { get }
+
+    /// The signed-in account's SwiftData container, where completed Ask answers
+    /// are kept (`CachedAskThread`) and Ask history reads them back (CL-124,
+    /// Invariant 30). Production passes the account's
+    /// `persistence.controller.container` (`SessionScope`); `nil` keeps a thread
+    /// in memory only and offers no History (tests and previews).
+    ///
+    /// Deliberately a requirement with no default, so no conformer can drop the
+    /// account store without saying so.
+    nonisolated var historyContainer: ModelContainer? { get }
 
     /// Asks the server a question about a book and streams the answer.
     ///

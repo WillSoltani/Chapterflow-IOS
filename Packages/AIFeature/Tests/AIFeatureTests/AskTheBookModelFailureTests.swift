@@ -161,7 +161,7 @@ struct AskTheBookModelFailureTests {
     func questionKeptAndRetriedOnce(failure: Failure) async throws {
         let (bookId, path) = AskStub.freshBook()
         Self.stub(path, failure)
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
         let model = AskTheBookModel(bookId: bookId, repository: repository, consent: TestConsent.granted("account-v1-a"))
         model.inputText = "What does Clear mean by identity?"
 
@@ -264,7 +264,7 @@ struct AskDailyLimitTests {
             headers: ["Content-Type": "application/json"],
             chunks: [DeployedAsk.envelope("question_limit", DeployedAsk.questionLimitMessage)]
         ))
-        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a")
+        let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
         let timeZone = try #require(TimeZone(identifier: timeZoneID))
         let model = AskTheBookModel(
             bookId: bookId,

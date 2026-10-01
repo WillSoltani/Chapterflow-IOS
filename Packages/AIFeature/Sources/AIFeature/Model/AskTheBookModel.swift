@@ -59,7 +59,7 @@ public enum AskPhase: Equatable {
 ///   pre-send state with the question kept and renders no text.
 @Observable
 @MainActor
-public final class AskTheBookModel {
+public final class AskTheBookModel: Identifiable {
 
     /// The route's question limit, in UTF-16 code units like the route's
     /// JavaScript `.length` (`route.ts:46-49`).
@@ -125,7 +125,8 @@ public final class AskTheBookModel {
 
     private let repository: any AIRepository
     private let consent: AIProcessingConsent
-    /// SwiftData context for thread persistence. Nil → in-memory only (previews/tests).
+    /// SwiftData context for thread persistence: the caller's, else one on the
+    /// repository's account container. Nil → in-memory only (previews/tests).
     private let modelContext: ModelContext?
     private let now: @Sendable () -> Date
     private let timeZone: TimeZone
@@ -139,6 +140,10 @@ public final class AskTheBookModel {
     // MARK: - Init
 
     /// - Parameters:
+    ///   - modelContext: Where the thread is kept. `nil` (production) uses a
+    ///     context on the repository's ``AIRepository/historyContainer``, the
+    ///     signed-in account's store (CL-124); with neither, the thread lives in
+    ///     memory only.
     ///   - consent: The durable AI-processing consent store; production uses the
     ///     standard suite, keyed by the repository's ``AIRepository/consentNamespace``.
     ///   - now, timeZone, locale: Injected for the daily-limit reset time.
@@ -162,7 +167,7 @@ public final class AskTheBookModel {
         self.selectionContext = selectionContext
         self.tone = tone
         self.chapterCount = chapterCount
-        self.modelContext = modelContext
+        self.modelContext = modelContext ?? repository.historyContainer.map { ModelContext($0) }
         self.consent = consent
         self.now = now
         self.timeZone = timeZone
@@ -320,6 +325,11 @@ public final class AskTheBookModel {
 
     /// Returns a share-ready string for an answer with attribution.
     public func shareText(for message: AskMessage) -> String {
+        Self.shareText(for: message, bookTitle: bookTitle)
+    }
+
+    /// The share-ready text for `message` from the book titled `bookTitle`.
+    public static func shareText(for message: AskMessage, bookTitle: String?) -> String {
         var parts: [String] = []
         parts.append("Q: \(message.question)")
         parts.append("")
@@ -337,6 +347,11 @@ public final class AskTheBookModel {
     }
 
     // MARK: - Helpers
+
+    /// The container this model's thread is kept in: the signed-in account's
+    /// store in production. Ask history reads the same store; `nil` means the
+    /// thread is in memory only and the sheet offers no History.
+    public var historyContainer: ModelContainer? { modelContext?.container }
 
     /// Whether a question can currently be submitted.
     public var canSend: Bool {

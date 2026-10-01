@@ -22,8 +22,9 @@ public struct BookDetailView: View {
     // the companion `BookDetailView+Support.swift` extension (keeps this file
     // under the file-length budget).
     @State var model: BookDetailModel
-    @State private var showAskSheet = false
     @State private var showPreferencesSheet = false
+    /// The presented Ask sheet's model. The sheet is bound to it (`sheet(item:)`),
+    /// so Ask cannot present without its model (CL-122).
     @State private var askModel: AskTheBookModel?
     /// Fires the spec primary-action haptic (`Haptics.primaryConfirm`).
     @State private var startTick = 0
@@ -123,10 +124,8 @@ public struct BookDetailView: View {
             .toolbar { askToolbarButton }
             .cfHaptic(.primaryConfirm, trigger: startTick)
             .cfHaptic(.bookmarkPlaced, trigger: saveTick)
-            .sheet(isPresented: $showAskSheet) {
-                if let askModel {
-                    AskTheBookSheet(model: askModel)
-                }
+            .sheet(item: $askModel) { askModel in
+                AskTheBookSheet(model: askModel)
             }
             .sheet(isPresented: $showPreferencesSheet) {
                 if let variantFamily = model.manifest?.variantFamily {
@@ -486,19 +485,41 @@ public struct BookDetailView: View {
         }
     }
 
+    /// The one Book Detail Ask entry point (OD-19): presents the sheet by setting
+    /// its model, which is the sheet's identity.
     private func presentAskSheet(selectionContext: String?) {
         guard let aiRepository else { return }
-        let am = AskTheBookModel(
+        let am = Self.makeAskModel(
             bookId: model.bookId,
+            manifest: model.manifest,
             repository: aiRepository,
             selectionContext: selectionContext
         )
         am.onJumpToChapter = { chapterNumber in
-            showAskSheet = false
+            askModel = nil
             model.onOpenReader?(model.bookId, chapterNumber, model.manifest?.variantFamily ?? .emh)
         }
         askModel = am
-        showAskSheet = true
+    }
+
+    /// Book Detail's Ask model: the book's title and chapter count from the
+    /// manifest (citation chips stay in range; an unknown count bounds nothing,
+    /// it is never read as zero), and the account repository, whose container
+    /// keeps the thread in the account store. `internal` for tests.
+    static func makeAskModel(
+        bookId: String,
+        manifest: BookManifest?,
+        repository: any AIRepository,
+        selectionContext: String?
+    ) -> AskTheBookModel {
+        AskTheBookModel(
+            bookId: bookId,
+            bookTitle: manifest?.title,
+            repository: repository,
+            selectionContext: selectionContext,
+            chapterCount: manifest?.chapterCount
+                ?? manifest.flatMap { $0.chapters.isEmpty ? nil : $0.chapters.count }
+        )
     }
 
 }

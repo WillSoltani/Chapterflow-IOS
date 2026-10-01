@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import SwiftData
+import Persistence
 @testable import AIFeature
 import CoreKit
 import Networking
@@ -311,6 +313,7 @@ private struct AskBody: Decodable {
 actor CapturingAIRepository: AIRepository {
     nonisolated let accountID: String
     nonisolated let consentNamespace: String
+    nonisolated let historyContainer: ModelContainer? = nil
     struct Call {
         let bookId: String
         let question: String
@@ -357,5 +360,133 @@ actor CapturingAIRepository: AIRepository {
 
     func depthRecommendation(bookId: String) async throws -> DepthRecommendation {
         FakeAIRepository.sampleDepthRecommendation
+    }
+}
+
+// MARK: - Ask history on the account store (W2-AI-ASK, CL-124)
+
+extension AskThreadStoreTests {
+
+    /// Red-team P (Invariants 30-31): Ask composed the way production composes it
+    /// (`SessionScope` hands `LiveAIRepository` the account's container; Book Detail
+    /// builds `AskTheBookModel(bookId:bookTitle:repository:…)` with no context) keeps
+    /// a completed answer in the account store, and Ask history reads it back.
+    /// At the wave base the same composition persisted nothing (no container
+    /// reached the model). Nested in the serialized "Ask persistence" suite
+    /// (`AskThreadPersistenceTests.swift`) because that suite clears
+    /// `CachedAskThread` between its tests.
+    @MainActor
+    @Suite("AskHistoryAccountStoreTests")
+    struct AskHistoryAccountStoreTests {
+
+        private static var container: ModelContainer { SharedAITestStore.container }
+
+        private static func repository(account: String) -> LiveAIRepository {
+            LiveAIRepository(
+                client: AskStub.client(),
+                accountID: account,
+                consentNamespace: "ns-\(account)",
+                historyContainer: container
+            )
+        }
+
+        private static func model(bookId: String, repository: LiveAIRepository) -> AskTheBookModel {
+            AskTheBookModel(
+                bookId: bookId,
+                bookTitle: "Atomic Habits",
+                repository: repository,
+                consent: TestConsent.granted(for: repository)
+            )
+        }
+
+        private static func removeThreads(of account: String) {
+            let ctx = ModelContext(container)
+            try? ctx.delete(model: CachedAskThread.self, where: #Predicate { $0.userId == account })
+            try? ctx.save()
+        }
+
+        @Test("with an account container, a completed answer persists and reloads in a new model; account B lists none")
+        func completedAnswerPersistsToTheAccountStore() async throws {
+            let accountA = "acct-history-a-\(UUID().uuidString)"
+            let accountB = "acct-history-b-\(UUID().uuidString)"
+            defer { Self.removeThreads(of: accountA); Self.removeThreads(of: accountB) }
+            let (bookId, path) = AskStub.freshBook()
+            AskStubURLProtocol.stub(path: path, .init(
+                status: 200,
+                headers: DeployedAsk.sseHeaders,
+                chunks: AskStub.chunks(DeployedAsk.answerBody(DeployedAsk.cachedTokens))
+            ))
+            let repositoryA = Self.repository(account: accountA)
+            let model = Self.model(bookId: bookId, repository: repositoryA)
+            #expect(model.historyContainer === Self.container, "the model keeps its thread in the account store")
+
+            model.inputText = "What drives behaviour?"
+            await model.sendQuestion()
+            #expect(model.messages.map(\.answer) == [DeployedAsk.cachedTokens.joined()])
+
+            // History lists it.
+            let threads = AskHistoryBrowser.threads(userId: accountA, container: Self.container)
+            #expect(threads.map(\.bookId) == [bookId])
+            #expect(threads.first?.bookTitle == "Atomic Habits")
+            #expect(threads.first?.messageCount == 1)
+
+            // A new model over a new repository on the same account store reloads
+            // it without asking the server again (offline too).
+            let reopened = Self.model(bookId: bookId, repository: Self.repository(account: accountA))
+            #expect(reopened.messages.map(\.question) == ["What drives behaviour?"])
+            #expect(reopened.messages.map(\.answer) == [DeployedAsk.cachedTokens.joined()])
+            #expect(AskStubURLProtocol.bodies(path: path).count == 1, "reloading made no request")
+
+            // Account B sees none of it.
+            #expect(AskHistoryBrowser.threads(userId: accountB, container: Self.container).isEmpty)
+            #expect(Self.model(bookId: bookId, repository: Self.repository(account: accountB)).messages.isEmpty)
+        }
+
+        @Test("failed and partial answers never reach the account store", arguments: ["errorEvent", "noDone"])
+        func failedAnswersNeverPersist(ending: String) async throws {
+            let account = "acct-history-fail-\(UUID().uuidString)"
+            defer { Self.removeThreads(of: account) }
+            let (bookId, path) = AskStub.freshBook()
+            let body = ending == "errorEvent"
+                ? DeployedAsk.failedBody(["Half an ", "answer"])
+                : DeployedAsk.truncatedBody(["Half an ", "answer"])
+            AskStubURLProtocol.stub(path: path, .init(status: 200, headers: DeployedAsk.sseHeaders, chunks: AskStub.chunks(body)))
+            let model = Self.model(bookId: bookId, repository: Self.repository(account: account))
+
+            model.inputText = "Will this stick?"
+            await model.sendQuestion()
+
+            #expect(model.messages.isEmpty)
+            #expect(model.failedQuestion == "Will this stick?")
+            #expect(AskHistoryBrowser.threads(userId: account, container: Self.container).isEmpty)
+        }
+
+        @Test("History lists every thread of the account, newest first, with no cap")
+        func historyListsEveryThreadNewestFirst() throws {
+            let account = "acct-history-all-\(UUID().uuidString)"
+            defer { Self.removeThreads(of: account) }
+            let ctx = ModelContext(Self.container)
+            let count = 105
+            for index in 0..<count {
+                AskThreadStore.upsertThread(
+                    bookId: "b-\(index)",
+                    userId: account,
+                    bookTitle: "Book \(index)",
+                    messages: [StoredAskMessage(question: "Q\(index)", selectionContext: nil, answer: "A\(index)", citations: [])],
+                    context: ctx
+                )
+            }
+            // Pin the order explicitly: book N was updated N minutes after book 0.
+            let base = Date(timeIntervalSince1970: 1_800_000_000)
+            for thread in AskThreadStore.allThreads(userId: account, context: ctx) {
+                let index = Int(thread.bookId.dropFirst(2)) ?? 0
+                thread.lastUpdatedAt = base.addingTimeInterval(Double(index) * 60)
+            }
+            try ctx.save()
+
+            let listed = AskHistoryBrowser.threads(userId: account, container: Self.container)
+            #expect(listed.count == count, "every persisted thread is listed")
+            #expect(listed.map(\.bookId) == (0..<count).reversed().map { "b-\($0)" })
+        }
     }
 }
