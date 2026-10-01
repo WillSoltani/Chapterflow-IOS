@@ -102,7 +102,15 @@ public actor LiveSocialRepository: SocialRepository {
     }
 
     public func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility {
-        let endpoint = try Endpoints.updateSettings(PartnerVisibilityPatchBody(visibility: visibility))
+        try await updateSettings(UpdateSettingsBody(visibility))
+    }
+
+    /// This repository's one call of the generic `Endpoints.updateSettings`
+    /// (the native contract verifier binds the call site by this function and
+    /// its `body: UpdateSettingsBody` parameter). Returns the stored partner
+    /// visibility from the merged settings the route answers with.
+    private func updateSettings(_ body: UpdateSettingsBody) async throws -> PartnerVisibility {
+        let endpoint = try Endpoints.updateSettings(body)
         let response: PartnerVisibilitySettingsResponse = try await client.send(endpoint)
         return response.visibility
     }

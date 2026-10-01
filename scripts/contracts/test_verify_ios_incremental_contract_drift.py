@@ -636,19 +636,20 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
         path = "Packages/SocialFeature/Sources/SocialFeature/Models/OwnProfile.swift"
 
         def mutate(candidate) -> None:
+            # Anchor follows W1-SOCIAL-CONTRACT's UpdateSettingsBody (now the
+            # nested settings.privacy.publicProfile body, CL-005 iOS half); the
+            # mutation and the expected rejection are unchanged.
             self.replace_once(
                 candidate,
                 path,
                 (
-                    "    public let displayName: String?\n"
-                    "    public let avatarEmoji: String?\n"
-                    "    /// Privacy-settings update (P7.8). When non-nil, the entire settings object\n"
+                    "    let showStreak: Bool\n"
+                    "    let showBooksFinished: Bool\n"
                 ),
                 (
-                    "    public let displayName: String?\n"
-                    "    public let avatarEmoji: String?\n"
+                    "    let showStreak: Bool\n"
+                    "    let showBooksFinished: Bool\n"
                     "    public let unexpectedWireKey: String? = nil\n"
-                    "    /// Privacy-settings update (P7.8). When non-nil, the entire settings object\n"
                 ),
             )
 
