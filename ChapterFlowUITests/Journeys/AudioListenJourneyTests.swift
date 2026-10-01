@@ -29,11 +29,12 @@ import XCTest
 /// flag flipped the journey passes — see the W1-AUDIO-DOWNLOADS report. Re-measured
 /// at `aad7f59` plus that line: iPhone 17 Pro / iOS 26.5, 1 passed, 0 skipped.
 ///
-/// **On iPad it is blocked upstream of audio.** With the same line, iPad Pro
-/// 13-inch (M5) timed out after 20 s waiting for Book Detail: the catalog cannot
-/// open a book on iPad (`IPAD-JOURNEY-DETAIL-ENTRY`, docs/ios/IPAD-SUPPORT.md),
-/// the pre-existing defect `IPadContextJourneyTests` already skips on. So on iPad
-/// this journey skips on that same constant, and closing that defect runs it.
+/// **On iPad it was blocked upstream of audio.** With the same line, iPad Pro
+/// 13-inch (M5) timed out after 20 s waiting for Book Detail at `aad7f59`: the
+/// catalog could not open a book on iPad (`IPAD-JOURNEY-DETAIL-ENTRY`), and this
+/// journey skipped on `IPadContextJourneyTests.runsJourneysBlockedByDetailEntry`.
+/// W1-CATALOG-CONTRACT closed that defect and deleted the constant (`cc202e9`,
+/// docs/ios/IPAD-SUPPORT.md), so the journey no longer skips on iPad.
 @MainActor
 final class AudioListenJourneyTests: JourneyTestCase {
 
@@ -55,20 +56,6 @@ final class AudioListenJourneyTests: JourneyTestCase {
                 .environment(model.sessionCoordinator.audioPlayerModel) on the \
                 ReadingFlowView built in that cover (AppRootView.swift:414 at \
                 86c6be2), then flip readerCoverReceivesThePlayer.
-                """
-            )
-        }
-        if UIDevice.current.userInterfaceIdiom == .pad,
-           !IPadContextJourneyTests.runsJourneysBlockedByDetailEntry {
-            throw XCTSkip(
-                """
-                BLOCKED by product defect IPAD-JOURNEY-DETAIL-ENTRY \
-                (docs/ios/IPAD-SUPPORT.md): on iPad the Library catalog does not \
-                open Book Detail, so no journey reaches the reader from it. \
-                Measured for this journey on iPad Pro 13-inch (M5) at aad7f59 \
-                plus the AppRootView line: timed out after 20 s waiting for \
-                Book Detail. Not an audio defect; closing it is \
-                IPadContextJourneyTests.runsJourneysBlockedByDetailEntry.
                 """
             )
         }
