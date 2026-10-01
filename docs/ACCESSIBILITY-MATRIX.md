@@ -424,7 +424,7 @@ the file they describe:
 <!-- BEGIN GENERATED: inventory yield by mechanism -->
 ```text
 accessibility_action rows=0 sites=0
-context_menu rows=7 sites=8
+context_menu rows=4 sites=4
 drag_and_drop rows=2 sites=3
 list_edit_action rows=0 sites=0
 long_press rows=0 sites=0
@@ -434,7 +434,7 @@ pull_to_refresh rows=16 sites=16
 raw_gesture rows=1 sites=2
 swipe_actions rows=2 sites=4
 uikit_interaction rows=0 sites=0
-TOTAL rows=28 sites=33
+TOTAL rows=25 sites=29
 ```
 <!-- END GENERATED -->
 
@@ -479,8 +479,8 @@ What cannot go stale unnoticed is which file offers how many of which mechanism.
 
 ### The worklist, at the certified revision
 
-Twenty-eight (file, mechanism) rows, thirty-three sites — the two numbers the
-gate itself prints, and since it counts occurrences the thirty-three is the
+Twenty-five (file, mechanism) rows, twenty-nine sites — the two numbers the
+gate itself prints, and since it counts occurrences the twenty-nine is the
 count it enforces, not a tally kept by hand alongside it. "Reaches a certified
 surface" is read from the composition, not measured, except where a routed
 ledger row proves the view was captured on that surface.
@@ -495,12 +495,9 @@ half.
 
 | Site | Mechanism | Offers | Reaches a certified surface |
 |---|---|---|---|
-| `LibraryFeature` — `BookCardView.swift:76` | `contextMenu` | Open Book, Save/Remove, **Share**, **Copy Title** | Yes — measured: the card's save control is routed on both Discover surfaces |
-| `LibraryFeature` — `BookCardView.swift:81-82` | `draggable`, `dropDestination` | drag the book URL out; drop a book URL to save | Yes, same card |
-| `LibraryFeature` — `LibraryView.swift:305` | `contextMenu` | Save/Remove, Start Reading, **Share** | Yes — it wraps the catalog's card rows |
-| `LibraryFeature` — `HomeView.swift:409, :446` | `contextMenu` (×2) | Save/Remove, Open Book | Yes — it wraps Home's card rows |
+| `LibraryFeature` — `BookCardView.swift:88` | `contextMenu` | Open Book, Save/Remove, **Share**, **Copy Title** | Yes — measured: the card's save control is routed on both Discover surfaces |
+| `LibraryFeature` — `BookCardView.swift:93-94` | `draggable`, `dropDestination` | drag the book URL out; drop a book URL to save | Yes, same card |
 | `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
-| `LibraryFeature` — `CategoryDetailView.swift:207` | `contextMenu` | Save/Remove, Open Book | No — category detail is not a certified surface |
 | `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
 | `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | **Delete** — destructive, and swipe-only | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
 | `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Save to Notebook, Copy Answer | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
