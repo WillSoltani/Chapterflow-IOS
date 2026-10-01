@@ -140,9 +140,11 @@ public struct ProfileView: View {
                 Divider()
                     .padding(.horizontal, .cfSpacing16)
 
-                ProfileEngagementEntries(engagement: engagement)
+                ProfileEngagementEntries(engagement: engagement, group: .dailyHabits)
 
                 readingPartnersRow
+
+                ProfileEngagementEntries(engagement: engagement, group: .surfaces)
 
                 Divider()
                     .padding(.horizontal, .cfSpacing16)

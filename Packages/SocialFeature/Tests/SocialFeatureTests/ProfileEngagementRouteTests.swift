@@ -160,6 +160,24 @@ struct ProfileEngagementRouteTests {
         #expect(!destinations.offers(.journey(id: "j-habits")))
     }
 
+    /// The loaded profile draws Streak and Today's Goal above Reading Partners
+    /// and the other surfaces after it, so the new rows never push the social
+    /// rows off the first screen (`ProfileSocialJourneyTests`). Together the
+    /// two placements draw every offered entry exactly once.
+    @Test("the loaded profile places the daily habits before Reading Partners and the surfaces after it")
+    func entriesSplitAroundReadingPartners() {
+        let all: [ProfileRoute] = [
+            .streak, .dailyGoal, .badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments,
+        ]
+        let destinations = ProfileEngagementDestinations(routes: all, build: { _ in AnyView(Text("s")) })
+        let habits = ProfileEngagementEntries(engagement: destinations, group: .dailyHabits).drawnRoutes
+        let surfaces = ProfileEngagementEntries(engagement: destinations, group: .surfaces).drawnRoutes
+        #expect(habits == [.streak, .dailyGoal])
+        #expect(surfaces == [.badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments])
+        #expect(ProfileEngagementEntries(engagement: destinations).drawnRoutes == all)
+        #expect(ProfileEngagementEntries(engagement: nil, group: .surfaces).drawnRoutes.isEmpty)
+    }
+
     @Test("a journey detail cannot open when the journeys list is not offered")
     func journeyDetailNeedsTheJourneysListing() {
         let destinations = ProfileEngagementDestinations(

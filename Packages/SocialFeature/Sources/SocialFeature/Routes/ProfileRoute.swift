@@ -111,12 +111,38 @@ public struct ProfileEngagementDestinations {
 /// entry is the session streak model's confirmed value, which this package
 /// cannot see; the social profile's `currentStreak` is not that value.
 struct ProfileEngagementEntries: View {
+
+    /// Which of the offered entries one placement draws. The loaded profile
+    /// keeps the daily habits (Streak, Today's Goal) where they always were,
+    /// above Reading Partners, and lists the other surfaces after it, so adding
+    /// surfaces does not push the social rows off the first screen.
+    enum Group: Sendable {
+        case all
+        case dailyHabits
+        case surfaces
+
+        func includes(_ route: ProfileRoute) -> Bool {
+            let isHabit = route == .streak || route == .dailyGoal
+            switch self {
+            case .all: return true
+            case .dailyHabits: return isHabit
+            case .surfaces: return !isHabit
+            }
+        }
+    }
+
     let engagement: ProfileEngagementDestinations?
+    var group: Group = .all
+
+    /// The offered routes this placement draws, in the shell's order.
+    var drawnRoutes: [ProfileRoute] {
+        engagement?.routes.filter(group.includes) ?? []
+    }
 
     var body: some View {
-        if let engagement, !engagement.routes.isEmpty {
+        if !drawnRoutes.isEmpty {
             VStack(spacing: .cfSpacing8) {
-                ForEach(engagement.routes, id: \.self) { route in
+                ForEach(drawnRoutes, id: \.self) { route in
                     row(for: route)
                 }
             }
