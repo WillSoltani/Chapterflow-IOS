@@ -7,8 +7,8 @@ import CoreKit
 
 /// The Badges & Achievements screen.
 ///
-/// Shows a filterable grid of earned and locked badges, grouped by achievement
-/// track (mastery / consistency / exploration / hidden). Tapping a badge opens a
+/// Shows a filterable grid of the badges the server says were earned, each
+/// named from ``BadgeCatalog`` (never by raw id), grouped by achievement track. Tapping a badge opens a
 /// detail sheet. Newly earned badges surface through the shared
 /// ``CelebrationPresenter`` — mount the view with `.celebrationOverlay(_:)` at
 /// the feature root so the shared presenter is reused.
@@ -61,6 +61,7 @@ public struct BadgesView: View {
     private var loadedView: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: .cfSpacing24, pinnedViews: [.sectionHeaders]) {
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
                 Section {
                     if model.displayedBadges.isEmpty {
                         emptyTrackView

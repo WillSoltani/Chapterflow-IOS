@@ -8,7 +8,7 @@ import Models
 ///
 /// States:
 /// - **Earned** — full opacity, coloured icon, name beneath.
-/// - **Locked (visible)** — dimmed, lock overlay, optional progress ring.
+/// - **Locked (visible)** — dimmed, lock overlay (no progress: the server sends none).
 /// - **Locked (hidden track)** — "???" name, no criteria, lock overlay.
 struct BadgeGridCell: View {
 
@@ -45,16 +45,6 @@ struct BadgeGridCell: View {
             iconContent
                 .frame(width: 60, height: 60)
 
-            // Progress ring for locked badges with progress data
-            if !badge.isEarned, let fraction = badge.progressFraction {
-                Circle()
-                    .trim(from: 0, to: fraction)
-                    .stroke(Color.cfAccent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 64, height: 64)
-                    .animation(.easeOut(duration: 0.4), value: fraction)
-            }
-
             // Lock overlay for unearned badges
             if !badge.isEarned {
                 lockBadge
@@ -68,6 +58,10 @@ struct BadgeGridCell: View {
             Image(systemName: "questionmark")
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(.secondary)
+        } else if let symbol = BadgeCatalog.systemImage(for: badge.badgeId) {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(iconTint)
         } else if let emoji = badge.icon, !emoji.isEmpty {
             Text(emoji)
                 .font(.system(size: 28))
