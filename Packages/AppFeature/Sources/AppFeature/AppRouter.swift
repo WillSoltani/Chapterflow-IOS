@@ -274,6 +274,12 @@ final class AppRouter {
         case .book, .chapter, .library, .review, .pairAccept, .notifications,
              .paywall, .unknown:
             break
+        // The server's route vocabulary (CL-057). Compile-only at this stage:
+        // these parsed to `.unknown` before and still navigate nowhere; their
+        // mounted destinations arrive with the W2-SURFACES router stage.
+        case .home, .progress, .streak, .tier, .achievements, .events,
+             .commitments, .commitment, .scenarios, .scenario, .partner:
+            break
         }
     }
 

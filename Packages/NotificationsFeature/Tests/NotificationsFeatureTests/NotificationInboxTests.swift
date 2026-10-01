@@ -254,7 +254,10 @@ struct NotificationInboxRoutingTests {
         #expect(url?.absoluteString == "chapterflow://review")
     }
 
-    @Test("RF2: unknown type routes to engagement (never crashes)")
+    // CL-057: this pinned `chapterflow://engagement`, which names no screen.
+    // Re-pinned DELIBERATELY: a type nobody knows stays on the inbox (the
+    // server's documented fallback); a known server type opens its own screen.
+    @Test("RF2: unknown type stays on the inbox (never crashes, never engagement)")
     func unknownTypeRoutesToEngagement() {
         let notif = AppNotification(
             notificationId: "n3",
@@ -266,7 +269,18 @@ struct NotificationInboxRoutingTests {
             deepLink: nil
         )
         let url = NotificationInboxModel.routingURL(for: notif)
-        #expect(url?.absoluteString == "chapterflow://engagement")
+        #expect(url?.absoluteString == "chapterflow://notifications")
+
+        let tierUp = AppNotification(
+            notificationId: "n3b",
+            type: .unknown("tier_up"),
+            title: "T",
+            body: "B",
+            isRead: false,
+            createdAt: "2024-01-16T10:00:00Z",
+            deepLink: nil
+        )
+        #expect(NotificationInboxModel.routingURL(for: tierUp)?.absoluteString == "chapterflow://progress/tier")
     }
 
     @Test("Ignores deepLink with non-chapterflow scheme")

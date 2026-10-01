@@ -305,3 +305,70 @@ struct DeepLinkRejectionTests {
         #expect(DeepLink.webAppDomain == "app.chapterflow.ca")
     }
 }
+
+// MARK: - The server's route vocabulary (CL-057)
+
+/// RED PROOF (base fcb766b, ~/cf-wt/_scratch/W2-SURFACES/red/CL-057.txt): the
+/// parser had no `progress`, `journeys`, `events`, `commitments`, `scenarios`,
+/// `partner` or `home` root, so every engagement push route parsed to
+/// `.unknown` and the reader landed wherever the app already was.
+///
+/// Each row is a route the backend emits (`docs/ios/PUSH-CONTRACT.md` §5 and
+/// the id-less hubs `_lib/push-payload-core.ts` `routeSpecFor` :95-258 degrades
+/// to when a metadata id is absent, @ backend ef6f6a7ee).
+@Suite("DeepLink — server push routes")
+struct DeepLinkServerRouteTests {
+
+    static let serverRoutes: [(String, DeepLink)] = [
+        // PUSH-CONTRACT.md §5, every row.
+        ("chapterflow://home", .home),
+        ("chapterflow://library", .library),
+        ("chapterflow://notifications", .notifications),
+        ("chapterflow://progress", .progress),
+        ("chapterflow://progress/streak", .streak),
+        ("chapterflow://progress/tier", .tier),
+        ("chapterflow://progress/achievements", .achievements),
+        ("chapterflow://journeys/j-habits", .journey(id: "j-habits")),
+        ("chapterflow://events/ev-autumn", .event(id: "ev-autumn")),
+        ("chapterflow://partner", .partner),
+        ("chapterflow://commitments/c-123", .commitment(id: "c-123")),
+        ("chapterflow://scenarios/4f0c9a", .scenario(id: "4f0c9a")),
+        // routeSpecFor hubs (metadata id absent).
+        ("chapterflow://events", .events),
+        ("chapterflow://commitments", .commitments),
+        ("chapterflow://scenarios", .scenarios),
+    ]
+
+    @Test("every server push route parses to its exact destination", arguments: serverRoutes)
+    func serverPushRoutesParseToExactDestinations(_ route: String, _ expected: DeepLink) throws {
+        let url = try #require(URL(string: route))
+        #expect(DeepLink(url: url) == expected, "\(route)")
+    }
+
+    @Test("a malformed server route names no destination", arguments: [
+        "chapterflow://progress/badges",
+        "chapterflow://progress/tier/extra",
+        "chapterflow://journeys",
+        "chapterflow://events/ev-1/progress",
+        "chapterflow://home/feed",
+        "chapterflow://partner/u-1",
+    ])
+    func malformedServerRouteIsUnknown(_ route: String) throws {
+        let url = try #require(URL(string: route))
+        #expect(DeepLink(url: url) == .unknown(url))
+    }
+
+    /// The new rows are custom-scheme only: no Universal Link path is added
+    /// (the AASA claims `/pair/accept/*` and `/review` alone).
+    @Test("server routes add no Universal Link destination", arguments: [
+        "https://app.chapterflow.ca/progress/tier",
+        "https://app.chapterflow.ca/home",
+        "https://chapterflow.ca/journeys/j-habits",
+        "https://app.chapterflow.ca/commitments/c-1",
+        "https://app.chapterflow.ca/partner",
+    ])
+    func serverRoutesAreCustomSchemeOnly(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
+    }
+}

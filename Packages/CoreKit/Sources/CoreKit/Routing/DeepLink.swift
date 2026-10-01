@@ -19,6 +19,27 @@ import Foundation
 /// | `chapterflow://engagement`             | `https://app.chapterflow.ca/engagement`            |
 /// | `chapterflow://notifications`          | `https://app.chapterflow.ca/notifications`         |
 ///
+/// The server's push and inbox route vocabulary (`docs/ios/PUSH-CONTRACT.md`
+/// §5 and the id-less hubs `_lib/push-payload-core.ts` `routeSpecFor` emits)
+/// parses on the custom scheme only. These rows have no Universal Link: the
+/// AASA file claims `/pair/accept/*` and `/review` alone.
+///
+/// | Custom scheme (server route)               | Destination                        |
+/// |--------------------------------------------|------------------------------------|
+/// | `chapterflow://home`                       | ``home``                           |
+/// | `chapterflow://progress`                   | ``progress``                       |
+/// | `chapterflow://progress/streak`            | ``streak``                         |
+/// | `chapterflow://progress/tier`              | ``tier``                           |
+/// | `chapterflow://progress/achievements`      | ``achievements``                   |
+/// | `chapterflow://journeys/{id}`              | ``journey(id:)``                   |
+/// | `chapterflow://events`                     | ``events``                         |
+/// | `chapterflow://events/{id}`                | ``event(id:)``                     |
+/// | `chapterflow://commitments`                | ``commitments``                    |
+/// | `chapterflow://commitments/{id}`           | ``commitment(id:)``                |
+/// | `chapterflow://scenarios`                  | ``scenarios``                      |
+/// | `chapterflow://scenarios/{id}`             | ``scenario(id:)``                  |
+/// | `chapterflow://partner`                    | ``partner``                        |
+///
 /// Both `chapterflow.ca` and `app.chapterflow.ca` are accepted so that links
 /// from either origin open the app. Both domains need `applinks:` entries in
 /// the entitlement **and** an AASA file served by the web team (B7). The
@@ -50,6 +71,28 @@ public enum DeepLink: Sendable, Equatable {
     case engagement
     /// Opens the notification inbox (P9.4).
     case notifications
+    /// Home / continue reading (`chapterflow://home`).
+    case home
+    /// The progress hub (`chapterflow://progress`).
+    case progress
+    /// The streak screen (`chapterflow://progress/streak`).
+    case streak
+    /// The tier screen (`chapterflow://progress/tier`).
+    case tier
+    /// The achievements (badges) screen (`chapterflow://progress/achievements`).
+    case achievements
+    /// The seasonal-events hub (`chapterflow://events`): the active event, if any.
+    case events
+    /// The commitments list (`chapterflow://commitments`).
+    case commitments
+    /// One commitment's check-in (`chapterflow://commitments/{id}`).
+    case commitment(id: String)
+    /// The scenarios hub (`chapterflow://scenarios`).
+    case scenarios
+    /// One submitted scenario (`chapterflow://scenarios/{submissionId}`).
+    case scenario(id: String)
+    /// The reading partner (`chapterflow://partner`).
+    case partner
     /// A URL we recognize the scheme or domain of but can't map to a known destination.
     case unknown(URL)
 
@@ -83,6 +126,10 @@ public enum DeepLink: Sendable, Equatable {
             && DeepLink.universalLinkDomains.contains(url.host?.lowercased() ?? "")
         guard isCustomScheme || isUniversalLink else { return nil }
         let segs = DeepLink.segments(from: url, isUniversalLink: isUniversalLink)
+        if isCustomScheme, let serverRoute = DeepLink.parseServerRoute(segments: segs, url: url) {
+            self = serverRoute
+            return
+        }
         self = DeepLink.parse(segments: segs, url: url)
     }
 
@@ -118,6 +165,50 @@ public enum DeepLink: Sendable, Equatable {
         case "engagement":    return .engagement
         case "notifications": return parseExactFixed(segments, url: url, route: .notifications)
         default:              return .unknown(url)
+        }
+    }
+
+    /// The server's route vocabulary (custom scheme only), or `nil` when the
+    /// first segment is not one of its roots, so the table above parses it.
+    private static func parseServerRoute(segments: [String], url: URL) -> DeepLink? {
+        switch segments.first {
+        case "home":        return parseExactFixed(segments, url: url, route: .home)
+        case "partner":     return parseExactFixed(segments, url: url, route: .partner)
+        case "progress":    return parseProgress(segments: segments, url: url)
+        case "journeys":    return parseServerItem(segments, url: url, hub: nil) { .journey(id: $0) }
+        case "events":      return parseServerItem(segments, url: url, hub: .events) { .event(id: $0) }
+        case "commitments": return parseServerItem(segments, url: url, hub: .commitments) { .commitment(id: $0) }
+        case "scenarios":   return parseServerItem(segments, url: url, hub: .scenarios) { .scenario(id: $0) }
+        default:            return nil
+        }
+    }
+
+    private static func parseProgress(segments: [String], url: URL) -> DeepLink {
+        switch segments.count {
+        case 1: return .progress
+        case 2:
+            switch segments[1] {
+            case "streak":       return .streak
+            case "tier":         return .tier
+            case "achievements": return .achievements
+            default:             return .unknown(url)
+            }
+        default: return .unknown(url)
+        }
+    }
+
+    /// `<root>` is the hub (or unknown when the root has none) and
+    /// `<root>/<id>` the item; anything longer names no destination.
+    private static func parseServerItem(
+        _ segments: [String],
+        url: URL,
+        hub: DeepLink?,
+        make: (String) -> DeepLink
+    ) -> DeepLink {
+        switch segments.count {
+        case 1: return hub ?? .unknown(url)
+        case 2 where !segments[1].isEmpty: return make(segments[1])
+        default: return .unknown(url)
         }
     }
 
