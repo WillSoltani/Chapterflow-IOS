@@ -502,7 +502,7 @@ half.
 | `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
 | `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
 | `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | **Delete** — destructive, and swipe-only | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
-| `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Save to Notebook, Copy Answer | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
+| `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Copy Answer, Share with Attribution (Save to Notebook only for a caller that passes it; the production sheet and Ask history do not — CL-055) | No — the matrix certifies Ask's opening state, which has no messages. The answered state and History are driven by `CentralLoopJourneyTests.testAskStreamsAnAnswerAfterConsent`, a journey, not a certificate |
 | `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | **Delete** — destructive, full-swipe, and swipe-only | No — the notebook is not a certified surface |
 | `LibraryFeature` — `HomeView.swift:142` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Home is certified |
 | `LibraryFeature` — `LibraryView.swift:204` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Library catalog is certified |
@@ -550,7 +550,7 @@ is on any lane; the revision it was last done at belongs in this section.
 | Discover — Home | Home tab | populated (catalog, progress, streak from the hermetic stub) |
 | Discover — Library catalog | Library tab | populated |
 | Book Detail | catalog → filtered to a known title → open | populated, entitled, authoritative progress |
-| Ask | Book Detail toolbar → "Ask the book a question" | opening state and input bar |
+| Ask | Book Detail toolbar → "Ask the book a question" | opening state: the input bar and the History and Done toolbar buttons. It opens first: the AI-processing disclosure appears only on a send, which the matrix never makes. A sheet that does not present its content **fails** the run (AX-02-F5) |
 | Reader — scroll mode | Book Detail → primary action | populated, chapter loaded |
 | Reader — paginated mode | reader's own reading-mode toggle | populated, first page measured |
 | Reader — chapter end | paging to ≥ 85 % read | chapter-end CTA offered |
@@ -567,7 +567,10 @@ Every certified surface is captured at `UICTContentSizeCategoryL` and at
 Named rather than implied. The hermetic stub serves fixed routes, so these are
 not reachable from the matrix lane and are `not run` here, not `passed`:
 
-- **Ask, answered state.** `CFStubRoutes` serves no `/ask` route.
+- **Ask — the AI-processing disclosure, the answered state and Ask history.**
+  The hermetic server now serves the deployed Ask stream (`CFStubAskRoutes`), and
+  `CentralLoopJourneyTests.testAskStreamsAnAnswerAfterConsent` drives all three,
+  but no matrix class captures them, so none is certified here.
 - **Loading / cached-partial / empty / error-retry / offline** on the certified
   surfaces. These are covered as render guards inside the owning packages
   (`LibraryRenderGuardTests`, `SearchStateRenderGuardTests`,

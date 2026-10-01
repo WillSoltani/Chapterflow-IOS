@@ -2,7 +2,7 @@
 
 > **Purpose of this document.** This is the single source of truth for building the **native iOS app** for ChapterFlow in **Swift / SwiftUI**, using **Claude inside Xcode 26.3+**. It contains the architecture, the phased roadmap, a parallelization map, and a library of **~115 copy-paste prompts** (B1–B4 backend changes + ~110 iOS prompts across 11 phases) you feed to Claude in Xcode, one at a time, to build the app **end to end (0→100)** — from an empty project to App Store submission. The prompts are intentionally fine-grained: one prompt ≈ one focused Claude session ≈ one PR, so nothing is left implicit.
 >
-> **Goal stated by the owner:** the iOS app must be **better and more advanced than the web app** — not a port. The plan bakes native-only superpowers (offline reading, real audio, widgets, Live Activities, App Intents, on-device intelligence, haptics, ProMotion) in as first-class features, not afterthoughts.
+> **Goal stated by the owner:** the iOS app must be **better and more advanced than the web app** — not a port. The plan bakes native-only superpowers (offline reading, real audio, widgets, Live Activities, App Intents, on-device intelligence, haptics, ProMotion) in as first-class features, not afterthoughts. (On-device intelligence: **DEFERRED post-v1 (OD-09)**.)
 >
 > **The backend does not change** (it stays on AWS), except for **four small, well-specified server tweaks** (Section 3.2) that the native client requires. Those are written as prompts you run in the **web repo** (`~/ChapterFlow`), separate from the iOS prompts.
 
@@ -66,7 +66,7 @@ These native capabilities are **designed into the roadmap** (not bolted on). The
 | **Home-screen widgets** | Streak, "continue reading," progress ring, next-due review — glanceable without opening the app. | 8 |
 | **Live Activities + Dynamic Island** | Live reading-session timer; streak-at-risk countdown. | 8 |
 | **App Intents + Siri** | "Start my daily reading," "Review now," "Log a chapter" — voice + Shortcuts + Spotlight. | 8 |
-| **On-device intelligence** | Apple **Foundation Models** for offline summaries, smart highlight suggestions, and an offline fallback for "Ask the book." A genuine web-impossible feature. | 6 |
+| **On-device intelligence** | Apple **Foundation Models** for offline summaries, smart highlight suggestions, and an offline fallback for "Ask the book." A genuine web-impossible feature. | 6 — **DEFERRED post-v1 (OD-09)** |
 | **Premium reading craft** | ProMotion 120Hz scrolling, native text selection → highlights, Dynamic Type, haptics, page-turn feel, true dark/sepia themes. | 2 |
 | **Native spaced repetition** | FSRS scheduling with **local notifications** for due cards — works even offline. | 5 |
 | **System integration** | Universal Links, Handoff (start on web, continue on phone), Spotlight indexing, Focus filters, Quick Actions. | 8 |
@@ -121,7 +121,7 @@ ChapterFlowApp (app target — @main, thin composition root only)
 │   ├── QuizFeature       — quiz session, grading, retry, unlock
 │   ├── PaywallFeature    — StoreKit, entitlement, paywall, gating
 │   ├── EngagementFeature — progress dashboard, streak, badges, tiers, flow points/shop, journeys, events, reviews(FSRS), commitments
-│   ├── AIFeature         — ask-the-book, audio narration player, concept graph, depth, on-device intelligence
+│   ├── AIFeature         — ask-the-book, audio narration player, concept graph, depth, on-device intelligence  [concept graph + on-device: DEFERRED post-v1 (OD-09)]
 │   ├── SocialFeature     — profile, pairs, gifts, reflections, share cards, referrals
 │   ├── NotificationsFeature — APNs + local notifications + inbox + prefs
 │   ├── OnboardingFeature — first-run, depth/tone selection
@@ -382,7 +382,7 @@ A chapter's teaching content is **tone-keyed** and **variant-keyed**. The Reader
 | **3** | Offline & sync | sequential after reader | P2 |
 | **4** | Monetization (StoreKit, paywall, gating) | parallel track after P1 | P1, P2.1, B3 |
 | **5** | Engagement & gamification | **highly parallel** pod | P1, P2.1 |
-| **6** | AI features (ask, audio, concept graph, on-device) | **parallel** pod | P1, P2 |
+| **6** | AI features (ask, audio, concept graph, on-device; concept graph + on-device **DEFERRED post-v1 (OD-09)**) | **parallel** pod | P1, P2 |
 | **7** | Social (profile, pairs, gifts, reflections, share) | **parallel** pod | P1, P2.1 |
 | **8** | Advanced native (widgets, Live Activities, App Intents, Spotlight, deep links) | **parallel** pod | data from P2/P5/P6 |
 | **9** | Notifications (APNs + local + inbox) | parallel track | P1, B2 |
@@ -1569,7 +1569,7 @@ Definition of Done: builds; audio plays in the background with full lock-screen 
 timer + AirPlay work, auto-advance works, downloaded audio plays offline, and the mini-player persists.
 ```
 
-#### P6.3 — Concept graph `[PARALLEL: Track E]` · package: AIFeature
+#### P6.3 — Concept graph `[PARALLEL: Track E]` · package: AIFeature — **DEFERRED post-v1 (OD-09)**
 ```
 Build an interactive Concept Graph from GET /book/books/{bookId}/concept-graph (concepts:[{id,label,
 introducedIn,summary}], edges:[{from,to,type:"prerequisite"}], chapterIntroduces/chapterRequires).
@@ -1590,7 +1590,7 @@ Definition of Done: builds; when the server has enough data, the recommended dep
 switcher with a rationale; low-confidence hides the suggestion.
 ```
 
-#### P6.5 — On-device intelligence (Apple Foundation Models) `[PARALLEL: Track E — optional flagship]` · package: AIFeature
+#### P6.5 — On-device intelligence (Apple Foundation Models) `[PARALLEL: Track E — optional flagship]` · package: AIFeature — **DEFERRED post-v1 (OD-09)**
 ```
 Add on-device AI using Apple's Foundation Models framework (availability-gated to supported devices/OS;
 degrade silently elsewhere). A genuine web-impossible feature set:
@@ -1619,7 +1619,7 @@ Definition of Done: builds; past questions/answers persist and are browsable off
 it in the notebook; follow-ups keep context; sharing works.
 ```
 
-> **Integration checkpoint INT-6:** "Wire Ask, Audio (mini-player), Concept Graph, and depth suggestion into the Reader. Confirm background audio + offline ask work on device."
+> **Integration checkpoint INT-6:** "Wire Ask, Audio (mini-player), Concept Graph, and depth suggestion into the Reader. Confirm background audio + offline ask work on device." — Concept Graph and offline ask: **DEFERRED post-v1 (OD-09)**.
 
 ### Phase 7 — Social (Track F) · depends: P1, P2.1
 
