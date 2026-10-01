@@ -338,6 +338,33 @@ struct ScenariosHTTPTests {
     }
 }
 
+// MARK: - Chapter apply sheet
+
+@Suite("Chapter apply sheet")
+@MainActor
+struct ChapterApplySheetTests {
+
+    @Test("with no injected builder the sheet has no reflections part")
+    func applySheetDrawsNoReflectionsPartWithoutABuilder() {
+        #expect(ChapterApplySheet.parts(reflectionsInjected: false) == [.commitment, .scenarios])
+        #expect(ChapterApplySheet.parts(reflectionsInjected: true) == [.commitment, .scenarios, .reflections])
+    }
+
+    @Test("the hub gives one model per chapter, scoped to that (bookId, chapter)")
+    func hubReusesOneModelPerChapter() {
+        let client = ApplyRouteStub.client([:]).client
+        let hub = ChapterApplyHub(
+            scenarioRepository: ScenarioRepository(apiClient: client),
+            commitments: CommitmentsModel(repository: CommitmentRepository(apiClient: client))
+        )
+        let first = hub.model(bookId: "b1", chapterNumber: 2)
+        #expect(first === hub.model(bookId: "b1", chapterNumber: 2))
+        #expect(first !== hub.model(bookId: "b1", chapterNumber: 3))
+        #expect(first.scenarios.bookId == "b1" && first.scenarios.chapterNumber == 2)
+        #expect(first.commitmentContext == CommitmentsView.CreateContext(bookId: "b1", chapterNumber: 2))
+    }
+}
+
 // MARK: - Source pins (CL-109, OD-07, CL-065 client halves)
 
 @Suite("Applied-learning source pins")
