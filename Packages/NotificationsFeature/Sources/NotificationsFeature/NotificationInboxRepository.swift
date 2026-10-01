@@ -280,13 +280,14 @@ public struct LiveNotificationInboxRepository: NotificationInboxRepository {
         return now().timeIntervalSince(claim.retainedAt) >= MarkAllReadClaimBudget.timeToLive
     }
 
-    /// True for failures the server will repeat for this same request. Transport,
+    /// True for failures the server will repeat for this same request (including a
+    /// `.server` value carrying a `refusal`: a 400, 402 or typed 403). Transport,
     /// rate-limit, auth and server-side failures are all retryable and keep the
     /// claim.
     private func isPermanentRejection(_ error: any Error) -> Bool {
         guard let appError = error as? AppError else { return false }
         switch appError {
-        case .invalidInput, .forbidden, .notFound:
+        case .invalidInput, .forbidden, .notFound, .server(_, _, _, _?):
             return true
         case .unauthenticated, .reauthRequired, .verifierUnavailable,
              .rateLimited, .offline, .server, .decoding:

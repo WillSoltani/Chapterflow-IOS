@@ -430,6 +430,13 @@ struct NetworkingTests {
 /// `AppError` isn't `Equatable` in CoreKit (its `.decoding` case wraps a
 /// non-`Equatable` `Error`). These tests compare the cases they actually
 /// produce, so a lightweight structural equality is defined here for assertions.
+///
+/// It compares the payload each case had before W2-AI-ASK. The additive,
+/// defaulted payloads (`.rateLimited`'s `envelope`/`scope`, `.invalidInput`'s
+/// `envelope`, `.server`'s `refusal`) are deliberately outside `==`, so every
+/// pre-existing assertion keeps exactly its old meaning; the tests that own
+/// those payloads assert them through `serverEnvelope`, `isDailyLimit`,
+/// `clientRefusal` and `forbiddenReason`.
 extension AppError: @retroactive Equatable {
     public static func == (lhs: AppError, rhs: AppError) -> Bool {
         switch (lhs, rhs) {
@@ -440,11 +447,11 @@ extension AppError: @retroactive Equatable {
              (.offline, .offline),
              (.notFound, .notFound):
             return true
-        case let (.rateLimited(a), .rateLimited(b)):
+        case let (.rateLimited(a, _, _), .rateLimited(b, _, _)):
             return a == b
-        case let (.invalidInput(a), .invalidInput(b)):
+        case let (.invalidInput(a, _), .invalidInput(b, _)):
             return a == b
-        case let (.server(ca, ma, ra), .server(cb, mb, rb)):
+        case let (.server(ca, ma, ra, _), .server(cb, mb, rb, _)):
             return ca == cb && ma == mb && ra == rb
         case let (.decoding(a), .decoding(b)):
             return (a as NSError) == (b as NSError)

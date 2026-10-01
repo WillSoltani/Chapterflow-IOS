@@ -363,7 +363,7 @@ public final class AskTheBookModel {
 
     private func handleError(_ error: AppError, question: String) {
         switch error {
-        case .rateLimited(let retryAfter):
+        case .rateLimited(let retryAfter, _, _):
             let resetDate = retryAfter.map { Date().addingTimeInterval($0) }
             phase = .rateLimited(resetsAt: resetDate)
         case .offline:

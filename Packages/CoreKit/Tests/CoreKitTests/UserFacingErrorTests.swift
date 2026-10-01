@@ -23,6 +23,77 @@ struct UserFacingErrorTests {
         #expect(UserFacingError.mapping(CancellationError()) == nil)
     }
 
+    @Test("a cancelled URL task is cancellation too, never 'Temporarily Unavailable'")
+    func urlCancellationIsNotMapped() {
+        #expect(UserFacingError.mapping(URLError(.cancelled)) == nil)
+        #expect(UserFacingError.mapping(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)) == nil)
+        #expect(UserFacingError.mapping(URLError(.timedOut))?.category == .serviceUnavailable)
+    }
+
+    // MARK: TYPED4XX / DAILYCAP (W2-AI-ASK, red-team N)
+
+    @Test("402 maps to an upgrade category and 403 chapter_locked to a locked-content category")
+    func refusalsMapToTheirOwnCategories() throws {
+        let upgrade = try mapped(.server(code: "paywall_book_limit", message: "m", requestId: nil, refusal: .paymentRequired))
+        #expect(upgrade.category == .upgradeRequired)
+        #expect(upgrade.category != .serviceUnavailable)
+        #expect(upgrade.title != "Temporarily Unavailable")
+        #expect(upgrade.recovery == .none)
+
+        let anyCode402 = try mapped(.server(code: "", message: "", requestId: nil, refusal: .paymentRequired))
+        #expect(anyCode402.category == .upgradeRequired)
+
+        for code in ["chapter_locked", "book_not_started"] {
+            let locked = try mapped(.server(code: code, message: "m", requestId: nil, refusal: .forbidden))
+            #expect(locked.category == .lockedContent, "\(code)")
+            #expect(locked.category != .permission)
+            #expect(locked.message != "ChapterFlow couldn't access this account-backed information.")
+            #expect(locked.recovery == .none)
+        }
+    }
+
+    @Test("other typed 403s keep the permission category but offer no retry")
+    func otherTypedForbiddenKeepPermission() throws {
+        for code in ["email_verification_required", "account_deleted"] {
+            let rendered = try mapped(.server(code: code, message: "m", requestId: nil, refusal: .forbidden))
+            #expect(rendered.category == .permission, "\(code)")
+            #expect(rendered.recovery == .none)
+        }
+    }
+
+    @Test("a daily cap has its own fixed copy and no retry; a burst 429 is unchanged")
+    func dailyCapCategory() throws {
+        let envelope = AppError.ServerEnvelope(code: "question_limit", message: "Daily question limit reached (5/day)", requestId: nil)
+        let daily = try mapped(.rateLimited(retryAfter: nil, envelope: envelope, scope: .daily))
+        #expect(daily.category == .dailyLimitReached)
+        #expect(daily.recovery == .none)
+        #expect(!daily.message.contains("Daily question limit"), "fixed copy only, never backend text")
+
+        let burst = try mapped(.rateLimited(retryAfter: nil, envelope: envelope, scope: .burst))
+        #expect(burst.category == .serviceUnavailable)
+        #expect(burst.recovery == .retry)
+    }
+
+    @Test("values constructed without a refusal keep their pre-W2 categories")
+    func unrefusedValuesUnchanged() throws {
+        #expect(try mapped(.server(code: "paywall_book_limit", message: "m", requestId: nil)).category == .serviceUnavailable)
+        #expect(try mapped(.server(code: "already_owned", message: "m", requestId: nil, refusal: .badRequest)).category == .serviceUnavailable)
+        #expect(try mapped(.forbidden).category == .permission)
+    }
+
+    @Test("every new category has non-empty fixed copy and a distinct support code")
+    func newCategoriesHaveFixedCopy() {
+        let categories: [UserFacingError.Category] = [.upgradeRequired, .lockedContent, .dailyLimitReached]
+        let expectedCodes = ["CF-BD-UPGRADE-001", "CF-BD-LOCKED-001", "CF-BD-LIMIT-001"]
+        for (category, code) in zip(categories, expectedCodes) {
+            let error = UserFacingError(category: category, recovery: .none)
+            #expect(!error.title.isEmpty)
+            #expect(!error.message.isEmpty)
+            #expect(error.title != "Temporarily Unavailable")
+            #expect(error.supportCode.rawValue == code)
+        }
+    }
+
     @Test("server and arbitrary errors retain no technical or private text")
     func technicalDetailsAreDiscarded() throws {
         let secretMessage = "token=private-token book=private-book https://example.test/path?user=private"

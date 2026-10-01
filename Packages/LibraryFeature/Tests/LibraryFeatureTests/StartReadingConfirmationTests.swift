@@ -80,7 +80,7 @@ struct StartReplySeamTests {
                 Issue.record("HTTP \(status) must not be treated as a start")
             } catch let error as AppError {
                 switch (status, error) {
-                case (402, .server(let code, _, _)): #expect(code == "paywall_book_limit")
+                case (402, .server(let code, _, _, _)): #expect(code == "paywall_book_limit")
                 case (404, .notFound), (401, .unauthenticated): break
                 default: Issue.record("HTTP \(status) mapped to \(error)")
                 }

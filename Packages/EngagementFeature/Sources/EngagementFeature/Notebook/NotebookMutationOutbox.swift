@@ -163,6 +163,8 @@ func notebookFailureCode(for error: Error) -> String {
     case .notFound: return "notebook.failure.not_found"
     case .rateLimited: return "notebook.failure.rate_limited"
     case .invalidInput: return "notebook.failure.invalid_input"
+    // A typed 403 (`chapter_locked`, …) was `.forbidden` before W2-AI-ASK.
+    case .server(_, _, _, .forbidden?): return "notebook.failure.forbidden"
     case .server: return "notebook.failure.server"
     case .decoding: return "notebook.failure.response_decoding"
     case .verifierUnavailable: return "notebook.failure.verifier_unavailable"

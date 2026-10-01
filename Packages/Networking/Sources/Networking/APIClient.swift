@@ -424,11 +424,7 @@ public actor APIClient: APIClientProtocol {
         failedAttempt: APIClientFailedHTTPAttempt,
         currentState: APIClientRetryState
     ) async throws -> APIClientRetryState {
-        let mappedError = ErrorMapper.map(
-            status: response.statusCode,
-            data: data,
-            retryAfter: Self.retryAfter(from: response)
-        )
+        let mappedError = ErrorMapper.map(response: response, data: data)
         if case .unauthenticated = mappedError,
            endpoint.requiresAuth,
            endpoint.method == .get,
