@@ -239,6 +239,7 @@ private extension Comparable {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview("Concept Graph — light") {
     NavigationStack {
         ConceptGraphView(
@@ -284,3 +285,4 @@ private extension Comparable {
         )
     }
 }
+#endif
