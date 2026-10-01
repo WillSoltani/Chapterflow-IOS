@@ -151,7 +151,7 @@ public struct StreakView: View {
 
             if let zoneNote = model.heatmapTimeZoneNote() {
                 Text(zoneNote)
-                    .font(.cfCaption)
+                    .font(.cf(.caption))
                     .foregroundStyle(Color.cfTertiaryLabel)
             }
         }
