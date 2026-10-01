@@ -490,7 +490,9 @@ public final class PaywallModel {
         purchaseState = .restoring
         errorMessage = nil
         do {
-            try await storeKitService.restorePurchases()
+            // W2-PAYWALL stage 1 changed the service to return a typed
+            // RestoreResult; rendering each outcome (CL-052) is the next stage's.
+            _ = try await storeKitService.restorePurchases()
             await refreshEntitlement()
             if subscriptionStatus.isPro {
                 purchaseState = .success(productID: "")

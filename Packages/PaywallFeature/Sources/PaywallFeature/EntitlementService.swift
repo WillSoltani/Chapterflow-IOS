@@ -108,6 +108,13 @@ public final class EntitlementService {
     private let storeKitConfig: StoreKitConfig
     private let log = AppLog(category: .billing)
 
+    /// The account's memory of permanently rejected Apple transactions (CL-051),
+    /// persisted in the same account-scoped `store` as the entitlement cache and
+    /// handed to the StoreKit service at construction, so its automatic paths
+    /// (the `Transaction.updates` listener and this service's reconciliation)
+    /// never re-post a transaction the server will never accept.
+    public let rejectionMemory: PermanentRejectionStore
+
     private let tasks = Mutex(EntitlementServiceTasks())
     private var lifecycleState: EntitlementServiceLifecycleState = .idle
     private var stateBeforePause: EntitlementServiceLifecycleState = .idle
@@ -146,6 +153,7 @@ public final class EntitlementService {
         self.store = store
         self.now = now
         self.leaseStore = EntitlementLeaseStore(store: store)
+        self.rejectionMemory = PermanentRejectionStore(store: store)
         // Warm from cache — offline reads work before the first network fetch.
         self.backendEntitlement = store.value(Entitlement.self, forKey: Self.cacheKey)
         // Load the account-scoped lease sidecar and advance the monotonic
@@ -154,6 +162,7 @@ public final class EntitlementService {
         self.leaseState = leaseStore.load() ?? EntitlementLeaseRecord()
         bumpHighWaterMark()
         updateDerivedState()
+        storeKitService.adoptRejectionMemory(rejectionMemory)
     }
 
     /// Convenience initializer for use when StoreKit config isn't needed.
@@ -383,8 +392,13 @@ public final class EntitlementService {
 
         log.info("EntitlementService: reconciler triggered Apple verify")
         do {
-            try await storeKitService.verifyCurrentEntitlements()
+            // An automatic pass: transactions in `rejectionMemory` are skipped by
+            // the StoreKit service (never posted, never finished).
+            let outcomes = try await storeKitService.verifyCurrentEntitlements()
             guard acceptsWork(generation: generation) else { return }
+            if outcomes.contains(where: { if case .accepted = $0.result { return false }; return true }) {
+                log.info("EntitlementService: some Apple transactions were not accepted by the server")
+            }
             // Re-fetch the backend entitlement to reflect the newly processed transaction.
             await fetchBackendEntitlement(generation: generation)
         } catch is CancellationError {

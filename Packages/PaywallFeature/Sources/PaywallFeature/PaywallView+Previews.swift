@@ -197,9 +197,9 @@ private actor PaywallPreviewStoreKitService: StoreKitServicing {
     nonisolated let entitlementChanges: AsyncStream<Void> = AsyncStream { _ in }
     func loadProducts() async throws -> [Product] { [] }
     func purchase(_ product: Product) async throws -> PurchaseResult { .userCancelled }
-    func restorePurchases() async throws {}
+    func restorePurchases() async throws -> RestoreResult { .nothingToRestore }
     func currentSubscriptionStatus() async throws -> SubscriptionStatus { .notSubscribed }
-    func verifyCurrentEntitlements() async throws {}
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
     func currentTransactionID() async -> UInt64? { nil }
 }
 
