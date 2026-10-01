@@ -433,3 +433,71 @@ struct SocialEndpointsTests {
         #expect(endpoint.httpBody != nil)
     }
 }
+
+// MARK: - OD-11: gifts and referrals are gone (W1 invariant 16)
+
+/// OD-11 removed in-app gift redemption and gift sending, and cut referrals.
+/// The five Networking factories stay (each is the inventory producer for an
+/// operation the backend registry still lists, so deleting them before the
+/// registry cuts the operation would break `contract:native:generate`), which
+/// is exactly why "nothing calls them" needs a scan rather than a compiler.
+@Suite("W1 gift and referral removal")
+struct GiftAndReferralRemovalTests {
+    private static let packages = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+
+    /// Where the factories are declared, and the one file that names the routes
+    /// only to sanitise them in request telemetry (it sends nothing).
+    private static let declarationFiles: Set<String> = [
+        "Networking/Sources/Networking/Endpoint.swift",
+        "Networking/Sources/Networking/Endpoint+Referrals.swift",
+        "CoreKit/Sources/CoreKit/Observability/APIRouteSanitizer.swift",
+    ]
+
+    @Test("no production source calls a gift or referral route")
+    func noProductionCallerOfAnyGiftOrReferralRoute() throws {
+        let call = #"\b(getGift|claimGift|createGift|getReferralProfile|applyReferralCode)\s*\("#
+        let route = #"/book/me/(gifts|referrals)\b"#
+        var scanned = 0
+        var offenders: [String] = []
+        let names = try FileManager.default.contentsOfDirectory(atPath: Self.packages.path)
+        for name in names.sorted() {
+            let sources = Self.packages.appendingPathComponent(name).appendingPathComponent("Sources")
+            guard let walker = FileManager.default.enumerator(atPath: sources.path) else { continue }
+            for case let relative as String in walker where relative.hasSuffix(".swift") {
+                let file = "\(name)/Sources/\(relative)"
+                let text = try String(contentsOfFile: sources.appendingPathComponent(relative).path, encoding: .utf8)
+                scanned += 1
+                let declares = Self.declarationFiles.contains(file)
+                for (index, line) in text.components(separatedBy: "\n").enumerated() {
+                    let code = line.trimmingCharacters(in: .whitespaces)
+                    if code.hasPrefix("//") { continue }
+                    let isDeclaration = declares && code.contains("static func")
+                    if code.range(of: call, options: .regularExpression) != nil, !isDeclaration {
+                        offenders.append("\(file):\(index + 1): \(code)")
+                    }
+                    if code.range(of: route, options: .regularExpression) != nil, !declares {
+                        offenders.append("\(file):\(index + 1): \(code)")
+                    }
+                }
+            }
+        }
+        #expect(scanned >= 300, "the scan reached only \(scanned) source files")
+        #expect(offenders.isEmpty, "gift or referral route callers: \(offenders)")
+    }
+
+    @Test("the Profile tab offers no gift or referral action")
+    func profileOffersNoGiftOrReferralAction() throws {
+        let profile = Self.packages
+            .appendingPathComponent("SocialFeature/Sources/SocialFeature/Views/ProfileView.swift")
+        let source = try String(contentsOf: profile, encoding: .utf8)
+        #expect(source.contains("readingPartnersRow"), "anchor moved: the scan would prove nothing")
+        for banned in [
+            "Gift Pro to a Friend", "Redeem Gift Code", "Invite Friends",
+            "GiftClaimView", "GiftSendView", "ReferralView", "pendingReferralCode",
+        ] {
+            #expect(!source.contains(banned), "ProfileView offers \(banned) again")
+        }
+    }
+}

@@ -6,29 +6,22 @@ import CoreKit
 /// The authenticated user's own profile tab.
 ///
 /// Shows display name, avatar, tier, engagement stats, equipped cosmetics,
-/// a badge preview, an "Edit Profile" entry point, a navigation link to
-/// the Reading Partners (pairs) screen, and an "Invite Friends" referral link.
+/// a badge preview, an "Edit Profile" entry point and a navigation link to
+/// the Reading Partners (pairs) screen. It offers no gift or referral action:
+/// OD-11 removed both from iOS.
 ///
 /// - Parameter pendingPairAcceptCode: A binding set by ``AppModel`` when the app
 ///   opens via a `chapterflow://pair/accept/{code}` Universal Link. Non-empty
 ///   triggers the ``AcceptInviteView`` sheet immediately.
-/// - Parameter pendingReferralCode: A binding set by ``AppModel`` when the app
-///   opens via a `chapterflow://ref/{code}` Universal Link. Non-empty causes
-///   ``ReferralView`` to open the enter-code sheet pre-filled.
 public struct ProfileView: View {
 
     @State private var model: ProfileModel
     @State private var editProfilePresented = false
-    @State private var giftSendPresented = false
-    @State private var giftClaimPresented = false
 
     private let repository: any SocialRepository
 
     /// Non-empty when a pair deep link was received; drives the accept sheet.
     @Binding private var pendingPairAcceptCode: String
-
-    /// Non-empty when a referral deep link was received; drives the referral enter-code sheet.
-    @Binding private var pendingReferralCode: String
 
     /// Lightweight model for the deep-link accept flow (separate from PairsView's model).
     @State private var deepLinkPairsModel: PairsModel
@@ -40,14 +33,12 @@ public struct ProfileView: View {
     public init(
         repository: any SocialRepository,
         pendingPairAcceptCode: Binding<String> = .constant(""),
-        pendingReferralCode: Binding<String> = .constant(""),
         engagement: ProfileEngagementDestinations? = nil
     ) {
         self.init(
             model: ProfileModel(repository: repository),
             repository: repository,
             pendingPairAcceptCode: pendingPairAcceptCode,
-            pendingReferralCode: pendingReferralCode,
             engagement: engagement
         )
     }
@@ -58,14 +49,12 @@ public struct ProfileView: View {
         model: ProfileModel,
         repository: any SocialRepository,
         pendingPairAcceptCode: Binding<String> = .constant(""),
-        pendingReferralCode: Binding<String> = .constant(""),
         engagement: ProfileEngagementDestinations? = nil
     ) {
         self.repository = repository
         _model = State(initialValue: model)
         _deepLinkPairsModel = State(initialValue: PairsModel(repository: repository))
         _pendingPairAcceptCode = pendingPairAcceptCode
-        _pendingReferralCode = pendingReferralCode
         self.engagement = engagement
     }
 
@@ -90,12 +79,6 @@ public struct ProfileView: View {
                         AcceptInviteView(model: deepLinkPairsModel, initialCode: pendingPairAcceptCode)
                             .onDisappear { pendingPairAcceptCode = "" }
                     }
-                }
-                .sheet(isPresented: $giftSendPresented) {
-                    GiftSendView(repository: repository)
-                }
-                .sheet(isPresented: $giftClaimPresented) {
-                    GiftClaimView(repository: repository)
                 }
         }
         .task { await model.load() }
@@ -155,10 +138,6 @@ public struct ProfileView: View {
                 ProfileEngagementEntries(engagement: engagement)
 
                 readingPartnersRow
-
-                giftsSection
-
-                inviteFriendsRow
 
                 Divider()
                     .padding(.horizontal, .cfSpacing16)
@@ -359,70 +338,6 @@ public struct ProfileView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Reading Partners")
-    }
-
-    // MARK: - Gifts section
-
-    private var giftsSection: some View {
-        VStack(spacing: .cfSpacing8) {
-            actionRow(
-                icon: "gift",
-                label: "Gift Pro to a Friend",
-                action: { giftSendPresented = true }
-            )
-            actionRow(
-                icon: "ticket",
-                label: "Redeem Gift Code",
-                action: { giftClaimPresented = true }
-            )
-        }
-    }
-
-    private func actionRow(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Image(systemName: icon)
-                    .foregroundStyle(Color.cfAccent)
-                    .frame(width: .cfIconSmall)
-                Text(label)
-                    .font(.cfBody)
-                    .foregroundStyle(Color.cfLabel)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-            .padding(.cfSpacing16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    // MARK: - Invite friends row
-
-    private var inviteFriendsRow: some View {
-        NavigationLink {
-            ReferralView(repository: repository, pendingReferralCode: pendingReferralCode)
-                .onAppear { pendingReferralCode = "" }
-        } label: {
-            HStack {
-                Image(systemName: "person.badge.plus")
-                    .foregroundStyle(Color.cfAccent)
-                    .frame(width: .cfIconSmall)
-                Text("Invite Friends")
-                    .font(.cfBody)
-                    .foregroundStyle(Color.cfLabel)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-            .padding(.cfSpacing16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Invite Friends")
     }
 
     // MARK: - Privacy row

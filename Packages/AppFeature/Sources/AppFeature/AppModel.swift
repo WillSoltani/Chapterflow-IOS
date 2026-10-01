@@ -349,16 +349,6 @@ public final class AppModel {
         set { router.pendingHandoffFlow = newValue }
     }
 
-    public var pendingGiftCode: String? {
-        get { router.pendingGiftCode }
-        set { router.pendingGiftCode = newValue }
-    }
-
-    public var pendingReferralCode: String {
-        get { router.pendingReferralCode }
-        set { router.pendingReferralCode = newValue }
-    }
-
     public var pendingPairAcceptCode: String {
         get { router.pendingPairAcceptCode }
         set { router.pendingPairAcceptCode = newValue }

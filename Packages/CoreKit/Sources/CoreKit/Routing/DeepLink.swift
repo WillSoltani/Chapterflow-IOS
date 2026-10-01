@@ -10,8 +10,6 @@ import Foundation
 /// | `chapterflow://book/{id}`              | `https://app.chapterflow.ca/book/{id}`             |
 /// | `chapterflow://book/{id}/chapter/{n}`  | `https://app.chapterflow.ca/book/{id}/chapter/{n}` |
 /// | `chapterflow://pair/accept/{code}`     | `https://app.chapterflow.ca/pair/accept/{code}`    |
-/// | `chapterflow://gift/{code}`            | `https://app.chapterflow.ca/gift/{code}`           |
-/// | `chapterflow://ref/{code}`             | `https://app.chapterflow.ca/ref/{code}`            |
 /// | `chapterflow://review`                 | `https://app.chapterflow.ca/review`                |
 /// | `chapterflow://paywall`                | `https://app.chapterflow.ca/paywall`               |
 /// | `chapterflow://journey/{id}`           | `https://app.chapterflow.ca/journey/{id}`          |
@@ -26,19 +24,17 @@ import Foundation
 /// the entitlement **and** an AASA file served by the web team (B7). The
 /// `chapterflow://` custom scheme works independently of that deploy.
 ///
+/// Gift (`/gift/{code}`) and referral (`/ref/{code}`) links name no destination:
+/// OD-11 removed in-app gift redemption and cut referrals, so both parse to
+/// ``unknown(_:)`` like any other path this table does not list.
+///
 /// iOS has no deferred deep-link API — a code link that sends a new user
-/// through the App Store loses the code. Views that handle code flows
-/// (pair/accept, gift, referral) therefore always show a manual "Enter a code"
-/// fallback.
+/// through the App Store loses the code. The pair/accept flow therefore always
+/// shows a manual "Enter a code" fallback.
 public enum DeepLink: Sendable, Equatable {
     case book(id: String)
     case chapter(bookId: String, chapter: Int)
     case pairAccept(code: String)
-    case gift(code: String)
-    /// A referral invite link. iOS has no deferred deep-link API so an
-    /// install-then-open flow cannot carry the code automatically; the app
-    /// pre-fills the manual "Enter a code" screen with it instead.
-    case referral(code: String)
     case review
     /// Opens the paywall / upgrade screen.
     case paywall
@@ -111,8 +107,6 @@ public enum DeepLink: Sendable, Equatable {
         switch segments.first {
         case "book":          return parseBook(segments: segments, url: url)
         case "pair":          return parsePair(segments: segments, url: url)
-        case "gift":          return parseExactCode(segments, url: url) { .gift(code: $0) }
-        case "ref":           return parseExactCode(segments, url: url) { .referral(code: $0) }
         case "review":        return parseExactFixed(segments, url: url, route: .review)
         case "paywall":       return parseExactFixed(segments, url: url, route: .paywall)
         // Journey/event destination precision belongs to WP-NAV-01B. Preserve
@@ -146,15 +140,6 @@ public enum DeepLink: Sendable, Equatable {
             return .unknown(url)
         }
         return .pairAccept(code: segments[2])
-    }
-
-    private static func parseExactCode(
-        _ segments: [String],
-        url: URL,
-        make: (String) -> DeepLink
-    ) -> DeepLink {
-        guard segments.count == 2, !segments[1].isEmpty else { return .unknown(url) }
-        return make(segments[1])
     }
 
     private static func parseExactFixed(

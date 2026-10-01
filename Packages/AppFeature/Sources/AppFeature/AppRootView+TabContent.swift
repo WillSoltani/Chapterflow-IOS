@@ -46,15 +46,6 @@ extension AppRootView {
         #endif
     }
 
-    var referralSheetContent: some View {
-        NavigationStack {
-            ReferralView(
-                repository: model.sessionCoordinator.socialRepository,
-                pendingReferralCode: model.pendingReferralCode
-            )
-        }
-    }
-
     // MARK: - Profile tab
 
     /// The Profile tab, plus the two engagement screens it can push.
@@ -74,7 +65,6 @@ extension AppRootView {
         ProfileView(
             repository: model.sessionCoordinator.socialRepository,
             pendingPairAcceptCode: $model.pendingPairAcceptCode,
-            pendingReferralCode: $model.pendingReferralCode,
             engagement: profileEngagementDestinations
         )
     }

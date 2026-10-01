@@ -146,25 +146,6 @@ public actor LiveSocialRepository: SocialRepository {
         let _: PairAckResponse = try await client.send(endpoint)
     }
 
-    // MARK: - Gifts
-
-    public func getGift(code: String) async throws -> Gift {
-        let response: GiftPreviewResponse = try await client.send(Endpoints.getGift(code: code))
-        return response.gift
-    }
-
-    public func claimGift(code: String) async throws -> GiftClaimResult {
-        let endpoint = try Endpoints.claimGift(code: code)
-        let response: GiftClaimResponse = try await client.send(endpoint)
-        return GiftClaimResult(gift: response.gift, message: response.message)
-    }
-
-    public func createGift(giftType: String) async throws -> Gift {
-        let endpoint = try Endpoints.createGift(giftType: giftType)
-        let response: CreateGiftResponse = try await client.send(endpoint)
-        return response.gift
-    }
-
     // MARK: - Share events
 
     public func postShareEvent(
@@ -471,19 +452,6 @@ public actor LiveSocialRepository: SocialRepository {
     private func nextSequence() -> UInt64 {
         sequence &+= 1
         return sequence
-    }
-
-    // MARK: - Referrals
-
-    public func getReferralProfile() async throws -> ReferralProfile {
-        let response: ReferralProfileResponse = try await client.send(Endpoints.getReferralProfile())
-        return response.referral
-    }
-
-    public func applyReferralCode(_ code: String) async throws -> ReferralApplyResult {
-        let endpoint = try Endpoints.applyReferralCode(code)
-        let response: ReferralApplyResponse = try await client.send(endpoint)
-        return response.result
     }
 
     public func syncPendingReflections(

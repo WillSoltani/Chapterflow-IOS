@@ -251,6 +251,16 @@
         }
       }
     },
+    "%@, streak not available, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, streak not available, %2$@"
+          }
+        }
+      }
+    },
     "%@, then %@/%@. Cancel any time." : {
       "localizations" : {
         "en" : {
@@ -307,16 +317,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@: %2$@ days"
-          }
-        }
-      }
-    },
-    "%@: %@. %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@: %2$@. %3$@"
           }
         }
       }
@@ -381,22 +381,22 @@
         }
       }
     },
+    "%@: not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: not available"
+          }
+        }
+      }
+    },
     "%lld" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld"
-          }
-        }
-      }
-    },
-    "%lld %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld %2$@"
           }
         }
       }
@@ -802,16 +802,6 @@
         }
       }
     },
-    "1 Week of Pro" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 Week of Pro"
-          }
-        }
-      }
-    },
     "1 free book start remaining" : {
       "localizations" : {
         "en" : {
@@ -898,16 +888,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "???"
-          }
-        }
-      }
-    },
-    "A gift for you 🎁" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A gift for you 🎁"
           }
         }
       }
@@ -1232,6 +1212,16 @@
         }
       }
     },
+    "An invite is created only after you agree to the pairing terms." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An invite is created only after you agree to the pairing terms."
+          }
+        }
+      }
+    },
     "Answer" : {
       "localizations" : {
         "en" : {
@@ -1292,16 +1282,6 @@
         }
       }
     },
-    "Apply Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apply Code"
-          }
-        }
-      }
-    },
     "Apply It" : {
       "localizations" : {
         "en" : {
@@ -1318,16 +1298,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apply recommended depth: %@"
-          }
-        }
-      }
-    },
-    "Apply referral code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apply referral code"
           }
         }
       }
@@ -1612,16 +1582,6 @@
         }
       }
     },
-    "Block not applied" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Block not applied"
-          }
-        }
-      }
-    },
     "Blocked" : {
       "localizations" : {
         "en" : {
@@ -1889,16 +1849,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cancel"
-          }
-        }
-      }
-    },
-    "Cancel and enter a different gift code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cancel and enter a different gift code"
           }
         }
       }
@@ -2334,26 +2284,6 @@
         }
       }
     },
-    "Claim Gift" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claim Gift"
-          }
-        }
-      }
-    },
-    "Claim this gift and activate Pro access" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claim this gift and activate Pro access"
-          }
-        }
-      }
-    },
     "Clear" : {
       "localizations" : {
         "en" : {
@@ -2390,26 +2320,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close blocked people"
-          }
-        }
-      }
-    },
-    "Close gift redemption sheet" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close gift redemption sheet"
-          }
-        }
-      }
-    },
-    "Close gift sheet" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close gift sheet"
           }
         }
       }
@@ -2785,32 +2695,12 @@
         }
       }
     },
-    "Copy Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copy Code"
-          }
-        }
-      }
-    },
     "Copy Title" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy Title"
-          }
-        }
-      }
-    },
-    "Copy gift code to clipboard" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copy gift code to clipboard"
           }
         }
       }
@@ -2985,16 +2875,6 @@
         }
       }
     },
-    "Create Another Gift" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create Another Gift"
-          }
-        }
-      }
-    },
     "Create Free Account" : {
       "localizations" : {
         "en" : {
@@ -3005,12 +2885,12 @@
         }
       }
     },
-    "Create Gift Code" : {
+    "Create Invite Code" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Create Gift Code"
+            "value" : "Create Invite Code"
           }
         }
       }
@@ -3025,52 +2905,12 @@
         }
       }
     },
-    "Create a gift code for 1 week of Pro access" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create a gift code for 1 week of Pro access"
-          }
-        }
-      }
-    },
-    "Create another gift code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create another gift code"
-          }
-        }
-      }
-    },
     "Create free account" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Create free account"
-          }
-        }
-      }
-    },
-    "Creating gift code, please wait" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Creating gift code, please wait"
-          }
-        }
-      }
-    },
-    "Creating gift code…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Creating gift code…"
           }
         }
       }
@@ -3542,16 +3382,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dismiss and reflect later"
-          }
-        }
-      }
-    },
-    "Dismiss and return to the app" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dismiss and return to the app"
           }
         }
       }
@@ -4097,42 +3927,12 @@
         }
       }
     },
-    "Enter Referral Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter Referral Code"
-          }
-        }
-      }
-    },
     "Enter Reset Code" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter Reset Code"
-          }
-        }
-      }
-    },
-    "Enter a different code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a different code"
-          }
-        }
-      }
-    },
-    "Enter a friend's referral code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a friend's referral code"
           }
         }
       }
@@ -4157,16 +3957,6 @@
         }
       }
     },
-    "Enter the gift code you received to preview and claim your Pro access." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter the gift code you received to preview and claim your Pro access."
-          }
-        }
-      }
-    },
     "Enter the invite code your reading partner shared with you." : {
       "localizations" : {
         "en" : {
@@ -4177,32 +3967,12 @@
         }
       }
     },
-    "Enter the referral code your friend shared. Your friend earns a reward when you sign up, and you get credit for joining through their invite." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter the referral code your friend shared. Your friend earns a reward when you sign up, and you get credit for joining through their invite."
-          }
-        }
-      }
-    },
     "Enter your email and we'll send a reset code." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter your email and we'll send a reset code."
-          }
-        }
-      }
-    },
-    "Entitlement updates on next launch or account refresh." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entitlement updates on next launch or account refresh."
           }
         }
       }
@@ -4579,36 +4349,6 @@
         }
       }
     },
-    "From %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "From %@"
-          }
-        }
-      }
-    },
-    "From a ChapterFlow reader" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "From a ChapterFlow reader"
-          }
-        }
-      }
-    },
-    "From someone you blocked" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "From someone you blocked"
-          }
-        }
-      }
-    },
     "From the Community" : {
       "localizations" : {
         "en" : {
@@ -4619,42 +4359,12 @@
         }
       }
     },
-    "Full Pro access" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Full Pro access"
-          }
-        }
-      }
-    },
-    "Full access · 7 days" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Full access · 7 days"
-          }
-        }
-      }
-    },
     "Generate New Code" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Generate New Code"
-          }
-        }
-      }
-    },
-    "Generate a gift code and share it with a friend. They'll get one week of Pro access — offline reading, AI features, and more." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Generate a gift code and share it with a friend. They'll get one week of Pro access — offline reading, AI features, and more."
           }
         }
       }
@@ -4779,66 +4489,6 @@
         }
       }
     },
-    "Gift Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gift Code"
-          }
-        }
-      }
-    },
-    "Gift Code Created!" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gift Code Created!"
-          }
-        }
-      }
-    },
-    "Gift Pro" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gift Pro"
-          }
-        }
-      }
-    },
-    "Gift code input field" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gift code input field"
-          }
-        }
-      }
-    },
-    "Gift code: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gift code: %@"
-          }
-        }
-      }
-    },
-    "Gift codes don't identify their sender, so no name is shown here." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gift codes don't identify their sender, so no name is shown here."
-          }
-        }
-      }
-    },
     "Global search: books and chapters" : {
       "localizations" : {
         "en" : {
@@ -4899,16 +4549,6 @@
         }
       }
     },
-    "Got a friend's code?" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Got a friend's code?"
-          }
-        }
-      }
-    },
     "Grading…" : {
       "localizations" : {
         "en" : {
@@ -4946,16 +4586,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can. Swipe one away to remove it."
-          }
-        }
-      }
-    },
-    "Here's your ChapterFlow gift code: %@\n\nRedeem at app.chapterflow.ca or in the app." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Here's your ChapterFlow gift code: %@\n\nRedeem at app.chapterflow.ca or in the app."
           }
         }
       }
@@ -5046,16 +4676,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "How did it go?"
-          }
-        }
-      }
-    },
-    "How it works" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "How it works"
           }
         }
       }
@@ -5210,6 +4830,16 @@
         }
       }
     },
+    "Invite Accepted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invite Accepted"
+          }
+        }
+      }
+    },
     "Invite Code" : {
       "localizations" : {
         "en" : {
@@ -5226,16 +4856,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Invite Expired"
-          }
-        }
-      }
-    },
-    "Invite Friends" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invite Friends"
           }
         }
       }
@@ -5290,16 +4910,6 @@
         }
       }
     },
-    "Invite friends, earn rewards" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invite friends, earn rewards"
-          }
-        }
-      }
-    },
     "It syncs with your account, so it follows you." : {
       "localizations" : {
         "en" : {
@@ -5346,16 +4956,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Join me on ChapterFlow"
-          }
-        }
-      }
-    },
-    "Join me → %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Join me → %@"
           }
         }
       }
@@ -6405,16 +6005,6 @@
         }
       }
     },
-    "Not yet earned" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not yet earned"
-          }
-        }
-      }
-    },
     "Not yet synced to the server" : {
       "localizations" : {
         "en" : {
@@ -7098,6 +6688,16 @@
         }
       }
     },
+    "Partner" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partner"
+          }
+        }
+      }
+    },
     "Partners since %@" : {
       "localizations" : {
         "en" : {
@@ -7114,26 +6714,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Password strength: %@"
-          }
-        }
-      }
-    },
-    "Paste from clipboard" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Paste from clipboard"
-          }
-        }
-      }
-    },
-    "Paste referral code from clipboard" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Paste referral code from clipboard"
           }
         }
       }
@@ -7324,26 +6904,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Preview"
-          }
-        }
-      }
-    },
-    "Preview Gift" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Preview Gift"
-          }
-        }
-      }
-    },
-    "Preview the gift with the entered code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Preview the gift with the entered code"
           }
         }
       }
@@ -7899,16 +7459,6 @@
         }
       }
     },
-    "Redeem Gift" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem Gift"
-          }
-        }
-      }
-    },
     "Redeem Offer Code" : {
       "localizations" : {
         "en" : {
@@ -7945,36 +7495,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Redemption Failed"
-          }
-        }
-      }
-    },
-    "Referral Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Referral Code"
-          }
-        }
-      }
-    },
-    "Referral code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Referral code"
-          }
-        }
-      }
-    },
-    "Referral code: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Referral code: %@"
           }
         }
       }
@@ -8246,16 +7766,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Report User"
-          }
-        }
-      }
-    },
-    "Report not sent" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Report not sent"
           }
         }
       }
@@ -8586,16 +8096,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reviews"
-          }
-        }
-      }
-    },
-    "Rewards" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rewards"
           }
         }
       }
@@ -9052,42 +8552,12 @@
         }
       }
     },
-    "Share Gift Link" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share Gift Link"
-          }
-        }
-      }
-    },
     "Share Invite Link" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Share Invite Link"
-          }
-        }
-      }
-    },
-    "Share gift link for %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share gift link for %@"
-          }
-        }
-      }
-    },
-    "Share invite link for code %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share invite link for code %@"
           }
         }
       }
@@ -9112,16 +8582,6 @@
         }
       }
     },
-    "Share the Gift of Learning" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share the Gift of Learning"
-          }
-        }
-      }
-    },
     "Share the link below. Once they accept, you'll see each other's streaks and progress." : {
       "localizations" : {
         "en" : {
@@ -9132,32 +8592,12 @@
         }
       }
     },
-    "Share this code with a friend. They can redeem it at app.chapterflow.ca or in the app." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share this code with a friend. They can redeem it at app.chapterflow.ca or in the app."
-          }
-        }
-      }
-    },
     "Share with Attribution" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Share with Attribution"
-          }
-        }
-      }
-    },
-    "Share your code and your friends get the ChapterFlow experience. You both earn rewards when they sign up and upgrade." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share your code and your friends get the ChapterFlow experience. You both earn rewards when they sign up and upgrade."
           }
         }
       }
@@ -9412,6 +8852,16 @@
         }
       }
     },
+    "Some of your profile couldn't be loaded. Pull down to try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of your profile couldn't be loaded. Pull down to try again."
+          }
+        }
+      }
+    },
     "Some saved items can't be read" : {
       "localizations" : {
         "en" : {
@@ -9580,16 +9030,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stay on track with ChapterFlow"
-          }
-        }
-      }
-    },
-    "Step %@: %@. %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Step %1$@: %2$@. %3$@"
           }
         }
       }
@@ -10304,16 +9744,6 @@
         }
       }
     },
-    "Their name is hidden because you blocked them. You can unblock them in Settings › Blocked People." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Their name is hidden because you blocked them. You can unblock them in Settings › Blocked People."
-          }
-        }
-      }
-    },
     "Theme" : {
       "localizations" : {
         "en" : {
@@ -10736,26 +10166,6 @@
         }
       }
     },
-    "Try creating a gift code again" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try creating a gift code again"
-          }
-        }
-      }
-    },
-    "Try entering the gift code again" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try entering the gift code again"
-          }
-        }
-      }
-    },
     "Try setting up notifications for this device again" : {
       "localizations" : {
         "en" : {
@@ -10832,16 +10242,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unblock %@?"
-          }
-        }
-      }
-    },
-    "Unblock not applied" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unblock not applied"
           }
         }
       }
@@ -10982,16 +10382,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Upgrade to Pro to continue"
-          }
-        }
-      }
-    },
-    "Use my invite code %@ to sign up: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use my invite code %1$@ to sign up: %2$@"
           }
         }
       }
@@ -11500,16 +10890,6 @@
         }
       }
     },
-    "You Have a Gift!" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You Have a Gift!"
-          }
-        }
-      }
-    },
     "You and %@ can now see each other's progress." : {
       "localizations" : {
         "en" : {
@@ -11536,6 +10916,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You are here"
+          }
+        }
+      }
+    },
+    "You can nudge a partner once per day. Try again tomorrow." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can nudge a partner once per day. Try again tomorrow."
           }
         }
       }
@@ -11650,16 +11040,6 @@
         }
       }
     },
-    "You've Got a Gift!" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You've Got a Gift!"
-          }
-        }
-      }
-    },
     "You've answered every card due today. The count above updates once we can reach the server again." : {
       "localizations" : {
         "en" : {
@@ -11726,16 +11106,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You've reached today's questions"
-          }
-        }
-      }
-    },
-    "Your %@ has been activated. Enjoy full Pro access!" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your %@ has been activated. Enjoy full Pro access!"
           }
         }
       }
@@ -11820,12 +11190,12 @@
         }
       }
     },
-    "Your invites" : {
+    "Your new reading partner will appear in Reading Partners." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your invites"
+            "value" : "Your new reading partner will appear in Reading Partners."
           }
         }
       }
@@ -11886,6 +11256,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your reading minutes couldn't be loaded right now."
+          }
+        }
+      }
+    },
+    "Your reading partners couldn't be refreshed. Pull down to try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your reading partners couldn't be refreshed. Pull down to try again."
           }
         }
       }
@@ -12101,16 +11481,6 @@
         }
       }
     },
-    "app.chapterflow.ca" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "app.chapterflow.ca"
-          }
-        }
-      }
-    },
     "books" : {
       "localizations" : {
         "en" : {
@@ -12217,26 +11587,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "e.g. ABCD-1234"
-          }
-        }
-      }
-    },
-    "e.g. ALICE42" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "e.g. ALICE42"
-          }
-        }
-      }
-    },
-    "e.g. GIFT1234" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "e.g. GIFT1234"
           }
         }
       }
@@ -12451,16 +11801,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "•"
-          }
-        }
-      }
-    },
-    "🎁" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "🎁"
           }
         }
       }

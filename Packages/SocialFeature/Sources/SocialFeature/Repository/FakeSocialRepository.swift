@@ -24,8 +24,6 @@ public actor FakeSocialRepository: SocialRepository {
     /// When set, an accepted invite's re-read names nobody (the list read after
     /// a 200 accept failed).
     private var acceptRereadFails = false
-    private var gifts: [String: Gift]
-    private var giftCodeCounter: Int = 0
     private var serverReflections: [String: [String: [ChapterReflection]]] = [:]  // bookId → chapterN.string → [reflection]
     private var pendingReflections: [PendingReflectionItem] = []
     private var reflectionIdCounter: Int = 0
@@ -51,7 +49,7 @@ public actor FakeSocialRepository: SocialRepository {
     private let forcedError: AppError?
     /// Fails the safety WRITES only — block, unblock, report — while reads keep
     /// working, which is the shape of the failure a surface has to survive: the
-    /// screen is up, the gift or the partner is on it, and the action the user
+    /// screen is up, the partner is on it, and the action the user
     /// just took could not be written down.
     private let safetyError: AppError?
 
@@ -83,9 +81,9 @@ public actor FakeSocialRepository: SocialRepository {
 
     /// What each report named as CONTENT, in the same order.
     ///
-    /// Separate from ``recordedReports`` so the surfaces that report a piece of
-    /// content rather than a person — a gift, whose sender the deployed backend
-    /// declines to identify — can be checked for naming the thing they reported.
+    /// Separate from ``recordedReports`` so a surface that reports a piece of
+    /// content rather than a person can be checked for naming the thing it
+    /// reported.
     public private(set) var recordedReportContent: [(contentId: String?, contentType: String?)] = []
 
     public init(
@@ -95,11 +93,9 @@ public actor FakeSocialRepository: SocialRepository {
         publicProfiles: [String: PublicProfile] = [:],
         pairs: [ReadingPair] = [],
         accountID: String? = "fake-account",
-        gifts: [String: Gift] = [:],
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
         blockedPersonNames: [String: String] = [:],
-        referralProfile: ReferralProfile = ReferralProfile.preview,
         safetyError: AppError? = nil,
         error: AppError? = nil
     ) {
@@ -109,13 +105,11 @@ public actor FakeSocialRepository: SocialRepository {
         self.publicProfiles = publicProfiles
         self.pairs = pairs
         self.accountID = accountID
-        self.gifts = gifts
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
         self.blockedPersonLabels = blockedPersonNames.mapValues {
             BlockedPersonLabel(name: $0, blockedAt: Date(timeIntervalSince1970: 1_700_000_000))
         }
-        self.referralProfile = referralProfile
         self.safetyError = safetyError
         self.forcedError = error
     }
@@ -217,66 +211,6 @@ public actor FakeSocialRepository: SocialRepository {
     public func nudgePartner(partnerId: String) async throws {
         if let err = forcedError { throw err }
         recordedNudges.append(partnerId)
-    }
-
-    // MARK: - Gifts
-
-    public func getGift(code: String) async throws -> Gift {
-        if let err = forcedError { throw err }
-        guard let gift = gifts[code] else {
-            throw AppError.notFound
-        }
-        return gift
-    }
-
-    public func claimGift(code: String) async throws -> GiftClaimResult {
-        if let err = forcedError { throw err }
-        guard let gift = gifts[code] else {
-            throw AppError.notFound
-        }
-        switch gift.status {
-        case .claimed:
-            throw AppError.server(
-                code: "gift_already_claimed",
-                message: "This gift has already been redeemed.",
-                requestId: nil
-            )
-        case .expired:
-            throw AppError.server(
-                code: "gift_expired",
-                message: "This gift code has expired.",
-                requestId: nil
-            )
-        case .pending, .unknown:
-            let claimed = Gift(
-                code: gift.code,
-                giftType: gift.giftType,
-                senderDisplayName: gift.senderDisplayName,
-                senderUserId: gift.senderUserId,
-                status: .claimed,
-                createdAt: gift.createdAt,
-                expiresAt: gift.expiresAt
-            )
-            gifts[code] = claimed
-            return GiftClaimResult(gift: claimed, message: "Pro access activated for 7 days!")
-        }
-    }
-
-    public func createGift(giftType: String) async throws -> Gift {
-        if let err = forcedError { throw err }
-        giftCodeCounter += 1
-        let code = "GIFT\(String(format: "%04d", giftCodeCounter))"
-        let gift = Gift(
-            code: code,
-            giftType: giftType,
-            senderDisplayName: profile.displayName,
-            senderUserId: profile.userId,
-            status: .pending,
-            createdAt: nil,
-            expiresAt: nil
-        )
-        gifts[code] = gift
-        return gift
     }
 
     // MARK: - Share events
@@ -494,24 +428,6 @@ public actor FakeSocialRepository: SocialRepository {
         simulatedServerAnswer = state
         for key in reportStates.keys { reportStates[key] = state }
         for key in blockStates.keys { blockStates[key] = state }
-    }
-
-    // MARK: - Referrals
-
-    private var referralProfile: ReferralProfile = ReferralProfile.preview
-
-    /// Applied referral codes (for test assertions).
-    public private(set) var recordedAppliedCodes: [String] = []
-
-    public func getReferralProfile() async throws -> ReferralProfile {
-        if let err = forcedError { throw err }
-        return referralProfile
-    }
-
-    public func applyReferralCode(_ code: String) async throws -> ReferralApplyResult {
-        if let err = forcedError { throw err }
-        recordedAppliedCodes.append(code)
-        return ReferralApplyResult(success: true, message: "Referral code applied! Your friend will receive their reward.")
     }
 }
 #endif

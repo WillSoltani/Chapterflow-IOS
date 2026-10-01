@@ -15,8 +15,6 @@ enum AppNavigationRequest: Sendable, Equatable {
     case library(scope: LibraryRequestScope)
     case review
     case pairAccept(code: String)
-    case gift(code: String)
-    case referral(code: String)
     case notifications
     case paywall
 
@@ -26,7 +24,7 @@ enum AppNavigationRequest: Sendable, Equatable {
             return false
         case .library(let scope):
             return scope == .personal
-        case .chapter, .review, .pairAccept, .gift, .referral, .notifications, .paywall:
+        case .chapter, .review, .pairAccept, .notifications, .paywall:
             return true
         }
     }
@@ -112,12 +110,6 @@ final class AppRouter {
 
     /// Set when a Handoff or chapter deep link should open the reader immediately.
     var pendingHandoffFlow: ReadingFlow?
-
-    /// Set when a `chapterflow://gift/{code}` deep link lands.
-    var pendingGiftCode: String?
-
-    /// Set when a `chapterflow://ref/{code}` deep link lands.
-    var pendingReferralCode: String = ""
 
     /// Set when a `chapterflow://pair/accept/{code}` Universal Link lands.
     var pendingPairAcceptCode: String = ""
@@ -279,8 +271,8 @@ final class AppRouter {
             if hasActiveScope { selectedTab = .profile } else { requestAuth(intent: .none) }
         case .engagement:
             if hasActiveScope { selectedTab = .home } else { requestAuth(intent: .none) }
-        case .book, .chapter, .library, .review, .pairAccept, .gift, .referral,
-             .notifications, .paywall, .unknown:
+        case .book, .chapter, .library, .review, .pairAccept, .notifications,
+             .paywall, .unknown:
             break
         }
     }
@@ -444,12 +436,6 @@ final class AppRouter {
         case .pairAccept(let code):
             pendingPairAcceptCode = code
             selectedTab = .profile
-        case .gift(let code):
-            pendingGiftCode = code
-            selectedTab = .profile
-        case .referral(let code):
-            pendingReferralCode = code
-            selectedTab = .profile
         case .notifications:
             selectedTab = .home
             presentedModal = .notificationInbox
@@ -471,10 +457,6 @@ final class AppRouter {
             .review
         case .pairAccept(let code) where Self.isValidRouteValue(code):
             .pairAccept(code: code)
-        case .gift(let code) where Self.isValidRouteValue(code):
-            .gift(code: code)
-        case .referral(let code) where Self.isValidRouteValue(code):
-            .referral(code: code)
         case .notifications:
             .notifications
         case .paywall:
@@ -498,8 +480,6 @@ final class AppRouter {
         if !preservingPendingNavigation {
             pendingNavigation = nil
         }
-        pendingGiftCode = nil
-        pendingReferralCode = ""
         pendingPairAcceptCode = ""
         presentedModal = nil
         pendingAuthIntent = .none

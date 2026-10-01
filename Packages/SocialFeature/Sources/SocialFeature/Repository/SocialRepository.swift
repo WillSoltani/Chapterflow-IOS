@@ -1,7 +1,8 @@
 import Models
 
 /// The single async data-layer contract for all of Lane S — profile, pairs,
-/// gifts, reflections, share cards, and referrals.
+/// reflections, share cards, and safety. Gifts and referrals are not here:
+/// OD-11 removed them from iOS, and no production path calls their routes.
 ///
 /// Concrete implementations:
 /// - ``LiveSocialRepository`` — production, network-backed.
@@ -103,33 +104,14 @@ public protocol SocialRepository: Sendable {
     /// - Throws: `.rateLimited` when the server enforces a cooldown.
     func nudgePartner(partnerId: String) async throws
 
-    // MARK: - Gifts
-
-    /// Fetches a gift by code for preview — shows type, sender, and expiry
-    /// before the user commits to claiming.
-    ///
-    /// Maps to `GET /book/me/gifts/{code}`.
-    /// Throws `AppError.notFound` when the code does not exist.
-    func getGift(code: String) async throws -> Gift
-
-    /// Claims a gift code, activating the entitlement server-side.
-    ///
-    /// Maps to `POST /book/me/gifts/{code}/claim`.
-    /// After a successful claim, re-fetch entitlements — never grant Pro client-side.
-    func claimGift(code: String) async throws -> GiftClaimResult
-
-    /// Creates a new shareable gift code.
-    ///
-    /// Maps to `POST /book/me/gifts`.
-    /// - Parameter giftType: The product to gift (e.g. `"pro_week"`).
-    func createGift(giftType: String) async throws -> Gift
-
     // MARK: - Share events
 
     /// Logs a share event to the server after the user shares a card.
     ///
-    /// Maps to `POST /book/me/share-events`. Fire-and-forget: the caller should
-    /// not surface a failure to the user (a dropped analytics event is not fatal).
+    /// Maps to `POST /book/me/share-events`, body `{cardType, destination}` only
+    /// (no `referralCode`: referrals are cut). Call it only after the share sheet
+    /// reported a completed share (``ShareCardModel/shareSheetDidFinish(activityType:completed:)``).
+    /// Fire-and-forget: the caller does not surface a failure to the user.
     func postShareEvent(cardType: ShareCardType, destination: ShareEventDestination) async throws
 
     // MARK: - Reflections
@@ -301,25 +283,6 @@ public protocol SocialRepository: Sendable {
     ///   banner will be back and the caller must not imply it was dismissed.
     @discardableResult
     func retireLatestReport(reportKey: String) async -> Bool
-
-    // MARK: - Referrals
-
-    /// Fetches the authenticated user's referral programme profile.
-    ///
-    /// Maps to `GET /book/me/referrals`.
-    /// Returns the invite code, share URL, stats (pending / activated / pro),
-    /// and the server-authoritative reward list. Reward state is never computed
-    /// client-side — display exactly what the server returns.
-    func getReferralProfile() async throws -> ReferralProfile
-
-    /// Attributes a referral code to the current user.
-    ///
-    /// Maps to `POST /book/me/referrals/apply`.
-    /// Used when the user types or pastes a friend's code after installing without
-    /// clicking a referral link (iOS has no deferred deep-link API).
-    /// After a successful apply the caller should re-fetch the referral profile so
-    /// the reward list reflects any newly-granted rewards from the server.
-    func applyReferralCode(_ code: String) async throws -> ReferralApplyResult
 }
 
 // MARK: - Pair detail (derived)

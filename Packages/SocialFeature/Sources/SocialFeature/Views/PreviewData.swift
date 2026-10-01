@@ -180,55 +180,6 @@ extension ReadingPair {
     }
 }
 
-// MARK: - Gift preview fixtures
-
-extension Gift {
-    /// A pending gift ready to be claimed.
-    public static let previewPending = Gift(
-        code: "GIFT0001",
-        giftType: "pro_week",
-        senderDisplayName: "Alice Reader",
-        senderUserId: "gift-sender-1",
-        status: .pending,
-        createdAt: "2026-07-03T10:00:00Z",
-        expiresAt: "2026-07-10T10:00:00Z"
-    )
-
-    /// A gift that has already been redeemed.
-    public static let previewClaimed = Gift(
-        code: "CLMD0001",
-        giftType: "pro_week",
-        senderDisplayName: "Bob",
-        senderUserId: "gift-sender-2",
-        status: .claimed,
-        createdAt: "2026-06-01T09:00:00Z",
-        expiresAt: nil
-    )
-
-    /// A gift whose sender the backend did not identify — the DEPLOYED shape
-    /// (`GET /book/me/gifts/{code}` returns a name and no id). The surface
-    /// cannot tell whether the sender is blocked, so it names nobody.
-    public static let previewUnattributed = Gift(
-        code: "ANON0001",
-        giftType: "pro_week",
-        senderDisplayName: "Alice Reader",
-        senderUserId: nil,
-        status: .pending,
-        createdAt: "2026-07-03T10:00:00Z",
-        expiresAt: "2026-07-10T10:00:00Z"
-    )
-
-    /// A gift that has expired.
-    public static let previewExpired = Gift(
-        code: "EXPD0001",
-        giftType: "pro_week",
-        senderDisplayName: nil,
-        status: .expired,
-        createdAt: "2026-06-01T09:00:00Z",
-        expiresAt: "2026-06-08T09:00:00Z"
-    )
-}
-
 // MARK: - FakeSocialRepository preview helpers
 
 extension FakeSocialRepository {
@@ -238,45 +189,6 @@ extension FakeSocialRepository {
             profile: .preview,
             badges: BadgeItem.previewList,
             publicProfiles: ["user-partner": .preview()]
-        )
-    }
-
-    /// Repository with a pending gift for claim-flow previews.
-    public static var withPendingGift: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["GIFT0001": .previewPending]
-        )
-    }
-
-    /// Repository with a gift from somebody the user has blocked — the state
-    /// where the preview stays claimable and says no name at all.
-    public static var withGiftFromBlockedSender: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["GIFT0001": .previewPending],
-            blockedUserIds: ["gift-sender-1"],
-            blockedPersonNames: ["gift-sender-1": "Alice Reader"]
-        )
-    }
-
-    /// Repository with a gift whose sender the backend did not identify.
-    public static var withUnattributedGift: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["ANON0001": .previewUnattributed]
-        )
-    }
-
-    /// Repository with an already-claimed gift (triggers the "already redeemed" error).
-    public static var withClaimedGift: FakeSocialRepository {
-        FakeSocialRepository(
-            profile: .preview,
-            badges: BadgeItem.previewList,
-            gifts: ["CLMD0001": .previewClaimed]
         )
     }
 
@@ -331,39 +243,6 @@ extension FakeSocialRepository {
             serverReflections: ["atomic-habits": ["3": reflections]]
         )
     }
-}
-
-// MARK: - ReferralProfile preview fixtures
-
-extension ReferralProfile {
-    public static let preview = ReferralProfile(
-        code: "ALICE42",
-        shareUrl: nil,
-        stats: ReferralStats(pending: 3, activated: 5, pro: 2),
-        rewards: [
-            ReferralReward(
-                kind: .proWeek,
-                title: "7 Days of Pro",
-                description: "Earned when a friend signs up with your code.",
-                earnedAt: "2024-02-01T10:00:00Z",
-                isEarned: true
-            ),
-            ReferralReward(
-                kind: .proMonth,
-                title: "30 Days of Pro",
-                description: "Earned when a friend upgrades to Pro.",
-                earnedAt: nil,
-                isEarned: false
-            ),
-        ]
-    )
-
-    public static let previewEmpty = ReferralProfile(
-        code: "BOB007",
-        shareUrl: nil,
-        stats: ReferralStats(pending: 0, activated: 0, pro: 0),
-        rewards: []
-    )
 }
 
 // MARK: - ChapterReflection preview fixtures

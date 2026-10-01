@@ -92,6 +92,27 @@ struct NetworkingTests {
         ) { #expect($0 == .forbidden) }
     }
 
+    /// W1 invariant 20, end to end through the client. Fixture: be-moderation-01
+    /// `app/app/api/book/_lib/safety-core.ts:44-56`, the authority for this
+    /// refusal (the deployed backend sends no `blocked` 403 yet).
+    @Test("403 blocked → .server(blocked) carrying the server's symmetric message")
+    func forbiddenBlockedMapsToNeutralCopyThroughTheClient() async throws {
+        try await expectError(
+            status: 403,
+            code: "blocked",
+            message: "This action isn't available between these accounts.",
+            endpoint: Endpoints.getBooks()
+        ) { error in
+            #expect(error == .server(
+                code: "blocked",
+                message: "This action isn't available between these accounts.",
+                requestId: "req-123"
+            ))
+            #expect(error.code == "blocked")
+            #expect(error.errorDescription != AppError.forbidden.errorDescription)
+        }
+    }
+
     @Test("404 → .notFound")
     func maps404NotFound() async throws {
         try await expectError(
@@ -429,6 +450,58 @@ extension AppError: @retroactive Equatable {
             return (a as NSError) == (b as NSError)
         default:
             return false
+        }
+    }
+}
+
+// MARK: - 403 blocked (W1 invariant 20)
+
+/// The 403 branch of ``ErrorMapper`` alone, byte for byte on the wire envelope.
+///
+/// Fixture: be-moderation-01 `app/app/api/book/_lib/safety-core.ts:44-56`
+/// (`blockRefusalError()` → `new BookApiError(403, "blocked", BLOCK_REFUSAL_MESSAGE)`,
+/// serialised by `bookErr` as `{"error":{"code","message","requestId"}}`). The
+/// moderation branch is the authority: the deployed backend sends no `blocked`.
+@Suite("ErrorMapper — 403 blocked refusal")
+struct BlockedRefusalMappingTests {
+    private static let symmetricMessage = "This action isn't available between these accounts."
+
+    private static func map403(_ json: String) -> AppError {
+        ErrorMapper.map(status: 403, data: Data(json.utf8), retryAfter: nil)
+    }
+
+    @Test("a blocked 403 keeps its code and shows the server's neutral, symmetric copy")
+    func forbiddenBlockedMapsToNeutralCopy() {
+        let error = Self.map403(
+            #"{"error":{"code":"blocked","message":"This action isn't available between these accounts.","requestId":"req-1"}}"#
+        )
+        #expect(error == .server(code: "blocked", message: Self.symmetricMessage, requestId: "req-1"))
+        #expect(error.code == "blocked")
+        #expect(error.errorDescription == Self.symmetricMessage)
+    }
+
+    @Test("a blocked 403 with an empty message still reads as the symmetric copy")
+    func blockedWithEmptyMessageUsesTheSymmetricDefault() {
+        let error = Self.map403(#"{"error":{"code":"blocked","message":"","requestId":"req-2"}}"#)
+        #expect(error == .server(code: "blocked", message: Self.symmetricMessage, requestId: "req-2"))
+        #expect(error.errorDescription == Self.symmetricMessage)
+    }
+
+    @Test("every other 403 still maps to .forbidden, exactly as before")
+    func plainForbiddenStillMapsToForbidden() {
+        let others = [
+            #"{"error":{"code":"forbidden_origin","message":"Cross-origin request refused.","requestId":"r"}}"#,
+            #"{"error":{"code":"forbidden","message":"No.","requestId":"r"}}"#,
+            #"{"error":{"code":"BLOCKED","message":"Shouting.","requestId":"r"}}"#,
+            #"{"error":{"code":"blocked_user","message":"Near miss.","requestId":"r"}}"#,
+            #"{"error":{"message":"No code at all."}}"#,
+            "not json",
+            "",
+        ]
+        for body in others {
+            let error = Self.map403(body)
+            #expect(error == .forbidden, "403 body \(body) mapped to \(error)")
+            #expect(error.errorDescription == "You don't have access to this.")
         }
     }
 }
