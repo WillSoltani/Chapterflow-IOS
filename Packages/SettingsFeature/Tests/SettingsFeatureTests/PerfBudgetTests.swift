@@ -85,8 +85,8 @@ struct SettingsPerfBudgetTests {
 
         let passes = await provider.inventoryPassCount
         #expect(passes == 1, "the settings screen made \(passes) inventory passes")
-        #expect(model.downloadedFiles.map(\.id) == ["a", "b"])
-        #expect(model.totalDownloadBytes == 5_500)
+        #expect(model.downloadsInventory.rows?.map(\.bookId) == ["a", "b"])
+        #expect(model.downloadsInventory.totalBytes == 5_500)
     }
 
     /// Deleting one download must not turn into a second full re-derivation

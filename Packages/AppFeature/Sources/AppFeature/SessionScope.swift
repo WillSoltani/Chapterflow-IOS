@@ -337,26 +337,35 @@ final class SessionPrivateGraph {
             ),
             downloadedPlans: DownloadedAudioPlanStore(
                 fileStore: persistence.downloadFileStore,
+                // Unreadable counts as "could hold" (CL-089): never "download it".
                 holdsDownload: { [downloadManager, accountID = context.accountID] bookId in
-                    await downloadManager.downloadAvailability(
-                        bookId: bookId, userId: accountID
-                    ) != .notDownloaded
+                    await downloadManager.couldHoldDownload(bookId: bookId, userId: accountID)
                 }
             )
         )
-        audioPlayerModel = AudioPlayerModel(player: audioPlayer, preferences: preferences)
 
+        // Built before the player so the player's single "offer Listen"
+        // predicate (invariant 12) can read the server-confirmed entitlement.
         let storeKitService = StoreKitService(
             apiClient: client,
             config: StoreKitConfig.from(config),
             accountBinding: Self.storeKitAccountBinding(for: context)
         )
         self.storeKitService = storeKitService
-        entitlementService = EntitlementService(
+        let entitlementService = EntitlementService(
             storeKitService: storeKitService,
             apiClient: client,
             storeKitConfig: StoreKitConfig.from(config),
             store: keyValueStore
+        )
+        self.entitlementService = entitlementService
+        // No audio session is touched here (CL-020): the model takes it on the
+        // first accepted play. Listen is offered only to a server-confirmed Pro
+        // account — `isPro` is false until the backend says otherwise.
+        audioPlayerModel = AudioPlayerModel(
+            player: audioPlayer,
+            preferences: preferences,
+            offersListen: { [weak entitlementService] in entitlementService?.isPro ?? false }
         )
 
         #if os(iOS)
@@ -448,6 +457,10 @@ final class SessionPrivateGraph {
         await teardownPermit.resume()
         entitlementService.start()
         apnsManager.start()
+        // Background-session events, the held book, the storage cap (CL-023/088/087).
+        await downloadManager.activateForSession(userId: context.accountID) { [weak player = audioPlayerModel] in
+            player?.plan?.bookId
+        }
         await syncEngine.start(userId: context.accountID)
         await backgroundBroker.install(backgroundWork)
         await analytics.flush()

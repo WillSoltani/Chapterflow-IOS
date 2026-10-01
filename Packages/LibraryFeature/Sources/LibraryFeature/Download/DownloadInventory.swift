@@ -12,6 +12,10 @@ import SwiftData
 /// transferring now": the partial content is still on disk, so the next attempt
 /// resumes from it instead of starting over. It is deliberately distinct from
 /// `failed`, which carries a reason the user can read.
+///
+/// `unavailable` is "could not be read" — a paused or ended manager, or a store
+/// that threw. It is never `notDownloaded`: a screen told "not downloaded" offers
+/// a download of a book that may be on the device already (CL-089).
 public enum DownloadAvailability: Sendable, Equatable {
     case notDownloaded
     case queued
@@ -19,6 +23,40 @@ public enum DownloadAvailability: Sendable, Equatable {
     case interrupted(fraction: Double)
     case failed(message: String, fraction: Double)
     case downloaded
+    case unavailable
+}
+
+/// Which of a book's chapters a download holds (CR2-…-02).
+///
+/// A download covers the chapters the server had unlocked when it ran, so a
+/// book with locked chapters is "downloaded" for those chapters only, and a
+/// surface that says so names how many.
+public struct DownloadChapterCoverage: Sendable, Equatable {
+    /// The first `coveredChapterCount` chapters of the book are stored.
+    public let coveredChapterCount: Int
+    /// The book's chapter count from its cached manifest, or `nil` when the
+    /// manifest cannot be read (then no "of N" is claimed).
+    public let bookChapterCount: Int?
+    /// Whether narration was stored with the text. A Free account's download
+    /// holds none (the plan route is Pro-only).
+    public let includesNarration: Bool
+
+    public var coversWholeBook: Bool {
+        bookChapterCount.map { coveredChapterCount >= $0 } ?? false
+    }
+
+    public init(coveredChapterCount: Int, bookChapterCount: Int?, includesNarration: Bool) {
+        self.coveredChapterCount = coveredChapterCount
+        self.bookChapterCount = bookChapterCount
+        self.includesNarration = includesNarration
+    }
+}
+
+/// The result of reading this account's verified inventory: measured, or not
+/// readable at all. Never an empty list standing in for "could not read".
+enum VerifiedInventoryRead: Sendable, Equatable {
+    case measured([VerifiedDownload])
+    case unavailable
 }
 
 /// One download record after it has been checked against the file store.
@@ -33,6 +71,10 @@ struct VerifiedDownload: Sendable, Equatable {
     let completedAt: Date?
     let errorMessage: String?
     let fraction: Double
+    /// The chapters this download covers (the unlocked ones when it ran).
+    var chapterTarget = 0
+    /// How many audio segments its plans named; 0 means no narration stored.
+    var audioSegmentCount = 0
 
     var info: DownloadedBookInfo {
         DownloadedBookInfo(
@@ -44,7 +86,9 @@ struct VerifiedDownload: Sendable, Equatable {
             title: title.isEmpty ? bookId : title,
             totalBytes: totalBytes,
             downloadedAt: completedAt,
-            isComplete: status == .downloaded
+            isComplete: status == .downloaded,
+            coveredChapterCount: status == .downloaded ? chapterTarget : nil,
+            includesNarration: status == .downloaded ? audioSegmentCount > 0 : nil
         )
     }
 }
@@ -230,7 +274,7 @@ extension BackgroundStore {
             record.completedAt = nil
         }
 
-        return VerifiedDownload(
+        var verified = VerifiedDownload(
             bookId: record.bookId,
             title: record.title,
             status: record.status,
@@ -239,6 +283,9 @@ extension BackgroundStore {
             errorMessage: record.errorMessage,
             fraction: record.fractionCompleted
         )
+        verified.chapterTarget = record.chapterCount
+        verified.audioSegmentCount = record.audioSegmentCount
+        return verified
     }
 
     /// The quiz and manifest JSON a download wrote alongside its chapters.
@@ -277,5 +324,222 @@ extension BackgroundStore {
 
     private static func fileSize(at url: URL) -> Int64? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+    }
+}
+
+// MARK: - Segments that finished with no run alive (CL-023)
+
+/// The note a background transfer leaves beside the bytes it stored after its
+/// run was gone (``SegmentDownloadSession``): which book and chapter they are.
+/// The next inventory read turns it into the durable row that counts them.
+struct LandedSegmentMarker: Codable, Sendable, Equatable {
+    static let prefix = "landedseg_"
+
+    let storageId: String
+    let fileKey: String
+    let bookId: String
+    let chapterNumber: Int
+
+    init(tag: SegmentTaskTag) {
+        storageId = tag.storageId
+        fileKey = tag.fileKey
+        bookId = tag.bookId
+        chapterNumber = tag.chapterNumber
+    }
+
+    static func key(storageId: String) -> String { "\(prefix)\(storageId).json" }
+}
+
+extension BackgroundStore {
+
+    /// Records every landed segment of a book this account still has a
+    /// download record for, and reclaims the rest (their download was deleted
+    /// while they were in flight). Returns how many were recorded.
+    @discardableResult
+    func adoptLandedSegments(userId: String, fileStore: FileStore) throws -> Int {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: fileStore.root.path)) ?? []
+        var adopted = 0
+        for name in names where name.hasPrefix(LandedSegmentMarker.prefix) {
+            guard let data = try? fileStore.read(named: name),
+                  let marker = try? JSONDecoder().decode(LandedSegmentMarker.self, from: data) else {
+                try? fileStore.remove(named: name)
+                continue
+            }
+            if fileStore.exists(marker.fileKey) {
+                if try hasDownloadRecord(bookId: marker.bookId, userId: userId) {
+                    let size = (try? FileManager.default.attributesOfItem(
+                        atPath: fileStore.url(for: marker.fileKey).path
+                    )[.size] as? Int64) ?? 0
+                    try insertDownloadedSegment(
+                        segmentId: marker.storageId,
+                        bookId: marker.bookId,
+                        chapterNumber: marker.chapterNumber,
+                        userId: userId,
+                        fileSize: size
+                    )
+                    adopted += 1
+                } else {
+                    try? fileStore.remove(named: marker.fileKey)
+                }
+            }
+            try? fileStore.remove(named: name)
+        }
+        return adopted
+    }
+}
+
+// MARK: - Browse-cache prune (CL-136)
+
+/// The bounded time-to-live prune of the browse cache.
+///
+/// Opening a book caches its manifest, every chapter read and the quiz fetched,
+/// whether or not the book is ever downloaded, and before this pass nothing but
+/// an account erasure ever removed those rows: the account store grew with every
+/// book browsed. The pass removes a row only when ALL of these hold:
+///
+/// - it is a `CachedChapter`, a `CachedManifest`, or a `CachedQuizState` whose
+///   status is ``DownloadPayload/reclaimableQuizStatusRaw`` (a quiz holding the
+///   reader's unsubmitted answers is user work, and stays);
+/// - its book has no download record of any status (a download's payload is
+///   the download's own, reclaimed by delete and eviction, never by this pass);
+/// - its book is not one the caller spares (the book the audio player holds);
+/// - it was cached longer ago than ``timeToLive``.
+///
+/// It reads and deletes no other model, so annotations, notebook entries,
+/// reading state and pending mutations are out of its reach entirely. It runs
+/// when the account scope activates, before the feature models are installed,
+/// so no chapter of this account can be open in the reader while it runs.
+/// Each pass removes at most ``batchLimit`` rows of each kind; the rest wait
+/// for the next activation. The account store stays backed up: its outbox and
+/// user work cannot be rebuilt, so nothing here marks it excluded from backup.
+enum BrowseCachePrune {
+    static let timeToLive: TimeInterval = 30 * 24 * 60 * 60
+    static let batchLimit = 200
+}
+
+/// How many rows of each kind one prune pass removed.
+struct BrowseCachePruneResult: Sendable, Equatable {
+    let chapters: Int
+    let manifests: Int
+    let quizzes: Int
+}
+
+extension BackgroundStore {
+
+    /// One bounded pass of ``BrowseCachePrune`` for `userId`.
+    func pruneStaleBrowseCache(
+        userId: String,
+        cachedBefore cutoff: Date,
+        sparing spared: Set<String>,
+        limit: Int
+    ) throws -> BrowseCachePruneResult {
+        let uid = userId
+        let downloaded = try modelContext.fetch(
+            FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.userId == uid })
+        ).map(\.bookId)
+        let kept = Array(spared.union(downloaded))
+        let reclaimable = DownloadPayload.reclaimableQuizStatusRaw
+
+        var chapters = FetchDescriptor<CachedChapter>(predicate: #Predicate {
+            $0.userId == uid && $0.cachedAt < cutoff && !kept.contains($0.bookId)
+        })
+        chapters.fetchLimit = limit
+        var manifests = FetchDescriptor<CachedManifest>(predicate: #Predicate {
+            $0.userId == uid && $0.cachedAt < cutoff && !kept.contains($0.bookId)
+        })
+        manifests.fetchLimit = limit
+        var quizzes = FetchDescriptor<CachedQuizState>(predicate: #Predicate {
+            $0.userId == uid && $0.cachedAt < cutoff && $0.statusRaw == reclaimable
+                && !kept.contains($0.bookId)
+        })
+        quizzes.fetchLimit = limit
+
+        let staleChapters = try modelContext.fetch(chapters)
+        let staleManifests = try modelContext.fetch(manifests)
+        let staleQuizzes = try modelContext.fetch(quizzes)
+        staleChapters.forEach { modelContext.delete($0) }
+        staleManifests.forEach { modelContext.delete($0) }
+        staleQuizzes.forEach { modelContext.delete($0) }
+        if !(staleChapters.isEmpty && staleManifests.isEmpty && staleQuizzes.isEmpty) {
+            try modelContext.save()
+        }
+        return BrowseCachePruneResult(
+            chapters: staleChapters.count,
+            manifests: staleManifests.count,
+            quizzes: staleQuizzes.count
+        )
+    }
+}
+
+// MARK: - The unlocked boundary a run may not cross
+
+/// The highest chapter the server has said this account may open.
+///
+/// Every source it is built from is the server's: a chapter or quiz response's
+/// `progress.unlockedThroughChapterNumber`, the same report as the reader wrote
+/// it (`CachedProgress`, written only from fresh server responses by
+/// `LiveReaderRepository.cacheProgress`), and a chapter this account already
+/// holds — which the chapter route served only because it was unlocked. With
+/// none of them, only chapter 1 is known. Unlocks never regress, so a report
+/// lower than what is known lowers nothing.
+struct DownloadUnlockedBoundary: Sendable, Equatable {
+
+    private(set) var throughChapter: Int
+
+    init(cachedReport: Int?, storedChapters: Set<Int>) {
+        throughChapter = max(1, cachedReport ?? 1, storedChapters.max() ?? 1)
+    }
+
+    mutating func record(serverReport: Int?) {
+        guard let serverReport else { return }
+        throughChapter = max(throughChapter, serverReport)
+    }
+
+    func allows(_ chapterNumber: Int) -> Bool { chapterNumber <= throughChapter }
+
+    /// The chapter to ask for a fresh report: the last unlocked one, when the
+    /// book has chapters beyond it. `nil` when the boundary already covers the
+    /// whole book — there is nothing a new report could add.
+    func probeChapter(in chapters: [BookManifestChapter]) -> Int? {
+        guard chapters.contains(where: { !allows($0.number) }) else { return nil }
+        return chapters.last(where: { allows($0.number) })?.number
+    }
+
+    func coveredCount(of chapters: [BookManifestChapter]) -> Int {
+        chapters.filter { allows($0.number) }.count
+    }
+}
+
+// MARK: - Store reads the boundary needs
+
+extension BackgroundStore {
+
+    /// The numbers of this book's chapters stored for this account.
+    func storedChapterNumbers(bookId: String, userId: String) throws -> Set<Int> {
+        let bid = bookId
+        let uid = userId
+        return Set(try modelContext.fetch(
+            FetchDescriptor<CachedChapter>(
+                predicate: #Predicate { $0.bookId == bid && $0.userId == uid }
+            )
+        ).map(\.number))
+    }
+
+    /// The server's last `unlockedThroughChapterNumber` for this book, as the
+    /// reader cached it from a chapter response, or `nil` when none is cached.
+    func cachedUnlockedThrough(bookId: String, userId: String) throws -> Int? {
+        let rowId = "\(userId):\(bookId)"   // `CachedProgress.makeRowId`, as the reader writes it
+        let descriptor = FetchDescriptor<CachedProgress>(predicate: #Predicate { $0.rowId == rowId })
+        return try modelContext.fetch(descriptor).first?.toDomain().unlockedThroughChapterNumber
+    }
+
+    /// How many chapters this download covers: the unlocked ones at the time
+    /// of the run (``DownloadUnlockedBoundary``), not the whole manifest.
+    func setChapterTarget(bookId: String, userId: String, count: Int) throws {
+        let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
+        let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
+        guard let record = try modelContext.fetch(desc).first, record.chapterCount != count else { return }
+        record.chapterCount = count
+        try modelContext.save()
     }
 }

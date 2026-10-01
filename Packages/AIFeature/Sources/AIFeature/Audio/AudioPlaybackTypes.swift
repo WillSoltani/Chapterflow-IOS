@@ -20,7 +20,17 @@ public enum AudioPlaybackUpdate: Sendable {
     case segmentChanged(Int)
     case chapterEnded(bookId: String, chapterNumber: Int)
     case error(String)
+    /// A terminal failure that already knows its phase — the offline phases a
+    /// mid-chapter connectivity loss lands in, and a refresh that could not be
+    /// made (CL-084). Handled exactly like ``error(_:)``: the transport is
+    /// stopped BEFORE this is emitted, and the model stops measuring.
+    case failed(AudioPlayerPhase)
     case recovering
+    /// The actor stopped on its own and will start nothing by itself: the
+    /// chapter ended with no auto-advance, or the sleep timer stopped it.
+    /// Follows the `.playingChanged(false)` of that stop. The model answers by
+    /// releasing the audio session (CL-020).
+    case playbackEnded
 }
 
 /// Sleep-timer option presented in the UI and stored in ``AudioPlayerModel``.

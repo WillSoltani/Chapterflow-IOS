@@ -109,6 +109,22 @@ struct ReadingCompactLeadingView: View {
                 .frame(width: 16, height: 16)
         }
         .padding(.leading, 4)
+        // An emoji and a ring say nothing to VoiceOver (CL-172): read the state,
+        // the book and how far through the chapter it is instead.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+    }
+
+    private var summary: Text {
+        let title = context.attributes.bookTitle
+        let chapter = context.attributes.chapterNumber
+        let percent = context.state.progressPercent
+        guard context.attributes.sessionKind == .audio else {
+            return Text("Reading \(title), chapter \(chapter), \(percent) percent through")
+        }
+        return context.state.isPlaying
+            ? Text("Narration playing: \(title), chapter \(chapter), \(percent) percent through")
+            : Text("Narration paused: \(title), chapter \(chapter), \(percent) percent through")
     }
 }
 
@@ -124,12 +140,22 @@ struct ReadingCompactTrailingView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.cfAccent)
                     .symbolEffect(.variableColor.iterative, isActive: context.state.isPlaying)
+                    // The glyph is the only thing that says playing or paused.
+                    .accessibilityLabel(glyphLabel)
             }
             Text(context.state.elapsedString)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
         }
         .padding(.trailing, 4)
+    }
+
+    private var glyphLabel: Text {
+        let title = context.attributes.bookTitle
+        let percent = context.state.progressPercent
+        return context.state.isPlaying
+            ? Text("Narration playing, \(percent) percent through \(title)")
+            : Text("Narration paused, \(percent) percent through \(title)")
     }
 }
 

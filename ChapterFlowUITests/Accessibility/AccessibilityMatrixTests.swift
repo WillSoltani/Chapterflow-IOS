@@ -474,59 +474,103 @@ final class AccessibilityReviewMatrixTests: AccessibilityMatrixTestCase {
 
 /// WP-AX-02 — the audio controls.
 ///
-/// **Not certified, because the shipping app offers no way to reach them.**
+/// Reached the way a listener reaches them since CL-021 (W1-AUDIO-DOWNLOADS):
+/// open a book, start reading, tap **Listen** in the reader. That brings the
+/// in-reader transport (`MiniPlayerBar`, mounted inside the reader cover) on
+/// screen, and from it `NowPlayingView`, its `SleepTimerSheet` and its
+/// `SpeedPickerView` — the four surfaces AX-02-F2 named as unreachable.
 ///
-/// `AudioPlayerModel.play` has exactly one production caller: `AppRootView`'s
-/// `intentStore.pendingAudioPlay` handler, which is fed by
-/// `StartAudioNarrationIntent` — a Siri/Shortcuts App Intent. The one in-app
-/// affordance that would start narration, `ChapterEndCTA`'s "Listen", is drawn
-/// only when `ReaderModel.onListen` is non-nil, and no host ever assigns it
-/// (`ReadingFlowView` assigns `onTakeQuiz` and nothing else). So `MiniPlayerBar`,
-/// `NowPlayingView`, `SleepTimerSheet` and `SpeedPickerView` cannot be brought
-/// on screen by any sequence of taps.
+/// Narration is Pro-gated and its plan route is billable, so the lane serves
+/// both hermetically: `CF_STUB_AUDIO=1` answers the entitlement route with a Pro
+/// account and the plan route with the deployed raw-plan shape whose segments
+/// are `file://` audio generated on the simulator
+/// (`ChapterFlow/TestSupport/CFStubAudioRoutes.swift`). Nothing reaches the
+/// network.
 ///
-/// This test is therefore skipped with the defect named, in the shape the
-/// journeys use for a defect skip: it is not a test that fails, and it is
-/// not a test that was deleted — it is the journey, kept whole, one constant away
-/// from running the moment the entry point exists.
+/// Siri and Shortcuts are deliberately not how this journey starts narration:
+/// no shipping producer drives `pendingAudioPlay`, and nothing here claims one.
+///
+/// **Skipped at this revision, with the real remaining reason.** The entry point
+/// exists (`ReadingFlowView`'s Listen and `ReaderModel.onListen`), but the reader
+/// cover does not receive the player: `AppRootView` injects it inside the
+/// `.fullScreenCover` modifier (`AppRootView.swift:385`), where a presentation
+/// does not inherit it, so `ReadingFlowView` offers no Listen. The one line that
+/// fixes it is in a file W1-AUDIO-DOWNLOADS may not edit (DEFERRED to the
+/// integrator; see `AudioListenJourneyTests`). Flip the flag in that commit.
 final class AccessibilityAudioMatrixTests: AccessibilityMatrixTestCase {
 
-    /// Flip to `true` once an in-app control starts narration.
+    /// `false` until the reader cover receives the player (the deferred
+    /// `AppRootView` line). The journey below is complete and runs once flipped.
     static let audioHasAnInAppEntryPoint = false
 
-    func testAudioControlsAreCertified() throws {
-        guard Self.audioHasAnInAppEntryPoint else { throw skipNamingTheMissingEntryPoint() }
-        XCTFail(
-            "audioHasAnInAppEntryPoint was flipped without writing the journey "
-                + "that drives the new control. A flag that claims a surface is "
-                + "certified must be backed by a journey that certifies it."
-        )
+    override var journeyLaunchEnvironment: [String: String] {
+        [JourneyRobot.stubAudioEnvironmentKey: "1"]
     }
 
-    private func skipNamingTheMissingEntryPoint() -> XCTSkip {
+    func testAudioControlsAreCertified() throws {
+        guard Self.audioHasAnInAppEntryPoint else { throw skipNamingTheRemainingReason() }
+        for size in AXTypeSize.allCases {
+            pass(size) {
+                robot.waitForShell()
+                robot.openBookFromCatalog()
+                robot.reveal(robot.detailPrimaryAction, "Book Detail's primary action")
+                robot.startReading()
+
+                robot.startNarrationFromReader()
+                robot.waitForReadyReaderTransport()
+                // The transport alone: the reader under it is certified, with its
+                // own routed defects, by AccessibilityReadingMatrixTests, and
+                // capturing the whole screen here re-reported those under a
+                // surface name the ledger does not route.
+                certify("Audio — reader transport", of: robot.readerAudioTransport)
+
+                robot.openNowPlayingFromReaderTransport()
+                certify("Audio — Now Playing")
+
+                let sleepTimer = app.buttons["Sleep timer off"]
+                robot.reveal(sleepTimer, "Now Playing's sleep-timer control")
+                robot.tap(sleepTimer, "Now Playing's sleep-timer control")
+                robot.waitUntil("the sleep-timer sheet to present") {
+                    self.app.buttons["Close sleep timer"].exists
+                }
+                certify("Audio — sleep timer")
+                robot.tap(app.buttons["Close sleep timer"], "the sleep-timer sheet's Done")
+                robot.waitUntil("the sleep-timer sheet to close") {
+                    !self.app.buttons["Close sleep timer"].exists
+                }
+
+                let speed = app.buttons["Playback speed: 1×"]
+                robot.reveal(speed, "Now Playing's speed control")
+                robot.tap(speed, "Now Playing's speed control")
+                robot.waitUntil("the speed picker to present") {
+                    self.app.buttons["1× speed"].exists
+                }
+                certify("Audio — playback speed")
+            }
+        }
+        certifyAcrossTypeSizes()
+    }
+
+    private func skipNamingTheRemainingReason() -> XCTSkip {
         XCTSkip(
             """
-            BLOCKED by product defect AX-02-F2 (docs/ACCESSIBILITY-MATRIX.md) — \
-            the audio controls have no in-app entry point.
+            BLOCKED by DEFERRED wiring AX-02-F2 (docs/ACCESSIBILITY-MATRIX.md) — \
+            the reader's Listen control exists but cannot be reached at runtime.
 
-            AudioPlayerModel.play is reached only from AppRootView's \
-            intentStore.pendingAudioPlay handler, whose only producer is \
-            StartAudioNarrationIntent (Siri/Shortcuts). ChapterEndCTA's "Listen" \
-            button is gated on ReaderModel.onListen, which no host assigns — \
-            ReadingFlowView.swift assigns onTakeQuiz only — so the button is never \
-            drawn. MiniPlayerBar and NowPlayingView are therefore unreachable by \
-            touch, and their VoiceOver semantics are UNEVALUABLE by user journey \
-            on every lane that exists.
+            ReadingFlowView offers Listen and assigns ReaderModel.onListen \
+            (W1-AUDIO-DOWNLOADS, CL-021), both reading the AudioPlayerModel from \
+            the environment. AppRootView injects it on the tab view inside the \
+            reader's .fullScreenCover modifier (AppRootView.swift:385), and a \
+            presentation does not inherit an environment value set inside its \
+            own modifier, so the reader sees no player and draws no Listen.
 
-            Owner: Packages/AppFeature (composition: no in-app audio entry point) \
-            with Packages/ReaderFeature (ReaderModel.onListen never assigned).
+            Owner: Packages/AppFeature/AppRootView.swift (W1-SOCIAL-CONTRACT this \
+            wave), routed by the wave integrator.
 
-            To reproduce: grep for `onListen` — the only assignment in the \
-            repository is inside ChapterEndCTA's own previews.
-
-            To run this journey once the entry point lands: set \
-            audioHasAnInAppEntryPoint = true and drive it from the control that \
-            starts narration.
+            To run this journey: add \
+            .environment(model.sessionCoordinator.audioPlayerModel) to the \
+            ReadingFlowView built inside the reader cover, then set \
+            audioHasAnInAppEntryPoint = true.
             """
         )
     }

@@ -23,7 +23,8 @@ import Persistence
 // Because the record lives in the download file store, it is counted by
 // `DownloadInventory.reconcile` — which adds `totalBytes(bookId:in:)` below to
 // `record.totalBytes` — and reclaimed by `DownloadManager.deleteBookDownload`
-// and the LRU pass that calls it, exactly like the audio files beside it. There
+// and the storage-cap eviction that calls it (oldest-completed first), exactly
+// like the audio files beside it. There
 // is no second store and no second writer — that is the invariant WP-DL-02
 // spent three rounds establishing.
 
@@ -186,6 +187,26 @@ enum DownloadedAudioPlanFile {
         for key in keys(bookId: bookId, in: fileStore) {
             try? fileStore.remove(named: key)
         }
+    }
+
+    /// The storage ids of this chapter's recorded segments when the record
+    /// reads back and EVERY file it names is on the device, else `nil`.
+    ///
+    /// A chapter that answers here needs no plan GET on a later run (CL-083):
+    /// a fresh plan is only ever wanted for fresh URLs to fetch what is
+    /// missing, and nothing is.
+    static func storedSegmentIds(bookId: String, chapterNumber: Int, in fileStore: FileStore) -> Set<String>? {
+        guard let data = try? fileStore.read(named: key(bookId: bookId, chapterNumber: chapterNumber)),
+              let record = try? JSONDecoder().decode(DownloadedAudioPlanRecord.self, from: data),
+              !record.segments.isEmpty else { return nil }
+        var ids: Set<String> = []
+        for segment in record.segments {
+            guard let storageId = DownloadedSegmentIdentity.storageId(forSourcePath: segment.sourcePath),
+                  fileStore.exists(CachedDownloadedSegment.fileStoreKey(segmentId: storageId))
+            else { return nil }
+            ids.insert(storageId)
+        }
+        return ids
     }
 
     /// Writes one chapter's record. Called only by the transfer that stores the

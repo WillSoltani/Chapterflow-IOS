@@ -62,7 +62,7 @@ These native capabilities are **designed into the roadmap** (not bolted on). The
 | Superpower | What it does | Phase |
 |---|---|---|
 | **Offline-first reading** | Download books; read, take quizzes, take notes, and do reviews with zero connectivity; sync when back online. | 3 |
-| **Real audio narration** | Background playback, lock-screen + Control Center controls, AirPlay, CarPlay, sleep timer, variable speed, offline audio. | 6 |
+| **Real audio narration** | Background playback, lock-screen + Control Center controls, AirPlay, sleep timer, variable speed, offline audio. | 6 |
 | **Home-screen widgets** | Streak, "continue reading," progress ring, next-due review — glanceable without opening the app. | 8 |
 | **Live Activities + Dynamic Island** | Live reading-session timer; streak-at-risk countdown. | 8 |
 | **App Intents + Siri** | "Start my daily reading," "Review now," "Log a chapter" — voice + Shortcuts + Spotlight. | 8 |
@@ -430,7 +430,7 @@ Once **P0** and **P1** are done and **P2.1 (models)** exists, you can run up to 
 | **B — Auth** | P1.1–P1.7 | P0, B1 | Gates everything; finish first. |
 | **C — Monetization** | P4.1–P4.7 | P1 + P2.1 (+B3) | Independent of the reader; P4.4 gating integrates after P2.3; P4.7 reconciles web/iOS Pro. |
 | **D — Engagement** | P5.1–P5.13 | P1 + P2.1 | The most parallel pod — split into 2–3 sessions. Build P5.12 celebrations early (shared). |
-| **E — AI** | P6.1–P6.7 | P1 + P2 | Audio (P6.2/P6.6 CarPlay) is large; on-device (P6.5) is optional polish. |
+| **E — AI** | P6.1–P6.7 | P1 + P2 | Audio (P6.2) is large; P6.6 is deferred post-launch (OD-08); on-device (P6.5) is optional polish. |
 | **F — Social** | P7.1–P7.8 | P1 + P2.1 | Profile (P7.1) first; P7.7 safety is REQUIRED before social ships to review. |
 | **G — Advanced native** | P8.0–P8.10 | P5/P6 data exists | P8.0 shared-state first; widgets/controls need streak/continue data. |
 | **H — Notifications** | P9.1–P9.7 | P1 + B2 | P9.5 priming before prompting; P9.3 local-notifs pair with P5.9/P5.10. |
@@ -1559,7 +1559,7 @@ GET /book/books/{bookId}/chapters/{n}/audio.
   auto-advance, and a sleep timer.
 - BACKGROUND AUDIO: enable the background-audio capability; integrate MPNowPlayingInfoCenter (title,
   book, chapter, artwork from the emoji/color cover rendered to an image) and MPRemoteCommandCenter
-  (lock screen + Control Center + headphones). AirPlay route picker. CarPlay-ready Now Playing.
+  (lock screen + Control Center + headphones). AirPlay route picker.
 - A full-screen Now Playing UI and a persistent mini-player bar above the tab bar that survives navigation.
 - OFFLINE: download chapter audio (via the Phase 3 DownloadManager / background URLSession) and play
   offline; show downloaded state.
@@ -1605,14 +1605,10 @@ Definition of Done: builds; on a supported device, chapter summary + offline ask
 on unsupported devices the features hide cleanly with no errors.
 ```
 
-#### P6.6 — CarPlay audio `[PARALLEL: Track E, after P6.2]` · target: app (CarPlay)
-```
-Add a CarPlay audio experience for narration: a CarPlay scene exposing the user's downloaded/in-progress
-books and chapters as a now-playing audio list, with play/pause/skip/chapter-advance and the standard
-CarPlay Now Playing template. Reuse the AudioPlayer from P6.2. Safe, glanceable, voice-friendly.
-Definition of Done: builds; in the CarPlay simulator the app lists books, plays narration with transport
-controls, advances chapters, and shows Now Playing; playback continues seamlessly with the phone player.
-```
+#### P6.6 — Deferred post-launch (OD-08, 2026-09-26): needs an Apple CarPlay entitlement grant
+
+Not built, and no target, scene or entitlement for it exists. Narration ships on the phone player only
+(OD-08: "SHIP narration … DEFERRED post-launch (needs an Apple entitlement grant)").
 
 #### P6.7 — AI ask history & saved answers `[PARALLEL: Track E, after P6.1]` · package: AIFeature
 ```

@@ -6,6 +6,10 @@ import Networking
 
 // WP-AUDIO-02 — a recovery answers the listener's LATEST instruction.
 //
+// Every failure below is expiry-shaped (`NSURLErrorBadServerResponse`, a URL
+// failure the server answered): since CL-084 a connectivity code no longer
+// reaches the refetch at all.
+//
 // `handleItemFailure` has to STOP the transport (a failed segment does not stop
 // the segments queued behind it) without destroying what the listener asked for,
 // so the stop it makes is `suspendTransport()`: the transport request is cleared
@@ -64,7 +68,7 @@ struct AudioRecoveryIntentTests {
         #expect(await player.isPlaybackRequestedForTest == false)
 
         await repository.armGate()
-        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: failure) }
 
         // Hold the test inside the window: the refetch is in flight and
@@ -139,7 +143,7 @@ struct AudioRecoveryIntentTests {
         #expect(await AudioTransportFixtures.awaitRate(1, on: player), "playback never started")
 
         await repository.armGate()
-        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: failure) }
 
         var turns = 0
@@ -224,7 +228,7 @@ struct AudioRecoveryIntentTests {
         await player.seek(to: 20)
 
         await repository.armGate()
-        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: failure) }
 
         // Hold inside the window. Bounded so a gate that never opens FAILS the
@@ -293,7 +297,7 @@ struct AudioRecoveryIntentTests {
 
         await player.play()
         await repository.armGate()
-        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: expiry) }
 
         var turns = 0
@@ -376,7 +380,7 @@ struct AudioRecoveryIntentTests {
 
         await player.play()
         await repository.armGate()
-        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: expiry) }
 
         var turns = 0
@@ -474,7 +478,7 @@ struct AudioRecoveryIntentTests {
 
         await player.play()
         await repository.armGate()
-        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let expiry = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: expiry) }
 
         var turns = 0

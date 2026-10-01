@@ -12,40 +12,8 @@ extension AudioPlayer {
     // to the expiry recovery: both are things this actor does in reaction to an
     // `AVPlayerItem` notification, and both re-enter the repository.
 
-    /// Prefetches the next chapter's plan so auto-advance is seamless.
-    /// Called by ``AudioPlayerModel`` after the current chapter loads successfully.
-    ///
-    /// The download owner is asked first, on the same rule as `loadChapter`
-    /// (WP-AUDIO-OFFLINE-01): a listener who downloaded a book and went out of
-    /// range must keep listening ACROSS the chapter boundary, and the fetch
-    /// below cannot answer there. Without it a downloaded book played exactly
-    /// one chapter offline and then stopped.
-    public func prefetchNextChapter() async {
-        guard acceptsSessionWork, let plan else { return }
-        let generation = lifecycleGeneration
-        let next = plan.chapterNumber + 1
-        let availability = await downloadedAudio(bookId: plan.bookId, chapterNumber: next)
-        guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-        if case .playable(let downloaded) = availability {
-            nextChapterPlan = downloaded.plan
-            nextChapterMediaTypes = downloaded.mediaTypes
-            return
-        }
-        do {
-            let fetchedPlan = try await remoteRepository.fetchPlan(
-                bookId: plan.bookId,
-                chapterNumber: next
-            )
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-            nextChapterPlan = fetchedPlan
-            nextChapterMediaTypes = [:]
-        } catch {
-            if generation == lifecycleGeneration {
-                nextChapterPlan = nil
-                nextChapterMediaTypes = [:]
-            }
-        }
-    }
+    // `prefetchNextChapter()` lives in `AudioPlayer+BillableFetch.swift`,
+    // gated on real listening and capped (CL-083).
 
     func handleChapterEnd() async {
         guard acceptsSessionWork, !chapterEndReported else { return }
@@ -60,7 +28,7 @@ extension AudioPlayer {
         // advance began announcing playback (below) the lock screen reported a
         // chapter they had asked the app not to start.
         guard sleepTimerOption != .endOfChapter else {
-            pause()
+            endPlaybackWithNothingQueued()
             return
         }
 
@@ -75,6 +43,7 @@ extension AudioPlayer {
             chapterEndReported = false
             let hints = next.segments.map { $0.durationSeconds ?? 60.0 }
             timeline = AudioTimeline(durations: hints)
+            currentGlobalTime = 0 // the finished chapter's end must not earn the next prefetch (CL-083)
             await rebuildQueue(from: 0, localOffset: 0)
             guard generation == lifecycleGeneration, acceptsSessionWork else { return }
             emit(.planLoaded(next, timeline))
@@ -88,7 +57,7 @@ extension AudioPlayer {
             // Schedule next-next prefetch so the chain continues.
             Task { await self.prefetchNextChapter() }
         } else {
-            pause()
+            endPlaybackWithNothingQueued()
         }
     }
 
@@ -97,7 +66,7 @@ extension AudioPlayer {
     // Relocated here from `AudioPlayer.swift` (which is at its 600-line budget)
     // because it IS repository work: a failed item is answered by refetching the
     // plan through the same repository this file already owns, next to the
-    // `isLikelyExpiry` classifier it depends on. Behaviour is unchanged.
+    // `isLikelyExpiry` classifier it depends on. CL-084 changed who reaches it (see below).
 
     /// Releases a recovery that a session boundary left suspended.
     ///
@@ -158,10 +127,29 @@ extension AudioPlayer {
             return
         }
 
+        // A lost connection is not an expired URL (CL-084). A refetch cannot
+        // reach the server either, and `?mode=plan` is billable, so it goes to
+        // the offline phase the load path already uses, with ZERO plan GETs —
+        // unless the plan's own `expiresAt` has passed, in which case the URLs
+        // are dead whatever the link is doing and a refetch is the only remedy.
+        let planExpired = plan?.expiresAt.map { now() >= $0 } ?? false
+        if let connectivity = connectivityFailure(in: error), !planExpired {
+            await reportConnectivityLoss(connectivity)
+            return
+        }
         // Detect likely presigned-URL expiry (HTTP 403 surfaces as a URL error).
-        guard isLikelyExpiry(error) else {
+        guard planExpired || isLikelyExpiry(error) else {
             pause()
             emit(.error(error?.localizedDescription ?? "Playback failed"))
+            return
+        }
+        // The refetch is an AUTOMATIC plan GET: at most one per chapter per 60 s,
+        // and none after one has failed (CL-083, CL-084). Refused, the failure
+        // is surfaced rather than retried.
+        let capKey = AudioPlanFetchCap.Key(bookId: currentBookId, chapterNumber: currentChapterNumber)
+        guard planFetchCap.admitAutomatic(capKey, at: now()) else {
+            pause()
+            emit(.failed(.error(Self.refreshFailedMessage)))
             return
         }
 
@@ -183,8 +171,8 @@ extension AudioPlayer {
         // screen the same — but the failed segment does NOT stop the segments
         // queued behind it, and the refetch below is a network round trip. This
         // used to emit and then block on that fetch having touched neither
-        // `AVQueuePlayer` nor the playback state: `isLikelyExpiry` accepts any
-        // `NSURLErrorDomain` error, so a dropped connection on segment 3 left
+        // `AVQueuePlayer` nor the playback state: `isLikelyExpiry` then accepted
+        // any `NSURLErrorDomain` error, so a dropped connection on segment 3 left
         // segment 4 audible for the whole refetch — tens of seconds against a
         // dead link — while the app showed "Reconnecting…" with a play glyph,
         // the lock screen reported rate 0, and every second of that real
@@ -288,9 +276,69 @@ extension AudioPlayer {
             // rebuild the queue, and announcing a terminal failure over a
             // running `AVQueuePlayer` would leave audio playing with no
             // transport anywhere in the app to stop it.
+            //
+            // No further automatic refetch for this chapter until the listener
+            // asks, and no raw `localizedDescription` on screen (CL-084). The
+            // phase is settled FIRST, so nothing can land between the stop and
+            // the announcement that relies on it.
+            planFetchCap.exhaust(capKey)
+            let phase = await refreshFailurePhase(for: error)
+            guard generation == lifecycleGeneration, acceptsSessionWork, !Task.isCancelled else {
+                return
+            }
             pause()
-            emit(.error("Could not refresh audio: \(error.localizedDescription)"))
+            emit(.failed(phase))
         }
+    }
+
+    /// The one line a refresh that could not be made is shown as.
+    static let refreshFailedMessage = "Couldn't refresh this audio. Try again."
+
+    /// The phase a failed refresh lands in: an offline phase when the device
+    /// could not reach the server — saying what the download owner knows about
+    /// this chapter — and a plain, actionable failure otherwise.
+    private func refreshFailurePhase(for error: any Error) async -> AudioPlayerPhase {
+        guard AudioPlayerPhase.isConnectivityFailure(error) else {
+            return .error(Self.refreshFailedMessage)
+        }
+        let availability = await downloadedAudio(
+            bookId: currentBookId, chapterNumber: currentChapterNumber
+        )
+        return AudioPlayerPhase.forFailure(
+            AudioChapterLoadFailure(underlying: error, absence: availability.absence)
+        )
+    }
+
+    /// Ends a streamed chapter whose link went away, in the offline phase the
+    /// download owner's answer selects — the same three a failed START uses
+    /// (`AudioPlayerPhase.forFailure`). Stop first, announce second, as every
+    /// terminal answer in this file does.
+    private func reportConnectivityLoss(_ error: URLError) async {
+        pause()
+        let generation = lifecycleGeneration
+        let availability = await downloadedAudio(
+            bookId: currentBookId, chapterNumber: currentChapterNumber
+        )
+        guard acceptsSessionWork, generation == lifecycleGeneration else { return }
+        // A play made while the download owner answered is stopped again: the
+        // announcement below is a claim that nothing is audible.
+        if isPlaybackRequested { pause() }
+        emit(.failed(AudioPlayerPhase.forFailure(
+            AudioChapterLoadFailure(underlying: error, absence: availability.absence)
+        )))
+    }
+
+    /// The connectivity failure an item failed with — directly, or as the URL
+    /// error AVFoundation wraps under `NSUnderlyingErrorKey` — classified by the
+    /// same rule as a failed load (``AudioPlayerPhase/isConnectivityFailure(_:)``).
+    func connectivityFailure(in error: NSError?) -> URLError? {
+        guard let error else { return nil }
+        for candidate in [error, error.userInfo[NSUnderlyingErrorKey] as? NSError] {
+            guard let candidate, candidate.domain == NSURLErrorDomain else { continue }
+            let urlError = URLError(URLError.Code(rawValue: candidate.code))
+            if AudioPlayerPhase.isConnectivityFailure(urlError) { return urlError }
+        }
+        return nil
     }
     /// Whether the queue is playing files this device already holds.
     ///
@@ -327,8 +375,9 @@ extension AudioPlayer {
     // has been removed, together with the `AudioRepository.downloadSegment` it
     // was the only caller of. It had no caller in production (AGENTS §3), and it
     // wrote audio assets into storage owned by `DownloadManager` — the single
-    // owner that enforces the storage cap, LRU eviction, the Wi-Fi-only policy
-    // and the records the Settings storage figure is computed from. Files
+    // owner that enforces the storage cap, its oldest-completed-first eviction,
+    // the Wi-Fi-only policy and the records the Settings storage figure is
+    // computed from. Files
     // written around that owner cannot be counted, evicted or deleted by it.
     //
     // Playing what that owner downloaded is closed by WP-AUDIO-OFFLINE-01, and
@@ -406,13 +455,17 @@ extension AudioPlayer {
     }
 
     /// Heuristic: is this error likely a presigned URL expiry (HTTP 403)?
+    ///
+    /// A URL-loading failure, directly or underneath AVFoundation's wrapper —
+    /// but never a CONNECTIVITY one (CL-084): a device that cannot reach the
+    /// network has not been told its URL expired, and a refetch could not reach
+    /// the server anyway.
     func isLikelyExpiry(_ error: NSError?) -> Bool {
-        guard let error else { return false }
-        let ns = error as NSError
-        if ns.domain == NSURLErrorDomain {
+        guard let error, connectivityFailure(in: error) == nil else { return false }
+        if error.domain == NSURLErrorDomain {
             return true
         }
-        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError,
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError,
            underlying.domain == NSURLErrorDomain {
             return true
         }
@@ -459,6 +512,11 @@ extension AudioPlayer {
     ) async throws {
         guard acceptsSessionWork else { throw CancellationError() }
         let generation = lifecycleGeneration
+        // Every caller is an explicit request (Listen, Try again), which is the
+        // one thing allowed past the automatic cap (CL-083).
+        planFetchCap.noteExplicitRequest(
+            AudioPlanFetchCap.Key(bookId: bookId, chapterNumber: chapterNumber)
+        )
         currentBookId = bookId
         currentChapterNumber = chapterNumber
         self.offlineDirectory = offlineDirectory
@@ -518,7 +576,8 @@ extension AudioPlayer {
         // Build timeline from server hints (updated with real durations as assets load).
         let hints = newPlan.segments.map { $0.durationSeconds ?? 60.0 }
         timeline = AudioTimeline(durations: hints)
-
+        // A new plan starts at 0 (then `startAt`), never at the previous plan's position (CL-083).
+        currentGlobalTime = 0
         await rebuildQueue(from: 0, localOffset: 0)
         guard acceptsSessionWork else { return }
 

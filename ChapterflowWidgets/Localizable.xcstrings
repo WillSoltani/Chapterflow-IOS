@@ -271,6 +271,46 @@
         }
       }
     },
+    "Narration paused, %lld percent through %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration paused, %1$lld percent through %2$@"
+          }
+        }
+      }
+    },
+    "Narration paused: %@, chapter %lld, %lld percent through" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration paused: %1$@, chapter %2$lld, %3$lld percent through"
+          }
+        }
+      }
+    },
+    "Narration playing, %lld percent through %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration playing, %1$lld percent through %2$@"
+          }
+        }
+      }
+    },
+    "Narration playing: %@, chapter %lld, %lld percent through" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration playing: %1$@, chapter %2$lld, %3$lld percent through"
+          }
+        }
+      }
+    },
     "No reviews due" : {
       "localizations" : {
         "en" : {
@@ -447,6 +487,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading"
+          }
+        }
+      }
+    },
+    "Reading %@, chapter %lld, %lld percent through" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading %1$@, chapter %2$lld, %3$lld percent through"
           }
         }
       }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AIFeature
 import Models
 import Persistence
 import ReaderFeature
@@ -38,9 +39,19 @@ struct QuizContext: Identifiable {
 ///
 /// Presented as a `.fullScreenCover` from `AppRootView` so that it sits on
 /// top of the tab shell without disturbing the library navigation stack.
+///
+/// It also carries narration (CL-021): a Listen control for the chapter on
+/// screen and an in-reader transport. The cover hides the root mini-player, so
+/// without its own transport a listener who started a chapter here could not
+/// see, pause or stop it until they left the reader.
 struct ReadingFlowView: View {
     @State private var readerModel: ReaderModel
     @State private var quizContext: QuizContext?
+    /// Inherited from `AppRootView`, which injects the account scope's player
+    /// ABOVE the `.fullScreenCover` that builds this view. Optional so a host
+    /// without a player (a preview) offers no narration rather than crashing.
+    @Environment(AudioPlayerModel.self) private var audioPlayer: AudioPlayerModel?
+    @State private var narrationNeedsPro = false
 
     private let quizRepository: any QuizRepository
     private let workPermit: SessionWorkPermit
@@ -94,6 +105,7 @@ struct ReadingFlowView: View {
                         }
                         .accessibilityLabel("Close reader")
                     }
+                    ToolbarItem(placement: .topBarTrailing) { listenControl }
                     #else
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") {
@@ -101,8 +113,10 @@ struct ReadingFlowView: View {
                         }
                         .accessibilityLabel("Close reader")
                     }
+                    ToolbarItem(placement: .primaryAction) { listenControl }
                     #endif
                 }
+                .safeAreaInset(edge: .bottom) { narrationTransport }
         }
         .sheet(item: $quizContext) { ctx in
             QuizView(
@@ -120,6 +134,15 @@ struct ReadingFlowView: View {
         }
         .task {
             wireQuizCTA()
+            wireNarrationEntry()
+        }
+        // The entitlement is refreshed after the reader may already be open, so
+        // the chapter-end Listen follows the predicate rather than a snapshot.
+        .onChange(of: audioPlayer?.offersListen) { wireNarrationEntry() }
+        .alert("Narration needs ChapterFlow Pro", isPresented: $narrationNeedsPro) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Listening to chapters is part of ChapterFlow Pro.")
         }
         // Advertise the reading session for Continuity Handoff.
         // Sets webpageURL so non-iOS devices (e.g. Mac without the app) can open
@@ -155,5 +178,85 @@ struct ReadingFlowView: View {
                 toneKey: controls.selectedTone
             )
         }
+    }
+
+    // MARK: - Narration (CL-021)
+    //
+    // Everything that connects this reader to narration is below, so a later
+    // rewiring of this host (W3-READER-LOOP) moves one block. Both Listen
+    // controls — the toolbar's and `ChapterEndCTA`'s (`ReaderModel.onListen`) —
+    // go through ``startNarration(of:with:onNeedsPro:)`` and therefore through
+    // `AudioPlayerModel.play(bookId:chapterNumber:…)`, and both are offered by
+    // one predicate, `AudioPlayerModel.offersListen` (invariant 12).
+
+    /// The toolbar's Listen control, offered only when narration is.
+    @ViewBuilder
+    private var listenControl: some View {
+        if let audioPlayer, audioPlayer.offersListen {
+            Button {
+                Self.startNarration(of: readerModel, with: audioPlayer) { narrationNeedsPro = true }
+            } label: {
+                Label("Listen", systemImage: "headphones")
+            }
+            .accessibilityLabel("Listen to this chapter")
+            .accessibilityIdentifier("reader.listen")
+        }
+    }
+
+    /// The in-reader transport: the same mini-player the tab shell shows, which
+    /// the cover hides. It appears whenever the player is not idle — loading,
+    /// playing, paused or failed — and opens Now Playing when tapped.
+    @ViewBuilder
+    private var narrationTransport: some View {
+        if let audioPlayer {
+            MiniPlayerBar()
+                .environment(audioPlayer)
+                .accessibilityIdentifier("reader.audioTransport")
+        }
+    }
+
+    @MainActor
+    private func wireNarrationEntry() {
+        Self.wireNarration(readerModel: readerModel, audio: audioPlayer) { narrationNeedsPro = true }
+    }
+
+    /// Assigns `ReaderModel.onListen` when narration is offered, and withdraws
+    /// it when it is not, so `ChapterEndCTA` draws Listen exactly when the
+    /// toolbar does. An unconfirmed entitlement is not Pro: nothing is offered.
+    @MainActor
+    static func wireNarration(
+        readerModel: ReaderModel,
+        audio: AudioPlayerModel?,
+        onNeedsPro: @escaping @MainActor () -> Void
+    ) {
+        guard let audio, audio.offersListen else {
+            readerModel.onListen = nil
+            return
+        }
+        readerModel.onListen = { [weak readerModel, weak audio] in
+            guard let readerModel, let audio else { return }
+            startNarration(of: readerModel, with: audio, onNeedsPro: onNeedsPro)
+        }
+    }
+
+    /// Starts narration of the chapter on screen — read when tapped, so a
+    /// reader that moved on to the next chapter narrates that one.
+    ///
+    /// Re-asks the predicate: a control drawn a moment before the entitlement
+    /// changed must not send a billable plan request the server will refuse,
+    /// and must say why instead of failing with a generic error (invariant 11).
+    @MainActor
+    static func startNarration(
+        of readerModel: ReaderModel,
+        with audio: AudioPlayerModel,
+        onNeedsPro: @escaping @MainActor () -> Void
+    ) {
+        guard audio.offersListen else {
+            onNeedsPro()
+            return
+        }
+        let bookId = readerModel.bookId
+        let chapterNumber = readerModel.chapterNumber
+        Task { await audio.play(bookId: bookId, chapterNumber: chapterNumber) }
     }
 }

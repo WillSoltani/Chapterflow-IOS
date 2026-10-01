@@ -24,6 +24,7 @@
 		395D4114A7DCE61D8B617E05 /* ContinueReadingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9D4C311CC0366A2B5B4008 /* ContinueReadingWidget.swift */; };
 		3A1095CD2CCE676D593CE128 /* NextReviewWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61F7E717429A35DF5B29CCE /* NextReviewWidget.swift */; };
 		3B0A5EA357FF70603E67E49D /* ChapterFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA9CA550E375E3A7D380397 /* ChapterFlowUITests.swift */; };
+		41FDC481E2BCF3F63C50824B /* AudioListenJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54770C84DA5B73718457D6D2 /* AudioListenJourneyTests.swift */; };
 		446C5C647E6327449032ABB3 /* AccessibilityExactnessSelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFA937C8280D867B7E0BE6FC /* AccessibilityExactnessSelfTests.swift */; };
 		4EE68ABF407384BBC9B87569 /* PurchaseFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C8556826731B4C5B553BC9 /* PurchaseFlowTests.swift */; };
 		4EE9AB6303D702E3B0C8E059 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = DD1A92E410D3B0C50678EB25 /* Localizable.xcstrings */; };
@@ -35,6 +36,7 @@
 		671BA25E4FCCEFEDBEDCC8B6 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111BC7D197913B6E7385DAAB /* JourneyTestCase.swift */; };
 		672130A2E2A1DC9408EA8269 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01BF66985E4B1ED2CC4984CF /* Foundation.framework */; };
 		6AC86007FC11CFC4EF060487 /* ReadingSessionLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20B11F247829B40CD01C223C /* ReadingSessionLiveActivity.swift */; };
+		6BB7A7128A14C9F9B766A59C /* JourneyRobot+Audio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F7A49024741F35E125A058B /* JourneyRobot+Audio.swift */; };
 		722B1BC219CE90F9818CF60D /* NotificationContent.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 050A996D551F59F957401E6D /* NotificationContent.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		72F48B3486D36A62CBAA775C /* AttachmentBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA027BFD0C054E6CFEC8BC3E /* AttachmentBuilder.swift */; };
 		77F92C65EC6E21D53C989A4A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D508754251CADA755D8511E4 /* PrivacyInfo.xcprivacy */; };
@@ -187,6 +189,7 @@
 		20B11F247829B40CD01C223C /* ReadingSessionLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReadingSessionLiveActivity.swift; sourceTree = "<group>"; };
 		26082514239A718C2667AA14 /* ReviewLoopJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewLoopJourneyTests.swift; sourceTree = "<group>"; };
 		265E98A1D657A0C95A2D2865 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2F7A49024741F35E125A058B /* JourneyRobot+Audio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "JourneyRobot+Audio.swift"; sourceTree = "<group>"; };
 		33426492B51196D1655C7F9B /* AudioPlaybackIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioPlaybackIntents.swift; sourceTree = "<group>"; };
 		3439D5BFE5F7A771123B64FD /* StreakWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StreakWidget.swift; sourceTree = "<group>"; };
 		344F580FA2AB47E35D5426C3 /* SignInFlowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignInFlowTests.swift; sourceTree = "<group>"; };
@@ -198,6 +201,7 @@
 		4DCF192CB7B14D42D2B19DBE /* NotificationViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
 		50201F458B59EA20905B6310 /* JourneyRobot+Reader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "JourneyRobot+Reader.swift"; sourceTree = "<group>"; };
 		52EFD099E026B2AE09252632 /* ChapterFlowUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChapterFlowUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		54770C84DA5B73718457D6D2 /* AudioListenJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioListenJourneyTests.swift; sourceTree = "<group>"; };
 		62337D48E2C6D11D9DD20D70 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = SDKROOT; };
 		6B34E064E0875E6F8255A32B /* ShareView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareView.swift; sourceTree = "<group>"; };
 		6B3BA729B61E00BBCA98E5D2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -359,6 +363,8 @@
 				001354957FF85052D7C07A92 /* FirstRunJourneyTests.swift */,
 				6B7103E2F8CE1475013D4814 /* ReaderCraftJourneyTests.swift */,
 				116095EDD4D9CACBB2D21CFD /* ProfileEngagementJourneyTests.swift */,
+				54770C84DA5B73718457D6D2 /* AudioListenJourneyTests.swift */,
+				2F7A49024741F35E125A058B /* JourneyRobot+Audio.swift */,
 			);
 			name = Journeys;
 			path = Journeys;
@@ -851,6 +857,8 @@
 				2491DC7565B0F20AC5DC4B57 /* FirstRunJourneyTests.swift in Sources */,
 				ABFFF4BCC513DF25C24C8E6E /* ReaderCraftJourneyTests.swift in Sources */,
 				08FE75DFCF269A6D315080B3 /* ProfileEngagementJourneyTests.swift in Sources */,
+				41FDC481E2BCF3F63C50824B /* AudioListenJourneyTests.swift in Sources */,
+				6BB7A7128A14C9F9B766A59C /* JourneyRobot+Audio.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

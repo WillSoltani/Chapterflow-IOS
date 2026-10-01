@@ -445,9 +445,10 @@ public struct SettingsView: View {
                         Label("Downloads", systemImage: "arrow.down.circle")
                             .foregroundStyle(Color.cfLabel)
                         Spacer()
-                        if model.totalDownloadBytes > 0 {
+                        // Only a measured figure is shown (CL-089).
+                        if let total = model.downloadsInventory.totalBytes, total > 0 {
                             Text(ByteCountFormatter.string(
-                                fromByteCount: model.totalDownloadBytes,
+                                fromByteCount: total,
                                 countStyle: .file
                             ))
                             .font(.cfCaption)
@@ -456,6 +457,11 @@ public struct SettingsView: View {
                     }
                 }
                 .accessibilityLabel("Downloads settings")
+                if model.downloadsInventory == .unavailable {
+                    DownloadsUnreadableRow(isRetrying: false) {
+                        Task { await model.reloadDownloads() }
+                    }
+                }
             }
         }
     }

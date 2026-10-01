@@ -65,6 +65,11 @@ extension AudioPlayer {
     ///   millisecond it is handed, and it is worth nothing if the caller starts
     ///   the wall clock regardless — which is precisely what the Listen entry
     ///   point used to do.
+    /// Whether ``play()`` would be accepted right now: a plan is loaded and the
+    /// queue still holds an item. Lets the model decline to take the audio
+    /// session for a play that would be refused (CL-020).
+    var hasPlayableQueue: Bool { plan != nil && player.currentItem != nil }
+
     @discardableResult
     public func play() -> Bool {
         guard acceptsSessionWork else { return false }
@@ -92,6 +97,21 @@ extension AudioPlayer {
         isPlaybackRequested = false
         player.pause()
         emit(.playingChanged(false))
+    }
+
+    /// Answers a media-services reset: stops at the listener's word, then
+    /// rebuilds the queue from FRESH items at the same position.
+    ///
+    /// After a reset every `AVPlayerItem` this actor built belongs to a media
+    /// server that no longer exists, so the queue would play nothing. Rebuilding
+    /// it here — without playing — is what lets the listener's next tap work
+    /// (CL-085). Intent is withdrawn by the `pause()`: nothing resumes on its own.
+    public func rebuildAfterMediaServicesReset() async {
+        guard acceptsSessionWork else { return }
+        pause()
+        guard plan != nil else { return }
+        let (segment, localOffset) = timeline.position(at: currentGlobalTime)
+        await rebuildQueue(from: segment, localOffset: localOffset)
     }
 
     // MARK: - Transport, without touching intent
@@ -159,6 +179,7 @@ extension AudioPlayer {
     /// ``AudioPlayerModel/play(bookId:chapterNumber:offlineDirectory:startAt:)``).
     func rebuildQueue(from segmentStartIndex: Int, localOffset: Double) async {
         guard acceptsSessionWork, let plan else { return }
+        queueRebuildsForTest += 1
 
         suspendTransport()
         player.removeAllItems()

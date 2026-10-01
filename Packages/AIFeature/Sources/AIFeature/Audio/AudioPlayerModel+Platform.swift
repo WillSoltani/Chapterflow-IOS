@@ -9,94 +9,24 @@ import UIKit
 
 @MainActor
 extension AudioPlayerModel {
-    func setupAudioSession() {
-        #if canImport(UIKit)
-        do {
-            try AVAudioSession.sharedInstance().setCategory(
-                .playback,
-                mode: .spokenAudio,
-                options: []
-            )
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            // Non-fatal: audio still works without background-session optimization.
-        }
-        #endif
-    }
-
     // MARK: - Interruption, route, media-services reset, backgrounding
     //
     // Every registration below is balanced: each loop is owned by exactly one
     // retained task, and both boundary paths in `AudioPlayerModel` cancel and
-    // clear all four before the model is released (AMEND-AUDIO-02: the PR #105
+    // clear all of them before the model is released (AMEND-AUDIO-02: the PR #105
     // class of defect is an observer that outlives its owner). Nothing here
     // crosses an isolation boundary with a non-`Sendable` value: the loops run
     // on the main actor and read only the notification's scalar user-info keys.
+    //
+    // The audio session is not set up here any more. It is taken on the first
+    // accepted play and given back when nothing is left to play (CL-020), and
+    // its interruption, route-change and media-reset events are applied by
+    // `AudioPlayerModel+AudioSession.swift` from the session seam's stream, where
+    // the host lane executes them (CL-085).
 
     func setupInterruptionObservers() {
+        observeAudioSessionEvents()
         #if canImport(UIKit)
-        // Interruptions (phone calls etc.)
-        interruptionTask = Task { [weak self] in
-            for await notification in NotificationCenter.default.notifications(
-                named: AVAudioSession.interruptionNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                guard let info = notification.userInfo,
-                      let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      let type = AVAudioSession.InterruptionType(rawValue: typeValue)
-                else { continue }
-
-                if type == .began {
-                    // The actor's `pause()` emits `.playingChanged(false)`, which
-                    // is what parks the accrual — a call must not be billed as
-                    // listening.
-                    await self.player.pause()
-                } else if type == .ended {
-                    let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                    let opts = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                    if opts.contains(.shouldResume) {
-                        // Reactivate the session first: after an interruption the
-                        // category is still ours but the session is inactive, and
-                        // `play()` into an inactive session is silence the model
-                        // would otherwise count as playback.
-                        self.setupAudioSession()
-                        await self.player.play()
-                    }
-                }
-            }
-        }
-
-        // Route changes (headphones unplugged → pause)
-        routeChangeTask = Task { [weak self] in
-            for await notification in NotificationCenter.default.notifications(
-                named: AVAudioSession.routeChangeNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                guard let info = notification.userInfo,
-                      let reasonValue = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
-                else { continue }
-
-                if reason == .oldDeviceUnavailable {
-                    await self.player.pause()
-                }
-            }
-        }
-
-        // Media services were reset: every audio object is invalid. Anything
-        // that claims to be playing after this is a lie, and time measured
-        // against it would be invented — so stop, tell the truth, and rebuild
-        // the session so the user's next tap works.
-        mediaResetTask = Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(
-                named: AVAudioSession.mediaServicesWereResetNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                await self.player.pause()
-                self.setupAudioSession()
-            }
-        }
-
         // Every lifecycle transition after which this process may not run again.
         // Playback CONTINUES across them (this is background audio), so the
         // accrual keeps measuring — but whatever is measured and unaccepted is
@@ -175,9 +105,16 @@ extension AudioPlayerModel {
 
         #if canImport(UIKit)
         if let artwork = makeArtworkImage(emoji: plan.coverEmoji, colorHex: plan.coverColor) {
+            // `@Sendable`, and that is load-bearing: MediaPlayer calls this
+            // handler on its own queue (`_onQueue_pushNowPlayingInfoAndRetry`).
+            // Written as a plain closure inside this `@MainActor` extension it
+            // was inferred main-actor isolated, and the Swift 6 runtime check
+            // trapped (SIGTRAP in `dispatch_assert_queue`) the first time a
+            // plan loaded — measured in the XCUI Listen journey. It only hands
+            // back an image rendered above, on the main actor.
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
                 boundsSize: CGSize(width: 600, height: 600)
-            ) { _ in artwork }
+            ) { @Sendable _ in artwork }
         }
         #endif
 
@@ -206,7 +143,8 @@ extension AudioPlayerModel {
             guard let self else { return .commandFailed }
             Task { @MainActor [weak self] in
                 guard let self, self.acceptsSessionWork else { return }
-                await self.player.play()
+                // Through the session rule, like every other play (CL-020).
+                await self.resumePlayback()
             }
             return .success
         }

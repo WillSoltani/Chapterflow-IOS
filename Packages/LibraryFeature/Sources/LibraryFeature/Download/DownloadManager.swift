@@ -21,7 +21,8 @@ struct DownloadManagerLifecycleSnapshot: Sendable, Equatable {
 
 /// An actor that manages book downloads: fetches manifests, chapters, quizzes,
 /// and audio segments; stores them in SwiftData / FileStore; tracks progress via
-/// `AsyncStream`; and enforces a configurable storage cap with LRU eviction.
+/// `AsyncStream`; and enforces a configurable storage cap by evicting the
+/// oldest-COMPLETED downloads first (by `completedAt`, not by last use).
 ///
 /// It is the single owner of download truth for one account. Every inventory
 /// read reconciles the durable records against the file store first, so no
@@ -62,12 +63,27 @@ public actor DownloadManager: DownloadInfoProviding {
     let preferences: AppPreferences
     private let workPermit: SessionWorkPermit
     let segmentSession: any SegmentDownloading
-    /// Whether the device is on Wi-Fi right now.
+    /// Whether a Wi-Fi-only transfer may start on the current path
+    /// (``DownloadNetworkPolicy``: satisfied, Wi-Fi, not expensive).
     ///
     /// Injected rather than read from the OS inside the transfer, so the
     /// Wi-Fi-only refusal — a failure users really hit, on cellular, before any
     /// durable record exists — is reachable from a test.
-    let isOnWifi: @Sendable () -> Bool
+    let isOnWifi: @Sendable () async -> Bool
+    /// Bytes the device can still take for this account's downloads, or `nil`
+    /// when that cannot be read (then nothing is refused on it).
+    let availableCapacity: @Sendable () -> Int64?
+    /// The book the audio player holds right now, which eviction never takes
+    /// (CL-088). Set when the account's scope activates.
+    var audioHeldBook: (@MainActor @Sendable () -> String?)?
+    /// Whether the scope activated this manager, so a resume re-claims its
+    /// background events and a pause lets them wait (CL-023).
+    var isClaimingBackgroundEvents = false
+    /// A store failure a test stands in for, thrown where the inventory is
+    /// read: SwiftData gives an in-memory store no way to fail on demand.
+    private(set) var inventoryReadFault: (any Error)?
+
+    func failInventoryReadsForTesting(with error: (any Error)?) { inventoryReadFault = error }
     private let downloadOperation: DownloadOperation?
     private let beforeDeleteCommit: (@Sendable () async -> Void)?
     private let deleteCommitObserver: (@Sendable () -> Void)?
@@ -98,7 +114,8 @@ public actor DownloadManager: DownloadInfoProviding {
         workPermit: SessionWorkPermit = SessionWorkPermit()
     ) {
         let segmentSession = SegmentDownloadSession(
-            accountNamespace: resources.storageNamespace
+            accountNamespace: resources.storageNamespace,
+            landingStore: resources.downloadFileStore
         )
         self.container = resources.controller.container
         self.fileStore = resources.downloadFileStore
@@ -106,7 +123,9 @@ public actor DownloadManager: DownloadInfoProviding {
         self.preferences = preferences
         self.workPermit = workPermit
         self.segmentSession = segmentSession
-        self.isOnWifi = { NetworkReachability.isOnWifi() }
+        self.isOnWifi = { await DownloadPathMonitor.permitsWifiOnlyTransfer() }
+        let fileStore = resources.downloadFileStore
+        self.availableCapacity = { Self.deviceCapacity(of: fileStore) }
         self.downloadOperation = nil
         self.beforeDeleteCommit = nil
         self.deleteCommitObserver = nil
@@ -122,7 +141,8 @@ public actor DownloadManager: DownloadInfoProviding {
         beforeDeleteCommit: (@Sendable () async -> Void)? = nil,
         deleteCommitObserver: (@Sendable () -> Void)? = nil,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
-        isOnWifi: @escaping @Sendable () -> Bool = { NetworkReachability.isOnWifi() }
+        isOnWifi: @escaping @Sendable () async -> Bool = { await DownloadPathMonitor.permitsWifiOnlyTransfer() },
+        availableCapacity: (@Sendable () -> Int64?)? = nil
     ) {
         self.container = resources.controller.container
         self.fileStore = resources.downloadFileStore
@@ -130,6 +150,8 @@ public actor DownloadManager: DownloadInfoProviding {
         self.preferences = preferences
         self.segmentSession = segmentSession
         self.isOnWifi = isOnWifi
+        let fileStore = resources.downloadFileStore
+        self.availableCapacity = availableCapacity ?? { Self.deviceCapacity(of: fileStore) }
         self.downloadOperation = downloadOperation
         self.beforeDeleteCommit = beforeDeleteCommit
         self.deleteCommitObserver = deleteCommitObserver
@@ -150,6 +172,9 @@ public actor DownloadManager: DownloadInfoProviding {
         startedRunCounts[bookId] ?? 0
     }
 
+    /// Whether this book has a transfer run registered (eviction skips it).
+    func hasRun(bookId: String) -> Bool { runs[bookId] != nil }
+
     // MARK: - Account lifetime
 
     /// Cancels and awaits every tracked download while continuing to accept future work.
@@ -163,6 +188,7 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState == .active else { return }
         lifecycleState = .paused
         workPermit.quiesce()
+        BackgroundURLSessionEvents.shared.unregister(identifier: backgroundSessionIdentifier)
         await cancelAndAwaitActiveTasks(invalidateSegmentSession: false)
     }
 
@@ -171,6 +197,7 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState == .paused else { return }
         workPermit.resume()
         lifecycleState = .active
+        if isClaimingBackgroundEvents { claimBackgroundEvents() }
     }
 
     /// Permanently invalidates this account manager and rejects all future work.
@@ -178,6 +205,7 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState != .invalidated else { return }
         lifecycleState = .invalidated
         workPermit.invalidate()
+        BackgroundURLSessionEvents.shared.unregister(identifier: backgroundSessionIdentifier)
         await cancelAndAwaitActiveTasks(invalidateSegmentSession: true)
     }
 
@@ -379,12 +407,24 @@ public actor DownloadManager: DownloadInfoProviding {
     /// and manifest round trip a running transfer has nothing durable behind it,
     /// and a screen re-reading state in that window must not be told the book is
     /// not downloading.
+    ///
+    /// A manager that is not active, or a store that cannot be read, answers
+    /// `unavailable` — never `notDownloaded`, which would offer a download of a
+    /// book that may already be on the device (CL-089).
     public func downloadAvailability(bookId: String, userId: String) async -> DownloadAvailability {
-        guard lifecycleState == .active else { return .notDownloaded }
+        guard lifecycleState == .active else { return .unavailable }
+        await adoptLandedSegments(userId: userId)
         let bg = BackgroundStore(modelContainer: container)
-        let reconciled = try? await bg.reconcileDownload(
-            bookId: bookId, userId: userId, fileStore: fileStore
-        )
+        let reconciled: VerifiedDownload?
+        do {
+            if let inventoryReadFault { throw inventoryReadFault }
+            reconciled = try await bg.reconcileDownload(
+                bookId: bookId, userId: userId, fileStore: fileStore
+            )
+        } catch {
+            logger.error("Download state for \(bookId) could not be read: \(error.localizedDescription)")
+            return .unavailable
+        }
 
         // A run that already published its outcome is not in progress; its
         // durable record carries the truth and is read below.
@@ -394,7 +434,7 @@ public actor DownloadManager: DownloadInfoProviding {
             return .inProgress(fraction: last.fractionCompleted)
         }
 
-        guard let record = reconciled ?? nil else { return .notDownloaded }
+        guard let record = reconciled else { return .notDownloaded }
 
         switch record.status {
         case .downloaded:
@@ -525,65 +565,6 @@ public actor DownloadManager: DownloadInfoProviding {
         } catch {
             context.rollback()
             throw error
-        }
-    }
-
-    // MARK: - Storage accounting + eviction
-
-    /// Enforces the storage cap by evicting the oldest settled downloads (LRU).
-    ///
-    /// Only downloads with no run of their own are candidates. Deleting a
-    /// download waits for that book's run to wind down, and this pass runs
-    /// INSIDE the run whose completion triggered it: evicting a book that still
-    /// owns a run would make one transfer wait on another — on itself, for the
-    /// book that just finished — and neither would ever return. The rule is
-    /// therefore structural rather than a special case for the current book.
-    ///
-    /// The book the user just downloaded is consequently not erased in the same
-    /// breath it was reported complete; a later pass, once its run is gone, can
-    /// evict it like any other. A cap smaller than a single book leaves that one
-    /// book over the cap.
-    public func enforceStorageCap(userId: String) async {
-        guard lifecycleState == .active else { return }
-        guard let limitBytes = await MainActor.run(body: { preferences.downloadStorageLimitBytes })
-        else { return }
-        let inventory = await verifiedInventory(userId: userId)
-        var remaining = inventory.reduce(Int64(0)) { $0 + $1.totalBytes }
-        guard remaining > limitBytes else { return }
-        let evictable = inventory
-            .filter { $0.status == .downloaded && runs[$0.bookId] == nil }
-            .sorted { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
-        for download in evictable {
-            guard remaining > limitBytes else { break }
-            let freed = download.totalBytes
-            try? await deleteBookDownload(bookId: download.bookId, userId: userId)
-            remaining -= freed
-            logger.info("Evicted \(download.bookId) (\(freed) bytes) — cap enforcement")
-        }
-    }
-}
-
-// MARK: - Download errors
-
-public enum DownloadError: LocalizedError, Sendable {
-    case wifiRequired
-    case inactive
-    case incomplete
-    /// The plan named audio with no source object, so nothing stored for it
-    /// could be shown to be that chapter's. Refused rather than filed under a
-    /// name that identifies nothing (see ``DownloadedSegmentIdentity``).
-    case unidentifiableAudio
-
-    public var errorDescription: String? {
-        switch self {
-        case .wifiRequired:
-            return "Download over Wi-Fi required. Connect to Wi-Fi or disable the Wi-Fi-only setting."
-        case .inactive:
-            return "Downloads are unavailable for this session."
-        case .incomplete:
-            return "This book did not finish downloading. Tap to resume where it stopped."
-        case .unidentifiableAudio:
-            return "Some of this book's audio could not be identified, so it was not saved for offline use."
         }
     }
 }

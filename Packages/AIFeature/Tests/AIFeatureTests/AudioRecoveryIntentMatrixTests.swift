@@ -64,7 +64,9 @@ struct AudioRecoveryIntentMatrixTests {
         #expect(await player.playbackIntentForTest == scenario.playingWhenTheAssetExpired)
 
         await repository.armGate()
-        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        // Expiry-shaped: a URL failure the server answered. A connectivity code
+        // no longer reaches the refetch at all (CL-084).
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
         let recovery = Task { await player.handleItemFailure(error: failure) }
 
         // Hold the test inside the window: the refetch is in flight and

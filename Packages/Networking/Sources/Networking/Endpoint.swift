@@ -503,10 +503,10 @@ public enum Endpoints {
     // MARK: - Audio narration
 
     /// `GET /book/books/{bookId}/chapters/{n}/audio?mode=plan` → the RAW
-    /// `AudioNarrationPlan` (audio/route.ts:549), NOT the `{ plan: … }` envelope
-    /// this doc used to claim and both consumers still decode — so the decode
-    /// fails: OPEN `audio-plan.get` [response_envelope] drift, fixed in `Models`.
-    /// Segments carry short-lived presigned URLs; re-fetch on expiry.
+    /// `AudioNarrationPlan` (audio/route.ts:549; no `{ plan }` envelope), which
+    /// both consumers decode directly (ledger `audio-plan.get`, closed). BILLABLE:
+    /// the route renders narration on demand, so automatic callers are capped.
+    /// Segment URLs are presigned and stop working at the plan's `expiresAt`.
     public static func getAudioPlan(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,

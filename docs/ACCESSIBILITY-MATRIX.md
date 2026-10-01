@@ -559,7 +559,7 @@ is on any lane; the revision it was last done at belongs in this section.
 | Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only — AX-02-F4) |
 | Quiz — server-graded result | submit | **NOT CERTIFIED at the revision this table binds to — see AX-02-F6, which is closed at `c936214`; closing a finding is not running the lane, so this row is re-measured by the next matrix run** |
 | Review — hub / question face / revealed face | Reviews tab with a due deck | populated, pre-reveal, post-reveal |
-| **Audio controls** | — | **NOT CERTIFIED — see AX-02-F2** |
+| **Audio controls** | Reader → Listen (Pro account) → in-reader transport → Now Playing → sleep timer, speed | **NOT CERTIFIED — see AX-02-F2 (the entry point exists; the reader cover does not yet receive the player)** |
 
 Every certified surface is captured at `UICTContentSizeCategoryL` and at
 `UICTContentSizeCategoryAccessibilityXXXL` (AX5).
@@ -607,23 +607,54 @@ having been surfaced late. **None of them is fixed here.**
   app actually presents (Home, Library catalog) and says so, rather than
   certifying `DiscoverView` in a preview and calling the product covered.
 
-### AX-02-F2 — the audio controls have no in-app entry point
+### AX-02-F2 — the audio controls have no reachable in-app entry point
 
 - **Surface:** audio controls (`MiniPlayerBar`, `NowPlayingView`,
   `SleepTimerSheet`, `SpeedPickerView`).
-- **Owner:** `Packages/AppFeature` (composition) with `Packages/ReaderFeature`
-  (`ReaderModel.onListen` never assigned).
+- **Owner:** `Packages/AppFeature` (composition): `ReadingFlowView.swift`
+  (W1-AUDIO-DOWNLOADS) and `AppRootView.swift` (the reader cover).
 - **Failing expectation:** a user can start narration from the app.
-- **Evidence:** `AudioPlayerModel.play` has one production caller —
-  `AppRootView.swift`'s `intentStore.pendingAudioPlay` handler, fed only by
-  `StartAudioNarrationIntent` (Siri/Shortcuts). The one in-app affordance,
-  `ChapterEndCTA`'s "Listen", is drawn only when `ReaderModel.onListen` is
+- **Evidence, as found:** `AudioPlayerModel.play` had no in-app caller.
+  `ChapterEndCTA`'s "Listen" is drawn only when `ReaderModel.onListen` is
   non-nil, and the sole host that builds the reader (`ReadingFlowView.swift`)
-  assigns `onTakeQuiz` and nothing else.
-- **Effect on this package:** the audio-control accessibility is `UNEVALUABLE` by
-  user journey on every lane that exists. `AccessibilityAudioMatrixTests` keeps
-  the journey whole and skips it with the defect named, in the shape this suite
-  already uses for `READER-SCROLL-STALL`.
+  assigned `onTakeQuiz` and nothing else. Siri and Shortcuts do not start
+  narration either: the `intentStore.pendingAudioPlay` handler in
+  `AppRootView.swift` has no producer in the app — every production write of
+  `pendingAudioPlay` is `= nil`.
+- **Partly fixed (W1-AUDIO-DOWNLOADS, CL-021):** `ReadingFlowView` now offers a
+  Listen control for the chapter on screen and assigns `ReaderModel.onListen`,
+  both through `AudioPlayerModel.play(bookId:chapterNumber:…)`, to an account
+  whose Pro entitlement the server confirmed, and mounts an in-reader transport
+  that opens Now Playing (which gained a Close control: it is a full-screen
+  cover no swipe dismisses). All of it reads the player from the environment.
+- **What remains (DEFERRED wiring):** the reader cover does not receive that
+  environment value. `AppRootView` injects the player on the tab view INSIDE
+  the reader's `.fullScreenCover` modifier (`AppRootView.swift:385`), and a
+  presentation does not inherit a value set inside its own modifier — the XCUI
+  journey `AudioListenJourneyTests` found no Listen control at `86c6be2`. One
+  line in `AppRootView.swift`, which W1-AUDIO-DOWNLOADS may not edit this wave,
+  completes it: `.environment(model.sessionCoordinator.audioPlayerModel)` on the
+  `ReadingFlowView(…)` built inside that cover.
+- **Effect on this package:** on this branch the audio-control accessibility is
+  still `UNEVALUABLE` by user journey. `AccessibilityAudioMatrixTests` now holds
+  the whole journey (Listen → transport → Now Playing → sleep timer → speed, at
+  both type sizes, served hermetically by `CF_STUB_AUDIO=1`) and skips it naming
+  this remaining reason, one flag away from running once the line lands.
+- **Measured with the line, off this branch (W1-AUDIO-DOWNLOADS, stated as the
+  bounded observation it is):** in a throwaway worktree at `86c6be2` plus that
+  one `AppRootView` line and the flag flipped, `scripts/accessibility-matrix.sh`
+  (defaults, one run, `-dirty` revision) first reported 36 unrouted
+  `undersized-target` findings on the four audio surfaces: Now Playing's
+  controls and the mini-player's play/pause glyph measured below 44×44 pt, and
+  the reader's chips were re-reported under the transport surface. After
+  `NowPlayingView`/`MiniPlayerBar` gained 44 pt hit shapes and the transport
+  surface was captured as its own element, the same lane certified it:
+  `AccessibilityAudioMatrixTests` `CERTIFIED`, 0 routed defects, surfaces
+  `Audio — reader transport, Audio — Now Playing, Audio — sleep timer,
+  Audio — playback speed`, 47 tests executed with 0 failures and 0 skipped,
+  4 certificates. That run certifies the throwaway revision, not this branch;
+  the commit that adds the line flips the flag and sets
+  `EXPECTED_CERTIFICATES` to 4 in `scripts/accessibility-matrix.sh`.
 
 ### AX-02-F3 — the reader's Ask and Reflect affordances are never drawn
 
@@ -632,12 +663,14 @@ having been surfaced late. **None of them is fixed here.**
   `Packages/ReaderFeature` (`ReaderModel.onAsk`, `onReflect`).
 - **Failing expectation:** `ChapterEndCTA`'s secondary actions are either wired
   or not shipped.
-- **Evidence:** same as AX-02-F2 — `ReadingFlowView.swift:150` assigns
-  `onTakeQuiz` only, so `onAsk` and `onReflect` stay nil and their buttons are
+- **Evidence:** `ReadingFlowView.swift` assigns `onTakeQuiz`, and — for an
+  account whose Pro entitlement the server confirmed — `onListen` (CL-021,
+  W1-AUDIO-DOWNLOADS). `onAsk` and `onReflect` stay nil and their buttons are
   never built. The guard is correct (no dead control reaches the screen), but
-  three of the four chapter-end actions are unreachable.
+  two of the four chapter-end actions are unreachable, and Listen reaches the
+  screen only once the reader cover receives the player (AX-02-F2).
 - **Effect on this package:** the chapter-end surface is certified as it actually
-  ships — one action, not four.
+  ships to the matrix's Free account — one action, not four.
 
 ### AX-02-F4 — paginated reading does not advance at AX5
 
@@ -1107,7 +1140,7 @@ emitted fewer certificates than runs × certifying classes, fails there.
 | `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in all four runs — Ask presented every time here (AX-02-F5, whose ledger is where the count for this revision is stated, did not fire) |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
-| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 | — | — | — |
+| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 (at `47eb0fb`: the deferred reader-cover wiring) | — | — | — |
 | `AccessibilityRuleSelfTests` | the ten rules | 32 tests, all passing | — | — | — |
 | `AccessibilityExactnessSelfTests` | keys, the AX5 check, the ledger guards | 11 tests, all passing | — | — | — |
 
@@ -1121,6 +1154,16 @@ run then made four (187.5 s; 4 min 50 s wall), also 47 tests with 1 skipped and
 0 failures. Both invocations ended on their own post-condition line:
 `3/3 run(s), 9 certificate(s), exit 0` and `1/1 run(s), 3 certificate(s),
 exit 0`. No run restarted its test runner.
+
+**Re-run at `47eb0fb` (W1-AUDIO-DOWNLOADS; defaults only, one run — not the
+stability or reduced passes above).** `scripts/accessibility-matrix.sh` on a
+clean tree at `47eb0fb` executed 47 tests with 1 skipped
+(`AccessibilityAudioMatrixTests`, now naming the remaining reason under
+AX-02-F2: the reader cover does not yet receive the audio player) and 0
+failures, and ended `1/1 run(s), 3 certificate(s), exit 0`. The three
+certifying classes kept their verdicts and routed-defect counts (catalog 20,
+reading 21 with 4 not certified, review 0). The commit after `47eb0fb` changes
+this page only.
 
 The two abuse cases, re-run at this revision, still refuse before anything is
 built: `--repeat` → exit 2 in 0 s, `--repeat --reduced` → exit 2 in 0 s,

@@ -296,7 +296,7 @@
     }
   ],
   "schemaVersion": "chapterflow-native-contract-drift-report-v1",
-  "semanticFindingCount": 15,
+  "semanticFindingCount": 16,
   "semanticRoutedFindings": [
     {
       "backendSourceRef": "app/app/api/book/me/notebook/route.ts:44-49,66-70",
@@ -391,6 +391,8 @@
     {
       "backendSourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549",
       "backendSurface": "returns the RAW plan object (NextResponse JSON.stringify(result.plan)); no { plan } wrapper",
+      "closedBy": "W1-AUDIO-DOWNLOADS (CL-002)",
+      "closedEvidence": "AudioNarrationPlan now decodes the RAW plan the route sends (audio/route.ts:549) and still accepts a { plan } envelope as a fallback (read only when the body has no top-level segments); AudioNarrationResponse is deleted, and both production consumers - LiveAudioRepository.fetchPlan and DownloadManager+Orchestration's audio phase (Endpoints.getAudioPlanFreshURLs) - decode AudioNarrationPlan directly. The encoder writes the raw shape. Fixtures audio_plan.json is the deployed shape. Evidence: Models AudioNarrationPlanContractTests.decodesDeployedRawPlan (target A) and .segmentRoleReadsWireTypeKey (target B) decode the byte-copied deployed body (Packages/Models/Tests/ModelsTests/Resources/audio_plan_deployed.json); AIFeature AudioRepositoryContractTests.liveFetchPlanDecodesDeployedBody (target C) sends it through LiveAudioRepository.fetchPlan over a raw-byte MockAPIClient stub; LibraryFeature DownloadDeployedPlanTests.audioPhaseDecodesDeployedBody (target D) runs a two-chapter download whose plan GETs answer the deployed bytes and asserts completion with both plan records written. Each decode test uses raw bytes, never setStub(<Encodable>).",
       "dimension": "response_envelope",
       "finding": "CF2-023",
       "fixSpec": "Decode the raw AudioNarrationPlan directly (or via decodeFirst against both the raw and enveloped shapes) rather than requiring a { plan } wrapper. Fix it in Models: BOTH consumers decode AudioNarrationResponse, so correcting one call site would leave the other broken.",
@@ -399,14 +401,35 @@
         "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift (listening)",
         "Packages/LibraryFeature/Sources/LibraryFeature/Download/DownloadManager+Orchestration.swift (downloads — Endpoints.getAudioPlanFreshURLs is the SAME route and query and decodes the SAME envelope)"
       ],
-      "iosProducer": "Endpoints.getAudioPlan@Packages/Networking/Sources/Networking/Endpoint.swift (path/method/query match); the decoded type is AudioNarrationResponse@Packages/Models/Sources/Models/Audio/AudioNarrationPlan.swift",
+      "iosProducer": "Endpoints.getAudioPlan@Packages/Networking/Sources/Networking/Endpoint.swift and Endpoints.getAudioPlanFreshURLs@Packages/Networking/Sources/Networking/Endpoint+Downloads.swift (path/method/query match); the decoded type is AudioNarrationPlan@Packages/Models/Sources/Models/Audio/AudioNarrationPlan.swift",
       "iosSurface": "decodes an envelope { plan: AudioNarrationPlan }",
       "operationId": "audio-plan.get",
       "resolutionOwner": "ios",
       "routedTo": "WP-AUDIO / Packages/Models (OUTSIDE WP-CONTRACT-02 and WP-CONTRACT-04 write roots)",
       "severity": "major",
-      "status": "open_routed",
+      "status": "closed",
       "wpContract04Reverification": "RE-VERIFIED and CORRECTED, not merely re-stated. Backend still returns the raw plan (app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549). Two corrections: (a) the entry named only Models and implied the listening path — the DOWNLOAD path breaks identically, because Endpoints.getAudioPlanFreshURLs emits the same GET …/audio?mode=plan and DownloadManager+Orchestration.swift:128 decodes AudioNarrationResponse too, so this drift is also why an audio download cannot start; (b) the stale line pin (Endpoint.swift:453) is dropped — the producer is now at Endpoint.swift:510 and line numbers are hints. WP-CONTRACT-04 also corrected the producer's own doc comment in Endpoint.swift, which asserted the `{ plan: … }` envelope as if it were the contract. Not closable from the WP-CONTRACT-04 write roots: the decode lives in Models."
+    },
+    {
+      "backendSourceRef": "app/app/api/book/_lib/audio-narration-core.ts:62-72 (PlanSegmentType), :537-561 (AudioPlanSegment / AudioPlan), :639-667 (segment emission)",
+      "backendSurface": "each segment carries its role under `type: PlanSegmentType` - userGreeting, greeting, bookIntro, score, chapterNumber, summary, transition, takeaways, recap, closing - plus contentLength, optional durationSeconds/text and rangeSupported; the plan carries version, tone, variant and expiresAt and never the four Now Playing fields",
+      "closedBy": "W1-AUDIO-DOWNLOADS (CL-019)",
+      "closedEvidence": "AudioSegment maps `kind` to the wire key `type` (CodingKeys); AudioSegmentKind has the ten PlanSegmentType cases plus .unknown(String), with init(rawValue:) and rawValue round-tripping the exact wire string, and the client-only body/takeaway cases are gone (they decode to .unknown). version, tone, variant, expiresAt (parsed from its ISO-8601 string, nil when absent or unparseable), contentLength, text and rangeSupported decode as optional and never fail a decode; chapterTitle, bookTitle, coverEmoji and coverColor stay optional and are nil for a streamed plan, so Now Playing keeps its 'Chapter N' fallback. Evidence: Models AudioNarrationPlanContractTests.decodesDeployedRawPlan (target A) and .segmentRoleReadsWireTypeKey (target B) decode the byte-copied deployed body (Packages/Models/Tests/ModelsTests/Resources/audio_plan_deployed.json); AIFeature AudioRepositoryContractTests.liveFetchPlanDecodesDeployedBody (target C) sends it through LiveAudioRepository.fetchPlan over a raw-byte MockAPIClient stub; LibraryFeature DownloadDeployedPlanTests.audioPhaseDecodesDeployedBody (target D) runs a two-chapter download whose plan GETs answer the deployed bytes and asserts completion with both plan records written. Models AudioNarrationPlanContractTests also covers a future type ('outro' -> .unknown(\"outro\")), an extra top-level key, absent additive fields and an unparseable expiresAt.",
+      "dimension": "response_field",
+      "finding": "CL-019",
+      "fixSpec": "Read the role from the wire key `type`; give each of the ten documented values its own case and decode any other string to .unknown(raw) with the raw value recoverable and never relabelled; decode every additive or never-sent field as optional so none can fail a plan.",
+      "impact": "Even with the envelope fixed, every deployed plan threw keyNotFound(kind) at segments[0], so neither listening nor the audio phase of a download could decode a plan.",
+      "iosConsumers": [
+        "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift (listening)",
+        "Packages/LibraryFeature/Sources/LibraryFeature/Download/DownloadManager+Orchestration.swift (downloads)"
+      ],
+      "iosProducer": "AudioSegment / AudioSegmentKind / AudioNarrationPlan@Packages/Models/Sources/Models/Audio/AudioNarrationPlan.swift",
+      "iosSurface": "AudioSegment read its role from a required key `kind` (no CodingKeys) whose enum knew only the client-invented values greeting/body/takeaway; the four Now Playing fields chapterTitle/bookTitle/coverEmoji/coverColor were modelled as if sent",
+      "operationId": "audio-plan.get",
+      "resolutionOwner": "ios",
+      "routedTo": "W1-AUDIO-DOWNLOADS / Packages/Models",
+      "severity": "major",
+      "status": "closed"
     },
     {
       "backendSourceRef": "app/app/api/book/me/reading-sessions/route.ts:52-60",
@@ -587,6 +610,7 @@
       "iosSurface": "AudioSegment documents segmentId as the FileStore key used for offline caching, and the download store files a segment's bytes under 'audio_<segmentId>' and nothing else - a name the backend does not make unique across a book's chapters.",
       "operationId": "audio-plan.get",
       "residualRisk": "(a) The WIRE is unchanged and this entry does not ask it to change: the deployed route still gives every chapter of a book the same body segment ids. Nothing on iOS now depends on their uniqueness - the id is the segment's ROLE, which is what it was always documented to be - but AudioSegment's own doc-comment (Packages/Models) still describes segmentId as the FileStore key used for offline caching, which is no longer true of a downloaded file. The naming that IS true is documented at DownloadedSegmentIdentity; correcting that comment belongs to Packages/Models, outside this package's write roots. (b) An object two BOOKS share (a greeting, a closing) is one file with one durable row, and that row belongs to whichever book downloaded it last. Deleting THAT book removes the file, and the other book demotes to 'download it again' at its next reconcile. This is pre-existing behaviour - the shared segment id had exactly the same effect - and it costs a re-download, never wrong audio and never an uncounted byte; making the row per-book needs a Persistence schema change (the segmentId attribute is unique) and is not in this package. (c) The migration reclaims a legacy download's audio at the START of its next download run, so a book downloaded by an older build and never downloaded again keeps those bytes: they stay counted by reconcile and reclaimable by delete, and nothing plays them.",
+      "residualRiskUpdate": "W1-AUDIO-DOWNLOADS: residual (a)'s stale doc comment is corrected - AudioSegment now documents segmentId as unique only within one plan and says downloaded bytes are filed by the object path the url names.",
       "resolutionOwner": "ios",
       "routedTo": "a DOWNLOAD work package / Packages/LibraryFeature (DownloadManager + DownloadInventory). WP-AUDIO-OFFLINE-01 round 1 routed it rather than fixing it, on the grounds that it renames every downloaded segment on disk. Review returned that judgement: failing closed on it left offline playback INERT for every multi-chapter book the deployed backend serves, so the entry it was meant to close would have been closed over behaviour no user gets. Round 2 fixed it inside the same package and inside LibraryFeature alone - Packages/Persistence is untouched, because CachedDownloadedSegment.fileStoreKey stays the one namer and is simply given an id that identifies the audio.",
       "severity": "major",

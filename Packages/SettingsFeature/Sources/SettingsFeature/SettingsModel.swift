@@ -4,24 +4,6 @@ import AuthKit
 import CoreKit
 import Persistence
 
-// MARK: - Downloaded file summary
-
-/// Metadata for a single downloaded book blob on disk.
-public struct DownloadedFile: Identifiable, Sendable, Equatable {
-    public let id: String
-    public let displayName: String
-    public let byteCount: Int64
-    public let url: URL
-    /// Whether the whole book is on the device. A partial transfer is listed
-    /// because its bytes are counted in the total the screen reports, and the
-    /// user needs a control that reclaims them.
-    public let isComplete: Bool
-
-    public var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
-    }
-}
-
 // MARK: - SettingsModel
 
 /// Drives the Settings tab.
@@ -29,7 +11,7 @@ public struct DownloadedFile: Identifiable, Sendable, Equatable {
 /// Responsibilities:
 /// - Load and write-through reading preferences (server + `AppPreferences`).
 /// - Surface the user's email from the stored id_token JWT.
-/// - Enumerate downloaded books from the local `FileStore`.
+/// - Report download usage through the account-scoped download provider.
 /// - Trigger data export and present a share sheet.
 /// - Run the account lifecycle: deactivation (reversible, erases nothing) and
 ///   deletion (server first, then a complete local purge). Both live in
@@ -116,8 +98,9 @@ public final class SettingsModel {
     public let downloadInfoProvider: (any DownloadInfoProviding)?
     public let accountContext: AccountContext
 
-    public private(set) var downloadedFiles: [DownloadedFile] = []
-    public private(set) var totalDownloadBytes: Int64 = 0
+    /// What the Downloads row can say: measured, not yet read, or unreadable
+    /// (CL-089). Never "0 bytes" for a read that did not happen.
+    public private(set) var downloadsInventory: DownloadsInventory = .unread
 
     // MARK: - Legacy App Lock preference (WP-LOCK-01)
 
@@ -290,69 +273,26 @@ public final class SettingsModel {
 
     // MARK: - Downloads
 
+    /// One inventory pass (budget P-3): the rows and their sum describe the
+    /// same moment. No provider, a paused manager or a store that threw is
+    /// `unavailable` — unknown, never "no downloads" (CL-089).
+    ///
+    /// This model only reports usage. Deleting downloads is the Downloads
+    /// screen's (`DownloadsSettingsModel`), which re-reads after every delete.
     private func loadDownloads(ticket: UInt64) async {
         guard let provider = downloadInfoProvider else {
-            try? workPermit.commit(ticket) {
-                downloadedFiles = []
-                totalDownloadBytes = 0
-            }
+            try? workPermit.commit(ticket) { downloadsInventory = .unavailable }
             return
         }
-
-        let accountID = accountContext.accountID
-        // Everything holding bytes, so the list and the total describe the same
-        // storage: a partial transfer the list omitted would be storage the
-        // screen reports and no row here can free.
-        //
-        // One inventory pass. Each pass re-derives every download record from
-        // disk (~40 ms for 12 books × 30 segments), and the total is exactly the
-        // sum of these rows — a record is excluded only when it owns no bytes.
-        // A second pass bought nothing and let the list and the total come from
-        // two different moments (WP-PERF-01).
-        let books = await provider.storedDownloads(userId: accountID)
-        let total = books.reduce(Int64(0)) { $0 + $1.totalBytes }
-        try? workPermit.commit(ticket) {
-            downloadedFiles = books.map {
-                DownloadedFile(
-                    id: $0.bookId,
-                    displayName: $0.title,
-                    byteCount: $0.totalBytes,
-                    url: URL(filePath: $0.bookId),   // URL not used for deletion; provider handles it
-                    isComplete: $0.isComplete
-                )
-            }.sorted { $0.displayName < $1.displayName }
-            totalDownloadBytes = total
-        }
+        let reading = await provider.readStoredDownloads(userId: accountContext.accountID)
+        try? workPermit.commit(ticket) { downloadsInventory = DownloadsInventory(reading) }
     }
 
-    /// Deletes a single downloaded book through the account-scoped provider.
-    public func deleteDownload(_ file: DownloadedFile) {
-        guard let provider = downloadInfoProvider else { return }
+    /// The "Try Again" of the Downloads row's unreadable state.
+    public func reloadDownloads() async {
         guard let ticket = try? workPermit.begin() else { return }
-        let bookID = file.id
-        let accountID = accountContext.accountID
-        Task {
-            try? await provider.deleteBookDownload(bookId: bookID, userId: accountID)
-            let total = await provider.totalUsedBytes(userId: accountID)
-            try? workPermit.commit(ticket) {
-                downloadedFiles.removeAll { $0.id == bookID }
-                totalDownloadBytes = total
-            }
-        }
-    }
-
-    /// Deletes all downloaded books.
-    public func deleteAllDownloads() {
-        guard let provider = downloadInfoProvider else { return }
-        guard let ticket = try? workPermit.begin() else { return }
-        let accountID = accountContext.accountID
-        Task {
-            try? await provider.deleteAllBookDownloads(userId: accountID)
-            try? workPermit.commit(ticket) {
-                downloadedFiles = []
-                totalDownloadBytes = 0
-            }
-        }
+        try? workPermit.commit(ticket) { downloadsInventory = .unread }
+        await loadDownloads(ticket: ticket)
     }
 
     // MARK: - Export

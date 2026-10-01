@@ -13,9 +13,11 @@ import Models
 /// - A single global timeline (``AudioTimeline``) maps global chapter time onto
 ///   per-segment local offsets so seeking and 15-second skips cross segment
 ///   boundaries transparently.
-/// - Presigned URL expiry (HTTP 403) is detected from `AVPlayerItem.status == .failed`.
-///   The actor saves the current position, re-fetches the plan, and rebuilds the
-///   queue seamlessly at the same point.
+/// - A failed item is recovered by re-fetching the plan only when the plan has
+///   expired (`expiresAt`) or the failure is not a connectivity one; a lost
+///   connection lands in an offline phase with no plan GET (CL-084). Every plan
+///   GET this actor makes on its own is capped (CL-083,
+///   `AudioPlayer+BillableFetch.swift`).
 public actor AudioPlayer {
 
     // MARK: - Actor state
@@ -73,6 +75,18 @@ public actor AudioPlayer {
     /// Next chapter's plan, prefetched for seamless auto-advance.
     var nextChapterPlan: AudioNarrationPlan?
 
+    /// The chapter whose next-chapter prefetch has been started, so the time
+    /// observer starts it once per chapter rather than on every tick (CL-083).
+    var nextChapterPrefetchStartedFor: AudioPlanFetchCap.Key?
+
+    /// The 60 s per-chapter cap on every plan GET this actor makes on its own —
+    /// prefetch, expiry recovery, the prefetch chained after an auto-advance.
+    /// `?mode=plan` is billable (CL-083).
+    var planFetchCap = AudioPlanFetchCap()
+
+    /// The clock the cap and the plan-expiry rule read. Injected for tests.
+    let now: @Sendable () -> Date
+
     /// The media-type hints belonging to ``nextChapterPlan``, empty when that
     /// plan is a streamed one. Kept beside it so the chapter boundary queues a
     /// downloaded next chapter with the hints its files need, rather than with
@@ -90,6 +104,8 @@ public actor AudioPlayer {
     /// control that changed nothing — and once the boundary announced its
     /// playback, the lock screen reported a chapter the listener had stopped.
     var sleepTimerOption: SleepTimerOption = .off
+    /// Test seam: queues built from fresh items (a media-services reset must rebuild).
+    var queueRebuildsForTest = 0
 
     /// The recovery cycle that currently holds the re-entrancy guard, if any.
     ///
@@ -238,10 +254,12 @@ public actor AudioPlayer {
 
     public init(
         repository: any AudioRepository,
-        downloadedPlans: (any DownloadedAudioPlanProviding)? = nil
+        downloadedPlans: (any DownloadedAudioPlanProviding)? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
         self.downloadedPlans = downloadedPlans
+        self.now = now
     }
 
     // MARK: - Deinit
@@ -450,6 +468,7 @@ public actor AudioPlayer {
         let globalTime = timeline.globalTime(segmentIndex: segIdx, localOffset: localTime)
         currentGlobalTime = globalTime
         emit(.timeUpdated(globalTime: globalTime, segmentIndex: segIdx))
+        startNextChapterPrefetchIfEarned()
     }
 
     // MARK: - Notification observers

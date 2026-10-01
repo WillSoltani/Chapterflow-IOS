@@ -6,13 +6,14 @@ import Persistence
 /// Full-screen Now Playing view for the audio narration player.
 ///
 /// Shows artwork, chapter info, gapless scrubber, transport controls,
-/// speed, sleep timer, and AirPlay. Presented as a sheet from the
-/// ``MiniPlayerBar``.
+/// speed, sleep timer, and AirPlay. Presented full screen from the
+/// ``MiniPlayerBar`` — in the tab shell and inside the reader.
 public struct NowPlayingView: View {
 
     // MARK: - Dependencies
 
     @Environment(AudioPlayerModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
 
     // MARK: - Local state
 
@@ -32,8 +33,8 @@ public struct NowPlayingView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    // Drag handle
-                    dragHandle
+                    // The way out (see `closeButton`).
+                    closeButton
 
                     // Artwork
                     artworkSection
@@ -97,12 +98,30 @@ public struct NowPlayingView: View {
             .ignoresSafeArea()
     }
 
-    private var dragHandle: some View {
-        Capsule()
-            .fill(Color.cfTertiaryLabel.opacity(0.4))
-            .frame(width: 36, height: 4)
-            .padding(.top, .cfSpacing12)
-            .accessibilityHidden(true)
+    /// Closes Now Playing.
+    ///
+    /// This screen is a full-screen cover, which no swipe dismisses, and it
+    /// used to draw a sheet's drag handle in place of a control — so a listener
+    /// who opened it (from the reader too, since CL-021) had no way back to the
+    /// app. The handle promised a gesture that did not exist; this button is
+    /// the way out it implied.
+    private var closeButton: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.cf(.headline))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Now Playing")
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.top, .cfSpacing8)
     }
 
     private var artworkSection: some View {
@@ -243,6 +262,10 @@ public struct NowPlayingView: View {
         }
     }
 
+    // Every control below keeps a 44×44 pt target (`.contentShape` makes the
+    // padding and frame hit-testable, which is also what VoiceOver and the
+    // accessibility matrix measure): the glyphs alone measured 36×39 (skips),
+    // 26×25 (sleep) and 41×36 (speed) when the matrix first reached this screen.
     private var transportControls: some View {
         HStack(spacing: .cfSpacing40) {
             // Skip back 15s
@@ -252,6 +275,8 @@ public struct NowPlayingView: View {
                 Image(systemName: "gobackward.15")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(Color.cfLabel)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Skip back 15 seconds")
 
@@ -278,6 +303,8 @@ public struct NowPlayingView: View {
                 Image(systemName: "goforward.15")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(Color.cfLabel)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Skip forward 15 seconds")
         }
@@ -295,7 +322,9 @@ public struct NowPlayingView: View {
                     .foregroundStyle(Color.cfLabel)
                     .padding(.horizontal, .cfSpacing12)
                     .padding(.vertical, .cfSpacing8)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(Color.cfSecondaryBackground, in: Capsule())
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Playback speed: \(model.rate.formattedSpeed)")
 
@@ -308,6 +337,8 @@ public struct NowPlayingView: View {
                 Image(systemName: model.sleepTimer == .off ? "moon" : "moon.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(model.sleepTimer == .off ? Color.cfSecondaryLabel : Color.cfAccent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(model.sleepTimer == .off ? "Sleep timer off" : "Sleep timer: \(model.sleepTimer.displayName)")
 

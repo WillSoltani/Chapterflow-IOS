@@ -157,7 +157,23 @@ class ComparisonSemantics(unittest.TestCase):
         # that failure before changing anything and corrected the census to what
         # the ledger actually holds. It is deliberately a hand-written number:
         # deriving it from the ledger would make the assertion self-fulfilling.
-        self.assertEqual(report["semanticFindingCount"], 14)
+        #
+        # 14 -> 16: WP-AUDIO-OFFLINE-01 round 2 added audio-plan.get
+        # [segment_identity] without moving this census or the whitelist, so
+        # the lane was RED again at the W1 base (15 != 14, measured by
+        # W1-AUDIO-DOWNLOADS before any change). W1-AUDIO-DOWNLOADS then added
+        # audio-plan.get [response_field] (CL-019, the segment role's wire key is
+        # `type`, not `kind`) and closed audio-plan.get [response_envelope]
+        # (CL-002). Both new dimensions join the whitelist below.
+        self.assertEqual(report["semanticFindingCount"], 16)
+        statuses = {
+            (f["operationId"], f["dimension"]): f["status"]
+            for f in report["semanticRoutedFindings"]
+        }
+        self.assertEqual(statuses[("audio-plan.get", "response_envelope")], "closed")
+        self.assertEqual(statuses[("audio-plan.get", "response_field")], "closed")
+        self.assertEqual(statuses[("audio-plan.get", "segment_identity")], "closed")
+        self.assertEqual(statuses[("audio-plan.get", "offline_playback")], "closed")
         dims = {f["dimension"] for f in report["semanticRoutedFindings"]}
         self.assertTrue(
             dims.issubset(
@@ -170,6 +186,8 @@ class ComparisonSemantics(unittest.TestCase):
                     "increment_source",
                     "durability",
                     "offline_playback",
+                    "segment_identity",
+                    "response_field",
                 }
             )
         )
