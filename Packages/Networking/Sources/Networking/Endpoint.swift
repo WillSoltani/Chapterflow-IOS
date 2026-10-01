@@ -176,25 +176,24 @@ public enum Endpoints {
         Endpoint(method: .get, path: "/book/me/streak", requiresAuth: true)
     }
 
-    /// `GET /book/me/flow-points` → `{ balance, ledger?, equippedCosmetics? }`.
+    /// `GET /book/me/flow-points` → `{ summary: {balance…}, rewards, recentTransactions, … }`.
     public static func getFlowPoints() -> Endpoint {
         Endpoint(method: .get, path: "/book/me/flow-points", requiresAuth: true)
     }
 
-    /// `GET /book/me/shop` → `{ items: [...] }` — rewards and cosmetics available to purchase.
+    /// `GET /book/me/shop` → `{ items, giftAFriend, balance, currentTier }` (cosmetics only).
     public static func getShop() -> Endpoint {
         Endpoint(method: .get, path: "/book/me/shop", requiresAuth: true)
     }
 
-    /// `POST /book/me/flow-points/redeem` → `{ balance, item?, equippedCosmetics? }`.
-    ///
-    /// - Parameter action: `nil`/omitted to buy the item (costs flow points); `"equip"` to
-    ///   activate an already-owned cosmetic without spending points.
-    public static func redeemFlowPoints(itemId: String, action: String? = nil) throws -> Endpoint {
+    /// `POST /book/me/flow-points/redeem` with exactly `{"rewardId":…}`
+    /// (`redeem/route.ts:51-54`) → `{ ok, rewardId, balance, message }`.
+    /// The server has no equip action; cosmetics are bought via `purchaseShopItem`.
+    public static func redeemFlowPoints(rewardId: String) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/me/flow-points/redeem",
-            body: RedeemFlowPointsBody(itemId: itemId, action: action)
+            body: RedeemFlowPointsBody(rewardId: rewardId)
         )
     }
 
@@ -230,11 +229,9 @@ public enum Endpoints {
         )
     }
 
-    /// `GET /book/me/tier` → `{ tier: { ... } }` — compute and return the user's current tier state.
-    ///
-    /// The server evaluates the user's metrics (loops completed, average quiz score,
-    /// categories explored) and returns the full tier breakdown. The response includes
-    /// `recentlyPromoted: true` when the user just advanced a tier.
+    /// `GET /book/me/tier` → the flat tier body (`me/tier/route.ts:16-36`): `currentTier`,
+    /// per-metric counts, a `nextTier` object (`null` at the top tier) and the `tiers` ladder.
+    /// There is no promotion flag and no overall-progress fraction.
     public static func postTier() throws -> Endpoint {
         Endpoint(method: .get, path: "/book/me/tier", requiresAuth: true)
     }

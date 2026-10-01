@@ -1192,6 +1192,19 @@
       "sourcePathExpression": "\"/book/me/shop\""
     },
     {
+      "operationId": "shop-purchase.post",
+      "method": "POST",
+      "routeTemplate": "/book/me/shop",
+      "matrixRowId": null,
+      "operationVariantId": "shop-purchase.post:purchaseshopitem",
+      "producerKind": "endpoint_factory",
+      "producerSymbol": "purchaseShopItem",
+      "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Shop.swift",
+      "stableVariantSuffix": "purchaseshopitem",
+      "sourceMethodExpression": "method: .post",
+      "sourcePathExpression": "\"/book/me/shop\""
+    },
+    {
       "operationId": "start-book.post",
       "method": "POST",
       "routeTemplate": "/book/me/books/{bookId}/start",

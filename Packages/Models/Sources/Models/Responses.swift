@@ -230,21 +230,40 @@ public struct BookStateResponseEnvelope: Codable, Sendable {
 
 // MARK: - Flow-Points Shop
 
-/// Response wrapper for `GET /book/me/shop`.
+/// Response wrapper for `GET /book/me/shop` (`me/shop/route.ts:57-94`).
 ///
-/// Decodes `items` lossily so one malformed shop item never corrupts the list.
+/// Decodes `items` lossily so one malformed shop item never corrupts the list;
+/// an item of an unknown `type` still decodes (``ShopItemKind/unknown(_:)``).
+/// A body with no `items` key is a decode failure, not an empty shop.
+/// `giftAFriend` is deliberately NOT decoded: gift creation is cut for v1
+/// (OD-11) and nothing on iOS may offer it.
 public struct ShopResponse: Codable, Sendable {
     public let items: [ShopItem]
+    /// The server's balance at the time of this answer, when sent.
+    public let balance: Int?
+    /// The tier the server gated `meetsTierGate` against, when sent.
+    public let currentTier: TierKey?
 
-    public init(items: [ShopItem]) {
+    public init(items: [ShopItem], balance: Int? = nil, currentTier: TierKey? = nil) {
         self.items = items
+        self.balance = balance
+        self.currentTier = currentTier
     }
 
-    private enum CodingKeys: String, CodingKey { case items }
+    private enum CodingKeys: String, CodingKey { case items, balance, currentTier }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.items = try container.decodeLossy(ShopItem.self, forKey: .items)
+        self.balance = container.decodeFirst(Int.self, keys: [.balance])
+        self.currentTier = container.decodeFirst(TierKey.self, keys: [.currentTier])
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(items, forKey: .items)
+        try container.encodeIfPresent(balance, forKey: .balance)
+        try container.encodeIfPresent(currentTier, forKey: .currentTier)
     }
 }
 
@@ -277,20 +296,21 @@ public struct UserJourneyResponse: Codable, Sendable {
     }
 }
 
-/// Response from `POST /book/me/flow-points/redeem`.
+/// Response from `POST /book/me/flow-points/redeem`
+/// (`me/flow-points/redeem/route.ts:123-128`): `{ok, rewardId, balance, message}`.
 ///
 /// The server is authoritative: reflect this state in the UI, never grant locally.
 public struct RedeemFlowPointsResponse: Codable, Sendable {
-    /// Updated balance after the redemption.
+    public let ok: Bool?
+    public let rewardId: String?
+    /// The server's balance after the redemption.
     public let balance: Int
-    /// The item that was redeemed/equipped, reflecting its new `isOwned` and `isEquipped` state.
-    public let item: ShopItem?
-    /// Updated equipped cosmetics after an equip action.
-    public let equippedCosmetics: EquippedCosmetics?
+    public let message: String?
 
-    public init(balance: Int, item: ShopItem?, equippedCosmetics: EquippedCosmetics?) {
+    public init(ok: Bool? = true, rewardId: String?, balance: Int, message: String? = nil) {
+        self.ok = ok
+        self.rewardId = rewardId
         self.balance = balance
-        self.item = item
-        self.equippedCosmetics = equippedCosmetics
+        self.message = message
     }
 }

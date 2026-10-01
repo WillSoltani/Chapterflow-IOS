@@ -145,10 +145,16 @@ struct UpdateCommitmentBody: Encodable, Sendable {
 
 // MARK: - Flow points
 
-/// `POST /book/me/flow-points/redeem`.
+/// `POST /book/me/flow-points/redeem` — exactly `{"rewardId":…}`
+/// (`me/flow-points/redeem/route.ts:51-54`). There is no `action`.
 struct RedeemFlowPointsBody: Encodable, Sendable {
+    let rewardId: String
+}
+
+/// `POST /book/me/shop` (cosmetic purchase) — exactly `{"itemId":…}`
+/// (`me/shop/route.ts:107`).
+struct ShopPurchaseBody: Encodable, Sendable {
     let itemId: String
-    let action: String?
 }
 
 // MARK: - Account lifecycle

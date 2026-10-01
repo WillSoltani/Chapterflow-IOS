@@ -1,0 +1,84 @@
+import CoreKit
+
+// MARK: - ShopPurchaseOutcome
+
+/// What a cosmetic purchase (`POST /book/me/shop`) came to, in the reader's terms.
+///
+/// The route's refusals are all HTTP 400 (`me/shop/route.ts:163,168-174,182`;
+/// `_lib/flow-points-repo.ts:1547-1548`). ``classify(_:)`` is the ONE place
+/// those codes are matched, against the `AppError` the production client maps
+/// them to (`ErrorEnvelope.swift`: a 400 `invalid_*` becomes `.invalidInput`,
+/// any other 400 `.server(code:)`). Its tests feed real status + body through
+/// the live client, so a change in that mapping fails a test instead of
+/// silently turning "already owned" into a generic failure.
+public enum ShopPurchaseOutcome: Equatable, Sendable {
+    /// The server confirmed the purchase; `balance` is its balance afterwards.
+    /// (The route's own `message` says to equip the item "from your profile
+    /// settings", a web control iOS does not have, so it is not shown.)
+    case purchased(itemId: String, balance: Int)
+    /// 400 `already_owned`.
+    case alreadyOwned
+    /// 400 `tier_required`, with the server's wording when it sent one.
+    case tierRequired(message: String?)
+    /// 400 `insufficient_points`.
+    case insufficientPoints
+    /// 400 `invalid_item`: the item is not in the server's catalog.
+    case invalidItem
+    /// No answer arrived (offline or the connection dropped): the purchase is
+    /// NOT confirmed either way, so the screen refetches the balance.
+    case notConfirmed
+    /// Any other refusal, with words safe to show.
+    case failed(message: String)
+
+    /// The outcome a purchase error stands for. Every `AppError` case a
+    /// sibling package adds lands in `default:` as a plain failure.
+    public static func classify(_ error: AppError) -> ShopPurchaseOutcome {
+        switch error {
+        case .server(let code, let message, _):
+            switch code {
+            case "already_owned":       return .alreadyOwned
+            case "tier_required":       return .tierRequired(message: message.isEmpty ? nil : message)
+            case "insufficient_points": return .insufficientPoints
+            case "invalid_item":        return .invalidItem
+            default:                    return .failed(message: failureText(error))
+            }
+        case .invalidInput:
+            // The shop route's only `invalid_*` refusal for a body this app
+            // sends (`{itemId}` from the catalog it just read) is `invalid_item`.
+            return .invalidItem
+        case .offline:
+            return .notConfirmed
+        default:
+            return .failed(message: failureText(error))
+        }
+    }
+
+    /// The sentence the shop shows for this outcome.
+    public var message: String {
+        switch self {
+        case .purchased(_, let balance):
+            return "Purchased. Your balance is now \(balance) Insight Points."
+        case .alreadyOwned:
+            return "You already own this item."
+        case .tierRequired(let message):
+            return message ?? "Reach the required tier to buy this item."
+        case .insufficientPoints:
+            return "You don't have enough Insight Points for this item yet."
+        case .invalidItem:
+            return "This item isn't available anymore."
+        case .notConfirmed:
+            return "We couldn't confirm the purchase. Your balance has been refreshed — check it before trying again."
+        case .failed(let message):
+            return message
+        }
+    }
+
+    public var isPurchased: Bool {
+        if case .purchased = self { return true }
+        return false
+    }
+
+    private static func failureText(_ error: AppError) -> String {
+        error.errorDescription ?? "Something went wrong. Please try again."
+    }
+}

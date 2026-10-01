@@ -95,11 +95,15 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         # (PATCH /book/me/profile), so operations, producers and relations each
         # move by exactly one. matrixRowCount holds at 29 because the record
         # joins the existing profile-social row.
-        self.assertEqual(first["operationKeyCount"], 83)
-        self.assertEqual(first["producerVariantCount"], 93)
+        # 83/93 -> 84/94 (W2-SURFACES stage 1, 2026-10-01): purchaseShopItem is
+        # the one producer of the new shop-purchase.post operation
+        # (POST /book/me/shop, matrixRowId null), so operations, producers and
+        # relations each move by exactly one and matrixRowCount holds at 29.
+        self.assertEqual(first["operationKeyCount"], 84)
+        self.assertEqual(first["producerVariantCount"], 94)
         self.assertEqual(first["matrixRowCount"], 29)
-        self.assertEqual(first["relationalRecordCount"], 93)
-        self.assertEqual(len(first["records"]), 93)
+        self.assertEqual(first["relationalRecordCount"], 94)
+        self.assertEqual(len(first["records"]), 94)
         self.assertEqual(len(first["matrixRows"]), 29)
         self.assertEqual(
             {item["path"] for item in first["sourceInputs"]},
@@ -159,8 +163,8 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
             r"unclassified direct Endpoint producer: .*EngagementSnapshotSources\.swift",
         ):
             inventory.discover_producers(candidate)
-        # A mapping that drops the record no longer meets the census (93 since
-        # W1-SOCIAL-CONTRACT added own-profile.patch).
+        # A mapping that drops the record no longer meets the census (94 since
+        # W2-SURFACES added shop-purchase.post).
         self.assert_mapping_rejected(
             lambda candidate: candidate["records"].remove(
                 next(
@@ -169,7 +173,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
                     if record["operationVariantId"] == "reviews.get:getreviewstats"
                 )
             ),
-            "must contain exactly 93 producer records",
+            "must contain exactly 94 producer records",
         )
 
     def test_duplicate_record_is_rejected(self) -> None:

@@ -54,11 +54,21 @@ GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
 # row. Its body ({"profile":{"displayName"}}) is not part of the record;
 # W8-CONTRACT-REPIN registers the operation when it mirrors the final manifest.
 #
+# 83 -> 84 operations, 93 -> 94 producers, matrix rows unchanged at 29
+# (W2-SURFACES stage 1, 2026-10-01, CR1-contract-decode-exhaustive-10):
+# Endpoints.purchaseShopItem (POST /book/me/shop {itemId}, the cosmetic
+# purchase) is the one producer of the new operation shop-purchase.post,
+# declared in Networking's Endpoint+Shop.swift and mapped as
+# shop-purchase.post:purchaseshopitem with matrixRowId null, like shop.get and
+# flow-points-redeem.post. Its body ({"itemId"}) and the redeem body change
+# ({"rewardId"} replacing {"itemId","action"}) are not part of the records;
+# W8-CONTRACT-REPIN registers the operation and the corrected request fixtures.
+#
 # .github/workflows/pr-v2.yml pins the same census against the COMMITTED
 # manifest, which is deliberately still at 83/92 (see regenerationDebt in the
 # ledger); those two sites move when the regenerated manifest lands, not before.
-EXPECTED_OPERATION_COUNT = 83
-EXPECTED_PRODUCER_COUNT = 93
+EXPECTED_OPERATION_COUNT = 84
+EXPECTED_PRODUCER_COUNT = 94
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(
