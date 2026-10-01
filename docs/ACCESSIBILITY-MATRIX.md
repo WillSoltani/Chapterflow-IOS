@@ -321,18 +321,18 @@ now generated from the committed inventory rather than counted by hand:
 
 <!-- BEGIN GENERATED: which patterns carry the worklist -->
 ```text
-6 of 11 patterns match nothing in the scanned roots:
+7 of 11 patterns match nothing in the scanned roots:
   accessibility_action
   list_edit_action
   long_press
   long_press_menu
   multi_tap
+  raw_gesture
   uikit_interaction
-5 of 11 carry the whole worklist:
+4 of 11 carry the whole worklist:
   context_menu
   drag_and_drop
   pull_to_refresh
-  raw_gesture
   swipe_actions
 ```
 <!-- END GENERATED -->
@@ -348,12 +348,14 @@ pattern nobody could trigger cannot sit in the list looking like coverage.
 real shipping source one package over (`SocialFeature`'s
 `PairsView.swift:273`), which is outside the scan roots, so its zero is a
 **scope** zero rather than an absence of the mechanism from the app. The other
-five find nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
+six find nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
 at this revision the app declares no `Menu(primaryAction:)`, no `.onDelete` /
 `.onMove`, no `onLongPressGesture` / `LongPressGesture(`, no
-`.onTapGesture(count:)` and no `UIContextMenuInteraction` /
-`addGestureRecognizer(`. Those five are guards against one arriving; the whole
-worklist below is carried by the five that do find something.
+`.onTapGesture(count:)`, no `.gesture(` / `.simultaneousGesture(` /
+`.highPriorityGesture(` (its last sites went with the Concept Graph, deferred
+post-v1 under OD-09 and deleted by W2-AI-ASK) and no `UIContextMenuInteraction` /
+`addGestureRecognizer(`. Those six are guards against one arriving; the whole
+worklist below is carried by the four that do find something.
 
 The record is `<path> <mechanism> <count>`, and `<count>` is **occurrences, not
 lines that hold one** — which is the difference between that sentence being true
@@ -431,10 +433,10 @@ long_press rows=0 sites=0
 long_press_menu rows=0 sites=0
 multi_tap rows=0 sites=0
 pull_to_refresh rows=16 sites=16
-raw_gesture rows=1 sites=2
+raw_gesture rows=0 sites=0
 swipe_actions rows=2 sites=4
 uikit_interaction rows=0 sites=0
-TOTAL rows=25 sites=29
+TOTAL rows=24 sites=27
 ```
 <!-- END GENERATED -->
 
@@ -479,8 +481,8 @@ What cannot go stale unnoticed is which file offers how many of which mechanism.
 
 ### The worklist, at the certified revision
 
-Twenty-five (file, mechanism) rows, twenty-nine sites — the two numbers the
-gate itself prints, and since it counts occurrences the twenty-nine is the
+Twenty-four (file, mechanism) rows, twenty-seven sites — the two numbers the
+gate itself prints, and since it counts occurrences the twenty-seven is the
 count it enforces, not a tally kept by hand alongside it. "Reaches a certified
 surface" is read from the composition, not measured, except where a routed
 ledger row proves the view was captured on that surface.
@@ -501,7 +503,6 @@ half.
 | `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
 | `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | **Delete** — destructive, and swipe-only | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
 | `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Save to Notebook, Copy Answer | No — the lane's Ask has no messages (`CFStubRoutes` serves no `/ask` route) |
-| `AIFeature` — `ConceptGraphView.swift:107-108` | `gesture` (×2) | pan, zoom | No — `ConceptGraphView` is referenced nowhere outside its own file's previews and one doc comment |
 | `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | **Delete** — destructive, full-swipe, and swipe-only | No — the notebook is not a certified surface |
 | `LibraryFeature` — `HomeView.swift:142` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Home is certified |
 | `LibraryFeature` — `LibraryView.swift:204` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Library catalog is certified |

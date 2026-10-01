@@ -42,7 +42,6 @@ final class GatedAIRepository: AIRepository, @unchecked Sendable {
         return stream
     }
 
-    func conceptGraph(bookId: String) async throws -> ConceptGraph { FakeAIRepository.sampleConceptGraph }
     func depthRecommendation(bookId: String) async throws -> DepthRecommendation { FakeAIRepository.sampleDepthRecommendation }
 }
 

@@ -100,11 +100,6 @@ public actor LiveAIRepository: AIRepository {
         return message
     }
 
-    public func conceptGraph(bookId: String) async throws -> ConceptGraph {
-        let endpoint = Endpoints.getConceptGraph(bookId: bookId)
-        return try await client.send(endpoint)
-    }
-
     public func depthRecommendation(bookId: String) async throws -> DepthRecommendation {
         let endpoint = Endpoints.getDepthRecommendation(bookId: bookId)
         return try await client.send(endpoint)

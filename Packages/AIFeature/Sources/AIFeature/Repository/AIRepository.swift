@@ -44,13 +44,6 @@ public protocol AIRepository: Sendable {
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error>
 
-    /// Fetches the concept dependency graph for a book.
-    ///
-    /// - Parameter bookId: The book whose concept graph is requested.
-    /// - Returns: The full ``ConceptGraph`` (concepts, edges, chapter mappings).
-    /// - Throws: `AppError.offline` when there is no network; other `AppError` cases for failures.
-    func conceptGraph(bookId: String) async throws -> ConceptGraph
-
     /// Fetches the server's adaptive reading-depth recommendation for this user/book pair.
     ///
     /// The returned `DepthRecommendation.isConfident` flag indicates whether the server
