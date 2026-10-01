@@ -490,18 +490,19 @@ final class AccessibilityReviewMatrixTests: AccessibilityMatrixTestCase {
 /// Siri and Shortcuts are deliberately not how this journey starts narration:
 /// no shipping producer drives `pendingAudioPlay`, and nothing here claims one.
 ///
-/// **Skipped at this revision, with the real remaining reason.** The entry point
-/// exists (`ReadingFlowView`'s Listen and `ReaderModel.onListen`), but the reader
-/// cover does not receive the player: `AppRootView` injects it inside the
+/// **Was skipped until the wave-1 integration wiring (CL-021).** The entry point
+/// existed (`ReadingFlowView`'s Listen and `ReaderModel.onListen`), but the reader
+/// cover did not receive the player: `AppRootView` injected it inside the
 /// `.fullScreenCover` modifier (`AppRootView.swift:385`), where a presentation
-/// does not inherit it, so `ReadingFlowView` offers no Listen. The one line that
-/// fixes it is in a file W1-AUDIO-DOWNLOADS may not edit (DEFERRED to the
-/// integrator; see `AudioListenJourneyTests`). Flip the flag in that commit.
+/// does not inherit it, so `ReadingFlowView` offered no Listen. The integration
+/// commit that injects the player on the `ReadingFlowView` inside that cover
+/// flipped the flag below (see `AudioListenJourneyTests`).
 final class AccessibilityAudioMatrixTests: AccessibilityMatrixTestCase {
 
-    /// `false` until the reader cover receives the player (the deferred
-    /// `AppRootView` line). The journey below is complete and runs once flipped.
-    static let audioHasAnInAppEntryPoint = false
+    /// `true` since the reader cover receives the player (the `AppRootView`
+    /// line added at wave-1 integration). Set it back to `false` only together
+    /// with removing that line: the journey below cannot reach Listen without it.
+    static let audioHasAnInAppEntryPoint = true
 
     override var journeyLaunchEnvironment: [String: String] {
         [JourneyRobot.stubAudioEnvironmentKey: "1"]

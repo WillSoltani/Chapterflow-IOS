@@ -47,8 +47,9 @@ struct QuizContext: Identifiable {
 struct ReadingFlowView: View {
     @State private var readerModel: ReaderModel
     @State private var quizContext: QuizContext?
-    /// Inherited from `AppRootView`, which injects the account scope's player
-    /// ABOVE the `.fullScreenCover` that builds this view. Optional so a host
+    /// Injected by `AppRootView` on this view inside the reader's
+    /// `.fullScreenCover` content (a presentation does not inherit an environment
+    /// value set on views nested inside its own modifier). Optional so a host
     /// without a player (a preview) offers no narration rather than crashing.
     @Environment(AudioPlayerModel.self) private var audioPlayer: AudioPlayerModel?
     @State private var narrationNeedsPro = false

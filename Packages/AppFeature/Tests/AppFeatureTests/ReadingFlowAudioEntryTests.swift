@@ -177,16 +177,14 @@ struct ReadingFlowAudioEntryTests {
     /// takes its environment from, and a presentation takes it from the place
     /// its modifier sits — NOT from views nested inside that modifier.
     /// `AppRootView` injects the player on the tab view INSIDE `.fullScreenCover`
-    /// (`:385`), so the cover does not receive it: the XCUI journey
+    /// (`:385`), so that alone does not reach the cover: the XCUI journey
     /// `AudioListenJourneyTests` at `86c6be2` found no Listen control, and the
     /// same journey passed once the line below was added (throwaway worktree,
     /// W1-AUDIO-DOWNLOADS report).
     ///
-    /// The line belongs to `AppRootView.swift`, which this package may not edit
-    /// this wave, so the missing injection is a KNOWN issue here. When the
-    /// integrator adds it, `withKnownIssue` fails ("known issue was not
-    /// recorded"): delete the wrapper in that commit and keep the expectation.
-    @Test("the reader cover receives the audio player (DEFERRED: one AppRootView line)")
+    /// The line was added at wave-1 integration (declared wiring, CL-021), so
+    /// the expectation now holds outright: removing the line fails this test.
+    @Test("the reader cover receives the audio player")
     func readerCoverInheritsTheAudioPlayerEnvironment() throws {
         let sources = Self.appFeatureSources
         let root = try String(contentsOf: sources.appending(path: "AppRootView.swift"), encoding: .utf8)
@@ -197,14 +195,10 @@ struct ReadingFlowAudioEntryTests {
         let flow = try String(contentsOf: sources.appending(path: "ReadingFlowView.swift"), encoding: .utf8)
         #expect(flow.contains("@Environment(AudioPlayerModel.self) private var audioPlayer"))
 
-        withKnownIssue(
-            "DEFERRED (CL-021): AppRootView.swift:414 needs .environment(model.sessionCoordinator.audioPlayerModel) on the ReadingFlowView inside the reader cover"
-        ) {
-            #expect(
-                coverContent.contains(".environment(model.sessionCoordinator.audioPlayerModel)"),
-                "the reader cover is built without the account's audio player"
-            )
-        }
+        #expect(
+            coverContent.contains(".environment(model.sessionCoordinator.audioPlayerModel)"),
+            "the reader cover is built without the account's audio player"
+        )
     }
 }
 

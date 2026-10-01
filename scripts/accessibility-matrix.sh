@@ -304,10 +304,11 @@ for test in "${MATRIX_TESTS[@]}"; do
   ONLY_TESTING+=("-only-testing:$test")
 done
 
-# One certificate per certifying test class: catalog, reading, review. The audio
-# class certifies nothing (its surfaces have no in-app entry point — AX-02-F2)
-# and the rule self-tests certify the rules rather than a surface.
-EXPECTED_CERTIFICATES=3
+# One certificate per certifying test class: catalog, reading, review and audio
+# (the audio surfaces gained their in-app entry point with the wave-1 CL-021
+# wiring, closing AX-02-F2's cause); the rule self-tests certify the rules rather
+# than a surface.
+EXPECTED_CERTIFICATES=4
 
 # Build once, then run the lane from the built products. Repeats are then
 # measuring the app's accessibility rather than re-measuring the compiler, and a

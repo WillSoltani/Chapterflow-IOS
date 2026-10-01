@@ -412,6 +412,7 @@ public struct AppRootView: View {
                 onDismiss: { readingFlow = nil },
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) }
             )
+            .environment(model.sessionCoordinator.audioPlayerModel)
         }
         #endif
         .sheet(isPresented: Binding(

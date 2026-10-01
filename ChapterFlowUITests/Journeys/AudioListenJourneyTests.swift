@@ -15,19 +15,18 @@ import XCTest
 /// generates on the simulator, and the entitlement route with a Pro account.
 /// Nothing reaches the billable route or the network.
 ///
-/// **Skipped on this branch, with the defect named.** The reader cover does not
-/// inherit the player: `AppRootView` injects it with `.environment(…)` on the
+/// **Was skipped until the wave-1 integration wiring (CL-021).** The reader cover
+/// did not inherit the player: `AppRootView` injects it with `.environment(…)` on the
 /// tab view INSIDE the `.fullScreenCover` modifier (`AppRootView.swift:385`),
 /// and a presentation takes its environment from where the presenting modifier
 /// sits, not from views nested inside it. So `ReadingFlowView`'s
-/// `@Environment(AudioPlayerModel.self)` reads `nil` and offers no Listen — this
+/// `@Environment(AudioPlayerModel.self)` read `nil` and offered no Listen — this
 /// journey, run at `86c6be2`, timed out waiting for it. The fix is one line in
-/// `AppRootView.swift`, which W1-AUDIO-DOWNLOADS may not edit (W1-SOCIAL-CONTRACT
-/// owns it this wave): append `.environment(model.sessionCoordinator.audioPlayerModel)`
-/// to the `ReadingFlowView(…)` built inside the reader's `.fullScreenCover`
-/// (after its closing parenthesis, `:414` at `86c6be2`). With that line and this
-/// flag flipped the journey passes — see the W1-AUDIO-DOWNLOADS report. Re-measured
-/// at `aad7f59` plus that line: iPhone 17 Pro / iOS 26.5, 1 passed, 0 skipped.
+/// `AppRootView.swift`, which W1-AUDIO-DOWNLOADS could not edit (W1-SOCIAL-CONTRACT
+/// owned it that wave): `.environment(model.sessionCoordinator.audioPlayerModel)`
+/// on the `ReadingFlowView(…)` built inside the reader's `.fullScreenCover`,
+/// added with this flag flipped at wave-1 integration. Measured before that at
+/// `aad7f59` plus the line: iPhone 17 Pro / iOS 26.5, 1 passed, 0 skipped.
 ///
 /// **On iPad it was blocked upstream of audio.** With the same line, iPad Pro
 /// 13-inch (M5) timed out after 20 s waiting for Book Detail at `aad7f59`: the
@@ -38,8 +37,8 @@ import XCTest
 @MainActor
 final class AudioListenJourneyTests: JourneyTestCase {
 
-    /// Flip to `true` in the same commit that adds the `AppRootView` line above.
-    static let readerCoverReceivesThePlayer = false
+    /// Flipped to `true` in the commit that added the `AppRootView` line above.
+    static let readerCoverReceivesThePlayer = true
 
     override var journeyLaunchEnvironment: [String: String] {
         [JourneyRobot.stubAudioEnvironmentKey: "1"]

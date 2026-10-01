@@ -556,7 +556,7 @@ is on any lane; the revision it was last done at belongs in this section.
 | Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only — AX-02-F4) |
 | Quiz — server-graded result | submit | **NOT CERTIFIED at the revision this table binds to — see AX-02-F6, which is closed at `c936214`; closing a finding is not running the lane, so this row is re-measured by the next matrix run** |
 | Review — hub / question face / revealed face | Reviews tab with a due deck | populated, pre-reveal, post-reveal |
-| **Audio controls** | Reader → Listen (Pro account) → in-reader transport → Now Playing → sleep timer, speed | **NOT CERTIFIED — see AX-02-F2 (the entry point exists; the reader cover does not yet receive the player)** |
+| **Audio controls** | Reader → Listen (Pro account) → in-reader transport → Now Playing → sleep timer, speed | playing (Pro account and narration plan served hermetically by `CF_STUB_AUDIO=1`): reader transport, Now Playing, sleep-timer sheet, speed picker. **Not certified at the revision this table binds to** (it was skipped there, AX-02-F2); measured `CERTIFIED`, 0 routed defects, on the wave-1 integration wiring tree, a `-dirty` run that binds no revision — see AX-02-F2 and the re-run under "Result at the certified revision" |
 
 Every certified surface is captured at `UICTContentSizeCategoryL` and at
 `UICTContentSizeCategoryAccessibilityXXXL` (AX5).
@@ -604,7 +604,7 @@ having been surfaced late. **None of them is fixed here.**
   app actually presents (Home, Library catalog) and says so, rather than
   certifying `DiscoverView` in a preview and calling the product covered.
 
-### AX-02-F2 — the audio controls have no reachable in-app entry point
+### AX-02-F2 — the audio controls had no reachable in-app entry point (closed at wave-1 integration)
 
 - **Surface:** audio controls (`MiniPlayerBar`, `NowPlayingView`,
   `SleepTimerSheet`, `SpeedPickerView`).
@@ -624,19 +624,26 @@ having been surfaced late. **None of them is fixed here.**
   whose Pro entitlement the server confirmed, and mounts an in-reader transport
   that opens Now Playing (which gained a Close control: it is a full-screen
   cover no swipe dismisses). All of it reads the player from the environment.
-- **What remains (DEFERRED wiring):** the reader cover does not receive that
-  environment value. `AppRootView` injects the player on the tab view INSIDE
-  the reader's `.fullScreenCover` modifier (`AppRootView.swift:385`), and a
-  presentation does not inherit a value set inside its own modifier — the XCUI
-  journey `AudioListenJourneyTests` found no Listen control at `86c6be2`. One
-  line in `AppRootView.swift`, which W1-AUDIO-DOWNLOADS may not edit this wave,
-  completes it: `.environment(model.sessionCoordinator.audioPlayerModel)` on the
-  `ReadingFlowView(…)` built inside that cover.
-- **Effect on this package:** on this branch the audio-control accessibility is
-  still `UNEVALUABLE` by user journey. `AccessibilityAudioMatrixTests` now holds
-  the whole journey (Listen → transport → Now Playing → sleep timer → speed, at
-  both type sizes, served hermetically by `CF_STUB_AUDIO=1`) and skips it naming
-  this remaining reason, one flag away from running once the line lands.
+- **What remained after W1-AUDIO-DOWNLOADS (DEFERRED wiring):** the reader
+  cover did not receive that environment value. `AppRootView` injects the
+  player on the tab view INSIDE the reader's `.fullScreenCover` modifier
+  (`AppRootView.swift:385`), and a presentation does not inherit a value set
+  inside its own modifier — the XCUI journey `AudioListenJourneyTests` found no
+  Listen control at `86c6be2`. One line in `AppRootView.swift`, which
+  W1-AUDIO-DOWNLOADS could not edit that wave, completes it.
+- **Closed at wave-1 integration (declared wiring, CL-021):** the integration
+  commit appends `.environment(model.sessionCoordinator.audioPlayerModel)` to
+  the `ReadingFlowView(…)` built inside that cover, flips
+  `AccessibilityAudioMatrixTests.audioHasAnInAppEntryPoint` and
+  `AudioListenJourneyTests.readerCoverReceivesThePlayer` to `true`, and sets
+  `EXPECTED_CERTIFICATES` to 4 in `scripts/accessibility-matrix.sh`, so the lane
+  now fails a run that does not certify the audio class. AppFeature's
+  `ReadingFlowAudioEntryTests.readerCoverInheritsTheAudioPlayerEnvironment`
+  fails if the line is removed. `AccessibilityAudioMatrixTests` holds the whole
+  journey (Listen → transport → Now Playing → sleep timer → speed, at both type
+  sizes, served hermetically by `CF_STUB_AUDIO=1`). What one run of it measured
+  on that tree is stated under "Result at the certified revision"; that run was
+  `-dirty`, so the audio row is not yet certified at a named revision.
 - **Measured with the line, off this branch (W1-AUDIO-DOWNLOADS, stated as the
   bounded observation it is):** in a throwaway worktree at `86c6be2` plus that
   one `AppRootView` line and the flag flipped, `scripts/accessibility-matrix.sh`
@@ -649,9 +656,9 @@ having been surfaced late. **None of them is fixed here.**
   `AccessibilityAudioMatrixTests` `CERTIFIED`, 0 routed defects, surfaces
   `Audio — reader transport, Audio — Now Playing, Audio — sleep timer,
   Audio — playback speed`, 47 tests executed with 0 failures and 0 skipped,
-  4 certificates. That run certifies the throwaway revision, not this branch;
-  the commit that adds the line flips the flag and sets
-  `EXPECTED_CERTIFICATES` to 4 in `scripts/accessibility-matrix.sh`.
+  4 certificates. That run certified the throwaway revision, not that branch;
+  the wave-1 integration commit above is the one that adds the line, flips the
+  flag and sets `EXPECTED_CERTIFICATES` to 4.
 
 ### AX-02-F3 — the reader's Ask and Reflect affordances are never drawn
 
@@ -665,7 +672,8 @@ having been surfaced late. **None of them is fixed here.**
   W1-AUDIO-DOWNLOADS). `onAsk` and `onReflect` stay nil and their buttons are
   never built. The guard is correct (no dead control reaches the screen), but
   two of the four chapter-end actions are unreachable, and Listen reaches the
-  screen only once the reader cover receives the player (AX-02-F2).
+  screen only for a Pro account, through the player the reader cover has
+  received since the wave-1 integration wiring (AX-02-F2).
 - **Effect on this package:** the chapter-end surface is certified as it actually
   ships to the matrix's Free account — one action, not four.
 
@@ -762,10 +770,11 @@ OUT=…                                        # a directory holding only this
 CF_AX_OUTPUT_DIR="$OUT" scripts/accessibility-matrix.sh --repeat 3
 CF_AX_OUTPUT_DIR="$OUT" scripts/accessibility-matrix.sh --reduced
 # Both must have ended on their own post-condition line — 3/3 and 1/1, exit 0.
-# That leaves FOUR certificate files, one per run, each holding the three
-# certifying classes' blocks:
+# That leaves FOUR certificate files, one per run, each holding one block per
+# certifying class — three at every revision in the ledger above, four since the
+# wave-1 CL-021 wiring added the audio class:
 ls "$OUT"/certificate-*.txt | wc -l                       # 4
-grep -c '^CF-AX-CERTIFICATE$' "$OUT"/certificate-*.txt    # 3 in each
+grep -c '^CF-AX-CERTIFICATE$' "$OUT"/certificate-*.txt    # 4 in each (3 above)
 # Only the catalog class certifies Ask, so one file can name the miss at most
 # once and the number of files naming it IS the number of runs that missed:
 grep -l 'the Ask sheet did not present its content' "$OUT"/certificate-*.txt \
@@ -1137,7 +1146,7 @@ emitted fewer certificates than runs × certifying classes, fails there.
 | `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` | 20 | 1 (the catalog filter chips) | 0 in all four runs — Ask presented every time here (AX-02-F5, whose ledger is where the count for this revision is stated, did not fire) |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode, Reader — chapter end, Quiz — unanswered, Quiz — answered | `CERTIFIED_WITH_ROUTED_DEFECTS` | 21 | 6 (the reader's depth and tone chips, on each of the three reader surfaces) | 4 — the chapter-end and quiz surfaces at AX5 (AX-02-F4) and the graded result (AX-02-F6) |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` | 0 | 0 — none declared for these surfaces | 0 |
-| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 (at `47eb0fb`: the deferred reader-cover wiring) | — | — | — |
+| `AccessibilityAudioMatrixTests` | audio controls | skipped, naming AX-02-F2 (at `47eb0fb`: the deferred reader-cover wiring); `CERTIFIED` on the wave-1 integration wiring tree, a `-dirty` run (see below) | 0 on that run | 0 — none declared for these surfaces | 0 on that run |
 | `AccessibilityRuleSelfTests` | the ten rules | 32 tests, all passing | — | — | — |
 | `AccessibilityExactnessSelfTests` | keys, the AX5 check, the ledger guards | 11 tests, all passing | — | — | — |
 
@@ -1161,6 +1170,21 @@ failures, and ended `1/1 run(s), 3 certificate(s), exit 0`. The three
 certifying classes kept their verdicts and routed-defect counts (catalog 20,
 reading 21 with 4 not certified, review 0). The commit after `47eb0fb` changes
 this page only.
+
+**Re-run on the wave-1 integration wiring tree (CL-021; defaults only, one run —
+an observation, not a certified revision).** `scripts/accessibility-matrix.sh`
+on iPhone 17 Pro / iOS 26.5, run on the integration head `72294e5` with the
+wiring commit's code, flag and lane changes applied (its doc-comment edits and
+this page came after the run), so every certificate reads `72294e547faa724a415cd7ec5d4ca36a61135a9f-dirty` and,
+per "Re-running and re-binding", certifies no revision. It executed 47 tests
+with 0 skipped and 0 failures and ended `1/1 run(s), 4 certificate(s), exit 0`,
+with the worklist line `in sync (25 rows, 29 sites; …)`.
+`AccessibilityAudioMatrixTests` read `CERTIFIED`, 0 routed defects,
+0 not certified, surfaces `Audio — reader transport, Audio — Now Playing,
+Audio — sleep timer, Audio — playback speed`. The three other certifying classes
+kept their verdicts and routed-defect counts (catalog 20, reading 21 with 4 not
+certified, review 0). Binding the audio row to a revision takes a clean run on
+the commit that carries this paragraph or a later one.
 
 The two abuse cases, re-run at this revision, still refuse before anything is
 built: `--repeat` → exit 2 in 0 s, `--repeat --reduced` → exit 2 in 0 s,
