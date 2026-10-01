@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SwiftData
 @testable import AIFeature
+import Networking
 @testable import Persistence
 
 // MARK: - Shared in-memory store
@@ -31,6 +32,35 @@ enum SharedAITestStore {
         try? ctx.delete(model: PendingMutation.self)
         try? ctx.save()
         return ctx
+    }
+
+    /// The account the "Ask persistence" suite saves notebook writes under.
+    static let askNotebookUser = "u1"
+
+    /// A fresh context for the "Ask persistence" suite (W2-AI-ASK).
+    ///
+    /// That suite runs in parallel with "Listening durability", which counts every
+    /// `PendingMutation` row across one suspension point. So this clears the Ask
+    /// tables but deletes only the Ask suite's own mutation rows, never another
+    /// suite's; and the suite's notebook writes are removed again before the test
+    /// that made them next suspends (``removeAskNotebookWrites(_:)``).
+    static func freshAskContext() -> ModelContext {
+        let ctx = ModelContext(container)
+        let user = askNotebookUser
+        try? ctx.delete(model: CachedAskThread.self)
+        try? ctx.delete(model: CachedNotebookEntry.self, where: #Predicate { $0.userId == user })
+        try? ctx.delete(model: PendingMutation.self, where: #Predicate { $0.userId == user })
+        try? ctx.save()
+        return ctx
+    }
+
+    /// Removes the Ask suite's notebook rows, synchronously, so no other suite ever
+    /// observes them.
+    static func removeAskNotebookWrites(_ ctx: ModelContext) {
+        let user = askNotebookUser
+        try? ctx.delete(model: CachedNotebookEntry.self, where: #Predicate { $0.userId == user })
+        try? ctx.delete(model: PendingMutation.self, where: #Predicate { $0.userId == user })
+        try? ctx.save()
     }
 }
 
@@ -105,7 +135,7 @@ struct StoredAskMessageTests {
 struct AskThreadStoreTests {
 
     private func makeInMemoryContext() throws -> ModelContext {
-        SharedAITestStore.freshContext()
+        SharedAITestStore.freshAskContext()
     }
 
     @Test("loadMessages returns empty array for unknown book")
@@ -233,12 +263,14 @@ struct AskThreadStoreTests {
         let modelA = AskTheBookModel(
             bookId: "b-shared",
             repository: accountA,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: accountA)
         )
         let modelB = AskTheBookModel(
             bookId: "b-shared",
             repository: accountB,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: accountB)
         )
 
         #expect(modelA.accountID == "account-a")
@@ -280,7 +312,8 @@ struct AskThreadStoreTests {
             bookId: "b-habits",
             bookTitle: "Atomic Habits",
             repository: repo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: repo)
         )
 
         model.inputText = "What is the habit loop?"
@@ -322,7 +355,8 @@ struct AskThreadStoreTests {
         let model = AskTheBookModel(
             bookId: "b-habits",
             repository: repo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: repo)
         )
 
         model.inputText = "What is the 1% rule?"
@@ -332,6 +366,7 @@ struct AskThreadStoreTests {
         #expect(model.pinnedMessageIds.isEmpty)
 
         model.saveToNotebook(message)
+        SharedAITestStore.removeAskNotebookWrites(ctx)
         #expect(model.pinnedMessageIds.contains(message.id.uuidString))
     }
 
@@ -347,18 +382,23 @@ struct AskThreadStoreTests {
             bookId: "b-habits",
             bookTitle: "Atomic Habits",
             repository: repo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: repo)
         )
 
         model.inputText = "How do habits compound?"
         await model.sendQuestion()
         model.saveToNotebook(model.messages[0])
 
-        let notebookCount = try ctx.fetchCount(FetchDescriptor<CachedNotebookEntry>())
+        // Counted for this suite's account only: "Listening durability" writes its
+        // own rows to the same shared store in parallel (W2-AI-ASK).
+        let user = SharedAITestStore.askNotebookUser
+        let notebookCount = try ctx.fetchCount(FetchDescriptor<CachedNotebookEntry>(predicate: #Predicate { $0.userId == user }))
         #expect(notebookCount == 1)
 
-        let mutationCount = try ctx.fetchCount(FetchDescriptor<PendingMutation>())
+        let mutationCount = try ctx.fetchCount(FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == user }))
         #expect(mutationCount == 1)
+        SharedAITestStore.removeAskNotebookWrites(ctx)
     }
 
     @Test("shareText includes book title and citation attribution")
@@ -373,7 +413,8 @@ struct AskThreadStoreTests {
             bookId: "b-habits",
             bookTitle: "Atomic Habits",
             repository: repo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: repo)
         )
 
         model.inputText = "What is the core idea?"
@@ -386,6 +427,9 @@ struct AskThreadStoreTests {
         #expect(text.contains("Ch."))
     }
 
+    // Rewritten (W2-AI-ASK, CL-006 request body): history is the route's
+    // `{role, content}` shape (route.ts:57-87), one user + one assistant message
+    // per completed exchange, never `{question, answer}`.
     @Test("sendQuestion includes conversation history on follow-up questions")
     func followUpIncludesHistory() async throws {
         let ctx = try makeInMemoryContext()
@@ -393,7 +437,8 @@ struct AskThreadStoreTests {
         let model = AskTheBookModel(
             bookId: "b-habits",
             repository: capturingRepo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: capturingRepo)
         )
 
         model.inputText = "First question"
@@ -403,8 +448,11 @@ struct AskThreadStoreTests {
         await model.sendQuestion()
 
         let lastCall = await capturingRepo.lastCall
-        #expect(lastCall?.conversationHistory?.isEmpty == false)
-        #expect(lastCall?.conversationHistory?.first?.question == "First question")
+        #expect(lastCall?.question == "Follow-up question")
+        #expect(lastCall?.conversationHistory == [
+            AskConversationTurn(role: .user, content: "First question"),
+            AskConversationTurn(role: .assistant, content: FakeAIRepository.sampleResponse.text),
+        ])
     }
 
     @Test("first question has nil conversationHistory")
@@ -414,13 +462,15 @@ struct AskThreadStoreTests {
         let model = AskTheBookModel(
             bookId: "b-habits",
             repository: capturingRepo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: capturingRepo)
         )
 
         model.inputText = "First question ever"
         await model.sendQuestion()
 
         let lastCall = await capturingRepo.lastCall
+        #expect(lastCall?.question == "First question ever")
         #expect(lastCall?.conversationHistory == nil)
     }
 
@@ -441,7 +491,8 @@ struct AskThreadStoreTests {
         let model = AskTheBookModel(
             bookId: "b-habits",
             repository: repo,
-            modelContext: ctx
+            modelContext: ctx,
+            consent: TestConsent.granted(for: repo)
         )
 
         #expect(model.messages.count == 1, "History loaded despite rate limit")

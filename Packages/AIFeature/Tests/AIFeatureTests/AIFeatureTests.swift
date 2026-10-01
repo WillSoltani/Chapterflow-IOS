@@ -16,7 +16,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion appends a message on success")
     func sendQuestionSuccess() async throws {
         let repo = FakeAIRepository(response: FakeAIRepository.sampleResponse, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "What is the 1% rule?"
 
         await model.sendQuestion()
@@ -31,7 +31,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion clears input text")
     func sendQuestionClearsInput() async throws {
         let repo = FakeAIRepository(delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "A question"
 
         await model.sendQuestion()
@@ -39,16 +39,24 @@ struct AskTheBookModelTests {
         #expect(model.inputText == "")
     }
 
-    @Test("sendQuestion stores remainingQuota from response")
-    func sendQuestionStoresQuota() async throws {
-        let response = BookAskResponse(answer: "Test", citations: [], remainingQuestions: 3)
-        let repo = FakeAIRepository(response: response, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+    // Rewritten (W2-AI-ASK, JSON premise): the deployed stream has no
+    // `remainingQuestions` on any exit (route.ts:226-232, :300-311), so the model
+    // holds no count and the sheet draws none (Invariant 14).
+    @Test("a completed answer never shows a remaining-question count")
+    func neverShowsARemainingCount() async throws {
+        let repo = FakeAIRepository(response: FakeAIRepository.Answer(tokens: ["Test"]), delay: 0)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question?"
 
         await model.sendQuestion()
 
-        #expect(model.remainingQuota == 3)
+        #expect(model.messages.map(\.answer) == ["Test"])
+        let stateNames = Mirror(reflecting: model).children.compactMap(\.label).map { $0.lowercased() }
+        #expect(!stateNames.isEmpty)
+        #expect(!stateNames.contains { $0.contains("remaining") || $0.contains("quota") })
+        let sheet = try AskSourceFile.read("Views/AskTheBookSheet.swift")
+        #expect(!sheet.contains("remaining today"))
+        #expect(!sheet.contains("remainingQuota"))
     }
 
     @Test("sendQuestion passes selectionContext to repository")
@@ -57,7 +65,8 @@ struct AskTheBookModelTests {
         let model = AskTheBookModel(
             bookId: "b-test",
             repository: capturingRepo,
-            selectionContext: "A highlighted passage"
+            selectionContext: "A highlighted passage",
+            consent: TestConsent.granted(for: capturingRepo)
         )
         model.inputText = "What does this mean?"
 
@@ -73,7 +82,8 @@ struct AskTheBookModelTests {
         let model = AskTheBookModel(
             bookId: "b-test",
             repository: capturingRepo,
-            tone: "direct"
+            tone: "direct",
+            consent: TestConsent.granted(for: capturingRepo)
         )
         model.inputText = "Any question?"
 
@@ -114,7 +124,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion transitions to rateLimited on 429")
     func sendQuestionRateLimited() async throws {
         let repo = FakeAIRepository(error: AppError.rateLimited(retryAfter: nil), delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question"
 
         await model.sendQuestion()
@@ -126,19 +136,29 @@ struct AskTheBookModelTests {
         }
     }
 
-    @Test("sendQuestion sets resetsAt from retryAfter")
-    func sendQuestionRateLimitedWithRetryAfter() async throws {
-        let repo = FakeAIRepository(error: AppError.rateLimited(retryAfter: 3600), delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
-        model.inputText = "Question"
+    // Rewritten (W2-AI-ASK, JSON premise): a burst 429's reset comes from its
+    // `Retry-After` on the injected clock (exact, not just non-nil); a daily cap
+    // (`question_limit`, route.ts:101-104, no Retry-After) resets at the next
+    // 00:00 UTC, the route's day key (route.ts:90).
+    @Test("a burst 429 resets after Retry-After; a daily cap resets at the next 00:00 UTC")
+    func rateLimitResetTimes() async throws {
+        let now = Date(timeIntervalSince1970: 1_790_000_000) // 2026-09-21T14:13:20Z
+        let burst = FakeAIRepository(error: AppError.rateLimited(retryAfter: 3600), delay: 0)
+        let burstModel = AskTheBookModel(
+            bookId: "b-test", repository: burst, consent: TestConsent.granted(for: burst), now: { now }
+        )
+        burstModel.inputText = "Question"
+        await burstModel.sendQuestion()
+        #expect(burstModel.phase == .rateLimited(resetsAt: now.addingTimeInterval(3600)))
 
-        await model.sendQuestion()
-
-        if case .rateLimited(let resetsAt) = model.phase {
-            #expect(resetsAt != nil)
-        } else {
-            Issue.record("Expected rateLimited phase, got \(model.phase)")
-        }
+        let daily = FakeAIRepository(error: FakeAIRepository.dailyLimitError, delay: 0)
+        let dailyModel = AskTheBookModel(
+            bookId: "b-test", repository: daily, consent: TestConsent.granted(for: daily), now: { now }
+        )
+        dailyModel.inputText = "Question"
+        await dailyModel.sendQuestion()
+        let midnightUTC = Date(timeIntervalSince1970: 1_790_035_200) // 2026-09-22T00:00:00Z
+        #expect(dailyModel.phase == .dailyLimit(message: "Daily question limit reached (5/day)", resetsAt: midnightUTC))
     }
 
     // MARK: - Offline
@@ -146,7 +166,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion transitions to offline phase")
     func sendQuestionOffline() async throws {
         let repo = FakeAIRepository(error: AppError.offline, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question"
 
         await model.sendQuestion()
@@ -156,29 +176,46 @@ struct AskTheBookModelTests {
 
     // MARK: - Error recovery
 
-    @Test("retry resets phase to idle from error")
-    func retryResetsFromError() async throws {
-        let repo = FakeAIRepository(error: AppError.offline, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+    // Rewritten (W2-AI-ASK, CL-123): retry used to only reset the phase and send
+    // nothing. Now it resends exactly the failed question, once, and a success
+    // ends in `.idle` with the answer appended.
+    @Test("retry after offline resends the same question once and recovers to idle")
+    func retryResendsAfterOffline() async throws {
+        let repo = ScriptedAIRepository([.fail([], AppError.offline), .answer(["Recovered."])])
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question"
 
         await model.sendQuestion()
         #expect(model.phase == .offline)
+        #expect(model.inputText == "Question")
 
-        model.retry()
+        await model.retry()
         #expect(model.phase == .idle)
+        #expect(repo.calls.map(\.question) == ["Question", "Question"])
+        #expect(model.messages.map(\.answer) == ["Recovered."])
     }
 
-    @Test("retry resets phase to idle from rateLimited")
-    func retryResetsFromRateLimited() async throws {
-        let repo = FakeAIRepository(error: AppError.rateLimited(retryAfter: nil), delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
-        model.inputText = "Question"
+    // Rewritten (W2-AI-ASK, DAILYCAP): a burst 429 is retryable and Try again
+    // resends once; a daily cap is not, and retry sends nothing.
+    @Test("retry resends after a burst 429 but never after a daily cap")
+    func retryBurstButNotDaily() async throws {
+        let burst = ScriptedAIRepository([.fail([], AppError.rateLimited(retryAfter: nil)), .answer(["Fine."])])
+        let burstModel = AskTheBookModel(bookId: "b-test", repository: burst, consent: TestConsent.granted(for: burst))
+        burstModel.inputText = "Question"
+        await burstModel.sendQuestion()
+        #expect(burstModel.phase.isRetryable)
+        await burstModel.retry()
+        #expect(burstModel.phase == .idle)
+        #expect(burst.calls.count == 2)
 
-        await model.sendQuestion()
-        model.retry()
-
-        #expect(model.phase == .idle)
+        let daily = ScriptedAIRepository([.fail([], FakeAIRepository.dailyLimitError)])
+        let dailyModel = AskTheBookModel(bookId: "b-test", repository: daily, consent: TestConsent.granted(for: daily))
+        dailyModel.inputText = "Question"
+        await dailyModel.sendQuestion()
+        #expect(!dailyModel.phase.isRetryable)
+        await dailyModel.retry()
+        #expect(daily.calls.count == 1)
+        #expect(dailyModel.inputText == "Question")
     }
 
     // MARK: - Multiple exchanges
@@ -186,7 +223,7 @@ struct AskTheBookModelTests {
     @Test("sending multiple questions accumulates the thread")
     func multipleQuestions() async throws {
         let repo = FakeAIRepository(delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
 
         model.inputText = "First question?"
         await model.sendQuestion()
@@ -216,47 +253,12 @@ struct AskTheBookModelTests {
     }
 }
 
-// MARK: - BookAskResponse decoding tests
+// MARK: - BookAskResponse decoding tests (retired)
 
-@Suite("BookAskResponse decoding")
-struct BookAskResponseDecodingTests {
-
-    @Test("decodes answer and citations")
-    func basicDecoding() throws {
-        let json = """
-        { "answer": "The habit loop.", "citations": [1, 3] }
-        """
-        let data = Data(json.utf8)
-        let response = try JSONDecoder().decode(BookAskResponse.self, from: data)
-        #expect(response.answer == "The habit loop.")
-        #expect(response.citations == [1, 3])
-        #expect(response.remainingQuestions == nil)
-    }
-
-    @Test("decodes remainingQuestions when present")
-    func decodesRemainingQuestions() throws {
-        let json = """
-        { "answer": "Answer.", "citations": [], "remainingQuestions": 7 }
-        """
-        let response = try JSONDecoder().decode(BookAskResponse.self, from: Data(json.utf8))
-        #expect(response.remainingQuestions == 7)
-    }
-
-    @Test("handles missing citations array gracefully (tolerant)")
-    func missingCitations() throws {
-        // The server may omit citations for a non-citeable answer.
-        // We want this to either decode with empty array or tolerate nil.
-        // Currently the model requires it — this test documents the behaviour.
-        let json = """
-        { "answer": "No citations here." }
-        """
-        // If citations is required, this should throw. That is acceptable and expected.
-        // This test just ensures we don't crash with an unexpected type.
-        let result = try? JSONDecoder().decode(BookAskResponse.self, from: Data(json.utf8))
-        // Either nil (threw) or decoded — both are acceptable.
-        _ = result
-    }
-}
+// The `BookAskResponse decoding` suite was removed with `BookAskResponse`
+// (W2-AI-ASK, JSON premise): the deployed route never sends that JSON. It is
+// replaced by `AskStreamContractTests`, which decodes the deployed SSE bodies
+// (route.ts:226-232, :300-311, :336-341) through APIClient and LiveAIRepository.
 
 // MARK: - Endpoint test
 
@@ -303,36 +305,54 @@ private struct AskBody: Decodable {
 
 // MARK: - Capturing fake for argument inspection
 
+// Rewritten (W2-AI-ASK): conforms to the streaming `askBook`. It records each
+// call before it streams, then answers with the sample tokens and `done`, so a
+// caller that awaits the answer always sees its call recorded.
 actor CapturingAIRepository: AIRepository {
     nonisolated let accountID: String
+    nonisolated let consentNamespace: String
     struct Call {
         let bookId: String
         let question: String
         let selectionContext: String?
         let tone: String?
-        let conversationHistory: [AIConversationTurn]?
+        let conversationHistory: [AskConversationTurn]?
     }
     private(set) var lastCall: Call?
 
-    init(accountID: String = "capturing-test-user") {
+    init(accountID: String = "capturing-test-user", consentNamespace: String = "account-v1-capturing") {
         self.accountID = accountID
+        self.consentNamespace = consentNamespace
     }
 
-    func askBook(
+    private func record(_ call: Call) {
+        lastCall = call
+    }
+
+    nonisolated func askBook(
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
-        conversationHistory: [AIConversationTurn]? = nil
-    ) async throws -> BookAskResponse {
-        lastCall = Call(
+        history: [AskConversationTurn]?
+    ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
+        let call = Call(
             bookId: bookId,
             question: question,
             selectionContext: selectionContext,
             tone: tone,
-            conversationHistory: conversationHistory
+            conversationHistory: history
         )
-        return FakeAIRepository.sampleResponse
+        return AsyncThrowingStream { continuation in
+            Task {
+                await self.record(call)
+                for token in FakeAIRepository.sampleResponse.tokens {
+                    continuation.yield(.token(token))
+                }
+                continuation.yield(.done)
+                continuation.finish()
+            }
+        }
     }
 
     func conceptGraph(bookId: String) async throws -> ConceptGraph {

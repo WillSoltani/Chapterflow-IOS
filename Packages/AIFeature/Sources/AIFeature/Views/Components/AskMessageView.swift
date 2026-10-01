@@ -7,9 +7,11 @@ import DesignSystem
 /// The answer appears left-aligned in a neutral material card, with
 /// tappable citation chips below it.
 ///
-/// Long-pressing the answer card reveals a context menu with actions
-/// to save the answer to the Notebook, copy it to the clipboard, and
-/// share it with attribution (P6.7).
+/// Long-pressing the answer card reveals a context menu to copy the answer
+/// and share it with attribution. **Save to Notebook** appears only when a
+/// caller passes `onSaveToNotebook`; the production sheet does not (CL-055:
+/// the write it queues has no chapter and quarantines, so W3-NOTEBOOK
+/// re-enables it on the notebook contract).
 struct AskMessageView: View {
     let message: AskMessage
     let isPinned: Bool
@@ -94,14 +96,11 @@ struct AskMessageView: View {
             if !message.citations.isEmpty {
                 citationsRow
             }
-
-            if message.isOnDeviceAnswer {
-                onDeviceBadge
-            }
         }
         .padding(.cfSpacing16)
         .background(answerBackground, in: RoundedRectangle(cornerRadius: .cfRadius16, style: .continuous))
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask-answer")
         .contextMenu { contextMenuItems }
     }
 
@@ -128,17 +127,6 @@ struct AskMessageView: View {
                 Label("Share with Attribution", systemImage: "square.and.arrow.up")
             }
         }
-    }
-
-    private var onDeviceBadge: some View {
-        HStack(spacing: .cfSpacing4) {
-            Image(systemName: "cpu")
-                .font(.system(size: 10, weight: .medium))
-            Text("Offline answer · Runs on your device")
-                .font(.cfCaption2)
-        }
-        .foregroundStyle(Color.cfSecondaryLabel)
-        .accessibilityLabel("This answer was generated on your device while offline")
     }
 
     private var citationsRow: some View {

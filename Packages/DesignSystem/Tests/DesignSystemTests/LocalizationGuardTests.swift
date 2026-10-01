@@ -357,7 +357,6 @@ extension LocalizationGuardTests {
         // Out of the converted set purely to stay inside the 20-file ceiling.
         // Each is a single site of the same shape already fixed elsewhere; the
         // register keeps them visible instead of letting them disappear.
-        "Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift": 1,
         "Packages/DesignSystem/Sources/DesignSystem/Components/OfflineAffordances.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/Charts/CategoryCoverageChart.swift": 2,
         "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailView.swift": 1,

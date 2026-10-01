@@ -1,14 +1,42 @@
+#if DEBUG
 import CoreKit
 import Models
+import Networking
 
-/// In-memory ``AIRepository`` for unit tests and SwiftUI previews.
+/// In-memory ``AIRepository`` for unit tests and SwiftUI previews (Debug builds only).
 ///
-/// Seed it with a canned response or a forced error to drive any test scenario.
+/// It streams like the deployed Ask route: the answer's tokens in order, then the
+/// configured ``Ending`` (`route.ts:226-232`, `:300-311`, `:336-341`). It never
+/// invents a citation list or a remaining-question count; the route sends neither.
 public actor FakeAIRepository: AIRepository {
 
-    public nonisolated let accountID: String
+    /// A canned answer, delivered as `token` events in order.
+    public struct Answer: Sendable, Equatable {
+        public let tokens: [String]
 
-    private let response: BookAskResponse?
+        public init(tokens: [String]) {
+            self.tokens = tokens
+        }
+
+        /// The whole answer, as the client holds it after `done`.
+        public var text: String { tokens.joined() }
+    }
+
+    /// How the fake stream ends after the tokens.
+    public enum Ending: Sendable, Equatable {
+        /// `{"type":"done"}` (`route.ts:231-232`, `:309-311`).
+        case done
+        /// `{"type":"error","message":…}` and no `done` (`route.ts:336-341`).
+        case errorEvent(String)
+        /// The stream closes with neither `done` nor `error`.
+        case closesWithoutDone
+    }
+
+    public nonisolated let accountID: String
+    public nonisolated let consentNamespace: String
+
+    private let response: Answer?
+    private let ending: Ending
     private let graphResponse: ConceptGraph?
     private let depthResponse: DepthRecommendation?
     private let forcedError: AppError?
@@ -16,36 +44,81 @@ public actor FakeAIRepository: AIRepository {
     private let delay: Double
 
     public init(
-        response: BookAskResponse? = FakeAIRepository.sampleResponse,
+        response: Answer? = FakeAIRepository.sampleResponse,
+        ending: Ending = .done,
         graph: ConceptGraph? = FakeAIRepository.sampleConceptGraph,
         depth: DepthRecommendation? = FakeAIRepository.sampleDepthRecommendation,
         error: AppError? = nil,
         delay: Double = 0.0,
-        accountID: String = "preview-user"
+        accountID: String = "preview-user",
+        consentNamespace: String = "account-v1-preview"
     ) {
         self.accountID = accountID
+        self.consentNamespace = consentNamespace
         self.response = response
+        self.ending = ending
         self.graphResponse = graph
         self.depthResponse = depth
         self.forcedError = error
         self.delay = delay
     }
 
-    public func askBook(
+    public nonisolated func askBook(
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
-        conversationHistory: [AIConversationTurn]? = nil
-    ) async throws -> BookAskResponse {
+        history: [AskConversationTurn]?
+    ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
+        // With no delay and no forced error, the whole stream is buffered up front,
+        // so a consumer reads it without waiting on another task.
+        if delay <= 0, forcedError == nil {
+            return AsyncThrowingStream { continuation in
+                Self.fill(continuation, response: response, ending: ending)
+            }
+        }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await self.play(into: continuation)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func play(into continuation: AsyncThrowingStream<AskStreamUpdate, any Error>.Continuation) async throws {
         if delay > 0 {
             try await Task.sleep(for: .seconds(delay))
         }
         if let error = forcedError { throw error }
+        try Task.checkCancellation()
+        Self.fill(continuation, response: response, ending: ending)
+    }
+
+    private static func fill(
+        _ continuation: AsyncThrowingStream<AskStreamUpdate, any Error>.Continuation,
+        response: Answer?,
+        ending: Ending
+    ) {
         guard let response else {
-            throw AppError.server(code: "no_response", message: "No fake response configured.", requestId: nil)
+            continuation.finish(throwing: AskStreamFailure.incomplete)
+            return
         }
-        return response
+        for token in response.tokens {
+            continuation.yield(.token(token))
+        }
+        switch ending {
+        case .done:
+            continuation.yield(.done)
+            continuation.finish()
+        case .errorEvent(let message):
+            continuation.finish(throwing: AskStreamFailure.serverError(message: message))
+        case .closesWithoutDone:
+            continuation.finish(throwing: AskStreamFailure.incomplete)
+        }
     }
 
     public func conceptGraph(bookId: String) async throws -> ConceptGraph {
@@ -72,23 +145,19 @@ public actor FakeAIRepository: AIRepository {
 
     // MARK: - Sample data
 
-    public static let sampleResponse = BookAskResponse(
-        answer: """
-        Atomic habits work through the **compound effect** of small, consistent changes. \
-        Rather than aiming for dramatic transformations, the system focuses on improving \
-        by just *1% each day*.
-
-        Key mechanisms include:
-        - **Cue → Craving → Response → Reward** loops that wire new behaviours into the brain
-        - Identity-based change: becoming the type of person who does the habit
-        - `Environment design` that makes the desired behaviour easier
-
-        The author argues that outcomes are a lagging measure of habits — you don't \
-        *rise* to your goals, you *fall* to the level of your systems.
-        """,
-        citations: [1, 2, 4],
-        remainingQuestions: 4
-    )
+    /// A sample answer that cites chapters the way the route's prompt asks
+    /// ("In Chapter 3..." or "[Ch. 3]", `route.ts:290`), so its chips come from
+    /// the text itself.
+    public static let sampleResponse = Answer(tokens: [
+        "Atomic habits work through the **compound effect** of small, ",
+        "consistent changes. In Chapter 1, the author shows that improving ",
+        "by just *1% each day* compounds.\n\n",
+        "Key mechanisms include:\n",
+        "- **Cue → Craving → Response → Reward** loops [Ch. 1]\n",
+        "- Identity-based change: becoming the type of person who does the habit [Ch. 2]\n",
+        "- `Environment design` that makes the desired behaviour easier (Chapter 4)\n\n",
+        "You don't *rise* to your goals, you *fall* to the level of your systems."
+    ])
 
     public static let sampleConceptGraph = ConceptGraph(
         concepts: [
@@ -137,6 +206,18 @@ public actor FakeAIRepository: AIRepository {
         confidence: 0.4
     )
 
+    /// A burst 429 (no envelope): retryable, today's behaviour.
     public static let rateLimitedError = AppError.rateLimited(retryAfter: nil)
+    /// The deployed daily cap (`route.ts:101-104`, `:266-269`): not retryable.
+    public static let dailyLimitError = AppError.rateLimited(
+        retryAfter: nil,
+        envelope: AppError.ServerEnvelope(
+            code: "question_limit",
+            message: "Daily question limit reached (5/day)",
+            requestId: "req-fake"
+        ),
+        scope: .daily
+    )
     public static let offlineError = AppError.offline
 }
+#endif

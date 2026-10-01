@@ -245,7 +245,7 @@ final class SessionPrivateGraph {
             container: container,
             accountID: context.accountID
         )
-        aiRepository = LiveAIRepository(client: client, accountID: context.accountID)
+        aiRepository = LiveAIRepository(client: client, accountID: context.accountID, consentNamespace: context.storageNamespace)
         readerRepository = LiveReaderRepository(
             client: client,
             store: keyValueStore,

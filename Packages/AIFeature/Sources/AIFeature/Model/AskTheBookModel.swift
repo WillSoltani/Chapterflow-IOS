@@ -3,6 +3,7 @@ import Observation
 import SwiftData
 import CoreKit
 import Models
+import Networking
 import Persistence
 import OSLog
 
@@ -12,52 +13,86 @@ private let log = Logger(subsystem: "com.chapterflow.ai", category: "AskTheBookM
 public enum AskPhase: Equatable {
     /// Ready for input.
     case idle
-    /// A question is in flight.
+    /// A question is in flight; ``AskTheBookModel/streamingAnswer`` grows as tokens arrive.
     case asking
-    /// The server returned HTTP 429 — daily quota exhausted.
-    /// `resetsAt` is the optional reset time derived from `Retry-After`.
+    /// A short burst limit (429 without a daily-cap code). Retryable;
+    /// `resetsAt` comes from `Retry-After` when the server sent one.
     case rateLimited(resetsAt: Date?)
-    /// A recoverable error occurred; `message` is user-facing.
+    /// The daily question cap (429 `question_limit`, `route.ts:101-104`, `:266-269`).
+    /// Not retryable. `message` is the server's own text; `resetsAt` is the next
+    /// 00:00 UTC (the route's day key, `route.ts:90`).
+    case dailyLimit(message: String, resetsAt: Date)
+    /// A failure a new attempt may fix (an SSE `error` event, a stream that
+    /// stopped, a timeout, a 5xx). `message` is user-facing.
     case error(String)
-    /// The device has no network connection and on-device AI is unavailable.
+    /// A failure no retry can fix (400 `invalid_question`, 404 `book_not_found`,
+    /// a 402/403 refusal). `message` is user-facing.
+    case refused(String)
+    /// The device has no network connection. Retryable.
     case offline
+
+    /// Whether **Try again** is offered: only where a new attempt could succeed.
+    public var isRetryable: Bool {
+        switch self {
+        case .rateLimited, .error, .offline: return true
+        case .idle, .asking, .dailyLimit, .refused: return false
+        }
+    }
 }
 
 /// Observable view model for the "Ask the book" chat sheet.
 ///
-/// Owns the in-memory message thread for one book session. Each call to
-/// ``sendQuestion()`` fires the live repository and appends the result.
-/// Past Q&A exchanges are loaded from the SwiftData store on init and
-/// persisted automatically after every successful answer.
+/// Owns the message thread for one book. A question streams over the deployed
+/// SSE route (CL-006): ``streamingAnswer`` grows token by token, and only a
+/// `done` turns it into a completed ``AskMessage``, which is then persisted to
+/// the account's SwiftData store. A partial answer is never persisted, never sent
+/// back as history and never shown as complete.
 ///
-/// **Offline fallback (P6.5):** When the network is unavailable and an
-/// ``OnDeviceAIProviding`` service is supplied together with ``chapterText``,
-/// the model automatically answers using the on-device model — no user action
-/// required. Answers generated this way carry `isOnDeviceAnswer = true`.
-///
-/// **P6.7 additions:** persistence + history, save-to-notebook, copy/share
-/// with attribution, and conversation threading for follow-up questions.
+/// - Consent (NL-app-store-submission-07): until the account has agreed to the
+///   AI-processing disclosure, a send makes **no** repository call; it asks for
+///   the disclosure instead. **Agree** records consent and sends that question
+///   once; **Not now** sends nothing and keeps the question.
+/// - Keeping the question (CL-123): after any failure the typed question is back
+///   in ``inputText`` (unless the user has typed something else since), and
+///   ``retry()`` sends exactly that question once, only for a retryable failure.
+/// - Cancellation (CR2-networking-auth-core-11): a cancelled send returns to the
+///   pre-send state with the question kept and renders no text.
 @Observable
 @MainActor
 public final class AskTheBookModel {
 
+    /// The route's question limit, in UTF-16 code units like the route's
+    /// JavaScript `.length` (`route.ts:46-49`).
+    public static let maxQuestionLength = 500
+
     // MARK: - State
 
-    /// Current UI phase (loading / rate-limited / error / offline / idle).
+    /// Current UI phase.
     public private(set) var phase: AskPhase = .idle
 
-    /// The conversation thread for this book in the current session.
-    /// Populated from the SwiftData cache on init, then appended live.
+    /// The completed exchanges of this book's thread, oldest first.
+    /// Seeded from the SwiftData store on init; appended only on `done`.
     public private(set) var messages: [AskMessage] = []
-
-    /// How many questions the user may still ask today (nil = unknown).
-    public private(set) var remainingQuota: Int?
 
     /// The text currently in the input field.
     public var inputText: String = ""
 
     /// The set of message IDs that have been pinned/saved to the notebook.
     public private(set) var pinnedMessageIds: Set<String> = []
+
+    /// The question in flight, while ``phase`` is ``AskPhase/asking``.
+    public private(set) var askingQuestion: String?
+
+    /// The answer text received so far for the question in flight. It is
+    /// incomplete by definition and is cleared when the attempt ends: on `done` it
+    /// becomes a message, on any failure it is dropped.
+    public private(set) var streamingAnswer: String?
+
+    /// The exact question of the last failed attempt, which ``retry()`` resends.
+    public private(set) var failedQuestion: String?
+
+    /// `true` while the AI-processing disclosure must be shown before anything is sent.
+    public private(set) var isDisclosurePresented = false
 
     // MARK: - Configuration
 
@@ -70,15 +105,16 @@ public final class AskTheBookModel {
     /// Immutable account authority used for thread and outbox keying.
     public let accountID: String
 
-    /// Optional highlighted passage shown as a context chip; sent with every request.
+    /// Optional highlighted passage shown as a context chip. It is **not** sent:
+    /// the deployed route never reads `context` (`route.ts:46-113`).
     public let selectionContext: String?
 
-    /// The reader's tone preference; forwarded to the API for grounded answers.
+    /// The reader's tone preference. It is **not** sent: the route never reads `tone`.
     public let tone: String?
 
-    /// Pre-extracted plain text of the current chapter used as grounding context
-    /// for the on-device offline fallback. Truncated internally before use.
-    public let chapterText: String?
+    /// The book's chapter count when known; citation chips outside `1...chapterCount`
+    /// are not shown.
+    public let chapterCount: Int?
 
     // MARK: - Navigation callback
 
@@ -88,21 +124,36 @@ public final class AskTheBookModel {
     // MARK: - Private
 
     private let repository: any AIRepository
-    private let onDeviceService: (any OnDeviceAIProviding)?
+    private let consent: AIProcessingConsent
     /// SwiftData context for thread persistence. Nil → in-memory only (previews/tests).
     private let modelContext: ModelContext?
+    private let now: @Sendable () -> Date
+    private let timeZone: TimeZone
+    private let locale: Locale
+    /// The question waiting for the disclosure's answer.
+    private var questionAwaitingConsent: String?
+    /// The sends, retries and agreements the sheet started and that have not
+    /// finished, so leaving the sheet can cancel them.
+    private var inFlight: [UUID: Task<Void, Never>] = [:]
 
     // MARK: - Init
 
+    /// - Parameters:
+    ///   - consent: The durable AI-processing consent store; production uses the
+    ///     standard suite, keyed by the repository's ``AIRepository/consentNamespace``.
+    ///   - now, timeZone, locale: Injected for the daily-limit reset time.
     public init(
         bookId: String,
         bookTitle: String? = nil,
         repository: any AIRepository,
         selectionContext: String? = nil,
         tone: String? = nil,
-        chapterText: String? = nil,
-        onDeviceService: (any OnDeviceAIProviding)? = nil,
-        modelContext: ModelContext? = nil
+        chapterCount: Int? = nil,
+        modelContext: ModelContext? = nil,
+        consent: AIProcessingConsent = AIProcessingConsent(),
+        now: @escaping @Sendable () -> Date = { Date() },
+        timeZone: TimeZone = .autoupdatingCurrent,
+        locale: Locale = .autoupdatingCurrent
     ) {
         self.bookId = bookId
         self.accountID = repository.accountID
@@ -110,63 +161,87 @@ public final class AskTheBookModel {
         self.repository = repository
         self.selectionContext = selectionContext
         self.tone = tone
-        self.chapterText = chapterText
-        self.onDeviceService = onDeviceService
+        self.chapterCount = chapterCount
         self.modelContext = modelContext
+        self.consent = consent
+        self.now = now
+        self.timeZone = timeZone
+        self.locale = locale
         loadPersistedThread()
     }
 
     // MARK: - Actions
 
-    /// Sends `inputText` as a question to the server and appends the answer.
+    /// Sends the trimmed ``inputText`` as a question and streams the answer.
     ///
-    /// Passes the last few messages as conversation history so follow-up
-    /// questions are coherent. When the network is unavailable and an on-device
-    /// service + chapter text were provided, falls back to an on-device answer
-    /// automatically. Every successful answer is persisted to the SwiftData store.
+    /// Does nothing for an empty or over-long question, while a question is in
+    /// flight, while the disclosure is up, or during a daily limit. Without
+    /// consent it makes no repository call and presents the disclosure instead.
     public func sendQuestion() async {
-        let question = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, phase != .asking else { return }
-
-        inputText = ""
-        phase = .asking
-
-        let history = buildConversationHistory()
-
-        do {
-            let response = try await repository.askBook(
-                bookId: bookId,
-                question: question,
-                selectionContext: selectionContext,
-                tone: tone,
-                conversationHistory: history
-            )
-            let message = AskMessage(
-                question: question,
-                selectionContext: selectionContext,
-                answer: response.answer,
-                citations: response.citations
-            )
-            messages.append(message)
-            if let quota = response.remainingQuestions {
-                remainingQuota = quota
-            }
-            phase = .idle
-            persistThread()
-        } catch let appError as AppError {
-            if case .offline = appError, let service = onDeviceService {
-                await handleOfflineWithOnDevice(question: question, service: service)
-            } else {
-                handleError(appError, question: question)
-            }
-        } catch {
-            phase = .error(error.localizedDescription)
+        let question = trimmedInput
+        guard !question.isEmpty,
+              question.utf16.count <= Self.maxQuestionLength,
+              phase != .asking,
+              !isDisclosurePresented,
+              !isDailyLimited else { return }
+        guard consent.isGranted(forAccount: repository.consentNamespace) else {
+            questionAwaitingConsent = question
+            isDisclosurePresented = true
+            return
         }
+        await ask(question)
     }
 
-    /// Dismisses an error or offline state so the user can retry.
-    public func retry() {
-        phase = .idle
+    /// Resends the last failed question, once, when the failure is retryable.
+    public func retry() async {
+        guard phase.isRetryable, let question = failedQuestion,
+              !isDisclosurePresented,
+              consent.isGranted(forAccount: repository.consentNamespace) else { return }
+        await ask(question)
+    }
+
+    /// The sheet's send button: starts ``sendQuestion()`` in a task that leaving
+    /// the sheet can cancel (``cancelInFlight()``).
+    public func submit() {
+        start { await $0.sendQuestion() }
+    }
+
+    /// The sheet's **Try again** button (see ``retry()``).
+    public func retryTapped() {
+        start { await $0.retry() }
+    }
+
+    /// Cancels the question in flight (the sheet is going away). The request is
+    /// cancelled, nothing is persisted, and the question is kept.
+    public func cancelInFlight() {
+        inFlight.values.forEach { $0.cancel() }
+    }
+
+    /// **Agree** on the disclosure: records consent for this account, then sends
+    /// the question that was waiting, exactly once.
+    public func agreeToAIProcessing() async {
+        guard isDisclosurePresented else { return }
+        consent.grant(forAccount: repository.consentNamespace)
+        isDisclosurePresented = false
+        guard let question = questionAwaitingConsent else { return }
+        questionAwaitingConsent = nil
+        guard consent.isGranted(forAccount: repository.consentNamespace) else {
+            log.error("AskTheBookModel: consent was not recorded (empty account namespace); nothing sent")
+            return
+        }
+        await ask(question)
+    }
+
+    /// The disclosure's **Agree** button (see ``agreeToAIProcessing()``).
+    public func agreeTapped() {
+        start { await $0.agreeToAIProcessing() }
+    }
+
+    /// **Not now** on the disclosure (or swiping it away): sends nothing and
+    /// leaves the question in the input.
+    public func declineAIProcessing() {
+        isDisclosurePresented = false
+        questionAwaitingConsent = nil
     }
 
     /// Triggers the chapter-jump callback.
@@ -178,6 +253,7 @@ public final class AskTheBookModel {
     ///
     /// Creates a local ``CachedNotebookEntry`` immediately and queues a
     /// ``PendingMutation`` so the SyncEngine uploads it when online.
+    /// The production sheet does not offer this action (CL-055, W3-NOTEBOOK).
     public func saveToNotebook(_ message: AskMessage) {
         guard let context = modelContext else { return }
 
@@ -264,24 +340,160 @@ public final class AskTheBookModel {
 
     /// Whether a question can currently be submitted.
     public var canSend: Bool {
-        phase == .idle && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let question = trimmedInput
+        return phase != .asking
+            && !isDisclosurePresented
+            && !isDailyLimited
+            && !question.isEmpty
+            && question.utf16.count <= Self.maxQuestionLength
     }
 
-    /// True when the on-device service and chapter text are both injected.
-    public var isOnDeviceWired: Bool {
-        onDeviceService != nil && !(chapterText ?? "").isEmpty
-    }
+    /// The trimmed question's length as the route counts it (UTF-16 code units).
+    public var questionLength: Int { trimmedInput.utf16.count }
 
-    /// True when on-device offline answering is wired up and available.
-    public var isOnDeviceAvailable: Bool {
-        get async {
-            guard let service = onDeviceService,
-                  let text = chapterText, !text.isEmpty else { return false }
-            return await service.availability.isAvailable && !text.isEmpty
-        }
+    /// `true` when the question is longer than the route accepts; the input bar
+    /// says so and the send button stays disabled (Invariant 11).
+    public var isQuestionTooLong: Bool { questionLength > Self.maxQuestionLength }
+
+    /// The daily limit's reset as a local clock time ("4:00 PM"), in the user's time
+    /// zone, while ``phase`` is ``AskPhase/dailyLimit(message:resetsAt:)``.
+    public var dailyLimitResetTime: String? {
+        guard case .dailyLimit(_, let resetsAt) = phase else { return nil }
+        return AskDailyLimit.localTime(of: resetsAt, timeZone: timeZone, locale: locale)
     }
 
     // MARK: - Private helpers
+
+    private var trimmedInput: String {
+        inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A daily cap holds until its reset time on the injected clock.
+    private var isDailyLimited: Bool {
+        guard case .dailyLimit(_, let resetsAt) = phase else { return false }
+        return now() < resetsAt
+    }
+
+    private func start(_ work: @escaping @MainActor (AskTheBookModel) async -> Void) {
+        let id = UUID()
+        inFlight[id] = Task { [weak self] in
+            guard let self else { return }
+            await work(self)
+            self.inFlight[id] = nil
+        }
+    }
+
+    /// One attempt: at most one repository call, never retried automatically.
+    private func ask(_ question: String) async {
+        phase = .asking
+        askingQuestion = question
+        streamingAnswer = ""
+        failedQuestion = nil
+        if trimmedInput == question { inputText = "" }
+
+        let history = AskHistoryBuilder.history(from: messages)
+        var answer = ""
+        var completed = false
+        do {
+            let stream = repository.askBook(
+                bookId: bookId,
+                question: question,
+                selectionContext: selectionContext,
+                tone: tone,
+                history: history
+            )
+            for try await update in stream {
+                switch update {
+                case .token(let text):
+                    guard !completed else { continue }
+                    answer += text
+                    streamingAnswer = answer
+                case .done:
+                    completed = true
+                }
+            }
+            if !completed, Task.isCancelled { throw CancellationError() }
+            guard completed, !answer.isEmpty else { throw AskStreamFailure.incomplete }
+            complete(question: question, answer: answer)
+        } catch where completed && !answer.isEmpty {
+            // `done` already arrived: the answer is whole whatever happens after it.
+            complete(question: question, answer: answer)
+        } catch where error.isCancellation || Task.isCancelled {
+            restoreAfterCancellation(question)
+        } catch {
+            fail(question, error)
+        }
+    }
+
+    private func complete(question: String, answer: String) {
+        let message = AskMessage(
+            question: question,
+            selectionContext: selectionContext,
+            answer: answer,
+            citations: AskCitations.chapters(in: answer, chapterCount: chapterCount)
+        )
+        messages.append(message)
+        askingQuestion = nil
+        streamingAnswer = nil
+        phase = .idle
+        persistThread()
+    }
+
+    /// Back to the pre-send state: no text rendered, nothing persisted, question kept.
+    private func restoreAfterCancellation(_ question: String) {
+        askingQuestion = nil
+        streamingAnswer = nil
+        if trimmedInput.isEmpty { inputText = question }
+        phase = .idle
+    }
+
+    private func fail(_ question: String, _ error: any Error) {
+        askingQuestion = nil
+        streamingAnswer = nil
+        failedQuestion = question
+        // The question goes back in the box, unless the user has typed since.
+        if trimmedInput.isEmpty { inputText = question }
+        phase = Self.phase(for: error, now: now())
+    }
+
+    /// How a failed attempt is shown. Never a raw `localizedDescription`.
+    static func phase(for error: any Error, now: Date) -> AskPhase {
+        switch error {
+        case let failure as AskStreamFailure:
+            return .error(failure.errorDescription ?? genericFailure)
+        case let failure as EventStreamFailure:
+            return .error(failure.errorDescription ?? genericFailure)
+        case let appError as AppError:
+            return phase(for: appError, now: now)
+        default:
+            return .error(genericFailure)
+        }
+    }
+
+    private static func phase(for error: AppError, now: Date) -> AskPhase {
+        if error.isDailyLimit {
+            return .dailyLimit(
+                message: error.errorDescription ?? genericDailyLimit,
+                resetsAt: AskDailyLimit.nextReset(after: now)
+            )
+        }
+        switch error {
+        case .rateLimited(let retryAfter, _, _):
+            return .rateLimited(resetsAt: retryAfter.map { now.addingTimeInterval($0) })
+        case .offline:
+            return .offline
+        case .notFound:
+            // 404 `book_not_found` (`route.ts:121-124`, `:191-194`): this book has no
+            // authored package for Ask, although the reader renders it.
+            return .refused("Ask isn't available for this book yet.")
+        default:
+            let message = error.errorDescription ?? genericFailure
+            return error.isRetryable ? .error(message) : .refused(message)
+        }
+    }
+
+    private static let genericFailure = "Something went wrong. Please try again."
+    private static let genericDailyLimit = "You've reached today's question limit."
 
     /// Loads the persisted thread from SwiftData and seeds `messages`.
     private func loadPersistedThread() {
@@ -291,7 +503,7 @@ public final class AskTheBookModel {
         pinnedMessageIds = Set(stored.filter { $0.isPinned }.map { $0.id })
     }
 
-    /// Saves the current in-memory thread to SwiftData.
+    /// Saves the current thread (completed exchanges only) to SwiftData.
     private func persistThread() {
         guard let context = modelContext else { return }
         let stored = messages.map { msg -> StoredAskMessage in
@@ -320,56 +532,8 @@ public final class AskTheBookModel {
         )
     }
 
-    /// Builds the last few Q&A turns for the conversation history payload.
-    /// Sends at most 5 recent turns to keep the request size bounded.
-    private func buildConversationHistory() -> [AIConversationTurn]? {
-        let recent = messages.suffix(5)
-        guard !recent.isEmpty else { return nil }
-        return recent.map { AIConversationTurn(question: $0.question, answer: $0.answer) }
-    }
-
     /// Formats a Q&A pair as a notebook note body.
     private func buildNotebookContent(question: String, answer: String) -> String {
         "**Q:** \(question)\n\n**A:** \(answer)"
-    }
-
-    /// Attempts an on-device answer when the network is offline.
-    private func handleOfflineWithOnDevice(question: String, service: any OnDeviceAIProviding) async {
-        let state = await service.availability
-        guard state.isAvailable, let text = chapterText, !text.isEmpty else {
-            phase = .offline
-            return
-        }
-        do {
-            let answer = try await service.answerQuestion(
-                question,
-                chapterText: text,
-                selectionContext: selectionContext
-            )
-            let message = AskMessage(
-                question: question,
-                selectionContext: selectionContext,
-                answer: answer,
-                citations: [],
-                isOnDeviceAnswer: true
-            )
-            messages.append(message)
-            phase = .idle
-            persistThread()
-        } catch {
-            phase = .offline
-        }
-    }
-
-    private func handleError(_ error: AppError, question: String) {
-        switch error {
-        case .rateLimited(let retryAfter, _, _):
-            let resetDate = retryAfter.map { Date().addingTimeInterval($0) }
-            phase = .rateLimited(resetsAt: resetDate)
-        case .offline:
-            phase = .offline
-        default:
-            phase = .error(error.errorDescription ?? "Something went wrong. Please try again.")
-        }
     }
 }
