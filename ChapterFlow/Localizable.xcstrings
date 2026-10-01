@@ -261,6 +261,16 @@
         }
       }
     },
+    "%@, streak: %@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, streak: %2$@, %3$@"
+          }
+        }
+      }
+    },
     "%@, then %@/%@. Cancel any time." : {
       "localizations" : {
         "en" : {
@@ -772,6 +782,16 @@
         }
       }
     },
+    "+%lld Insight Points" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+%lld Insight Points"
+          }
+        }
+      }
+    },
     "-%@" : {
       "localizations" : {
         "en" : {
@@ -902,32 +922,12 @@
         }
       }
     },
-    "AI Reflection" : {
+    "AI reflection" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI Reflection"
-          }
-        }
-      }
-    },
-    "AI feedback is queued and will arrive when you reconnect" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI feedback is queued and will arrive when you reconnect"
-          }
-        }
-      }
-    },
-    "AI feedback: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI feedback: %@"
+            "value" : "AI reflection"
           }
         }
       }
@@ -1398,6 +1398,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Asks you to confirm first."
+          }
+        }
+      }
+    },
+    "At least 20 characters." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At least 20 characters."
           }
         }
       }
@@ -2885,22 +2895,22 @@
         }
       }
     },
-    "Couldn't load reflections" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't load reflections"
-          }
-        }
-      }
-    },
     "Couldn't load the shop." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't load the shop."
+          }
+        }
+      }
+    },
+    "Couldn't load your reflections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load your reflections"
           }
         }
       }
@@ -4328,16 +4338,6 @@
         }
       }
     },
-    "Feedback queued — will arrive once you're back online" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Feedback queued — will arrive once you're back online"
-          }
-        }
-      }
-    },
     "Files this capture into the account signed in now." : {
       "localizations" : {
         "en" : {
@@ -4569,16 +4569,6 @@
         }
       }
     },
-    "Get AI feedback" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Get AI feedback"
-          }
-        }
-      }
-    },
     "Get Started" : {
       "localizations" : {
         "en" : {
@@ -4615,26 +4605,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing."
-          }
-        }
-      }
-    },
-    "Gets personalized encouragement and insights from AI" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gets personalized encouragement and insights from AI"
-          }
-        }
-      }
-    },
-    "Getting feedback…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Getting feedback…"
           }
         }
       }
@@ -4736,6 +4706,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Held on this device under your account. ChapterFlow can't file a capture into a book yet, so these stay here until it can. Swipe one away to remove it."
+          }
+        }
+      }
+    },
+    "Hidden by your partner" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hidden by your partner"
           }
         }
       }
@@ -5140,16 +5120,6 @@
         }
       }
     },
-    "Jot down your thoughts…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jot down your thoughts…"
-          }
-        }
-      }
-    },
     "Journey Complete!" : {
       "localizations" : {
         "en" : {
@@ -5422,16 +5392,6 @@
         }
       }
     },
-    "Loading AI feedback" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Loading AI feedback"
-          }
-        }
-      }
-    },
     "Loading book" : {
       "localizations" : {
         "en" : {
@@ -5512,16 +5472,6 @@
         }
       }
     },
-    "Loading reflections…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Loading reflections…"
-          }
-        }
-      }
-    },
     "Loading your notebook" : {
       "localizations" : {
         "en" : {
@@ -5538,6 +5488,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading your privacy settings…"
+          }
+        }
+      }
+    },
+    "Loading your reflections…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading your reflections…"
           }
         }
       }
@@ -6033,16 +5993,6 @@
         }
       }
     },
-    "No reflections yet" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No reflections yet"
-          }
-        }
-      }
-    },
     "No scenarios yet" : {
       "localizations" : {
         "en" : {
@@ -6195,12 +6145,12 @@
         }
       }
     },
-    "Not yet synced to the server" : {
+    "Not saved yet" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Not yet synced to the server"
+            "value" : "Not saved yet"
           }
         }
       }
@@ -6788,6 +6738,16 @@
         }
       }
     },
+    "Other reflections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other reflections"
+          }
+        }
+      }
+    },
     "Our safety team has it and will review it." : {
       "localizations" : {
         "en" : {
@@ -6878,26 +6838,6 @@
         }
       }
     },
-    "Partners can see how many books you've completed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Partners can see how many books you've completed"
-          }
-        }
-      }
-    },
-    "Partners can see your current streak" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Partners can see your current streak"
-          }
-        }
-      }
-    },
     "Partners since %@" : {
       "localizations" : {
         "en" : {
@@ -6968,22 +6908,22 @@
         }
       }
     },
-    "Pending sync" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pending sync"
-          }
-        }
-      }
-    },
     "Personal" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Personal"
+          }
+        }
+      }
+    },
+    "Pick an example and write how it applies to you. Reflections are private to your account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick an example and write how it applies to you. Reflections are private to your account."
           }
         }
       }
@@ -7185,6 +7125,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Profile"
+          }
+        }
+      }
+    },
+    "Profile not available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profile not available"
           }
         }
       }
@@ -7729,6 +7679,16 @@
         }
       }
     },
+    "Reflections you wrote on this device are still listed below." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reflections you wrote on this device are still listed below."
+          }
+        }
+      }
+    },
     "Refresh Quiz" : {
       "localizations" : {
         "en" : {
@@ -7976,16 +7936,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reports are reviewed"
-          }
-        }
-      }
-    },
-    "Request AI feedback on this reflection" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Request AI feedback on this reflection"
           }
         }
       }
@@ -8471,16 +8421,6 @@
         }
       }
     },
-    "Saves your reflection and attempts to sync it" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saves your reflection and attempts to sync it"
-          }
-        }
-      }
-    },
     "Saving review" : {
       "localizations" : {
         "en" : {
@@ -8708,6 +8648,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send this again for %@"
+          }
+        }
+      }
+    },
+    "Sent, not yet confirmed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent, not yet confirmed"
           }
         }
       }
@@ -9924,6 +9874,16 @@
         }
       }
     },
+    "The server didn't accept this reflection." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server didn't accept this reflection."
+          }
+        }
+      }
+    },
     "The server has already recorded a passing attempt for this chapter." : {
       "localizations" : {
         "en" : {
@@ -10014,12 +9974,12 @@
         }
       }
     },
-    "These settings control what a reading partner sees on your public profile. All fields are hidden by default." : {
+    "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "These settings control what a reading partner sees on your public profile. All fields are hidden by default."
+            "value" : "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default."
           }
         }
       }
@@ -10115,6 +10075,16 @@
         }
       }
     },
+    "This chapter has no examples to reflect on." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chapter has no examples to reflect on."
+          }
+        }
+      }
+    },
     "This device has ^[%lld unsynced change](inflect: true) that will be lost." : {
       "localizations" : {
         "en" : {
@@ -10181,6 +10151,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This quiz is complete on the server."
+          }
+        }
+      }
+    },
+    "This reflection isn't linked to an example, so it can't be sent. Your text is kept here." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This reflection isn't linked to an example, so it can't be sent. Your text is kept here."
           }
         }
       }
@@ -10716,6 +10696,16 @@
         }
       }
     },
+    "View profile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View profile"
+          }
+        }
+      }
+    },
     "WHEN YOU GET STUCK" : {
       "localizations" : {
         "en" : {
@@ -10968,16 +10958,6 @@
         }
       }
     },
-    "What stayed with you?" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "What stayed with you?"
-          }
-        }
-      }
-    },
     "What's New" : {
       "localizations" : {
         "en" : {
@@ -11058,6 +11038,26 @@
         }
       }
     },
+    "Write a new reflection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write a new reflection"
+          }
+        }
+      }
+    },
+    "Write a reflection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write a reflection"
+          }
+        }
+      }
+    },
     "Write a scenario" : {
       "localizations" : {
         "en" : {
@@ -11068,12 +11068,12 @@
         }
       }
     },
-    "Write what resonated — no right answers, just your honest reaction. AI can offer a perspective when you're ready." : {
+    "Write at least 20 characters so your reflection can be saved." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Write what resonated — no right answers, just your honest reaction. AI can offer a perspective when you're ready."
+            "value" : "Write at least 20 characters so your reflection can be saved."
           }
         }
       }
@@ -11088,32 +11088,12 @@
         }
       }
     },
-    "Write your first reflection above — it stays private and helps cement what you've learned." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Write your first reflection above — it stays private and helps cement what you've learned."
-          }
-        }
-      }
-    },
     "Write your first scenario" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Write your first scenario"
-          }
-        }
-      }
-    },
-    "Write your reflection here" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Write your reflection here"
           }
         }
       }
@@ -11186,6 +11166,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You can turn reminders on later in Settings."
+          }
+        }
+      }
+    },
+    "You can't view this profile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can't view this profile"
           }
         }
       }
@@ -11510,6 +11500,26 @@
         }
       }
     },
+    "Your reading partner sees how many books you're reading on the Reading Partners screens, and how many you've finished on your public profile." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your reading partner sees how many books you're reading on the Reading Partners screens, and how many you've finished on your public profile."
+          }
+        }
+      }
+    },
+    "Your reading partner sees your streak and last active day on the Reading Partners screens, and your streak on your public profile." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your reading partner sees your streak and last active day on the Reading Partners screens, and your streak on your public profile."
+          }
+        }
+      }
+    },
     "Your reading partners couldn't be refreshed. Pull down to try again." : {
       "localizations" : {
         "en" : {
@@ -11520,12 +11530,12 @@
         }
       }
     },
-    "Your reflections" : {
+    "Your reflection" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your reflections"
+            "value" : "Your reflection"
           }
         }
       }
