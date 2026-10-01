@@ -385,6 +385,33 @@ struct TierModelCelebrationTests {
                 "account B's own promotion must celebrate whatever account A celebrated")
         #expect(defaults.object(forKey: "com.chapterflow.tier.celebratedTier") == nil)
         #expect(UserDefaults.standard.object(forKey: "com.chapterflow.tier.celebratedTier") == nil)
+        // The guard lives in each account's INJECTED store (never UserDefaults.standard).
+        #expect(store(defaults, account: "a").value(String.self, forKey: TierModel.celebratedTierKey(account: "a")) == "analyst")
+        #expect(store(defaults, account: "b").value(String.self, forKey: TierModel.celebratedTierKey(account: "b")) == "analyst")
+    }
+
+    /// The storage key itself names the account: even two accounts handed the
+    /// SAME store instance keep separate guards.
+    @Test("the celebration key is the account's own, even inside one shared store")
+    func celebrationKeyNamesTheAccount() async {
+        let shared = store(isolatedDefaults(), account: "shared")
+        let presenterA = CelebrationPresenter()
+        let modelA = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenterA, celebrationStore: shared, accountKey: "a"
+        )
+        await modelA.refresh()
+        await modelA.refresh()
+        #expect(presenterA.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
+
+        let presenterB = CelebrationPresenter()
+        let modelB = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenterB, celebrationStore: shared, accountKey: "b"
+        )
+        await modelB.refresh()
+        await modelB.refresh()
+        #expect(presenterB.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
     }
 
     @Test("without an account store no tier-up is ever celebrated")
