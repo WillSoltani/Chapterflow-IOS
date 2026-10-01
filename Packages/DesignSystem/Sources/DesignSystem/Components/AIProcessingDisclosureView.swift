@@ -75,6 +75,10 @@ public struct AIProcessingDisclosureView: View {
         }
         .safeAreaInset(edge: .bottom) { buttons }
         .background(Color.cfGroupedBackground)
+        // A container element of its own: on a plain container the identifier
+        // is pushed down onto every child, which replaced the Agree and Not now
+        // buttons' own identifiers (measured in the Ask journey).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ai-disclosure")
     }
 

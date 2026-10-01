@@ -251,6 +251,7 @@ final class CentralLoopJourneyTests: JourneyTestCase {
         }
         XCTAssertFalse(agree.exists, "Consent is kept: the disclosure is not shown again")
         XCTAssertFalse(app.buttons["ask-try-again"].exists, "A daily cap offers no Try again")
+        XCTAssertFalse(app.buttons["Try Again"].exists, "A daily cap offers no Try again")
         XCTAssertFalse(limit.label.contains("going a little fast"))
     }
 

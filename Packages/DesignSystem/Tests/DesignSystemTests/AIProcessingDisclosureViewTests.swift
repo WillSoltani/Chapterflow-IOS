@@ -47,6 +47,19 @@ struct AIProcessingDisclosureViewTests {
         }
     }
 
+    /// The container's identifier must not overwrite the buttons' own: on a plain
+    /// container SwiftUI pushes it onto every child, and the Agree and Not now
+    /// buttons then read "ai-disclosure" (measured on iPhone 17 Pro / iOS 26.5).
+    @Test("the disclosure is its own container element, so Agree and Not now keep their identifiers")
+    func buttonsKeepTheirIdentifiers() throws {
+        let source = try Self.source()
+        #expect(source.contains(
+            ".accessibilityElement(children: .contain)\n        .accessibilityIdentifier(\"ai-disclosure\")"
+        ))
+        #expect(source.contains(".accessibilityIdentifier(\"ai-disclosure-agree\")"))
+        #expect(source.contains(".accessibilityIdentifier(\"ai-disclosure-not-now\")"))
+    }
+
     @Test("renders at AX5 on the smallest phone, in light and dark", arguments: [ColorScheme.light, .dark])
     func rendersAtAccessibilitySizes(scheme: ColorScheme) {
         let view = AIProcessingDisclosureView(onAgree: {}, onNotNow: {})

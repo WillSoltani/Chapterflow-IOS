@@ -300,6 +300,8 @@ public struct AskTheBookSheet: View {
         }
         .padding(.cfSpacing24)
         .frame(maxWidth: .infinity)
+        // Its own container, so "ask-try-again" is not overwritten by this id.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ask-failure")
     }
 
