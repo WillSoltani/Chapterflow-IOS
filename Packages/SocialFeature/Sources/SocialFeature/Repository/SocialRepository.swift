@@ -133,54 +133,56 @@ public protocol SocialRepository: Sendable {
 
     // MARK: - Reflections
 
-    /// Fetches the server's reflection history for a chapter.
+    /// Fetches the server's reflections for a chapter, one per example.
     ///
-    /// Maps to `GET /book/me/reflections/{bookId}/{n}`.
-    /// May throw ``AppError/offline`` when the network is unavailable.
+    /// Maps to `GET /book/me/reflections/{bookId}/{n}` (W1-BE-NOTEBOOK). Throws
+    /// on every failure, including the deployed server's 405, a 5xx, an
+    /// unreadable body and offline: a failed read is never an empty list.
     func getReflections(bookId: String, chapterN: Int) async throws -> [ChapterReflection]
 
-    /// Returns locally-queued reflections that have not yet been synced to the server.
+    /// Returns the reflections on this device that the server has not been
+    /// confirmed to hold: `.pending`, `.sent` and `.rejected` items, including
+    /// any queued before reflections named their example.
     ///
     /// Never throws; reads the local outbox only.
     func getPendingReflections(bookId: String, chapterN: Int) async -> [PendingReflectionItem]
 
-    /// Writes a new reflection.
+    /// Saves `text` as the reader's reflection on `exampleId` and reports what
+    /// the server established (``ReflectionSaveOutcome``), never more.
     ///
-    /// The item is persisted to the local outbox immediately, then the
-    /// implementation attempts a network upload. If the upload succeeds the
-    /// returned item has `syncState == .synced`; if offline it has `.pending`
-    /// and will be retried by ``syncPendingReflections(bookId:chapterN:)``.
-    /// Network failures result in a durable `.pending` item. Throws when the
-    /// account scope closes before the local outbox accepts the write.
+    /// Maps to `POST /book/me/reflections/{bookId}/{n}` with `{exampleId,
+    /// reflectionText}`. The item reaches the outbox before the send. Throws
+    /// when the account scope closes before the outbox accepts the write.
     func postReflection(
         bookId: String,
         chapterN: Int,
+        exampleId: String,
         text: String
-    ) async throws -> PendingReflectionItem
+    ) async throws -> ReflectionSaveOutcome
 
-    /// Requests AI feedback for a synced server reflection.
+    /// Requests AI feedback on a reflection's text.
     ///
-    /// Maps to `POST /book/me/reflections/{bookId}/{n}/feedback`.
-    /// Returns the feedback text on success.
+    /// Maps to `POST /book/me/reflections/{bookId}/{n}/feedback`. No UI calls
+    /// it until the OD-09 consent exists (Q2, invariant 20).
     func requestFeedback(
         bookId: String,
         chapterN: Int,
-        serverReflectionId: String
+        exampleId: String,
+        reflectionText: String
     ) async throws -> String
 
     /// Marks a locally-pending reflection as wanting AI feedback.
     ///
-    /// The feedback request is stored in the outbox and sent automatically once
-    /// the reflection itself is successfully synced to the server.
+    /// Records the wish in the outbox only: nothing sends it (invariant 20).
     /// Returns the updated `PendingReflectionItem`, or `nil` if `localId` is unknown.
     func queueFeedbackForPending(localId: String) async throws -> PendingReflectionItem?
 
-    /// Retries syncing all pending reflections for a chapter to the server.
+    /// Sends each `.pending` reflection of a chapter that names its example,
+    /// at most once per call, and returns the chapter's local items after.
     ///
-    /// For each newly-synced item whose `feedbackState == .pending`, also fetches
-    /// AI feedback automatically. Returns the up-to-date pending list after
-    /// processing. Individual network failures are logged and left for retry;
-    /// scope cancellation is propagated without mutating the outbox.
+    /// A final refusal turns an item `.rejected` (kept, with its reason); a
+    /// failure leaves it pending; an item without `exampleId` is never sent and
+    /// never deleted. Scope cancellation is propagated.
     func syncPendingReflections(
         bookId: String,
         chapterN: Int

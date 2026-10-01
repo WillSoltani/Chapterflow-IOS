@@ -59,3 +59,57 @@ enum PublicProfileRefusal: Equatable {
         }
     }
 }
+
+/// How a failed reflection save is treated (CL-114, invariant 7): a final
+/// refusal of the reflection itself, or a failure that leaves it pending.
+///
+/// Sources: the deployed route (backend-ref `ef6f6a7ee`,
+/// `app/app/api/book/me/reflections/[bookId]/[chapterNumber]/route.ts`) and the
+/// W1-BE-NOTEBOOK route (backend base e2326db, same path, with
+/// `_lib/reflection-core.ts`):
+/// - 400 `invalid_chapter`, `invalid_json`, `invalid_example_id` (`route.ts:37-57`,
+///   `:96`): `.invalidInput` today.
+/// - 400 `empty_reflection` (`:59-64`), and on W1 400 `reflection_too_long`:
+///   `.server(code: …)`.
+/// - 403 `chapter_locked` (`:82`) and the account-status 403 `account_deleted`
+///   (`_lib/account-guard.ts`): `.forbidden` today.
+/// - 404 `book_not_found` / `book_version_not_found` and 402
+///   `book_limit_reached` (`_lib/ensure-book-started.ts`, `entitlement-repo.ts`):
+///   `.notFound` / `.server(code: …)`.
+/// - Everything else (offline, a transport failure, 429, 401, a 5xx or the 405 a
+///   missing method answers, all `.server` with no HTTP status, an unreadable
+///   2xx) is NOT final: the reflection stays pending and is retried on a later
+///   load. An unknown 4xx code that reaches `.server` is retried too, at most
+///   once per load; it is never shown as saved.
+enum ReflectionSaveFailure: Equatable {
+    /// The server refused the reflection for good: never re-queued.
+    case rejected(ReflectionSaveRejection)
+    /// Nothing was established: keep it pending.
+    case retryable
+
+    /// The final refusal codes, as the routes send them.
+    static let finalCodes: Set<String> = [
+        "invalid_chapter", "invalid_json", "invalid_example_id",
+        "empty_reflection", "reflection_too_long",
+        "chapter_locked", "account_deleted",
+        "book_not_found", "book_version_not_found", "book_limit_reached",
+    ]
+
+    init(_ error: any Error) {
+        guard let appError = error as? AppError else {
+            // A raw transport error (`URLError`) or anything else: unknown.
+            self = .retryable
+            return
+        }
+        let rejection = ReflectionSaveRejection(
+            code: appError.code,
+            message: appError.errorDescription ?? appError.code
+        )
+        switch appError {
+        case .invalidInput, .forbidden, .notFound:
+            self = .rejected(rejection)
+        default:
+            self = Self.finalCodes.contains(appError.code) ? .rejected(rejection) : .retryable
+        }
+    }
+}

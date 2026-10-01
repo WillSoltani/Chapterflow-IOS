@@ -38,10 +38,19 @@ public enum ReflectionDisplayItem: Sendable, Identifiable {
         }
     }
 
-    /// `true` when the reflection has not yet been uploaded to the server.
+    /// `true` when the server is not confirmed to hold the reflection
+    /// (pending, sent but unconfirmed, or refused).
     public var isLocalPending: Bool {
-        if case .pending(let item) = self { return item.syncState == .pending }
+        if case .pending(let item) = self { return item.syncState != .synced }
         return false
+    }
+
+    /// The chapter example the reflection answers, when known.
+    var exampleId: String? {
+        switch self {
+        case .pending(let item): item.exampleId
+        case .synced(let item): item.exampleId
+        }
     }
 
     /// `true` when the AI feedback has been explicitly requested but not yet received.
@@ -93,6 +102,9 @@ public final class ReflectionsModel {
 
     // Compose state
     public var draftText: String = ""
+    /// The example the composer writes for. Without one nothing is sent: every
+    /// save names its example (invariant 5).
+    public var composingExampleId: String?
     public var isSubmitting: Bool = false
     public var submitError: String?
 
@@ -153,20 +165,32 @@ public final class ReflectionsModel {
     /// Submits the current `draftText` as a new reflection.
     public func submitReflection() async {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSubmitting else { return }
+        guard !text.isEmpty, !isSubmitting, let exampleId = composingExampleId else { return }
 
         isSubmitting = true
         submitError = nil
         defer { isSubmitting = false }
 
         do {
-            let item = try await repository.postReflection(
+            let outcome = try await repository.postReflection(
                 bookId: bookId,
                 chapterN: chapterN,
+                exampleId: exampleId,
                 text: text
             )
-            draftText = ""
-            items.insert(.pending(item), at: 0)
+            switch outcome {
+            case .saved(let reflection, _):
+                draftText = ""
+                items.removeAll { $0.exampleId == exampleId }
+                items.insert(.synced(reflection), at: 0)
+            case .sentUnconfirmed(let item, _), .pending(let item):
+                draftText = ""
+                items.removeAll { $0.exampleId == exampleId }
+                items.insert(.pending(item), at: 0)
+            case .rejected(let rejection):
+                // Final: the draft stays, nothing is queued.
+                submitError = rejection.message
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -186,13 +210,14 @@ public final class ReflectionsModel {
         fetchingFeedbackForIds.insert(item.id)
         defer { fetchingFeedbackForIds.remove(item.id) }
 
-        if let serverId = item.serverReflectionId {
+        if item.serverReflectionId != nil, let exampleId = item.exampleId {
             // Synced (or pending item that got its serverReflectionId): fetch now.
             do {
                 let text = try await repository.requestFeedback(
                     bookId: bookId,
                     chapterN: chapterN,
-                    serverReflectionId: serverId
+                    exampleId: exampleId,
+                    reflectionText: item.text
                 )
                 applyFeedback(text, to: item)
             } catch is CancellationError {
@@ -247,7 +272,9 @@ public final class ReflectionsModel {
                 chapterN: reflection.chapterN,
                 text: reflection.text,
                 createdAt: reflection.createdAt,
-                feedbackText: text
+                feedbackText: text,
+                exampleId: reflection.exampleId,
+                updatedAt: reflection.updatedAt
             )
             items[idx] = .synced(updated)
         }

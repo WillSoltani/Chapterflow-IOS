@@ -19,10 +19,36 @@ import os
 struct SocialHTTPAnswer: Sendable {
     let status: Int
     let body: Data
+    /// The request never gets an HTTP answer: it fails in transport as it does
+    /// with no network (`URLError.notConnectedToInternet`).
+    let failsInTransport: Bool
 
     init(_ status: Int, _ body: String) {
         self.status = status
         self.body = Data(body.utf8)
+        self.failsInTransport = false
+    }
+
+    private init(transportFailure: Void) {
+        status = 0
+        body = Data()
+        failsInTransport = true
+    }
+
+    /// No network.
+    static let offline = SocialHTTPAnswer(transportFailure: ())
+}
+
+/// One request the stub received.
+struct SocialHTTPRequest: Sendable {
+    let method: String
+    let path: String
+    let body: Data?
+
+    /// The body as a JSON object, or `nil`.
+    var jsonBody: [String: Any]? {
+        guard let body, let object = try? JSONSerialization.jsonObject(with: body) else { return nil }
+        return object as? [String: Any]
     }
 }
 
@@ -34,13 +60,17 @@ final class SocialHTTPStub: URLProtocol, @unchecked Sendable {
     private static let answers = OSAllocatedUnfairLock(
         initialState: [String: [String: SocialHTTPAnswer]]()
     )
-    private static let requests = OSAllocatedUnfairLock(initialState: [String: [String]]())
+    private static let requests = OSAllocatedUnfairLock(initialState: [String: [SocialHTTPRequest]]())
 
     /// A live repository whose requests are answered from `routes`, keyed by
-    /// the path after the API base (e.g. `/book/users/u1/profile`). A path with
-    /// no answer gets the deployed server's 404 for a route it does not have.
+    /// the path after the API base (e.g. `/book/users/u1/profile`), or by
+    /// `"<METHOD> <path>"` when one path answers methods differently (that key
+    /// wins). A path with no answer gets the deployed server's 404 for a route
+    /// it does not have. `storageNamespace` names the account outbox to open;
+    /// a fresh one by default.
     static func liveRepository(
-        _ routes: [String: SocialHTTPAnswer]
+        _ routes: [String: SocialHTTPAnswer],
+        storageNamespace: String = freshStorageNamespace()
     ) throws -> (repository: LiveSocialRepository, host: String) {
         let host = "social-\(UUID().uuidString.lowercased()).test"
         answers.withLock { $0[host] = routes }
@@ -55,7 +85,7 @@ final class SocialHTTPStub: URLProtocol, @unchecked Sendable {
         )
         let repository = try LiveSocialRepository(
             client: client,
-            storageNamespace: freshStorageNamespace()
+            storageNamespace: storageNamespace
         )
         return (repository, host)
     }
@@ -68,6 +98,11 @@ final class SocialHTTPStub: URLProtocol, @unchecked Sendable {
 
     /// The paths requested on `host`, in order.
     static func requestedPaths(host: String) -> [String] {
+        requests.withLock { ($0[host] ?? []).map(\.path) }
+    }
+
+    /// The requests received on `host`, in order, with method and body.
+    static func requests(host: String) -> [SocialHTTPRequest] {
         requests.withLock { $0[host] ?? [] }
     }
 
@@ -77,9 +112,15 @@ final class SocialHTTPStub: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let url = request.url, let host = url.host else { return }
         let path = url.path.hasPrefix("/app/api") ? String(url.path.dropFirst("/app/api".count)) : url.path
-        Self.requests.withLock { $0[host, default: []].append(path) }
-        let answer = Self.answers.withLock { $0[host]?[path] }
+        let method = request.httpMethod ?? "GET"
+        let received = SocialHTTPRequest(method: method, path: path, body: Self.body(of: request))
+        Self.requests.withLock { $0[host, default: []].append(received) }
+        let answer = Self.answers.withLock { $0[host]?["\(method) \(path)"] ?? $0[host]?[path] }
             ?? SocialHTTPAnswer(404, "<!DOCTYPE html><html><body>404: This page could not be found.</body></html>")
+        if answer.failsInTransport {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         if let response = HTTPURLResponse(
             url: url,
             statusCode: answer.status,
@@ -93,10 +134,26 @@ final class SocialHTTPStub: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+
+    /// The request body, which URLSession may hand over as a stream.
+    private static func body(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            guard read > 0 else { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
 }
 
 /// A namespace in the shape `ReflectionOutbox` accepts, fresh per repository.
-private func freshStorageNamespace() -> String {
+func freshStorageNamespace() -> String {
     let digest = UUID().uuidString.lowercased().filter { $0.isHexDigit }
     return "account-v1-\((digest + String(repeating: "d", count: 64)).prefix(64))"
 }
