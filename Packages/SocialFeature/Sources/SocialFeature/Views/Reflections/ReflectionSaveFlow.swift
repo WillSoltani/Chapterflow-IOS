@@ -1,7 +1,6 @@
 import Foundation
 import CoreKit
 import Networking
-import os
 
 /// The reflection wire behind ``LiveSocialRepository`` (CL-114, invariants 1, 2,
 /// 6 and 7; the CL-065 `getReflections` client half).
@@ -17,17 +16,15 @@ import os
 ///   the server is known to hold its text or refused it.
 /// - A queued item is sent only with its own `exampleId`; one without is never
 ///   sent and never deleted.
+///
+/// It emits no diagnostics of its own. The repository that owns it logs a
+/// save that ended `.pending` (``LiveSocialRepository``, an `os.Logger` site
+/// listed in `docs/diagnostic-emission-inventory.json`), so this file adds no
+/// emission site the census does not name.
 struct ReflectionSaveFlow: Sendable {
     let client: any APIClientProtocol
     let outbox: ReflectionOutbox
     let workPermit: SessionWorkPermit
-    private let logger = Logger(subsystem: "com.chapterflow.ios", category: "ReflectionSaveFlow")
-
-    init(client: any APIClientProtocol, outbox: ReflectionOutbox, workPermit: SessionWorkPermit) {
-        self.client = client
-        self.outbox = outbox
-        self.workPermit = workPermit
-    }
 
     // MARK: - History
 
@@ -100,7 +97,6 @@ struct ReflectionSaveFlow: Sendable {
                 try await outbox.removeAll(localIds: [item.localId], ticket: ticket)
                 return .rejected(rejection)
             case .retryable:
-                logger.warning("Reflection save not confirmed; kept pending for a later load")
                 try await outbox.removeAll(localIds: superseded, ticket: ticket)
                 return .pending(item)
             }

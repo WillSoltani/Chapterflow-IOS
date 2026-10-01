@@ -199,7 +199,11 @@ public actor LiveSocialRepository: SocialRepository {
         exampleId: String,
         text: String
     ) async throws -> ReflectionSaveOutcome {
-        try await reflectionFlow.save(bookId: bookId, chapterN: chapterN, exampleId: exampleId, text: text)
+        let outcome = try await reflectionFlow.save(bookId: bookId, chapterN: chapterN, exampleId: exampleId, text: text)
+        if case .pending = outcome {
+            logger.warning("Reflection save not confirmed; kept pending for a later load")
+        }
+        return outcome
     }
 
     public func requestFeedback(
