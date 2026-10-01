@@ -297,6 +297,41 @@ struct SessionEngagementCompositionTests {
         #expect(destination(.streak, owner: bare, graph: graph) != nil)
     }
 
+    /// The shell's own composition, over a scope whose graph is real: Profile
+    /// lists every surface, and Home's Today lane reads the SAME repository,
+    /// goal and streak the scope owns (CL-108, invariant 23).
+    @Test("the shell composes Profile and the Today lane from the scope's own surfaces")
+    func shellComposesProfileAndTodayLaneFromTheScope() async throws {
+        let session = try makeEngagementSeamSession()
+        let factory = makeSeamFactory(session: session, urlSession: SurfaceWireURLProtocol.session())
+        let model = makeTestAppModel(
+            session: session,
+            scopeBuilder: { try await factory.make(context: $0) },
+            sessionFeatureModelsBuilder: { scope, _ in makeOwner(graph: scope.graph!) }
+        )
+        await model.reconcileCurrentSession()
+        let owner = try #require(model.activeSessionFeatureModels)
+        let surfaces = try #require(owner.engagementSurfaces)
+        let root = AppRootView(model: model)
+
+        let destinations = try #require(root.profileEngagementDestinations)
+        #expect(destinations.routes == [.streak, .dailyGoal, .badges, .tier, .insightPoints, .journeys, .commitments])
+        #expect(destinations.linkRoutes == [.seasonalEvent, .partners])
+        for route in destinations.routes + destinations.linkRoutes {
+            #expect(destinations.destination(for: route) != nil, "\(route) has no screen")
+        }
+
+        let today = try #require(root.homeTodayInputs)
+        #expect(today.engagementRepository === surfaces.engagementRepository)
+        #expect(today.dailyGoal === owner.dailyGoal)
+        #expect(today.streak === owner.streak)
+        // One tap starts the review session on the Reviews tab.
+        today.onStartReview()
+        #expect(model.selectedTab == .reviews)
+
+        #expect(root.chapterApplyEntry?.hub === surfaces.chapterApply)
+    }
+
     @Test("an account switch carries no surface state of account A")
     func accountSwitchCarriesNoSurfaceStateOfAccountA() async throws {
         let graphA = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
@@ -329,57 +364,6 @@ struct SessionEngagementCompositionTests {
         let keyA = TierModel.celebratedTierKey(account: graphA.context.accountID)
         #expect(graphA.keyValueStore.value(String.self, forKey: keyA) == "analyst")
         #expect(graphB.keyValueStore.value(String.self, forKey: keyA) == nil)
-    }
-
-    /// Invariant 26 at the composition seam: the tier guard reads THIS
-    /// account's store under THIS account's key, so account A having
-    /// celebrated a tier cannot suppress account B's own promotion.
-    @Test("the tier celebration guard is per account")
-    func tierCelebrationGuardIsPerAccount() async throws {
-        let graphA = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
-        let graphB = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
-        // A has already celebrated analyst; B last celebrated reader.
-        try graphA.keyValueStore.set("analyst", forKey: TierModel.celebratedTierKey(account: graphA.context.accountID))
-        try graphB.keyValueStore.set("reader", forKey: TierModel.celebratedTierKey(account: graphB.context.accountID))
-
-        let ownerA = makeOwner(graph: graphA)
-        let ownerB = makeOwner(graph: graphB)
-        ownerA.engagementSurfaces?.tier.load()
-        ownerB.engagementSurfaces?.tier.load()
-
-        // The server says analyst for both: B was promoted, A was not.
-        #expect(await firstCelebration(of: ownerB) == .tierUp(newTier: "analyst", previousTier: "reader"))
-        #expect(ownerA.celebrations.currentEvent == nil)
-    }
-
-    /// OD-07: the standalone dashboard is not a screen. Its model produces the
-    /// widgets' snapshot; its view has no production constructor anywhere.
-    @Test("the standalone DashboardView has no production constructor")
-    func dashboardViewHasNoProductionConstructor() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        var scanned = 0
-        var offenders: [String] = []
-        for top in ["Packages", "ChapterFlow", "ChapterflowWidgets", "SharedExtensionKit"] {
-            let base = repoRoot.appending(path: top)
-            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
-            for case let file as URL in files where file.pathExtension == "swift" {
-                let path = file.path
-                if path.contains("/.build/") || path.contains("/Tests/") { continue }
-                scanned += 1
-                let text = try String(contentsOf: file, encoding: .utf8)
-                var inPreviews = false
-                for (index, line) in text.components(separatedBy: "\n").enumerated() {
-                    if line.hasPrefix("#Preview") { inPreviews = true }
-                    if line.contains("DashboardView("), !inPreviews {
-                        offenders.append("\(path.replacingOccurrences(of: repoRoot.path, with: "")):\(index + 1)")
-                    }
-                }
-            }
-        }
-        #expect(scanned > 500, "the scan must actually read the sources (read \(scanned))")
-        #expect(offenders.isEmpty, "DashboardView is constructed outside previews: \(offenders)")
     }
 }
 
@@ -485,13 +469,9 @@ private func makeEngagementSeamSession(
 }
 
 @MainActor
-func makeEngagementSeamGraph(
-    streak: Data = DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25"),
-    urlSession: URLSession = DeployedEngagementURLProtocol.session()
-) async throws -> SessionPrivateGraph {
+private func makeSeamFactory(session: SessionManager, urlSession: URLSession) -> DefaultSessionScopeFactory {
     let config = makeTestValidatedConfig()
-    let session = try makeEngagementSeamSession(streak: streak)
-    let factory = DefaultSessionScopeFactory(
+    return DefaultSessionScopeFactory(
         config: config,
         apiClientFactory: LiveAPIClientFactory(
             config: config.value,
@@ -501,11 +481,21 @@ func makeEngagementSeamGraph(
         session: session,
         persistenceLoader: InMemoryAccountPersistenceLoader(
             root: FileManager.default.temporaryDirectory
-                .appending(path: "cf-engage02-seam-\(UUID().uuidString)")
+                .appending(path: "cf-surfaces-seam-\(UUID().uuidString)")
         ),
         reachability: ReachabilityService(),
         backgroundBroker: SessionBackgroundWorkBroker()
     )
+}
+
+@MainActor
+func makeEngagementSeamGraph(
+    streak: Data = DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25"),
+    urlSession: URLSession = DeployedEngagementURLProtocol.session()
+) async throws -> SessionPrivateGraph {
+    let config = makeTestValidatedConfig()
+    let session = try makeEngagementSeamSession(streak: streak)
+    let factory = makeSeamFactory(session: session, urlSession: urlSession)
     guard case .signedIn(let identity) = session.authState else {
         Issue.record("the hermetic session must be signed in")
         throw CancellationError()
@@ -549,7 +539,7 @@ private enum MilestoneDay {
 /// The first celebration the owner's presenter shows, or `nil` if none within
 /// the bound. Sampled while it is on screen: the presenter auto-advances.
 @MainActor
-private func firstCelebration(of owner: SessionFeatureModels) async -> CelebrationEvent? {
+func firstCelebration(of owner: SessionFeatureModels) async -> CelebrationEvent? {
     var drawn: CelebrationEvent?
     await settleOnMain(reason: "a celebration") {
         drawn = drawn ?? owner.celebrations.currentEvent

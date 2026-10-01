@@ -206,3 +206,61 @@ struct EngagementRoutingTests {
         )
     }
 }
+
+// MARK: - Composition seams (invariants 20, 26)
+
+@Suite("Engagement surface composition seams")
+@MainActor
+struct EngagementSurfaceSeamTests {
+
+    /// Invariant 26 at the composition seam: the tier guard reads THIS
+    /// account's store under THIS account's key, so account A having
+    /// celebrated a tier cannot suppress account B's own promotion.
+    @Test("the tier celebration guard is per account")
+    func tierCelebrationGuardIsPerAccount() async throws {
+        let graphA = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        let graphB = try await makeEngagementSeamGraph(urlSession: SurfaceWireURLProtocol.session())
+        // A has already celebrated analyst; B last celebrated reader.
+        try graphA.keyValueStore.set("analyst", forKey: TierModel.celebratedTierKey(account: graphA.context.accountID))
+        try graphB.keyValueStore.set("reader", forKey: TierModel.celebratedTierKey(account: graphB.context.accountID))
+
+        let ownerA = makeOwner(graph: graphA)
+        let ownerB = makeOwner(graph: graphB)
+        ownerA.engagementSurfaces?.tier.load()
+        ownerB.engagementSurfaces?.tier.load()
+
+        // The server says analyst for both: B was promoted, A was not.
+        #expect(await firstCelebration(of: ownerB) == .tierUp(newTier: "analyst", previousTier: "reader"))
+        #expect(ownerA.celebrations.currentEvent == nil)
+    }
+
+    /// OD-07: the standalone dashboard is not a screen. Its model produces the
+    /// widgets' snapshot; its view has no production constructor anywhere.
+    @Test("the standalone DashboardView has no production constructor")
+    func dashboardViewHasNoProductionConstructor() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var scanned = 0
+        var offenders: [String] = []
+        for top in ["Packages", "ChapterFlow", "ChapterflowWidgets", "SharedExtensionKit"] {
+            let base = repoRoot.appending(path: top)
+            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
+            for case let file as URL in files where file.pathExtension == "swift" {
+                let path = file.path
+                if path.contains("/.build/") || path.contains("/Tests/") { continue }
+                scanned += 1
+                let text = try String(contentsOf: file, encoding: .utf8)
+                var inPreviews = false
+                for (index, line) in text.components(separatedBy: "\n").enumerated() {
+                    if line.hasPrefix("#Preview") { inPreviews = true }
+                    if line.contains("DashboardView("), !inPreviews {
+                        offenders.append("\(path.replacingOccurrences(of: repoRoot.path, with: "")):\(index + 1)")
+                    }
+                }
+            }
+        }
+        #expect(scanned > 500, "the scan must actually read the sources (read \(scanned))")
+        #expect(offenders.isEmpty, "DashboardView is constructed outside previews: \(offenders)")
+    }
+}
