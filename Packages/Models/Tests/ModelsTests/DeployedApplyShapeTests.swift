@@ -12,6 +12,16 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
     try JSONDecoder.chapterFlow.decode(T.self, from: Data(json.utf8))
 }
 
+private func caseName(_ status: CommitmentStatus) -> String {
+    switch status {
+    case .active: return "active"
+    case .done: return "done"
+    case .skipped: return "skipped"
+    case .expired: return "expired"
+    case .unknown(let raw): return "unknown(\(raw))"
+    }
+}
+
 private func roundTrip<T: Codable>(_ value: T) throws -> T {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
@@ -219,7 +229,9 @@ struct DeployedCommitmentStatusShapeTests {
         let items = [Self.item("c-a", status: "active"), completedItem,
                      Self.item("c-s", status: "skipped"), Self.item("c-e", status: "expired")]
         let list = try decode(CommitmentsResponse.self, #"{"commitments":["# + items.joined(separator: ",") + "]}")
-        #expect(list.commitments.map(\.status) == [.active, .done, .skipped, .expired])
+        // By case, not `==`: CommitmentStatus is RawRepresentable, so `==` compares
+        // raw values and `.unknown("completed")` would equal `.done`.
+        #expect(list.commitments.map { caseName($0.status) } == ["active", "done", "skipped", "expired"])
         let completed = list.commitments[1]
         #expect(completed.reflection == "It worked every morning.")
         #expect(completed.outcome == .helped)
@@ -228,12 +240,12 @@ struct DeployedCommitmentStatusShapeTests {
         #expect(completed.plan == "If I pour coffee, then I read one page.")
         #expect(completed.followUpDays == 3)
         #expect(CommitmentStatus.done.rawValue == "completed")
-        #expect(try roundTrip(list).commitments.map(\.status) == [.active, .done, .skipped, .expired])
+        #expect(try roundTrip(list).commitments.map { caseName($0.status) } == ["active", "done", "skipped", "expired"])
 
         let patched = try decode(CommitmentResponse.self, """
         {"commitment":\(Self.item("c-c", status: "completed")),"ipAwarded":15,"balance":155}
         """)
-        #expect(patched.commitment.status == .done)
+        #expect(caseName(patched.commitment.status) == "done")
         #expect(patched.ipAwarded == 15)
         #expect(patched.balance == 155)
     }

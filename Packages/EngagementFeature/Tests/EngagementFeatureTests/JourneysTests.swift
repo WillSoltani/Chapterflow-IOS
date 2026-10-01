@@ -325,15 +325,15 @@ struct JourneyDetailModelTests {
         let uj = startedJourney(
             currentBookIndex: 2, completedBookIds: ["b-1", "b-2"], completedAt: "2026-07-03T00:00:00Z"
         )
-        let defaults = UserDefaults(suiteName: "journey-celebration.\(UUID().uuidString)")!
-        let storeA = KeyValueStore(defaults: defaults, keyPrefix: "account.a.")
-        try storeA.set(true, forKey: JourneyDetailModel.celebrationKey(account: "a", journeyId: "j-1"))
+        // One store for both accounts: only the account inside the key separates them.
+        let shared = KeyValueStore(defaults: UserDefaults(suiteName: "journey-celebration.\(UUID().uuidString)")!)
+        try shared.set(true, forKey: JourneyDetailModel.celebrationKey(account: "a", journeyId: "j-1"))
         let presenter = CelebrationPresenter()
         let model = JourneyDetailModel(
             journey: Self.makeJourney(),
             repository: JourneysRepository(apiClient: JourneysTestClient(journeys: [], userJourney: uj)),
             celebrationPresenter: presenter,
-            celebrationStore: KeyValueStore(defaults: defaults, keyPrefix: "account.b."),
+            celebrationStore: shared,
             accountKey: "b"
         )
         await model.refresh()

@@ -222,12 +222,13 @@ struct SeasonalEventModelTests {
     @Test("a server-confirmed completion celebrates once per account and event")
     func eventCompletionCelebratesOncePerAccount() async throws {
         let completed = testEvent(participation: testProgress(completed: true))
-        let defaults = UserDefaults(suiteName: "event-celebration.\(UUID().uuidString)")!
+        // One store for every account: only the account inside the key separates them.
+        let shared = KeyValueStore(defaults: UserDefaults(suiteName: "event-celebration.\(UUID().uuidString)")!)
         func makeModel(_ account: String, _ presenter: CelebrationPresenter) -> SeasonalEventModel {
             SeasonalEventModel(
                 repository: SeasonalEventRepository(apiClient: EventTestClient(event: completed, progress: nil)),
                 celebrationPresenter: presenter,
-                celebrationStore: KeyValueStore(defaults: defaults, keyPrefix: "account.\(account)."),
+                celebrationStore: shared,
                 accountKey: account
             )
         }
