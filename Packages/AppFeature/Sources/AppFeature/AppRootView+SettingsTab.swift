@@ -1,5 +1,6 @@
 import SwiftUI
 import AuthKit
+import PaywallFeature
 import SettingsFeature
 import SocialFeature
 
@@ -11,11 +12,18 @@ import SocialFeature
 extension AppRootView {
 
     var settingsTab: some View {
-        SettingsView(
-            isPro: model.sessionCoordinator.entitlementService.isPro,
-            remainingFreeStarts: model.sessionCoordinator.entitlementService.remainingFreeStarts,
-            currentPeriodEnd: model.sessionCoordinator.entitlementService.currentPeriodEnd,
-            cancelAtPeriodEnd: model.sessionCoordinator.entitlementService.cancelAtPeriodEnd,
+        let entitlementService = model.sessionCoordinator.entitlementService
+        return SettingsView(
+            // The server's plan, never a Bool default: an unconfirmed plan shows
+            // "couldn't confirm" with Retry, not Free + Upgrade (CL-049).
+            planState: SettingsPlanState(
+                entitlementService.planAuthority,
+                currentPeriodEnd: entitlementService.currentPeriodEnd,
+                cancelAtPeriodEnd: entitlementService.cancelAtPeriodEnd
+            ),
+            onRetryPlan: { [weak entitlementService] in
+                Task { await entitlementService?.refresh() }
+            },
             onShowPaywall: {
                 model.paywallContext = .settings
                 model.showPaywall = true
@@ -72,6 +80,23 @@ extension AppRootView {
                             .accessibilityLabel("Close blocked people")
                     }
                 }
+        }
+    }
+}
+
+// MARK: - Plan state mapping
+
+extension SettingsPlanState {
+    /// Settings' view of `EntitlementService.planAuthority` (CL-049). The period
+    /// fields are read only for a server-confirmed Pro.
+    init(_ authority: EntitlementPlanAuthority, currentPeriodEnd: Date?, cancelAtPeriodEnd: Bool?) {
+        switch authority {
+        case .unknown:
+            self = .unknown
+        case .free(let remainingFreeStarts):
+            self = .free(remainingFreeStarts: remainingFreeStarts)
+        case .pro(let isActive):
+            self = .pro(isActive: isActive, currentPeriodEnd: currentPeriodEnd, cancelAtPeriodEnd: cancelAtPeriodEnd)
         }
     }
 }

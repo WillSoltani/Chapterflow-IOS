@@ -50,13 +50,14 @@ actor StubStoreKitService: StoreKitServicing {
         .userCancelled
     }
 
-    func restorePurchases() async throws {
+    func restorePurchases() async throws -> RestoreResult {
         if shouldThrowOnRestore {
             throw AppError.server(code: "restore_failed", message: "Restore failed", requestId: nil)
         }
+        return .nothingToRestore
     }
 
-    func verifyCurrentEntitlements() async throws {}
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
 
     func currentSubscriptionStatus() async throws -> PaywallFeature.SubscriptionStatus {
         .notSubscribed

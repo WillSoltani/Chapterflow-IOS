@@ -191,16 +191,6 @@
         }
       }
     },
-    "%@ — opens chapterflow.ca in your browser" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ — opens chapterflow.ca in your browser"
-          }
-        }
-      }
-    },
     "%@, %@" : {
       "localizations" : {
         "en" : {
@@ -1272,6 +1262,36 @@
         }
       }
     },
+    "Apple subscription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple subscription"
+          }
+        }
+      }
+    },
+    "Apple subscription (expired)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple subscription (expired)"
+          }
+        }
+      }
+    },
+    "Apple subscription (refunded)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple subscription (refunded)"
+          }
+        }
+      }
+    },
     "Applies to your ChapterFlow web reader today." : {
       "localizations" : {
         "en" : {
@@ -1412,6 +1432,16 @@
         }
       }
     },
+    "Attention Required" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attention Required"
+          }
+        }
+      }
+    },
     "Audio Speed" : {
       "localizations" : {
         "en" : {
@@ -1542,6 +1572,26 @@
         }
       }
     },
+    "Billing Issue" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Billing Issue"
+          }
+        }
+      }
+    },
+    "Billing Unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Billing Unavailable"
+          }
+        }
+      }
+    },
     "Block" : {
       "localizations" : {
         "en" : {
@@ -1668,16 +1718,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Book typeface"
-          }
-        }
-      }
-    },
-    "Book: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Book: %@"
           }
         }
       }
@@ -1889,6 +1929,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cancel scenario composition"
+          }
+        }
+      }
+    },
+    "Cancelling" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelling"
           }
         }
       }
@@ -2114,6 +2164,26 @@
         }
       }
     },
+    "ChapterFlow Free" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow Free"
+          }
+        }
+      }
+    },
+    "ChapterFlow Pro" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow Pro"
+          }
+        }
+      }
+    },
     "ChapterFlow Shortcuts" : {
       "localizations" : {
         "en" : {
@@ -2170,6 +2240,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow couldn't tell which account was signed in when these were captured, so it won't guess. Add one to the account signed in now, or leave it and decide later."
+          }
+        }
+      }
+    },
+    "ChapterFlow hasn't confirmed your plan yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow hasn't confirmed your plan yet."
           }
         }
       }
@@ -4639,6 +4719,16 @@
         }
       }
     },
+    "Gift" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gift"
+          }
+        }
+      }
+    },
     "Global search: books and chapters" : {
       "localizations" : {
         "en" : {
@@ -4695,6 +4785,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Goal: %lld min"
+          }
+        }
+      }
+    },
+    "Grace Period" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grace Period"
           }
         }
       }
@@ -5332,6 +5432,16 @@
         }
       }
     },
+    "License" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "License"
+          }
+        }
+      }
+    },
     "License Key" : {
       "localizations" : {
         "en" : {
@@ -5362,12 +5472,12 @@
         }
       }
     },
-    "License management: visit chapterflow.ca/account to renew or transfer." : {
+    "License management. Your license is managed with your ChapterFlow account." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "License management: visit chapterflow.ca/account to renew or transfer."
+            "value" : "License management. Your license is managed with your ChapterFlow account."
           }
         }
       }
@@ -5632,6 +5742,26 @@
         }
       }
     },
+    "Manage on the Web" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage on the Web"
+          }
+        }
+      }
+    },
+    "Manage on the web. Opens your ChapterFlow account in your browser." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage on the web. Opens your ChapterFlow account in your browser."
+          }
+        }
+      }
+    },
     "Manage reminders, digests, and alert types" : {
       "localizations" : {
         "en" : {
@@ -5652,12 +5782,12 @@
         }
       }
     },
-    "Manage your subscription in the App Store" : {
+    "Manage your subscription" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Manage your subscription in the App Store"
+            "value" : "Manage your subscription"
           }
         }
       }
@@ -5888,6 +6018,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No Saved Books"
+          }
+        }
+      }
+    },
+    "No active subscription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No active subscription"
           }
         }
       }
@@ -6131,6 +6271,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not checked"
+          }
+        }
+      }
+    },
+    "Not confirmed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not confirmed"
           }
         }
       }
@@ -6778,6 +6928,16 @@
         }
       }
     },
+    "Opens your subscription details" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens your subscription details"
+          }
+        }
+      }
+    },
     "Or share the code" : {
       "localizations" : {
         "en" : {
@@ -6958,6 +7118,26 @@
         }
       }
     },
+    "Payment Failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Payment Failed"
+          }
+        }
+      }
+    },
+    "Payment Issue" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Payment Issue"
+          }
+        }
+      }
+    },
     "Pending" : {
       "localizations" : {
         "en" : {
@@ -7004,6 +7184,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Plan"
+          }
+        }
+      }
+    },
+    "Plan not confirmed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan not confirmed"
           }
         }
       }
@@ -7795,6 +7985,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Refund Policy"
+          }
+        }
+      }
+    },
+    "Refunded" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refunded"
           }
         }
       }
@@ -10285,26 +10485,6 @@
         }
       }
     },
-    "To manage or cancel, visit app.chapterflow.ca from any browser." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "To manage or cancel, visit app.chapterflow.ca from any browser."
-          }
-        }
-      }
-    },
-    "To renew or transfer your license, visit chapterflow.ca/account." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "To renew or transfer your license, visit chapterflow.ca/account."
-          }
-        }
-      }
-    },
     "Today's Goal" : {
       "localizations" : {
         "en" : {
@@ -10402,6 +10582,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try again"
+          }
+        }
+      }
+    },
+    "Try confirming your plan again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try confirming your plan again"
+          }
+        }
+      }
+    },
+    "Try loading your plan again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try loading your plan again"
           }
         }
       }
@@ -10828,12 +11028,32 @@
         }
       }
     },
+    "We couldn't confirm your plan. Check your connection and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm your plan. Check your connection and try again."
+          }
+        }
+      }
+    },
     "We couldn't load your saved books." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "We couldn't load your saved books."
+          }
+        }
+      }
+    },
+    "We couldn't load your subscription details. Check your connection and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't load your subscription details. Check your connection and try again."
           }
         }
       }
@@ -10854,6 +11074,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "We'd love to have you back. Here's a special offer:"
+          }
+        }
+      }
+    },
+    "Web subscription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web subscription"
           }
         }
       }
@@ -11360,16 +11590,6 @@
         }
       }
     },
-    "Your Pro access comes from your %@ subscription." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your Pro access comes from your %@ subscription."
-          }
-        }
-      }
-    },
     "Your Q&A history will appear here\nafter you ask a question about a book." : {
       "localizations" : {
         "en" : {
@@ -11430,6 +11650,26 @@
         }
       }
     },
+    "Your grace period has ended and billing is still failing. Update your payment method immediately to restore full Pro access." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your grace period has ended and billing is still failing. Update your payment method immediately to restore full Pro access."
+          }
+        }
+      }
+    },
+    "Your license is managed with your ChapterFlow account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your license is managed with your ChapterFlow account."
+          }
+        }
+      }
+    },
     "Your new reading partner will appear in Reading Partners." : {
       "localizations" : {
         "en" : {
@@ -11450,12 +11690,22 @@
         }
       }
     },
-    "Your payment method needs attention. Update it at chapterflow.ca to keep your Pro access." : {
+    "Your payment failed. Apple will retry billing before your grace period ends. Update your payment method to keep Pro access." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your payment method needs attention. Update it at chapterflow.ca to keep your Pro access."
+            "value" : "Your payment failed. Apple will retry billing before your grace period ends. Update your payment method to keep Pro access."
+          }
+        }
+      }
+    },
+    "Your plan needs attention. Open Manage Subscription for details." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your plan needs attention. Open Manage Subscription for details."
           }
         }
       }
@@ -11560,6 +11810,16 @@
         }
       }
     },
+    "Your subscription requires attention." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your subscription requires attention."
+          }
+        }
+      }
+    },
     "Your tier reflects depth and breadth of learning. Three metrics are tracked:" : {
       "localizations" : {
         "en" : {
@@ -11587,6 +11847,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your topics are set"
+          }
+        }
+      }
+    },
+    "Your web subscription has a billing issue. Pro access may end if it isn't resolved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your web subscription has a billing issue. Pro access may end if it isn't resolved."
+          }
+        }
+      }
+    },
+    "Your web subscription has a billing issue. You can review it in your ChapterFlow account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your web subscription has a billing issue. You can review it in your ChapterFlow account."
           }
         }
       }
@@ -11761,16 +12041,6 @@
         }
       }
     },
-    "canStartNewBook" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "canStartNewBook"
-          }
-        }
-      }
-    },
     "card due today" : {
       "localizations" : {
         "en" : {
@@ -11892,42 +12162,12 @@
         }
       }
     },
-    "isBookUnlocked" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "isBookUnlocked"
-          }
-        }
-      }
-    },
     "isPro" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "isPro"
-          }
-        }
-      }
-    },
-    "lockReason" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "lockReason"
-          }
-        }
-      }
-    },
-    "lockReason (quiz)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "lockReason (quiz)"
           }
         }
       }
@@ -11949,6 +12189,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "of %lld min"
+          }
+        }
+      }
+    },
+    "planAuthority" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "planAuthority"
           }
         }
       }

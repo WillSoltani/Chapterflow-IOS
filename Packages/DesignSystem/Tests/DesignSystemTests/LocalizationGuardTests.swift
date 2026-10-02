@@ -351,8 +351,11 @@ extension LocalizationGuardTests {
 
         // asserted output: PaywallModel.periodLabel / offerPeriodText are pinned
         // by PaywallFeatureTests (StoreKitServiceTests, OfferSurfaceTests), and
-        // paywall copy has no owning package (v05 AMEND-MONETIZATION).
-        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallModel.swift": 8,
+        // paywall copy has no owning package (v05 AMEND-MONETIZATION). W2-PAYWALL
+        // moved `ProductInfo` and its period labels out of `PaywallModel.swift`
+        // into `PaywallModel+Products.swift`; the row moved file with the code
+        // (same 8 sites, same reason).
+        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallModel+Products.swift": 8,
 
         // Out of the converted set purely to stay inside the 20-file ceiling.
         // Each is a single site of the same shape already fixed elsewhere; the
@@ -369,7 +372,9 @@ extension LocalizationGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakModel.swift": 1,
         "Packages/NotificationsFeature/Sources/NotificationsFeature/LocalSchedulerStatusView.swift": 1,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReadingProgressBar.swift": 1,
-        "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView.swift": 1,
+        // W2-PAYWALL moved the subscription section (and this site) out of
+        // `SettingsView.swift`; the row moved file with the code.
+        "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+SubscriptionSection.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift": 1,
     ]
@@ -379,8 +384,8 @@ extension LocalizationGuardTests {
     /// This is an inventory of a known, measured, unconverted gap — not a claim
     /// that any of it is acceptable. It exists so the gap cannot grow while it
     /// waits for a package of its own, and so the successor knows exactly where
-    /// to start (`SubscriptionManagementView` and `TierExplainerView` first, by
-    /// volume; `ConfiguredAppRootView` and `BootstrapRecoveryViews` first by
+    /// to start (`TierExplainerView` first, by volume;
+    /// `ConfiguredAppRootView` and `BootstrapRecoveryViews` first by
     /// severity — they are the screens a reader sees when nothing else works).
     static let verbatimProseRegister: [String: Int] = [
         "ChapterflowWidgets/ProgressRingWidget.swift": 1,
@@ -406,8 +411,13 @@ extension LocalizationGuardTests {
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ChapterRowView.swift": 2,
         "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationRowView.swift": 1,
         "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsView.swift": 1,
-        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift": 6,
-        "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementView.swift": 23,
+        // W2-PAYWALL split the paywall view: three of `PaywallView.swift`'s six
+        // sites moved file with the code into `PaywallView+Sections.swift`, and
+        // the Subscription screen's copy moved into a `String(localized:)` table
+        // (`SubscriptionCopy`), leaving one site. Down 22 overall, up nowhere.
+        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift": 3,
+        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView+Sections.swift": 3,
+        "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementView.swift": 1,
         "Packages/QuizFeature/Sources/QuizFeature/Views/QuizResultView.swift": 3,
         "Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift": 3,
         "Packages/ReaderFeature/Sources/ReaderFeature/Navigation/TableOfContentsView.swift": 1,
@@ -426,7 +436,8 @@ extension LocalizationGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/Charts/WeeklyGoalChart.swift": 1,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView+Support.swift": 1,
-        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift": 1,
+        // Moved file with the product row when W2-PAYWALL split `PaywallView.swift`.
+        "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView+Sections.swift": 1,
 
         // Plain prose split across lines for width. The near-duplicate key
         // "They won't be able to pair with you, send nudges, or view your

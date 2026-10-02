@@ -14,8 +14,8 @@ private actor PreviewStoreKitService: StoreKitServicing {
 
     func loadProducts() async throws -> [Product] { [] }
     func purchase(_ product: Product) async throws -> PurchaseResult { .userCancelled }
-    func restorePurchases() async throws {}
-    func verifyCurrentEntitlements() async throws {}
+    func restorePurchases() async throws -> RestoreResult { .nothingToRestore }
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
     func currentSubscriptionStatus() async throws -> SubscriptionStatus {
         isProStatus ? .subscribed(productID: "com.cf.annual", expirationDate: nil) : .notSubscribed
     }
@@ -61,34 +61,15 @@ private func previewService(
 
 private struct EntitlementStatusView: View {
     let service: EntitlementService
-    let bookId: String
 
     var body: some View {
         List {
             Section("Status") {
                 LabeledContent("isPro", value: service.isPro ? "✓ true" : "false")
-                LabeledContent("canStartNewBook", value: service.canStartNewBook ? "✓ true" : "false")
-            }
-            Section("Book: \(bookId)") {
-                LabeledContent("isBookUnlocked", value: service.isBookUnlocked(bookId) ? "✓ true" : "false")
-                LabeledContent("lockReason", value: label(service.lockReason(for: bookId)))
-                LabeledContent("lockReason (quiz)", value: label(service.lockReason(for: bookId, isLockedByQuiz: true)))
+                LabeledContent("planAuthority", value: String(describing: service.planAuthority))
             }
         }
         .navigationTitle("EntitlementService")
-    }
-
-    private func label(_ reason: LockReason?) -> String {
-        switch reason {
-        case .none:
-            return "nil — accessible"
-        case .needsPro:
-            return "needsPro"
-        case .needsFreeSlotOrPro:
-            return "needsFreeSlotOrPro"
-        case .lockedBehindQuiz:
-            return "lockedBehindQuiz"
-        }
     }
 }
 
@@ -97,8 +78,7 @@ private struct EntitlementStatusView: View {
 #Preview("Free — 3 free starts") {
     NavigationStack {
         EntitlementStatusView(
-            service: previewService(plan: .free, remainingFreeStarts: 3, freeBookSlots: 5),
-            bookId: "book-locked"
+            service: previewService(plan: .free, remainingFreeStarts: 3, freeBookSlots: 5)
         )
     }
 }
@@ -106,8 +86,7 @@ private struct EntitlementStatusView: View {
 #Preview("Free — no starts, had slots") {
     NavigationStack {
         EntitlementStatusView(
-            service: previewService(plan: .free, remainingFreeStarts: 0, freeBookSlots: 5),
-            bookId: "book-locked"
+            service: previewService(plan: .free, remainingFreeStarts: 0, freeBookSlots: 5)
         )
     }
 }
@@ -115,8 +94,7 @@ private struct EntitlementStatusView: View {
 #Preview("Free — no starts, no slots") {
     NavigationStack {
         EntitlementStatusView(
-            service: previewService(plan: .free, remainingFreeStarts: 0, freeBookSlots: 0),
-            bookId: "book-locked"
+            service: previewService(plan: .free, remainingFreeStarts: 0, freeBookSlots: 0)
         )
     }
 }
@@ -124,8 +102,7 @@ private struct EntitlementStatusView: View {
 #Preview("Pro — backend active") {
     NavigationStack {
         EntitlementStatusView(
-            service: previewService(plan: .pro, proStatus: "active"),
-            bookId: "any-book"
+            service: previewService(plan: .pro, proStatus: "active")
         )
     }
 }
@@ -134,7 +111,7 @@ private struct EntitlementStatusView: View {
 #Preview("StoreKit optimism — SK subscribed, backend free") {
     @Previewable @State var service = previewService(plan: .free, storeKitIsPro: true)
     NavigationStack {
-        EntitlementStatusView(service: service, bookId: "book-x")
+        EntitlementStatusView(service: service)
             .task { await service.refresh() }
     }
 }
@@ -142,8 +119,7 @@ private struct EntitlementStatusView: View {
 #Preview("Pro — dark mode") {
     NavigationStack {
         EntitlementStatusView(
-            service: previewService(plan: .pro, proStatus: "active"),
-            bookId: "any-book"
+            service: previewService(plan: .pro, proStatus: "active")
         )
     }
     .preferredColorScheme(.dark)
@@ -152,8 +128,7 @@ private struct EntitlementStatusView: View {
 #Preview("Free no slots — XXL text") {
     NavigationStack {
         EntitlementStatusView(
-            service: previewService(plan: .free, remainingFreeStarts: 0, freeBookSlots: 0),
-            bookId: "locked"
+            service: previewService(plan: .free, remainingFreeStarts: 0, freeBookSlots: 0)
         )
     }
     .dynamicTypeSize(.accessibility3)

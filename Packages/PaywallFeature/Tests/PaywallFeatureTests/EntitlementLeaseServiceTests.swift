@@ -97,7 +97,9 @@ struct EntitlementLeaseServiceTests {
         let service = makeService(store: store, now: verified.addingTimeInterval(8 * day))
 
         #expect(service.isPro == false)
-        #expect(service.canStartNewBook == false)
+        // Re-expressed through the plan authority (the free-start gate is deleted,
+        // CL-121): an expired or missing lease is unconfirmed, never Free.
+        #expect(service.planAuthority == .unknown)
     }
 
     @Test("honored lease — a cached Pro within the lease is still Pro offline")
@@ -123,7 +125,9 @@ struct EntitlementLeaseServiceTests {
         let service = makeService(store: store, now: Date(timeIntervalSince1970: 1_700_000_000))
 
         #expect(service.isPro == false)
-        #expect(service.canStartNewBook == false)
+        // Re-expressed through the plan authority (the free-start gate is deleted,
+        // CL-121): an expired or missing lease is unconfirmed, never Free.
+        #expect(service.planAuthority == .unknown)
     }
 
     @Test("clock rollback cannot revive an expired lease")
@@ -157,7 +161,10 @@ struct EntitlementLeaseServiceTests {
         )
         let service = makeService(store: store, now: verified.addingTimeInterval(8 * day))
 
-        #expect(service.isBookUnlocked("book-x") == false)
+        // Re-expressed through the plan authority (the per-book gate is deleted,
+        // CL-121): past the lease nothing cached is honored, not even as Free.
+        #expect(service.planAuthority == .unknown)
+        #expect(service.isPro == false)
     }
 
     @Test("unlocked book stays accessible within the lease")
@@ -171,7 +178,9 @@ struct EntitlementLeaseServiceTests {
         )
         let service = makeService(store: store, now: verified.addingTimeInterval(2 * day))
 
-        #expect(service.isBookUnlocked("book-x") == true)
+        // Re-expressed through the plan authority (the per-book gate is deleted,
+        // CL-121): within the lease the cached server answer is still honored.
+        #expect(service.planAuthority == .free(remainingFreeStarts: 0))
     }
 
     // MARK: - Account isolation
@@ -195,7 +204,8 @@ struct EntitlementLeaseServiceTests {
         let storeB = KeyValueStore(defaults: defaults, keyPrefix: "account.BBB.")
         let serviceB = makeService(store: storeB, now: verified.addingTimeInterval(1 * day))
         #expect(serviceB.isPro == false)
-        #expect(serviceB.canStartNewBook == false)
+        // Re-expressed through the plan authority (CL-121): B has no answer of its own.
+        #expect(serviceB.planAuthority == .unknown)
     }
 
     // MARK: - Revalidation on reconnect

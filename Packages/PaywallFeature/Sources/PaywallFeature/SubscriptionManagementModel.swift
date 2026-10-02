@@ -41,11 +41,21 @@ public enum SubscriptionDetailState: Sendable, Equatable {
     case licenseActive(key: String?, expiresAt: Date?)
     /// Active gift-code grant.
     case giftActive(expiresAt: Date?)
-    /// Admin grant or other non-standard Pro source.
+    /// Admin grant, Flow Points, or a Pro whose source the server did not name
+    /// or this client does not recognise. `sourceName` is the server's raw
+    /// `proSource` (empty when it named none). It is classified through
+    /// ``ProSourceKind`` for display and never shown raw (CL-120).
     case adminOrOther(sourceName: String, expiresAt: Date?)
 
     // MARK: Free
+    /// The server said FREE (directly, or through an honored cached answer).
     case free
+
+    // MARK: Unknown
+    /// The server has not confirmed a plan: before the first answer, or after a
+    /// failed load with no honored cached answer (CL-049, invariant 6). Never
+    /// rendered as Free; the screen offers Retry and shows the load error.
+    case unknown
 
     // MARK: - Derived helpers
 
@@ -56,7 +66,7 @@ public enum SubscriptionDetailState: Sendable, Equatable {
              .applePending, .stripeActive, .stripePastDue,
              .licenseActive, .giftActive, .adminOrOther:
             return true
-        case .appleExpired, .appleRevoked, .free:
+        case .appleExpired, .appleRevoked, .free, .unknown:
             return false
         }
     }
@@ -81,10 +91,13 @@ public enum SubscriptionDetailState: Sendable, Equatable {
             return .license
         case .giftActive:
             return .gift
-        case .adminOrOther:
-            return .admin
+        case .adminOrOther(let rawSource, _):
+            // `admin`, `flow_points`, or a source this client does not know.
+            return ProSourceKind(rawSource: rawSource)
         case .free:
-            return .apple // no source; irrelevant for free
+            return .apple // no source; App Store offer codes are open to free users
+        case .unknown:
+            return .unknown
         }
     }
 }
@@ -109,7 +122,10 @@ public enum RefundRequestOutcome: Sendable, Equatable {
 /// Handles:
 /// - Fetching fresh entitlement + StoreKit status on appear.
 /// - Surfacing the correct CTA per source (Apple → `manageSubscriptionsSheet`;
-///   Stripe/license/gift → web links or informational text).
+///   Stripe → the web account-billing page; license/gift/other → neutral
+///   informational text).
+/// - An explicit unknown state with Retry and the load error when the server has
+///   not confirmed a plan, and the needs-help state for a rejected purchase.
 /// - In-app refund requests via SwiftUI's `.refundRequestSheet(for:isPresented:)`.
 /// - StoreKit price-increase consent messages via `Message.messages`.
 @Observable
@@ -118,9 +134,25 @@ public final class SubscriptionManagementModel {
 
     // MARK: - Public state
 
-    public private(set) var detailState: SubscriptionDetailState = .free
+    /// The plan the screen shows. Starts from the honored cached server answer
+    /// handed in at construction, or ``SubscriptionDetailState/unknown`` when
+    /// there is none; never `.free` before the server said FREE (CL-049).
+    public private(set) var detailState: SubscriptionDetailState
     public private(set) var isLoading = false
+    /// The last refresh's failure, rendered by the screen; `nil` after a success.
     public private(set) var errorMessage: String?
+
+    /// What the plan-status row says, with Retry beside it: the last load error,
+    /// or "not confirmed yet" while the plan is ``SubscriptionDetailState/unknown``.
+    /// `nil` when the screen shows a server-confirmed plan and the last load worked.
+    public var planStatusMessage: String? {
+        if let errorMessage { return errorMessage }
+        return detailState == .unknown ? SubscriptionCopy.unknownPlanDetail : nil
+    }
+
+    /// A purchase the server will never accept, from the account's rejection
+    /// memory (CL-051 / CL-118, invariant 13). Clears when the server confirms Pro.
+    public private(set) var needsHelp: PurchaseNeedsHelp?
     public private(set) var refundOutcome: RefundRequestOutcome = .idle
 
     /// Transaction ID for SwiftUI's `.refundRequestSheet(for:isPresented:)`.
@@ -141,6 +173,7 @@ public final class SubscriptionManagementModel {
 
     private let storeKitService: any StoreKitServicing
     private let apiClient: any APIClientProtocol
+    private let rejectionMemory: PermanentRejectionStore?
     private let log = AppLog(category: .billing)
 
     /// Owns the StoreKit `Message` listener. The ``TaskSlot`` cancels it on
@@ -150,12 +183,24 @@ public final class SubscriptionManagementModel {
 
     // MARK: - Init
 
+    /// - Parameters:
+    ///   - seed: The account's honored cached server entitlement
+    ///     (`EntitlementService.honoredEntitlement`), so the first frame shows the
+    ///     plan the server last confirmed instead of a placeholder. `nil` starts
+    ///     in ``SubscriptionDetailState/unknown``.
+    ///   - rejectionMemory: The account's permanent-rejection memory
+    ///     (`EntitlementService.rejectionMemory`), for the needs-help state.
     public init(
         storeKitService: any StoreKitServicing,
-        apiClient: any APIClientProtocol
+        apiClient: any APIClientProtocol,
+        seed: Entitlement? = nil,
+        rejectionMemory: PermanentRejectionStore? = nil
     ) {
         self.storeKitService = storeKitService
         self.apiClient = apiClient
+        self.rejectionMemory = rejectionMemory
+        self.detailState = seed.map { Self.computeState(entitlement: $0, skStatus: .unknown) } ?? .unknown
+        syncNeedsHelpFromMemory()
     }
 
     // MARK: - Preview / test injection
@@ -192,9 +237,26 @@ public final class SubscriptionManagementModel {
             let (response, skStatus) = try await (entitlementFetch, skStatusFetch)
             detailState = Self.computeState(entitlement: response.entitlement, skStatus: skStatus)
             activeTransactionID = await storeKitService.currentTransactionID()
+            if response.entitlement.plan == .pro, response.entitlement.proStatus == "active" {
+                // The server confirmed Pro: the needs-help state clears and the
+                // records are marked resolved, never forgotten (invariants 12-13).
+                needsHelp = nil
+                rejectionMemory?.resolveAll()
+            }
         } catch {
+            // The state stays as it was: the last server answer, or `.unknown`.
             log.warning("SubscriptionManagementModel: refresh failed — \(error.localizedDescription)")
-            errorMessage = "Could not load subscription details. Pull to refresh."
+            errorMessage = SubscriptionCopy.loadFailedMessage
+        }
+        syncNeedsHelpFromMemory()
+    }
+
+    /// Seeds ``needsHelp`` from the account's rejection memory (the most recent
+    /// record a server-confirmed Pro has not resolved). Never clears it: only a
+    /// server-confirmed Pro does.
+    private func syncNeedsHelpFromMemory() {
+        if let latest = rejectionMemory?.unresolvedRejections.last {
+            needsHelp = PurchaseNeedsHelp(reason: latest.reason)
         }
     }
 
@@ -301,10 +363,10 @@ public final class SubscriptionManagementModel {
             return .licenseActive(key: entitlement.licenseKey, expiresAt: licenseExpiry)
         case .gift:
             return .giftActive(expiresAt: periodEnd)
-        case .admin, .flowPoints:
-            return .adminOrOther(sourceName: source.displayName, expiresAt: periodEnd)
-        case .other(let rawSource):
-            return .adminOrOther(sourceName: rawSource, expiresAt: periodEnd)
+        case .admin, .flowPoints, .unknown:
+            // A neutral, non-Apple state: never `appleActive(productID: "")` for a
+            // Pro the server did not attribute to Apple (CL-120, invariant 16).
+            return .adminOrOther(sourceName: entitlement.proSource ?? "", expiresAt: periodEnd)
         }
     }
 

@@ -22,9 +22,9 @@ private actor LifecycleStoreKitStub: StoreKitServicing {
 
     func loadProducts() async throws -> [Product] { [] }
     func purchase(_ product: Product) async throws -> PurchaseResult { .userCancelled }
-    func restorePurchases() async throws {}
+    func restorePurchases() async throws -> RestoreResult { .nothingToRestore }
     func currentSubscriptionStatus() async throws -> FeatureSubscriptionStatus { .notSubscribed }
-    func verifyCurrentEntitlements() async throws {}
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
     func currentTransactionID() async -> UInt64? { nil }
 
     func pause() async { pauseCount += 1 }
@@ -164,7 +164,8 @@ struct AccountLifetimeServiceTests {
         #expect(snapshot.state == .stopped)
         #expect(!snapshot.hasStoreKitListener)
         #expect(!service.isPro)
-        #expect(!service.canStartNewBook)
+        // Re-expressed through the plan authority (the free-start gate is deleted, CL-121).
+        #expect(service.planAuthority == .unknown)
         #expect(await storeKit.stopCount == 1)
 
         let restored = EntitlementService(

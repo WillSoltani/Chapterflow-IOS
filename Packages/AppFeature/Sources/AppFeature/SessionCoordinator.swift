@@ -711,23 +711,30 @@ final class SessionCoordinator {
 
     // MARK: - Paywall factories
 
-    /// Creates a fresh `PaywallModel` for the given context.
+    /// Creates a fresh `PaywallModel` for the given context, wired to the
+    /// account's rejection memory so the needs-help state survives relaunch.
     func makePaywallModel(context: PaywallContext) -> PaywallModel {
         let graph = requiredGraph
         return PaywallModel(
             storeKitService: graph.storeKitService,
             apiClient: graph.apiClient,
             analytics: graph.analytics,
-            context: context
+            context: context,
+            rejectionMemory: graph.entitlementService.rejectionMemory
         )
     }
 
-    /// Creates a fresh `SubscriptionManagementModel`.
+    /// Creates a fresh `SubscriptionManagementModel`, seeded with the account's
+    /// lease-honored cached entitlement (so a Pro opening the screen offline sees
+    /// Pro on the first frame, never a Free flash; CL-049) and wired to the
+    /// account's rejection memory for the needs-help state (CL-051).
     func makeSubscriptionManagementModel() -> SubscriptionManagementModel {
         let graph = requiredGraph
         return SubscriptionManagementModel(
             storeKitService: graph.storeKitService,
-            apiClient: graph.apiClient
+            apiClient: graph.apiClient,
+            seed: graph.entitlementService.honoredEntitlement,
+            rejectionMemory: graph.entitlementService.rejectionMemory
         )
     }
 

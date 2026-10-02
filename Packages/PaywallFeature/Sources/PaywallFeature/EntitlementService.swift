@@ -37,6 +37,25 @@ private struct EntitlementServiceTasks: Sendable {
     }
 }
 
+/// What the server has said about this account's plan, as the app may display it
+/// (CL-049, W2-PAYWALL invariants 6-7).
+///
+/// Derived from the backend entitlement only while the CF2-019 offline lease
+/// honors it, so it is seeded on the first frame from an honored cached answer and
+/// degrades to ``unknown`` (never ``free``) when the lease expires. ``unknown`` is
+/// not "free": surfaces show "couldn't confirm your plan" with Retry for it.
+public enum EntitlementPlanAuthority: Sendable, Equatable {
+    /// No honored server answer: before the first answer, after failed loads with
+    /// nothing cached, after the lease expired, or the session stopped.
+    case unknown
+    /// The server said FREE. `remainingFreeStarts` is the server's count.
+    case free(remainingFreeStarts: Int)
+    /// The server said PRO. `isActive` is `proStatus == "active"`, the gating
+    /// condition of ``EntitlementService/isPro``; a past-due or otherwise
+    /// non-active Pro is still the server's PRO, not Free.
+    case pro(isActive: Bool)
+}
+
 /// The single source of truth for subscription access throughout the app.
 ///
 /// Reconciles two inputs:
@@ -67,10 +86,9 @@ public final class EntitlementService {
     /// `true` only when the backend confirms Pro with `proStatus == "active"`.
     public private(set) var isPro: Bool = false
 
-    /// `true` when the user can open a new book.
-    ///
-    /// Backend Pro or backend-issued `remainingFreeStarts > 0`.
-    public private(set) var canStartNewBook: Bool = false
+    /// What the server has said about the plan, for display (CL-049). Gating
+    /// stays on ``isPro``. See ``EntitlementPlanAuthority``.
+    public private(set) var planAuthority: EntitlementPlanAuthority = .unknown
 
     /// `true` when local StoreKit appears active but backend Pro is not active yet.
     /// This is a reconciliation signal only and never grants access.
@@ -107,6 +125,13 @@ public final class EntitlementService {
     private let store: KeyValueStore
     private let storeKitConfig: StoreKitConfig
     private let log = AppLog(category: .billing)
+
+    /// The account's memory of permanently rejected Apple transactions (CL-051),
+    /// persisted in the same account-scoped `store` as the entitlement cache and
+    /// handed to the StoreKit service at construction, so its automatic paths
+    /// (the `Transaction.updates` listener and this service's reconciliation)
+    /// never re-post a transaction the server will never accept.
+    public let rejectionMemory: PermanentRejectionStore
 
     private let tasks = Mutex(EntitlementServiceTasks())
     private var lifecycleState: EntitlementServiceLifecycleState = .idle
@@ -146,6 +171,7 @@ public final class EntitlementService {
         self.store = store
         self.now = now
         self.leaseStore = EntitlementLeaseStore(store: store)
+        self.rejectionMemory = PermanentRejectionStore(store: store)
         // Warm from cache — offline reads work before the first network fetch.
         self.backendEntitlement = store.value(Entitlement.self, forKey: Self.cacheKey)
         // Load the account-scoped lease sidecar and advance the monotonic
@@ -154,6 +180,7 @@ public final class EntitlementService {
         self.leaseState = leaseStore.load() ?? EntitlementLeaseRecord()
         bumpHighWaterMark()
         updateDerivedState()
+        storeKitService.adoptRejectionMemory(rejectionMemory)
     }
 
     /// Convenience initializer for use when StoreKit config isn't needed.
@@ -205,47 +232,18 @@ public final class EntitlementService {
     /// `true` when the Pro subscription is set to cancel at period end; `nil` when not on Pro.
     public var cancelAtPeriodEnd: Bool? { backendEntitlement?.cancelAtPeriodEnd }
 
-    /// How many free book starts remain. Zero when the entitlement is not yet loaded.
-    public var remainingFreeStarts: Int { backendEntitlement?.remainingFreeStarts ?? 0 }
-
-    // MARK: - Gating queries
-
-    /// `true` if the given book is accessible without consuming a free start.
-    ///
-    /// Returns `true` when Pro (any book is unlocked), or when the book appears
-    /// in the server-issued `unlockedBookIds` list (e.g. purchased via Flow Points).
-    public func isBookUnlocked(_ bookId: String) -> Bool {
-        // Evaluate the lease live at the decision point so a long-lived offline
-        // session cannot keep granting access past the lease window.
-        guard isAuthorityHonoredNow else { return false }
-        if isPro { return true }
-        return backendEntitlement?.unlockedBookIds.contains(bookId) ?? false
-    }
-
-    /// `true` when the offline lease honors previously-granted access at this exact
-    /// instant. Evaluated live against the injected clock (CF2-019).
-    private var isAuthorityHonoredNow: Bool {
-        leasePolicy.evaluate(
+    /// The cached server entitlement while the offline lease honors it at this
+    /// instant (evaluated live against the injected clock, CF2-019); `nil` before
+    /// any answer or once the lease has expired. Seeds the Subscription screen's
+    /// first frame (CL-049, invariant 7).
+    public var honoredEntitlement: Entitlement? {
+        guard let backendEntitlement else { return nil }
+        let verdict = leasePolicy.evaluate(
             lastVerifiedAt: leaseState.lastVerifiedAt,
             highWaterMark: leaseState.highWaterMark,
             now: now()
-        ).verdict == .honored
-    }
-
-    /// The reason the book cannot be accessed, or `nil` when no lock applies.
-    ///
-    /// `nil` is returned when `isBookUnlocked(bookId)` is `true` OR when
-    /// `canStartNewBook` is `true` (the user can still start it using a free slot).
-    ///
-    /// - Parameters:
-    ///   - bookId: The book to evaluate.
-    ///   - isLockedByQuiz: Pass `true` when the calling feature knows the book
-    ///     requires a prerequisite quiz to be completed first.
-    public func lockReason(for bookId: String, isLockedByQuiz: Bool = false) -> LockReason? {
-        if isBookUnlocked(bookId) || (isAuthorityHonoredNow && canStartNewBook) { return nil }
-        if isLockedByQuiz { return .lockedBehindQuiz }
-        let freeBookSlots = backendEntitlement?.freeBookSlots ?? 0
-        return freeBookSlots > 0 ? .needsFreeSlotOrPro : .needsPro
+        ).verdict
+        return verdict == .honored ? backendEntitlement : nil
     }
 
     // MARK: - Lifecycle
@@ -307,7 +305,7 @@ public final class EntitlementService {
     /// Refreshes entitlement state from both the backend and StoreKit,
     /// then runs cross-platform reconciliation.
     ///
-    /// On success, updates `isPro`, `canStartNewBook`, `proSource`, and the offline cache.
+    /// On success, updates `isPro`, `planAuthority`, `proSource`, and the offline cache.
     /// On failure, keeps the last known state to avoid flickering.
     ///
     /// Reconciliation: if StoreKit shows an active Apple subscription the backend
@@ -383,8 +381,13 @@ public final class EntitlementService {
 
         log.info("EntitlementService: reconciler triggered Apple verify")
         do {
-            try await storeKitService.verifyCurrentEntitlements()
+            // An automatic pass: transactions in `rejectionMemory` are skipped by
+            // the StoreKit service (never posted, never finished).
+            let outcomes = try await storeKitService.verifyCurrentEntitlements()
             guard acceptsWork(generation: generation) else { return }
+            if outcomes.contains(where: { if case .accepted = $0.result { return false }; return true }) {
+                log.info("EntitlementService: some Apple transactions were not accepted by the server")
+            }
             // Re-fetch the backend entitlement to reflect the newly processed transaction.
             await fetchBackendEntitlement(generation: generation)
         } catch is CancellationError {
@@ -503,15 +506,29 @@ public final class EntitlementService {
         // already granted. Server authority is preserved — this never grants beyond
         // the last server-verified state.
         let newIsPro = backendIsPro && entitlementAuthorityHonored
-        let newCanStart = entitlementAuthorityHonored
-            && (backendIsPro || (backendEntitlement?.remainingFreeStarts ?? 0) > 0)
+        let newPlanAuthority = Self.planAuthority(
+            for: entitlementAuthorityHonored ? backendEntitlement : nil
+        )
         let newIsAwaitingBackendVerification = storeKitStatus.isPro && !backendIsPro
         let newProSource = backendEntitlement?.proSource
         if isPro != newIsPro { isPro = newIsPro }
-        if canStartNewBook != newCanStart { canStartNewBook = newCanStart }
+        if planAuthority != newPlanAuthority { planAuthority = newPlanAuthority }
         if isAwaitingBackendVerification != newIsAwaitingBackendVerification {
             isAwaitingBackendVerification = newIsAwaitingBackendVerification
         }
         if proSource != newProSource { proSource = newProSource }
+    }
+
+    /// The plan authority for an honored server entitlement (`nil`: none honored).
+    /// A plan this client does not recognise is displayed as FREE, the documented
+    /// `Entitlement.Plan.unknown` contract (and never grants Pro).
+    nonisolated static func planAuthority(for honored: Entitlement?) -> EntitlementPlanAuthority {
+        guard let honored else { return .unknown }
+        switch honored.plan {
+        case .pro:
+            return .pro(isActive: honored.proStatus == "active")
+        case .free, .unknown:
+            return .free(remainingFreeStarts: honored.remainingFreeStarts)
+        }
     }
 }

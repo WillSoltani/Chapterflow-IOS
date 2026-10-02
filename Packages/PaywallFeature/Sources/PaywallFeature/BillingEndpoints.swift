@@ -9,8 +9,8 @@ extension Endpoints {
     ///   This is the Apple-signed compact serialisation of the transaction; the backend
     ///   verifies it against Apple's root certs and writes the entitlement.
     ///
-    /// - Returns: An `Endpoint` that, when sent via `APIClient`, decodes the updated
-    ///   `EntitlementResponse` from the server.
+    /// - Returns: An `Endpoint` whose `2xx` body is the narrow ``AppleVerifyReply``
+    ///   (`apple-verify-service-core.ts:68-77`, `:384-395`), never `EntitlementResponse`.
     public static func verifyApplePurchase(jwsRepresentation: String) throws -> Endpoint {
         struct Body: Encodable, Sendable {
             let transactionJWS: String

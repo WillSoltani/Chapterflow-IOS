@@ -113,8 +113,8 @@ private final class ScriptedEntitlementSource: StoreKitServicing, Sendable {
 
     func loadProducts() async throws -> [Product] { [] }
     func purchase(_ product: Product) async throws -> PurchaseResult { .userCancelled }
-    func restorePurchases() async throws {}
-    func verifyCurrentEntitlements() async throws {}
+    func restorePurchases() async throws -> RestoreResult { .nothingToRestore }
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
     func currentSubscriptionStatus() async throws -> PaywallFeature.SubscriptionStatus { .notSubscribed }
     func currentTransactionID() async -> UInt64? { nil }
 }
