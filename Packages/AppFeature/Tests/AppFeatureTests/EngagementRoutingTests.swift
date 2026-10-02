@@ -236,26 +236,34 @@ struct EngagementSurfaceSeamTests {
 
     /// OD-07: the standalone dashboard is not a screen. Its model produces the
     /// widgets' snapshot; its view has no production constructor anywhere.
+    ///
+    /// `nonisolated` and pruned: a source walk on the main actor that descended
+    /// into `.build` trees held the main actor for ~10 s and starved the
+    /// suite's main-actor lifecycle tests.
     @Test("the standalone DashboardView has no production constructor")
-    func dashboardViewHasNoProductionConstructor() throws {
+    nonisolated func dashboardViewHasNoProductionConstructor() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let pruned: Set<String> = [".build", "Tests", ".git", "DerivedData", ".l10n-derived", ".swiftpm"]
         var scanned = 0
         var offenders: [String] = []
         for top in ["Packages", "ChapterFlow", "ChapterflowWidgets", "SharedExtensionKit"] {
             let base = repoRoot.appending(path: top)
             guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
-            for case let file as URL in files where file.pathExtension == "swift" {
-                let path = file.path
-                if path.contains("/.build/") || path.contains("/Tests/") { continue }
+            for case let file as URL in files {
+                if pruned.contains(file.lastPathComponent) {
+                    files.skipDescendants()
+                    continue
+                }
+                guard file.pathExtension == "swift" else { continue }
                 scanned += 1
                 let text = try String(contentsOf: file, encoding: .utf8)
                 var inPreviews = false
                 for (index, line) in text.components(separatedBy: "\n").enumerated() {
                     if line.hasPrefix("#Preview") { inPreviews = true }
                     if line.contains("DashboardView("), !inPreviews {
-                        offenders.append("\(path.replacingOccurrences(of: repoRoot.path, with: "")):\(index + 1)")
+                        offenders.append("\(file.path.replacingOccurrences(of: repoRoot.path, with: "")):\(index + 1)")
                     }
                 }
             }
