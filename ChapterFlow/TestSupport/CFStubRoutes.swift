@@ -210,7 +210,7 @@ nonisolated enum CFStubRoutes {
 
         // ── Entitlement / billing ─────────────────────────────────────────────
         (Route(path: "/book/me/entitlements", method: "GET"), { entitlementFree }),
-        (Route(path: "/book/me/billing/apple/verify", method: "POST"), { entitlementPro }),
+        (Route(path: "/book/me/billing/apple/verify", method: "POST"), { CFStubBillingFixtures.appleVerifyActive }),
 
         // ── Onboarding ───────────────────────────────────────────────────────
         (Route(path: "/book/me/onboarding", method: nil), { emptyOK }),
