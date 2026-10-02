@@ -63,13 +63,16 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
         }
     }
 
-    /// The sentence the shop shows for this outcome.
+    /// The sentence the shop shows for this outcome. The alert appears as soon
+    /// as the outcome is set, BEFORE the balance refetch runs (and offline that
+    /// refetch cannot reach the server), so no sentence may claim the balance
+    /// was refreshed.
     public var message: String {
         switch self {
         case .purchased(_, let balance):
             return "Purchased. Your balance is now \(balance) Insight Points."
         case .purchasedDetailsUnavailable:
-            return "The shop accepted your purchase, but its reply couldn't be read. Your balance has been refreshed."
+            return "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else."
         case .alreadyOwned:
             return "You already own this item."
         case .tierRequired(let message):
@@ -79,7 +82,7 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
         case .invalidItem:
             return "This item isn't available anymore."
         case .notConfirmed:
-            return "We couldn't confirm the purchase. Your balance has been refreshed — check it before trying again."
+            return "We couldn't confirm the purchase. Check your balance once you're back online before trying again."
         case .failed(let message):
             return message
         }

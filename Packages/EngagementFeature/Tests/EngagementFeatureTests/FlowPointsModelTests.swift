@@ -159,6 +159,44 @@ struct FlowPointsModelTests {
         #expect(model.balance == 500)
     }
 
+    /// Reviewer r2: the outcome alert is presented as soon as `purchaseOutcome`
+    /// is set, BEFORE the post-purchase refetch runs, and offline that refetch
+    /// cannot reach the server at all. So the alert may not say the balance
+    /// "has been refreshed".
+    @Test("an offline purchase is not confirmed and never claims the balance was refreshed")
+    func offlinePurchaseClaimsNoRefresh() async {
+        let offline = FlagBox()
+        let client = StubClient { endpoint in
+            if offline.isOn { throw AppError.offline }
+            switch (endpoint.method, endpoint.path) {
+            case (.get, "/book/me/flow-points"): return deployedFlowPointsBody(balance: 500)
+            case (.get, "/book/me/shop"): return deployedShopBody(balance: 500)
+            default: throw AppError.notFound
+            }
+        }
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
+        await model.refresh()
+        #expect(model.balance == 500)
+        offline.isOn = true
+        await model.purchase(item())
+        #expect(model.purchaseOutcome == .notConfirmed)
+        let message = model.purchaseOutcome?.message.lowercased() ?? ""
+        #expect(!message.isEmpty)
+        #expect(!message.contains("refreshed"), "\(message)")
+        #expect(model.balance == 500)
+    }
+
+    @Test("no purchase outcome claims a refresh, which has not run when its alert appears")
+    func noOutcomeClaimsACompletedRefresh() {
+        let outcomes: [ShopPurchaseOutcome] = [
+            .purchased(itemId: "obsidian", balance: 100), .purchasedDetailsUnavailable, .alreadyOwned,
+            .tierRequired(message: nil), .insufficientPoints, .invalidItem, .notConfirmed, .failed(message: "x"),
+        ]
+        for outcome in outcomes {
+            #expect(!outcome.message.lowercased().contains("refreshed"), "\(outcome): \(outcome.message)")
+        }
+    }
+
     /// Q1 (DEFERRED): the rewards section is gated off by one policy constant.
     @Test("rewards are not offered while the policy is off, even when the server lists them")
     func rewardsGatedByPolicy() async {
