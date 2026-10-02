@@ -120,13 +120,24 @@ struct QuizCooldownTests {
         #expect(model.cooldownRemaining(at: Self.gradedAt) == 0)
     }
 
-    @Test("the timeline ticks each second and lands exactly on the eligible instant")
-    func timelineEndsAtTheEligibleInstant() {
-        let start = Self.gradedAt
-        let ticks = Array(QuizResultView.cooldownTicks(from: start, until: start.addingTimeInterval(2.5)))
-        #expect(ticks == [start, start + 1, start + 2, start + 2.5])
-        #expect(Array(QuizResultView.cooldownTicks(from: start, until: nil)) == [start])
-        #expect(Array(QuizResultView.cooldownTicks(from: start, until: start - 5)) == [start])
+    @Test("the timeline ticks each second and one tick lands just past the eligible instant")
+    @MainActor
+    func timelineTicksPastTheEligibleInstant() async throws {
+        let clock = ManualClock(Self.gradedAt)
+        let model = await failedModel(cooldownSeconds: 3, clock: clock)
+        let eligible = try #require(model.retryEligibleAt)
+        let now = Self.gradedAt.addingTimeInterval(0.5)
+        let anchor = QuizResultView.cooldownTickAnchor(now: now, eligibleAt: eligible)
+        #expect(anchor <= now && now.timeIntervalSince(anchor) < 1, "the timeline starts at its latest tick")
+        let ticks = (0...3).map { anchor.addingTimeInterval(Double($0)) }
+        // Every tick before the instant shows a closed gate and a countdown
+        // that is different each second; the next one is past the instant.
+        let shown = ticks.map { CooldownBanner.wholeSeconds(model.cooldownRemaining(at: $0)) }
+        #expect(shown == [3, 2, 1, 0])
+        #expect(ticks.map { model.canRetry(at: $0) } == [false, false, false, true])
+        #expect(ticks[3] > eligible && ticks[3].timeIntervalSince(eligible) <= QuizResultView.cooldownTickLag + 1e-6)
+        #expect(QuizResultView.cooldownTickAnchor(now: now, eligibleAt: nil) == now)
+        #expect(QuizResultView.cooldownTickAnchor(now: now, eligibleAt: now - 5) == now)
     }
 
     @Test("the countdown never reads zero while the gate is still closed")

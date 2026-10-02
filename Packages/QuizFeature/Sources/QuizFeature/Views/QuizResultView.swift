@@ -144,7 +144,7 @@ public struct QuizResultView: View {
     /// The banner and the button sit under ONE timeline and read its date, never
     /// a value captured when the result first rendered.
     private func failActions(_ result: QuizAttemptResult) -> some View {
-        TimelineView(.explicit(Self.cooldownTicks(from: .now, until: model.retryEligibleAt))) { context in
+        TimelineView(.periodic(from: Self.cooldownTickAnchor(now: .now, eligibleAt: model.retryEligibleAt), by: 1)) { context in
             let remaining = model.cooldownRemaining(at: context.date)
             let canRetry = model.canRetry(at: context.date)
             VStack(spacing: .cfSpacing12) {
@@ -170,14 +170,24 @@ public struct QuizResultView: View {
         }
     }
 
-    /// One timeline entry per second until the eligible instant, then one AT that
-    /// instant, then none: the countdown ticks, the button opens exactly on
-    /// time, and nothing keeps re-rendering once the gate is open.
-    static func cooldownTicks(from start: Date, until eligibleAt: Date?) -> UnfoldFirstSequence<Date> {
-        sequence(first: start) { tick in
-            guard let eligibleAt, tick < eligibleAt else { return nil }
-            return min(tick.addingTimeInterval(1), eligibleAt)
-        }
+    /// How far past the eligible instant the opening tick lands.
+    static let cooldownTickLag: TimeInterval = 0.05
+
+    /// Where the once-a-second timeline is anchored: the last whole second at or
+    /// before `now` on a grid that puts one tick ``cooldownTickLag`` AFTER the
+    /// eligible instant. So the countdown ticks every second and one render is
+    /// certain to fall past the instant, where the gate reads open.
+    ///
+    /// Not a schedule that ends AT the instant: that one was measured on the
+    /// iPhone 17 Pro simulator (iOS 26.5) freezing at "Retry in 0:01" with Try
+    /// Again disabled, because no render landed at or after the instant. The
+    /// timeline keeps ticking while the failed result is on screen.
+    static func cooldownTickAnchor(now: Date, eligibleAt: Date?) -> Date {
+        guard let eligibleAt else { return now }
+        let opening = eligibleAt.addingTimeInterval(cooldownTickLag)
+        let ahead = opening.timeIntervalSince(now)
+        guard ahead > 0 else { return now }
+        return opening.addingTimeInterval(-ahead.rounded(.up))
     }
 
     /// The Try Again button's spoken name at one instant of the timeline.
