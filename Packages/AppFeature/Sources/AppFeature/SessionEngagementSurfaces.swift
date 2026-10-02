@@ -182,8 +182,9 @@ struct CommunityScenarioReporter: Sendable {
 struct ChapterApplyHostView: View {
     let request: ChapterApplyRequest
     let entry: ChapterApplyEntry
-    /// The W2-SOCIAL-SURFACES reflections part (WAVE_PLAN wiring[2]). `nil` on
-    /// this branch: the sheet then draws no reflections part at all.
+    /// The W2-SOCIAL-SURFACES reflections part (WAVE_PLAN wiring[2]). `nil`
+    /// without an active matching scope: the sheet then draws no reflections
+    /// part at all.
     let reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)?
 
     @State private var reportTarget: CommunityScenarioReportTarget?

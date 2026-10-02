@@ -1,5 +1,6 @@
 import AuthKit
 import CoreKit
+import EngagementFeature
 import Foundation
 import Models
 import Networking
@@ -111,6 +112,71 @@ struct SocialSurfacesCompositionTests {
             #expect(partB.startComposing(exampleId: "ex-cue-1"))
             #expect(partB.draftText.isEmpty, "A's draft is visible under B")
         }
+    }
+
+    // MARK: - wiring[2]: the reader cover passes the builder to the sheet
+
+    /// The wiring itself (WAVE_PLAN wiring[2], CL-114). `ReadingFlowView`'s
+    /// `reflections:` defaults to `nil`, so a reader cover built without the
+    /// argument still compiles and silently draws no reflections part. This
+    /// pins the argument where the cover builds the reader: between the
+    /// `.fullScreenCover(` that builds `ReadingFlowView(` and its `#endif`
+    /// there must be exactly one. Removing the argument fails it.
+    @Test("the reader cover passes the session's reflections builder to the chapter sheet exactly once")
+    func readerCoverPassesTheReflectionsBuilderOnce() throws {
+        let root = try String(contentsOf: Self.appFeatureSources.appending(path: "AppRootView.swift"), encoding: .utf8)
+        let reader = try #require(root.range(of: "ReadingFlowView("), "AppRootView no longer builds the reader")
+        let cover = try #require(
+            root.range(of: ".fullScreenCover(", options: .backwards, range: root.startIndex..<reader.lowerBound),
+            "the reader is not built inside a .fullScreenCover"
+        )
+        let coverEnd = try #require(root.range(of: "#endif", range: reader.upperBound..<root.endIndex))
+        let wires = root[cover.lowerBound..<coverEnd.lowerBound]
+            .components(separatedBy: "reflections: model.sessionCoordinator.socialReflectionsPartBuilder").count - 1
+        #expect(wires == 1, "the reader cover passes the reflections builder \(wires) time(s), not exactly once")
+    }
+
+    /// What the wired argument draws. With an active scope, the chapter sheet
+    /// given the coordinator's builder (the expression the reader cover passes)
+    /// draws the reflections part, built over the session's repository for the
+    /// request's book and chapter; once the scope ends the builder is gone and
+    /// the sheet draws no part at all. The sheet's own models come from a mock
+    /// client: this harness builds no engagement surfaces, and the parts depend
+    /// only on the reflections argument.
+    @Test("with an active scope the connected chapter sheet draws the reflections part")
+    func connectedSheetDrawsTheReflectionsPartWithAnActiveScope() async throws {
+        let harness = try await ReflectionsSeamHarness.signedIn()
+        defer { harness.cleanUp() }
+        let client = MockAPIClient()
+        let entry = ChapterApplyEntry(
+            hub: ChapterApplyHub(
+                scenarioRepository: ScenarioRepository(apiClient: client),
+                commitments: CommitmentsModel(repository: CommitmentRepository(apiClient: client))
+            ),
+            reporter: CommunityScenarioReporter(repository: harness.coordinator.socialRepository)
+        )
+        let request = ChapterApplyRequest(bookId: SeamWire.bookId, chapterNumber: SeamWire.chapter, examples: SeamWire.examples)
+
+        let builder = try #require(harness.coordinator.socialReflectionsPartBuilder)
+        let host = ChapterApplyHostView(request: request, entry: entry, reflections: builder)
+        #expect(host.parts == [.commitment, .scenarios, .reflections])
+        let drawn = try #require(host.reflections)
+        let part = try #require(builtPart(drawn(request.bookId, request.chapterNumber, request.examples)))
+        #expect(part.repository as AnyObject === harness.coordinator.socialRepository as AnyObject)
+        #expect(part.bookId == SeamWire.bookId)
+        #expect(part.chapterN == SeamWire.chapter)
+
+        await harness.model.signOut()
+        let signedOut = ChapterApplyHostView(
+            request: request, entry: entry, reflections: harness.coordinator.socialReflectionsPartBuilder
+        )
+        #expect(signedOut.parts == [.commitment, .scenarios])
+    }
+
+    private static var appFeatureSources: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Sources/AppFeature")
     }
 }
 

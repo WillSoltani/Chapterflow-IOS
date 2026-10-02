@@ -411,7 +411,8 @@ public struct AppRootView: View {
                 analytics: model.sessionCoordinator.analytics,
                 onDismiss: { readingFlow = nil },
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) },
-                chapterApply: chapterApplyEntry // Reflect CTA → this chapter's Apply sheet
+                chapterApply: chapterApplyEntry, // Reflect CTA → this chapter's Apply sheet
+                reflections: model.sessionCoordinator.socialReflectionsPartBuilder // the sheet's reflections part (CL-114)
             )
             .environment(model.sessionCoordinator.audioPlayerModel)
         }

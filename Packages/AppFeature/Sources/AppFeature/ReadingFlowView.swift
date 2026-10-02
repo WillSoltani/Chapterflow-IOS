@@ -64,9 +64,10 @@ struct ReadingFlowView: View {
     /// The session's chapter sheets; `nil` without an active scope, and then
     /// the Reflect CTA is not drawn (invariant 21).
     private let chapterApply: ChapterApplyEntry?
-    /// The chapter sheet's reflections part — the one argument the W2
-    /// integrator connects to W2-SOCIAL-SURFACES' builder (WAVE_PLAN
-    /// wiring[2]). `nil` on this branch: the sheet draws no reflections part.
+    /// The chapter sheet's reflections part — W2-SOCIAL-SURFACES' builder,
+    /// passed by `AppRootView` (WAVE_PLAN wiring[2]). `nil` without an active
+    /// matching scope, or from a caller that passes none: the sheet then
+    /// draws no reflections part.
     let reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)?
 
     @MainActor
