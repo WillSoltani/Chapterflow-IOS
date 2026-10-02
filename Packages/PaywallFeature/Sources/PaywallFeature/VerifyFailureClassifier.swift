@@ -87,7 +87,7 @@ public enum VerifyFailureClassifier {
     /// `default:` and is transient (never remembered).
     public static func classify(_ error: AppError) -> VerifyFailureClass {
         switch error {
-        case .server(let code, _, _):
+        case .server(let code, _, _, _):
             return permanentServerCodes[code].map(VerifyFailureClass.permanent) ?? .transient
         case .invalidInput:
             // How `400 invalid_transaction` (and any `400 invalid_*`) arrives.

@@ -39,7 +39,7 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
     /// sibling package adds lands in `default:` as a plain failure.
     public static func classify(_ error: AppError) -> ShopPurchaseOutcome {
         switch error {
-        case .server(let code, let message, _):
+        case .server(let code, let message, _, _):
             switch code {
             case "already_owned":       return .alreadyOwned
             case "tier_required":       return .tierRequired(message: message.isEmpty ? nil : message)

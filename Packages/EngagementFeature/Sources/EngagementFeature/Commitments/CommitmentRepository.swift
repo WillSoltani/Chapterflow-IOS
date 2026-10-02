@@ -220,11 +220,11 @@ public enum CommitmentWriteRefusal: Error, Equatable, Sendable {
 
     public static func classify(_ error: AppError) -> CommitmentWriteRefusal? {
         switch error {
-        case .invalidInput(let message):
+        case .invalidInput(let message, _):
             return .invalid(message: message)
         case .notFound:
             return .notFound
-        case .server(let code, let message, _):
+        case .server(let code, let message, _, _):
             switch code {
             case "commitment_exists": return .alreadyExists
             case "already_updated", "not_active": return .alreadyUpdated

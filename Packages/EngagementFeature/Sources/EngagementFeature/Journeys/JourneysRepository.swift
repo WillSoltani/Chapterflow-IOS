@@ -206,7 +206,7 @@ public enum JourneyStartRefusal: Error, Equatable, Sendable {
 
     /// The refusal `error` carries, or `nil` for any other failure.
     public static func classify(_ error: AppError) -> JourneyStartRefusal? {
-        guard case .server(let code, let message, _) = error else { return nil }
+        guard case .server(let code, let message, _, _) = error else { return nil }
         switch code {
         case "already_started": return .alreadyStarted
         case "max_journeys":
