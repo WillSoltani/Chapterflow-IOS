@@ -551,6 +551,14 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         try await client.send(Endpoints.getBook(id: bookId))
     }
 
+    /// Bypasses `URLCache`: this read exists to see a change the server just made.
+    public func fetchBookProgress(bookId: String) async throws -> BookProgress? {
+        let ticket = try workPermit.begin()
+        let rows: ReaderProgressRows = try await client.sendBypassingCache(Endpoints.getProgressOverview())
+        try workPermit.validate(ticket)
+        return rows.books.first { $0.bookId == bookId }?.progress
+    }
+
     // MARK: - Position persistence
 
     @MainActor

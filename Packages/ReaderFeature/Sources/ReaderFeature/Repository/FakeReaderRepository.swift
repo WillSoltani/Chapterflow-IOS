@@ -24,6 +24,24 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Book state to return from `getBookState`. Override to inject specific states.
     public var bookStateResponse: Result<BookStateResponse, Error>
 
+    /// Per-chapter answers, consulted before `chapterResponse`, so a test can
+    /// move a reader between chapters with distinct `chapterId`s.
+    public var chapterResponsesByNumber: [Int: Result<ChapterResponse, Error>] = [:]
+
+    /// Every chapter number requested through `getChapter`, in call order.
+    public private(set) var chapterRequests: [Int] = []
+
+    /// The answer to `fetchBookProgress` (`GET /book/me/progress`); `nil` = no row.
+    public var bookProgressResponse: Result<BookProgress?, Error> = .success(nil)
+
+    /// How many times `fetchBookProgress` was called.
+    public private(set) var bookProgressCalls = 0
+
+    /// One ordered log of the reading-session calls across all chapters
+    /// (`start:`, `heartbeat:`, `end:`, `outbox:` followed by the chapterId),
+    /// so a test can prove one chapter's writes precede another's start.
+    public private(set) var sessionEventLog: [String] = []
+
     /// Whether a post answers "not recorded" when its task has been cancelled.
     ///
     /// Models the *conservative* repository: one that cannot tell a cancelled
@@ -169,7 +187,8 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     // MARK: - ReaderRepository
 
     public func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
-        switch chapterResponse {
+        chapterRequests.append(n)
+        switch chapterResponsesByNumber[n] ?? chapterResponse {
         case .success(let r): return r
         case .failure(let e): throw e
         }
@@ -188,6 +207,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     public func startReadingSession(bookId: String, chapterId: String) async -> String? {
         startSessionCalls.append((bookId: bookId, chapterId: chapterId))
+        sessionEventLog.append("start:\(chapterId)")
         return startSessionId
     }
 
@@ -197,6 +217,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         sessionId: String?,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool {
+        sessionEventLog.append("heartbeat:\(chapterId)")
         heartbeatCalls.append(HeartbeatCall(
             bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post.deltaMs
         ))
@@ -215,6 +236,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         sessionId: String?,
         post: ReadingSessionAccrual.PendingPost?
     ) async -> Bool {
+        sessionEventLog.append("end:\(chapterId)")
         endSessionCalls.append(SessionEventCall(
             bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post?.deltaMs
         ))
@@ -235,6 +257,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool {
+        sessionEventLog.append("outbox:\(chapterId)")
         outboxEnqueues.append(OutboxEnqueue(
             bookId: bookId,
             chapterId: chapterId,
@@ -277,6 +300,11 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         }
     }
 
+    public func fetchBookProgress(bookId: String) async throws -> BookProgress? {
+        bookProgressCalls += 1
+        return try bookProgressResponse.get()
+    }
+
     public func saveScrollPosition(bookId: String, chapterNumber: Int, blockIndex: Int) {
         positions["\(bookId).\(chapterNumber)"] = blockIndex
     }
@@ -286,6 +314,39 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     }
 
     // MARK: - Preview fixtures
+
+    /// A one-paragraph chapter `n` with its own `chapterId` and the progress the
+    /// deployed chapter GET returns beside it (`chapters/[chapterNumber]/route.ts:59-83`).
+    public static func makeChapterResponse(
+        number: Int,
+        chapterId: String,
+        title: String,
+        unlockedThrough: Int,
+        current: Int? = nil,
+        completed: [Int] = []
+    ) -> ChapterResponse {
+        let json = """
+        {
+            "chapter": {
+                "chapterId": "\(chapterId)", "number": \(number), "title": "\(title)",
+                "readingTimeMinutes": 10, "activeVariant": "medium",
+                "availableVariants": ["easy", "medium", "hard"],
+                "content": { "chapterBreakdown": { "gentle": "Body of \(title).",
+                    "direct": "Body of \(title).", "competitive": "Body of \(title)." } },
+                "contentVariants": {},
+                "examples": []
+            },
+            "progress": {
+                "currentChapterNumber": \(current ?? number),
+                "unlockedThroughChapterNumber": \(unlockedThrough),
+                "completedChapters": \(completed),
+                "bestScoreByChapter": {}
+            }
+        }
+        """
+        // swiftlint:disable:next force_try
+        return try! JSONDecoder.chapterFlow.decode(ChapterResponse.self, from: Data(json.utf8))
+    }
 
     private static func makePreviewResponse() -> ChapterResponse {
         let json = """

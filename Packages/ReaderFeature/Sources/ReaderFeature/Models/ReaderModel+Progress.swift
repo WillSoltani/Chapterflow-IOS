@@ -1,9 +1,11 @@
 import Foundation
 import CoreKit
+import Models
 
 // MARK: - Durable reading progress
 
-/// Position persistence and server-cursor advance for ``ReaderModel``.
+/// Position persistence, server-cursor advance, and adopting server progress
+/// (including the contents it gates) for ``ReaderModel``.
 ///
 /// Split out of `ReaderModel.swift` so the durability rules live together and
 /// the orchestrator file stays within the file-length budget. Both writes obey
@@ -91,6 +93,67 @@ extension ReaderModel {
                 }
             } else if self.cursorPatchRequested {
                 self.patchCursorIfNeeded(chapterId: chapterId, ticket: ticket)
+            }
+        }
+    }
+
+    // MARK: - Server progress and the contents
+
+    /// Adopts server-confirmed progress; never lowers the confirmed forward cursor.
+    func adoptServerProgress(_ progress: BookProgress, ticket: UInt64) throws {
+        try workPermit.commit(ticket) {
+            serverCursorChapterNumber = progress.currentChapterNumber
+            lastPatchedChapterNumber = max(lastPatchedChapterNumber, progress.currentChapterNumber)
+            // Knowledge-complete comes from server progress (never computed client-side).
+            isKnowledgeComplete = progress.completedChapters.contains(chapterNumber)
+        }
+    }
+
+    /// Best-effort fetch of `BookManifest` to populate the in-reader ToC.
+    ///
+    /// Creates and wires `navModel` when the manifest loads. Failures are
+    /// silently swallowed — the ToC is optional chrome; the reader still works.
+    func fetchNavModel(progress: BookProgress, ticket: UInt64) {
+        navTask?.cancel()
+        let bId = bookId
+        let repo = repository
+        let chapterNum = chapterNumber
+        navTask = Task { [weak self] in
+            guard let self else { return }
+            guard let manifest = try? await repo.getBookManifest(bookId: bId) else { return }
+            guard !Task.isCancelled else { return }
+            let model = ChapterNavModel(
+                manifest: manifest,
+                progress: progress,
+                currentChapterNumber: chapterNum
+            )
+            try? self.workPermit.commit(ticket) {
+                model.onNavigateToChapter = self.onNavigateToChapter
+                self.navModel = model
+            }
+            // The manifest is also where this book's real name comes from.
+            self.nameReadingActivityBook(manifest)
+        }
+    }
+
+    /// Re-reads this book's server progress after a server-graded pass, from the
+    /// side-effect-free `GET /book/me/progress` and never a chapter GET (which
+    /// runs `ensureUserBookStarted`), so Next and the contents rows unlock from
+    /// server data alone. Unknown (no row, an error) adopts nothing.
+    ///
+    /// Ticketed and cancelled with the screen: a late answer never lands on a
+    /// reader that has been torn down or replaced by another chapter's.
+    public func refreshServerProgress() {
+        guard let ticket = try? workPermit.begin() else { return }
+        progressRefreshTask?.cancel()
+        let bId = bookId
+        let repo = repository
+        progressRefreshTask = Task { [weak self] in
+            guard let report = try? await repo.fetchBookProgress(bookId: bId) else { return }
+            guard let self, !Task.isCancelled else { return }
+            try? self.adoptServerProgress(report, ticket: ticket)
+            try? self.workPermit.commit(ticket) {
+                self.navModel?.adoptServerProgress(report)
             }
         }
     }

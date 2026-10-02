@@ -133,6 +133,12 @@ public protocol ReaderRepository: Sendable {
     /// Used to populate the in-reader table of contents.
     /// Failures are handled gracefully by the caller — the reader still works without it.
     func getBookManifest(bookId: String) async throws -> BookManifest
+
+    /// This book's server progress from the side-effect-free
+    /// `GET /book/me/progress` (deployed `me/progress/route.ts:40-53`), or
+    /// `nil` when the account has no row for it. Never a chapter GET, which
+    /// runs `ensureUserBookStarted` and is an "open", not a refresh.
+    func fetchBookProgress(bookId: String) async throws -> BookProgress?
 }
 
 // MARK: - Opening a chapter
@@ -162,8 +168,41 @@ public struct ReaderChapterOpen: Sendable {
 }
 
 extension ReaderRepository {
+    /// No progress source: unknown, so nothing is adopted.
+    public func fetchBookProgress(bookId: String) async throws -> BookProgress? { nil }
+
     public func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen {
         let response = try await getChapter(bookId: bookId, n: n, mode: mode)
         return ReaderChapterOpen(chapter: response.chapter, progress: response.progress)
     }
+}
+
+// MARK: - Progress overview rows
+
+/// The rows of the deployed `GET /book/me/progress` body,
+/// `{ summary, books: [{ bookId, currentChapterNumber, unlockedThroughChapterNumber,
+/// completedChapters, bestScoreByChapter, … }] }` (`me/progress/route.ts:40-53`).
+///
+/// `BookProgress` defaults a missing gate to chapter 1. A refresh must not adopt
+/// that guess (unknown is not empty), so a row without its numbers fails the read.
+struct ReaderProgressRows: Decodable, Sendable {
+    struct Row: Decodable, Sendable {
+        let bookId: String
+        let progress: BookProgress
+
+        private enum Keys: String, CodingKey {
+            case bookId, currentChapterNumber, unlockedThroughChapterNumber, completedChapters
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            bookId = try container.decode(String.self, forKey: .bookId)
+            _ = try container.decode(Int.self, forKey: .currentChapterNumber)
+            _ = try container.decode(Int.self, forKey: .unlockedThroughChapterNumber)
+            _ = try container.decode([Int].self, forKey: .completedChapters)
+            progress = try BookProgress(from: decoder)
+        }
+    }
+
+    let books: [Row]
 }

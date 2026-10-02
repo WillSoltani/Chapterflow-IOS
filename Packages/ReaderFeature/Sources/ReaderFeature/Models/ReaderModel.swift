@@ -39,8 +39,8 @@ public enum ReaderPhase {
 /// - Tracks two-axis chapter completion: `isKnowledgeComplete` (quiz passed,
 ///   server truth from `BookProgress`) and `applicationState` (committed/applied,
 ///   from `BookStateResponse.applicationStates`).
-/// - Exposes `onLoopComplete` and `onContinueToNextChapter` for the host to
-///   wire the celebration layer and chapter-advance navigation.
+/// - Exposes `onLoopComplete` and `onContinueToNextChapter`, which the reading-flow
+///   host wires to a server unlock refresh and to its chapter navigation.
 /// - Provides injected-closure entry points for "Listen" (P6.2) and
 ///   "Ask about this" (P6.1) so this package stays free of AI dependencies.
 @Observable
@@ -67,7 +67,7 @@ public final class ReaderModel {
 
     /// True when the server has marked this chapter's quiz as passed.
     /// Derived from `BookProgress.completedChapters` returned with the chapter.
-    public private(set) var isKnowledgeComplete: Bool = false
+    public internal(set) var isKnowledgeComplete: Bool = false
 
     /// The user's application axis for this chapter (none / committed / applied).
     /// Loaded async from `GET /book/me/books/{bookId}/state`. `.none` until resolved.
@@ -104,12 +104,12 @@ public final class ReaderModel {
     /// The `ReaderView` uses this to show the completion overlay.
     public private(set) var isLoopComplete: Bool = false
 
-    /// Called when the reading loop completes (chapter read + quiz passed).
-    /// The host should wire this to show celebrations and refresh engagement data.
+    /// Called when the reading loop completes (a server-graded quiz pass).
+    /// The reading-flow host refreshes the server's unlock state with it.
     public var onLoopComplete: (() -> Void)?
 
-    /// Called when the user taps "Continue" on the loop-completion overlay.
-    /// The host should wire this to navigate to the next unlocked chapter.
+    /// The loop-completion overlay's "Continue". The host assigns it only when
+    /// the manifest lists a next chapter; `nil` draws no Continue button.
     public var onContinueToNextChapter: (() -> Void)?
 
     // MARK: - Injected entry points
@@ -148,7 +148,7 @@ public final class ReaderModel {
 
     /// The table-of-contents / navigation model. Available after a successful
     /// chapter + manifest load. `nil` when the manifest fetch fails or is in progress.
-    public private(set) var navModel: ChapterNavModel?
+    public internal(set) var navModel: ChapterNavModel?
 
     /// Injected by the host. Propagated to `navModel.onNavigateToChapter` whenever
     /// it is set so the callback stays in sync regardless of load order.
@@ -195,7 +195,7 @@ public final class ReaderModel {
 
     /// The server's reported cursor chapter number at load time.
     /// Initialised from `BookProgress.currentChapterNumber`.
-    @ObservationIgnored private var serverCursorChapterNumber: Int = 0
+    @ObservationIgnored var serverCursorChapterNumber: Int = 0
 
     /// Sole owner of reading-time accounting for this screen.
     @ObservationIgnored let session: ReadingSessionController
@@ -217,6 +217,7 @@ public final class ReaderModel {
     @ObservationIgnored var bookStateTask: Task<Void, Never>?
     @ObservationIgnored var recommendationTask: Task<Void, Never>?
     @ObservationIgnored var navTask: Task<Void, Never>?
+    @ObservationIgnored var progressRefreshTask: Task<Void, Never>?
     /// Debounce token for `saveScrollPosition` — cancelled and replaced on every scroll event.
     @ObservationIgnored var scrollSaveTask: Task<Void, Never>?
     /// Polls the connectivity probe and the outbox while a chapter is on screen.
@@ -341,6 +342,7 @@ public final class ReaderModel {
         bookStateTask?.cancel()
         recommendationTask?.cancel()
         navTask?.cancel()
+        progressRefreshTask?.cancel()
         scrollSaveTask?.cancel()
         // Report whatever this screen already accrued, so a rapid re-entry cannot
         // merge two chapters' reading into one report or count either twice.
@@ -513,16 +515,6 @@ public final class ReaderModel {
         }
     }
 
-    /// Adopts server-confirmed progress; never lowers the confirmed forward cursor.
-    func adoptServerProgress(_ progress: BookProgress, ticket: UInt64) throws {
-        try workPermit.commit(ticket) {
-            serverCursorChapterNumber = progress.currentChapterNumber
-            lastPatchedChapterNumber = max(lastPatchedChapterNumber, progress.currentChapterNumber)
-            // Knowledge-complete comes from server progress (never computed client-side).
-            isKnowledgeComplete = progress.completedChapters.contains(chapterNumber)
-        }
-    }
-
     /// Async best-effort fetch of `BookStateResponse` to populate `applicationState`.
     private func fetchBookState(chapterId: String, ticket: UInt64) {
         bookStateTask?.cancel()
@@ -567,32 +559,4 @@ public final class ReaderModel {
             }
         }
     }
-
-    /// Best-effort fetch of `BookManifest` to populate the in-reader ToC.
-    ///
-    /// Creates and wires `navModel` when the manifest loads. Failures are
-    /// silently swallowed — the ToC is optional chrome; the reader still works.
-    private func fetchNavModel(progress: BookProgress, ticket: UInt64) {
-        navTask?.cancel()
-        let bId = bookId
-        let repo = repository
-        let chapterNum = chapterNumber
-        navTask = Task { [weak self] in
-            guard let self else { return }
-            guard let manifest = try? await repo.getBookManifest(bookId: bId) else { return }
-            guard !Task.isCancelled else { return }
-            let model = ChapterNavModel(
-                manifest: manifest,
-                progress: progress,
-                currentChapterNumber: chapterNum
-            )
-            try? self.workPermit.commit(ticket) {
-                model.onNavigateToChapter = self.onNavigateToChapter
-                self.navModel = model
-            }
-            // The manifest is also where this book's real name comes from.
-            self.nameReadingActivityBook(manifest)
-        }
-    }
-
 }

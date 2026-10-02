@@ -46,6 +46,7 @@ extension ReaderModel {
         bookStateTask?.cancel()
         recommendationTask?.cancel()
         navTask?.cancel()
+        progressRefreshTask?.cancel()
 
         commitPendingWork()
     }

@@ -100,6 +100,30 @@ public final class ChapterNavModel {
         return exists && next <= progress.unlockedThroughChapterNumber
     }
 
+    /// The chapter after this one, when the manifest lists it; `nil` on the
+    /// last chapter. Manifest truth only, never an unlock: the server sets
+    /// `unlockedThroughChapterNumber = N + 1` even when N is the last chapter
+    /// (`_lib/quiz-session.ts:317-320`), so "unlocked" never proves the next
+    /// chapter exists. Whether it may be opened is still the server's call.
+    public var nextChapterInManifest: Int? {
+        let next = currentChapterNumber + 1
+        return manifest.chapters.contains { $0.number == next } ? next : nil
+    }
+
+    // MARK: Server progress refresh
+
+    /// Adopts a later server progress report, such as the side-effect-free
+    /// `GET /book/me/progress` read after a quiz pass, so Next and the
+    /// contents rows unlock from server data alone (never a client guess).
+    ///
+    /// A report that unlocks less than the one held is older than it: the
+    /// server only ever moves `unlockedThroughChapterNumber` forward, so it is
+    /// ignored rather than re-locking a chapter the server already opened.
+    public func adoptServerProgress(_ report: BookProgress) {
+        guard report.unlockedThroughChapterNumber >= progress.unlockedThroughChapterNumber else { return }
+        progress = report
+    }
+
     // MARK: Navigation actions
 
     public func goToPreviousChapter() {

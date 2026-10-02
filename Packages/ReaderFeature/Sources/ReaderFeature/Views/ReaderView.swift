@@ -7,10 +7,13 @@ import Persistence
 /// The full reader screen: chapter loading, content, progress tracking,
 /// position restore, heartbeats, chapter-end CTA, and injected AI/audio hooks.
 ///
-/// Create a `ReaderModel` and pass it to this view. Wire `readerModel.onTakeQuiz`,
-/// `readerModel.onListen`, and `readerModel.onAsk` from the host to connect the
-/// quiz, audio, and AI flows. Wire `readerModel.onLoopComplete` and
-/// `readerModel.onContinueToNextChapter` to handle loop completion.
+/// Create a `ReaderModel` and pass it to this view. The host wires the model's
+/// hooks (in the app, `ReadingFlowWiring`): the quiz, Listen, Reflect, chapter
+/// navigation, and loop completion. A hook left `nil` draws no control.
+///
+/// One view per chapter: the model is held in `@State` and its `chapterNumber`
+/// is fixed, so a host that switches chapters gives the new model a new view
+/// identity.
 public struct ReaderView: View {
     @State private var readerModel: ReaderModel
     @State private var didFireEndHaptic = false
