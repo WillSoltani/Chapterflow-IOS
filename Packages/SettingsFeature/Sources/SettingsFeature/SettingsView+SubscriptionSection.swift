@@ -152,7 +152,7 @@ extension SettingsView {
             planRow(chip: chip)
         case .planUnconfirmed:
             Text(SettingsSubscriptionCopy.unconfirmedMessage)
-                .font(.cfSubheadline)
+                .font(.cf(.subhead))
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .accessibilityIdentifier("settings-plan-unconfirmed")
         case .retry:
@@ -168,7 +168,7 @@ extension SettingsView {
             periodEndRow(date: date, cancelling: cancelling)
         case .planNeedsAttention:
             Text(SettingsSubscriptionCopy.needsAttentionMessage)
-                .font(.cfSubheadline)
+                .font(.cf(.subhead))
                 .foregroundStyle(Color.cfStateWarning)
         case .manage:
             manageSubscriptionRow
