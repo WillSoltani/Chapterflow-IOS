@@ -1,22 +1,23 @@
 import Foundation
 
-/// A single Q&A exchange in the "Ask the book" thread.
+/// A completed Q&A exchange in the "Ask the book" thread.
 ///
-/// Stored in-memory per book session; not persisted to disk in P6.1
-/// (full persistence is P6.7).
+/// Only an answer the server finished (`done`) becomes an `AskMessage`; a
+/// partial answer never does. Persisted through ``StoredAskMessage``.
 public struct AskMessage: Sendable, Identifiable {
     public let id: UUID
     /// The question the user typed.
     public let question: String
-    /// Optional excerpt the user had selected when the sheet was opened;
-    /// was sent as grounding context for this answer.
+    /// Optional excerpt the user had selected when the sheet was opened. It was
+    /// not sent: the deployed Ask route never reads `context`.
     public let selectionContext: String?
     /// The server-generated answer (may contain Markdown inline syntax).
     public let answer: String
-    /// Chapter numbers cited as supporting evidence.
+    /// Chapter numbers the answer text itself cites ("Chapter 3", "[Ch. 3]"),
+    /// within the book's chapter count when known (``AskCitations``).
     public let citations: [Int]
-    /// True when the answer was generated on-device (offline, no network).
-    /// The UI labels these answers to distinguish them from server responses.
+    /// Legacy stored flag from the deferred on-device path (OD-09). Nothing sets
+    /// it any more; it is kept so threads stored by earlier builds still decode.
     public let isOnDeviceAnswer: Bool
 
     public init(

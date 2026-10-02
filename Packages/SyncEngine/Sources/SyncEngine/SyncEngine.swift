@@ -38,6 +38,9 @@ enum MutationFailureCode: String, Sendable, Equatable {
             self = .invalidInput
         case .notFound:
             self = .notFound
+        case .server(_, _, _, .forbidden?):
+            // A typed 403 (`chapter_locked`, …) was `.forbidden` before W2-AI-ASK.
+            self = .forbidden
         case .server:
             self = .server
         case .decoding:

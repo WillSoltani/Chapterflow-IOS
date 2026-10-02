@@ -14,13 +14,15 @@ public protocol APIClientProtocol: Sendable {
     /// instead of device time — important when the device clock may be skewed.
     func sendWithServerDate<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> (T, Date?)
 
-    /// Sends the endpoint and returns the raw response bytes without JSON decoding.
-    /// Used for binary/export endpoints where the caller needs the raw payload.
+    /// Sends the endpoint and returns the raw response bytes (binary/export endpoints), without JSON decoding.
     func sendData(_ endpoint: Endpoint) async throws -> Data
 
     /// ``send(_:)`` answered by the transport, never by `URLCache` (a user's explicit refresh of a public, max-age route).
     /// A forwarding wrapper must forward it, or it silently becomes a plain send (see `APIClient+CacheBypass.swift`).
     func sendBypassingCache<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T
+
+    /// One request read as `text/event-stream`, never retried; a forwarding wrapper must forward it (`APIClient+Streaming.swift`).
+    func streamEvents(_ endpoint: Endpoint) -> AsyncThrowingStream<ServerSentEvent, any Error>
 }
 
 // Default implementations so existing conformers only need to implement `send`.
@@ -57,15 +59,15 @@ public extension APIClientProtocol {
 /// bookkeeping are isolated; the heavy lifting is a `URLSession` call.
 public actor APIClient: APIClientProtocol {
     private let baseURL: URL
-    private let session: URLSession
-    private let tokenProvider: TokenProviding
-    private let logger: RequestLogging?
+    let session: URLSession
+    let tokenProvider: TokenProviding
+    let logger: RequestLogging?
     let observer: any APIClientObserver
     private let maxRetries: Int
     private let retryBaseDelay: Duration
     /// Suspends for `duration` on the injected clock. All backoff and deadline
     /// timing flows through here, so a fake clock advances it deterministically.
-    private let sleepFor: @Sendable (Duration) async throws -> Void
+    let sleepFor: @Sendable (Duration) async throws -> Void
     /// Monotonic elapsed time since this client was created, read from the
     /// injected clock. Every attempt timestamp and the overall deadline are
     /// measured against it, so tests advancing the clock move both together.
@@ -424,11 +426,7 @@ public actor APIClient: APIClientProtocol {
         failedAttempt: APIClientFailedHTTPAttempt,
         currentState: APIClientRetryState
     ) async throws -> APIClientRetryState {
-        let mappedError = ErrorMapper.map(
-            status: response.statusCode,
-            data: data,
-            retryAfter: Self.retryAfter(from: response)
-        )
+        let mappedError = ErrorMapper.map(response: response, data: data)
         if case .unauthenticated = mappedError,
            endpoint.requiresAuth,
            endpoint.method == .get,
@@ -524,7 +522,7 @@ public actor APIClient: APIClientProtocol {
 
     // MARK: - Request building
 
-    private func makeRequest(for endpoint: Endpoint, cachePolicy: URLRequest.CachePolicy) async throws -> URLRequest {
+    func makeRequest(for endpoint: Endpoint, cachePolicy: URLRequest.CachePolicy) async throws -> URLRequest {
         // Join base + path via string so a multi-segment path with a leading
         // slash is preserved exactly (`appendingPathComponent` percent-encodes
         // interior slashes).

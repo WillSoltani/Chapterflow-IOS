@@ -55,8 +55,10 @@ nonisolated final class CFStubURLProtocol: URLProtocol, @unchecked Sendable {
         let path   = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
 
-        // The narration overlay first (`CF_STUB_AUDIO=1` only; nil otherwise), then the table.
-        if let response = CFStubAudioRoutes.response(for: path, method: method, query: request.url?.query)
+        // The Ask route (POST `/book/books/{id}/ask` only; nil otherwise), then the
+        // narration overlay (`CF_STUB_AUDIO=1` only; nil otherwise), then the table.
+        if let response = CFStubAskRoutes.response(for: path, method: method)
+            ?? CFStubAudioRoutes.response(for: path, method: method, query: request.url?.query)
             ?? CFStubRoutes.response(for: path, method: method, query: request.url?.query) {
             let delay = response.contentType == "image/png" ? artworkDelayMilliseconds : 0
             guard delay > 0 else {

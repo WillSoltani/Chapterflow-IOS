@@ -7,6 +7,16 @@ import Foundation
 /// `Networking` maps the API error envelope
 /// (`{"error":{"code","message","requestId"}}`) into `.server` (or a more
 /// specific case based on HTTP status), and decoding failures into `.decoding`.
+///
+/// Three cases carry additive, defaulted data (W2-AI-ASK, TYPED4XX/DAILYCAP), so
+/// every existing construction compiles unchanged and keeps its meaning:
+/// - `.server`'s `refusal` says the server refused the request before acting on
+///   it (a 400 whose code is not `invalid*`, any 402, or a 403 whose code is a
+///   ``ForbiddenReason``). Such a value is not retryable. It is `nil` for every
+///   other `.server` value, including one constructed without it.
+/// - `.rateLimited`'s `envelope` keeps the server's code, message and request id,
+///   and `scope` says whether the 429 is a daily cap (not retryable today).
+/// - `.invalidInput`'s `envelope` keeps the server's code and request id.
 public enum AppError: Error, LocalizedError {
     /// No valid session/token is present; the user must sign in.
     case unauthenticated
@@ -16,19 +26,23 @@ public enum AppError: Error, LocalizedError {
     /// A required app-integrity / attestation verifier is unavailable.
     case verifierUnavailable
     /// The server rate-limited the request. `retryAfter` is the suggested wait
-    /// in seconds, when the server provides a `Retry-After` header.
-    case rateLimited(retryAfter: TimeInterval?)
+    /// in seconds, when the server provides a `Retry-After` header. `envelope`
+    /// is the server's error body when it sent one; `scope` is `.daily` for a
+    /// daily cap, which no retry can clear before the server's day rolls over.
+    case rateLimited(retryAfter: TimeInterval?, envelope: ServerEnvelope? = nil, scope: RateLimitScope = .burst)
     /// The authenticated user is not allowed to perform this action (HTTP 403).
     case forbidden
     /// The device has no usable network connection.
     case offline
     /// The request was rejected as malformed/invalid; the associated value is a
-    /// user-facing explanation.
-    case invalidInput(String)
+    /// user-facing explanation. `envelope` is the server's error body when the
+    /// value came from a 400 `invalid_*` response.
+    case invalidInput(String, envelope: ServerEnvelope? = nil)
     /// The requested resource does not exist (HTTP 404).
     case notFound
-    /// A structured server error decoded from the error envelope.
-    case server(code: String, message: String, requestId: String?)
+    /// A structured server error decoded from the error envelope. `refusal` is
+    /// non-nil when the server refused the request before acting on it.
+    case server(code: String, message: String, requestId: String?, refusal: ClientRefusal? = nil)
     /// A response body could not be decoded into the expected model.
     case decoding(Error)
 
@@ -40,7 +54,11 @@ public enum AppError: Error, LocalizedError {
             return "For your security, please sign in again to continue."
         case .verifierUnavailable:
             return "We couldn't verify this device right now. Please try again in a moment."
-        case .rateLimited(let retryAfter):
+        case .rateLimited(_, let envelope, .daily):
+            // The server's own words ("… Try again tomorrow."), never "going a little fast".
+            if let message = envelope?.message, !message.isEmpty { return message }
+            return "You've reached today's limit for this. Please try again later."
+        case .rateLimited(let retryAfter, _, .burst):
             if let seconds = retryAfter, seconds > 0 {
                 return "You're going a little fast. Try again in \(Int(seconds.rounded(.up))) seconds."
             }
@@ -49,13 +67,16 @@ public enum AppError: Error, LocalizedError {
             return "You don't have access to this."
         case .offline:
             return "You're offline. Check your connection and try again."
-        case .invalidInput(let message):
+        case .invalidInput(let message, _):
             return message
         case .notFound:
             return "We couldn't find what you were looking for."
-        case .server(_, let message, _):
+        case .server(_, let message, _, let refusal):
             // Prefer the server's human message when present; fall back otherwise.
-            return message.isEmpty ? "Something went wrong on our end. Please try again." : message
+            guard message.isEmpty else { return message }
+            return refusal == nil
+                ? "Something went wrong on our end. Please try again."
+                : "This request couldn't be completed."
         case .decoding:
             return "We received something unexpected. Please try again."
         }
@@ -73,7 +94,7 @@ public enum AppError: Error, LocalizedError {
         case .offline: return "offline"
         case .invalidInput: return "invalid_input"
         case .notFound: return "not_found"
-        case .server(let code, _, _): return code.isEmpty ? "server" : code
+        case .server(let code, _, _, _): return code.isEmpty ? "server" : code
         case .decoding: return "decoding"
         }
     }
@@ -87,12 +108,106 @@ public enum AppError: Error, LocalizedError {
     }
 
     /// Whether retrying the same request could plausibly succeed later.
+    ///
+    /// A server refusal (``ClientRefusal``) and a daily cap are not retryable:
+    /// the server would answer the same request the same way.
     public var isRetryable: Bool {
         switch self {
-        case .offline, .rateLimited, .verifierUnavailable: return true
-        case .server: return true
+        case .offline, .verifierUnavailable: return true
+        case .rateLimited(_, _, let scope): return scope == .burst
+        case .server(_, _, _, let refusal): return refusal == nil
         default: return false
         }
+    }
+}
+
+// MARK: - Additive payloads (W2-AI-ASK)
+
+extension AppError {
+    /// The server's error envelope (`{"error":{"code","message","requestId"}}`,
+    /// `lib/api/error-envelope.ts:43-66`), kept on cases whose typed shape would
+    /// otherwise drop it.
+    public struct ServerEnvelope: Sendable, Equatable {
+        public let code: String
+        public let message: String
+        public let requestId: String?
+
+        public init(code: String, message: String, requestId: String?) {
+            self.code = code
+            self.message = message
+            self.requestId = requestId
+        }
+    }
+
+    /// Whether a 429 is a short burst limit or a daily cap.
+    public enum RateLimitScope: Sendable, Equatable {
+        /// Retryable; `Retry-After` is honoured when present (today's behaviour).
+        case burst
+        /// A per-day quota (`question_limit`, `rate_limited` from the daily helper,
+        /// `submission_limit`, `nudge_limit`). Not retryable until the server's day
+        /// rolls over.
+        case daily
+    }
+
+    /// The HTTP status of a request the server refused before acting on it.
+    public enum ClientRefusal: Int, Sendable, Equatable {
+        /// 400 whose code is not `invalid*` (e.g. `already_owned`, `insufficient_points`).
+        case badRequest = 400
+        /// 402, any code (`paywall_book_limit`, `book_limit_reached`): upgrade required.
+        case paymentRequired = 402
+        /// 403 whose code is a ``ForbiddenReason``.
+        case forbidden = 403
+    }
+
+    /// The 403 codes the client tells apart (TYPED4XX). Every other 403 is
+    /// `.forbidden`, exactly as before.
+    ///
+    /// `pro_required` (`audio/route.ts:387`) is deliberately absent: the download
+    /// run (`DownloadManager+Orchestration.swift`, `catch AppError.forbidden`) and
+    /// the audio player (`AudioPlayerPhase.forFailure`) read the plan route's
+    /// refusal as `.forbidden`, so it keeps that value.
+    public enum ForbiddenReason: String, Sendable, Equatable, CaseIterable {
+        /// `_lib/content-service.ts:235, :268`.
+        case chapterLocked = "chapter_locked"
+        /// `_lib/content-service.ts:228-232, :261-265`.
+        case bookNotStarted = "book_not_started"
+        /// `_lib/abuse.ts:233-238`.
+        case emailVerificationRequired = "email_verification_required"
+        /// `_lib/account-guard.ts:104-108, :120-124`.
+        case accountDeleted = "account_deleted"
+    }
+
+    /// The server's error envelope, when this value carries one.
+    public var serverEnvelope: ServerEnvelope? {
+        switch self {
+        case .server(let code, let message, let requestId, _):
+            return ServerEnvelope(code: code, message: message, requestId: requestId)
+        case .rateLimited(_, let envelope, _), .invalidInput(_, let envelope):
+            return envelope
+        default:
+            return nil
+        }
+    }
+
+    /// The refusal status, when the server refused the request before acting on it.
+    public var clientRefusal: ClientRefusal? {
+        if case .server(_, _, _, let refusal) = self { return refusal }
+        return nil
+    }
+
+    /// `true` for a 402: the account's plan does not cover this request.
+    public var isUpgradeRequired: Bool { clientRefusal == .paymentRequired }
+
+    /// The typed 403 reason, when the server sent one this client tells apart.
+    public var forbiddenReason: ForbiddenReason? {
+        guard case .server(let code, _, _, .forbidden?) = self else { return nil }
+        return ForbiddenReason(rawValue: code)
+    }
+
+    /// `true` for a daily-cap 429.
+    public var isDailyLimit: Bool {
+        if case .rateLimited(_, _, .daily) = self { return true }
+        return false
     }
 }
 

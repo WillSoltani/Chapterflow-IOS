@@ -180,6 +180,108 @@ final class CentralLoopJourneyTests: JourneyTestCase {
         }
     }
 
+    // MARK: - Ask the Book
+
+    /// W2-AI-ASK (CL-006, NL-app-store-submission-07, CL-124, CR2-networking-auth-core-09),
+    /// red-team T: Ask from Book Detail on the **deployed framing**.
+    ///
+    /// The hermetic server answers `POST /book/books/{id}/ask` with the route's own
+    /// `text/event-stream` body (`CFStubAskRoutes`). Every assertion below needs the
+    /// step before it to have really happened:
+    ///
+    /// | Step | Assertion only reachable by doing it |
+    /// |---|---|
+    /// | First send | the AI-processing disclosure naming Anthropic — nothing is sent before Agree |
+    /// | Agree | the stubbed answer text, which only a client that reads the SSE stream can show |
+    /// | History | a thread row, which only a completed answer in the account store can produce |
+    /// | Relaunch, reopen | the same answer with no new send, read back from the account store |
+    /// | Second send under a 429 | the server's daily-limit message, no disclosure again, no Try again |
+    ///
+    /// At the wave base the client JSON-decoded the stream, so no answer could
+    /// appear; with the consent gate removed no disclosure appears; without the
+    /// account container there is no History and nothing to reopen.
+    func testAskStreamsAnAnswerAfterConsent() {
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.waitUntil("Book Detail's primary action to resolve") {
+            self.robot.detailPrimaryAction.exists
+        }
+
+        openAsk()
+        robot.waitUntil("Ask to offer its History") { self.app.buttons["ask-history"].exists }
+        ask("What does Clear say about small habits?")
+
+        // Consent first: the disclosure names the processor, and nothing has been sent.
+        let agree = app.buttons["ai-disclosure-agree"]
+        robot.waitUntil("the AI-processing disclosure to ask before anything is sent") {
+            agree.exists && self.element(containing: "Anthropic").exists
+        }
+        XCTAssertFalse(answerText.exists, "No answer may arrive before the reader agrees")
+        robot.tap(agree, "Agree on the AI-processing disclosure")
+
+        // The answer, streamed over the deployed framing and completed by `done`.
+        robot.waitUntil("the streamed answer", timeout: 30) { self.answerText.exists }
+        XCTAssertFalse(app.descendants(matching: .any)["ask-failure"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["ask-streaming"].exists)
+
+        // History, one tap away: the thread this answer created, then its exchange.
+        robot.tap(app.buttons["ask-history"], "the Ask History button")
+        let thread = app.descendants(matching: .any)["ask-history-thread"].firstMatch
+        robot.waitUntil("History to list this book's thread") {
+            thread.exists && self.element(containing: JourneyRobot.bookTitle).exists
+        }
+        robot.tap(thread, "the Atomic Habits thread in History")
+        robot.waitUntil("the thread to show its exchange") {
+            self.answerText.exists && self.element(containing: "What does Clear say about small habits?").exists
+        }
+
+        // Relaunch with the server's daily cap switched on. The answer comes back
+        // from the account store, consent is remembered, and the cap is shown as
+        // the server's daily limit with no retry that cannot succeed.
+        app.launchEnvironment["CF_STUB_ASK_LIMIT"] = "1"
+        relaunchApp()
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        openAsk()
+        robot.waitUntil("the kept answer to reload with the sheet") { self.answerText.exists }
+        ask("And what about identity?")
+        let limit = app.descendants(matching: .any)["ask-daily-limit"]
+        robot.waitUntil("the server's daily-limit message") {
+            limit.exists && limit.label.contains("Daily question limit reached (5/day)")
+        }
+        XCTAssertFalse(agree.exists, "Consent is kept: the disclosure is not shown again")
+        XCTAssertFalse(app.buttons["ask-try-again"].exists, "A daily cap offers no Try again")
+        XCTAssertFalse(app.buttons["Try Again"].exists, "A daily cap offers no Try again")
+        XCTAssertFalse(limit.label.contains("going a little fast"))
+    }
+
+    /// The stubbed answer text (`CFStubAskRoutes.answerTokens`).
+    private var answerText: XCUIElement {
+        element(containing: "small habits compound into remarkable results")
+    }
+
+    private func element(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text))
+            .firstMatch
+    }
+
+    private func openAsk() {
+        robot.tap(app.buttons["Ask the book a question"], "the Ask toolbar button")
+        robot.waitUntil("the Ask sheet to present its input") {
+            self.app.descendants(matching: .any)["ask-input"].exists
+        }
+    }
+
+    private func ask(_ question: String) {
+        let input = app.descendants(matching: .any)["ask-input"].firstMatch
+        robot.tap(input, "the Ask input")
+        input.typeText(question)
+        let send = app.buttons["ask-send"]
+        robot.waitUntil("Send to enable") { send.exists && send.isEnabled }
+        robot.tap(send, "Send")
+    }
+
     // MARK: - Quiz
 
     /// Answers both fixture questions with their correct choices and submits.

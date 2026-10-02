@@ -71,6 +71,6 @@ For each screen confirm:
 Library · Discover · Search · Book detail · Reader (+ toolbar, TOC, chapter-end)
 · Quiz (+ result) · Paywall · Subscription management · Onboarding · Settings
 (+ downloads, push, sync, delete-account) · Engagement (dashboard, streak,
-badges, commitments, notebook, reviews, tier, journeys) · AI (ask, history,
-concept graph) · Social (pairs, invites) · Notifications · Widgets · Live
+badges, commitments, notebook, reviews, tier, journeys) · AI (ask, history)
+· Social (pairs, invites) · Notifications · Widgets · Live
 Activities · Share & Action extensions · Notification content (badge).

@@ -43,30 +43,30 @@ final class AccessibilityCatalogMatrixTests: AccessibilityMatrixTestCase {
                 }
                 certify("Book Detail")
 
-                // Ask. The hermetic lane serves no /ask route, so what is
-                // certified here is the sheet's opening state and its input bar
-                // — named exactly in docs/ACCESSIBILITY-MATRIX.md rather than
-                // implied to be the answered state.
-                certifyAskIfItPresents()
+                // Ask. What is certified here is the sheet's opening state: its
+                // input bar, which opens first (the AI-processing disclosure
+                // appears only on a send, and the matrix sends nothing) — named
+                // exactly in docs/ACCESSIBILITY-MATRIX.md rather than implied to
+                // be the disclosure or the answered state.
+                certifyAsk()
             }
         }
         certifyAcrossTypeSizes()
     }
 
-    /// Opens Ask from Book Detail and certifies it — when it opens.
+    /// Opens Ask from Book Detail and certifies it. A sheet that does not
+    /// present its content FAILS the run.
     ///
-    /// `BookDetailView` presents Ask with `.sheet(isPresented: $showAskSheet)`
-    /// over `if let askModel` (BookDetailView.swift:126-129), and
-    /// `presentAskSheet` writes `askModel` and `showAskSheet` in the same tick
-    /// (:500-501). When SwiftUI evaluates the sheet's content before it has
-    /// observed the model write, the sheet presents **empty** — no navigation
-    /// bar, no input field, nothing to certify — and does not recover.
-    /// Measured intermittently on this lane: routed as AX-02-F5.
-    ///
-    /// So the wait is bounded and the outcome is recorded either way. Retrying
-    /// the tap would hide the defect; failing the lane would report a
-    /// LibraryFeature race as an accessibility regression. Neither is the truth.
-    private func certifyAskIfItPresents() {
+    /// Until W2-AI-ASK, `BookDetailView` presented Ask with
+    /// `.sheet(isPresented: $showAskSheet)` over `if let askModel`, writing both
+    /// in one tick, and the sheet intermittently presented EMPTY (AX-02-F5). This
+    /// lane then recorded the miss rather than failing, because the defect was a
+    /// LibraryFeature race the matrix could not fix. The presentation is now
+    /// `sheet(item: $askModel)`, which cannot exist without its model, so an empty
+    /// sheet is a regression and fails here. The miss is still named in the
+    /// certificate in the AX-02-F5 ledger's words, so the ledger protocol keeps
+    /// counting it.
+    private func certifyAsk() {
         robot.tap(app.buttons["Ask the book a question"], "the Ask toolbar button")
         // Either anchor is proof the sheet is up and populated: at accessibility
         // type sizes an inline navigation title can be laid out later than the
@@ -76,12 +76,10 @@ final class AccessibilityCatalogMatrixTests: AccessibilityMatrixTestCase {
                 || self.app.textFields["Question input field"].exists
         }
         guard presented else {
-            recordNotCertified(
-                "Ask",
-                reason: "the Ask sheet did not present its content within 20 s of a "
-                    + "landed tap on \"Ask the book a question\" — AX-02-F5, the "
-                    + "isPresented/optional-content race in BookDetailView.swift:126"
-            )
+            let reason = "the Ask sheet did not present its content within 20 s of a "
+                + "landed tap on \"Ask the book a question\" — AX-02-F5"
+            recordNotCertified("Ask", reason: reason)
+            XCTFail("Ask: \(reason). Book Detail presents Ask by its model's identity, so this is a regression.")
             return
         }
         certify("Ask")

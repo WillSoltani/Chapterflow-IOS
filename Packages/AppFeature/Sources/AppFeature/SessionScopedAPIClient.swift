@@ -108,6 +108,31 @@ struct SessionScopedAPIClient: APIClientProtocol {
         return value
     }
 
+    /// Forwarded, not defaulted: the protocol default fails every stream
+    /// (`EventStreamFailure.unsupported`). The scope is authorized before the
+    /// request, again before **each** event is delivered, and when the stream
+    /// ends, so a stream started for account A never delivers an event after the
+    /// session moved to B. Ending this stream (a refused check, or the consumer
+    /// cancelling) ends the base stream, which cancels its URL task.
+    func streamEvents(_ endpoint: Endpoint) -> AsyncThrowingStream<ServerSentEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let ticket = try await authorizeStart()
+                    for try await event in base.streamEvents(endpoint) {
+                        try await authorizeCompletion(ticket)
+                        continuation.yield(event)
+                    }
+                    try await authorizeCompletion(ticket)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     private func authorizeStart() async throws -> UInt64 {
         try Task.checkCancellation()
         let ticket = try permit.begin()

@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import SwiftData
+import Persistence
 @testable import AIFeature
 import CoreKit
 import Networking
@@ -16,7 +18,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion appends a message on success")
     func sendQuestionSuccess() async throws {
         let repo = FakeAIRepository(response: FakeAIRepository.sampleResponse, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "What is the 1% rule?"
 
         await model.sendQuestion()
@@ -31,7 +33,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion clears input text")
     func sendQuestionClearsInput() async throws {
         let repo = FakeAIRepository(delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "A question"
 
         await model.sendQuestion()
@@ -39,16 +41,24 @@ struct AskTheBookModelTests {
         #expect(model.inputText == "")
     }
 
-    @Test("sendQuestion stores remainingQuota from response")
-    func sendQuestionStoresQuota() async throws {
-        let response = BookAskResponse(answer: "Test", citations: [], remainingQuestions: 3)
-        let repo = FakeAIRepository(response: response, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+    // Rewritten (W2-AI-ASK, JSON premise): the deployed stream has no
+    // `remainingQuestions` on any exit (route.ts:226-232, :300-311), so the model
+    // holds no count and the sheet draws none (Invariant 14).
+    @Test("a completed answer never shows a remaining-question count")
+    func neverShowsARemainingCount() async throws {
+        let repo = FakeAIRepository(response: FakeAIRepository.Answer(tokens: ["Test"]), delay: 0)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question?"
 
         await model.sendQuestion()
 
-        #expect(model.remainingQuota == 3)
+        #expect(model.messages.map(\.answer) == ["Test"])
+        let stateNames = Mirror(reflecting: model).children.compactMap(\.label).map { $0.lowercased() }
+        #expect(!stateNames.isEmpty)
+        #expect(!stateNames.contains { $0.contains("remaining") || $0.contains("quota") })
+        let sheet = try AskSourceFile.read("Views/AskTheBookSheet.swift")
+        #expect(!sheet.contains("remaining today"))
+        #expect(!sheet.contains("remainingQuota"))
     }
 
     @Test("sendQuestion passes selectionContext to repository")
@@ -57,7 +67,8 @@ struct AskTheBookModelTests {
         let model = AskTheBookModel(
             bookId: "b-test",
             repository: capturingRepo,
-            selectionContext: "A highlighted passage"
+            selectionContext: "A highlighted passage",
+            consent: TestConsent.granted(for: capturingRepo)
         )
         model.inputText = "What does this mean?"
 
@@ -73,7 +84,8 @@ struct AskTheBookModelTests {
         let model = AskTheBookModel(
             bookId: "b-test",
             repository: capturingRepo,
-            tone: "direct"
+            tone: "direct",
+            consent: TestConsent.granted(for: capturingRepo)
         )
         model.inputText = "Any question?"
 
@@ -114,7 +126,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion transitions to rateLimited on 429")
     func sendQuestionRateLimited() async throws {
         let repo = FakeAIRepository(error: AppError.rateLimited(retryAfter: nil), delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question"
 
         await model.sendQuestion()
@@ -126,19 +138,29 @@ struct AskTheBookModelTests {
         }
     }
 
-    @Test("sendQuestion sets resetsAt from retryAfter")
-    func sendQuestionRateLimitedWithRetryAfter() async throws {
-        let repo = FakeAIRepository(error: AppError.rateLimited(retryAfter: 3600), delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
-        model.inputText = "Question"
+    // Rewritten (W2-AI-ASK, JSON premise): a burst 429's reset comes from its
+    // `Retry-After` on the injected clock (exact, not just non-nil); a daily cap
+    // (`question_limit`, route.ts:101-104, no Retry-After) resets at the next
+    // 00:00 UTC, the route's day key (route.ts:90).
+    @Test("a burst 429 resets after Retry-After; a daily cap resets at the next 00:00 UTC")
+    func rateLimitResetTimes() async throws {
+        let now = Date(timeIntervalSince1970: 1_790_000_000) // 2026-09-21T14:13:20Z
+        let burst = FakeAIRepository(error: AppError.rateLimited(retryAfter: 3600), delay: 0)
+        let burstModel = AskTheBookModel(
+            bookId: "b-test", repository: burst, consent: TestConsent.granted(for: burst), now: { now }
+        )
+        burstModel.inputText = "Question"
+        await burstModel.sendQuestion()
+        #expect(burstModel.phase == .rateLimited(resetsAt: now.addingTimeInterval(3600)))
 
-        await model.sendQuestion()
-
-        if case .rateLimited(let resetsAt) = model.phase {
-            #expect(resetsAt != nil)
-        } else {
-            Issue.record("Expected rateLimited phase, got \(model.phase)")
-        }
+        let daily = FakeAIRepository(error: FakeAIRepository.dailyLimitError, delay: 0)
+        let dailyModel = AskTheBookModel(
+            bookId: "b-test", repository: daily, consent: TestConsent.granted(for: daily), now: { now }
+        )
+        dailyModel.inputText = "Question"
+        await dailyModel.sendQuestion()
+        let midnightUTC = Date(timeIntervalSince1970: 1_790_035_200) // 2026-09-22T00:00:00Z
+        #expect(dailyModel.phase == .dailyLimit(message: "Daily question limit reached (5/day)", resetsAt: midnightUTC))
     }
 
     // MARK: - Offline
@@ -146,7 +168,7 @@ struct AskTheBookModelTests {
     @Test("sendQuestion transitions to offline phase")
     func sendQuestionOffline() async throws {
         let repo = FakeAIRepository(error: AppError.offline, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question"
 
         await model.sendQuestion()
@@ -156,29 +178,46 @@ struct AskTheBookModelTests {
 
     // MARK: - Error recovery
 
-    @Test("retry resets phase to idle from error")
-    func retryResetsFromError() async throws {
-        let repo = FakeAIRepository(error: AppError.offline, delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+    // Rewritten (W2-AI-ASK, CL-123): retry used to only reset the phase and send
+    // nothing. Now it resends exactly the failed question, once, and a success
+    // ends in `.idle` with the answer appended.
+    @Test("retry after offline resends the same question once and recovers to idle")
+    func retryResendsAfterOffline() async throws {
+        let repo = ScriptedAIRepository([.fail([], AppError.offline), .answer(["Recovered."])])
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
         model.inputText = "Question"
 
         await model.sendQuestion()
         #expect(model.phase == .offline)
+        #expect(model.inputText == "Question")
 
-        model.retry()
+        await model.retry()
         #expect(model.phase == .idle)
+        #expect(repo.calls.map(\.question) == ["Question", "Question"])
+        #expect(model.messages.map(\.answer) == ["Recovered."])
     }
 
-    @Test("retry resets phase to idle from rateLimited")
-    func retryResetsFromRateLimited() async throws {
-        let repo = FakeAIRepository(error: AppError.rateLimited(retryAfter: nil), delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
-        model.inputText = "Question"
+    // Rewritten (W2-AI-ASK, DAILYCAP): a burst 429 is retryable and Try again
+    // resends once; a daily cap is not, and retry sends nothing.
+    @Test("retry resends after a burst 429 but never after a daily cap")
+    func retryBurstButNotDaily() async throws {
+        let burst = ScriptedAIRepository([.fail([], AppError.rateLimited(retryAfter: nil)), .answer(["Fine."])])
+        let burstModel = AskTheBookModel(bookId: "b-test", repository: burst, consent: TestConsent.granted(for: burst))
+        burstModel.inputText = "Question"
+        await burstModel.sendQuestion()
+        #expect(burstModel.phase.isRetryable)
+        await burstModel.retry()
+        #expect(burstModel.phase == .idle)
+        #expect(burst.calls.count == 2)
 
-        await model.sendQuestion()
-        model.retry()
-
-        #expect(model.phase == .idle)
+        let daily = ScriptedAIRepository([.fail([], FakeAIRepository.dailyLimitError)])
+        let dailyModel = AskTheBookModel(bookId: "b-test", repository: daily, consent: TestConsent.granted(for: daily))
+        dailyModel.inputText = "Question"
+        await dailyModel.sendQuestion()
+        #expect(!dailyModel.phase.isRetryable)
+        await dailyModel.retry()
+        #expect(daily.calls.count == 1)
+        #expect(dailyModel.inputText == "Question")
     }
 
     // MARK: - Multiple exchanges
@@ -186,7 +225,7 @@ struct AskTheBookModelTests {
     @Test("sending multiple questions accumulates the thread")
     func multipleQuestions() async throws {
         let repo = FakeAIRepository(delay: 0)
-        let model = AskTheBookModel(bookId: "b-test", repository: repo)
+        let model = AskTheBookModel(bookId: "b-test", repository: repo, consent: TestConsent.granted(for: repo))
 
         model.inputText = "First question?"
         await model.sendQuestion()
@@ -216,47 +255,12 @@ struct AskTheBookModelTests {
     }
 }
 
-// MARK: - BookAskResponse decoding tests
+// MARK: - BookAskResponse decoding tests (retired)
 
-@Suite("BookAskResponse decoding")
-struct BookAskResponseDecodingTests {
-
-    @Test("decodes answer and citations")
-    func basicDecoding() throws {
-        let json = """
-        { "answer": "The habit loop.", "citations": [1, 3] }
-        """
-        let data = Data(json.utf8)
-        let response = try JSONDecoder().decode(BookAskResponse.self, from: data)
-        #expect(response.answer == "The habit loop.")
-        #expect(response.citations == [1, 3])
-        #expect(response.remainingQuestions == nil)
-    }
-
-    @Test("decodes remainingQuestions when present")
-    func decodesRemainingQuestions() throws {
-        let json = """
-        { "answer": "Answer.", "citations": [], "remainingQuestions": 7 }
-        """
-        let response = try JSONDecoder().decode(BookAskResponse.self, from: Data(json.utf8))
-        #expect(response.remainingQuestions == 7)
-    }
-
-    @Test("handles missing citations array gracefully (tolerant)")
-    func missingCitations() throws {
-        // The server may omit citations for a non-citeable answer.
-        // We want this to either decode with empty array or tolerate nil.
-        // Currently the model requires it — this test documents the behaviour.
-        let json = """
-        { "answer": "No citations here." }
-        """
-        // If citations is required, this should throw. That is acceptable and expected.
-        // This test just ensures we don't crash with an unexpected type.
-        let result = try? JSONDecoder().decode(BookAskResponse.self, from: Data(json.utf8))
-        // Either nil (threw) or decoded — both are acceptable.
-        _ = result
-    }
-}
+// The `BookAskResponse decoding` suite was removed with `BookAskResponse`
+// (W2-AI-ASK, JSON premise): the deployed route never sends that JSON. It is
+// replaced by `AskStreamContractTests`, which decodes the deployed SSE bodies
+// (route.ts:226-232, :300-311, :336-341) through APIClient and LiveAIRepository.
 
 // MARK: - Endpoint test
 
@@ -303,43 +307,186 @@ private struct AskBody: Decodable {
 
 // MARK: - Capturing fake for argument inspection
 
+// Rewritten (W2-AI-ASK): conforms to the streaming `askBook`. It records each
+// call before it streams, then answers with the sample tokens and `done`, so a
+// caller that awaits the answer always sees its call recorded.
 actor CapturingAIRepository: AIRepository {
     nonisolated let accountID: String
+    nonisolated let consentNamespace: String
+    nonisolated let historyContainer: ModelContainer? = nil
     struct Call {
         let bookId: String
         let question: String
         let selectionContext: String?
         let tone: String?
-        let conversationHistory: [AIConversationTurn]?
+        let conversationHistory: [AskConversationTurn]?
     }
     private(set) var lastCall: Call?
 
-    init(accountID: String = "capturing-test-user") {
+    init(accountID: String = "capturing-test-user", consentNamespace: String = "account-v1-capturing") {
         self.accountID = accountID
+        self.consentNamespace = consentNamespace
     }
 
-    func askBook(
+    private func record(_ call: Call) {
+        lastCall = call
+    }
+
+    nonisolated func askBook(
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
-        conversationHistory: [AIConversationTurn]? = nil
-    ) async throws -> BookAskResponse {
-        lastCall = Call(
+        history: [AskConversationTurn]?
+    ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
+        let call = Call(
             bookId: bookId,
             question: question,
             selectionContext: selectionContext,
             tone: tone,
-            conversationHistory: conversationHistory
+            conversationHistory: history
         )
-        return FakeAIRepository.sampleResponse
-    }
-
-    func conceptGraph(bookId: String) async throws -> ConceptGraph {
-        FakeAIRepository.sampleConceptGraph
+        return AsyncThrowingStream { continuation in
+            Task {
+                await self.record(call)
+                for token in FakeAIRepository.sampleResponse.tokens {
+                    continuation.yield(.token(token))
+                }
+                continuation.yield(.done)
+                continuation.finish()
+            }
+        }
     }
 
     func depthRecommendation(bookId: String) async throws -> DepthRecommendation {
         FakeAIRepository.sampleDepthRecommendation
+    }
+}
+
+// MARK: - Ask history on the account store (W2-AI-ASK, CL-124)
+
+extension AskThreadStoreTests {
+
+    /// Red-team P (Invariants 30-31): Ask composed the way production composes it
+    /// (`SessionScope` hands `LiveAIRepository` the account's container; Book Detail
+    /// builds `AskTheBookModel(bookId:bookTitle:repository:…)` with no context) keeps
+    /// a completed answer in the account store, and Ask history reads it back.
+    /// At the wave base the same composition persisted nothing (no container
+    /// reached the model). Nested in the serialized "Ask persistence" suite
+    /// (`AskThreadPersistenceTests.swift`) because that suite clears
+    /// `CachedAskThread` between its tests.
+    @MainActor
+    @Suite("AskHistoryAccountStoreTests")
+    struct AskHistoryAccountStoreTests {
+
+        private static var container: ModelContainer { SharedAITestStore.container }
+
+        private static func repository(account: String) -> LiveAIRepository {
+            LiveAIRepository(
+                client: AskStub.client(),
+                accountID: account,
+                consentNamespace: "ns-\(account)",
+                historyContainer: container
+            )
+        }
+
+        private static func model(bookId: String, repository: LiveAIRepository) -> AskTheBookModel {
+            AskTheBookModel(
+                bookId: bookId,
+                bookTitle: "Atomic Habits",
+                repository: repository,
+                consent: TestConsent.granted(for: repository)
+            )
+        }
+
+        private static func removeThreads(of account: String) {
+            let ctx = ModelContext(container)
+            try? ctx.delete(model: CachedAskThread.self, where: #Predicate { $0.userId == account })
+            try? ctx.save()
+        }
+
+        @Test("with an account container, a completed answer persists and reloads in a new model; account B lists none")
+        func completedAnswerPersistsToTheAccountStore() async throws {
+            let accountA = "acct-history-a-\(UUID().uuidString)"
+            let accountB = "acct-history-b-\(UUID().uuidString)"
+            defer { Self.removeThreads(of: accountA); Self.removeThreads(of: accountB) }
+            let (bookId, path) = AskStub.freshBook()
+            AskStubURLProtocol.stub(path: path, .init(
+                status: 200,
+                headers: DeployedAsk.sseHeaders,
+                chunks: AskStub.chunks(DeployedAsk.answerBody(DeployedAsk.cachedTokens))
+            ))
+            let repositoryA = Self.repository(account: accountA)
+            let model = Self.model(bookId: bookId, repository: repositoryA)
+            #expect(model.historyContainer === Self.container, "the model keeps its thread in the account store")
+
+            model.inputText = "What drives behaviour?"
+            await model.sendQuestion()
+            #expect(model.messages.map(\.answer) == [DeployedAsk.cachedTokens.joined()])
+
+            // History lists it.
+            let threads = AskHistoryBrowser.threads(userId: accountA, container: Self.container)
+            #expect(threads.map(\.bookId) == [bookId])
+            #expect(threads.first?.bookTitle == "Atomic Habits")
+            #expect(threads.first?.messageCount == 1)
+
+            // A new model over a new repository on the same account store reloads
+            // it without asking the server again (offline too).
+            let reopened = Self.model(bookId: bookId, repository: Self.repository(account: accountA))
+            #expect(reopened.messages.map(\.question) == ["What drives behaviour?"])
+            #expect(reopened.messages.map(\.answer) == [DeployedAsk.cachedTokens.joined()])
+            #expect(AskStubURLProtocol.bodies(path: path).count == 1, "reloading made no request")
+
+            // Account B sees none of it.
+            #expect(AskHistoryBrowser.threads(userId: accountB, container: Self.container).isEmpty)
+            #expect(Self.model(bookId: bookId, repository: Self.repository(account: accountB)).messages.isEmpty)
+        }
+
+        @Test("failed and partial answers never reach the account store", arguments: ["errorEvent", "noDone"])
+        func failedAnswersNeverPersist(ending: String) async throws {
+            let account = "acct-history-fail-\(UUID().uuidString)"
+            defer { Self.removeThreads(of: account) }
+            let (bookId, path) = AskStub.freshBook()
+            let body = ending == "errorEvent"
+                ? DeployedAsk.failedBody(["Half an ", "answer"])
+                : DeployedAsk.truncatedBody(["Half an ", "answer"])
+            AskStubURLProtocol.stub(path: path, .init(status: 200, headers: DeployedAsk.sseHeaders, chunks: AskStub.chunks(body)))
+            let model = Self.model(bookId: bookId, repository: Self.repository(account: account))
+
+            model.inputText = "Will this stick?"
+            await model.sendQuestion()
+
+            #expect(model.messages.isEmpty)
+            #expect(model.failedQuestion == "Will this stick?")
+            #expect(AskHistoryBrowser.threads(userId: account, container: Self.container).isEmpty)
+        }
+
+        @Test("History lists every thread of the account, newest first, with no cap")
+        func historyListsEveryThreadNewestFirst() throws {
+            let account = "acct-history-all-\(UUID().uuidString)"
+            defer { Self.removeThreads(of: account) }
+            let ctx = ModelContext(Self.container)
+            let count = 105
+            for index in 0..<count {
+                AskThreadStore.upsertThread(
+                    bookId: "b-\(index)",
+                    userId: account,
+                    bookTitle: "Book \(index)",
+                    messages: [StoredAskMessage(question: "Q\(index)", selectionContext: nil, answer: "A\(index)", citations: [])],
+                    context: ctx
+                )
+            }
+            // Pin the order explicitly: book N was updated N minutes after book 0.
+            let base = Date(timeIntervalSince1970: 1_800_000_000)
+            for thread in AskThreadStore.allThreads(userId: account, context: ctx) {
+                let index = Int(thread.bookId.dropFirst(2)) ?? 0
+                thread.lastUpdatedAt = base.addingTimeInterval(Double(index) * 60)
+            }
+            try ctx.save()
+
+            let listed = AskHistoryBrowser.threads(userId: account, container: Self.container)
+            #expect(listed.count == count, "every persisted thread is listed")
+            #expect(listed.map(\.bookId) == (0..<count).reversed().map { "b-\($0)" })
+        }
     }
 }

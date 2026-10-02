@@ -67,4 +67,55 @@ struct AppErrorTests {
         #expect(!AppError.notFound.isRetryable)
         #expect(!AppError.invalidInput("x").isRetryable)
     }
+
+    // MARK: Additive payloads (W2-AI-ASK, TYPED4XX / DAILYCAP)
+
+    @Test("constructions without the additive payloads keep their pre-W2 meaning")
+    func additivePayloadDefaults() {
+        let server = AppError.server(code: "E", message: "m", requestId: "r")
+        #expect(server.clientRefusal == nil)
+        #expect(server.isRetryable)
+        #expect(server.serverEnvelope == AppError.ServerEnvelope(code: "E", message: "m", requestId: "r"))
+
+        let burst = AppError.rateLimited(retryAfter: 5)
+        #expect(!burst.isDailyLimit)
+        #expect(burst.isRetryable)
+        #expect(burst.serverEnvelope == nil)
+        #expect((burst.errorDescription ?? "").contains("5 seconds"))
+
+        #expect(AppError.invalidInput("x").serverEnvelope == nil)
+        #expect(AppError.forbidden.forbiddenReason == nil)
+        #expect(!AppError.forbidden.isUpgradeRequired)
+    }
+
+    @Test("a refused .server value is not retryable and keeps its code and message", arguments: [
+        AppError.ClientRefusal.badRequest, .paymentRequired, .forbidden,
+    ])
+    func refusalsAreNotRetryable(_ refusal: AppError.ClientRefusal) {
+        let error = AppError.server(code: "chapter_locked", message: "This chapter is locked.", requestId: nil, refusal: refusal)
+        #expect(!error.isRetryable)
+        #expect(error.code == "chapter_locked")
+        #expect(error.errorDescription == "This chapter is locked.")
+        #expect(error.clientRefusal == refusal)
+        #expect(error.isUpgradeRequired == (refusal == .paymentRequired))
+        #expect((error.forbiddenReason == .chapterLocked) == (refusal == .forbidden))
+        let empty = AppError.server(code: "x", message: "", requestId: nil, refusal: refusal)
+        #expect(!(empty.errorDescription ?? "").contains("try again"), "a refusal never invites a retry")
+        #expect(!(empty.errorDescription ?? "").isEmpty)
+    }
+
+    @Test("a daily cap is not retryable and reads as the server's message")
+    func dailyCap() {
+        let envelope = AppError.ServerEnvelope(code: "question_limit", message: "Daily question limit reached (20/day)", requestId: "r")
+        let error = AppError.rateLimited(retryAfter: nil, envelope: envelope, scope: .daily)
+        #expect(error.isDailyLimit)
+        #expect(!error.isRetryable)
+        #expect(error.errorDescription == "Daily question limit reached (20/day)")
+        #expect(error.serverEnvelope == envelope)
+        #expect(error.code == "rate_limited")
+
+        let noMessage = AppError.rateLimited(retryAfter: nil, scope: .daily)
+        #expect(!(noMessage.errorDescription ?? "going a little fast").contains("going a little fast"))
+        #expect(!(noMessage.errorDescription ?? "").isEmpty)
+    }
 }

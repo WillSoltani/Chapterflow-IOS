@@ -37,7 +37,7 @@ public func withAsyncRetry<T: Sendable>(
                 throw error
             }
             let wait: Duration
-            if case AppError.rateLimited(let retryAfter?) = error, retryAfter > 0 {
+            if case AppError.rateLimited(let retryAfter?, _, _) = error, retryAfter > 0 {
                 wait = .seconds(retryAfter)
             } else {
                 wait = delay

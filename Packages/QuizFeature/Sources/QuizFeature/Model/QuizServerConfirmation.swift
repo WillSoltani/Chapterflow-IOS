@@ -69,13 +69,14 @@ extension QuizModel {
     /// The client sees a mapped ``AppError``, not a status code, so any transport
     /// or server-class failure may have been applied before the response was
     /// lost. Only errors that prove the request was refused before it could be
-    /// graded — auth, permission, validation, missing route, throttling — are
-    /// treated as definitively not applied.
+    /// graded — auth, permission, validation, missing route, throttling, and a
+    /// `.server` value carrying a `refusal` (a 400, 402 or typed 403 the server
+    /// answered before grading) — are treated as definitively not applied.
     static func leavesSubmissionUnverified(_ error: AppError) -> Bool {
         switch error {
-        case .offline, .server, .decoding, .verifierUnavailable:
+        case .offline, .server(_, _, _, nil), .decoding, .verifierUnavailable:
             return true
-        case .unauthenticated, .reauthRequired, .forbidden, .invalidInput, .notFound, .rateLimited:
+        case .unauthenticated, .reauthRequired, .forbidden, .invalidInput, .notFound, .rateLimited, .server:
             return false
         }
     }

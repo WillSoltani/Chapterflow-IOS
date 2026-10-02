@@ -33,16 +33,20 @@ public struct AskThreadStore {
         return messages
     }
 
-    /// Loads all threads for a given user, sorted by most-recently-updated first.
+    /// Loads **every** thread of a given user, most-recently-updated first.
+    ///
+    /// Uncapped: Ask history claims to list every persisted thread of the account
+    /// (CL-124, Invariant 31), so a fetch limit here would make that claim false
+    /// for the 101st book. A thread is one row per book, so the count is bounded
+    /// by the books the account has asked about.
     public static func allThreads(
         userId: String,
         context: ModelContext
     ) -> [CachedAskThread] {
-        var descriptor = FetchDescriptor<CachedAskThread>(
+        let descriptor = FetchDescriptor<CachedAskThread>(
             predicate: #Predicate { $0.userId == userId },
             sortBy: [SortDescriptor(\.lastUpdatedAt, order: .reverse)]
         )
-        descriptor.fetchLimit = 100
         return (try? context.fetch(descriptor)) ?? []
     }
 

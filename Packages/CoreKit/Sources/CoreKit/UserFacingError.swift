@@ -15,6 +15,14 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case serviceUnavailable
         case unexpectedResponse
         case compatibility
+        /// The server refused the request because the account's plan does not
+        /// cover it (any 402). Not retryable.
+        case upgradeRequired
+        /// The server refused content this account has not unlocked yet
+        /// (403 `chapter_locked` / `book_not_started`). Not retryable.
+        case lockedContent
+        /// A daily-cap 429. Not retryable until the server's day rolls over.
+        case dailyLimitReached
     }
 
     public enum Recovery: Sendable, Equatable {
@@ -30,6 +38,9 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case serviceUnavailable = "CF-BD-SERVICE-001"
         case unexpectedResponse = "CF-BD-RESPONSE-001"
         case compatibility = "CF-BD-COMPAT-001"
+        case upgradeRequired = "CF-BD-UPGRADE-001"
+        case lockedContent = "CF-BD-LOCKED-001"
+        case dailyLimitReached = "CF-BD-LIMIT-001"
     }
 
     public let category: Category
@@ -45,9 +56,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
     }
 
     /// Reduces a technical failure to a closed UI value and immediately discards
-    /// all unreviewed details. Cancellation remains cancellation and returns `nil`.
+    /// all unreviewed details. Cancellation (`Error.isCancellation`: a
+    /// `CancellationError` or `URLError.cancelled`) remains cancellation and returns `nil`.
     public static func mapping(_ error: any Error) -> UserFacingError? {
-        if error is CancellationError { return nil }
+        if error.isCancellation { return nil }
 
         guard let appError = error as? AppError else {
             return UserFacingError(category: .serviceUnavailable)
@@ -58,13 +70,26 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return UserFacingError(category: .authentication)
         case .forbidden:
             return UserFacingError(category: .permission)
+        case .server(_, _, let requestId, .paymentRequired?):
+            return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)
+        case .server(_, _, let requestId, .forbidden?):
+            switch appError.forbiddenReason {
+            case .chapterLocked?, .bookNotStarted?:
+                return UserFacingError(category: .lockedContent, recovery: .none, requestId: requestId)
+            case .emailVerificationRequired?, .accountDeleted?, nil:
+                return UserFacingError(category: .permission, recovery: .none, requestId: requestId)
+            }
+        case .rateLimited(_, _, .daily):
+            return UserFacingError(category: .dailyLimitReached, recovery: .none)
         case .offline:
             return UserFacingError(category: .connection)
         case .notFound:
             return UserFacingError(category: .contentUnavailable)
         case .decoding:
             return UserFacingError(category: .unexpectedResponse)
-        case .server(_, _, let requestId):
+        case .server(_, _, let requestId, _):
+            // Includes a 400 refusal (`.badRequest`): no reviewed copy names it yet,
+            // so it keeps the category it had before W2-AI-ASK.
             return UserFacingError(category: .serviceUnavailable, requestId: requestId)
         case .verifierUnavailable, .rateLimited, .invalidInput:
             return UserFacingError(category: .serviceUnavailable)
@@ -90,6 +115,12 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "Reading Status Unavailable"
         case .compatibility:
             return "Reading Status Unavailable"
+        case .upgradeRequired:
+            return "Upgrade Required"
+        case .lockedContent:
+            return "Not Unlocked Yet"
+        case .dailyLimitReached:
+            return "Daily Limit Reached"
         }
     }
 
@@ -110,6 +141,12 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "ChapterFlow received an unexpected reading status and won't guess."
         case .compatibility:
             return "ChapterFlow can't safely determine whether this book has been started. Try again."
+        case .upgradeRequired:
+            return "Your current plan doesn't include this. Upgrade to continue."
+        case .lockedContent:
+            return "This part of the book isn't unlocked for your account yet."
+        case .dailyLimitReached:
+            return "You've reached today's limit for this."
         }
     }
 
@@ -146,6 +183,9 @@ private extension UserFacingError.Category {
         case .serviceUnavailable: return .serviceUnavailable
         case .unexpectedResponse: return .unexpectedResponse
         case .compatibility:      return .compatibility
+        case .upgradeRequired:    return .upgradeRequired
+        case .lockedContent:      return .lockedContent
+        case .dailyLimitReached:  return .dailyLimitReached
         }
     }
 }

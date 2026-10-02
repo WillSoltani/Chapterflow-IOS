@@ -9,7 +9,6 @@
 # the worklist in docs/ACCESSIBILITY-MATRIX.md in the same commit:
 # a site added here is a site nobody has hand-verified yet.
 Packages/AIFeature/Sources/AIFeature/Views/Components/AskMessageView.swift context_menu 1
-Packages/AIFeature/Sources/AIFeature/Views/ConceptGraph/ConceptGraphView.swift raw_gesture 2
 Packages/EngagementFeature/Sources/EngagementFeature/Badges/BadgesView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentsView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalView.swift pull_to_refresh 1
