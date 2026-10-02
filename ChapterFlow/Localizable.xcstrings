@@ -253,6 +253,7 @@
       }
     },
     "%@, streak: %@, %@" : {
+      "comment" : "VoiceOver label for a reading-partner row: first %@ is the partner's name, second is the streak text ('Hidden by your partner' when hidden), third is the pairing status.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -798,6 +799,7 @@
       }
     },
     "+%lld Insight Points" : {
+      "comment" : "Reward earned for a saved reflection, e.g. '+10 Insight Points'. Insight Points are the app's reward points.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -928,6 +930,7 @@
       }
     },
     "AI reflection" : {
+      "comment" : "Label on a reflection row that carries AI-written feedback.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1168,6 +1171,7 @@
       }
     },
     "Agree" : {
+      "comment" : "AI-processing disclosure button: the reader consents to sending their question to the AI processor.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1268,6 +1272,7 @@
       }
     },
     "Answer in progress" : {
+      "comment" : "VoiceOver label while the Ask the Book answer is still streaming.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1288,6 +1293,7 @@
       }
     },
     "Answers are AI-generated and can be wrong. Check anything important against the book." : {
+      "comment" : "AI-processing disclosure: warns that AI answers can be wrong.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1298,6 +1304,7 @@
       }
     },
     "Answers are AI-generated from the book and can be wrong." : {
+      "comment" : "Ask the Book footer under an answer: AI answers can be wrong.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1328,6 +1335,7 @@
       }
     },
     "Apple subscription" : {
+      "comment" : "Where the reader's Pro access comes from: an App Store subscription.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1338,6 +1346,7 @@
       }
     },
     "Apple subscription (expired)" : {
+      "comment" : "Where the reader's plan came from: an App Store subscription that has expired.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1348,6 +1357,7 @@
       }
     },
     "Apple subscription (refunded)" : {
+      "comment" : "Where the reader's plan came from: an App Store subscription Apple refunded or revoked.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1458,6 +1468,7 @@
       }
     },
     "Ask the Book uses Anthropic, an AI company, to write its answers. To answer, ChapterFlow sends Anthropic:" : {
+      "comment" : "AI-processing disclosure: names the AI processor (Anthropic, a company name; keep untranslated) and introduces the list of what is sent.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1488,6 +1499,7 @@
       }
     },
     "Asking the book needs a connection. Check your network and try again." : {
+      "comment" : "Ask the Book error: the device is offline.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1518,6 +1530,7 @@
       }
     },
     "At least 20 characters." : {
+      "comment" : "Reflection editor hint: the minimum length of a reflection.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1538,6 +1551,7 @@
       }
     },
     "Attention Required" : {
+      "comment" : "Subscription status title: the subscription has a problem the reader should look at.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1678,6 +1692,7 @@
       }
     },
     "Before you ask" : {
+      "comment" : "Title of the one-time AI-processing disclosure shown before the reader's first Ask-the-Book question.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1698,6 +1713,7 @@
       }
     },
     "Billing Issue" : {
+      "comment" : "Subscription screen title: the reader's web subscription has a payment problem.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1708,6 +1724,7 @@
       }
     },
     "Billing Unavailable" : {
+      "comment" : "Subscription status title: billing details cannot be shown right now.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -2039,6 +2056,7 @@
       }
     },
     "Cancelling" : {
+      "comment" : "Subscription status: the subscription is set to end at the end of the current period.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -2240,6 +2258,7 @@
       }
     },
     "ChapterFlow Free" : {
+      "comment" : "Name of the free plan. 'ChapterFlow' is the product name; usually keep it untranslated.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -2250,6 +2269,7 @@
       }
     },
     "ChapterFlow Pro" : {
+      "comment" : "Name of the paid plan. 'ChapterFlow Pro' is a product name; usually keep it untranslated.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -2320,6 +2340,7 @@
       }
     },
     "ChapterFlow hasn't confirmed your plan yet." : {
+      "comment" : "Subscription screen: explains that the reader's plan is not yet confirmed by the server. Unknown, never Free.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -3063,6 +3084,7 @@
       }
     },
     "Couldn't load your reflections" : {
+      "comment" : "Reflections error: earlier reflections could not be loaded. Unknown, not 'no reflections'.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4699,6 +4721,7 @@
       }
     },
     "Gift" : {
+      "comment" : "Where the reader's Pro access comes from: a gift.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4759,6 +4782,7 @@
       }
     },
     "Grace Period" : {
+      "comment" : "Subscription status: payment failed but Apple keeps Pro access active for a short grace period.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4810,6 +4834,7 @@
       }
     },
     "Hidden by your partner" : {
+      "comment" : "Shown in place of a reading partner's figure (streak, books, last active) the partner chose not to share. Hidden, not zero.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4870,6 +4895,7 @@
       }
     },
     "History" : {
+      "comment" : "Noun. Used both as the label for the reader's earlier Ask-the-Book questions and answers, and as the name of the History book category.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5403,6 +5429,7 @@
       }
     },
     "License" : {
+      "comment" : "Where the reader's Pro access comes from: a license.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5443,6 +5470,7 @@
       }
     },
     "License management. Your license is managed with your ChapterFlow account." : {
+      "comment" : "VoiceOver label for the license row on the Subscription screen.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5593,6 +5621,7 @@
       }
     },
     "Loading your reflections…" : {
+      "comment" : "Shown while the reader's earlier reflections load.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5693,6 +5722,7 @@
       }
     },
     "Manage on the Web" : {
+      "comment" : "Button for readers whose subscription was bought on the ChapterFlow website: opens their account page in the browser. Never a purchase.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5703,6 +5733,7 @@
       }
     },
     "Manage on the web. Opens your ChapterFlow account in your browser." : {
+      "comment" : "VoiceOver label for the 'Manage on the Web' button (web subscribers only). Opens the account page in the browser; never a purchase.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5733,6 +5764,7 @@
       }
     },
     "Manage your subscription" : {
+      "comment" : "VoiceOver label for the Settings row that opens the subscription details.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5973,6 +6005,7 @@
       }
     },
     "No active subscription" : {
+      "comment" : "Subscription screen: the reader has no active paid subscription.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6228,6 +6261,7 @@
       }
     },
     "Not confirmed" : {
+      "comment" : "Plan value shown when the server has not confirmed the reader's plan (Subscription screen and Settings). Means unknown, never Free.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6269,6 +6303,7 @@
       }
     },
     "Not now" : {
+      "comment" : "Button that declines or postpones a prompt (AI-processing disclosure, notification prompt). Nothing is sent or enabled.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6299,6 +6334,7 @@
       }
     },
     "Not saved yet" : {
+      "comment" : "Status of a reflection the server has not saved yet.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6762,6 +6798,7 @@
       }
     },
     "Opens in your browser" : {
+      "comment" : "VoiceOver hint for a link that opens a web page in the browser.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6932,6 +6969,7 @@
       }
     },
     "Opens your subscription details" : {
+      "comment" : "VoiceOver hint for the Settings row that opens the Subscription screen.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6962,6 +7000,7 @@
       }
     },
     "Other reflections" : {
+      "comment" : "Section header for the reader's earlier reflections on this chapter.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7113,6 +7152,7 @@
       }
     },
     "Payment Failed" : {
+      "comment" : "Subscription status title: the last payment did not go through.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7123,6 +7163,7 @@
       }
     },
     "Payment Issue" : {
+      "comment" : "Subscription status title: there is a problem with the subscription payment.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7153,6 +7194,7 @@
       }
     },
     "Pick an example and write how it applies to you. Reflections are private to your account." : {
+      "comment" : "Reflections intro in the chapter sheet: choose one of the chapter's examples and reflect on it; private to the account.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7183,6 +7225,7 @@
       }
     },
     "Plan not confirmed" : {
+      "comment" : "Subscription screen status: the server has not yet confirmed which plan the reader has. Means unknown, never Free.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7364,6 +7407,7 @@
       }
     },
     "Profile not available" : {
+      "comment" : "Public profile error title: the profile does not exist or cannot be shown.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7495,6 +7539,7 @@
       }
     },
     "Questions can be up to %lld characters. This one has %lld." : {
+      "comment" : "Ask the Book validation: the question is too long. First %lld is the limit, second is the current length.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7505,6 +7550,7 @@
       }
     },
     "Questions reset at %@." : {
+      "comment" : "Ask the Book: when the daily question limit resets. %@ is a time.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7605,6 +7651,7 @@
       }
     },
     "Read the Privacy Policy" : {
+      "comment" : "Link in the AI-processing disclosure that opens the Privacy Policy in the browser.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7935,6 +7982,7 @@
       }
     },
     "Reflections you wrote on this device are still listed below." : {
+      "comment" : "Reflections: shown when the server list could not load; reflections written on this device remain listed.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -8026,6 +8074,7 @@
       }
     },
     "Refunded" : {
+      "comment" : "Subscription status: the purchase was refunded.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -8983,6 +9032,7 @@
       }
     },
     "Sent, not yet confirmed" : {
+      "comment" : "Status of a reflection sent to the server whose save is not yet confirmed.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10227,6 +10277,7 @@
       }
     },
     "The chapter you're on, when the app knows it" : {
+      "comment" : "AI-processing disclosure list item: the current chapter is sent when known.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10277,6 +10328,7 @@
       }
     },
     "The server didn't accept this reflection." : {
+      "comment" : "Reflection save error: the server refused the reflection.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10377,6 +10429,7 @@
       }
     },
     "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default." : {
+      "comment" : "Privacy settings footer: what the toggles control; off means hidden; hidden by default.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10458,6 +10511,7 @@
       }
     },
     "This chapter has no examples to reflect on." : {
+      "comment" : "Reflections: the chapter has no examples, so there is nothing to reflect on.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10548,6 +10602,7 @@
       }
     },
     "This reflection isn't linked to an example, so it can't be sent. Your text is kept here." : {
+      "comment" : "Reflections: an older reflection has no example link and cannot be sent; the text is kept.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10810,6 +10865,7 @@
       }
     },
     "Try Again" : {
+      "comment" : "Button that retries an action that failed (used on many screens). Imperative.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10830,6 +10886,7 @@
       }
     },
     "Try confirming your plan again" : {
+      "comment" : "VoiceOver hint for the Settings button that retries confirming the reader's plan.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10840,6 +10897,7 @@
       }
     },
     "Try loading your plan again" : {
+      "comment" : "VoiceOver hint for the button that retries loading the reader's plan.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11171,6 +11229,7 @@
       }
     },
     "View profile" : {
+      "comment" : "Reading-partner detail: button that opens the partner's public profile (read-only).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11201,6 +11260,7 @@
       }
     },
     "Wait a moment, then try again." : {
+      "comment" : "Ask the Book: body shown with the short-term rate limit; the reader can retry shortly.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11303,6 +11363,7 @@
       }
     },
     "We couldn't confirm your plan. Check your connection and try again." : {
+      "comment" : "Settings error: the reader's plan could not be confirmed with the server.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11323,6 +11384,7 @@
       }
     },
     "We couldn't load your subscription details. Check your connection and try again." : {
+      "comment" : "Subscription screen error: the plan details could not be loaded.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11353,6 +11415,7 @@
       }
     },
     "Web subscription" : {
+      "comment" : "Where the reader's Pro access comes from: a subscription bought on the ChapterFlow website.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11503,6 +11566,7 @@
       }
     },
     "Which book you're asking about" : {
+      "comment" : "AI-processing disclosure list item: the book's identity is sent.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11573,6 +11637,7 @@
       }
     },
     "Write a new reflection" : {
+      "comment" : "Button that starts a new reflection.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11583,6 +11648,7 @@
       }
     },
     "Write a reflection" : {
+      "comment" : "Button or heading that starts writing a reflection on this chapter.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11603,6 +11669,7 @@
       }
     },
     "Write at least 20 characters so your reflection can be saved." : {
+      "comment" : "Reflection validation: the text is shorter than the minimum.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11633,6 +11700,7 @@
       }
     },
     "Writing the answer…" : {
+      "comment" : "Ask the Book: shown while the AI answer is streaming in.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11715,6 +11783,7 @@
       }
     },
     "You can't view this profile" : {
+      "comment" : "Public profile error title: the server refused access to this profile (for example, blocked).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11795,6 +11864,7 @@
       }
     },
     "You're going a little fast" : {
+      "comment" : "Ask the Book: title shown when the reader hits the short-term (burst) rate limit.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11955,6 +12025,7 @@
       }
     },
     "Your grace period has ended and billing is still failing. Update your payment method immediately to restore full Pro access." : {
+      "comment" : "Subscription screen: App Store billing still failing after the grace period ended.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11965,6 +12036,7 @@
       }
     },
     "Your license is managed with your ChapterFlow account." : {
+      "comment" : "Subscription screen: the reader's Pro access comes from a license (not an App Store subscription) and is managed with their account.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11995,6 +12067,7 @@
       }
     },
     "Your payment failed. Apple will retry billing before your grace period ends. Update your payment method to keep Pro access." : {
+      "comment" : "Subscription screen: App Store billing retry during the grace period.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12005,6 +12078,7 @@
       }
     },
     "Your plan needs attention. Open Manage Subscription for details." : {
+      "comment" : "Settings: the subscription has a billing problem; points the reader to the Manage Subscription screen.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12035,6 +12109,7 @@
       }
     },
     "Your question" : {
+      "comment" : "AI-processing disclosure list item: the reader's question is sent to the AI processor.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12075,6 +12150,7 @@
       }
     },
     "Your reading partner sees how many books you're reading on the Reading Partners screens, and how many you've finished on your public profile." : {
+      "comment" : "Privacy settings: explains what the 'show books' toggle shares and where.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12085,6 +12161,7 @@
       }
     },
     "Your reading partner sees your streak and last active day on the Reading Partners screens, and your streak on your public profile." : {
+      "comment" : "Privacy settings: explains what the 'show streak' toggle shares and where.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12105,6 +12182,7 @@
       }
     },
     "Your recent questions and answers about this book" : {
+      "comment" : "AI-processing disclosure list item: the reader's recent Ask questions and answers for this book are sent.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12115,6 +12193,7 @@
       }
     },
     "Your reflection" : {
+      "comment" : "Label of the reflection text editor.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12135,6 +12214,7 @@
       }
     },
     "Your selection: %@" : {
+      "comment" : "Ask the Book banner quoting the passage the reader selected. %@ is the selected text.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12165,6 +12245,7 @@
       }
     },
     "Your subscription requires attention." : {
+      "comment" : "Subscription screen: the subscription has a problem the reader should look at.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12206,6 +12287,7 @@
       }
     },
     "Your web subscription has a billing issue. Pro access may end if it isn't resolved." : {
+      "comment" : "Subscription screen: the website subscription has a payment problem and Pro access may end.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12216,6 +12298,7 @@
       }
     },
     "Your web subscription has a billing issue. You can review it in your ChapterFlow account." : {
+      "comment" : "Subscription screen: the website subscription has a payment problem; the reader can review it in their account.",
       "localizations" : {
         "en" : {
           "stringUnit" : {

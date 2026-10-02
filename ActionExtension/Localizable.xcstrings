@@ -172,6 +172,7 @@
       }
     },
     "Try Again" : {
+      "comment" : "Button that retries an action that failed (used on many screens). Imperative.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
