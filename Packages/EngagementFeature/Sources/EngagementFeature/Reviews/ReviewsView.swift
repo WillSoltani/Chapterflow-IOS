@@ -202,7 +202,7 @@ public struct ReviewsView: View {
     /// (AGENTS §3, §14). It is disabled and the reason is written underneath.
     @ViewBuilder
     private var actionSection: some View {
-        if case .loaded(let dueCount, _) = model.loadState, dueCount > 0 {
+        if case .loaded(let dueCount, _, _) = model.loadState, dueCount > 0 {
             VStack(spacing: .cfSpacing8) {
                 Button {
                     model.startSession()
@@ -300,14 +300,14 @@ import Persistence
 
 #Preview("Due cards (hub)", traits: .sizeThatFitsLayout) {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.seedForPreview(loadState: .loaded(dueCount: 7, nextDue: nil), reviewableCardCount: 7)
+    model.seedForPreview(loadState: .loaded(dueCount: 7, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 7)
     return ReviewsView(model: model)
 }
 
 #Preview("Due, but every card is waiting to sync") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
     model.seedForPreview(
-        loadState: .loaded(dueCount: 5, nextDue: nil),
+        loadState: .loaded(dueCount: 5, nextDue: nil, dueCompleteness: .exact),
         pendingGradeCount: 5,
         reviewableCardCount: 0,
         sessionUnavailable: .gradesWaitingToSync(count: 5)
@@ -317,7 +317,7 @@ import Persistence
 
 #Preview("All caught up") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 0, nextDue: Date().addingTimeInterval(86400))
+    model.loadState = .loaded(dueCount: 0, nextDue: Date().addingTimeInterval(86400), dueCompleteness: .exact)
     return ReviewsView(model: model)
 }
 
@@ -329,7 +329,7 @@ import Persistence
 
 #Preview("Pending offline badge") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.seedForPreview(loadState: .loaded(dueCount: 3, nextDue: nil), reviewableCardCount: 3)
+    model.seedForPreview(loadState: .loaded(dueCount: 3, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 3)
     return ReviewsView(model: model)
 }
 
@@ -348,7 +348,7 @@ import Persistence
 #Preview("Refresh failed over a loaded deck") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
     model.seedForPreview(
-        loadState: .loaded(dueCount: 12, nextDue: nil),
+        loadState: .loaded(dueCount: 12, nextDue: nil, dueCompleteness: .exact),
         refreshFailure: .server(code: "boom", message: "", requestId: nil),
         reviewableCardCount: 12
     )
@@ -358,7 +358,7 @@ import Persistence
 #Preview("Held work — pending, stuck, and legacy") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
     model.seedForPreview(
-        loadState: .loaded(dueCount: 4, nextDue: nil),
+        loadState: .loaded(dueCount: 4, nextDue: nil, dueCompleteness: .exact),
         pendingGradeCount: 2,
         heldGradeCount: 1,
         legacyHeldGradeCount: 3,
@@ -369,14 +369,14 @@ import Persistence
 
 #Preview("Dark mode — due") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.seedForPreview(loadState: .loaded(dueCount: 12, nextDue: nil), reviewableCardCount: 12)
+    model.seedForPreview(loadState: .loaded(dueCount: 12, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 12)
     return ReviewsView(model: model)
         .preferredColorScheme(.dark)
 }
 
 #Preview("XXL Dynamic Type — due") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.seedForPreview(loadState: .loaded(dueCount: 5, nextDue: nil), reviewableCardCount: 5)
+    model.seedForPreview(loadState: .loaded(dueCount: 5, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 5)
     return ReviewsView(model: model)
         .dynamicTypeSize(.accessibility3)
 }

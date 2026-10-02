@@ -747,6 +747,16 @@
         }
       }
     },
+    "%lld+" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld+"
+          }
+        }
+      }
+    },
     "%lld-day streak" : {
       "localizations" : {
         "en" : {
@@ -1170,6 +1180,17 @@
         }
       }
     },
+    "Again" : {
+      "comment" : "Review grade: the reader did not recall the card.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Again"
+          }
+        }
+      }
+    },
     "Agree" : {
       "comment" : "AI-processing disclosure button: the reader consents to sending their question to the AI processor.",
       "localizations" : {
@@ -1536,6 +1557,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "At least 20 characters."
+          }
+        }
+      }
+    },
+    "At least ^[%lld card](inflect: true) due today" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At least ^[%lld card](inflect: true) due today"
           }
         }
       }
@@ -4107,6 +4138,17 @@
         }
       }
     },
+    "Easy" : {
+      "comment" : "Review grade: recalled without effort.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Easy"
+          }
+        }
+      }
+    },
     "Edit" : {
       "localizations" : {
         "en" : {
@@ -4781,6 +4823,17 @@
         }
       }
     },
+    "Good" : {
+      "comment" : "Review grade: recalled.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Good"
+          }
+        }
+      }
+    },
     "Grace Period" : {
       "comment" : "Subscription status: payment failed but Apple keeps Pro access active for a short grace period.",
       "localizations" : {
@@ -4819,6 +4872,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Halfway there — ^[%lld more minute](inflect: true) to go."
+          }
+        }
+      }
+    },
+    "Hard" : {
+      "comment" : "Review grade: recalled with difficulty.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hard"
           }
         }
       }
@@ -5296,6 +5360,26 @@
         }
       }
     },
+    "Keep Reviewing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep Reviewing"
+          }
+        }
+      }
+    },
+    "Keep reviewing the cards still due" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep reviewing the cards still due"
+          }
+        }
+      }
+    },
     "Keep your streak" : {
       "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
       "localizations" : {
@@ -5368,11 +5452,23 @@
       }
     },
     "Later" : {
+      "comment" : "Review grade hint: this grade brings the card back later than Hard. Never a number of days.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Later"
+          }
+        }
+      }
+    },
+    "Latest" : {
+      "comment" : "Review grade hint: this grade brings the card back latest of the four. Never a number of days.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latest"
           }
         }
       }
@@ -5874,6 +5970,36 @@
         }
       }
     },
+    "More are due after these." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More are due after these."
+          }
+        }
+      }
+    },
+    "More cards are due" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More cards are due"
+          }
+        }
+      }
+    },
+    "More cards may be due" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More cards may be due"
+          }
+        }
+      }
+    },
     "My Highlights" : {
       "localizations" : {
         "en" : {
@@ -6031,6 +6157,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No books started yet"
+          }
+        }
+      }
+    },
+    "No cards to show yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No cards to show yet"
           }
         }
       }
@@ -9433,6 +9569,28 @@
         }
       }
     },
+    "Sooner" : {
+      "comment" : "Review grade hint: this grade brings the card back sooner than Good. Never a number of days.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sooner"
+          }
+        }
+      }
+    },
+    "Soonest" : {
+      "comment" : "Review grade hint: this grade brings the card back soonest of the four. Never a number of days.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soonest"
+          }
+        }
+      }
+    },
     "Source" : {
       "localizations" : {
         "en" : {
@@ -10408,6 +10566,16 @@
         }
       }
     },
+    "There may be more due after these." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There may be more due after these."
+          }
+        }
+      }
+    },
     "These are in your captures. ChapterFlow hasn't been able to clear them from the share queue yet and will try again — they won't be added twice." : {
       "localizations" : {
         "en" : {
@@ -11352,6 +11520,16 @@
         }
       }
     },
+    "We couldn't confirm whether cards are due. Pull to refresh to check." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm whether cards are due. Pull to refresh to check."
+          }
+        }
+      }
+    },
     "We couldn't confirm whether your answers reached the server. Refresh this quiz before submitting again." : {
       "localizations" : {
         "en" : {
@@ -11369,6 +11547,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "We couldn't confirm your plan. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "We couldn't load more cards. Try again in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't load more cards. Try again in a moment."
           }
         }
       }
@@ -12052,6 +12240,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your new reading partner will appear in Reading Partners."
+          }
+        }
+      }
+    },
+    "Your other due cards will be ready once your grades sync. Try again in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your other due cards will be ready once your grades sync. Try again in a moment."
           }
         }
       }
