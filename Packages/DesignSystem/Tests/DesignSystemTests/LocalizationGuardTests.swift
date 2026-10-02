@@ -413,7 +413,8 @@ extension LocalizationGuardTests {
         "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift": 3,
         "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView+Sections.swift": 3,
         "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementView.swift": 1,
-        "Packages/QuizFeature/Sources/QuizFeature/Views/QuizResultView.swift": 3,
+        // W3-QUIZ-REVIEW: the Try Again label now returns a LocalizedStringResource.
+        "Packages/QuizFeature/Sources/QuizFeature/Views/QuizResultView.swift": 2,
         "Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift": 3,
         "Packages/ReaderFeature/Sources/ReaderFeature/Navigation/TableOfContentsView.swift": 1,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterCompletionBadgesView.swift": 4,

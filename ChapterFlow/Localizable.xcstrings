@@ -222,12 +222,32 @@
         }
       }
     },
+    "%@, correct answer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, correct answer"
+          }
+        }
+      }
+    },
     "%@, recent search" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@, recent search"
+          }
+        }
+      }
+    },
+    "%@, selected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, selected"
           }
         }
       }
@@ -269,6 +289,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@, then %2$@/%3$@. Cancel any time."
+          }
+        }
+      }
+    },
+    "%@, your answer, incorrect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, your answer, incorrect"
           }
         }
       }
@@ -6459,6 +6489,16 @@
         }
       }
     },
+    "Not passed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not passed"
+          }
+        }
+      }
+    },
     "Not saved" : {
       "localizations" : {
         "en" : {
@@ -7222,6 +7262,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Partners since %@"
+          }
+        }
+      }
+    },
+    "Passed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passed"
           }
         }
       }
@@ -8053,6 +8103,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Recorded by the server"
+          }
+        }
+      }
+    },
+    "Recorded by the server: %lld percent, %lld of %lld correct, not passed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recorded by the server: %1$lld percent, %2$lld of %3$lld correct, not passed"
+          }
+        }
+      }
+    },
+    "Recorded by the server: %lld percent, %lld of %lld correct, passed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recorded by the server: %1$lld percent, %2$lld of %3$lld correct, passed"
           }
         }
       }

@@ -79,3 +79,47 @@ struct QuizRenderGuardTests {
         }
     }
 }
+
+// MARK: - Structure the package suites cannot observe by rendering
+
+/// `.interactiveDismissDisabled` and `.safeAreaInset` change only what UIKit
+/// does around the view, which an `ImageRenderer` cannot see; the XCUI journeys
+/// (`QuizReviewHonestyJourneyTests`) prove their behaviour. These pins only stop
+/// the modifiers from being removed or moved out of `QuizView`.
+@Suite("Quiz — structural pins")
+struct QuizViewStructureTests {
+
+    private static func quizViewSource() throws -> String {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/QuizFeature/Views/QuizView.swift")
+        return try String(contentsOf: file, encoding: .utf8)
+    }
+
+    @Test("the quiz refuses interactive dismissal while the server is grading")
+    func dismissalIsLockedWhileSubmitting() throws {
+        #expect(try Self.quizViewSource().contains(".interactiveDismissDisabled(model.phase == .submitting)"))
+    }
+
+    @Test("the submit area reserves its own height instead of a fixed 120 pt")
+    func submitAreaIsASafeAreaInset() throws {
+        let source = try Self.quizViewSource()
+        #expect(!source.contains(".padding(.bottom, 120)"))
+        #expect(!source.contains(".overlay(alignment: .bottom)"))
+        #expect(source.contains(".safeAreaInset(edge: .bottom"))
+    }
+}
+
+@MainActor
+@Suite("Quiz — recorded attempt render guard")
+struct QuizRecordedAttemptRenderTests {
+
+    @Test("the recorded-attempt card renders across the matrix")
+    func recordedCardMatrix() {
+        assertMatrix("Quiz (recorded attempt)") {
+            QuizRecordedAttemptCard(
+                attempt: RecordedQuizAttempt(scorePercent: 50, correctAnswers: 1, totalQuestions: 2, passed: false)
+            )
+        }
+    }
+}

@@ -11,15 +11,38 @@ public struct LoadedQuiz: Sendable {
     /// A cache-served load answers nothing about an attempt this device already
     /// sent, so callers must not treat it as server confirmation.
     public let isServerConfirmed: Bool
+    /// The body's `quiz.result` block, when the server sent a non-null one.
+    /// A cache-served load never carries it (the cache stores the session only).
+    public let recordedAttempt: RecordedQuizAttempt?
 
     public init(
         response: QuizResponse,
         selectedAnswers: [String: String] = [:],
-        isServerConfirmed: Bool = true
+        isServerConfirmed: Bool = true,
+        recordedAttempt: RecordedQuizAttempt? = nil
     ) {
         self.response = response
         self.selectedAnswers = selectedAnswers
         self.isServerConfirmed = isServerConfirmed
+        self.recordedAttempt = recordedAttempt
+    }
+}
+
+/// The attempt the server says it recorded: the quiz GET's `quiz.result`
+/// block (`QuizSessionAttemptSummary`, `_lib/quiz-session.ts:38-45`, emitted at
+/// `:489-499`). Every field is required: a block missing one decodes as no
+/// recorded attempt, never as a score worked out on the device.
+public struct RecordedQuizAttempt: Decodable, Sendable, Equatable {
+    public let scorePercent: Int
+    public let correctAnswers: Int
+    public let totalQuestions: Int
+    public let passed: Bool
+
+    public init(scorePercent: Int, correctAnswers: Int, totalQuestions: Int, passed: Bool) {
+        self.scorePercent = scorePercent
+        self.correctAnswers = correctAnswers
+        self.totalQuestions = totalQuestions
+        self.passed = passed
     }
 }
 
