@@ -1,4 +1,5 @@
 import CoreKit
+import Foundation
 
 // MARK: - ShopPurchaseOutcome
 
@@ -16,6 +17,10 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
     /// (The route's own `message` says to equip the item "from your profile
     /// settings", a web control iOS does not have, so it is not shown.)
     case purchased(itemId: String, balance: Int)
+    /// The server answered 2xx, but its body could not be read: the purchase
+    /// went through (the points are spent), its details are unavailable, and
+    /// the screen refetches the balance.
+    case purchasedDetailsUnavailable
     /// 400 `already_owned`.
     case alreadyOwned
     /// 400 `tier_required`, with the server's wording when it sent one.
@@ -47,7 +52,12 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
             // sends (`{itemId}` from the catalog it just read) is `invalid_item`.
             return .invalidItem
         case .offline:
+            // No answer: the request may or may not have reached the server.
             return .notConfirmed
+        case .decoding:
+            // The client throws `.decoding` only for a 2xx body it could not
+            // read (`APIClient.swift` decode step): the server accepted it.
+            return .purchasedDetailsUnavailable
         default:
             return .failed(message: failureText(error))
         }
@@ -58,6 +68,8 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
         switch self {
         case .purchased(_, let balance):
             return "Purchased. Your balance is now \(balance) Insight Points."
+        case .purchasedDetailsUnavailable:
+            return "The shop accepted your purchase, but its reply couldn't be read. Your balance has been refreshed."
         case .alreadyOwned:
             return "You already own this item."
         case .tierRequired(let message):
@@ -73,9 +85,22 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
         }
     }
 
+    /// `true` only when the server answered 2xx to the purchase.
     public var isPurchased: Bool {
-        if case .purchased = self { return true }
-        return false
+        switch self {
+        case .purchased, .purchasedDetailsUnavailable: return true
+        default: return false
+        }
+    }
+
+    /// The alert title: one honest heading per outcome. An unknown outcome is
+    /// "not confirmed", never "not purchased" (the request may have arrived).
+    public var title: LocalizedStringResource {
+        switch self {
+        case .purchased, .purchasedDetailsUnavailable: return "Purchased"
+        case .notConfirmed: return "Purchase Not Confirmed"
+        case .alreadyOwned, .tierRequired, .insufficientPoints, .invalidItem, .failed: return "Not Purchased"
+        }
     }
 
     private static func failureText(_ error: AppError) -> String {

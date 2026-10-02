@@ -324,9 +324,11 @@ public actor EngagementRepository {
     /// so the next read asks the server again. Errors are thrown as mapped by
     /// the API client; ``ShopPurchaseOutcome/classify(_:)`` names them.
     public func purchaseShopItem(itemId: String) async throws -> ShopPurchaseResponse {
-        let response: ShopPurchaseResponse = try await apiClient.send(Endpoints.purchaseShopItem(itemId: itemId))
-        invalidateSpend()
-        return response
+        // Whatever the outcome — including an unreadable 2xx or a dropped
+        // connection, after which the points may have been spent — the cached
+        // balance and shop are no longer the server's word.
+        defer { invalidateSpend() }
+        return try await apiClient.send(Endpoints.purchaseShopItem(itemId: itemId))
     }
 
     /// Claims a reward with `POST /book/me/flow-points/redeem {rewardId}`.

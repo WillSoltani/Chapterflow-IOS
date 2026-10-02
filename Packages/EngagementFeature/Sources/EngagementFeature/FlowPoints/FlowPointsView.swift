@@ -51,7 +51,8 @@ public struct FlowPointsView: View {
             )
         }
         .alert(
-            model.purchaseOutcome?.isPurchased == true ? "Purchased" : "Not Purchased",
+            // Drawn only while an outcome exists; the fallback is never shown.
+            Text((model.purchaseOutcome ?? .notConfirmed).title),
             isPresented: Binding(
                 get: { model.purchaseOutcome != nil },
                 set: { if !$0 { model.dismissOutcome() } }

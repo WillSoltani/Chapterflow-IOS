@@ -61,6 +61,49 @@ struct ShopPurchaseHTTPTests {
         ))
     }
 
+    @Test("a 2xx whose body does not decode is a purchase with details unavailable, never 'Not Purchased'")
+    func undecodable2xxIsAPurchaseWithDetailsUnavailable() async {
+        // The route answered 200 (`me/shop/route.ts:216-220`): the points are spent.
+        let repo = ShopRouteURLProtocol.repository(status: 200, body: Data(#"{"unexpected":true}"#.utf8))
+        do {
+            _ = try await repo.purchaseShopItem(itemId: "obsidian")
+            Issue.record("an undecodable body must not decode")
+        } catch let error as AppError {
+            let outcome = ShopPurchaseOutcome.classify(error)
+            #expect(outcome == .purchasedDetailsUnavailable)
+            #expect(outcome.isPurchased)
+            #expect(outcome.title.key == "Purchased")
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+    }
+
+    @Test("a dropped connection is 'not confirmed', never 'Not Purchased'")
+    func droppedConnectionIsNotConfirmed() async {
+        // The POST may have reached the server before the connection dropped.
+        let repo = ShopRouteURLProtocol.repository(failure: .networkConnectionLost)
+        do {
+            _ = try await repo.purchaseShopItem(itemId: "obsidian")
+            Issue.record("a dropped connection must not be a purchase")
+        } catch let error as AppError {
+            let outcome = ShopPurchaseOutcome.classify(error)
+            #expect(outcome == .notConfirmed)
+            #expect(!outcome.isPurchased)
+            #expect(outcome.title.key == "Purchase Not Confirmed")
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+    }
+
+    @Test("each outcome has its own honest alert title")
+    func alertTitlePerOutcome() {
+        #expect(ShopPurchaseOutcome.purchased(itemId: "obsidian", balance: 0).title.key == "Purchased")
+        #expect(ShopPurchaseOutcome.notConfirmed.title.key == "Purchase Not Confirmed")
+        for refused: ShopPurchaseOutcome in [.alreadyOwned, .tierRequired(message: nil), .insufficientPoints, .invalidItem, .failed(message: "x")] {
+            #expect(refused.title.key == "Not Purchased", "\(refused)")
+        }
+    }
+
     @Test("an unexpected code is a plain failure and never a purchase; offline is not confirmed")
     func otherErrorsAreHonest() {
         #expect(ShopPurchaseOutcome.classify(.server(code: "server_error", message: "x", requestId: nil)) == .failed(message: "x"))
@@ -73,12 +116,21 @@ struct ShopPurchaseHTTPTests {
 /// Serves `POST /book/me/shop` through a real `APIClient`, one answer per
 /// unique host so parallel tests never share an answer.
 final class ShopRouteURLProtocol: URLProtocol, @unchecked Sendable {
-    private struct Answer { let status: Int; let body: Data }
+    private struct Answer { let status: Int; let body: Data; var failure: URLError.Code? }
     private static let answers = OSAllocatedUnfairLock(initialState: [String: Answer]())
 
     static func repository(status: Int, body: Data) -> EngagementRepository {
+        repository(answer: Answer(status: status, body: body))
+    }
+
+    /// The request fails in transport (e.g. the connection drops mid-request).
+    static func repository(failure: URLError.Code) -> EngagementRepository {
+        repository(answer: Answer(status: 0, body: Data(), failure: failure))
+    }
+
+    private static func repository(answer: Answer) -> EngagementRepository {
         let host = "shop-\(UUID().uuidString.lowercased()).chapterflow.test"
-        answers.withLock { $0[host] = Answer(status: status, body: body) }
+        answers.withLock { $0[host] = answer }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ShopRouteURLProtocol.self]
         let client = APIClient(
@@ -99,6 +151,10 @@ final class ShopRouteURLProtocol: URLProtocol, @unchecked Sendable {
         let answer = Self.answers.withLock { $0[host] } ?? Answer(status: 404, body: Data())
         let served = request.httpMethod == "POST" && url.path.hasSuffix("/book/me/shop")
             ? answer : Answer(status: 404, body: Data())
+        if let failure = served.failure {
+            client?.urlProtocol(self, didFailWithError: URLError(failure))
+            return
+        }
         let response = HTTPURLResponse(
             url: url, statusCode: served.status, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
