@@ -34,5 +34,7 @@
       "state": "new"
     }
   ],
-  "dueCount": 2
+  "dueCount": 2,
+  "nextCursor": null,
+  "hasMore": false
 }

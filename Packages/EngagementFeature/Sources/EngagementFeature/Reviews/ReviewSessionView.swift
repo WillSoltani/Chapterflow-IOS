@@ -298,7 +298,7 @@ private struct GradeButton: View {
             .padding(.vertical, .cfSpacing12)
             .background(backgroundColor, in: RoundedRectangle(cornerRadius: .cfRadius12))
         }
-        .accessibilityLabel("\(grade.localizedTitle) — \(grade.intervalHint)")
+        .accessibilityLabel("\(String(localized: grade.localizedTitle)) — \(String(localized: grade.intervalHint))")
     }
 
     private var backgroundColor: Color {

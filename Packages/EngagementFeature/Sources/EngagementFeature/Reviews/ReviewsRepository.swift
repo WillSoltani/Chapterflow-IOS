@@ -293,12 +293,12 @@ public actor ReviewsRepository {
         now: Date = Date()
     ) async throws -> ReviewGradeReceipt {
         let ticket = try workPermit.begin()
-        let projection = projectedCard(card, grade: grade, now: now)
 
         // Already queued: one grade per card in flight. A repeat tap must not
-        // mint a second row that would apply the card's schedule twice.
+        // mint a second row that would apply the card's schedule twice. The
+        // server has not scheduled the card yet, so no card is carried.
         if journalPendingCardIDs().contains(card.cardId) {
-            return ReviewGradeReceipt(card: projection, durability: .pendingSync)
+            return ReviewGradeReceipt(card: nil, durability: .pendingSync)
         }
 
         // The server has this grade: the dispatcher said so when it received the
@@ -316,7 +316,7 @@ public actor ReviewsRepository {
         }
 
         guard journal.isAvailable else {
-            return try await gradeWithoutDurableStore(card, grade: grade, projection: projection, ticket: ticket)
+            return try await gradeWithoutDurableStore(card, grade: grade, ticket: ticket)
         }
 
         gradeSequence &+= 1
@@ -331,9 +331,10 @@ public actor ReviewsRepository {
         }
 
         // Durable. Hand it over without waiting: the reader's next card must not
-        // be gated on an outbox drain, and the row is hers either way.
+        // be gated on an outbox drain, and the row is hers either way. The new
+        // schedule is the server's to compute, so none is carried here.
         startHandOff()
-        return ReviewGradeReceipt(card: projection, durability: .pendingSync)
+        return ReviewGradeReceipt(card: nil, durability: .pendingSync)
     }
 
     /// Previews and tests run with no durable store. A grade made there can be
@@ -342,7 +343,6 @@ public actor ReviewsRepository {
     private func gradeWithoutDurableStore(
         _ card: FsrsCard,
         grade: FSRSGrade,
-        projection: FsrsCard,
         ticket: UInt64
     ) async throws -> ReviewGradeReceipt {
         do {
@@ -353,7 +353,7 @@ public actor ReviewsRepository {
             throw CancellationError()
         } catch {
             log.warning("A review grade could not be saved: no durable account-scoped store.")
-            return ReviewGradeReceipt(card: projection, durability: .notDurable)
+            return ReviewGradeReceipt(card: nil, durability: .notDurable)
         }
     }
 
@@ -361,31 +361,6 @@ public actor ReviewsRepository {
         let endpoint = try Endpoints.gradeReviewCard(cardId: cardID, rating: rating)
         let resp: ReviewCardResponse = try await apiClient.send(endpoint, idempotencyKey: mutationID)
         return resp.card
-    }
-
-    /// The schedule this grade *would* produce. Shown as a projection only —
-    /// it never enters the cached deck or the due count.
-    private func projectedCard(_ card: FsrsCard, grade: FSRSGrade, now: Date) -> FsrsCard {
-        let result = FSRSScheduler.schedule(input: FSRSScheduleInput(card: card), grade: grade, now: now)
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return FsrsCard(
-            cardId: card.cardId,
-            bookId: card.bookId,
-            chapterId: card.chapterId,
-            front: card.front,
-            back: card.back,
-            dueAt: formatter.string(from: result.nextDueDate),
-            stability: result.stability,
-            difficulty: result.difficulty,
-            state: result.newState,
-            lastReviewAt: formatter.string(from: now),
-            reps: (card.reps ?? 0) + 1,
-            lapses: result.lapses,
-            elapsedDays: result.elapsedDays,
-            scheduledDays: result.scheduledDays,
-            retrievability: nil
-        )
     }
 
     // MARK: - Hand journaled grades to the dispatcher

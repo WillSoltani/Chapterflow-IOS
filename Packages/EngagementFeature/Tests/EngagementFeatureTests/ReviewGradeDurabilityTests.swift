@@ -555,4 +555,34 @@ struct ReviewGradeDurabilityTests {
         #expect(deck.dueCards().isEmpty)
         #expect(await client.gradedCardIDs == [sampleDueCard.cardId])
     }
+
+    // MARK: 19 — FSRS: no client-side schedule (CR1-thin-feature-correctness-13)
+
+    @Test("grading a card without server stability never traps")
+    func gradingACardWithoutServerStabilityNeverTraps() async throws {
+        // A due card with no `stability`, `difficulty` or `lastReviewAt` — the
+        // deck route spreads whatever the row holds (`me/reviews/route.ts:85-91`).
+        let json = #"{"cardId":"c","bookId":"b","front":"Q","back":"A","state":"review","dueAt":"2020-01-01T00:00:00.000Z"}"#
+        let bare = try JSONCoding.decoder.decode(FsrsCard.self, from: Data(json.utf8))
+        let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
+        let repo = makeRepository(client: client, container: try makeReviewsContainer(), accountID: "account-a")
+        let bareReceipt = try await repo.gradeCard(bare, grade: .good, now: fixedNow)
+        let fullReceipt = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        #expect(bareReceipt.durability == fullReceipt.durability)
+        #expect(bareReceipt.durability == .pendingSync)
+    }
+
+    @Test("a pending receipt carries no invented schedule")
+    func aPendingReceiptCarriesNoInventedSchedule() async throws {
+        let client = ReviewsScriptedClient(gradeOutcome: .failure(.offline))
+        let repo = makeRepository(client: client, container: try makeReviewsContainer(), accountID: "account-a")
+        _ = try await repo.fetchDueCards()
+        let first = try await repo.gradeCard(sampleDueCard, grade: .good, now: fixedNow)
+        // The repeat tap takes the already-queued path.
+        let repeated = try await repo.gradeCard(sampleDueCard, grade: .easy, now: fixedNow)
+        for receipt in [first, repeated] {
+            #expect(receipt.durability == .pendingSync)
+            #expect(receipt.card == nil)
+        }
+    }
 }

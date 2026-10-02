@@ -116,7 +116,7 @@ public struct ReviewGradeReceipt: Sendable {
         /// The server accepted the grade and returned the authoritative card.
         case confirmed
         /// The grade is durably journaled under this account and will be
-        /// replayed. The card carried here is a local projection, not truth.
+        /// replayed. No card is carried: only the server schedules it.
         case pendingSync
         /// There was nowhere durable to record the grade and the server did not
         /// accept it. Nothing was saved; the caller must not report success.
@@ -125,11 +125,12 @@ public struct ReviewGradeReceipt: Sendable {
 
     /// The server-authoritative card, when one was actually read back.
     ///
-    /// `nil` for a grade the shared dispatcher applied: it discards the response
-    /// body, so the card's new schedule is genuinely unknown here until the next
-    /// deck read. A projection is NEVER substituted under a ``Durability/confirmed``
-    /// receipt — displaying a made-up next-due date as though the server had sent
-    /// it is exactly the dishonesty this type exists to prevent.
+    /// `nil` under every ``Durability/pendingSync`` and ``Durability/notDurable``
+    /// receipt, and for a grade the shared dispatcher applied: it discards the
+    /// response body, so the card's new schedule is genuinely unknown here until
+    /// the next deck read. The app computes no schedule of its own — displaying a
+    /// made-up next-due date as though the server had sent it is exactly the
+    /// dishonesty this type exists to prevent.
     public let card: FsrsCard?
     public let durability: Durability
 

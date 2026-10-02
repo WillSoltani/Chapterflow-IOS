@@ -225,22 +225,20 @@ struct ReviewsRepositoryTests {
 
     // MARK: Grade card — offline
 
-    @Test("gradeCard offline produces optimistic FSRS schedule")
+    @Test("gradeCard offline with no durable store carries no invented schedule")
     func gradeCardOffline() async throws {
-        let fetchCount = Box(0)
         let client = ReviewStubAPIClient { endpoint in
-            fetchCount.value += 1
             if endpoint.path == "/book/me/reviews" { return try reviewsData() }
             // Grade endpoint throws offline
             throw AppError.offline
         }
         let repo = ReviewsRepository(apiClient: client)
         _ = try await repo.fetchDueCards()
-        let optimistic = try await repo.gradeCard(sampleCard, grade: .good, now: now)
-        // Should have a future due date (FSRS schedules forward)
-        let projected = try #require(optimistic.card)
-        #expect(projected.dueAt != nil)
-        #expect(projected.reps == (sampleCard.reps ?? 0) + 1)
+        let receipt = try await repo.gradeCard(sampleCard, grade: .good, now: now)
+        // Nothing was saved and the server never answered: the schedule is
+        // unknown, so no card — least of all a client-computed one — is carried.
+        #expect(receipt.durability == .notDurable)
+        #expect(receipt.card == nil)
     }
 
     @Test("gradeCard offline adds to pendingGradeCount")
@@ -315,6 +313,31 @@ struct ReviewsResponseDecodingTests {
         """
         let resp = try JSONCoding.decoder.decode(ReviewsResponse.self, from: Data(json.utf8))
         #expect(resp.dueCount == 0)
+    }
+
+    // The deployed due-mode body, `me/reviews/route.ts:85-91` at `ef6f6a7ee`:
+    //   bookOk({ cards: page.items…, count: page.items.length, items: page.items…,
+    //            nextCursor: page.nextCursor, hasMore: page.hasMore })
+    @Test("decodes the deployed pagination envelope")
+    func decodesTheDeployedPaginationEnvelope() throws {
+        let card = #"{"cardId":"c1","bookId":"b1","front":"Q","back":"A","state":"review","dueAt":"2020-01-01T00:00:00.000Z","retrievability":0.9}"#
+        let json = #"{"cards":[\#(card)],"count":1,"items":[\#(card)],"nextCursor":"eyJrIjoiYzEiLCJvIjoxfQ","hasMore":true}"#
+        let resp = try JSONCoding.decoder.decode(ReviewsResponse.self, from: Data(json.utf8))
+        #expect(resp.cards.map(\.cardId) == ["c1"])
+        #expect(resp.dueCount == 1)
+        #expect(resp.hasMore == true)
+        #expect(resp.nextCursor == "eyJrIjoiYzEiLCJvIjoxfQ")
+    }
+
+    // Same route: a body that carried cards but no `count` must never claim zero due.
+    @Test("an absent count is never zero when cards arrived")
+    func anAbsentCountIsNeverZeroWhenCardsArrived() throws {
+        let first = #"{"cardId":"c1","bookId":"b1","front":"Q","back":"A","state":"review","dueAt":"2020-01-01T00:00:00.000Z"}"#
+        let second = #"{"cardId":"c2","bookId":"b1","front":"Q","back":"A","state":"review","dueAt":"2020-01-01T00:00:00.000Z"}"#
+        let json = #"{"cards":[\#(first),\#(second)]}"#
+        let resp = try JSONCoding.decoder.decode(ReviewsResponse.self, from: Data(json.utf8))
+        #expect(resp.cards.count == 2)
+        #expect(resp.dueCount >= 2)
     }
 
     @Test("cards decode lossily — bad element is dropped")

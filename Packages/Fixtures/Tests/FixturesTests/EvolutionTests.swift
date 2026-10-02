@@ -314,6 +314,41 @@ struct ReviewsFixtureEvolutionTests {
         let response = try JSONDecoder.chapterFlow.decode(ReviewsResponse.self, from: data)
         #expect(response.cards.count == 3)
     }
+
+    // The deployed due-mode page also sends `nextCursor` and `hasMore`
+    // (`me/reviews/route.ts:85-91`); the fixture carries them as a last page.
+    @Test("deployed pagination keys decode; the fixture is a complete page")
+    func paginationKeysDecode() throws {
+        let response = try JSONDecoder.chapterFlow.decode(ReviewsResponse.self, from: try fixtureData("reviews"))
+        #expect(response.hasMore == false)
+        #expect(response.nextCursor == nil)
+    }
+
+    @Test("a page with more due keeps hasMore and the cursor")
+    func morePageDecodes() throws {
+        var obj = try JSONSerialization.jsonObject(with: try fixtureData("reviews")) as! [String: Any]
+        obj["hasMore"] = true
+        obj["nextCursor"] = "eyJrIjoicmMtZHctMS0xIiwibyI6M30"
+        let data = try JSONSerialization.data(withJSONObject: obj)
+
+        let response = try JSONDecoder.chapterFlow.decode(ReviewsResponse.self, from: data)
+        #expect(response.hasMore == true)
+        #expect(response.nextCursor == "eyJrIjoicmMtZHctMS0xIiwibyI6M30")
+    }
+
+    @Test("pagination keys removed → unknown, never complete; count removed → the cards decoded")
+    func paginationKeysRemoved() throws {
+        var obj = try JSONSerialization.jsonObject(with: try fixtureData("reviews")) as! [String: Any]
+        obj.removeValue(forKey: "hasMore")
+        obj.removeValue(forKey: "nextCursor")
+        obj.removeValue(forKey: "dueCount")
+        let data = try JSONSerialization.data(withJSONObject: obj)
+
+        let response = try JSONDecoder.chapterFlow.decode(ReviewsResponse.self, from: data)
+        #expect(response.hasMore == nil)
+        #expect(response.nextCursor == nil)
+        #expect(response.dueCount == 3)
+    }
 }
 
 // MARK: - badges.json mutations
