@@ -231,8 +231,14 @@ final class EngagementSurfacesJourneyTests: JourneyTestCase {
                 && self.app.buttons["chapterApply.makeCommitment"].exists
         }
         XCTAssertTrue(anyLabel(containing: "Scenarios from other readers").exists)
-        // No reflections part is injected on this branch: nothing is drawn for it.
-        XCTAssertFalse(anyLabel(containing: "Reflections").exists, "No reflections part without a builder")
+        // The reader cover passes the session's reflections builder (WAVE_PLAN
+        // wiring[2], CL-114), so a signed-in reader's sheet draws the part, built
+        // for this chapter: chapter 1's stubbed examples are empty, so it offers
+        // no composer and says so.
+        robot.waitUntil("this chapter's reflections part", timeout: 20) {
+            self.anyLabel(containing: "Reflections are private to your account.").exists
+                && self.anyLabel(containing: "This chapter has no examples to reflect on.").exists
+        }
     }
 
     func testHomeTodayLaneOpensTheDueReviewSession() {
