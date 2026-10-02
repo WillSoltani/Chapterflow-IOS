@@ -1,0 +1,400 @@
+import AIFeature
+import CoreKit
+import Foundation
+import Models
+import Persistence
+import ReaderFeature
+import Testing
+@testable import AppFeature
+
+// CL-017, CL-016, CL-082 and the reader depth hook (W2-AI-ASK's CL-124 residual).
+//
+// The chapter-end Ask, the long-press "Ask about this" and the toolbar's depth
+// hint had no production assignment: `ReaderModel.onAsk`,
+// `onAskAboutSelection` and `fetchDepthRecommendation` were never set by a host,
+// and `jumpToCitation(blockIndex:)` had no caller. These tests drive the
+// production composition the reader cover renders (`ReadingFlowModel` +
+// `ReadingFlowWiring`) with the session-shaped inputs `AppRootView` passes,
+// against `FakeReaderRepository`, `FakeAnnotationRepository` and
+// `FakeAIRepository` (no test-declared repository conformer).
+//
+// `ReaderView` calls `load()` from its `.task`; with no view here, the tests call
+// it for the reader on screen, as the view would.
+
+@MainActor
+@Suite("Reading flow Ask, citations and depth hook (CL-017, CL-016, CL-082)", .serialized)
+struct ReadingFlowAskTests {
+
+    private static let bookId = "atomic-habits"
+
+    /// Six distinct key takeaways, so a passage can sit several blocks below
+    /// the reading line.
+    private static let takeaways = [
+        "Habits are the compound interest of self-improvement.",
+        "Goals are good for setting a direction, but systems are best for making progress.",
+        "You do not rise to the level of your goals; you fall to the level of your systems.",
+        "Every action you take is a vote for the type of person you wish to become.",
+        "Environment is the invisible hand that shapes human behaviour.",
+        "The most practical way to change who you are is to change what you do.",
+    ]
+
+    private static func chapterResponse(_ number: Int, unlockedThrough: Int) -> ChapterResponse {
+        let points = takeaways.map { text in
+            #"{"point":{"gentle":"\#(text)","direct":"\#(text)","competitive":"\#(text)"},"moreDetails":null}"#
+        }.joined(separator: ",")
+        let body = "Body of chapter \(number)."
+        let json = """
+        {
+            "chapter": {
+                "chapterId": "ch-\(number)", "number": \(number), "title": "Chapter \(number) title",
+                "readingTimeMinutes": 10, "activeVariant": "medium",
+                "availableVariants": ["easy", "medium", "hard"],
+                "content": {
+                    "chapterBreakdown": { "gentle": "\(body)", "direct": "\(body)", "competitive": "\(body)" },
+                    "keyTakeaways": [\(points)]
+                },
+                "contentVariants": {},
+                "examples": []
+            },
+            "progress": {
+                "currentChapterNumber": \(number), "unlockedThroughChapterNumber": \(unlockedThrough),
+                "completedChapters": [], "bestScoreByChapter": {}
+            }
+        }
+        """
+        // swiftlint:disable:next force_try
+        return try! JSONDecoder.chapterFlow.decode(ChapterResponse.self, from: Data(json.utf8))
+    }
+
+    private static func manifest(chapters: Int) -> BookManifest {
+        BookManifest(
+            bookId: bookId, title: "Atomic Habits", author: "James Clear", categories: [], tags: [],
+            cover: Cover(emoji: "📘", color: "#000000"), variantFamily: .emh, status: "published",
+            latestVersion: 1, currentPublishedVersion: 1, updatedAt: "2026-01-01T00:00:00Z",
+            chapters: (1...chapters).map {
+                BookManifestChapter(
+                    chapterId: "ch-\($0)", number: $0, title: "Chapter \($0) title",
+                    readingTimeMinutes: 10, chapterKey: nil, quizKey: nil
+                )
+            },
+            totalReadingTimeMinutes: nil, chapterCount: chapters
+        )
+    }
+
+    private static func repository(chapters: Int = 2, unlockedThrough: Int = 2) -> FakeReaderRepository {
+        let repo = FakeReaderRepository()
+        repo.manifestResponse = .success(manifest(chapters: chapters))
+        for n in 1...chapters {
+            repo.chapterResponsesByNumber[n] = .success(chapterResponse(n, unlockedThrough: unlockedThrough))
+        }
+        return repo
+    }
+
+    /// A fake AI repository whose consent namespace has never been granted.
+    private static func aiRepository(depth: DepthRecommendation? = FakeAIRepository.sampleDepthRecommendation) -> FakeAIRepository {
+        FakeAIRepository(depth: depth, accountID: "u-reader", consentNamespace: "reader-ask-\(UUID().uuidString)")
+    }
+
+    private static func makeFlow(
+        _ repo: FakeReaderRepository,
+        chapter: Int = 1,
+        destinations: ReadingFlowDestinations,
+        chapterApplyAvailable: Bool = false,
+        onDismiss: @escaping () -> Void = {},
+        onChapterChange: @escaping (Int) -> Void = { _ in }
+    ) -> ReadingFlowModel {
+        let suite = "ReadingFlowAskTests.\(UUID().uuidString)"
+        let factory = ReadingFlowReaderFactory(
+            bookId: bookId,
+            variantFamily: .emh,
+            readerRepository: repo,
+            annotationRepository: FakeAnnotationRepository(),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)!, keyPrefix: "k."),
+            store: KeyValueStore(defaults: UserDefaults(suiteName: suite + ".kv")!),
+            workPermit: SessionWorkPermit(),
+            reachability: ReachabilityService(),
+            analytics: NoopAnalyticsClient(),
+            connectivityCheck: { true }
+        )
+        return ReadingFlowModel(
+            chapter: chapter,
+            factory: factory,
+            chapterApplyAvailable: chapterApplyAvailable,
+            destinations: destinations,
+            onDismiss: onDismiss,
+            onQuizPassed: {},
+            onChapterChange: onChapterChange
+        )
+    }
+
+    /// Bounded wall-clock poll (~3 s, never a hang); the caller asserts the result.
+    private static func settle(_ condition: @MainActor () async -> Bool) async -> Bool {
+        for _ in 0..<3_000 {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return await condition()
+    }
+
+    /// What `ReaderView.task` does for the reader on screen; returns its controls.
+    private static func show(_ flow: ReadingFlowModel) async throws -> ReaderControlsModel {
+        let reader = flow.reader
+        reader.load()
+        #expect(await settle { reader.navModel != nil && reader.annotationModel != nil },
+                "chapter \(reader.chapterNumber) never loaded")
+        guard case .loaded(let controls) = reader.phase else {
+            Issue.record("chapter \(reader.chapterNumber) is not loaded")
+            throw CancellationError()
+        }
+        return controls
+    }
+
+    private static func presentedAsk(_ flow: ReadingFlowModel) -> ReadingFlowAsk? {
+        if case .ask(let ask) = flow.sheet { return ask }
+        return nil
+    }
+
+    // MARK: - H: the passage Ask quotes the passage into the editable question
+
+    @Test("the passage Ask opens Ask with the passage quoted in the editable question, within the cap, and sends nothing",
+          .timeLimit(.minutes(1)))
+    func passageAskPresentsAskWithThePassageQuotedInTheEditableQuestion() async throws {
+        let ai = Self.aiRepository()
+        let flow = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: ai))
+        _ = try await Self.show(flow)
+        let annotations = try #require(flow.reader.annotationModel)
+        let menuItem = try #require(annotations.onAskAboutSelection, "the long-press Ask item is withdrawn although Ask exists")
+
+        // The production long-press path: AnnotatedBlock → AnnotationModel → ReaderModel → host.
+        let passage = Self.takeaways[0]
+        menuItem(passage)
+        let ask = try #require(Self.presentedAsk(flow), "Ask about this presented nothing")
+        let model = ask.model
+        #expect(model.bookId == Self.bookId)
+        #expect(model.bookTitle == "Atomic Habits")
+        #expect(model.chapterCount == 2)
+        #expect(ask.chapterNumber == 1)
+        #expect(model.inputText == "\u{201C}\(passage)\u{201D}\n\n", "the passage is not quoted into the question")
+        // OD-31: no second field the reader cannot see, and no grounding claim.
+        #expect(model.selectionContext == nil)
+        // Nothing has been sent.
+        #expect(model.phase == .idle)
+        #expect(model.askingQuestion == nil)
+        #expect(model.messages.isEmpty)
+
+        // Sending goes through the OD-09 gate: no consent, so the disclosure
+        // comes up first and still nothing is sent.
+        model.inputText += "Why does this compound?"
+        await model.sendQuestion()
+        #expect(model.isDisclosurePresented, "the reader Ask skipped the consent gate")
+        #expect(model.askingQuestion == nil)
+        #expect(model.messages.isEmpty)
+    }
+
+    @Test("a passage longer than the quote budget is clipped, visibly marked, and leaves room for the question",
+          .timeLimit(.minutes(1)))
+    func longPassageIsClippedVisiblyWithinTheCap() async throws {
+        let flow = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository()))
+        _ = try await Self.show(flow)
+        let longPassage = String(repeating: "Small habits compound into remarkable results over time. ", count: 20)
+        flow.reader.annotationModel?.askAbout(longPassage)
+        let model = try #require(Self.presentedAsk(flow)?.model)
+
+        let text = model.inputText
+        #expect(text.hasPrefix("\u{201C}Small habits compound"))
+        #expect(text.contains("[\u{2026}]\u{201D}"), "a clipped quote is not marked as clipped: \(text)")
+        #expect(text.utf16.count <= ReadingFlowPassageQuote.quoteBudget)
+        #expect(AskTheBookModel.maxQuestionLength - text.utf16.count >= 200, "no room is left for the question")
+        #expect(model.selectionContext == nil)
+        #expect(model.phase == .idle)
+        #expect(model.messages.isEmpty)
+    }
+
+    // MARK: - I: every drawn chapter-end action is wired, on N and on M
+
+    @Test("every chapter-end action is drawn exactly when it opens its destination, on chapter N and after a switch to M",
+          .timeLimit(.minutes(1)))
+    func productionComposedReaderHasEveryDrawnChapterEndActionWired() async throws {
+        let audioRepository = FakeAudioRepository(
+            plan: .makeFake(bookId: Self.bookId, chapterNumber: 1, segmentDurations: [])
+        )
+        let suite = "ReadingFlowAskTests.player.\(UUID().uuidString)"
+        let audio = AudioPlayerModel(
+            player: AudioPlayer(repository: audioRepository),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)!, keyPrefix: "p."),
+            offersListen: { true }
+        )
+        let flow = Self.makeFlow(
+            Self.repository(),
+            destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository()),
+            chapterApplyAvailable: true
+        )
+        flow.updateNarration(audio: audio) {}
+
+        for expected in [1, 2] {
+            _ = try await Self.show(flow)
+            let reader = flow.reader
+            #expect(reader.chapterNumber == expected)
+
+            // Ask: drawn, and opens Ask for this book on this chapter.
+            let onAsk = try #require(reader.onAsk, "chapter \(expected): Ask is not wired")
+            onAsk()
+            let ask = try #require(Self.presentedAsk(flow), "chapter \(expected): Ask opened nothing")
+            #expect(ask.model.bookId == Self.bookId)
+            #expect(ask.chapterNumber == expected)
+            #expect(ask.passage == nil)
+            #expect(ask.model.inputText.isEmpty)
+            flow.sheet = nil
+
+            // Listen (W1-AUDIO-DOWNLOADS' predicate): plays this chapter.
+            let onListen = try #require(reader.onListen, "chapter \(expected): Listen is not wired")
+            onListen()
+            #expect(await Self.settle {
+                await audioRepository.planFetchHistory.contains { $0.chapterNumber == expected }
+            }, "chapter \(expected): Listen made no request for this chapter")
+
+            // Reflect (W2-SURFACES' gate): opens this chapter's sheet.
+            let onReflect = try #require(reader.onReflect, "chapter \(expected): Reflect is not wired")
+            onReflect()
+            guard case .apply(let request) = flow.sheet else {
+                Issue.record("chapter \(expected): Reflect opened nothing")
+                return
+            }
+            #expect(request.chapterNumber == expected)
+            flow.sheet = nil
+
+            if expected == 1 { reader.navModel?.goToNextChapter() }
+        }
+        await audio.stopForSessionBoundary()
+
+        // Without an Ask destination Ask is absent everywhere, while Listen and
+        // Reflect keep following their own owners' predicates.
+        let bare = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(), chapterApplyAvailable: true)
+        _ = try await Self.show(bare)
+        #expect(bare.reader.onAsk == nil, "Ask is drawn with no Ask destination")
+        #expect(bare.reader.onAskAboutSelection == nil)
+        #expect(bare.reader.annotationModel?.onAskAboutSelection == nil, "the long-press Ask is drawn with no destination")
+        #expect(bare.reader.onListen == nil, "Listen is drawn with no player")
+        #expect(bare.reader.onReflect != nil)
+    }
+
+    // MARK: - K: a citation moves the same reader
+
+    @Test("a same-chapter citation with a resolvable passage jumps and washes; otherwise it stays at chapter level",
+          .timeLimit(.minutes(1)))
+    func sameChapterCitationWithResolvableSnippetJumpsAndWashes() async throws {
+        var dismissed = 0
+        let flow = Self.makeFlow(
+            Self.repository(),
+            destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository()),
+            onDismiss: { dismissed += 1 }
+        )
+        let controls = try await Self.show(flow)
+        let reader = flow.reader
+        let passage = Self.takeaways[5]
+        let target = try #require(ReaderCitationResolver.blockIndex(for: passage, in: controls.blocks))
+        #expect(target > 2, "the fixture must put the passage beyond a paragraph of the reading line")
+
+        reader.annotationModel?.askAbout(passage)
+        let ask = try #require(Self.presentedAsk(flow))
+        ask.model.jumpToChapter(1)  // a citation chip for the chapter on screen
+
+        #expect(flow.sheet == nil, "the Ask sheet stayed up over the jump")
+        #expect(flow.reader === reader, "a same-chapter citation replaced the reader")
+        #expect(controls.pendingScrollAnchor == target, "the jump did not carry the reader to the passage")
+        #expect(controls.citationWash.isWashing == false, "the wash was painted before the reader landed")
+        controls.reportVisibleTopBlock(target)  // the column's measured landing
+        #expect(controls.citationWash.blockIndex == target, "the landed passage is not washed")
+        #expect(dismissed == 0)
+
+        // The chapter-end Ask carries no passage: its chip claims no block.
+        controls.clearCitationWash()
+        controls.clearPendingAnchor()
+        flow.reader.onAsk?()
+        try #require(Self.presentedAsk(flow)).model.jumpToChapter(1)
+        #expect(flow.sheet == nil)
+        #expect(flow.reader === reader)
+        #expect(controls.pendingScrollAnchor == nil, "a chapter-level citation moved the reader")
+        controls.reportVisibleTopBlock(0)
+        #expect(controls.citationWash.isWashing == false, "a chapter-level citation washed a block")
+
+        // A passage that matches no single block is chapter-level too
+        // ("you" is in three of the takeaways).
+        flow.reader.annotationModel?.askAbout("you")
+        try #require(Self.presentedAsk(flow)).model.jumpToChapter(1)
+        #expect(controls.pendingScrollAnchor == nil, "an ambiguous passage moved the reader")
+        #expect(controls.citationWash.isWashing == false)
+    }
+
+    @Test("a citation for another chapter closes Ask first and navigates the same reader",
+          .timeLimit(.minutes(1)))
+    func otherChapterCitationNavigatesTheSameReader() async throws {
+        var dismissed = 0
+        var sheetUpAtSwitch: [Bool] = []
+        weak var weakFlow: ReadingFlowModel?
+        let flow = Self.makeFlow(
+            Self.repository(),
+            destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository()),
+            onDismiss: { dismissed += 1 },
+            onChapterChange: { _ in sheetUpAtSwitch.append(weakFlow?.sheet != nil) }
+        )
+        weakFlow = flow
+        _ = try await Self.show(flow)
+
+        flow.reader.annotationModel?.askAbout(Self.takeaways[5])
+        try #require(Self.presentedAsk(flow)).model.jumpToChapter(2)
+
+        #expect(flow.reader.chapterNumber == 2, "a chapter-2 citation left the reader on chapter 1")
+        #expect(flow.sheet == nil)
+        #expect(sheetUpAtSwitch == [false], "the reader moved under the open Ask sheet")
+        #expect(dismissed == 0, "a citation closed the reader")
+        let controls = try await Self.show(flow)
+        #expect(controls.resolvedChapter.title == "Chapter 2 title")
+        // Chapter level: chapter 2 opens with no wash and no passage claim.
+        #expect(controls.citationWash.isWashing == false)
+    }
+
+    // MARK: - X: the depth hook reaches the session's AI repository
+
+    /// Records the book ids the reader's depth fetch was asked for.
+    private final class DepthCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ids: [String] = []
+        func record(_ id: String) { lock.withLock { ids.append(id) } }
+        var all: [String] { lock.withLock { ids } }
+    }
+
+    @Test("the production reader's depth hint comes from the session's AI repository, and only when confident",
+          .timeLimit(.minutes(1)))
+    func productionReaderWiresDepthRecommendationFromTheSessionRepository() async throws {
+        // The production composition with the session repository (a fake): a
+        // confident server answer for a variant the chapter has shows the hint.
+        var destinations = ReadingFlowDestinations(
+            aiRepository: Self.aiRepository(depth: DepthRecommendation(recommendedDepth: .hard, confidence: 0.9))
+        )
+        let fetch = try #require(destinations.depthRecommendation, "no depth fetch from the session repository")
+        let calls = DepthCalls()
+        destinations.depthRecommendation = { id in
+            calls.record(id)
+            return try await fetch(id)
+        }
+        let flow = Self.makeFlow(Self.repository(), destinations: destinations)
+        #expect(flow.reader.fetchDepthRecommendation != nil, "the reader's depth hook is not wired")
+        let controls = try await Self.show(flow)
+        #expect(await Self.settle { controls.recommendedVariant == .hard },
+                "the server's confident recommendation never reached the toolbar")
+        #expect(calls.all == [Self.bookId])
+
+        // The chapter a switch opens is wired the same way.
+        flow.reader.navModel?.goToNextChapter()
+        #expect(flow.reader.fetchDepthRecommendation != nil)
+
+        // A low-confidence answer shows no hint; nor does a failed fetch.
+        for depth in [FakeAIRepository.lowConfidenceDepthRecommendation, nil] {
+            let quiet = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository(depth: depth)))
+            let quietControls = try await Self.show(quiet)
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(quietControls.recommendedVariant == nil, "an unconfirmed recommendation shows a hint")
+        }
+    }
+}

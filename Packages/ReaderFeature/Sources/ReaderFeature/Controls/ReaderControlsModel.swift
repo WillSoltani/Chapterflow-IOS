@@ -136,8 +136,13 @@ public final class ReaderControlsModel {
     public private(set) var citationWash = ReaderCitationJump.Wash.none
 
     /// Whether the book-preferences sheet should be presented.
-    /// The host (AppFeature) observes this to show ``BookPreferencesSheet``.
+    /// `ReaderView` forwards it to `ReaderModel.onShowBookPreferences`.
     public var isBookPreferencesPanelPresented = false
+
+    /// Whether the toolbar draws "Book reading preferences": `true` exactly while
+    /// the reader's host has a preferences destination (`ReaderModel` keeps it in
+    /// step with `onShowBookPreferences`), so the button never fires into nothing.
+    public var offersBookPreferences = false
 
     // MARK: - Scroll restoration
 
@@ -260,21 +265,7 @@ public final class ReaderControlsModel {
         // reader's settings, not two.
         self.typography = ReaderTypographySettings(store: store, workPermit: workPermit)
 
-        // Per-book saved prefs take priority; fall back to global prefs.
-        let saved = store.value(
-            BookReadingPreferences.self,
-            forKey: BookReadingPreferences.storageKey(for: bookId)
-        )
-        let initVariant: VariantKey
-        let initTone: ToneKey
-        if let saved {
-            // DepthVariant / ReadingTone rawValues match VariantKey / ToneKey rawValues.
-            initVariant = VariantKey(rawValue: saved.variantKeyRaw)
-            initTone = ToneKey(rawValue: saved.toneKeyRaw)
-        } else {
-            initVariant = VariantKey(rawValue: preferences.depthVariant.rawValue)
-            initTone = ToneKey(rawValue: preferences.readingTone.rawValue)
-        }
+        let (initVariant, initTone) = Self.savedSelection(bookId: bookId, store: store, preferences: preferences)
 
         let resolved = ChapterContentResolver().resolve(
             chapter: chapter,
@@ -324,6 +315,33 @@ public final class ReaderControlsModel {
         selectedTone = newTone
         rebuildContent(preservingTopIndex: currentTopIndex)
         persistPreferences()
+    }
+
+    /// Applies this book's saved depth and tone — the `BookReadingPreferences`
+    /// entry the book-preferences sheet writes — at the reader's measured
+    /// position, exactly as a toolbar switch would. Writes nothing back: the sheet
+    /// already saved them, and a reset there must stay a reset.
+    public func adoptSavedBookPreferences() {
+        let (variant, tone) = Self.savedSelection(bookId: bookId, store: store, preferences: preferences)
+        let changeVariant = variant != selectedVariant && !variant.isUnknown
+        let changeTone = tone != selectedTone && !tone.isUnknown
+        guard changeVariant || changeTone else { return }
+        if changeVariant { selectedVariant = variant }
+        if changeTone { selectedTone = tone }
+        rebuildContent(preservingTopIndex: currentTopBlockIndex)
+    }
+
+    /// Per-book saved preferences take priority; otherwise the global ones.
+    /// `DepthVariant` / `ReadingTone` raw values match `VariantKey` / `ToneKey`'s.
+    private static func savedSelection(
+        bookId: String,
+        store: KeyValueStore,
+        preferences: AppPreferences
+    ) -> (VariantKey, ToneKey) {
+        if let saved = store.value(BookReadingPreferences.self, forKey: BookReadingPreferences.storageKey(for: bookId)) {
+            return (VariantKey(rawValue: saved.variantKeyRaw), ToneKey(rawValue: saved.toneKeyRaw))
+        }
+        return (VariantKey(rawValue: preferences.depthVariant.rawValue), ToneKey(rawValue: preferences.readingTone.rawValue))
     }
 
     // MARK: - UI actions
@@ -382,30 +400,23 @@ public final class ReaderControlsModel {
     /// deliberately publishes no position of its own: the wash is armed from the
     /// measured landing in ``reportVisibleTopBlock(_:)``, never from this ask.
     ///
-    /// ## REPORTED CONFLICT — nothing in the shipping app calls this
+    /// ## What calls it, exactly
     ///
-    /// Stated here because WP-READER-03's own commit described "citation jump,
-    /// and a wash that does not lie" without saying so, which reads as shipped
-    /// behaviour. It is not: this method, ``abandonCitationJump()`` and the wash
-    /// they arm have **no production caller**. The acceptance criterion they
-    /// serve ("a citation jump lands within ±1 paragraph of target; the highlight
-    /// wash is asserted via accessibility identifier state") is therefore
-    /// **partially met** — the rule is implemented and pinned against the value
-    /// type and against a rendered block, and no user can reach it.
+    /// One production caller: a citation chip tapped in the Ask the reader
+    /// presented (AppFeature `ReadingFlowModel.followCitation`). Citations are
+    /// chapter numbers parsed from the answer's text (`AskCitations`); the
+    /// deployed stream carries no citation and no passage. So a block exists only
+    /// when the chip names the chapter on screen **and** Ask was opened from a
+    /// passage's "Ask about this" **and** that passage resolves to exactly one
+    /// block (``ReaderCitationResolver``, OD-10). Then this is called and the
+    /// wash follows the measured landing. Every other chip is chapter-level: a
+    /// chip for another chapter opens it in the same reader with no wash, and a
+    /// chip for this chapter without a resolvable passage leaves the reader where
+    /// it is, with no wash and no claim about a passage. Book Detail's Ask chips
+    /// open the reader at chapter level and never call this.
     ///
-    /// Why it was not simply wired: the product's citation path is
-    /// `CitationChipView` → `AskMessageView.onJumpToChapter` →
-    /// `AskTheBookModel.jumpToChapter(_ number: Int)` →
-    /// `LibraryFeature/Views/BookDetailView.swift`. That is **chapter-level**
-    /// navigation and carries no block identity, so there is no block index for a
-    /// jump to open a request with; producing one would mean either inventing a
-    /// backend contract field or resolving a citation to a paragraph by text
-    /// search, and neither is this package's decision to make. This lane's write
-    /// root in `AIFeature` is the mini-player presentation only.
-    ///
-    /// A second, narrower gap in the same criterion: the paginated presentation
-    /// (``ReaderPaginatedView``) is not handed a wash source at all, so even a
-    /// wired jump would wash nothing in pages mode.
+    /// The paginated presentation (``ReaderPaginatedView``) is not handed a wash
+    /// source, so a jump in pages mode moves the page but paints no wash.
     ///
     /// - Parameter blockIndex: the cited block. Clamped into the chapter;
     ///   ignored entirely when the chapter has no blocks.

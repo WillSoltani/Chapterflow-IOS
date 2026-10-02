@@ -413,6 +413,8 @@ public struct AppRootView: View {
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) },
                 // In-reader chapter switch: name the chapter on screen, same cover id.
                 onChapterChange: { readingFlow = readingFlow?.showing(chapter: $0) },
+                // Ask (and its consent gate), the depth hint, and the book's preferences sheet.
+                destinations: ReadingFlowDestinations(aiRepository: model.sessionCoordinator.aiRepository),
                 chapterApply: chapterApplyEntry, // Reflect CTA → this chapter's Apply sheet
                 reflections: model.sessionCoordinator.socialReflectionsPartBuilder // the sheet's reflections part (CL-114)
             )

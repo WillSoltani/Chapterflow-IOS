@@ -120,16 +120,26 @@ public final class ReaderModel {
     /// Called when the user taps "Listen". Wired to P6.2 audio by the host.
     public var onListen: (() -> Void)?
 
-    /// Called when the user taps "Ask about this". Wired to P6.1 AI by the host.
+    /// Called when the user taps the chapter-end Ask. The reading-flow host opens
+    /// Ask the Book; with no Ask destination it stays `nil` and Ask is not drawn.
     public var onAsk: (() -> Void)?
 
-    /// Called when the user taps "Ask about this" on a specific highlighted passage.
-    /// Receives the selected block text as context for the AI query.
-    public var onAskAboutSelection: ((String) -> Void)?
+    /// Called when the user taps "Ask about this" on a passage, with the passage's
+    /// text. The host opens Ask with it quoted into the editable question (OD-31).
+    ///
+    /// The long-press item is drawn only while this is set: the annotation
+    /// model's forwarding closure exists exactly when a destination does, and is
+    /// re-decided whenever the host sets or clears it (CL-016).
+    public var onAskAboutSelection: ((String) -> Void)? {
+        didSet { annotationModel?.onAskAboutSelection = askAboutSelectionForwarder() }
+    }
 
-    /// Called when the user taps "Book Preferences" in the reader toolbar.
-    /// Wired by the host (AppFeature) to present ``BookPreferencesSheet``.
-    public var onShowBookPreferences: (() -> Void)?
+    /// Called when the user taps "Book reading preferences" in the reader toolbar.
+    /// The reading-flow host presents the book's preferences sheet. The toolbar
+    /// draws the button only while this is set (CL-081).
+    public var onShowBookPreferences: (() -> Void)? {
+        didSet { publishBookPreferencesOffer() }
+    }
 
     /// Called when the user taps "Reflect" in the chapter-end CTA.
     /// Wired by the host (AppFeature or SocialFeature) to open the reflections sheet.
@@ -137,7 +147,8 @@ public final class ReaderModel {
 
     /// Async closure that fetches the depth recommendation for `bookId`.
     ///
-    /// Injected by the host (AppFeature) using `LiveAIRepository`. When non-nil, the model
+    /// The reading-flow host injects the session AI repository's side-effect-free
+    /// `GET /book/me/books/{bookId}/depth-recommendation`. When non-nil, the model
     /// fires this after the chapter loads and sets `recommendedVariant` / `recommendedRationale`
     /// on the controls model if the recommendation is confident and the variant is available.
     ///
@@ -465,15 +476,14 @@ public final class ReaderModel {
                     toneKey: controlsModel.selectedTone.rawValue,
                     repository: annotationRepo
                 )
-                annModel.onAskAboutSelection = { [weak self] text in
-                    self?.onAskAboutSelection?(text)
-                }
+                annModel.onAskAboutSelection = askAboutSelectionForwarder()
                 try workPermit.commit(ticket) {
                     self.annotationModel = annModel
                 }
                 Task { await annModel.load() }
             }
 
+            controlsModel.offersBookPreferences = onShowBookPreferences != nil
             try workPermit.commit(ticket) {
                 phase = .loaded(controlsModel)
                 analytics.track(.chapterOpened(bookId: bookId, chapter: chapterNumber))
@@ -558,5 +568,18 @@ public final class ReaderModel {
                 // Best-effort — silently ignore recommendation failures.
             }
         }
+    }
+
+    /// The annotation model's "Ask about this" closure: present exactly while the
+    /// host has an Ask destination, so the long-press never draws a dead item.
+    private func askAboutSelectionForwarder() -> ((String) -> Void)? {
+        guard onAskAboutSelection != nil else { return nil }
+        return { [weak self] text in self?.onAskAboutSelection?(text) }
+    }
+
+    /// Tells the loaded chapter's toolbar whether a preferences destination exists.
+    private func publishBookPreferencesOffer() {
+        guard case .loaded(let controls) = phase else { return }
+        controls.offersBookPreferences = onShowBookPreferences != nil
     }
 }

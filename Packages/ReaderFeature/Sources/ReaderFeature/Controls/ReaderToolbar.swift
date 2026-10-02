@@ -321,8 +321,11 @@ public struct ReaderToolbar: View {
         HStack {
             readingModeButton
             Spacer()
-            bookPreferencesButton
-            Spacer().frame(width: .cfSpacing16)
+            // Drawn only when the host can present the book's preferences (CL-081).
+            if model.offersBookPreferences {
+                bookPreferencesButton
+                Spacer().frame(width: .cfSpacing16)
+            }
             appearanceButton
             Spacer().frame(width: .cfSpacing16)
             focusModeButton

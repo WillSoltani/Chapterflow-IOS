@@ -93,7 +93,8 @@ public struct ReaderCitationJump: Equatable, Sendable {
     /// ``target`` and ``reportsRemaining`` move on **every measured position the
     /// reader crosses** — ``observe(measuredBlockIndex:)`` is called once per
     /// block, for as long as somebody is reading — while ``washedBlockIndex``
-    /// moves at most twice per citation jump, and in the shipping app never (see
+    /// moves at most twice per citation jump, and only when a reader-presented
+    /// Ask's chip resolves to a passage (see
     /// ``ReaderControlsModel/jumpToCitation(blockIndex:)``).
     ///
     /// Held as one value on the reader's `@Observable` model, that difference
@@ -135,10 +136,11 @@ public struct ReaderCitationJump: Equatable, Sendable {
         /// **No UI lane asserts it, and it is not known that one could.** It is
         /// applied by ``ReaderCitationWashState`` to a view that is deliberately
         /// not an accessibility element — the reasoning is there — and no journey
-        /// can reach a wash to begin with, because nothing in the product opens a
-        /// citation jump (``ReaderControlsModel/jumpToCitation(blockIndex:)``,
-        /// "REPORTED CONFLICT"). What is graded here is that the state has two
-        /// distinct names; that is all this string currently earns.
+        /// drives a wash: the one path that opens a citation jump needs a streamed
+        /// Ask answer citing the chapter on screen, after a passage Ask
+        /// (``ReaderControlsModel/jumpToCitation(blockIndex:)``). What is graded
+        /// here is that the state has two distinct names; that is all this string
+        /// currently earns.
         public var columnAccessibilityIdentifier: String {
             isWashing ? "reader.column.wash.on" : "reader.column.wash.off"
         }

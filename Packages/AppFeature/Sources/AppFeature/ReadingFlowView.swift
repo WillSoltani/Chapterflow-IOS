@@ -1,6 +1,7 @@
 import SwiftUI
 import AIFeature
 import EngagementFeature
+import LibraryFeature
 import Models
 import Persistence
 import ReaderFeature
@@ -51,8 +52,8 @@ struct QuizContext: Identifiable {
 // MARK: - ReadingFlowView
 
 /// Hosts the full reading session: a NavigationStack with the reader for the
-/// chapter on screen, and the one sheet over it (the quiz, or the chapter's
-/// Apply sheet).
+/// chapter on screen, and the one sheet over it (the quiz, the chapter's Apply
+/// sheet, Ask, or the book's reading preferences).
 ///
 /// Presented as a `.fullScreenCover` from `AppRootView` so that it sits on
 /// top of the tab shell without disturbing the library navigation stack.
@@ -99,6 +100,7 @@ struct ReadingFlowView: View {
         onDismiss: @escaping () -> Void,
         onQuizPassed: @escaping () -> Void = {},
         onChapterChange: @escaping (Int) -> Void = { _ in },
+        destinations: ReadingFlowDestinations = ReadingFlowDestinations(),
         chapterApply: ChapterApplyEntry? = nil,
         reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)? = nil
     ) {
@@ -116,6 +118,7 @@ struct ReadingFlowView: View {
                 analytics: analytics
             ),
             chapterApplyAvailable: chapterApply != nil,
+            destinations: destinations,
             onDismiss: onDismiss,
             onQuizPassed: onQuizPassed,
             onChapterChange: onChapterChange
@@ -171,6 +174,12 @@ struct ReadingFlowView: View {
                 if let chapterApply {
                     ChapterApplyHostView(request: request, entry: chapterApply, reflections: reflections)
                 }
+            case .ask(let ask):
+                AskTheBookSheet(model: ask.model)
+            case .preferences(let preferences):
+                BookPreferencesSheet(model: preferences.model)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
         }
         .task { wireNarrationEntry() }

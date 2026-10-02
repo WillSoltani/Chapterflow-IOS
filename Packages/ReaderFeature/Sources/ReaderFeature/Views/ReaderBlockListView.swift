@@ -223,8 +223,8 @@ struct ReaderBlockListView: View {
 /// what it no longer invalidates is the rows themselves, so nothing is
 /// re-created and no `onGeometryChange` probe is re-armed. That trade is
 /// one-sided because of *when* each happens: a wash arms at most twice per
-/// citation jump, and in the shipping app never
-/// (``ReaderControlsModel/jumpToCitation(blockIndex:)``), whereas the read this
+/// citation jump, and only after a reader-presented Ask's chip resolves to a
+/// passage (``ReaderControlsModel/jumpToCitation(blockIndex:)``), whereas the read this
 /// replaced fired once per block crossed, for as long as somebody read.
 enum ReaderCitationWashSource {
     case fixed(Int?)

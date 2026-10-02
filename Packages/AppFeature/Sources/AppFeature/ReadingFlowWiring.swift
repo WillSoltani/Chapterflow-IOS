@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import AIFeature
 import CoreKit
+import LibraryFeature
 import Models
 import Persistence
 import ReaderFeature
@@ -19,12 +20,103 @@ enum ReadingFlowSheet: Identifiable {
     case quiz(QuizContext)
     /// The chapter's Apply sheet, opened from the chapter-end Reflect (W2-SURFACES).
     case apply(ChapterApplyRequest)
+    /// Ask the Book, from the chapter-end Ask or a passage's "Ask about this".
+    case ask(ReadingFlowAsk)
+    /// The book's reading preferences, from the toolbar.
+    case preferences(ReadingFlowPreferences)
 
     var id: UUID {
         switch self {
         case .quiz(let context): context.id
         case .apply(let request): request.id
+        case .ask(let ask): ask.id
+        case .preferences(let preferences): preferences.id
         }
+    }
+}
+
+/// A reader-presented Ask: the same `AskTheBookModel` Book Detail presents, so
+/// the OD-09 consent gate inside it decides before anything is sent.
+struct ReadingFlowAsk: Identifiable {
+    let id = UUID()
+    let model: AskTheBookModel
+    /// The chapter on screen when Ask opened.
+    let chapterNumber: Int
+    /// The passage the reader asked about, unclipped, or `nil` for the
+    /// chapter-end Ask. The only snippet a citation can honestly resolve (OD-10).
+    let passage: String?
+}
+
+/// The book's preferences sheet, opened from the reader's toolbar.
+struct ReadingFlowPreferences: Identifiable {
+    let id = UUID()
+    let model: BookPreferencesModel
+}
+
+// MARK: - What the reader can open beyond the chapter
+
+/// The destinations a reading flow offers besides the chapter itself. One value
+/// from `AppRootView`, so the reader cover gets them in one argument.
+struct ReadingFlowDestinations {
+    /// Ask's one destination: the session's AI repository. `nil` offers Ask
+    /// nowhere in the reader (``ReadingFlowModel/offersAsk``).
+    var askRepository: (any AIRepository)?
+    /// The toolbar's depth hint: the side-effect-free
+    /// `GET /book/me/books/{bookId}/depth-recommendation`, through the session's
+    /// AI repository. A closure, so a test can observe what the reader asks.
+    var depthRecommendation: (@Sendable (String) async throws -> DepthRecommendation)?
+    /// What Book Detail gives its preferences sheet. Production Book Detail
+    /// passes none (`LibraryView+Routes.swift`, `HomeView.swift`), so neither
+    /// entry point syncs: per-book preferences stay device-local (OD-10).
+    var preferencesRepository: (any BookPreferencesRepository)?
+
+    init(
+        aiRepository: (any AIRepository)? = nil,
+        preferencesRepository: (any BookPreferencesRepository)? = nil
+    ) {
+        self.askRepository = aiRepository
+        if let aiRepository {
+            self.depthRecommendation = { @Sendable bookId in
+                try await aiRepository.depthRecommendation(bookId: bookId)
+            }
+        } else {
+            self.depthRecommendation = nil
+        }
+        self.preferencesRepository = preferencesRepository
+    }
+}
+
+/// The question a passage Ask opens with (OD-31): the passage quoted, then room
+/// for the reader's own question. The deployed route reads no passage, so the
+/// passage reaches it only inside `question`, which the reader sees and edits
+/// before sending.
+enum ReadingFlowPassageQuote {
+    /// UTF-16 units the quote may take (the route counts JavaScript `.length`).
+    /// Leaves 200 of the 500-character question cap for the reader's question.
+    static let quoteBudget = 300
+    /// Ends a clipped quote, so the cut is visible in the text the reader sends.
+    static let clippedMark = " [\u{2026}]"
+
+    static func prefill(_ passage: String) -> String {
+        let flat = passage.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !flat.isEmpty else { return "" }
+        let open = "\u{201C}", close = "\u{201D}\n\n"
+        let frame = open.utf16.count + close.utf16.count
+        if flat.utf16.count + frame <= quoteBudget { return open + flat + close }
+        let room = quoteBudget - frame - clippedMark.utf16.count
+        var kept = ""
+        var used = 0
+        for character in flat {
+            let width = String(character).utf16.count
+            guard used + width <= room else { break }
+            kept.append(character)
+            used += width
+        }
+        // End on a word when one ends near the cut.
+        if let space = kept.lastIndex(of: " "), kept.distance(from: space, to: kept.endIndex) <= 40 {
+            kept = String(kept[..<space])
+        }
+        return open + kept + clippedMark + close
     }
 }
 
@@ -85,9 +177,18 @@ final class ReadingFlowModel {
     private(set) var reader: ReaderModel
 
     /// The sheet over the reader, if any.
-    var sheet: ReadingFlowSheet?
+    ///
+    /// Closing the preferences sheet (Done or a swipe; both clear this) applies
+    /// what it saved to the open chapter, at the same reading position.
+    var sheet: ReadingFlowSheet? {
+        didSet {
+            guard case .preferences(let closing) = oldValue, sheet?.id != closing.id else { return }
+            adoptSavedBookPreferences()
+        }
+    }
 
     @ObservationIgnored private let factory: ReadingFlowReaderFactory
+    @ObservationIgnored let destinations: ReadingFlowDestinations
     /// Whether the session's chapter sheets exist; without them Reflect is not drawn.
     @ObservationIgnored let chapterApplyAvailable: Bool
     /// The narration player the cover's environment carries; `nil` offers no Listen.
@@ -102,11 +203,13 @@ final class ReadingFlowModel {
         chapter: Int,
         factory: ReadingFlowReaderFactory,
         chapterApplyAvailable: Bool,
+        destinations: ReadingFlowDestinations = ReadingFlowDestinations(),
         onDismiss: @escaping () -> Void,
         onQuizPassed: @escaping () -> Void,
         onChapterChange: @escaping (Int) -> Void = { _ in }
     ) {
         self.factory = factory
+        self.destinations = destinations
         self.chapterApplyAvailable = chapterApplyAvailable
         self.onDismiss = onDismiss
         self.onQuizPassed = onQuizPassed
@@ -198,6 +301,70 @@ final class ReadingFlowModel {
         passed.notifyLoopComplete()
     }
 
+    // MARK: Ask (CL-017, CL-016, CL-082)
+
+    /// Whether the reader offers Ask at all — the chapter-end Ask and the
+    /// passage "Ask about this" alike. The one predicate (OD-19 gates it later).
+    var offersAsk: Bool { destinations.askRepository != nil }
+
+    /// Presents Ask for the chapter `reader` shows, with `passage` quoted into
+    /// the editable question (OD-31). Nothing is sent: the reader taps Send, and
+    /// the model's consent gate decides first (OD-09).
+    func presentAsk(from reader: ReaderModel, passage: String?) {
+        guard reader === self.reader, let repository = destinations.askRepository else { return }
+        let manifest = reader.navModel?.manifest
+        let model = AskTheBookModel(
+            bookId: reader.bookId,
+            bookTitle: manifest?.title,
+            repository: repository,
+            chapterCount: manifest?.chapterCount
+                ?? manifest.flatMap { $0.chapters.isEmpty ? nil : $0.chapters.count }
+        )
+        if let passage { model.inputText = ReadingFlowPassageQuote.prefill(passage) }
+        let chapter = reader.chapterNumber
+        model.onJumpToChapter = { [weak self] cited in
+            self?.followCitation(toChapter: cited, askedFrom: chapter, passage: passage)
+        }
+        sheet = .ask(ReadingFlowAsk(model: model, chapterNumber: chapter, passage: passage))
+    }
+
+    /// A citation chip tapped in the reader's Ask: closes Ask first, then moves
+    /// this same reader. Another chapter opens through the NAV path. The chapter
+    /// on screen jumps to the asked-about passage, washed, only when that passage
+    /// resolves to exactly one block; otherwise the reader stays on the chapter
+    /// with no wash and claims no passage. Citations are chapter numbers parsed
+    /// from the answer's text (`AskCitations`); the stream carries no snippet.
+    func followCitation(toChapter cited: Int, askedFrom chapter: Int, passage: String?) {
+        sheet = nil
+        guard cited == reader.chapterNumber else {
+            open(chapter: cited)
+            return
+        }
+        guard cited == chapter, let passage,
+              case .loaded(let controls) = reader.phase,
+              let block = ReaderCitationResolver.blockIndex(for: passage, in: controls.blocks) else { return }
+        controls.jumpToCitation(blockIndex: block)
+    }
+
+    // MARK: Book preferences (CL-081)
+
+    /// Presents the book's preferences sheet with the inputs Book Detail gives it.
+    func presentBookPreferences(for reader: ReaderModel) {
+        guard reader === self.reader else { return }
+        sheet = .preferences(ReadingFlowPreferences(model: BookPreferencesModel(
+            bookId: reader.bookId,
+            variantFamily: reader.variantFamily,
+            store: factory.store,
+            preferences: factory.preferences,
+            repository: destinations.preferencesRepository
+        )))
+    }
+
+    private func adoptSavedBookPreferences() {
+        guard case .loaded(let controls) = reader.phase else { return }
+        controls.adoptSavedBookPreferences()
+    }
+
     // MARK: Narration
 
     /// Re-wires Listen on the chapter on screen when the player or its entitlement
@@ -238,6 +405,29 @@ enum ReadingFlowWiring {
         reader.onNavigateToChapter = { [weak flow] number in
             flow?.open(chapter: number)
         }
+        // Chapter end → Ask, and the passage "Ask about this" (OD-31): drawn only
+        // while there is an Ask destination; nil withdraws both.
+        if flow.offersAsk {
+            reader.onAsk = { [weak reader, weak flow] in
+                guard let reader else { return }
+                flow?.presentAsk(from: reader, passage: nil)
+            }
+            reader.onAskAboutSelection = { [weak reader, weak flow] passage in
+                guard let reader else { return }
+                flow?.presentAsk(from: reader, passage: passage)
+            }
+        } else {
+            reader.onAsk = nil
+            reader.onAskAboutSelection = nil
+        }
+        // The toolbar's "Book reading preferences".
+        reader.onShowBookPreferences = { [weak reader, weak flow] in
+            guard let reader else { return }
+            flow?.presentBookPreferences(for: reader)
+        }
+        // The toolbar's "Recommended" hint: the reader shows only a confident,
+        // server-answered recommendation for a variant this chapter has.
+        reader.fetchDepthRecommendation = flow.destinations.depthRecommendation
         // A server-graded pass: re-read the unlock from the side-effect-free
         // `GET /book/me/progress`, so Next and the next contents row enable from
         // server data (invariant 9).
