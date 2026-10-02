@@ -260,11 +260,31 @@ struct EngagementSurfaceSeamTests {
                 guard file.pathExtension == "swift" else { continue }
                 scanned += 1
                 let text = try String(contentsOf: file, encoding: .utf8)
+                // Exempt only the lines inside each `#Preview { … }` block: the
+                // exemption ends when the block's brace depth returns to 0, so
+                // production code after a preview is still scanned.
                 var inPreviews = false
+                var previewDepth = 0
+                var previewOpened = false
                 for (index, line) in text.components(separatedBy: "\n").enumerated() {
-                    if line.hasPrefix("#Preview") { inPreviews = true }
+                    if !inPreviews, line.hasPrefix("#Preview") {
+                        inPreviews = true
+                        previewDepth = 0
+                        previewOpened = false
+                    }
                     if line.contains("DashboardView("), !inPreviews {
                         offenders.append("\(file.path.replacingOccurrences(of: repoRoot.path, with: "")):\(index + 1)")
+                    }
+                    if inPreviews {
+                        for character in line {
+                            if character == "{" {
+                                previewDepth += 1
+                                previewOpened = true
+                            } else if character == "}" {
+                                previewDepth -= 1
+                            }
+                        }
+                        if previewOpened, previewDepth <= 0 { inPreviews = false }
                     }
                 }
             }
