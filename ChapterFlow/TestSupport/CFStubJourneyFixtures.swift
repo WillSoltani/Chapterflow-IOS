@@ -168,6 +168,22 @@ nonisolated enum CFStubJourneyFixtures {
     static let reviewGradeAccepted = """
     {"card":{"cardId":"card-journey-1","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review one: what compounds?","back":"Journey answer one: small habits compound.","dueAt":"2099-01-01T00:00:00.000Z","state":"due","reps":4,"lapses":0}}
     """
+
+    // MARK: - Reading partner (V1-02 / V1-05)
+
+    /// `GET /book/me/pairs` with one active pair whose partner turned off both
+    /// `settings.privacy.publicProfile` toggles, in the V1-02 shape
+    /// (`w2/be-web-legal`, merged on `wave-backend-integration`):
+    /// `me/pairs/route.ts` returns `{pair, partner}` from
+    /// `_lib/pair-repo.ts` `getActivePairWithPartner`. `pair` is the stored
+    /// `PAIR#ACTIVE` row (`_lib/pair-write-core.ts` `buildActivePairItem`);
+    /// `partner` is `_lib/pair-partner-core.ts` `buildPairPartnerSummary`, where a
+    /// hidden figure is `null` with its flag `false`, and `lastActiveDate`
+    /// follows `showStreak`. `ProfileSocialJourneyTests` requires the partner
+    /// views to say "Hidden by your partner" for it.
+    static let pairsPartnerHidden = """
+    {"pair":{"PK":"BOOKUSER#uitest-user-123","SK":"PAIR#ACTIVE","entity":"BOOK_USER_PAIR","userId":"uitest-user-123","partnerId":"uitest-partner-456","pairedAt":"2026-09-01T10:00:00.000Z","status":"active","createdAt":"2026-09-01T10:00:00.000Z","updatedAt":"2026-09-01T10:00:00.000Z"},"partner":{"displayName":"Sam Rivera","currentStreak":null,"booksInProgress":null,"lastActiveDate":null,"visibility":{"showStreak":false,"showBooksFinished":false}}}
+    """
 }
 // swiftlint:enable line_length
 #endif

@@ -450,9 +450,16 @@ nonisolated enum CFStubRoutes {
 
     /// `GET /book/me/pairs` — the DEPLOYED body, `me/pairs/route.ts:10-21`: no
     /// active pair, so the partners list is empty and offers an invite.
-    private static let pairs = """
-    {"pair":null,"partner":null}
-    """
+    ///
+    /// `CF_STUB_PARTNER_HIDDEN=1` is the partner who turned every toggle off:
+    /// one active pair in the V1-02 shape (``CFStubJourneyFixtures/pairsPartnerHidden``),
+    /// which the partner journey must show as hidden, never as 0. Off by default.
+    private static var pairs: String {
+        guard ProcessInfo.processInfo.environment["CF_STUB_PARTNER_HIDDEN"] == "1" else {
+            return #"{"pair":null,"partner":null}"#
+        }
+        return CFStubJourneyFixtures.pairsPartnerHidden
+    }
 
     /// `POST /book/me/pairs/invite` — the DEPLOYED body,
     /// `me/pairs/invite/route.ts:23-27`. Journeys look for this `inviteCode`.
