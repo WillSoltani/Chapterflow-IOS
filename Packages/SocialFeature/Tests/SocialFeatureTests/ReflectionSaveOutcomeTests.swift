@@ -507,7 +507,10 @@ struct ReflectionsPartModelTests {
         await model.submitReflection()
         let message = try #require(model.submitError)
         #expect(!message.isEmpty)
-        if refusal.status == 400 { #expect(message == "Reflection must be at least 20 characters.") }
+        // The server's own message for both: since W2-AI-ASK a typed 403
+        // (`chapter_locked`) keeps it too, never the generic "no access" copy.
+        let serverMessage = refusal.status == 400 ? "Reflection must be at least 20 characters." : "This chapter is locked."
+        #expect(message == serverMessage)
         #expect(model.draftText == Wire.text)
         #expect(model.composingExampleId == Wire.exampleId)
         #expect(model.rows(for: Wire.exampleId).isEmpty)

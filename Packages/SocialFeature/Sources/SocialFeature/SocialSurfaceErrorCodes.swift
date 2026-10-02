@@ -18,7 +18,10 @@ import CoreKit
 /// - 403 `blocked`: a block in either direction (`_lib/safety-core.ts`
 ///   `blockRefusalError`). Today `ErrorMapper` keeps that code as
 ///   `.server(code: "blocked", …)`.
-/// - 403 account status (`_lib/account-guard.ts`, `account_deleted`): `.forbidden`.
+/// - 403 account status (`_lib/account-guard.ts`, `account_deleted`):
+///   `.server(code: "account_deleted", …, refusal: .forbidden)` since W2-AI-ASK.
+///   Any `.server` the mapper marks as a 403 refusal (`AppError.ForbiddenReason`)
+///   reads as forbidden, listed here or not.
 /// - 404 `not_found`: a stranger, an ended pair, a deleted or deactivated
 ///   account, or no profile item, one identical body for all of them. The
 ///   deployed server (`ef6f6a7ee`) has no such route and also answers 404,
@@ -54,7 +57,8 @@ enum PublicProfileRefusal: Equatable {
             case Self.notFoundCode, Self.invalidUserIdCode:
                 self = .unavailable
             default:
-                return nil
+                guard appError.clientRefusal == .forbidden else { return nil }
+                self = .forbidden
             }
         }
     }
@@ -72,15 +76,19 @@ enum PublicProfileRefusal: Equatable {
 /// - 400 `empty_reflection` (`:59-64`), and on W1 400 `reflection_too_long`:
 ///   `.server(code: …)`.
 /// - 403 `chapter_locked` (`:82`) and the account-status 403 `account_deleted`
-///   (`_lib/account-guard.ts`): `.forbidden` today.
+///   (`_lib/account-guard.ts`): since W2-AI-ASK, `.server(code: …, refusal:
+///   .forbidden)`, like every `AppError.ForbiddenReason` (`book_not_started`,
+///   `email_verification_required`).
 /// - 404 `book_not_found` / `book_version_not_found` and 402
 ///   `book_limit_reached` (`_lib/ensure-book-started.ts`, `entitlement-repo.ts`):
 ///   `.notFound` / `.server(code: …)`.
 /// - Everything else (offline, a transport failure, 429, 401, a 5xx or the 405 a
 ///   missing method answers, all `.server` with no HTTP status, an unreadable
 ///   2xx) is NOT final: the reflection stays pending and is retried on a later
-///   load. An unknown 4xx code that reaches `.server` is retried too, at most
-///   once per load; it is never shown as saved.
+///   load. A `.server` the mapper marks as a refusal (`AppError.clientRefusal`:
+///   a non-`invalid*` 400, any 402, a typed 403) is final whatever its code, so
+///   an unlisted refusal is never re-sent. An unknown code on a `.server` with
+///   no refusal is retried, at most once per load; it is never shown as saved.
 enum ReflectionSaveFailure: Equatable {
     /// The server refused the reflection for good: never re-queued.
     case rejected(ReflectionSaveRejection)
@@ -109,7 +117,8 @@ enum ReflectionSaveFailure: Equatable {
         case .invalidInput, .forbidden, .notFound:
             self = .rejected(rejection)
         default:
-            self = Self.finalCodes.contains(appError.code) ? .rejected(rejection) : .retryable
+            let isFinal = appError.clientRefusal != nil || Self.finalCodes.contains(appError.code)
+            self = isFinal ? .rejected(rejection) : .retryable
         }
     }
 }

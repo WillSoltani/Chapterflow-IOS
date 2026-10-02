@@ -325,3 +325,79 @@ struct PairDetailProfileEntryTests {
         )
     }
 }
+
+// MARK: - Refusal finality after W2-AI-ASK (W2-SOCIAL-SURFACES integration note 7)
+
+/// Since W2-AI-ASK the live `ErrorMapper` maps a typed 403
+/// (`AppError.ForbiddenReason`) to `.server(code:, refusal: .forbidden)`, not to
+/// `.forbidden`. A refusal code neither helper lists must still be final.
+@MainActor
+@Suite("Integration note 7: an unlisted typed 403 is final on both social surfaces")
+struct TypedRefusalFinalityTests {
+
+    private static let reflectionPath = "/book/me/reflections/atomic-habits/3"
+
+    /// Typed 403 bodies the reflection POST can answer that `finalCodes` does
+    /// not list, backend e37a8b2: `email_verification_required` from
+    /// `ensureUserBookStarted` (`_lib/ensure-book-started.ts:185`) →
+    /// `assertFreeUnlockAllowed` (`_lib/abuse.ts:234-238`); `book_not_started`
+    /// (`_lib/content-service.ts:228-232`, listed for `ensureUserBookStarted` at
+    /// `_lib/ensure-book-started.ts:457-458`).
+    static let unlistedTyped403s: [(code: String, message: String)] = [
+        ("email_verification_required", "Please verify your email before claiming free access on this browser."),
+        ("book_not_started", "We couldn't prepare this book yet. Try opening it again."),
+    ]
+
+    private static func body(_ code: String, _ message: String) -> SocialHTTPAnswer {
+        SocialHTTPAnswer(403, #"{"error":{"code":"\#(code)","message":"\#(message)","requestId":"req-n7"}}"#)
+    }
+
+    @Test("a reflection refused with an unlisted typed 403 is rejected with its reason, never queued or re-sent")
+    func unlistedTyped403RejectsTheReflection() async throws {
+        for refusal in Self.unlistedTyped403s {
+            #expect(!ReflectionSaveFailure.finalCodes.contains(refusal.code), "\(refusal.code) is listed")
+            let namespace = freshStorageNamespace()
+            let outboxDirectory = try FileManager.default
+                .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                .appending(path: "com.chapterflow/accounts/\(namespace)", directoryHint: .isDirectory)
+            defer { try? FileManager.default.removeItem(at: outboxDirectory) }
+            let (repo, host) = try SocialHTTPStub.liveRepository(
+                ["POST \(Self.reflectionPath)": Self.body(refusal.code, refusal.message)],
+                storageNamespace: namespace
+            )
+
+            let outcome = try await repo.postReflection(
+                bookId: "atomic-habits", chapterN: 3, exampleId: "ex-cue-2",
+                text: "I stack the cue onto brushing my teeth."
+            )
+            guard case .rejected(let rejection) = outcome else {
+                Issue.record("\(refusal.code): expected rejected, got \(outcome)")
+                continue
+            }
+            #expect(rejection.code == refusal.code)
+            #expect(rejection.message == refusal.message)
+            #expect(await repo.getPendingReflections(bookId: "atomic-habits", chapterN: 3).isEmpty, "\(refusal.code) was queued")
+
+            _ = try await repo.syncPendingReflections(bookId: "atomic-habits", chapterN: 3)
+            let posts = SocialHTTPStub.requests(host: host).filter { $0.method == "POST" }
+            #expect(posts.count == 1, "\(refusal.code) was re-sent on load")
+        }
+    }
+
+    @Test("a public profile refused with an unlisted typed 403 reads 'can't view', not a retryable error")
+    func unlistedTyped403ReadsForbiddenOnTheProfile() async throws {
+        for refusal in Self.unlistedTyped403s {
+            let path = "/book/users/user-partner/profile"
+            let (repository, host) = try SocialHTTPStub.liveRepository([
+                "/book/me/blocks": SocialHTTPAnswer(200, #"{"blockedUsers":[]}"#),
+                path: Self.body(refusal.code, refusal.message),
+            ])
+            let model = PublicProfileModel(userId: "user-partner", repository: repository)
+            await model.load()
+            #expect(SocialHTTPStub.requestedPaths(host: host).contains(path))
+            #expect(model.phase == .forbidden, "\(refusal.code): \(model.phase)")
+            #expect(model.profile == nil)
+            #expect(PublicProfileView.refusalTitle(for: model.phase) == "You can't view this profile")
+        }
+    }
+}
