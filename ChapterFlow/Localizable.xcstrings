@@ -7413,6 +7413,16 @@
         }
       }
     },
+    "Purchase Not Confirmed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purchase Not Confirmed"
+          }
+        }
+      }
+    },
     "Purchase successful. You're now a Pro member." : {
       "localizations" : {
         "en" : {
