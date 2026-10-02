@@ -1,42 +1,36 @@
 import SwiftUI
 import DesignSystem
 import Models
+import Networking
 import CoreKit
 
 // MARK: - CreateCommitmentView
 
-/// Modal sheet for composing a new if-then implementation commitment.
+/// Modal sheet for composing a new if-then implementation commitment for one
+/// chapter.
 ///
-/// The user picks 3- or 7-day follow-up, writes the "if" trigger and "then" action,
-/// and confirms. On success the sheet dismisses and the parent list refreshes.
+/// The user writes the trigger and the action and picks a 3- or 7-day
+/// follow-up. The two parts become one `ifThenPlan` by ``CommitmentPlan``'s
+/// single rule, shown before saving with the server's character count; a plan
+/// over 500 characters is refused here, never cut. On success the sheet
+/// dismisses; offline, nothing is saved and the draft stays in the form.
 public struct CreateCommitmentView: View {
 
     private let model: CommitmentsModel
-    private let context: CommitmentsView.CreateContext?
+    private let context: CommitmentsView.CreateContext
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var ifText: String = ""
-    @State private var thenText: String = ""
-    @State private var followUpDays: Int = 7
-    @State private var bookId: String = ""
-    @State private var chapterId: String = ""
+    @State private var draft: CommitmentDraft
     @State private var errorMessage: String?
     @State private var isSaving: Bool = false
 
-    private var canSave: Bool {
-        !ifText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !thenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (!bookId.isEmpty || context != nil)
-    }
+    private var canSave: Bool { draft.isSendable && !isSaving }
 
-    public init(model: CommitmentsModel, context: CommitmentsView.CreateContext? = nil) {
+    public init(model: CommitmentsModel, context: CommitmentsView.CreateContext) {
         self.model = model
         self.context = context
-        if let context {
-            self._bookId = State(initialValue: context.bookId)
-            self._chapterId = State(initialValue: context.chapterId)
-        }
+        self._draft = State(initialValue: CommitmentDraft(bookId: context.bookId, chapterNumber: context.chapterNumber))
     }
 
     public var body: some View {
@@ -49,32 +43,25 @@ public struct CreateCommitmentView: View {
                 .listRowInsets(.init())
 
                 Section("If this happens…") {
-                    TextField("e.g. I sit down to plan my week", text: $ifText, axis: .vertical)
+                    TextField("e.g. I sit down to plan my week", text: $draft.trigger, axis: .vertical)
                         .lineLimit(3, reservesSpace: true)
                         .font(.cfBody)
                         .accessibilityLabel("Trigger situation — if this happens")
                 }
 
                 Section("Then I will…") {
-                    TextField("e.g. identify the one most important task first", text: $thenText, axis: .vertical)
+                    TextField("e.g. identify the one most important task first", text: $draft.action, axis: .vertical)
                         .lineLimit(3, reservesSpace: true)
                         .font(.cfBody)
                         .accessibilityLabel("Intended action — then I will")
                 }
 
-                if context == nil {
-                    Section("Book context") {
-                        TextField("Book ID", text: $bookId)
-                            .font(.cfBody)
-                            .accessibilityLabel("Book ID")
-                        TextField("Chapter ID", text: $chapterId)
-                            .font(.cfBody)
-                            .accessibilityLabel("Chapter ID")
-                    }
+                Section("Saved as") {
+                    planPreview
                 }
 
                 Section("Follow-up reminder") {
-                    Picker("Check in after", selection: $followUpDays) {
+                    Picker("Check in after", selection: $draft.followUpDays) {
                         Text("3 days").tag(3)
                         Text("7 days").tag(7)
                     }
@@ -89,6 +76,7 @@ public struct CreateCommitmentView: View {
                         Text(errorMessage)
                             .font(.cfFootnote)
                             .foregroundStyle(Color.red)
+                            .accessibilityIdentifier("commitment.create.error")
                     }
                 }
             }
@@ -111,6 +99,33 @@ public struct CreateCommitmentView: View {
                             .accessibilityLabel("Save commitment")
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - Plan preview
+
+    @ViewBuilder
+    private var planPreview: some View {
+        let plan = draft.plan
+        let count = plan.text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        VStack(alignment: .leading, spacing: .cfSpacing4) {
+            Text(plan.text)
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            switch plan.check {
+            case .ok:
+                Text("\(count) of \(CommitmentPlan.bounds.upperBound) characters")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfTertiaryLabel)
+            case .tooShort:
+                Text("Write a little more: at least \(CommitmentPlan.bounds.lowerBound) characters.")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfTertiaryLabel)
+            case .tooLong:
+                Text("Too long: \(count) of \(CommitmentPlan.bounds.upperBound) characters. Shorten it to save.")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.red)
             }
         }
     }
@@ -139,7 +154,7 @@ public struct CreateCommitmentView: View {
     }
 
     private var followUpDatePreview: some View {
-        let followUp = Calendar.current.date(byAdding: .day, value: followUpDays, to: Date()) ?? Date()
+        let followUp = Calendar.current.date(byAdding: .day, value: draft.followUpDays, to: Date()) ?? Date()
         let formatted = followUp.formatted(date: .long, time: .omitted)
         return HStack {
             Image(systemName: "bell")
@@ -156,22 +171,17 @@ public struct CreateCommitmentView: View {
     private func save() async {
         isSaving = true
         errorMessage = nil
-        let bid = context?.bookId ?? bookId
-        let cid = context?.chapterId ?? chapterId
-        let trimmedIf = ifText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedThen = thenText.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            _ = try await model.createCommitment(
-                bookId: bid,
-                chapterId: cid,
-                ifStatement: trimmedIf,
-                thenStatement: trimmedThen,
-                followUpDays: followUpDays
-            )
+        let result = await model.create(draft)
+        isSaving = false
+        switch result {
+        case .saved:
             dismiss()
-        } catch {
-            isSaving = false
-            errorMessage = "Failed to save commitment. Please try again."
+        case .notSavedOffline:
+            errorMessage = "Not saved — you're offline. Your draft is kept; try again when you're connected."
+        case .refused(let refusal):
+            errorMessage = refusal.message
+        case .failed(let message):
+            errorMessage = "Not saved. \(message)"
         }
     }
 }
@@ -181,14 +191,14 @@ public struct CreateCommitmentView: View {
 #Preview("Create sheet — light") {
     CreateCommitmentView(
         model: CommitmentsModel.preview,
-        context: CommitmentsView.CreateContext(bookId: "atomic-habits", chapterId: "ch-4")
+        context: CommitmentsView.CreateContext(bookId: "atomic-habits", chapterNumber: 4)
     )
 }
 
 #Preview("Create sheet — dark") {
     CreateCommitmentView(
         model: CommitmentsModel.preview,
-        context: CommitmentsView.CreateContext(bookId: "atomic-habits", chapterId: "ch-4")
+        context: CommitmentsView.CreateContext(bookId: "atomic-habits", chapterNumber: 4)
     )
     .preferredColorScheme(.dark)
 }
@@ -196,7 +206,7 @@ public struct CreateCommitmentView: View {
 #Preview("Create sheet — XXL") {
     CreateCommitmentView(
         model: CommitmentsModel.preview,
-        context: CommitmentsView.CreateContext(bookId: "atomic-habits", chapterId: "ch-4")
+        context: CommitmentsView.CreateContext(bookId: "atomic-habits", chapterNumber: 4)
     )
     .dynamicTypeSize(.accessibility2)
 }

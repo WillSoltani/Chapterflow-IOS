@@ -176,25 +176,24 @@ public enum Endpoints {
         Endpoint(method: .get, path: "/book/me/streak", requiresAuth: true)
     }
 
-    /// `GET /book/me/flow-points` → `{ balance, ledger?, equippedCosmetics? }`.
+    /// `GET /book/me/flow-points` → `{ summary: {balance…}, rewards, recentTransactions, … }`.
     public static func getFlowPoints() -> Endpoint {
         Endpoint(method: .get, path: "/book/me/flow-points", requiresAuth: true)
     }
 
-    /// `GET /book/me/shop` → `{ items: [...] }` — rewards and cosmetics available to purchase.
+    /// `GET /book/me/shop` → `{ items, giftAFriend, balance, currentTier }` (cosmetics only).
     public static func getShop() -> Endpoint {
         Endpoint(method: .get, path: "/book/me/shop", requiresAuth: true)
     }
 
-    /// `POST /book/me/flow-points/redeem` → `{ balance, item?, equippedCosmetics? }`.
-    ///
-    /// - Parameter action: `nil`/omitted to buy the item (costs flow points); `"equip"` to
-    ///   activate an already-owned cosmetic without spending points.
-    public static func redeemFlowPoints(itemId: String, action: String? = nil) throws -> Endpoint {
+    /// `POST /book/me/flow-points/redeem` with exactly `{"rewardId":…}`
+    /// (`redeem/route.ts:51-54`) → `{ ok, rewardId, balance, message }`.
+    /// The server has no equip action; cosmetics are bought via `purchaseShopItem`.
+    public static func redeemFlowPoints(rewardId: String) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/me/flow-points/redeem",
-            body: RedeemFlowPointsBody(itemId: itemId, action: action)
+            body: RedeemFlowPointsBody(rewardId: rewardId)
         )
     }
 
@@ -230,11 +229,9 @@ public enum Endpoints {
         )
     }
 
-    /// `GET /book/me/tier` → `{ tier: { ... } }` — compute and return the user's current tier state.
-    ///
-    /// The server evaluates the user's metrics (loops completed, average quiz score,
-    /// categories explored) and returns the full tier breakdown. The response includes
-    /// `recentlyPromoted: true` when the user just advanced a tier.
+    /// `GET /book/me/tier` → the flat tier body (`me/tier/route.ts:16-36`): `currentTier`,
+    /// per-metric counts, a `nextTier` object (`null` at the top tier) and the `tiers` ladder.
+    /// There is no promotion flag and no overall-progress fraction.
     public static func postTier() throws -> Endpoint {
         Endpoint(method: .get, path: "/book/me/tier", requiresAuth: true)
     }
@@ -421,25 +418,20 @@ public enum Endpoints {
 
     // MARK: - Seasonal Events
 
-    /// `GET /book/events/active` → `{ event: SeasonalEvent | null }`.
+    /// `GET /book/events/active` → `{ events: [EventDefinition & {participation?}] }`.
     public static func getActiveEvent() -> Endpoint {
         Endpoint(method: .get, path: "/book/events/active", requiresAuth: true)
     }
 
-    /// `POST /book/me/events/{eventId}/join` — join the active event.
+    /// `POST /book/me/events/{eventId}/join` → `{ participation, isNew }`.
     public static func joinEvent(eventId: String) throws -> Endpoint {
         try Endpoint(method: .post, path: "/book/me/events/\(eventId)/join", body: EmptyRequestBody())
     }
 
-    /// `GET /book/me/events/{eventId}/progress` → `{ progress: EventProgress }`.
+    /// `GET /book/me/events/{eventId}/progress` → `{ progress }`; 404 `not_joined`.
+    /// The route is GET-only: event progress is recorded by the server (OD-07).
     public static func getEventProgress(eventId: String) -> Endpoint {
         Endpoint(method: .get, path: "/book/me/events/\(eventId)/progress", requiresAuth: true)
-    }
-
-    /// `POST /book/me/events/{eventId}/progress` → `{ progress: EventProgress }`.
-    /// Sent after a chapter completes to let the server record the updated count.
-    public static func postEventProgress(eventId: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/events/\(eventId)/progress", body: EmptyRequestBody())
     }
 
     // MARK: - Journeys
@@ -449,12 +441,13 @@ public enum Endpoints {
         Endpoint(method: .get, path: "/book/books/journeys", requiresAuth: true)
     }
 
-    /// `GET /book/me/journeys/{id}` → `{ journey: UserJourney }` — user's progress on a journey.
+    /// `GET /book/me/journeys/{id}` → `{ journey }` with nested `progress` (absent = not started).
     public static func getUserJourney(id: String) -> Endpoint {
         Endpoint(method: .get, path: "/book/me/journeys/\(id)", requiresAuth: true)
     }
 
-    /// `POST /book/me/journeys/{id}/start` → `{ journey: UserJourney }` — enroll in a journey.
+    /// `POST /book/me/journeys/{id}/start` → `{ journey: <flat progress item>, started: true }`;
+    /// 409 `already_started`, 400 `max_journeys`.
     public static func startJourney(id: String) throws -> Endpoint {
         try Endpoint(method: .post, path: "/book/me/journeys/\(id)/start", body: EmptyRequestBody())
     }
@@ -518,51 +511,54 @@ public enum Endpoints {
 
     // MARK: - Commitments
 
-    /// `GET /book/me/commitments` → `{ commitments: [...] }`.
+    /// `GET /book/me/commitments` → `{ commitments: [...] }`. The only commitment
+    /// read: there is no item GET, so a detail is derived from this list.
     public static func getCommitments() -> Endpoint {
         Endpoint(method: .get, path: "/book/me/commitments", requiresAuth: true)
     }
 
-    /// `POST /book/me/commitments` → `{ commitment: {...} }`.
+    /// `POST /book/me/commitments` with exactly `{bookId, chapterNumber, ifThenPlan,
+    /// followUpDays}` (`me/commitments/route.ts:27-36`) → `{ commitment, created }`.
     ///
-    /// - Parameters:
-    ///   - bookId: The book the chapter belongs to.
-    ///   - chapterId: The chapter from which the commitment originates.
-    ///   - ifStatement: The trigger situation ("If I …").
-    ///   - thenStatement: The intended action ("… then I will …").
-    ///   - followUpDays: Days until the follow-up reminder fires (3 or 7).
+    /// Pass `chapterNumber` and `ifThenPlan`: a missing or < 1 chapter, a plan
+    /// outside 10–500 characters, or a follow-up other than 3 or 7 days is
+    /// refused here, before anything is sent. The `chapterId`/`ifStatement`/
+    /// `thenStatement` labels remain only so the W5-owned SyncEngine commitment
+    /// drain (no production producer) still compiles: the chapter number is read
+    /// from a `"<bookId>-chNN"` chapter id, and an unreadable one is omitted, so
+    /// the server refuses it, never sent as `0`; the plan is composed by
+    /// ``CommitmentPlan``'s one rule.
     public static func createCommitment(
-        bookId: String, chapterId: String, ifStatement: String,
-        thenStatement: String, followUpDays: Int
+        bookId: String, chapterId: String? = nil, ifStatement: String? = nil,
+        thenStatement: String? = nil, chapterNumber: Int? = nil, ifThenPlan: String? = nil,
+        followUpDays: Int
     ) throws -> Endpoint {
-        try Endpoint(
+        let number = chapterNumber ?? chapterId.flatMap { CommitmentChapterReference(chapterId: $0).number }
+        let plan = ifThenPlan ?? ifStatement.map { CommitmentPlan(trigger: $0, action: thenStatement ?? "").text }
+        return try Endpoint(
             method: .post,
             path: "/book/me/commitments",
             body: CreateCommitmentBody(
-                bookId: bookId, chapterId: chapterId, ifStatement: ifStatement,
-                thenStatement: thenStatement, followUpDays: followUpDays
+                validatingBookId: bookId, chapterNumber: number, ifThenPlan: plan, followUpDays: followUpDays,
+                requireChapter: chapterId == nil
             )
         )
     }
 
-    /// `GET /book/me/commitments/{id}` → `{ commitment: {...} }`.
-    public static func getCommitment(id: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/commitments/\(id)", requiresAuth: true)
-    }
-
-    /// `PATCH /book/me/commitments/{id}` → `{ commitment: {...} }` — submit reflection + outcome.
+    /// `PATCH /book/me/commitments/{id}` (`[commitmentId]/route.ts:26-170`).
     ///
-    /// - Parameters:
-    ///   - id: The commitment ID.
-    ///   - reflection: Free-text reflection text.
-    ///   - outcomeRawValue: Raw string for the outcome (`"helped"`, `"partly"`, or `"didnt"`).
+    /// `.complete` sends `{"action":"complete","followThroughReflection":…,"outcome"?}`
+    /// (10–1000 characters); `.skip` sends `{"action":"skip"}`. The
+    /// `reflection`/`outcomeRawValue` labels (the W5-owned SyncEngine drain) mean
+    /// "complete" with that reflection.
     public static func updateCommitment(
-        id: String, reflection: String, outcomeRawValue: String
+        id: String, reflection: String? = nil, outcomeRawValue: String? = nil,
+        action: CommitmentFollowUpAction = .complete
     ) throws -> Endpoint {
         try Endpoint(
             method: .patch,
             path: "/book/me/commitments/\(id)",
-            body: UpdateCommitmentBody(reflection: reflection, outcome: outcomeRawValue)
+            body: UpdateCommitmentBody(validating: action, reflection: reflection, outcome: outcomeRawValue)
         )
     }
 

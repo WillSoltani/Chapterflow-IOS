@@ -141,6 +141,134 @@ final class ProfileEngagementHistoryOffJourneyTests: JourneyTestCase {
     }
 }
 
+// MARK: - W2-SURFACES: every engagement surface, reached
+
+/// CL-044 / CL-057 / CL-108 — every OD-07 surface opens from a real entry point
+/// and shows what the deployed-shape stub sent (`CFStubRoutes`, engagement block).
+///
+/// RED PROOF at `fcb766b`: Profile offered only Streak and Today's Goal,
+/// `chapterflow://progress/tier` parsed to `.unknown`, `ReaderModel.onReflect`
+/// was never assigned (no Reflect at the chapter end) and Home had no Today
+/// lane. Each journey asserts content only the destination screen, loaded from
+/// its route, can produce.
+final class EngagementSurfacesJourneyTests: JourneyTestCase {
+
+    /// One earned badge (named by the catalog; the first load treats it as
+    /// already seen, so nothing celebrates) and a due deck for the Today lane.
+    override var journeyLaunchEnvironment: [String: String] {
+        ["CF_STUB_BADGE_EARNED": "1", "CF_STUB_REVIEWS_DUE": "1"]
+    }
+
+    func testEveryEngagementSurfaceOpensFromProfile() {
+        let steps = ProfileEngagementSteps(app: app, robot: robot)
+        steps.openProfile()
+
+        // Badges: named from the catalog, never the raw id `first-chapter`.
+        openEntry("badges", expecting: "Achievements")
+        robot.waitUntil("the earned badge, named", timeout: 20) { self.anyLabel(containing: "First Chapter").exists }
+        XCTAssertFalse(anyLabel(containing: "first-chapter").exists, "A badge must never be named by its raw id")
+        goBack(from: "Achievements")
+
+        // Tier: the server's per-metric progress toward its nextTier.
+        openEntry("tier", expecting: "Tier")
+        robot.waitUntil("the server's next tier", timeout: 20) { self.app.staticTexts["Working toward Analyst"].exists }
+        goBack(from: "Tier")
+
+        // Insight Points & Shop: every deployed item is listed.
+        openEntry("insightPoints", expecting: "Insight Points")
+        robot.tap(app.buttons["Shop"], "the Shop segment")
+        robot.waitUntil("the shop's deployed items", timeout: 20) {
+            self.anyLabel(containing: "Obsidian").exists && self.anyLabel(containing: "Analyst Frame").exists
+        }
+        goBack(from: "Insight Points")
+
+        // Journeys: the list, then that journey's detail.
+        openEntry("journeys", expecting: "Journeys")
+        let journey = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Habits That Stick")).firstMatch
+        robot.waitUntil("the listed journey", timeout: 20) { journey.exists }
+        robot.tap(journey, "the Habits That Stick journey")
+        robot.waitUntil("the journey's detail", timeout: 20) { self.app.navigationBars["Habits That Stick"].exists }
+        goBack(from: "Habits That Stick")
+        goBack(from: "Journeys")
+
+        // The running event, listed because the server says it is running.
+        openEntry("seasonalEvent", expecting: "Events")
+        robot.waitUntil("the running event", timeout: 20) { self.anyLabel(containing: "Autumn Sprint").exists }
+        goBack(from: "Events")
+
+        // Commitments: the server's own plan text.
+        openEntry("commitments", expecting: "Commitments")
+        robot.waitUntil("the server's commitment", timeout: 20) {
+            self.anyLabel(containing: "If I pour my coffee, then I read one page.").exists
+        }
+    }
+
+    func testProgressTierLinkOpensTier() {
+        robot.waitForShell()
+        app.open(URL(string: "chapterflow://progress/tier")!)
+        robot.waitUntil("chapterflow://progress/tier to open Tier", timeout: 30) {
+            self.app.navigationBars["Tier"].exists && self.app.staticTexts["Working toward Analyst"].exists
+        }
+    }
+
+    func testChapterEndReflectOpensScenariosAndCommitmentForThatChapter() {
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.startReading()
+        let reflect = app.buttons["Write a reflection on this chapter"]
+        robot.readForward(until: "the chapter-end Reflect CTA") { reflect.exists }
+        robot.tap(reflect, "the chapter-end Reflect CTA")
+
+        robot.waitUntil("the Apply sheet for this chapter", timeout: 30) {
+            self.app.navigationBars["Apply this chapter"].exists
+        }
+        // Chapter 1's own scenarios (only that chapter's route is stubbed), the
+        // community rows behind a working Report, and "make a commitment" —
+        // chapter 1 has no active commitment (the stub's is for chapter 2).
+        robot.waitUntil("this chapter's scenarios and the commitment offer", timeout: 20) {
+            self.anyLabel(containing: "Shoes by the door").exists
+                && self.app.buttons["chapterApply.makeCommitment"].exists
+        }
+        XCTAssertTrue(anyLabel(containing: "Scenarios from other readers").exists)
+        // No reflections part is injected on this branch: nothing is drawn for it.
+        XCTAssertFalse(anyLabel(containing: "Reflections").exists, "No reflections part without a builder")
+    }
+
+    func testHomeTodayLaneOpensTheDueReviewSession() {
+        robot.waitForShell()
+        let due = app.descendants(matching: .any)["home-today-reviews"]
+        robot.waitUntil("the Today lane's due reviews", timeout: 30) { due.exists && due.isHittable }
+        robot.tap(due, "the Today lane's due reviews")
+        robot.waitUntil("the review session to present its first card", timeout: 30) {
+            self.app.navigationBars["Review"].exists
+                && self.anyLabel(containing: "Journey review one: what compounds?").exists
+        }
+    }
+
+    // MARK: Support
+
+    private func anyLabel(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// Scrolls the profile until the entry is tappable, opens it, and waits for its screen.
+    private func openEntry(_ id: String, expecting title: String) {
+        let entry = app.descendants(matching: .any)["profile.entry.\(id)"]
+        robot.waitUntil("the \(id) entry on the profile", timeout: 30) { entry.exists }
+        for _ in 0..<6 where !entry.isHittable {
+            app.swipeUp()
+        }
+        robot.tap(entry, "the \(id) entry on the profile")
+        robot.waitUntil("the \(title) screen", timeout: 30) { self.app.navigationBars[title].exists }
+    }
+
+    private func goBack(from title: String) {
+        robot.tap(app.navigationBars[title].buttons.firstMatch, "the back button on \(title)")
+        robot.waitUntil("\(title) to close", timeout: 20) { !self.app.navigationBars[title].exists }
+    }
+}
+
 // MARK: - Steps
 
 /// The steps the three journey classes share.

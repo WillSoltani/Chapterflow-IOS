@@ -4,6 +4,7 @@ import Foundation
 import Models
 import Networking
 import CoreKit
+import Persistence
 
 // MARK: - Superseded-state helpers (self-contained for this suite)
 
@@ -63,11 +64,8 @@ private func supersedeDefaults() -> UserDefaults {
     UserDefaults(suiteName: "com.chapterflow.test.\(UUID().uuidString)")!
 }
 
-private func promotedTier(_ tier: TierKey, from previous: TierKey) -> TierState {
-    TierState(
-        currentTier: tier, nextTier: nil, overallProgress: 0.3, metrics: nil,
-        recentlyPromoted: true, previousTier: previous
-    )
+private func promotedTier(_ tier: TierKey) -> TierState {
+    TierState(currentTier: tier, nextTier: TierNextProgress(name: .luminary))
 }
 
 // MARK: - Account A→B superseded-state proof
@@ -100,18 +98,21 @@ struct TierModelSupersededStateTests {
                 await releaseFirst.wait()
                 await log.recordFirstCancelled(Task.isCancelled)
                 firstReturned.fire()
-                return try JSONCoding.encoder.encode(
-                    TierResponse(tier: promotedTier(.analyst, from: .reader)))
+                return try JSONCoding.encoder.encode(TierResponse(tier: promotedTier(.analyst)))
             }
             // Account B resolves immediately.
-            return try JSONCoding.encoder.encode(
-                TierResponse(tier: promotedTier(.synthesizer, from: .analyst)))
+            return try JSONCoding.encoder.encode(TierResponse(tier: promotedTier(.synthesizer)))
         }
         let presenter = CelebrationPresenter()
+        // This account last celebrated `reader`, so its promotion to
+        // synthesizer is a real tier-up (the route has no promotion flag).
+        let store = KeyValueStore(defaults: defaults, keyPrefix: "account.b.")
+        try? store.set("reader", forKey: TierModel.celebratedTierKey(account: "b"))
         let sut = TierModel(
             repository: EngagementRepository(apiClient: client, modelContainer: nil),
             celebrationPresenter: presenter,
-            userDefaults: defaults
+            celebrationStore: store,
+            accountKey: "b"
         )
 
         sut.load()
@@ -130,7 +131,7 @@ struct TierModelSupersededStateTests {
         // B must remain the truth — A neither overwrote the tier nor fired its
         // promotion celebration.
         #expect(sut.currentTier == .synthesizer)
-        #expect(defaults.string(forKey: TierModel.celebratedTierKey) == "synthesizer")
+        #expect(store.value(String.self, forKey: TierModel.celebratedTierKey(account: "b")) == "synthesizer")
         if case .tierUp(let newTier, _) = presenter.currentEvent {
             #expect(newTier == "synthesizer", "Only account B's celebration may present")
         } else {

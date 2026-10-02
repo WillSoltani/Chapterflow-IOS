@@ -5,9 +5,12 @@ import CoreKit
 
 // MARK: - CommitmentsView
 
-/// Lists the user's active and completed if-then commitments.
+/// Lists the user's if-then commitments as the server lists them: active ones,
+/// the ones ready for a follow-up, and past ones, each past commitment shown
+/// with its own status (completed, skipped, expired, or unknown — never active).
 ///
-/// Presented from a chapter completion screen or the engagement tab.
+/// A commitment belongs to a chapter, so "new commitment" is offered only with
+/// a chapter context (the chapter sheet); from Profile the list is read-only.
 public struct CommitmentsView: View {
 
     private let model: CommitmentsModel
@@ -15,9 +18,15 @@ public struct CommitmentsView: View {
     @State private var selectedForReflection: Commitment?
     @State private var createContext: CreateContext?
 
-    public struct CreateContext {
-        let bookId: String
-        let chapterId: String
+    /// The chapter a new commitment is for.
+    public struct CreateContext: Equatable, Sendable {
+        public let bookId: String
+        public let chapterNumber: Int
+
+        public init(bookId: String, chapterNumber: Int) {
+            self.bookId = bookId
+            self.chapterNumber = chapterNumber
+        }
     }
 
     public init(model: CommitmentsModel, createContext: CreateContext? = nil) {
@@ -42,17 +51,21 @@ public struct CommitmentsView: View {
         #endif
         .background(Color.cfGroupedBackground.ignoresSafeArea())
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingCreate = true
-                } label: {
-                    Image(systemName: "plus")
-                        .accessibilityLabel("New commitment")
+            if createContext != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingCreate = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .accessibilityLabel("New commitment")
+                    }
                 }
             }
         }
         .sheet(isPresented: $showingCreate) {
-            CreateCommitmentView(model: model, context: createContext)
+            if let createContext {
+                CreateCommitmentView(model: model, context: createContext)
+            }
         }
         .sheet(item: $selectedForReflection) { commitment in
             CommitmentReflectionView(commitment: commitment, model: model)
@@ -75,6 +88,8 @@ public struct CommitmentsView: View {
 
     private func commitmentList(_ all: [Commitment]) -> some View {
         List {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                .listRowBackground(Color.clear)
             let overdue = model.overdueCommitments
             if !overdue.isEmpty {
                 Section("Ready for reflection") {
@@ -99,10 +114,10 @@ public struct CommitmentsView: View {
                 }
             }
 
-            let done = model.doneCommitments
-            if !done.isEmpty {
-                Section("Completed") {
-                    ForEach(done) { commitment in
+            let past = model.pastCommitments
+            if !past.isEmpty {
+                Section("Past") {
+                    ForEach(past) { commitment in
                         CommitmentRow(
                             commitment: commitment,
                             onReflect: nil
@@ -120,6 +135,8 @@ public struct CommitmentsView: View {
 
     private var emptyState: some View {
         VStack(spacing: .cfSpacing24) {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                .padding(.horizontal, .cfSpacing16)
             Spacer()
             Image(systemName: "checkmark.seal")
                 .font(.system(size: 56))
@@ -135,9 +152,11 @@ public struct CommitmentsView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, .cfSpacing32)
             }
-            Button("Add commitment") { showingCreate = true }
-                .buttonStyle(.borderedProminent)
-                .accessibilityLabel("Add a new commitment")
+            if createContext != nil {
+                Button("Add commitment") { showingCreate = true }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("Add a new commitment")
+            }
             Spacer()
         }
     }
@@ -175,16 +194,10 @@ struct CommitmentRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text("If \(commitment.ifStatement)")
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(2)
-                    Text("then \(commitment.thenStatement)")
-                        .font(.cfBody)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .lineLimit(2)
-                }
+                Text(commitment.plan)
+                    .font(.cfSubheadline)
+                    .foregroundStyle(Color.cfLabel)
+                    .lineLimit(3)
                 Spacer()
                 statusBadge
             }
@@ -214,34 +227,37 @@ struct CommitmentRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    @ViewBuilder
     private var statusBadge: some View {
-        Group {
-            switch commitment.status {
-            case .active:
-                Text(isOverdue ? "Due" : "Active")
-                    .font(.cfCaption2)
-                    .padding(.horizontal, .cfSpacing8)
-                    .padding(.vertical, .cfSpacing4)
-                    .background(isOverdue ? Color.orange.opacity(0.15) : Color.cfAccent.opacity(0.12))
-                    .foregroundStyle(isOverdue ? Color.orange : Color.cfAccent)
-                    .clipShape(Capsule())
-            case .done:
-                Text("Done")
-                    .font(.cfCaption2)
-                    .padding(.horizontal, .cfSpacing8)
-                    .padding(.vertical, .cfSpacing4)
-                    .background(Color.green.opacity(0.12))
-                    .foregroundStyle(Color.green)
-                    .clipShape(Capsule())
-            case .unknown:
-                EmptyView()
-            }
+        switch commitment.status {
+        case .active:
+            badge(isOverdue ? Text("Due") : Text("Active"), tint: isOverdue ? Color.orange : Color.cfAccent)
+        case .done:
+            badge(Text("Done"), tint: Color.green)
+        case .skipped:
+            badge(Text("Skipped"), tint: Color.cfSecondaryLabel)
+        case .expired:
+            badge(Text("Expired"), tint: Color.cfSecondaryLabel)
+        case .unknown:
+            // A status this version does not know: say so, never "active".
+            badge(Text("Unknown status"), tint: Color.cfTertiaryLabel)
         }
     }
 
+    private func badge(_ label: Text, tint: Color) -> some View {
+        label
+            .font(.cfCaption2)
+            .padding(.horizontal, .cfSpacing8)
+            .padding(.vertical, .cfSpacing4)
+            .background(tint.opacity(0.12))
+            .foregroundStyle(tint)
+            .clipShape(Capsule())
+    }
+
     private var followUpLabel: String {
-        if commitment.status == .done {
-            return "Completed"
+        if commitment.status != .active {
+            // Past: the server's follow-up date, no relative countdown.
+            return commitment.followUpDate.formatted(date: .abbreviated, time: .omitted)
         }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full

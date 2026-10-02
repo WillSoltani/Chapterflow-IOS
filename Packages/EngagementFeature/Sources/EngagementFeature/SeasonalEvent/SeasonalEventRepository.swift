@@ -10,10 +10,13 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "sea
 
 /// The data layer for seasonal events.
 ///
-/// Exposes the three event endpoints:
-/// - `GET /book/events/active`
-/// - `POST /book/me/events/{id}/join`
-/// - `GET|POST /book/me/events/{id}/progress`
+/// Exposes the three deployed event routes:
+/// - `GET /book/events/active` → `{events:[definition & {participation?}]}`
+/// - `POST /book/me/events/{id}/join` → `{participation, isNew}`
+/// - `GET /book/me/events/{id}/progress` → `{progress}`, 404 `not_joined`
+///
+/// There is no progress POST: the server records event chapters itself
+/// (OD-07), so the client only reads progress.
 ///
 /// The repository stores the **server time offset** captured from the HTTP
 /// `Date` response header when the active event is fetched. Callers use
@@ -36,7 +39,7 @@ public actor SeasonalEventRepository {
     }
 
     private var memEvent: MemEntry<SeasonalEvent?>?
-    private var memProgress: MemEntry<EventProgress>?
+    private var memProgress: [String: MemEntry<EventProgress?>] = [:]
 
     private let eventTTL: TimeInterval = 5 * 60
     private let progressTTL: TimeInterval = 2 * 60
@@ -57,72 +60,76 @@ public actor SeasonalEventRepository {
 
     // MARK: - Fetch active event
 
-    /// Returns the currently active event, or `nil` if none is running.
+    /// Returns the currently active event (`nil` when the server says none is
+    /// running), with how fresh it is (invariant 15): a TTL hit is `isFromCache`
+    /// with the time the server answered.
     ///
     /// Caches the result for `eventTTL`. Also captures the server time offset
     /// from the HTTP `Date` header so the model can display server-accurate countdowns.
-    public func fetchActiveEvent(forceRefresh: Bool = false) async throws -> SeasonalEvent? {
+    public func fetchActiveEvent(forceRefresh: Bool = false) async throws -> EngagementRead<SeasonalEvent?> {
         if !forceRefresh, let entry = memEvent, !entry.isStale(ttl: eventTTL) {
-            return entry.value
+            return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
         }
         let (resp, serverDate): (ActiveEventResponse, Date?) = try await apiClient.sendWithServerDate(
             Endpoints.getActiveEvent()
         )
         let event = resp.event
-        memEvent = MemEntry(value: event, storedAt: Date())
+        let answeredAt = Date()
+        memEvent = MemEntry(value: event, storedAt: answeredAt)
+        if let event {
+            memProgress[event.eventId] = MemEntry(value: event.participation, storedAt: answeredAt)
+        }
         // Compute offset from the server's claimed current time vs device time.
         if let serverDate {
             serverTimeOffset = serverDate.timeIntervalSinceReferenceDate - Date().timeIntervalSinceReferenceDate
         }
-        return event
+        return EngagementRead(value: event, fetchedAt: answeredAt, isFromCache: false)
     }
 
     // MARK: - Join event
 
-    /// Joins the event with the given id.
-    /// Updates the cached event to reflect `hasJoined = true` optimistically
-    /// (the server is the authority on completion / progress).
-    public func joinEvent(eventId: String) async throws {
+    /// Joins the event and returns the server's participation item
+    /// (`isNew == false` when the user had already joined).
+    @discardableResult
+    public func joinEvent(eventId: String) async throws -> JoinEventResponse {
         let endpoint = try Endpoints.joinEvent(eventId: eventId)
         let resp: JoinEventResponse = try await apiClient.send(endpoint)
-        // Update cached event from the response if available.
-        if let updatedEvent = resp.event {
-            memEvent = MemEntry(value: updatedEvent, storedAt: Date())
-        }
-        // Cache initial progress if the server returned it.
-        if let updatedProgress = resp.progress {
-            memProgress = MemEntry(value: updatedProgress, storedAt: Date())
-        }
+        memProgress[eventId] = MemEntry(value: resp.participation, storedAt: Date())
+        // The cached event no longer says "not joined": drop it so the next read
+        // asks the server.
+        memEvent = nil
+        return resp
     }
 
     // MARK: - Event progress
 
-    /// Fetches the user's progress for the given event.
-    public func fetchEventProgress(eventId: String, forceRefresh: Bool = false) async throws -> EventProgress {
-        if !forceRefresh, let entry = memProgress, !entry.isStale(ttl: progressTTL) {
-            return entry.value
+    /// The user's participation in the event, or `nil` when the server answers
+    /// 404 `not_joined` (the route's only 404, `progress/route.ts:20-22`), with
+    /// how fresh it is: a TTL hit is `isFromCache` with the time it was answered.
+    public func fetchEventProgress(
+        eventId: String,
+        forceRefresh: Bool = false
+    ) async throws -> EngagementRead<EventProgress?> {
+        if !forceRefresh, let entry = memProgress[eventId], !entry.isStale(ttl: progressTTL) {
+            return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
         }
-        let resp: EventProgressResponse = try await apiClient.send(Endpoints.getEventProgress(eventId: eventId))
-        let progress = resp.progress
-        memProgress = MemEntry(value: progress, storedAt: Date())
-        return progress
-    }
-
-    /// Posts a chapter-complete event to the server and returns updated progress.
-    ///
-    /// Call this after the server confirms a chapter was completed (not client-side).
-    public func postEventProgress(eventId: String) async throws -> EventProgress {
-        let endpoint = try Endpoints.postEventProgress(eventId: eventId)
-        let resp: EventProgressResponse = try await apiClient.send(endpoint)
-        let progress = resp.progress
-        memProgress = MemEntry(value: progress, storedAt: Date())
-        return progress
+        do {
+            let resp: EventProgressResponse = try await apiClient.send(Endpoints.getEventProgress(eventId: eventId))
+            let answeredAt = Date()
+            memProgress[eventId] = MemEntry(value: resp.progress, storedAt: answeredAt)
+            return EngagementRead(value: resp.progress, fetchedAt: answeredAt, isFromCache: false)
+        } catch AppError.notFound {
+            let answeredAt = Date()
+            memProgress[eventId] = MemEntry(value: nil, storedAt: answeredAt)
+            log.debug("Event progress: not joined")
+            return EngagementRead(value: nil, fetchedAt: answeredAt, isFromCache: false)
+        }
     }
 
     // MARK: - Cache invalidation
 
     public func invalidateAll() {
         memEvent = nil
-        memProgress = nil
+        memProgress.removeAll()
     }
 }

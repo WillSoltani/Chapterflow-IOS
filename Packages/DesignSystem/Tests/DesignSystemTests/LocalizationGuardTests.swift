@@ -366,9 +366,7 @@ extension LocalizationGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysListView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookStateViews.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift": 1,
-        "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift": 1,
-        "Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakModel.swift": 1,
         "Packages/NotificationsFeature/Sources/NotificationsFeature/LocalSchedulerStatusView.swift": 1,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReadingProgressBar.swift": 1,
         // W2-PAYWALL moved the subscription section (and this site) out of
@@ -404,8 +402,6 @@ extension LocalizationGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenarioDetailView.swift": 3,
         "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenarioRow.swift": 3,
         "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenarioStatusBadge.swift": 2,
-        "Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierExplainerView.swift": 12,
-        "Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierView.swift": 1,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift": 5,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ChapterRowView.swift": 2,
         "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationRowView.swift": 1,
@@ -472,7 +468,6 @@ extension LocalizationGuardTests {
         "%lld Badge%@ Earned",                     // PublicProfileView:285
         "%lld book%@",                             // CategoryCoverageChart:64
         "%lld result%@",                           // NotebookView:149
-        "%lld submission%@ will sync when online", // ScenariosView:161
         // Not a plural: ProgressRingWidget:117 appends a " ✓" marker onto the
         // unit word. Same defect shape — a word with a hole in it — and it is
         // held here rather than fixed only because of the 20-file ceiling.

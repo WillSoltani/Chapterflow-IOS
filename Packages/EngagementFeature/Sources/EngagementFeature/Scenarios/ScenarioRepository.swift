@@ -14,11 +14,14 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "sce
 ///
 /// Endpoints:
 /// - `GET  /book/me/books/{bookId}/chapters/{n}/scenarios`
-/// - `POST /book/me/books/{bookId}/chapters/{n}/scenarios`
+/// - `POST /book/me/books/{bookId}/chapters/{n}/scenarios` → `{submission, points}`
 ///
-/// Offline submissions are queued in the SwiftData outbox (`PendingScenarioUpload`)
-/// and synced on reconnect. Status and points are server-authoritative — never
-/// granted client-side.
+/// A submission is sent once and never queued (CL-109): no production path
+/// writes a `PendingScenarioUpload` and no `local-` placeholder is ever shown as
+/// submitted. A POST that cannot reach the server throws, and the caller keeps
+/// the draft. Status and points are server-authoritative — never granted
+/// client-side. ``syncPendingUploads()`` is an inert drainer kept for rows an
+/// older build may have written; their schema is W5-SYNC-RESILIENCE's.
 public actor ScenarioRepository {
 
     // MARK: Dependencies
@@ -28,7 +31,8 @@ public actor ScenarioRepository {
 
     // MARK: In-memory cache (keyed by "bookId/chapterNumber")
 
-    private var memCache: [String: ScenariosResponse] = [:]
+    /// Each chapter's list as the server last answered it, with that time.
+    private var memCache: [String: (response: ScenariosResponse, fetchedAt: Date)] = [:]
 
     // MARK: Init
 
@@ -39,57 +43,94 @@ public actor ScenarioRepository {
 
     // MARK: - Public: Fetch
 
-    /// Fetches the user's and (if exposed) community scenarios for a chapter.
+    /// Fetches the user's and community scenarios for a chapter, with how
+    /// fresh they are (invariant 15).
     ///
-    /// Falls back to in-memory cache when offline; throws `.offline` only when no
-    /// cached data exists.
+    /// A cache hit, or the in-memory copy served when offline, is `isFromCache`
+    /// with the time the server answered (never re-stamped); `.offline` is
+    /// thrown only when no copy exists.
     public func fetchScenarios(
         bookId: String,
         chapterNumber: Int,
         forceRefresh: Bool = false
-    ) async throws -> ScenariosResponse {
+    ) async throws -> EngagementRead<ScenariosResponse> {
         let key = cacheKey(bookId: bookId, chapterNumber: chapterNumber)
         if !forceRefresh, let cached = memCache[key] {
-            return cached
+            return EngagementRead(value: cached.response, fetchedAt: cached.fetchedAt, isFromCache: true)
         }
         do {
             let resp: ScenariosResponse = try await apiClient.send(
                 Endpoints.getScenarios(bookId: bookId, chapterNumber: chapterNumber)
             )
-            let merged = mergeWithPendingLocals(serverResp: resp, bookId: bookId, chapterNumber: chapterNumber)
-            memCache[key] = merged
-            return merged
+            let answeredAt = Date()
+            memCache[key] = (resp, answeredAt)
+            return EngagementRead(value: resp, fetchedAt: answeredAt, isFromCache: false)
         } catch AppError.offline {
-            if let cached = memCache[key] { return cached }
+            if let cached = memCache[key] {
+                return EngagementRead(value: cached.response, fetchedAt: cached.fetchedAt, isFromCache: true)
+            }
             throw AppError.offline
         }
     }
 
     // MARK: - Public: Submit
 
-    /// Submits a new scenario for a chapter.
+    /// Submits a new scenario for a chapter, once. Never retried automatically:
+    /// every accepted POST spends a daily slot and an AI moderation call.
     ///
-    /// - On success: returns the server-authoritative `UserScenario` (pending status).
-    /// - Offline: enqueues the submission in the SwiftData outbox and returns a local
-    ///   placeholder. Status is always `.pending`; points are never granted locally.
+    /// - Returns: ``ScenarioSubmitResult/accepted(_:)`` with the server's
+    ///   submission, or ``ScenarioSubmitResult/acceptedDetailsUnavailable`` when
+    ///   the server answered 2xx with a body this client cannot read (the
+    ///   submission IS recorded; the caller refetches to show it).
+    /// - Throws: `.offline` (the outcome is unknown: it may or may not have
+    ///   reached the server) and every other failure. Nothing is queued.
     public func submitScenario(
         bookId: String,
         chapterNumber: Int,
-        body: ScenarioPostBody,
-        scope: ScenarioScope
-    ) async throws -> UserScenario {
+        body: ScenarioPostBody
+    ) async throws -> ScenarioSubmitResult {
         let endpoint = try Endpoints.postScenario(bookId: bookId, chapterNumber: chapterNumber, body: body)
         do {
             let resp: ScenarioResponse = try await apiClient.send(endpoint)
-            let created = resp.scenario
-            upsertMemory(created, bookId: bookId, chapterNumber: chapterNumber)
-            return created
-        } catch AppError.offline {
-            let local = makeLocalScenario(bookId: bookId, chapterNumber: chapterNumber, body: body, scope: scope)
-            upsertMemory(local, bookId: bookId, chapterNumber: chapterNumber)
-            enqueueUpload(local: local, endpoint: endpoint)
-            return local
+            upsertMemory(resp.submission, bookId: bookId, chapterNumber: chapterNumber)
+            return .accepted(resp.submission)
+        } catch AppError.decoding {
+            // A 2xx whose body did not decode: accepted. Drop the cached list so
+            // the next read shows the server's record.
+            invalidate(bookId: bookId, chapterNumber: chapterNumber)
+            log.warning("Scenario submit accepted; response body did not decode")
+            return .acceptedDetailsUnavailable
         }
+    }
+
+    /// The submission the server lists for an earlier send of this draft whose
+    /// outcome was unknown, read fresh — or `nil` when it lists none, so the
+    /// draft must still be sent.
+    ///
+    /// The title must match, and the submission must be one the unconfirmed
+    /// send could have created: not among `priorSubmissionIds` (the
+    /// submissions listed before that send), or, when no list had been read
+    /// before it, created at or after `sentAt`. An older submission that only
+    /// shares the title never stands in for the new draft. Among the
+    /// candidates, one whose text matches is preferred: the server rewrites
+    /// "you"/"your" in the scenario text (`normalizeScenarioPerspective`,
+    /// route.ts:59-75), so text is a tie-breaker, not a requirement.
+    public func serverHasSubmission(
+        matching body: ScenarioPostBody,
+        sentAt: Date,
+        priorSubmissionIds: Set<String>?,
+        bookId: String,
+        chapterNumber: Int
+    ) async throws -> UserScenario? {
+        let fresh = try await fetchScenarios(bookId: bookId, chapterNumber: chapterNumber, forceRefresh: true).value
+        let title = body.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = body.scenario.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidates = fresh.scenarios.filter { submission in
+            guard submission.title == title else { return false }
+            if let priorSubmissionIds { return !priorSubmissionIds.contains(submission.id) }
+            return submission.createdAt >= sentAt
+        }
+        return candidates.first { $0.scenario == text } ?? candidates.first
     }
 
     // MARK: - Public: Sync outbox
@@ -119,11 +160,10 @@ public actor ScenarioRepository {
                 let resp: ScenarioResponse = try await apiClient.send(endpoint)
                 // Replace local placeholder with server record
                 let key = cacheKey(bookId: ticket.bookId, chapterNumber: ticket.chapterNumber)
-                if var cached = memCache[key] {
-                    var list = cached.scenarios.filter { $0.id != ticket.localScenarioId }
-                    list.insert(resp.scenario, at: 0)
-                    cached = ScenariosResponse(scenarios: list, community: cached.community)
-                    memCache[key] = cached
+                if let cached = memCache[key] {
+                    var list = cached.response.scenarios.filter { $0.id != ticket.localScenarioId }
+                    list.insert(resp.submission, at: 0)
+                    memCache[key] = (ScenariosResponse(scenarios: list, community: cached.response.community), cached.fetchedAt)
                 }
                 ctx.delete(ticket)
                 log.info("Scenario outbox sync succeeded: \(ticket.localScenarioId)")
@@ -138,15 +178,6 @@ public actor ScenarioRepository {
             }
         }
         try? ctx.save()
-    }
-
-    // MARK: - Public: Pending count
-
-    /// Number of scenario submissions still queued in the offline outbox.
-    public func pendingUploadCount() -> Int {
-        guard let container = modelContainer else { return 0 }
-        let ctx = ModelContext(container)
-        return (try? ctx.fetchCount(FetchDescriptor<PendingScenarioUpload>())) ?? 0
     }
 
     // MARK: - Cache invalidation
@@ -165,69 +196,28 @@ public actor ScenarioRepository {
         "\(bookId)/\(chapterNumber)"
     }
 
+    /// Adds the server's submission to a list the server already answered,
+    /// keeping that list's time. With no answered list nothing is cached: a
+    /// list holding only this submission is not the server's list.
     private func upsertMemory(_ scenario: UserScenario, bookId: String, chapterNumber: Int) {
         let key = cacheKey(bookId: bookId, chapterNumber: chapterNumber)
-        var resp = memCache[key] ?? ScenariosResponse(scenarios: [], community: [])
-        var list = resp.scenarios
+        guard let cached = memCache[key] else { return }
+        var list = cached.response.scenarios
         if let idx = list.firstIndex(where: { $0.id == scenario.id }) {
             list[idx] = scenario
         } else {
             list.insert(scenario, at: 0)
         }
-        memCache[key] = ScenariosResponse(scenarios: list, community: resp.community)
+        memCache[key] = (ScenariosResponse(scenarios: list, community: cached.response.community), cached.fetchedAt)
     }
+}
 
-    private func mergeWithPendingLocals(
-        serverResp: ScenariosResponse,
-        bookId: String,
-        chapterNumber: Int
-    ) -> ScenariosResponse {
-        let key = cacheKey(bookId: bookId, chapterNumber: chapterNumber)
-        let localPending = (memCache[key]?.scenarios ?? []).filter { $0.id.hasPrefix("local-") }
-        let serverIds = Set(serverResp.scenarios.map(\.id))
-        let stillPending = localPending.filter { !serverIds.contains($0.id) }
-        let merged = stillPending + serverResp.scenarios
-        return ScenariosResponse(scenarios: merged, community: serverResp.community)
-    }
+// MARK: - ScenarioSubmitResult
 
-    private func makeLocalScenario(
-        bookId: String,
-        chapterNumber: Int,
-        body: ScenarioPostBody,
-        scope: ScenarioScope
-    ) -> UserScenario {
-        UserScenario(
-            id: "local-\(UUID().uuidString)",
-            bookId: bookId,
-            chapterNumber: chapterNumber,
-            title: body.title,
-            scenario: body.scenario,
-            whatToDo: body.whatToDo,
-            whyItMatters: body.whyItMatters,
-            scope: scope,
-            status: .pending,
-            pointsAwarded: nil,
-            createdAt: Date()
-        )
-    }
-
-    private func enqueueUpload(local: UserScenario, endpoint: Endpoint) {
-        guard let container = modelContainer,
-              let body = endpoint.httpBody,
-              let json = String(data: body, encoding: .utf8) else { return }
-        let ticket = PendingScenarioUpload(
-            localScenarioId: local.id,
-            bookId: local.bookId,
-            chapterNumber: local.chapterNumber,
-            requestJSON: json
-        )
-        let ctx = ModelContext(container)
-        ctx.insert(ticket)
-        do {
-            try ctx.save()
-            log.info("Queued offline scenario submission: \(local.id)")
-        } catch {
-            log.warning("Failed to persist scenario outbox ticket: \(error)")
-        }
-    }
+/// What a scenario POST that reached the server produced.
+public enum ScenarioSubmitResult: Equatable, Sendable {
+    /// The server's `submission` (status pending/approved/rejected).
+    case accepted(UserScenario)
+    /// 2xx, but the body could not be read: submitted, details unavailable.
+    case acceptedDetailsUnavailable
 }

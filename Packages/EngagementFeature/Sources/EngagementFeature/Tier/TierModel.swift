@@ -2,14 +2,25 @@ import Foundation
 import Observation
 import CoreKit
 import Models
+import Persistence
 
 // MARK: - TierModel
 
 /// View model for the tier screen.
 ///
-/// Loads tier data from ``EngagementRepository``, detects promotions, and fires a
-/// one-per-tier ``CelebrationEvent/tierUp(newTier:previousTier:)`` through the shared
-/// ``CelebrationPresenter`` — never competing confetti.
+/// Shows exactly what `GET /book/me/tier` sent: the current tier, the
+/// per-metric progress toward the next one and the server's ladder. It never
+/// shows a tier before the first successful load (or after a failed one), and
+/// never an overall-progress fraction the server did not send.
+///
+/// ### Celebrations (invariant 26)
+/// The route carries no promotion flag, so a promotion is derived by comparing
+/// the loaded tier against THIS account's last celebrated tier, kept in the
+/// account's own ``KeyValueStore`` under an account key — never a process-wide
+/// `UserDefaults.standard` key, which let one account's celebration suppress
+/// another's. A tier-up goes through the session's ``CelebrationPresenter``.
+/// The first tier an account is ever seen at is recorded without a
+/// celebration: nothing was measured below it.
 @Observable
 @MainActor
 public final class TierModel {
@@ -26,6 +37,10 @@ public final class TierModel {
 
     public private(set) var loadState: LoadState = .loading
     public private(set) var isRefreshing = false
+    /// How fresh the loaded tier is (CL-111).
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded tier stays.
+    public private(set) var refreshFailure: AppError?
     /// Controls the tier explainer sheet.
     public var showExplainer = false
 
@@ -33,33 +48,44 @@ public final class TierModel {
 
     private let repository: EngagementRepository
     private let celebrationPresenter: CelebrationPresenter
-    private let userDefaults: UserDefaults
-
-    // MARK: - Internal
+    private let celebrationStore: KeyValueStore?
+    private let accountKey: String?
 
     private let loadSlot = TaskSlot()
 
-    // MARK: - Constants
-
-    /// UserDefaults key tracking the highest tier we've already celebrated.
-    static let celebratedTierKey = "com.chapterflow.tier.celebratedTier"
+    /// The key the last celebrated tier is stored under, inside the account's store.
+    static func celebratedTierKey(account: String) -> String {
+        "engagement.tier.celebrated.\(account)"
+    }
 
     // MARK: - Init
 
+    /// - Parameters:
+    ///   - celebrationStore: this account's key-value store. Without one (and
+    ///     an `accountKey`) no tier-up is ever celebrated: there is no honest
+    ///     answer to "has THIS account seen this tier?".
+    ///   - accountKey: the signed-in account's identifier.
     public init(
         repository: EngagementRepository,
         celebrationPresenter: CelebrationPresenter,
-        userDefaults: UserDefaults = .standard
+        celebrationStore: KeyValueStore? = nil,
+        accountKey: String? = nil
     ) {
         self.repository = repository
         self.celebrationPresenter = celebrationPresenter
-        self.userDefaults = userDefaults
+        self.celebrationStore = celebrationStore
+        self.accountKey = accountKey
     }
+
     // MARK: - Intents
 
+    /// Called on appear and by "Try Again". No-op while loaded.
     public func load() {
-        guard case .loading = loadState else { return }
-        beginLoad()
+        if case .loaded = loadState { return }
+        loadState = .loading
+        loadSlot.start { [weak self] in
+            await self?.performFetch(forceRefresh: false)
+        }
     }
 
     public func refresh() async {
@@ -70,89 +96,78 @@ public final class TierModel {
 
     // MARK: - Derived state
 
-    /// The current tier, or `.reader` when no data is loaded yet.
-    public var currentTier: TierKey {
-        guard case .loaded(let state) = loadState else { return .reader }
+    /// The user's tier as the server last stated it, or `nil` before the first
+    /// successful load and after a failed one. Never a `.reader` default.
+    public var currentTier: TierKey? {
+        guard case .loaded(let state) = loadState else { return nil }
         return state.currentTier
     }
 
-    /// Overall 0–1 progress fraction to the next tier.
-    public var overallProgress: Double {
-        guard case .loaded(let state) = loadState else { return 0 }
-        return state.overallProgress
+    /// The server's per-metric progress toward the next tier, when it sent one.
+    public var nextTier: TierNextProgress? {
+        guard case .loaded(let state) = loadState else { return nil }
+        return state.nextTier
     }
 
-    /// Progress fraction (0–1) for loops-completed metric.
-    public var loopsProgress: Double {
-        guard case .loaded(let state) = loadState,
-              let m = state.metrics,
-              let target = m.loopsTarget, target > 0 else { return 0 }
-        return min(1.0, Double(m.loopsCompleted) / Double(target))
+    /// `true` only when the server said the user is at the top tier.
+    public var isTopTier: Bool {
+        guard case .loaded(let state) = loadState else { return false }
+        return state.isTopTier
     }
 
-    /// Progress fraction (0–1) for the average quiz score metric.
-    public var quizScoreProgress: Double {
-        guard case .loaded(let state) = loadState,
-              let m = state.metrics,
-              let target = m.quizScoreTarget, target > 0 else { return 0 }
-        return min(1.0, m.averageQuizScore / target)
-    }
+    /// The server's loops percentage as a 0–1 fraction, or `nil` when unsent.
+    public var loopsFraction: Double? { nextTier?.loopsPercent.map(Self.fraction) }
 
-    /// Progress fraction (0–1) for categories-explored metric.
-    public var categoriesProgress: Double {
-        guard case .loaded(let state) = loadState,
-              let m = state.metrics,
-              let target = m.categoriesTarget, target > 0 else { return 0 }
-        return min(1.0, Double(m.categoriesExplored) / Double(target))
+    /// The server's categories percentage as a 0–1 fraction, or `nil` when unsent.
+    public var categoriesFraction: Double? { nextTier?.categoriesPercent.map(Self.fraction) }
+
+    private static func fraction(_ percent: Int) -> Double {
+        min(1, max(0, Double(percent) / 100))
     }
 
     // MARK: - Private load
 
-    private func beginLoad() {
-        loadSlot.start { [weak self] in
-            await self?.performFetch(forceRefresh: false)
-        }
-    }
-
     private func performFetch(forceRefresh: Bool) async {
         do {
-            let tierState = try await repository.fetchTier(forceRefresh: forceRefresh)
+            let read = try await repository.readTier(forceRefresh: forceRefresh)
             // Superseded-state guard: a re-trigger / account switch cancels this
-            // task via `loadSlot`. If the fetch still resolved (e.g. served from
-            // cache without throwing), a cancelled task must not publish stale
-            // tier state or fire a stale promotion celebration.
+            // task via `loadSlot`. A cancelled task must not publish stale tier
+            // state or fire a stale promotion celebration.
             guard !Task.isCancelled else { return }
-            checkAndFireCelebration(tierState)
-            loadState = .loaded(tierState)
-        } catch let appErr as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(appErr)
+            loadState = .loaded(read.value)
+            freshness = read.freshness
+            refreshFailure = nil
+            celebrateIfPromoted(read.value.currentTier)
+        } catch is CancellationError {
+            return
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            guard !Task.isCancelled else { return }
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError)
+            }
         }
     }
 
-    // MARK: - Celebration guard (once per tier level)
+    // MARK: - Celebration guard (per account, once per tier)
 
-    /// Fires `.tierUp` at most once per tier level.
-    ///
-    /// The server's `recentlyPromoted` flag is the primary signal. We also guard
-    /// using `UserDefaults` so that app restarts don't replay the same celebration.
-    private func checkAndFireCelebration(_ state: TierState) {
-        guard state.recentlyPromoted == true else { return }
-
-        let newTierRaw = state.currentTier.rawValue
-        let alreadyCelebrated = userDefaults.string(forKey: Self.celebratedTierKey)
-        guard alreadyCelebrated != newTierRaw else { return }
-
-        userDefaults.set(newTierRaw, forKey: Self.celebratedTierKey)
-
-        // Haptic is owned by the celebration layer (CelebrationView →
-        // DesignSystem `Haptics.milestone`); the model no longer touches
-        // UIKit feedback generators directly.
-        let previousRaw = state.previousTier?.rawValue
-        celebrationPresenter.enqueue(.tierUp(newTier: newTierRaw, previousTier: previousRaw))
+    private func celebrateIfPromoted(_ tier: TierKey) {
+        guard let celebrationStore, let accountKey, tier.rank != Int.max else { return }
+        let key = Self.celebratedTierKey(account: accountKey)
+        guard let lastRaw = celebrationStore.value(String.self, forKey: key) else {
+            // First sight of this account's tier: record it, celebrate nothing.
+            try? celebrationStore.set(tier.rawValue, forKey: key)
+            return
+        }
+        let last = TierKey(rawValue: lastRaw)
+        guard tier.rank > last.rank || last.rank == Int.max else { return }
+        try? celebrationStore.set(tier.rawValue, forKey: key)
+        guard last.rank != Int.max else { return }
+        // The haptic is owned by the celebration layer (CelebrationView).
+        celebrationPresenter.enqueue(.tierUp(newTier: tier.rawValue, previousTier: last.rawValue))
         celebrationPresenter.present()
     }
 }

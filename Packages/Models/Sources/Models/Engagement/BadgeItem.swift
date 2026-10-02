@@ -1,6 +1,14 @@
-/// An achievement badge earned (or earnable) by the user.
+/// An achievement badge the user has earned.
 ///
-/// Returned within `GET /book/me/badges`.
+/// ## Deployed shape (authority: backend `ef6f6a7ee`)
+/// `GET /book/me/badges` (`me/badges/route.ts:29-36`, rows from
+/// `_lib/book-metrics-repo.ts:161-187`) returns ONLY earned award records,
+/// `{awards: [{userId, badgeId, earnedAt, updatedAt, tier?}]}`: no name, no
+/// description, no category, and no progress or target. Only `badgeId` is
+/// required. A name the body does not carry is ``genericName``, never the raw
+/// `badgeId`; the EngagementFeature catalog (generated from the backend's
+/// badge definitions) names known ids. No badge carries progress or a target,
+/// because the server sends none.
 public struct BadgeItem: Codable, Sendable, Identifiable {
     public let badgeId: String
     public let name: String
@@ -9,12 +17,11 @@ public struct BadgeItem: Codable, Sendable, Identifiable {
     public let isEarned: Bool
     public let earnedAt: String?
     public let icon: String?
-    /// Current progress toward earning the badge (server-optional).
-    public let progress: Int?
-    /// Target value required to earn the badge (server-optional).
-    public let target: Int?
 
     public var id: String { badgeId }
+
+    /// The label a badge gets when nothing names it. Never the raw id.
+    public static let genericName = "Achievement"
 
     public init(
         badgeId: String,
@@ -23,9 +30,7 @@ public struct BadgeItem: Codable, Sendable, Identifiable {
         category: String,
         isEarned: Bool,
         earnedAt: String?,
-        icon: String?,
-        progress: Int? = nil,
-        target: Int? = nil
+        icon: String?
     ) {
         self.badgeId = badgeId
         self.name = name
@@ -34,38 +39,36 @@ public struct BadgeItem: Codable, Sendable, Identifiable {
         self.isEarned = isEarned
         self.earnedAt = earnedAt
         self.icon = icon
-        self.progress = progress
-        self.target = target
     }
-
-    /// 0–1 fraction toward earning the badge; `nil` when progress data is absent.
-    public var progressFraction: Double? {
-        guard let p = progress, let t = target, t > 0 else { return nil }
-        return min(1.0, Double(p) / Double(t))
-    }
-
-    // MARK: - Wire-shape tolerance (contract reconciliation)
-    // The deployed /book/me/badges returns EARNED award records
-    // ({badgeId, earnedAt, tier?…}) without name/description/category. Only
-    // `badgeId` is required; display fields default (name falls back to the
-    // id) and `isEarned` is inferred from `earnedAt` when absent.
 
     private enum WireKeys: String, CodingKey {
         case badgeId, name, description, category
-        case isEarned, earnedAt, icon, progress, target
+        case isEarned, earnedAt, icon
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         badgeId = try c.decodeRequiredFirst(String.self, keys: [.badgeId])
-        name = c.decodeFirst(String.self, keys: [.name]) ?? badgeId
+        let sentName = c.decodeFirst(String.self, keys: [.name])
+        name = sentName.flatMap { $0.isEmpty ? nil : $0 } ?? Self.genericName
         description = c.decodeFirst(String.self, keys: [.description]) ?? ""
         category = c.decodeFirst(String.self, keys: [.category]) ?? "achievement"
         earnedAt = c.decodeFirst(String.self, keys: [.earnedAt])
+        // An award record IS an earned badge; `earnedAt` may be "" when the
+        // stored row lacked it (`book-metrics-repo.ts:180`).
         isEarned = c.decodeFirst(Bool.self, keys: [.isEarned]) ?? (earnedAt != nil)
         icon = c.decodeFirst(String.self, keys: [.icon])
-        progress = c.decodeFirst(Int.self, keys: [.progress])
-        target = c.decodeFirst(Int.self, keys: [.target])
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: WireKeys.self)
+        try c.encode(badgeId, forKey: .badgeId)
+        try c.encode(name, forKey: .name)
+        try c.encode(description, forKey: .description)
+        try c.encode(category, forKey: .category)
+        try c.encode(isEarned, forKey: .isEarned)
+        try c.encodeIfPresent(earnedAt, forKey: .earnedAt)
+        try c.encodeIfPresent(icon, forKey: .icon)
     }
 }
 
@@ -74,8 +77,10 @@ public struct BadgeItem: Codable, Sendable, Identifiable {
 /// while the rest of the collection survives.
 ///
 /// ## Wire-shape tolerance (contract reconciliation)
-/// The deployed route keys the list `awards`; the canonical shape is `badges`.
-/// Both decode; encoding stays canonical.
+/// The deployed route keys the list `awards`; the canonical cache shape is
+/// `badges`. Both decode; encoding stays canonical. A body with NEITHER key is
+/// a decode failure: the server did not say which badges were earned, and an
+/// empty list would claim it said "none".
 public struct BadgesResponse: Codable, Sendable {
     public let badges: [BadgeItem]
 
@@ -89,10 +94,8 @@ public struct BadgesResponse: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if container.contains(.badges) {
             self.badges = try container.decodeLossy(BadgeItem.self, forKey: .badges)
-        } else if container.contains(.awards) {
-            self.badges = try container.decodeLossy(BadgeItem.self, forKey: .awards)
         } else {
-            self.badges = []
+            self.badges = try container.decodeLossy(BadgeItem.self, forKey: .awards)
         }
     }
 

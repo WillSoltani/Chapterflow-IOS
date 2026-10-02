@@ -4,6 +4,8 @@ import Foundation
 import LibraryFeature
 import Models
 import Persistence
+import SocialFeature
+import SwiftUI
 import Testing
 @testable import AppFeature
 
@@ -94,20 +96,25 @@ struct AppModelTests {
         #expect(model.showPaywall)
     }
 
-    @Test("journey URL retains the safe Home fallback")
-    func journeyURLRoutesToHome() async throws {
+    // CL-057: these two pinned the defect (a bare tab switch to Home). A
+    // journey link opens that journey's detail; an event link opens the
+    // running event, both on the Profile stack (EngagementRoutingTests).
+    @Test("journey URL opens that journey's detail on Profile")
+    func journeyURLOpensJourneyDetail() async throws {
         let (model, _) = try await makeActiveRouteModel()
         model.selectedTab = .library
         model.handle(url: URL(string: "chapterflow://journey/j-summer")!)
-        #expect(model.selectedTab == .home)
+        #expect(model.selectedTab == .profile)
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.journey(id: "j-summer")]))
     }
 
-    @Test("event URL retains the safe Home fallback")
-    func eventURLRoutesToHome() async throws {
+    @Test("event URL opens the running event on Profile")
+    func eventURLOpensTheEvent() async throws {
         let (model, _) = try await makeActiveRouteModel()
         model.selectedTab = .library
         model.handle(url: URL(string: "chapterflow://event/ev-nov")!)
-        #expect(model.selectedTab == .home)
+        #expect(model.selectedTab == .profile)
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.seasonalEvent]))
     }
 
     @Test("unrecognised chapterflow path leaves state unchanged")
@@ -498,6 +505,11 @@ private struct NavigationConsumptionSnapshot: Equatable {
 @MainActor
 private func assertConsumed(_ request: AppNavigationRequest, by model: AppModel) {
     switch request {
+    case .home:
+        #expect(model.selectedTab == .home)
+    case .profile(let route):
+        #expect(model.selectedTab == .profile)
+        #expect(model.profileRouter.path == (route.map { NavigationPath([$0]) } ?? NavigationPath()))
     case .review:
         #expect(model.selectedTab == .reviews)
     case .pairAccept(let code):

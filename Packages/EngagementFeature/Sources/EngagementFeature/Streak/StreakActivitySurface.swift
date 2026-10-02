@@ -28,10 +28,12 @@ public struct StreakActivityClaim: Sendable, Equatable {
 
 /// Why the countdown was withdrawn.
 public enum StreakActivityEndReason: String, Sendable, Equatable {
-    /// The reader read. The streak is safe, so the warning is over.
+    /// The reader read: the server confirmed a reading today, so the streak is
+    /// safe and the warning is over. Never inferred from "not at risk" alone.
     case saved
-    /// The deadline passed. Whatever happened, the countdown is no longer a
-    /// countdown, and a finished timer is not a truth to keep displaying.
+    /// The deadline passed, or the countdown stopped being true without a
+    /// confirmed reading. The neutral withdrawal: it claims nothing either way,
+    /// and a finished timer is not a truth to keep displaying.
     case expired
     /// The account it belonged to is gone — signed out, or deleted.
     case scopeEnded
@@ -87,11 +89,16 @@ public final class StreakActivityHook {
         public let streakDays: Int
         public let isAtRisk: Bool
         public let deadline: Date
+        /// Whether the server confirmed a reading on the reader's current day
+        /// (V0-01). Defaults to `false`: "saved" is a claim, and a claim is
+        /// never made without its confirmation.
+        public let readToday: Bool
 
-        public init(streakDays: Int, isAtRisk: Bool, deadline: Date) {
+        public init(streakDays: Int, isAtRisk: Bool, deadline: Date, readToday: Bool = false) {
             self.streakDays = streakDays
             self.isAtRisk = isAtRisk
             self.deadline = deadline
+            self.readToday = readToday
         }
     }
 
@@ -122,9 +129,13 @@ public final class StreakActivityHook {
 
         if let live = liveClaim {
             if !truth.isAtRisk {
-                // The reader read. That is the whole point of the warning, so
-                // the warning is over — and nothing replaces it.
-                return withdraw(.saved)
+                // No longer at risk. Only a reading the server confirmed for
+                // today, before this countdown ran out, is "saved" (V0-01).
+                // After midnight, before 8 pm on a new day, or at a zero streak,
+                // nothing is at risk and nobody has read: the countdown goes
+                // neutrally, claiming nothing.
+                let saved = truth.readToday && truth.streakDays > 0 && instant < live.deadline
+                return withdraw(saved ? .saved : .expired)
             } else if instant >= live.deadline
                 || live.deadline != truth.deadline
                 || live.streakDays != truth.streakDays {

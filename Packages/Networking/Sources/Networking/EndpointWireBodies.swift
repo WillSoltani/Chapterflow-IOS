@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 // Request bodies for factories in `Endpoint.swift`.
@@ -127,28 +128,177 @@ struct AskBookBody: Encodable, Sendable {
 }
 
 // MARK: - Commitments
+//
+// No `static func` lives in this file: the contract inventory treats every
+// `static func` in an `Endpoint*.swift` file as an endpoint producer
+// (`scripts/contracts/generate_ios_native_inventory.py` `discover_producers`).
+// The rules below are initializers and instance members for that reason.
 
-/// `POST /book/me/commitments`.
-struct CreateCommitmentBody: Encodable, Sendable {
-    let bookId: String
-    let chapterId: String
-    let ifStatement: String
-    let thenStatement: String
-    let followUpDays: Int
+/// The commitment create form's ONE composition rule, and the route's bounds.
+///
+/// The form asks for a trigger ("If this happens…") and an action ("Then I
+/// will…"). They reach the wire's single `ifThenPlan` as
+/// `"If <trigger>, then <action>"`, after trimming each part, dropping one
+/// leading "if"/"then" the reader typed (the form already supplies them) and
+/// trailing `,`/`.`/`;`/`:` on the trigger. Nothing is truncated: a plan
+/// outside 10–500 characters is refused (``CommitmentTextCheck``).
+public struct CommitmentPlan: Sendable, Equatable {
+    /// `me/commitments/route.ts:34`: `ifThenPlan.trim().length` in 10…500.
+    public static let bounds = 10...500
+
+    public let text: String
+
+    public init(trigger: String, action: String) {
+        var cause = dropLeadingWord("if", from: trimmed(trigger))
+        while let last = cause.last, ",.;:".contains(last) { cause.removeLast() }
+        let effect = dropLeadingWord("then", from: trimmed(action))
+        text = "If \(trimmed(cause)), then \(effect)"
+    }
+
+    public init(text: String) { self.text = text }
+
+    public var check: CommitmentTextCheck { CommitmentTextCheck(text, bounds: Self.bounds) }
 }
 
-/// `PATCH /book/me/commitments/{id}` — reflection + outcome.
+/// A follow-up reflection: `[commitmentId]/route.ts:43-48`, trimmed 10…1000.
+public struct CommitmentReflection: Sendable, Equatable {
+    public static let bounds = 10...1000
+
+    public let text: String
+
+    public init(_ text: String) { self.text = text }
+
+    public var check: CommitmentTextCheck { CommitmentTextCheck(text, bounds: Self.bounds) }
+}
+
+/// A length check measured exactly as the server measures: trimmed UTF-16
+/// code units (JavaScript's `.trim().length`).
+public enum CommitmentTextCheck: Equatable, Sendable {
+    case ok
+    case tooShort(length: Int, minimum: Int)
+    case tooLong(length: Int, maximum: Int)
+
+    public init(_ text: String, bounds: ClosedRange<Int>) {
+        let length = trimmed(text).utf16.count
+        if length < bounds.lowerBound {
+            self = .tooShort(length: length, minimum: bounds.lowerBound)
+        } else if length > bounds.upperBound {
+            self = .tooLong(length: length, maximum: bounds.upperBound)
+        } else {
+            self = .ok
+        }
+    }
+}
+
+/// The chapter number inside a `"<bookId>-chNN"` chapter id (the manifest's
+/// scheme), for the legacy create labels only.
+public struct CommitmentChapterReference: Sendable, Equatable {
+    public let number: Int?
+
+    public init(chapterId: String) {
+        guard let range = chapterId.range(of: "-ch", options: .backwards),
+              let value = Int(chapterId[range.upperBound...]), value >= 1 else {
+            number = nil
+            return
+        }
+        number = value
+    }
+}
+
+/// The follow-up the reader chose (`[commitmentId]/route.ts:31,37,137`).
+public enum CommitmentFollowUpAction: String, Sendable, Equatable {
+    case complete
+    case skip
+}
+
+/// `POST /book/me/commitments`: exactly `{bookId, chapterNumber, ifThenPlan,
+/// followUpDays}` (`me/commitments/route.ts:27-36`). Refuses, before sending,
+/// what the route would reject.
+///
+/// `chapterNumber` is required and ≥ 1 for every in-app create. Only the legacy
+/// SyncEngine labels (`requireChapter: false`) may carry an unreadable chapter
+/// id; that body omits `chapterNumber` (never `0`) and the server refuses it
+/// with 400 `invalid_chapter`. Nothing in production enqueues that drain.
+struct CreateCommitmentBody: Encodable, Sendable {
+    let bookId: String
+    let chapterNumber: Int?
+    let ifThenPlan: String
+    let followUpDays: Int
+
+    init(
+        validatingBookId bookId: String, chapterNumber: Int?, ifThenPlan: String?, followUpDays: Int,
+        requireChapter: Bool = true
+    ) throws {
+        let book = trimmed(bookId)
+        guard !book.isEmpty else { throw AppError.invalidInput("A commitment needs its book.") }
+        if let chapterNumber, chapterNumber < 1 {
+            throw AppError.invalidInput("A commitment needs its chapter.")
+        }
+        if requireChapter, chapterNumber == nil {
+            throw AppError.invalidInput("A commitment needs its chapter.")
+        }
+        let plan = CommitmentPlan(text: ifThenPlan ?? "")
+        guard plan.check == .ok else {
+            throw AppError.invalidInput("A plan must be 10 to 500 characters.")
+        }
+        guard [3, 7].contains(followUpDays) else {
+            throw AppError.invalidInput("The follow-up is 3 or 7 days.")
+        }
+        self.bookId = book
+        self.chapterNumber = chapterNumber
+        self.ifThenPlan = trimmed(plan.text)
+        self.followUpDays = followUpDays
+    }
+}
+
+/// `PATCH /book/me/commitments/{id}`: `{"action":"complete",
+/// "followThroughReflection":…,"outcome"?}` or exactly `{"action":"skip"}`.
 struct UpdateCommitmentBody: Encodable, Sendable {
-    let reflection: String
-    let outcome: String
+    let action: String
+    let followThroughReflection: String?
+    let outcome: String?
+
+    init(validating action: CommitmentFollowUpAction, reflection: String?, outcome: String?) throws {
+        switch action {
+        case .skip:
+            followThroughReflection = nil
+            self.outcome = nil
+        case .complete:
+            let note = CommitmentReflection(reflection ?? "")
+            guard note.check == .ok else {
+                throw AppError.invalidInput("A reflection must be 10 to 1000 characters.")
+            }
+            if let outcome, !["helped", "partly", "didnt"].contains(outcome) {
+                throw AppError.invalidInput("Unknown outcome.")
+            }
+            followThroughReflection = trimmed(note.text)
+            self.outcome = outcome
+        }
+        self.action = action.rawValue
+    }
+}
+
+private func trimmed(_ text: String) -> String {
+    text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private func dropLeadingWord(_ word: String, from text: String) -> String {
+    guard text.lowercased().hasPrefix(word + " ") else { return text }
+    return trimmed(String(text.dropFirst(word.count + 1)))
 }
 
 // MARK: - Flow points
 
-/// `POST /book/me/flow-points/redeem`.
+/// `POST /book/me/flow-points/redeem` — exactly `{"rewardId":…}`
+/// (`me/flow-points/redeem/route.ts:51-54`). There is no `action`.
 struct RedeemFlowPointsBody: Encodable, Sendable {
+    let rewardId: String
+}
+
+/// `POST /book/me/shop` (cosmetic purchase) — exactly `{"itemId":…}`
+/// (`me/shop/route.ts:107`).
+struct ShopPurchaseBody: Encodable, Sendable {
     let itemId: String
-    let action: String?
 }
 
 // MARK: - Account lifecycle

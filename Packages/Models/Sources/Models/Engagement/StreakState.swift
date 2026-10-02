@@ -7,8 +7,18 @@ public struct StreakState: Codable, Sendable {
     public let streakShieldsHeld: Int
     public let lastActivityDate: String?
     public let streakHistory: [StreakDay]?
-    /// 30-day reading-activity array (one entry per day, ordered oldest-first).
+    /// The server's 30-day reading history, one entry per day, oldest first, or
+    /// `nil` when the body did not carry an array (absent on the deployed route,
+    /// `null` when the reader turned reading history off). `nil` is unknown,
+    /// never 30 days without reading. Each `date` is a `yyyy-MM-dd` key in the
+    /// zone ``consistencyTimezone`` names (W1-BE-PROFILE-PREFS
+    /// `me/streak/route.ts:58-59` @ e2326db).
     public let consistencyLast30: [StreakDay]?
+    /// The IANA zone the server computed ``consistencyLast30``'s dates in, as the
+    /// server named it. A value, never assumed: `"UTC"` on the W1 route, the
+    /// reader's resolved zone after W2-BE-READING-DAY (which may be an alias such
+    /// as `Asia/Calcutta`), `nil` when the body did not say.
+    public let consistencyTimezone: String?
     /// Milestone day-counts the user has crossed (e.g. [7, 14, 30]).
     public let milestonesReached: [Int]?
 
@@ -19,6 +29,7 @@ public struct StreakState: Codable, Sendable {
         lastActivityDate: String?,
         streakHistory: [StreakDay]?,
         consistencyLast30: [StreakDay]? = nil,
+        consistencyTimezone: String? = nil,
         milestonesReached: [Int]? = nil
     ) {
         self.currentStreak = currentStreak
@@ -27,6 +38,7 @@ public struct StreakState: Codable, Sendable {
         self.lastActivityDate = lastActivityDate
         self.streakHistory = streakHistory
         self.consistencyLast30 = consistencyLast30
+        self.consistencyTimezone = consistencyTimezone
         self.milestonesReached = milestonesReached
     }
 
@@ -40,7 +52,7 @@ public struct StreakState: Codable, Sendable {
         case currentStreak, longestStreak
         case streakShieldsHeld, shieldsHeld
         case lastActivityDate, lastActiveDate
-        case streakHistory, consistencyLast30, milestonesReached
+        case streakHistory, consistencyLast30, consistencyTimezone, milestonesReached
     }
 
     public init(from decoder: any Decoder) throws {
@@ -51,6 +63,7 @@ public struct StreakState: Codable, Sendable {
         lastActivityDate = c.decodeFirst(String.self, keys: [.lastActivityDate, .lastActiveDate])
         streakHistory = try? c.decodeLossy(StreakDay.self, forKey: .streakHistory)
         consistencyLast30 = try? c.decodeLossy(StreakDay.self, forKey: .consistencyLast30)
+        consistencyTimezone = c.decodeFirst(String.self, keys: [.consistencyTimezone])
         milestonesReached = c.decodeFirst([Int].self, keys: [.milestonesReached])
     }
 
@@ -62,6 +75,7 @@ public struct StreakState: Codable, Sendable {
         try c.encodeIfPresent(lastActivityDate, forKey: .lastActivityDate)
         try c.encodeIfPresent(streakHistory, forKey: .streakHistory)
         try c.encodeIfPresent(consistencyLast30, forKey: .consistencyLast30)
+        try c.encodeIfPresent(consistencyTimezone, forKey: .consistencyTimezone)
         try c.encodeIfPresent(milestonesReached, forKey: .milestonesReached)
     }
 }

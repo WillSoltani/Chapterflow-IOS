@@ -1,15 +1,18 @@
 import SwiftUI
 import DesignSystem
 import Models
+import Networking
 import CoreKit
 
 // MARK: - CommitmentReflectionView
 
 /// Full-screen sheet shown at follow-up time — prompts the user to reflect on
-/// their commitment and select an outcome (helped / partly / didn't help).
+/// their commitment (10–1000 characters) and select an outcome (helped / partly
+/// / didn't help), or to skip it.
 ///
-/// On success the server marks the commitment `done` and updates the chapter's
-/// application-axis badge (server-authoritative).
+/// "Submit" sends `{action:"complete", followThroughReflection, outcome}` and
+/// "Skip" sends `{action:"skip"}`; the status shown afterwards is the server's.
+/// Offline, nothing is saved and the reflection stays in the editor.
 public struct CommitmentReflectionView: View {
 
     let commitment: Commitment
@@ -23,7 +26,7 @@ public struct CommitmentReflectionView: View {
     @State private var isSubmitting: Bool = false
 
     private var canSubmit: Bool {
-        selectedOutcome != nil && !reflectionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        selectedOutcome != nil && CommitmentReflection(reflectionText).check == .ok
     }
 
     public init(commitment: Commitment, model: CommitmentsModel) {
@@ -45,6 +48,10 @@ public struct CommitmentReflectionView: View {
                             .multilineTextAlignment(.center)
                     }
                     submitButton
+                    Button("Skip this commitment") { Task { await submit(action: .skip) } }
+                        .buttonStyle(.bordered)
+                        .disabled(isSubmitting)
+                        .accessibilityHint("Closes this commitment without a reflection")
                 }
                 .padding(.cfSpacing16)
             }
@@ -76,8 +83,7 @@ public struct CommitmentReflectionView: View {
                         .foregroundStyle(Color.cfLabel)
                 }
                 Divider()
-                labeledRow(label: "IF", value: commitment.ifStatement)
-                labeledRow(label: "THEN", value: commitment.thenStatement)
+                labeledRow(label: "PLAN", value: commitment.plan)
             }
             .padding(.cfSpacing4)
         }
@@ -134,6 +140,22 @@ public struct CommitmentReflectionView: View {
                 .clipShape(RoundedRectangle(cornerRadius: .cfRadius12))
                 .font(.cfBody)
                 .accessibilityLabel("Reflection text")
+            reflectionCount
+        }
+    }
+
+    @ViewBuilder
+    private var reflectionCount: some View {
+        let count = reflectionText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        switch CommitmentReflection(reflectionText).check {
+        case .tooLong:
+            Text("Too long: \(count) of \(CommitmentReflection.bounds.upperBound) characters. Shorten it to submit.")
+                .font(.cfCaption)
+                .foregroundStyle(Color.red)
+        case .ok, .tooShort:
+            Text("\(count) of \(CommitmentReflection.bounds.upperBound) characters (at least \(CommitmentReflection.bounds.lowerBound))")
+                .font(.cfCaption)
+                .foregroundStyle(Color.cfTertiaryLabel)
         }
     }
 
@@ -141,7 +163,7 @@ public struct CommitmentReflectionView: View {
 
     private var submitButton: some View {
         Button {
-            Task { await submit() }
+            Task { await submit(action: .complete) }
         } label: {
             if isSubmitting {
                 ProgressView()
@@ -161,21 +183,26 @@ public struct CommitmentReflectionView: View {
 
     // MARK: - Submit
 
-    private func submit() async {
-        guard let outcome = selectedOutcome else { return }
+    private func submit(action: CommitmentFollowUpAction) async {
+        if action == .complete, selectedOutcome == nil { return }
         isSubmitting = true
         errorMessage = nil
-        let trimmed = reflectionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            _ = try await model.submitReflection(
-                commitmentId: commitment.id,
-                reflection: trimmed,
-                outcome: outcome
-            )
+        let result = await model.followUp(
+            commitmentId: commitment.id,
+            action: action,
+            reflection: action == .complete ? reflectionText : nil,
+            outcome: action == .complete ? selectedOutcome : nil
+        )
+        isSubmitting = false
+        switch result {
+        case .saved:
             dismiss()
-        } catch {
-            isSubmitting = false
-            errorMessage = "Failed to submit reflection. Please try again."
+        case .notSavedOffline:
+            errorMessage = "Not saved — you're offline. Your reflection is kept; try again when you're connected."
+        case .refused(let refusal):
+            errorMessage = refusal.message
+        case .failed(let message):
+            errorMessage = "Not saved. \(message)"
         }
     }
 }

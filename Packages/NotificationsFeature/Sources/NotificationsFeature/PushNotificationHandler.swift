@@ -6,29 +6,36 @@ import CoreKit
 /// Parses an incoming push notification userInfo payload and produces the
 /// `chapterflow://` deep-link URL the app should navigate to.
 ///
-/// **Payload contract (per docs/ios/PUSH-CONTRACT.md):**
-/// The server SHOULD include a `"deepLink"` key with a `chapterflow://` URL.
-/// When present it is used verbatim. When absent the handler synthesises a
-/// sensible fallback from `"type"`, `"bookId"`, and `"chapterNumber"`.
+/// **Payload contract (per docs/ios/PUSH-CONTRACT.md §2, §4):** the server puts
+/// the destination in the top-level `"route"` key
+/// (`_lib/push-payload-core.ts` `buildApnsPayload`). Routing prefers, in order:
+/// 1. `"route"`, when it parses to a known ``DeepLink`` destination (CL-057);
+/// 2. a legacy `"deepLink"` key with a `chapterflow://` URL, used verbatim;
+/// 3. the per-type table below, from `"type"`, `"bookId"` and `"chapterNumber"`.
 ///
-/// **RF2:** An unrecognised `"type"` value falls through to a safe default
-/// (`chapterflow://engagement`) and never crashes.
+/// The inline action buttons (Review now, Open chapter) keep their behaviour:
+/// they name their own destination, so a tap on one is not overridden by the
+/// payload's `route` (it never was by anything but an explicit `deepLink`).
 ///
-/// **Routing table (per PUSH-CONTRACT.md):**
-/// | type                 | default deep-link               |
-/// |----------------------|---------------------------------|
-/// | badge_earned         | chapterflow://engagement        |
-/// | tier_up              | chapterflow://engagement        |
-/// | streak_milestone     | chapterflow://engagement        |
-/// | insight_spark        | chapterflow://book/{id}/ch/{n} or engagement |
-/// | reading_reminder     | chapterflow://book/{id}/ch/{n} or library    |
-/// | streak_at_risk       | chapterflow://review            |
-/// | partner_nudge        | chapterflow://profile           |
-/// | commitment_followup  | chapterflow://book/{id}/ch/{n} or library    |
-/// | event_reminder       | chapterflow://engagement        |
-/// | scenario_approved    | chapterflow://engagement        |
-/// | scenario_rejected    | chapterflow://engagement        |
-/// | unknown              | chapterflow://engagement        |
+/// **RF2:** an unrecognised `"type"` falls through to the notification inbox,
+/// the server's documented fallback, and never crashes. No row of the table
+/// emits `chapterflow://engagement`, which names no screen.
+///
+/// **Per-type table (used only when the payload carries no usable route):**
+/// | type                 | default deep-link                                  |
+/// |----------------------|----------------------------------------------------|
+/// | badge_earned         | chapterflow://progress/achievements                |
+/// | tier_up              | chapterflow://progress/tier                        |
+/// | streak_milestone     | chapterflow://progress/streak                      |
+/// | insight_spark        | chapterflow://book/{id}/chapter/{n} or progress    |
+/// | reading_reminder     | chapterflow://book/{id}/chapter/{n} or library     |
+/// | streak_at_risk       | chapterflow://review                               |
+/// | partner_nudge        | chapterflow://profile                              |
+/// | commitment_followup  | chapterflow://book/{id}/chapter/{n} or library     |
+/// | event_reminder       | chapterflow://events                               |
+/// | scenario_approved    | chapterflow://scenarios                            |
+/// | scenario_rejected    | chapterflow://scenarios                            |
+/// | unknown              | chapterflow://notifications                        |
 public enum PushNotificationHandler {
 
     // MARK: - Public API
@@ -38,36 +45,59 @@ public enum PushNotificationHandler {
     /// This overload is platform-independent and can be called from unit tests
     /// on macOS as well as from the UIKit `UNUserNotificationCenterDelegate`.
     ///
-    /// Never returns `nil` — every push type maps to at least the engagement
-    /// home as a safe fallback.
+    /// Never returns `nil` — every push type maps to a destination, the
+    /// notification inbox at worst.
     public static func routingURL(
         userInfo: [AnyHashable: Any],
         actionIdentifier: String
     ) -> URL {
-        // 1. Prefer an explicit deep link embedded in the payload.
+        // 0. Payload fields.
+        let typeRaw = userInfo["type"] as? String ?? ""
+        let pushType = PushNotificationType(rawValue: typeRaw)
+        let bookId = userInfo["bookId"] as? String
+        let chapterNumber = userInfo["chapterNumber"] as? Int
+            ?? (userInfo["chapterNumber"] as? String).flatMap(Int.init)
+        let actionURL = urlForAction(actionIdentifier, bookId: bookId, chapter: chapterNumber)
+
+        // 1. The server's route, when it names a screen this app knows — unless
+        //    an inline action button named its own destination.
+        if actionURL == nil, let route = serverRoute(userInfo["route"]) {
+            return route
+        }
+
+        // 2. An explicit legacy deep link embedded in the payload.
         if let urlString = userInfo["deepLink"] as? String,
            let url = URL(string: urlString),
            url.scheme?.lowercased() == "chapterflow" {
             return url
         }
 
-        // 2. Parse payload fields.
-        let typeRaw = userInfo["type"] as? String ?? ""
-        let pushType = PushNotificationType(rawValue: typeRaw)
-        let bookId = userInfo["bookId"] as? String
-        let chapterNumber = userInfo["chapterNumber"] as? Int
-            ?? (userInfo["chapterNumber"] as? String).flatMap(Int.init)
-
         // 3. Action-button overrides (inline notification actions).
-        if let actionURL = urlForAction(actionIdentifier, bookId: bookId, chapter: chapterNumber) {
+        if let actionURL {
             return actionURL
         }
 
-        // 4. Default per-type routing (RF2: unknown → engagement, never crashes).
+        // 4. Default per-type routing (RF2: unknown → the inbox, never crashes).
         return urlForType(pushType, bookId: bookId, chapter: chapterNumber)
     }
 
+    /// The per-type destination for a push or inbox row that carries no usable
+    /// route of its own. Never `chapterflow://engagement`.
+    public static func defaultURL(forTypeRaw typeRaw: String) -> URL {
+        urlForType(PushNotificationType(rawValue: typeRaw), bookId: nil, chapter: nil)
+    }
+
     // MARK: - Private helpers
+
+    /// `value` as a `chapterflow://` URL that parses to a known destination,
+    /// or `nil` (absent, not a string, another scheme, or `.unknown`).
+    private static func serverRoute(_ value: Any?) -> URL? {
+        guard let raw = value as? String, let url = URL(string: raw),
+              url.scheme?.lowercased() == DeepLink.scheme,
+              let link = DeepLink(url: url) else { return nil }
+        if case .unknown = link { return nil }
+        return url
+    }
 
     private static func urlForAction(_ action: String, bookId: String?, chapter: Int?) -> URL? {
         switch action {
@@ -82,11 +112,20 @@ public enum PushNotificationHandler {
 
     private static func urlForType(_ type: PushNotificationType, bookId: String?, chapter: Int?) -> URL {
         switch type {
-        case .badgeEarned, .tierUp, .streakMilestone, .eventReminder,
-             .scenarioApproved, .scenarioRejected, .unknown:
-            return deepLinkURL("engagement")
+        case .badgeEarned:
+            return deepLinkURL("progress/achievements")
+        case .tierUp:
+            return deepLinkURL("progress/tier")
+        case .streakMilestone:
+            return deepLinkURL("progress/streak")
+        case .eventReminder:
+            return deepLinkURL("events")
+        case .scenarioApproved, .scenarioRejected:
+            return deepLinkURL("scenarios")
+        case .unknown:
+            return deepLinkURL("notifications")
         case .insightSpark:
-            return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "engagement")
+            return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "progress")
         case .readingReminder, .commitmentFollowup:
             return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "library")
         case .streakAtRisk, .reviewDue:

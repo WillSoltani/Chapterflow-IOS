@@ -9,22 +9,15 @@ import CoreKit
 ///
 /// Pass an `onOpenBook` closure from the parent feature so tapping a journey
 /// book can route into the reader without creating a cross-package import.
+/// Each journey's detail model comes from ``JourneysModel/detailModel(for:)``:
+/// this view constructs no model.
 public struct JourneysListView: View {
 
     private let model: JourneysModel
-    private let repository: JourneysRepository
-    private let celebrationPresenter: CelebrationPresenter
     private let onOpenBook: (String) -> Void
 
-    public init(
-        model: JourneysModel,
-        repository: JourneysRepository,
-        celebrationPresenter: CelebrationPresenter,
-        onOpenBook: @escaping (String) -> Void
-    ) {
+    public init(model: JourneysModel, onOpenBook: @escaping (String) -> Void) {
         self.model = model
-        self.repository = repository
-        self.celebrationPresenter = celebrationPresenter
         self.onOpenBook = onOpenBook
     }
 
@@ -34,18 +27,24 @@ public struct JourneysListView: View {
             case .loading:
                 JourneysSkeletonView()
             case .loaded(let journeys) where journeys.isEmpty:
-                CFEmptyState(
-                    systemImage: "map",
-                    title: "No Journeys Yet",
-                    description: "Curated multi-book paths will appear here."
-                )
+                VStack(spacing: .cfSpacing16) {
+                    EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                    CFEmptyState(
+                        systemImage: "map",
+                        title: "No Journeys Yet",
+                        description: "Curated multi-book paths will appear here."
+                    )
+                }
+                .padding(.horizontal, .cfSpacing16)
             case .loaded(let journeys):
                 journeyList(journeys)
             case .error(let error):
                 CFEmptyState(
                     systemImage: "exclamationmark.triangle",
                     title: "Couldn't Load Journeys",
-                    description: error.localizedDescription
+                    description: error.localizedDescription,
+                    actionLabel: "Try Again",
+                    action: { model.load() }
                 )
             }
         }
@@ -63,16 +62,10 @@ public struct JourneysListView: View {
     private func journeyList(_ journeys: [JourneyCatalogItem]) -> some View {
         ScrollView {
             LazyVStack(spacing: .cfSpacing16) {
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
                 ForEach(journeys) { journey in
                     NavigationLink {
-                        JourneyDetailView(
-                            model: JourneyDetailModel(
-                                journey: journey,
-                                repository: repository,
-                                celebrationPresenter: celebrationPresenter
-                            ),
-                            onOpenBook: onOpenBook
-                        )
+                        JourneyDetailView(model: model.detailModel(for: journey), onOpenBook: onOpenBook)
                     } label: {
                         JourneyCardView(journey: journey)
                             .contentShape(Rectangle())
@@ -83,6 +76,56 @@ public struct JourneysListView: View {
             .padding(.horizontal, .cfSpacing16)
             .padding(.vertical, .cfSpacing12)
         }
+    }
+}
+
+// MARK: - JourneyLinkView
+
+/// One journey's detail as a link names it (`chapterflow://journeys/<id>`).
+///
+/// The detail model comes from the session's ``JourneysModel`` — the same one
+/// the list hands out — once the catalog has loaded. A journey the server does
+/// not list is said to be unavailable, never drawn as an empty detail.
+public struct JourneyLinkView: View {
+
+    private let model: JourneysModel
+    private let journeyId: String
+    private let onOpenBook: (String) -> Void
+
+    public init(model: JourneysModel, journeyId: String, onOpenBook: @escaping (String) -> Void) {
+        self.model = model
+        self.journeyId = journeyId
+        self.onOpenBook = onOpenBook
+    }
+
+    public var body: some View {
+        Group {
+            switch model.loadState {
+            case .loading:
+                JourneysSkeletonView()
+            case .loaded:
+                if let journey = model.journey(id: journeyId) {
+                    JourneyDetailView(model: model.detailModel(for: journey), onOpenBook: onOpenBook)
+                } else {
+                    ContentUnavailableView(
+                        "Journey Not Available",
+                        systemImage: "map",
+                        description: Text("This journey isn't offered any more.")
+                    )
+                    .navigationTitle("Journeys")
+                }
+            case .error:
+                ContentUnavailableView {
+                    Label("Couldn't Load This Journey", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("The journeys list could not be loaded. Go back and try again.")
+                } actions: {
+                    Button("Try Again") { model.load() }
+                }
+                .navigationTitle("Journeys")
+            }
+        }
+        .task { model.load() }
     }
 }
 
@@ -113,10 +156,12 @@ struct JourneyCardView: View {
                     .font(.cfTitle3)
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
-                Text(durationLabel)
-                    .font(.cfCaption)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+                if let durationLabel {
+                    Text(durationLabel)
+                        .font(.cfCaption)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+                }
             }
             .padding(.cfSpacing12)
         }
@@ -136,7 +181,7 @@ struct JourneyCardView: View {
                     .foregroundStyle(.secondary)
 
                 if let points = journey.bonusFlowPoints, points > 0 {
-                    Label("+\(points) FP", systemImage: "bolt.fill")
+                    Label("+\(points) IP", systemImage: "bolt.fill")
                         .font(.cfCaption)
                         .foregroundStyle(.yellow)
                 }
@@ -160,12 +205,14 @@ struct JourneyCardView: View {
 
     // MARK: - Helpers
 
-    private var durationLabel: String {
-        "\(journey.durationWeeks) week\(journey.durationWeeks == 1 ? "" : "s")"
+    /// `nil` when the server sent no `estimatedWeeks`.
+    private var durationLabel: String? {
+        journey.durationWeeks.map { "\($0) week\($0 == 1 ? "" : "s")" }
     }
 
     private var accessibilityLabel: String {
-        "\(journey.title), \(durationLabel), \(journey.books.count) books. \(journey.description)"
+        let duration = durationLabel.map { ", \($0)" } ?? ""
+        return "\(journey.title)\(duration), \(journey.books.count) books. \(journey.description)"
     }
 }
 
@@ -217,35 +264,20 @@ struct JourneysSkeletonView: View {
 
 #Preview("Journeys List") {
     NavigationStack {
-        JourneysListView(
-            model: .preview,
-            repository: .preview,
-            celebrationPresenter: CelebrationPresenter(),
-            onOpenBook: { _ in }
-        )
+        JourneysListView(model: .preview, onOpenBook: { _ in })
     }
 }
 
 #Preview("Journeys List — dark") {
     NavigationStack {
-        JourneysListView(
-            model: .preview,
-            repository: .preview,
-            celebrationPresenter: CelebrationPresenter(),
-            onOpenBook: { _ in }
-        )
+        JourneysListView(model: .preview, onOpenBook: { _ in })
     }
     .preferredColorScheme(.dark)
 }
 
 #Preview("Journeys List — XXL") {
     NavigationStack {
-        JourneysListView(
-            model: .preview,
-            repository: .preview,
-            celebrationPresenter: CelebrationPresenter(),
-            onOpenBook: { _ in }
-        )
+        JourneysListView(model: .preview, onOpenBook: { _ in })
     }
     .environment(\.sizeCategory, .accessibilityExtraExtraExtraLarge)
 }

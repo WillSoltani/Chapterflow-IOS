@@ -70,7 +70,7 @@ struct CommitmentRepositoryTests {
             return try JSONCoding.encoder.encode(CommitmentsResponse(commitments: [.testActive, .testDone]))
         }
         let repo = CommitmentRepository(apiClient: client)
-        let result = try await repo.fetchCommitments()
+        let result = try await repo.fetchCommitments().value
         #expect(result.count == 2)
         #expect(result[0].id == "test-001")
     }
@@ -111,7 +111,7 @@ struct CommitmentRepositoryTests {
         let repo = CommitmentRepository(apiClient: client)
         _ = try await repo.fetchCommitments()
         shouldFail.value = true
-        let result = try await repo.fetchCommitments(forceRefresh: true)
+        let result = try await repo.fetchCommitments(forceRefresh: true).value
         #expect(result.count == 1)
     }
 
@@ -127,29 +127,34 @@ struct CommitmentRepositoryTests {
         }
     }
 
-    @Test("createCommitment calls POST and returns new commitment")
+    @Test("createCommitment calls POST with the deployed body and the attempt's key")
     func createCommitmentCallsPost() async throws {
+        let sent = Box<Endpoint?>(nil)
         let client = StubCommitmentsClient { endpoint in
             if endpoint.method == .get {
                 return try JSONCoding.encoder.encode(CommitmentsResponse(commitments: []))
             }
             #expect(endpoint.method == .post)
             #expect(endpoint.path == "/book/me/commitments")
-            return try JSONCoding.encoder.encode(CommitmentResponse(commitment: .testActive))
+            sent.value = endpoint
+            return try JSONCoding.encoder.encode(CommitmentResponse(commitment: .testActive, created: true))
         }
         let repo = CommitmentRepository(apiClient: client)
         let result = try await repo.createCommitment(
             bookId: "book-a",
-            chapterId: "ch-1",
-            ifStatement: "I wake up",
-            thenStatement: "I will read",
-            followUpDays: 3
+            chapterNumber: 1,
+            ifThenPlan: "If I wake up, then I will read",
+            followUpDays: 3,
+            idempotencyKey: "attempt-1"
         )
         #expect(result.id == "test-001")
         #expect(result.status == .active)
+        #expect(sent.value?.idempotencyKey == "attempt-1")
+        let body = try JSONSerialization.jsonObject(with: try #require(sent.value?.httpBody)) as? [String: Any]
+        #expect(Set(body.map { Array($0.keys) } ?? []) == ["bookId", "chapterNumber", "ifThenPlan", "followUpDays"])
     }
 
-    @Test("createCommitment offline creates a local placeholder and queues outbox")
+    @Test("createCommitment offline throws .offline and invents no local- commitment")
     func createCommitmentOfflineQueues() async throws {
         let client = StubCommitmentsClient { endpoint in
             if endpoint.method == .get {
@@ -158,16 +163,21 @@ struct CommitmentRepositoryTests {
             throw AppError.offline
         }
         let repo = CommitmentRepository(apiClient: client)
-        let result = try await repo.createCommitment(
-            bookId: "book-a",
-            chapterId: "ch-1",
-            ifStatement: "I wake up",
-            thenStatement: "I will read",
-            followUpDays: 7
-        )
-        #expect(result.id.hasPrefix("local-"))
-        #expect(result.status == .active)
-        #expect(result.ifStatement == "I wake up")
+        _ = try await repo.fetchCommitments()
+        do {
+            _ = try await repo.createCommitment(
+                bookId: "book-a",
+                chapterNumber: 1,
+                ifThenPlan: "If I wake up, then I will read",
+                followUpDays: 7,
+                idempotencyKey: "attempt-1"
+            )
+            Issue.record("An offline create must not be reported as created")
+        } catch AppError.offline {
+            // Expected: nothing saved, nothing queued.
+        }
+        #expect(await repo.commitments?.isEmpty == true)
+        #expect(await repo.commitments?.contains { $0.id.hasPrefix("local-") } == false)
     }
 
     @Test("submitReflection calls PATCH and returns updated commitment")
@@ -190,21 +200,29 @@ struct CommitmentRepositoryTests {
             }
             #expect(endpoint.method == .patch)
             #expect(endpoint.path == "/book/me/commitments/test-001")
-            return try JSONCoding.encoder.encode(CommitmentResponse(commitment: updatedCommitment))
+            let body = (try? JSONSerialization.jsonObject(with: endpoint.httpBody ?? Data())) as? [String: Any]
+            #expect(body?["action"] as? String == "complete")
+            #expect(body?["followThroughReflection"] as? String == "Really worked well!")
+            return try JSONCoding.encoder.encode(
+                CommitmentResponse(commitment: updatedCommitment, ipAwarded: 15, balance: 155)
+            )
         }
         let repo = CommitmentRepository(apiClient: client)
         _ = try await repo.fetchCommitments()
-        let result = try await repo.submitReflection(
+        let response = try await repo.followUp(
             commitmentId: "test-001",
+            action: .complete,
             reflection: "Really worked well!",
             outcome: .helped
         )
+        let result = response.commitment
         #expect(result.status == .done)
         #expect(result.outcome == .helped)
         #expect(result.reflection == "Really worked well!")
+        #expect(response.ipAwarded == 15)
     }
 
-    @Test("submitReflection offline optimistically updates memory")
+    @Test("submitReflection offline throws and leaves the commitment as the server last said")
     func submitReflectionOfflineOptimistic() async throws {
         let shouldFail = Box(false)
         let client = StubCommitmentsClient { endpoint in
@@ -217,13 +235,18 @@ struct CommitmentRepositoryTests {
         let repo = CommitmentRepository(apiClient: client)
         _ = try await repo.fetchCommitments()
         shouldFail.value = true
-        let result = try await repo.submitReflection(
-            commitmentId: "test-001",
-            reflection: "Offline reflection",
-            outcome: .partly
-        )
-        #expect(result.status == .done)
-        #expect(result.outcome == .partly)
+        do {
+            _ = try await repo.followUp(
+                commitmentId: "test-001",
+                action: .complete,
+                reflection: "Offline reflection",
+                outcome: .partly
+            )
+            Issue.record("An offline follow-up must not be reported as saved")
+        } catch AppError.offline {
+            // Expected: no optimistic "done", nothing queued.
+        }
+        #expect(await repo.commitments?.first?.status == .active)
     }
 
     @Test("activeCommitments returns only active commitments")

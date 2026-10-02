@@ -54,15 +54,19 @@ extension SharedStateWriter: SharedAppStatePublishing {
 /// - `GET /book/me/streak`
 /// - `GET /book/me/progress`
 /// - `GET /book/me/badges`
-/// - `GET /book/me/flow-points` (P5.4 — balance, ledger, equipped cosmetics)
-/// - `GET /book/me/shop` (P5.4 — rewards and cosmetics catalogue)
-/// - `POST /book/me/flow-points/redeem` (P5.4 — buy/equip)
+/// - `GET /book/me/flow-points` (balance, ledger, rewards)
+/// - `GET /book/me/shop` (the cosmetics catalogue)
+/// - `POST /book/me/shop` (buy a cosmetic) and `POST /book/me/flow-points/redeem` (claim a reward)
 ///
-/// ### Cache strategy
+/// ### Cache strategy (CL-111)
 /// Every fetch checks an in-memory store first (fast, session-scoped), then a
-/// `CachedKeyValue` row in SwiftData (durable, survives restarts). Stale in-memory
-/// entries fall back to disk. When the network is unavailable the cached value is
-/// returned; callers receive an `AppError.offline` only when no cache exists.
+/// `CachedKeyValue` row in SwiftData (durable, survives restarts). When the
+/// network is unavailable the newest cached value is returned; callers receive
+/// `AppError.offline` only when no cache exists. A cached value is never
+/// passed off as fresh: the `read*` methods return it as an ``EngagementRead``
+/// carrying the time the SERVER answered and `isFromCache`, and the offline
+/// arm keeps that original time instead of re-stamping it (which used to make
+/// a days-old value look fresh and skip the next refresh).
 public actor EngagementRepository {
 
     // MARK: Dependencies
@@ -102,8 +106,9 @@ public actor EngagementRepository {
 
     // MARK: In-memory layer
 
-    private struct MemEntry<T: Sendable> {
+    private struct MemEntry<T: Sendable>: Sendable {
         let value: T
+        /// When the server produced `value`. A cache read never re-stamps it.
         let storedAt: Date
         func isStale(ttl: TimeInterval) -> Bool {
             Date().timeIntervalSince(storedAt) >= ttl
@@ -111,13 +116,11 @@ public actor EngagementRepository {
     }
 
     private var memDashboard: MemEntry<Dashboard>?
-    private var memStreak: MemEntry<StreakState>?
     private var memProgress: MemEntry<[ProgressOverviewItem]>?
-    private var memBadges: MemEntry<[BadgeItem]>?
-    private var memFlowPoints: MemEntry<FlowPointsResponse>?
-    private var memShop: MemEntry<ShopResponse>?
-    private var memTier: MemEntry<TierState>?
     private var memDueReviewTotal: MemEntry<Int>?
+    /// Streak, badges, flow points, shop and tier, keyed by ``CacheKey``; each
+    /// holds a `MemEntry` of that route's response type (see ``read(_:ttl:forceRefresh:fetch:)``).
+    private var memory: [String: any Sendable] = [:]
 
     // TTLs
     private let dashboardTTL: TimeInterval = 5 * 60
@@ -218,9 +221,10 @@ public actor EngagementRepository {
             persistToDisk(key: CacheKey.dashboard, encodable: DashboardResponse(dashboard: value))
             return value
         } catch AppError.offline {
-            if let cached: DashboardResponse = loadFromDisk(key: CacheKey.dashboard) {
-                memDashboard = MemEntry(value: cached.dashboard, storedAt: Date())
-                return cached.dashboard
+            // The cached answer keeps the time the server gave it (CL-111).
+            if let cached: MemEntry<DashboardResponse> = loadEntryFromDisk(key: CacheKey.dashboard) {
+                memDashboard = MemEntry(value: cached.value.dashboard, storedAt: cached.storedAt)
+                return cached.value.dashboard
             }
             if let entry = memDashboard { return entry.value }
             throw AppError.offline
@@ -228,23 +232,14 @@ public actor EngagementRepository {
     }
 
     public func fetchStreak(forceRefresh: Bool = false) async throws -> StreakState {
-        if !forceRefresh, let entry = memStreak, !entry.isStale(ttl: streakTTL) {
-            return entry.value
-        }
-        do {
-            let resp: StreakResponse = try await apiClient.send(Endpoints.getStreak())
-            let value = resp.streak
-            memStreak = MemEntry(value: value, storedAt: Date())
-            persistToDisk(key: CacheKey.streak, encodable: resp)
-            return value
-        } catch AppError.offline {
-            if let cached: StreakResponse = loadFromDisk(key: CacheKey.streak) {
-                memStreak = MemEntry(value: cached.streak, storedAt: Date())
-                return cached.streak
-            }
-            if let entry = memStreak { return entry.value }
-            throw AppError.offline
-        }
+        try await readStreak(forceRefresh: forceRefresh).value
+    }
+
+    /// The streak with when the server answered and whether it came from cache.
+    public func readStreak(forceRefresh: Bool = false) async throws -> EngagementRead<StreakState> {
+        try await read(CacheKey.streak, ttl: streakTTL, forceRefresh: forceRefresh) { () async throws -> StreakResponse in
+            try await self.apiClient.send(Endpoints.getStreak())
+        }.map(\.streak)
     }
 
     public func fetchProgress(forceRefresh: Bool = false) async throws -> [ProgressOverviewItem] {
@@ -258,9 +253,9 @@ public actor EngagementRepository {
             persistToDisk(key: CacheKey.progress, encodable: resp)
             return value
         } catch AppError.offline {
-            if let cached: ProgressOverviewResponse = loadFromDisk(key: CacheKey.progress) {
-                memProgress = MemEntry(value: cached.progress, storedAt: Date())
-                return cached.progress
+            if let cached: MemEntry<ProgressOverviewResponse> = loadEntryFromDisk(key: CacheKey.progress) {
+                memProgress = MemEntry(value: cached.value.progress, storedAt: cached.storedAt)
+                return cached.value.progress
             }
             if let entry = memProgress { return entry.value }
             throw AppError.offline
@@ -270,139 +265,98 @@ public actor EngagementRepository {
     // MARK: - Public: Badges
 
     public func fetchBadges(forceRefresh: Bool = false) async throws -> [BadgeItem] {
-        if !forceRefresh, let entry = memBadges, !entry.isStale(ttl: badgesTTL) {
-            return entry.value
-        }
-        do {
-            let resp: BadgesResponse = try await apiClient.send(Endpoints.getBadges())
-            let value = resp.badges
-            memBadges = MemEntry(value: value, storedAt: Date())
-            persistToDisk(key: CacheKey.badges, encodable: resp)
-            return value
-        } catch AppError.offline {
-            if let cached: BadgesResponse = loadFromDisk(key: CacheKey.badges) {
-                memBadges = MemEntry(value: cached.badges, storedAt: Date())
-                return cached.badges
-            }
-            if let entry = memBadges { return entry.value }
-            throw AppError.offline
-        }
+        try await readBadges(forceRefresh: forceRefresh).value
     }
 
-    // MARK: - Public: Flow Points
+    /// The earned badges, named from ``BadgeCatalog`` (never by raw id), with
+    /// when the server answered and whether they came from cache.
+    public func readBadges(forceRefresh: Bool = false) async throws -> EngagementRead<[BadgeItem]> {
+        try await read(CacheKey.badges, ttl: badgesTTL, forceRefresh: forceRefresh) { () async throws -> BadgesResponse in
+            try await self.apiClient.send(Endpoints.getBadges())
+        }.map { $0.badges.map { BadgeCatalog.named($0) } }
+    }
 
-    /// Fetches the detailed flow-points state: balance, transaction ledger, and equipped cosmetics.
-    ///
-    /// Uses a 2-minute in-memory TTL; falls back to disk cache when offline.
+    // MARK: - Public: Insight Points
+
+    /// The balance, ledger and rewards (`GET /book/me/flow-points`).
     public func fetchFlowPoints(forceRefresh: Bool = false) async throws -> FlowPointsResponse {
-        if !forceRefresh, let entry = memFlowPoints, !entry.isStale(ttl: flowPointsTTL) {
-            return entry.value
-        }
-        do {
-            let resp: FlowPointsResponse = try await apiClient.send(Endpoints.getFlowPoints())
-            memFlowPoints = MemEntry(value: resp, storedAt: Date())
-            persistToDisk(key: CacheKey.flowPoints, encodable: resp)
-            return resp
-        } catch AppError.offline {
-            if let cached: FlowPointsResponse = loadFromDisk(key: CacheKey.flowPoints) {
-                memFlowPoints = MemEntry(value: cached, storedAt: Date())
-                return cached
-            }
-            if let entry = memFlowPoints { return entry.value }
-            throw AppError.offline
+        try await readFlowPoints(forceRefresh: forceRefresh).value
+    }
+
+    public func readFlowPoints(forceRefresh: Bool = false) async throws -> EngagementRead<FlowPointsResponse> {
+        try await read(CacheKey.flowPoints, ttl: flowPointsTTL, forceRefresh: forceRefresh) {
+            try await self.apiClient.send(Endpoints.getFlowPoints())
         }
     }
 
     // MARK: - Public: Shop
 
-    /// Fetches the shop catalogue of rewards and cosmetics.
-    ///
-    /// Uses a 5-minute in-memory TTL; falls back to disk cache when offline.
+    /// The cosmetics catalogue (`GET /book/me/shop`).
     public func fetchShop(forceRefresh: Bool = false) async throws -> ShopResponse {
-        if !forceRefresh, let entry = memShop, !entry.isStale(ttl: shopTTL) {
-            return entry.value
-        }
-        do {
-            let resp: ShopResponse = try await apiClient.send(Endpoints.getShop())
-            memShop = MemEntry(value: resp, storedAt: Date())
-            persistToDisk(key: CacheKey.shop, encodable: resp)
-            return resp
-        } catch AppError.offline {
-            if let cached: ShopResponse = loadFromDisk(key: CacheKey.shop) {
-                memShop = MemEntry(value: cached, storedAt: Date())
-                return cached
-            }
-            if let entry = memShop { return entry.value }
-            throw AppError.offline
+        try await readShop(forceRefresh: forceRefresh).value
+    }
+
+    public func readShop(forceRefresh: Bool = false) async throws -> EngagementRead<ShopResponse> {
+        try await read(CacheKey.shop, ttl: shopTTL, forceRefresh: forceRefresh) {
+            try await self.apiClient.send(Endpoints.getShop())
         }
     }
 
     // MARK: - Public: Tier
 
-    /// Fetches the user's current tier state from `POST /book/me/tier`.
-    ///
-    /// The server evaluates the user's metrics and returns the full tier breakdown.
-    /// When `recentlyPromoted` is `true` in the response, the caller should fire
-    /// a `.tierUp` celebration through `CelebrationPresenter`.
-    ///
-    /// Results are cached for 5 minutes; force-refresh to pick up promotion events.
+    /// The user's tier progress (`GET /book/me/tier`). The body carries no
+    /// promotion flag: ``TierModel`` derives a promotion by comparing against
+    /// this account's last celebrated tier.
     public func fetchTier(forceRefresh: Bool = false) async throws -> TierState {
-        if !forceRefresh, let entry = memTier, !entry.isStale(ttl: tierTTL) {
-            return entry.value
-        }
-        do {
-            let endpoint = try Endpoints.postTier()
-            let resp: TierResponse = try await apiClient.send(endpoint)
-            let value = resp.tier
-            memTier = MemEntry(value: value, storedAt: Date())
-            persistToDisk(key: CacheKey.tier, encodable: resp)
-            return value
-        } catch AppError.offline {
-            if let cached: TierResponse = loadFromDisk(key: CacheKey.tier) {
-                memTier = MemEntry(value: cached.tier, storedAt: Date())
-                return cached.tier
-            }
-            if let entry = memTier { return entry.value }
-            throw AppError.offline
-        }
+        try await readTier(forceRefresh: forceRefresh).value
     }
 
-    // MARK: - Public: Redeem
+    public func readTier(forceRefresh: Bool = false) async throws -> EngagementRead<TierState> {
+        try await read(CacheKey.tier, ttl: tierTTL, forceRefresh: forceRefresh) { () async throws -> TierResponse in
+            try await self.apiClient.send(Endpoints.postTier())
+        }.map(\.tier)
+    }
 
-    /// Redeems a shop item (buy or equip).
-    ///
-    /// - Parameters:
-    ///   - itemId: The shop item to act on.
-    ///   - action: `nil` = buy (costs flow points); `"equip"` = activate an
-    ///     already-owned cosmetic (no cost). The server is authoritative.
-    ///
-    /// On success, both the flow-points and shop caches are invalidated so the
-    /// next fetch reflects the server's updated state.
-    public func redeemItem(itemId: String, action: String?) async throws -> RedeemFlowPointsResponse {
-        let endpoint = try Endpoints.redeemFlowPoints(itemId: itemId, action: action)
-        let response: RedeemFlowPointsResponse = try await apiClient.send(endpoint)
-        // Invalidate caches so the next fetch gets fresh ownership + balance data.
-        memFlowPoints = nil
-        memShop = nil
+    // MARK: - Public: Spend
+
+    /// Buys one cosmetic with `POST /book/me/shop {itemId}`. The answer's
+    /// `balance` is the server's; the flow-points and shop caches are dropped
+    /// so the next read asks the server again. Errors are thrown as mapped by
+    /// the API client; ``ShopPurchaseOutcome/classify(_:)`` names them.
+    public func purchaseShopItem(itemId: String) async throws -> ShopPurchaseResponse {
+        // Whatever the outcome — including an unreadable 2xx or a dropped
+        // connection, after which the points may have been spent — the cached
+        // balance and shop are no longer the server's word.
+        defer { invalidateSpend() }
+        return try await apiClient.send(Endpoints.purchaseShopItem(itemId: itemId))
+    }
+
+    /// Claims a reward with `POST /book/me/flow-points/redeem {rewardId}`.
+    /// iOS offers no reward today (``FlowPointsModel/rewardsOffered``, Q1); the
+    /// wire is kept correct so enabling it is a one-line change.
+    public func redeemReward(rewardId: String) async throws -> RedeemFlowPointsResponse {
+        let response: RedeemFlowPointsResponse = try await apiClient.send(Endpoints.redeemFlowPoints(rewardId: rewardId))
+        invalidateSpend()
         return response
+    }
+
+    private func invalidateSpend() {
+        memory[CacheKey.flowPoints] = nil
+        memory[CacheKey.shop] = nil
     }
 
     // MARK: - Public: Accessors derived from last-known state
 
     public var currentDashboard: Dashboard? { memDashboard?.value }
-    public var currentStreak: StreakState? { memStreak?.value }
+    public var currentStreak: StreakState? { (memory[CacheKey.streak] as? MemEntry<StreakResponse>)?.value.streak }
     public var currentProgress: [ProgressOverviewItem]? { memProgress?.value }
-    public var currentBadges: [BadgeItem]? { memBadges?.value }
+    public var currentBadges: [BadgeItem]? {
+        (memory[CacheKey.badges] as? MemEntry<BadgesResponse>)?.value.badges.map { BadgeCatalog.named($0) }
+    }
 
     public var flowPointsBalance: Int? { memDashboard?.value.flowPoints }
     public var tier: String? { memDashboard?.value.tier }
     public var tierProgress: Double? { memDashboard?.value.tierProgress }
-
-    /// The cosmetics currently equipped by the user, from the most recent flow-points fetch.
-    ///
-    /// `nil` before the first successful `fetchFlowPoints` call.
-    /// Profile and Reader features read this to apply active themes and frames.
-    public var currentEquippedCosmetics: EquippedCosmetics? { memFlowPoints?.value.equippedCosmetics }
 
     // MARK: - Loop-completion refresh
 
@@ -422,18 +376,46 @@ public actor EngagementRepository {
 
     public func invalidateAll() {
         memDashboard = nil
-        memStreak = nil
         memProgress = nil
-        memBadges = nil
-        memFlowPoints = nil
-        memShop = nil
-        memTier = nil
         memDueReviewTotal = nil
+        memory = [:]
     }
 
     // MARK: - Disk cache helpers (run on actor executor)
 
-    private func persistToDisk<T: Encodable>(key: String, encodable: T) {
+    /// The one cached-read path for streak, badges, flow points, shop and tier.
+    ///
+    /// A fresh in-memory value is served as cached (`isFromCache`, with the time
+    /// the server gave it). A network answer is stored with its time. Offline,
+    /// the NEWEST of the memory and disk copies is served with its ORIGINAL
+    /// time — never re-stamped — so the next call asks the network again.
+    private func read<Response: Codable & Sendable>(
+        _ key: String,
+        ttl: TimeInterval,
+        forceRefresh: Bool,
+        fetch: () async throws -> Response
+    ) async throws -> EngagementRead<Response> {
+        let cached = memory[key] as? MemEntry<Response>
+        if !forceRefresh, let cached, !cached.isStale(ttl: ttl) {
+            return EngagementRead(value: cached.value, fetchedAt: cached.storedAt, isFromCache: true)
+        }
+        do {
+            let response = try await fetch()
+            let answeredAt = Date()
+            memory[key] = MemEntry(value: response, storedAt: answeredAt)
+            persistToDisk(key: key, encodable: response, at: answeredAt)
+            return EngagementRead(value: response, fetchedAt: answeredAt, isFromCache: false)
+        } catch AppError.offline {
+            let disk: MemEntry<Response>? = loadEntryFromDisk(key: key)
+            guard let newest = [cached, disk].compactMap({ $0 }).max(by: { $0.storedAt < $1.storedAt }) else {
+                throw AppError.offline
+            }
+            memory[key] = newest
+            return EngagementRead(value: newest.value, fetchedAt: newest.storedAt, isFromCache: true)
+        }
+    }
+
+    private func persistToDisk<T: Encodable>(key: String, encodable: T, at answeredAt: Date = Date()) {
         guard let container = modelContainer else { return }
         guard let data = try? JSONCoding.encoder.encode(encodable),
               let json = String(data: data, encoding: .utf8) else { return }
@@ -444,9 +426,9 @@ public actor EngagementRepository {
         descriptor.fetchLimit = 1
         if let existing = (try? context.fetch(descriptor))?.first {
             existing.value = json
-            existing.updatedAt = Date()
+            existing.updatedAt = answeredAt
         } else {
-            context.insert(CachedKeyValue(key: key, value: json))
+            context.insert(CachedKeyValue(key: key, value: json, updatedAt: answeredAt))
         }
         do {
             try context.save()
@@ -455,16 +437,18 @@ public actor EngagementRepository {
         }
     }
 
-    private func loadFromDisk<T: Decodable>(key: String) -> T? {
+    /// The disk copy with the time it was written (= when the server answered).
+    private func loadEntryFromDisk<T: Decodable & Sendable>(key: String) -> MemEntry<T>? {
         guard let container = modelContainer else { return nil }
         let context = ModelContext(container)
         var descriptor = FetchDescriptor<CachedKeyValue>(
             predicate: #Predicate { $0.key == key }
         )
         descriptor.fetchLimit = 1
-        guard let entry = (try? context.fetch(descriptor))?.first else { return nil }
-        guard let data = entry.value.data(using: .utf8) else { return nil }
-        return try? JSONCoding.decoder.decode(T.self, from: data)
+        guard let entry = (try? context.fetch(descriptor))?.first,
+              let data = entry.value.data(using: .utf8),
+              let value = try? JSONCoding.decoder.decode(T.self, from: data) else { return nil }
+        return MemEntry(value: value, storedAt: entry.updatedAt)
     }
 
     // MARK: - Shared state publishing (P8.0)

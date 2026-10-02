@@ -1848,12 +1848,14 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
             "ScenarioRepository.swift"
         )
 
+        # W2-SURFACES (CL-109): the enqueue path is gone; the inert drainer's
+        # body construction is the outbox body that remains to be witnessed.
         def mutate(candidate) -> None:
             self.replace_once(
                 candidate,
                 path,
-                "let json = String(data: body, encoding: .utf8)",
-                'let json = String(data: Data("{\\\"surprise\\\":true}".utf8), encoding: .utf8)',
+                "guard let bodyData = ticket.requestJSON.data(using: .utf8) else { continue }",
+                'guard let bodyData = Optional(Data("{\\\"surprise\\\":true}".utf8)) else { continue }',
             )
 
         self.assert_sources_rejected(mutate, "request semantics.*syncPendingUploads")
@@ -1864,12 +1866,22 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
             "ScenarioRepository.swift"
         )
 
+        # W2-SURFACES (CL-109): no production path persists a ticket; a ticket
+        # write re-added to submitScenario is a persisted-payload change.
         def mutate(candidate) -> None:
             self.replace_once(
                 candidate,
                 path,
-                "            requestJSON: json\n",
-                '            requestJSON: "{}"\n',
+                (
+                    "let endpoint = try Endpoints.postScenario(bookId: bookId, "
+                    "chapterNumber: chapterNumber, body: body)\n"
+                ),
+                (
+                    "let endpoint = try Endpoints.postScenario(bookId: bookId, "
+                    "chapterNumber: chapterNumber, body: body)\n"
+                    '        _ = PendingScenarioUpload(localScenarioId: "x", bookId: bookId, '
+                    'chapterNumber: chapterNumber, requestJSON: "{}")\n'
+                ),
             )
 
         self.assert_sources_rejected(mutate, "request semantics.*syncPendingUploads")
@@ -1959,7 +1971,7 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
         candidate = copy.deepcopy(self.mapping)
         record = next(
             item for item in candidate["records"]
-            if item["operationId"] == "commitment.get"
+            if item["operationId"] == "commitments.get"
         )
         record["matrixRowId"] = "catalog"
         mapping_bytes = (json.dumps(candidate, indent=2) + "\n").encode("utf-8")
@@ -1979,7 +1991,7 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
         candidate = copy.deepcopy(self.mapping)
         record = next(
             item for item in candidate["records"]
-            if item["operationId"] == "commitment.get"
+            if item["operationId"] == "commitments.get"
         )
         record["operationId"] = "catalog.get"
         mapping_bytes = (json.dumps(candidate, indent=2) + "\n").encode("utf-8")

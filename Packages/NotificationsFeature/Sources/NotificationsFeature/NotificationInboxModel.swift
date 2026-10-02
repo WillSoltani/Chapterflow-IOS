@@ -214,13 +214,17 @@ public final class NotificationInboxModel {
         return fallbackURL(for: notification.type)
     }
 
+    /// The type's own screen, never `chapterflow://engagement` (CL-057): a kind
+    /// this enum does not name is routed by the push vocabulary's per-type
+    /// table (`tier_up` → Tier, …), and a type nobody knows stays on the inbox,
+    /// the server's documented fallback (`PUSH-CONTRACT.md` §4).
     private nonisolated static func fallbackURL(for kind: NotificationKind) -> URL? {
         switch kind {
         case .quizUnlocked:   return URL(string: "chapterflow://library")
-        case .streakReminder: return URL(string: "chapterflow://engagement")
-        case .badgeEarned:    return URL(string: "chapterflow://profile")
+        case .streakReminder: return URL(string: "chapterflow://progress/streak")
+        case .badgeEarned:    return URL(string: "chapterflow://progress/achievements")
         case .reviewDue:      return URL(string: "chapterflow://review")
-        case .unknown:        return URL(string: "chapterflow://engagement")
+        case .unknown(let raw): return PushNotificationHandler.defaultURL(forTypeRaw: raw)
         }
     }
 }

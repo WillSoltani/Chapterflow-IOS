@@ -63,9 +63,10 @@ struct StreakActivityHookTests {
     private func truth(
         days: Int = 12,
         atRisk: Bool = true,
-        deadline: Date = StreakActivityHookTests.midnight
+        deadline: Date = StreakActivityHookTests.midnight,
+        readToday: Bool = false
     ) -> StreakActivityHook.Truth {
-        StreakActivityHook.Truth(streakDays: days, isAtRisk: atRisk, deadline: deadline)
+        StreakActivityHook.Truth(streakDays: days, isAtRisk: atRisk, deadline: deadline, readToday: readToday)
     }
 
     @Test("an at-risk streak is claimed once, however often the model refreshes")
@@ -89,7 +90,9 @@ struct StreakActivityHookTests {
         let hook = makeHook(presenter)
 
         hook.observe(truth(), at: Self.evening)
-        hook.observe(truth(atRisk: false), at: Self.evening.addingTimeInterval(600))
+        // V0-01: "saved" now needs the server's confirmation of today's
+        // reading, which the truth carries explicitly.
+        hook.observe(truth(atRisk: false, readToday: true), at: Self.evening.addingTimeInterval(600))
 
         #expect(presenter.ends == [.saved])
         #expect(hook.liveClaim == nil)

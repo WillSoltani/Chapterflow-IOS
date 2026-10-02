@@ -7,424 +7,301 @@ import CoreKit
 
 // MARK: - Helpers
 
-private final class Box<T: Sendable>: @unchecked Sendable {
-    var value: T
-    init(_ value: T) { self.value = value }
-}
-
-private final class StubClient: APIClientProtocol, Sendable {
+private final class StubClient: APIClientProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (Endpoint) async throws -> Data
     private let handler: Handler
+    private let lock = NSLock()
+    private var sent: [Endpoint] = []
     init(handler: @escaping Handler) { self.handler = handler }
+    var recorded: [Endpoint] { lock.lock(); defer { lock.unlock() }; return sent }
     func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        lock.withLock { sent.append(endpoint) }
         let data = try await handler(endpoint)
         return try JSONCoding.decoder.decode(T.self, from: data)
     }
 }
 
-private func makeFlowPointsClient(
-    balance: Int = 1_000,
-    ledger: [FlowLedgerEntry] = [],
-    shopItems: [ShopItem] = []
-) -> StubClient {
-    let resp = FlowPointsResponse(balance: balance, ledger: ledger, equippedCosmetics: nil)
-    let shop = ShopResponse(items: shopItems)
-    return StubClient { endpoint in
-        switch endpoint.path {
-        case "/book/me/flow-points":
-            return try JSONCoding.encoder.encode(resp)
-        case "/book/me/shop":
-            return try JSONCoding.encoder.encode(shop)
-        default:
-            throw AppError.notFound
-        }
-    }
+/// `GET /book/me/flow-points` — `me/flow-points/route.ts:86-133`.
+private func deployedFlowPointsBody(balance: Int, rewardStatus: String = "locked") -> Data {
+    Data(#"""
+    {"summary":{"balance":\#(balance),"lifetimeEarned":420,"lifetimeSpent":280,"rewardReadyCount":0,"nextReward":null},
+     "rewards":[{"rewardId":"bonus_book_unlock","name":"Bonus Book Unlock","costPoints":900,"type":"book_slot",
+                 "status":"\#(rewardStatus)","pointsRemaining":760,"claimedAt":null,"unavailableReason":null}],
+     "recentTransactions":[{"transactionId":"t1","direction":"earn","amount":15,"sourceType":"quiz_pass","rewardId":null,
+                            "title":"Quiz passed","subtitle":"Chapter 3","createdAt":"2026-07-09T10:00:00Z"}],
+     "referral":{"code":"REF-X","path":"/ref/REF-X","pendingInvites":0,"activatedInvites":0,"proInvites":0,
+                 "activationPointsEarned":0,"proPointsEarned":0},
+     "waysToEarn":[]}
+    """#.utf8)
 }
 
-private func makeRedeemClient(
-    initialBalance: Int = 1_000,
-    ledger: [FlowLedgerEntry] = [],
-    shopItems: [ShopItem] = [],
-    redeemResponse: RedeemFlowPointsResponse
-) -> StubClient {
+/// `GET /book/me/shop` — `me/shop/route.ts:57-94`, gift block included.
+private func deployedShopBody(balance: Int) -> Data {
+    Data(#"""
+    {"items":[{"id":"obsidian","name":"Obsidian","description":"Pure black tones.","type":"theme","ipCost":400,
+               "tierGate":null,"meetsTierGate":true,"affordable":\#(balance >= 400)},
+              {"id":"frame-analyst","name":"Analyst Frame","description":"A frame.","type":"frame","ipCost":150,
+               "tierGate":"analyst","meetsTierGate":false,"affordable":\#(balance >= 150)},
+              {"id":"aurora","name":"Aurora","description":"Future type.","type":"hologram","ipCost":50,
+               "tierGate":null,"meetsTierGate":true,"affordable":true}],
+     "giftAFriend":{"id":"gift_friend_pro_week","name":"Gift a Friend 1 Week Pro","description":"…","ipCost":800,
+                    "repeatable":true,"availableToAll":true,"affordable":false},
+     "balance":\#(balance),"currentTier":"reader"}
+    """#.utf8)
+}
+
+private func economyClient(balance: Int = 500, purchase: @escaping @Sendable () throws -> Data = {
+    Data(#"{"itemId":"obsidian","balance":100,"message":"Obsidian acquired! You can equip it from your profile settings."}"#.utf8)
+}) -> StubClient {
     StubClient { endpoint in
-        switch endpoint.path {
-        case "/book/me/flow-points":
-            return try JSONCoding.encoder.encode(
-                FlowPointsResponse(balance: initialBalance, ledger: ledger, equippedCosmetics: nil)
-            )
-        case "/book/me/shop":
-            return try JSONCoding.encoder.encode(ShopResponse(items: shopItems))
-        case "/book/me/flow-points/redeem":
-            return try JSONCoding.encoder.encode(redeemResponse)
-        default:
-            throw AppError.notFound
+        switch (endpoint.method, endpoint.path) {
+        case (.get, "/book/me/flow-points"): return deployedFlowPointsBody(balance: balance)
+        case (.get, "/book/me/shop"): return deployedShopBody(balance: balance)
+        case (.post, "/book/me/shop"): return try purchase()
+        case (.post, "/book/me/flow-points/redeem"):
+            return Data(#"{"ok":true,"rewardId":"bonus_book_unlock","balance":0,"message":"Bonus book unlock added."}"#.utf8)
+        default: throw AppError.notFound
         }
     }
 }
 
-// MARK: - Fixture helpers
-
-private func makeLedgerEntry(id: String = "e1", amount: Int = 50) -> FlowLedgerEntry {
-    FlowLedgerEntry(id: id, type: .earnDaily, amount: amount, description: "Daily", createdAt: "2026-07-01T08:00:00Z")
+private func item(_ id: String = "obsidian", cost: Int = 400, gate: TierKey? = nil, meets: Bool? = true) -> ShopItem {
+    ShopItem(id: id, kind: .theme, name: "Item", description: "", ipCost: cost, tierGate: gate, meetsTierGate: meets)
 }
 
-private func makeShopItem(
-    id: String = "item-1",
-    kind: ShopItemKind = .bonusBookUnlock,
-    cost: Int = 250,
-    isOwned: Bool? = false,
-    isEquipped: Bool? = nil
-) -> ShopItem {
-    ShopItem(id: id, kind: kind, name: "Test Item", description: "Desc", cost: cost, isOwned: isOwned, isEquipped: isEquipped, previewColor: nil)
-}
-
-// MARK: - FlowPointsModel tests
+// MARK: - FlowPointsModel
 
 @Suite("FlowPointsModel")
+@MainActor
 struct FlowPointsModelTests {
 
-    @Test("initial state is .loading")
-    @MainActor
-    func initialStateIsLoading() {
-        let repo = EngagementRepository(apiClient: makeFlowPointsClient(), modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-        if case .loading = model.loadState {} else {
-            Issue.record("Expected .loading initial state")
-        }
-    }
-
-    @Test("load transitions to .loaded with balance and ledger")
-    @MainActor
+    @Test("load transitions to .loaded with the server's balance and ledger")
     func loadTransitionsToLoaded() async {
-        let entry = makeLedgerEntry(amount: 100)
-        let client = makeFlowPointsClient(balance: 750, ledger: [entry])
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: economyClient(balance: 750)))
         model.load()
         await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-
-        if case .loaded(let balance, let ledger) = model.loadState {
-            #expect(balance == 750)
-            #expect(ledger.count == 1)
-            #expect(ledger[0].amount == 100)
-        } else {
+        guard case .loaded(let balance, let ledger) = model.loadState else {
             Issue.record("Expected .loaded state after fetch")
+            return
         }
+        #expect(balance == 750)
+        #expect(model.balance == 750)
+        #expect(ledger.count == 1)
     }
 
-    @Test("balance computed property returns 0 when not loaded")
-    @MainActor
-    func balanceDefaultsToZero() {
-        let repo = EngagementRepository(apiClient: makeFlowPointsClient(), modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-        #expect(model.balance == 0)
+    /// Red-team L (CL-111, invariant 16): the balance used to read 0 before load.
+    @Test("the balance is unknown before the first load, and affordability is never computed from it")
+    func flowPointsBalanceIsUnknownBeforeFirstLoad() {
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: economyClient()))
+        #expect(model.balance == nil)
+        #expect(model.balanceText == "—")
+        #expect(model.action(for: item(cost: 0)) == .balanceUnknown)
+        #expect(model.action(for: item(cost: 400)) == .balanceUnknown)
     }
 
-    @Test("balance computed property reflects loaded state")
-    @MainActor
-    func balanceReflectsLoadedState() async {
-        let client = makeFlowPointsClient(balance: 1_500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
+    @Test("a failed first load leaves the balance unknown, never 0")
+    func failedLoadLeavesBalanceUnknown() async {
+        let client = StubClient { _ in throw AppError.server(code: "server_error", message: "", requestId: nil) }
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
         model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.balance == 1_500)
+        await waitUntil { if case .error = model.loadState { return true } else { return false } }
+        #expect(model.balance == nil)
+        #expect(model.balanceText == "—")
     }
 
-    @Test("canAfford returns true when balance >= cost")
-    @MainActor
-    func canAffordSufficient() async {
-        let item = makeShopItem(cost: 200)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.canAfford(item) == true)
+    @Test("actions come from server facts: buy, cannot afford, needs tier")
+    func actionsFromServerFacts() async {
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: economyClient(balance: 300)))
+        await model.refresh()
+        #expect(model.action(for: item(cost: 300)) == .buy)
+        #expect(model.action(for: item(cost: 301)) == .cannotAfford)
+        #expect(model.action(for: item(cost: 10, gate: .analyst, meets: false)) == .needsTier(.analyst))
     }
 
-    @Test("canAfford returns false when balance < cost")
-    @MainActor
-    func canAffordInsufficient() async {
-        let item = makeShopItem(cost: 1_000)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.canAfford(item) == false)
-    }
-
-    @Test("action for unowned affordable item is .buy")
-    @MainActor
-    func actionBuy() async {
-        let item = makeShopItem(cost: 100, isOwned: false)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.action(for: item) == .buy)
-    }
-
-    @Test("action for unaffordable item is .buyDisabled")
-    @MainActor
-    func actionBuyDisabled() async {
-        let item = makeShopItem(cost: 5_000, isOwned: false)
-        let client = makeFlowPointsClient(balance: 100)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.action(for: item) == .buyDisabled)
-    }
-
-    @Test("action for owned non-cosmetic is .owned")
-    @MainActor
-    func actionOwned() async {
-        let item = makeShopItem(kind: .bonusBookUnlock, isOwned: true)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.action(for: item) == .owned)
-    }
-
-    @Test("action for owned but not equipped cosmetic is .equip")
-    @MainActor
-    func actionEquip() async {
-        let item = makeShopItem(kind: .theme, isOwned: true, isEquipped: false)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.action(for: item) == .equip)
-    }
-
-    @Test("action for currently equipped cosmetic is .equipped")
-    @MainActor
-    func actionEquipped() async {
-        let item = makeShopItem(kind: .theme, isOwned: true, isEquipped: true)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.action(for: item) == .equipped)
-    }
-
-    @Test("action for .unknown kind is .hidden")
-    @MainActor
-    func actionHidden() async {
-        let item = makeShopItem(kind: .unknown("holographic"), isOwned: false)
-        let client = makeFlowPointsClient(balance: 500)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-        #expect(model.action(for: item) == .hidden)
-    }
-
-    @Test("showConfirmation sets pendingItem; dismissConfirmation clears it")
-    @MainActor
-    func confirmationFlow() {
-        let item = makeShopItem()
-        let repo = EngagementRepository(apiClient: makeFlowPointsClient(), modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.showConfirmation(for: item)
-        #expect(model.pendingItem?.id == item.id)
-
-        model.dismissConfirmation()
-        #expect(model.pendingItem == nil)
-    }
-
-    @Test("successful redeem updates balance immediately from response")
-    @MainActor
-    func redeemUpdatesBalance() async {
-        let item = makeShopItem(cost: 250, isOwned: false)
-        let redeemResp = RedeemFlowPointsResponse(balance: 750, item: nil, equippedCosmetics: nil)
-        let client = makeRedeemClient(initialBalance: 1_000, redeemResponse: redeemResp)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-
-        model.showConfirmation(for: item)
-        model.confirm()
-        // Wait for the redeem task to start, then run fully to completion
-        // (redeem + two force-refreshes) — event-driven, no fixed deadline.
-        await waitUntil(timeout: .seconds(2)) { model.isRedeeming }
-        await waitUntil { !model.isRedeeming }
-
-        // The model should reflect the refreshed balance (1_000 from the force-refresh)
-        // rather than the transient intermediate state
-        #expect(model.redeemError == nil)
-        #expect(!model.isRedeeming)
-    }
-
-    @Test("failed redeem sets redeemError, isRedeeming returns to false")
-    @MainActor
-    func redeemFailureSetsError() async {
-        let item = makeShopItem(cost: 250, isOwned: false)
-        let client = StubClient { endpoint in
-            switch endpoint.path {
-            case "/book/me/flow-points":
-                return try JSONCoding.encoder.encode(FlowPointsResponse(balance: 1_000))
-            case "/book/me/shop":
-                return try JSONCoding.encoder.encode(ShopResponse(items: []))
-            case "/book/me/flow-points/redeem":
-                throw AppError.server(code: "INSUFFICIENT_BALANCE", message: "Not enough points", requestId: nil)
-            default:
-                throw AppError.notFound
-            }
-        }
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
-        model.load()
-        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
-
-        model.showConfirmation(for: item)
-        model.confirm()
-        await waitUntil { model.redeemError != nil }
-
-        #expect(model.redeemError != nil)
-        #expect(!model.isRedeeming)
-    }
-
-    @Test("shopRewards filters to non-cosmetic items")
-    @MainActor
-    func shopRewardsFilter() async {
-        let items = [
-            makeShopItem(id: "r1", kind: .bonusBookUnlock),
-            makeShopItem(id: "c1", kind: .theme),
-            makeShopItem(id: "r2", kind: .proPass7d),
-        ]
-        let client = makeFlowPointsClient(shopItems: items)
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let model = FlowPointsModel(repository: repo)
-
+    @Test("every deployed shop item is listed, an unknown type included; the gift is not")
+    func everyShopItemListed() async {
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: economyClient()))
         model.loadShopIfNeeded()
         await waitUntil { if case .loaded = model.shopLoadState { return true } else { return false } }
+        #expect(model.shopItems.map(\.id) == ["obsidian", "frame-analyst", "aurora"])
+        #expect(model.shopItems[2].kind == .unknown("hologram"))
+        #expect(!model.shopItems.contains { $0.id == "gift_friend_pro_week" })
+        #expect(model.balance == 500, "the shop body states the balance too")
+    }
 
-        #expect(model.shopRewards.map(\.id) == ["r1", "r2"])
-        #expect(model.shopCosmetics.map(\.id) == ["c1"])
+    @Test("a confirmed purchase posts exactly {itemId} and shows the server's balance only after it answers")
+    func confirmedPurchaseAdoptsServerBalance() async throws {
+        let client = economyClient(balance: 500)
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
+        await model.refresh()
+        #expect(model.balance == 500)
+        await model.purchase(item())
+        #expect(model.purchaseOutcome == .purchased(itemId: "obsidian", balance: 100))
+        // The refetch after the purchase re-reads the stub (500): that later
+        // server answer wins over the purchase answer, as it should.
+        let post = try #require(client.recorded.first { $0.method == .post })
+        #expect(post.path == "/book/me/shop")
+        let body = try #require(post.httpBody)
+        #expect(try JSONSerialization.jsonObject(with: body) as? [String: String] == ["itemId": "obsidian"])
+        #expect(!model.isPurchasing)
+    }
+
+    @Test("a refused purchase names the refusal and claims nothing")
+    func refusedPurchaseIsHonest() async {
+        let client = economyClient(balance: 500) {
+            throw AppError.server(code: "already_owned", message: "You already own this item.", requestId: nil)
+        }
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
+        await model.refresh()
+        await model.purchase(item())
+        #expect(model.purchaseOutcome == .alreadyOwned)
+        #expect(model.purchaseOutcome?.isPurchased == false)
+        #expect(model.balance == 500)
+    }
+
+    /// Reviewer r2: the outcome alert is presented as soon as `purchaseOutcome`
+    /// is set, BEFORE the post-purchase refetch runs, and offline that refetch
+    /// cannot reach the server at all. So the alert may not say the balance
+    /// "has been refreshed".
+    @Test("an offline purchase is not confirmed and never claims the balance was refreshed")
+    func offlinePurchaseClaimsNoRefresh() async {
+        let offline = FlagBox()
+        let client = StubClient { endpoint in
+            if offline.isOn { throw AppError.offline }
+            switch (endpoint.method, endpoint.path) {
+            case (.get, "/book/me/flow-points"): return deployedFlowPointsBody(balance: 500)
+            case (.get, "/book/me/shop"): return deployedShopBody(balance: 500)
+            default: throw AppError.notFound
+            }
+        }
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
+        await model.refresh()
+        #expect(model.balance == 500)
+        offline.isOn = true
+        await model.purchase(item())
+        #expect(model.purchaseOutcome == .notConfirmed)
+        let message = model.purchaseOutcome?.message.lowercased() ?? ""
+        #expect(!message.isEmpty)
+        #expect(!message.contains("refreshed"), "\(message)")
+        #expect(model.balance == 500)
+    }
+
+    @Test("no purchase outcome claims a refresh, which has not run when its alert appears")
+    func noOutcomeClaimsACompletedRefresh() {
+        let outcomes: [ShopPurchaseOutcome] = [
+            .purchased(itemId: "obsidian", balance: 100), .purchasedDetailsUnavailable, .alreadyOwned,
+            .tierRequired(message: nil), .insufficientPoints, .invalidItem, .notConfirmed, .failed(message: "x"),
+        ]
+        for outcome in outcomes {
+            #expect(!outcome.message.lowercased().contains("refreshed"), "\(outcome): \(outcome.message)")
+        }
+    }
+
+    /// Q1 (DEFERRED): the rewards section is gated off by one policy constant.
+    @Test("rewards are not offered while the policy is off, even when the server lists them")
+    func rewardsGatedByPolicy() async {
+        #expect(FlowPointsModel.rewardsOffered == false)
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: economyClient()))
+        await model.refresh()
+        #expect(model.rewards.isEmpty)
+    }
+
+    @Test("a refresh that fails after a successful load is surfaced; the balance stays")
+    func refreshFailureAfterLoadIsSurfaced() async {
+        let failing = FlagBox()
+        let client = StubClient { _ in
+            if failing.isOn { throw AppError.server(code: "server_error", message: "", requestId: nil) }
+            return deployedFlowPointsBody(balance: 140)
+        }
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
+        await model.refresh()
+        #expect(model.refreshFailure == nil)
+        failing.isOn = true
+        await model.refresh()
+        #expect(model.refreshFailure != nil)
+        #expect(model.balance == 140)
+        #expect(EngagementFreshnessNote.text(freshness: model.freshness, refreshFailed: true)?.hasPrefix("Couldn't refresh") == true)
+    }
+
+    /// Red-team E: the server has no ownership, equip route or v1 gift/referral.
+    /// Scans the FlowPoints sources' string literals (comments excluded).
+    @Test("the shop draws no Equip, Owned or Equipped control and no gift or referral surface")
+    func shopDrawsNoEquipOwnedOrGiftControls() throws {
+        let dir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/EngagementFeature/FlowPoints")
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.count >= 4)
+        let forbidden = try NSRegularExpression(
+            pattern: #""[^"\n]*(\bEquip|\bOwned\b|Gift|giftAFriend|referral|Referral)[^"\n]*""#
+        )
+        for file in files {
+            let code = try String(contentsOf: file, encoding: .utf8)
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            let hits = forbidden.matches(in: code, range: NSRange(code.startIndex..., in: code))
+                .compactMap { Range($0.range, in: code).map { String(code[$0]) } }
+            #expect(hits.isEmpty, "\(file.lastPathComponent) draws \(hits)")
+            #expect(!code.contains("isOwned") && !code.contains("isEquipped") && !code.contains(".equip"),
+                    "\(file.lastPathComponent) reads an ownership/equip state the server never sends")
+        }
+        let shopKeys = Mirror(reflecting: ShopResponse(items: [])).children.compactMap(\.label)
+        #expect(!shopKeys.contains { $0.lowercased().contains("gift") })
+        let pointsKeys = Mirror(reflecting: FlowPointsResponse(balance: 0)).children.compactMap(\.label)
+        #expect(!pointsKeys.contains { $0.lowercased().contains("referral") })
     }
 }
 
-// MARK: - Repository flow-points tests
+private final class FlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isOn: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+}
 
-@Suite("EngagementRepository — flow points")
-struct RepositoryFlowPointsTests {
+// MARK: - EngagementRepository — Insight Points
 
-    @Test("fetchFlowPoints returns balance and ledger")
-    func fetchFlowPoints() async throws {
-        let entry = FlowLedgerEntry(id: "e1", type: .earnDaily, amount: 50, description: "Daily", createdAt: "2026-07-01T00:00:00Z")
-        let client = makeFlowPointsClient(balance: 900, ledger: [entry])
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
+@Suite("EngagementRepository — Insight Points")
+struct EngagementRepositoryFlowPointsTests {
 
+    @Test("fetchFlowPoints maps the deployed summary.balance, ledger and rewards")
+    func fetchFlowPointsDeployed() async throws {
+        let repo = EngagementRepository(apiClient: economyClient(balance: 140))
         let resp = try await repo.fetchFlowPoints()
-        #expect(resp.balance == 900)
+        #expect(resp.balance == 140)
         #expect(resp.ledger?.count == 1)
-        #expect(resp.ledger?.first?.type == .earnDaily)
+        #expect(resp.rewards?.first?.status == .locked)
     }
 
-    @Test("fetchFlowPoints caches result within TTL")
-    func fetchFlowPointsCaches() async throws {
-        let callCount = Box(0)
-        let client = StubClient { endpoint in
-            if endpoint.path == "/book/me/flow-points" {
-                callCount.value += 1
-                return try JSONCoding.encoder.encode(FlowPointsResponse(balance: 500))
-            }
-            throw AppError.notFound
-        }
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-
+    @Test("a reward redeem sends exactly {rewardId} and drops the cached balance")
+    func redeemRewardSendsRewardId() async throws {
+        let client = economyClient(balance: 1_000)
+        let repo = EngagementRepository(apiClient: client)
         _ = try await repo.fetchFlowPoints()
+        let resp = try await repo.redeemReward(rewardId: "bonus_book_unlock")
+        #expect(resp.balance == 0)
+        let post = try #require(client.recorded.first { $0.method == .post })
+        #expect(post.path == "/book/me/flow-points/redeem")
+        let body = try #require(post.httpBody)
+        #expect(try JSONSerialization.jsonObject(with: body) as? [String: String] == ["rewardId": "bonus_book_unlock"])
         _ = try await repo.fetchFlowPoints()
-        #expect(callCount.value == 1, "Second call should hit the in-memory cache")
+        #expect(client.recorded.filter { $0.path == "/book/me/flow-points" }.count == 2)
     }
 
-    @Test("fetchShop returns items")
-    func fetchShop() async throws {
-        let item = makeShopItem(id: "s1", kind: .theme)
-        let client = makeFlowPointsClient(shopItems: [item])
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-
-        let resp = try await repo.fetchShop()
-        #expect(resp.items.count == 1)
-        #expect(resp.items[0].id == "s1")
-    }
-
-    @Test("redeemItem returns response and invalidates caches")
-    func redeemItemInvalidatesCache() async throws {
-        let flowCallCount = Box(0)
-        let redeemResp = RedeemFlowPointsResponse(balance: 750, item: nil, equippedCosmetics: nil)
-        let client = StubClient { endpoint in
-            switch endpoint.path {
-            case "/book/me/flow-points":
-                flowCallCount.value += 1
-                return try JSONCoding.encoder.encode(FlowPointsResponse(balance: 1_000))
-            case "/book/me/shop":
-                return try JSONCoding.encoder.encode(ShopResponse(items: []))
-            case "/book/me/flow-points/redeem":
-                return try JSONCoding.encoder.encode(redeemResp)
-            default:
-                throw AppError.notFound
-            }
-        }
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-
-        // Prime the cache
+    @Test("a purchase drops the cached shop and balance so the next read asks the server")
+    func purchaseInvalidatesCaches() async throws {
+        let client = economyClient()
+        let repo = EngagementRepository(apiClient: client)
+        _ = try await repo.fetchShop()
         _ = try await repo.fetchFlowPoints()
-        #expect(flowCallCount.value == 1)
-
-        // Redeem — should invalidate
-        let resp = try await repo.redeemItem(itemId: "item-1", action: nil)
-        #expect(resp.balance == 750)
-
-        // Next fetch should hit network again (cache was invalidated)
+        _ = try await repo.purchaseShopItem(itemId: "obsidian")
+        _ = try await repo.fetchShop()
         _ = try await repo.fetchFlowPoints()
-        #expect(flowCallCount.value == 2, "Cache should be invalidated after redeem")
-    }
-
-    @Test("currentEquippedCosmetics is nil before first fetch")
-    func equippedCosmeticsNilBeforeFetch() async {
-        let repo = EngagementRepository(apiClient: makeFlowPointsClient(), modelContainer: nil)
-        let cosmetics = await repo.currentEquippedCosmetics
-        #expect(cosmetics == nil)
-    }
-
-    @Test("currentEquippedCosmetics reflects equipped state after fetch")
-    func equippedCosmeticsAfterFetch() async throws {
-        let equipped = EquippedCosmetics(themeId: "theme-1", frameId: nil)
-        let client = StubClient { endpoint in
-            guard endpoint.path == "/book/me/flow-points" else { throw AppError.notFound }
-            return try JSONCoding.encoder.encode(
-                FlowPointsResponse(balance: 500, ledger: nil, equippedCosmetics: equipped)
-            )
-        }
-        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-
-        _ = try await repo.fetchFlowPoints()
-        let cosmetics = await repo.currentEquippedCosmetics
-        #expect(cosmetics?.themeId == "theme-1")
-        #expect(cosmetics?.frameId == nil)
+        #expect(client.recorded.filter { $0.method == .get && $0.path == "/book/me/shop" }.count == 2)
+        #expect(client.recorded.filter { $0.path == "/book/me/flow-points" }.count == 2)
     }
 }

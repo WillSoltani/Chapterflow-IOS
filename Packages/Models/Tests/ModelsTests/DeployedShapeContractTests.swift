@@ -356,7 +356,8 @@ struct DeployedFlowPointsShapeTests {
     }
 }
 
-// Provenance: app/app/api/book/me/badges/route.ts:32-34 (awards list).
+// Provenance: app/app/api/book/me/badges/route.ts:29-36 (awards list), rows from
+// _lib/book-metrics-repo.ts:161-187 ({userId, badgeId, earnedAt, updatedAt, tier?}).
 @Suite("Deployed shape — GET /book/me/badges")
 struct DeployedBadgesShapeTests {
 
@@ -469,22 +470,65 @@ struct DeployedBookStateShapeTests {
     }
 }
 
-// Provenance: app/app/api/book/me/tier/route.ts:23-34 (flat spread + tiers).
-@Suite("Deployed shape — POST /book/me/tier")
+// Provenance: app/app/api/book/me/tier/route.ts:16-36 spreads
+// computeTierProgress (_lib/tier-repo.ts:374-434) and adds `tiers` (:25-33).
+// REPLACES the former `flatTierDecodes`, which pinned a fiction: its "deployed"
+// fixture carried an `overallProgress` the route never sends and no `nextTier`
+// at all, so it passed while every real body failed to decode (CR1-09).
+@Suite("Deployed shape — GET /book/me/tier")
 struct DeployedTierShapeTests {
 
-    @Test("the flat tier progress decodes without a wrapper")
-    func flatTierDecodes() throws {
-        let payload = #"""
-        {"currentTier":"analyst","overallProgress":0.4,
-         "tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,
-           "avgScoreRequired":0,"categoriesRequired":0,
-           "identityStatement":"…","reached":true}]}
-        """#
-        let response = try decode(TierResponse.self, payload)
-        #expect(response.tier.currentTier == .analyst)
-        #expect(response.tier.overallProgress == 0.4)
+    static let analystBody = #"""
+    {"currentTier":"analyst","currentTierDisplay":"Analyst","loopsCompleted":31,"avgQuizScore":78,"categoriesExplored":3,
+     "nextTier":{"name":"synthesizer","displayName":"Synthesizer","loopsRequired":100,"loopsRemaining":69,"loopsPercent":31,
+                 "avgScoreRequired":75,"avgScoreMet":true,"categoriesRequired":5,"categoriesRemaining":2,"categoriesPercent":60},
+     "tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,"avgScoreRequired":0,"categoriesRequired":0,
+               "identityStatement":"I'm engaging with ideas","reached":true},
+              {"name":"analyst","displayName":"Analyst","loopsRequired":25,"avgScoreRequired":70,"categoriesRequired":2,
+               "identityStatement":"I understand what I read","reached":true}]}
+    """#
+
+    /// `nextTier` is `null` only for `luminary` (`tier-repo.ts:394`, `getNextTier`).
+    static let luminaryBody = #"""
+    {"currentTier":"luminary","currentTierDisplay":"Luminary","loopsCompleted":812,"avgQuizScore":91,
+     "categoriesExplored":12,"nextTier":null,"tiers":[]}
+    """#
+
+    @Test("the deployed body decodes with a nested nextTier object, and with nextTier null at the top tier")
+    func deployedTierBodyDecodesWithNestedNextTierAndNullAtTop() throws {
+        let analyst = try decode(TierResponse.self, Self.analystBody).tier
+        #expect(analyst.currentTier == .analyst)
+        #expect(analyst.currentTierDisplay == "Analyst")
+        #expect(analyst.loopsCompleted == 31)
+        #expect(analyst.avgQuizScore == 78)
+        #expect(analyst.categoriesExplored == 3)
+        #expect(!analyst.isTopTier)
+        let next = try #require(analyst.nextTier)
+        #expect(next.name == .synthesizer)
+        #expect(next.loopsRequired == 100)
+        #expect(next.loopsRemaining == 69)
+        #expect(next.loopsPercent == 31)
+        #expect(next.avgScoreRequired == 75)
+        #expect(next.avgScoreMet == true)
+        #expect(next.categoriesRequired == 5)
+        #expect(next.categoriesRemaining == 2)
+        #expect(next.categoriesPercent == 60)
+        #expect(analyst.tiers?.map(\.name) == [.reader, .analyst])
+        #expect(analyst.tiers?.first?.reached == true)
+
+        let top = try decode(TierResponse.self, Self.luminaryBody).tier
+        #expect(top.currentTier == .luminary)
+        #expect(top.isTopTier)
+        #expect(top.nextTier == nil)
+        #expect(top.tiers == [])
+
+        // The canonical cache round-trip keeps "top tier" distinct from "unknown".
+        let cached = try JSONEncoder().encode(TierResponse(tier: top))
+        #expect(try JSONDecoder.chapterFlow.decode(TierResponse.self, from: cached).tier.isTopTier)
+        let cachedAnalyst = try JSONEncoder().encode(TierResponse(tier: analyst))
+        #expect(try JSONDecoder.chapterFlow.decode(TierResponse.self, from: cachedAnalyst).tier == analyst)
     }
+
 }
 
 // Provenance: app/app/api/book/me/notebook/route.ts:111 +

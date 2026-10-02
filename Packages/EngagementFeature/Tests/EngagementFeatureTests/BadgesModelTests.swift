@@ -35,9 +35,7 @@ extension BadgeItem {
         name: String = "First Badge",
         category: String = "mastery",
         isEarned: Bool = true,
-        earnedAt: String? = "2026-07-01T10:00:00Z",
-        progress: Int? = nil,
-        target: Int? = nil
+        earnedAt: String? = "2026-07-01T10:00:00Z"
     ) -> BadgeItem {
         BadgeItem(
             badgeId: id,
@@ -46,9 +44,7 @@ extension BadgeItem {
             category: category,
             isEarned: isEarned,
             earnedAt: earnedAt,
-            icon: "🏅",
-            progress: progress,
-            target: target
+            icon: "🏅"
         )
     }
 }
@@ -249,17 +245,17 @@ struct BadgesModelFilteringTests {
         #expect(model.displayedBadges.first?.badgeId == "earned")
     }
 
-    @Test("locked badges with more progress sort higher")
-    func progressSortOrder() async {
+    /// The server sends no progress, so locked badges (cache-only) order by name,
+    /// never by a progress number nobody measured.
+    @Test("locked badges sort by name, not by an invented progress")
+    func lockedSortByName() async {
         let badges: [BadgeItem] = [
-            .fixture(id: "low", isEarned: false, earnedAt: nil, progress: 1, target: 10),
-            .fixture(id: "high", isEarned: false, earnedAt: nil, progress: 8, target: 10),
+            .fixture(id: "b", name: "Beta", isEarned: false, earnedAt: nil),
+            .fixture(id: "a", name: "Alpha", isEarned: false, earnedAt: nil),
         ]
         let model = BadgesModel(repository: makeBadgesRepo(badges))
         await model.refresh()
-        // Both locked — high progress should come first
-        let locked = model.displayedBadges.filter { !$0.isEarned }
-        #expect(locked.first?.badgeId == "high")
+        #expect(model.displayedBadges.filter { !$0.isEarned }.map(\.badgeId) == ["a", "b"])
     }
 
     @Test("unknown category badge appears in All but not in known tracks")
@@ -430,73 +426,83 @@ struct AchievementTrackTests {
     }
 }
 
-// MARK: - BadgeItem progress tests
+// MARK: - Badge naming (CR1-contract-decode-exhaustive-19)
 
-@Suite("BadgeItem — progressFraction")
-struct BadgeItemProgressTests {
+/// `GET /book/me/badges` — `me/badges/route.ts:29-36`, rows from
+/// `_lib/book-metrics-repo.ts:161-187`: earned awards only, no names.
+private let deployedAwardsBody = Data(#"""
+{"awards":[{"userId":"u-1","badgeId":"first-chapter","earnedAt":"2026-09-20T10:00:00.000Z","updatedAt":"2026-09-20T10:00:00.000Z","tier":"Bronze"},
+           {"userId":"u-1","badgeId":"journey-habits","earnedAt":"2026-09-21T10:00:00.000Z","updatedAt":"2026-09-21T10:00:00.000Z","tier":"gold"}]}
+"""#.utf8)
 
-    @Test("progressFraction is nil when progress data absent")
-    func progressFractionNilWithoutData() {
-        let badge = BadgeItem.fixture(progress: nil, target: nil)
-        #expect(badge.progressFraction == nil)
-    }
+@Suite("Badge naming — catalog, definition, generic; never the raw id")
+@MainActor
+struct BadgeNamingTests {
 
-    @Test("progressFraction computes correctly")
-    func progressFractionComputed() {
-        let badge = BadgeItem.fixture(progress: 3, target: 10)
-        #expect(abs((badge.progressFraction ?? 0) - 0.3) < 0.001)
-    }
-
-    @Test("progressFraction clamps to 1.0 when progress exceeds target")
-    func progressFractionClamped() {
-        let badge = BadgeItem.fixture(progress: 15, target: 10)
-        #expect(badge.progressFraction == 1.0)
-    }
-
-    @Test("progressFraction is nil when target is zero")
-    func progressFractionNilZeroTarget() {
-        let badge = BadgeItem.fixture(progress: 5, target: 0)
-        #expect(badge.progressFraction == nil)
-    }
-
-    @Test("BadgeItem decodes without progress fields (optional absent)")
-    func decodesWithoutProgressFields() throws {
-        let json = """
-        {
-            "badgeId": "b1",
-            "name": "Test",
-            "description": "desc",
-            "category": "mastery",
-            "isEarned": false,
-            "earnedAt": null,
-            "icon": null
+    @Test("an earned award is named from the backend catalog, an unknown id generically, never by its raw id")
+    func earnedAwardIsNamedFromCatalogNeverRawId() async throws {
+        let client = StubBadgesClient { endpoint in
+            guard endpoint.path == "/book/me/badges" else { throw AppError.notFound }
+            return deployedAwardsBody
         }
-        """.data(using: .utf8)!
-        let badge = try JSONCoding.decoder.decode(BadgeItem.self, from: json)
-        #expect(badge.progress == nil)
-        #expect(badge.target == nil)
-        #expect(badge.progressFraction == nil)
+        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
+        let badges = try await repo.fetchBadges()
+        let known = try #require(badges.first { $0.badgeId == "first-chapter" })
+        #expect(known.name == "First Chapter")
+        #expect(known.category == "Getting Started")
+        #expect(known.isEarned)
+        let unknown = try #require(badges.first { $0.badgeId == "journey-habits" })
+        #expect(unknown.name == BadgeItem.genericName)
+        #expect(badges.allSatisfy { $0.name != $0.badgeId })
+
+        // The screen model sees the same names.
+        let model = BadgesModel(repository: repo)
+        await model.refresh()
+        #expect(model.displayedBadges.map(\.name).sorted() == [BadgeItem.genericName, "First Chapter"].sorted())
     }
 
-    @Test("BadgeItem decodes with progress and target present")
-    func decodesWithProgressFields() throws {
-        let json = """
-        {
-            "badgeId": "b1",
-            "name": "Test",
-            "description": "desc",
-            "category": "mastery",
-            "isEarned": false,
-            "earnedAt": null,
-            "icon": null,
-            "progress": 7,
-            "target": 10
+    @Test("a journey or event definition names its own badge")
+    func definitionNamesItsBadge() {
+        let award = BadgeItem(badgeId: "journey-habits", name: BadgeItem.genericName, description: "",
+                              category: "achievement", isEarned: true, earnedAt: nil, icon: nil)
+        #expect(BadgeCatalog.named(award, definitionNames: ["journey-habits": "Habit Builder"]).name == "Habit Builder")
+        // A cached row written by an older build that named the badge by its id is renamed.
+        let legacy = BadgeItem(badgeId: "mystery", name: "mystery", description: "",
+                               category: "achievement", isEarned: true, earnedAt: nil, icon: nil)
+        #expect(BadgeCatalog.named(legacy).name == BadgeItem.genericName)
+    }
+
+    @Test("a badges body with no awards key is a failure through the repository, not an empty list")
+    func badgesBodyWithoutAwardsIsFailureNotEmpty() async {
+        let client = StubBadgesClient { _ in Data(#"{"ok":true}"#.utf8) }
+        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
+        await #expect(throws: AppError.self) { _ = try await repo.fetchBadges() }
+        let model = BadgesModel(repository: repo)
+        model.load()
+        await waitUntil { if case .loading = model.loadState { return false } else { return true } }
+        guard case .error = model.loadState else {
+            Issue.record("a body with no awards must not load as an empty badge list, got \(model.loadState)")
+            return
         }
-        """.data(using: .utf8)!
+    }
+
+    /// Generated from `lib/badges/badge-ui-definitions.ts` @ ef6f6a7ee (56 definitions).
+    @Test("the generated catalog carries all 56 backend definitions with unique ids")
+    func catalogCarriesEveryDefinition() {
+        #expect(BadgeCatalog.entries.count == 56)
+        #expect(Set(BadgeCatalog.entries.map(\.id)).count == 56)
+        #expect(BadgeCatalog.entries.allSatisfy { !$0.name.isEmpty && $0.name != $0.id })
+        #expect(BadgeCatalog.systemImage(for: "first-chapter") == "book.fill")
+        #expect(BadgeCatalog.systemImage(for: "not-in-catalog") == nil)
+    }
+
+    @Test("progress and target keys are ignored: a badge carries no numbers the server never sends")
+    func progressKeysAreIgnored() throws {
+        let json = Data(#"{"badgeId":"b1","name":"Test","description":"d","category":"mastery","isEarned":false,"earnedAt":null,"icon":null,"progress":7,"target":10}"#.utf8)
         let badge = try JSONCoding.decoder.decode(BadgeItem.self, from: json)
-        #expect(badge.progress == 7)
-        #expect(badge.target == 10)
-        #expect(abs((badge.progressFraction ?? 0) - 0.7) < 0.001)
+        let encoded = try #require(String(data: try JSONCoding.encoder.encode(badge), encoding: .utf8))
+        #expect(!encoded.contains("progress"))
+        #expect(!encoded.contains("target"))
     }
 }
 
@@ -535,7 +541,7 @@ struct BadgesResponseEvolutionTests {
         let badge = try #require(resp.badges.first)
         #expect(badge.badgeId == "first-book")
         #expect(badge.isEarned) // inferred from earnedAt
-        #expect(badge.name == "first-book") // falls back to the id
+        #expect(badge.name == BadgeItem.genericName) // never the raw id (CR1-19)
     }
 
     @Test("extra future fields are silently ignored")

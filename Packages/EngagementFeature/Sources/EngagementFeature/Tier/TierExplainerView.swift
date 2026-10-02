@@ -4,20 +4,26 @@ import Models
 
 // MARK: - TierExplainerView
 
-/// Sheet that explains all five tiers and what advances the user.
+/// Sheet that explains the tiers and what advances the user.
 ///
-/// Highlight the current tier; dim the ones the user hasn't reached yet.
+/// Every requirement number is the server's (`tiers` in `GET /book/me/tier`,
+/// `me/tier/route.ts:25-33`); when the ladder was not sent the sheet explains
+/// the three metrics and draws no requirement it would have to invent. The
+/// current tier is highlighted only when one has been loaded.
 struct TierExplainerView: View {
 
-    let currentTier: TierKey
+    let currentTier: TierKey?
+    let ladder: [TierLadderEntry]
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: .cfSpacing16) {
                     metricsExplainer
-                    Divider()
-                    tierLadder
+                    if !ladder.isEmpty {
+                        Divider()
+                        tierLadder
+                    }
                 }
                 .padding(.cfSpacing16)
             }
@@ -53,13 +59,13 @@ struct TierExplainerView: View {
                     icon: "chart.bar.fill",
                     color: .green,
                     title: "Average Quiz Score",
-                    detail: "Your average score across all loops in the current tier period."
+                    detail: "Your average quiz score across your loops."
                 )
                 metricRow(
                     icon: "books.vertical.fill",
                     color: .orange,
                     title: "Categories Explored",
-                    detail: "Unique book categories you've completed at least one loop in."
+                    detail: "Unique book categories you've explored."
                 )
             }
         }
@@ -91,7 +97,7 @@ struct TierExplainerView: View {
         .accessibilityLabel("\(title): \(detail)")
     }
 
-    // MARK: - Tier ladder
+    // MARK: - Tier ladder (the server's)
 
     private var tierLadder: some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
@@ -99,69 +105,51 @@ struct TierExplainerView: View {
                 .font(.cfTitle3.weight(.semibold))
                 .foregroundStyle(Color.cfLabel)
 
-            VStack(spacing: 0) {
-                ForEach(Array(TierKey.allCases.reversed().enumerated()), id: \.element.rawValue) { index, tier in
-                    if index > 0 {
-                        connectorLine
-                    }
-                    tierRow(tier)
+            VStack(spacing: .cfSpacing12) {
+                ForEach(ladder, id: \.name) { entry in
+                    tierRow(entry)
                 }
             }
         }
     }
 
-    private var connectorLine: some View {
-        HStack {
-            Spacer()
-                .frame(width: .cfSpacing48 + .cfSpacing12)
-            Rectangle()
-                .fill(Color.cfSeparator)
-                .frame(width: 2, height: .cfSpacing20)
-            Spacer()
-        }
-    }
-
-    private func tierRow(_ tier: TierKey) -> some View {
-        let isCurrent = tier == currentTier
-        let isReached = tier.rank <= currentTier.rank
+    private func tierRow(_ entry: TierLadderEntry) -> some View {
+        let isCurrent = entry.name == currentTier
+        let isReached = entry.reached == true
+        let name = entry.displayName ?? entry.name.displayName
 
         return HStack(alignment: .top, spacing: .cfSpacing16) {
             ZStack {
                 Circle()
-                    .fill(isReached ? tierColor(tier).opacity(0.15) : Color.cfSecondaryFill)
-                Image(systemName: tierSystemImage(tier))
+                    .fill(isReached ? tierColor(entry.name).opacity(0.15) : Color.cfSecondaryFill)
+                Image(systemName: tierSystemImage(entry.name))
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isReached ? tierColor(tier) : Color.cfTertiaryLabel)
+                    .foregroundStyle(isReached ? tierColor(entry.name) : Color.cfTertiaryLabel)
             }
             .frame(width: .cfSpacing48, height: .cfSpacing48)
 
             VStack(alignment: .leading, spacing: .cfSpacing4) {
                 HStack(spacing: .cfSpacing8) {
-                    Text(tier.displayName)
+                    Text(name)
                         .font(isCurrent ? .cfSubheadline.weight(.bold) : .cfSubheadline.weight(.medium))
-                        .foregroundStyle(isReached ? Color.cfLabel : Color.cfTertiaryLabel)
+                        .foregroundStyle(isReached ? Color.cfLabel : Color.cfSecondaryLabel)
                     if isCurrent {
                         Text("Current")
                             .font(.cfCaption.weight(.semibold))
-                            .foregroundStyle(tierColor(tier))
-                            .padding(.horizontal, .cfSpacing8)
-                            .padding(.vertical, .cfSpacing2)
-                            .background {
-                                Capsule()
-                                    .fill(tierColor(tier).opacity(0.15))
-                            }
+                            .foregroundStyle(tierColor(entry.name))
                     }
                 }
-                Text(tierDescription(tier))
-                    .font(.cfCaption)
-                    .foregroundStyle(isReached ? Color.cfSecondaryLabel : Color.cfTertiaryLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !isReached && tier.rank != TierKey.reader.rank {
-                    Text(tierRequirement(tier))
+                if let statement = entry.identityStatement, !statement.isEmpty {
+                    Text(statement)
+                        .font(.cfCaption)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let requirement = Self.requirementText(entry) {
+                    Text(requirement)
                         .font(.cfCaption2)
                         .foregroundStyle(Color.cfTertiaryLabel)
-                        .padding(.top, .cfSpacing2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -171,24 +159,19 @@ struct TierExplainerView: View {
         .background {
             if isCurrent {
                 RoundedRectangle(cornerRadius: .cfRadius12)
-                    .fill(tierColor(tier).opacity(0.07))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: .cfRadius12)
-                            .strokeBorder(tierColor(tier).opacity(0.25), lineWidth: 1)
-                    }
+                    .fill(tierColor(entry.name).opacity(0.07))
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(for: tier, isCurrent: isCurrent))
     }
 
-    // MARK: - Helpers
-
-    private func accessibilityLabel(for tier: TierKey, isCurrent: Bool) -> String {
-        var label = tier.displayName
-        if isCurrent { label += ", current tier" }
-        label += ". " + tierDescription(tier)
-        return label
+    /// The server's thresholds for a tier, or `nil` when it sent none.
+    nonisolated static func requirementText(_ entry: TierLadderEntry) -> String? {
+        var parts: [String] = []
+        if let loops = entry.loopsRequired, loops > 0 { parts.append("\(loops) loops") }
+        if let score = entry.avgScoreRequired, score > 0 { parts.append("\(score)% average score") }
+        if let categories = entry.categoriesRequired, categories > 0 { parts.append("\(categories) categories") }
+        return parts.isEmpty ? nil : "Requires " + parts.joined(separator: ", ")
     }
 }
 
@@ -228,39 +211,5 @@ func tierSystemImage(_ tier: TierKey) -> String {
     case .polymath:    return "brain.head.profile"
     case .luminary:    return "star.fill"
     case .unknown:     return "questionmark.circle"
-    }
-}
-
-func tierDescription(_ tier: TierKey) -> String {
-    switch tier {
-    case .reader:
-        return "You're building a reading habit. Complete loops and explore new books to advance."
-    case .analyst:
-        return "You examine ideas critically and quiz yourself consistently. Keep exploring more categories."
-    case .synthesizer:
-        return "You connect ideas across books and domains. A broad, high-scoring learner."
-    case .polymath:
-        return "Mastery across many fields. Your average scores and loop count put you in the top tier."
-    case .luminary:
-        return "The highest level. You exemplify consistent, deep, and diverse learning."
-    case .unknown:
-        return "A tier the app hasn't seen before. Keep learning!"
-    }
-}
-
-func tierRequirement(_ tier: TierKey) -> String {
-    switch tier {
-    case .reader:
-        return "Starting tier — everyone begins here."
-    case .analyst:
-        return "Complete loops and maintain a solid quiz average."
-    case .synthesizer:
-        return "More loops, higher scores, and at least 3 categories explored."
-    case .polymath:
-        return "Consistently high scores across 5+ categories."
-    case .luminary:
-        return "Top scores across many categories with a large loop count."
-    case .unknown:
-        return ""
     }
 }

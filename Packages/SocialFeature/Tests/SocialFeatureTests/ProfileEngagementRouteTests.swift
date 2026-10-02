@@ -1,3 +1,4 @@
+import CoreKit
 import DesignSystemSnapshotSupport
 import SwiftUI
 import Testing
@@ -22,6 +23,7 @@ struct ProfileEngagementRouteTests {
                 switch route {
                 case .streak: AnyView(Text("streak-screen"))
                 case .dailyGoal: AnyView(Text("goal-screen"))
+                default: AnyView(Text("other-screen"))
                 }
             }
         )
@@ -131,6 +133,84 @@ struct ProfileEngagementRouteTests {
             variant: .light,
             size: size
         )
+    }
+
+    // MARK: - W2-SURFACES (CL-044, invariant 18)
+
+    /// Every OD-07 surface has its own entry, and each entry opens.
+    @Test("every engagement entry route opens a destination; link-only routes open without a row")
+    func everyListedRouteOpensAndLinkRoutesHaveNoRow() {
+        let entries: [ProfileRoute] = [
+            .streak, .dailyGoal, .badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments,
+        ]
+        let destinations = ProfileEngagementDestinations(
+            routes: entries,
+            linkRoutes: [.partners],
+            build: { _ in AnyView(Text("screen")) }
+        )
+        for route in entries {
+            #expect(destinations.offers(route), "\(route) must have an entry row")
+            #expect(destinations.destination(for: route) != nil, "\(route) must open a screen")
+        }
+        // A link route opens, but has no entry row of its own.
+        #expect(!destinations.offers(.partners))
+        #expect(destinations.destination(for: .partners) != nil)
+        // A journey's detail opens exactly when the journeys list is offered.
+        #expect(destinations.destination(for: .journey(id: "j-habits")) != nil)
+        #expect(!destinations.offers(.journey(id: "j-habits")))
+    }
+
+    /// The loaded profile draws Streak and Today's Goal above Reading Partners
+    /// and the other surfaces after it, so the new rows never push the social
+    /// rows off the first screen (`ProfileSocialJourneyTests`). Together the
+    /// two placements draw every offered entry exactly once.
+    @Test("the loaded profile places the daily habits before Reading Partners and the surfaces after it")
+    func entriesSplitAroundReadingPartners() {
+        let all: [ProfileRoute] = [
+            .streak, .dailyGoal, .badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments,
+        ]
+        let destinations = ProfileEngagementDestinations(routes: all, build: { _ in AnyView(Text("s")) })
+        let habits = ProfileEngagementEntries(engagement: destinations, group: .dailyHabits).drawnRoutes
+        let surfaces = ProfileEngagementEntries(engagement: destinations, group: .surfaces).drawnRoutes
+        #expect(habits == [.streak, .dailyGoal])
+        #expect(surfaces == [.badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments])
+        #expect(ProfileEngagementEntries(engagement: destinations).drawnRoutes == all)
+        #expect(ProfileEngagementEntries(engagement: nil, group: .surfaces).drawnRoutes.isEmpty)
+    }
+
+    @Test("a journey detail cannot open when the journeys list is not offered")
+    func journeyDetailNeedsTheJourneysListing() {
+        let destinations = ProfileEngagementDestinations(
+            routes: [.streak, .dailyGoal],
+            build: { _ in AnyView(Text("screen")) }
+        )
+        #expect(destinations.destination(for: .journey(id: "j-habits")) == nil)
+        #expect(destinations.destination(for: .seasonalEvent) == nil)
+        #expect(destinations.destination(for: .partners) == nil)
+    }
+
+    /// OD-19: the remote shop switch has ONE place to gate — a single route for
+    /// Insight Points and the Shop, listed once.
+    @Test("Insight Points and the Shop are one route, so OD-19 can gate the shop in one place")
+    func insightPointsAndShopAreOneRoute() {
+        #expect(ProfileRoute.insightPoints.listing == .insightPoints)
+        #expect(ProfileRoute.journey(id: "a").listing == .journeys)
+        #expect(ProfileRoute.journey(id: "a") != ProfileRoute.journey(id: "b"))
+    }
+
+    @Test("a shell's router is the Profile stack, so a link can push a route onto it")
+    func shellRouterDrivesTheProfileStack() {
+        let router = Router()
+        let destinations = ProfileEngagementDestinations(
+            routes: [.tier],
+            router: router,
+            build: { _ in AnyView(Text("tier-screen")) }
+        )
+        #expect(destinations.router === router)
+        router.push(ProfileRoute.tier)
+        #expect(router.path == NavigationPath([ProfileRoute.tier]))
+        let view = ProfileView(repository: FakeSocialRepository.loaded, engagement: destinations)
+        #expect(ProfileRenderGuard.rendersBody(of: view))
     }
 
     @Test("routes are Hashable identities, so a stack can hold exactly one of each")

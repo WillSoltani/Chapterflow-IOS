@@ -8,8 +8,9 @@ import CoreKit
 /// The seasonal-events screen.
 ///
 /// Shows the active event (or an empty state when none is running), lets the
-/// user join, tracks their daily + total progress, and displays a live countdown
-/// to the event end using server time.
+/// user join, shows the server-recorded total and today's (UTC day) progress,
+/// and a live countdown to the event end using server time. A value the server
+/// did not send renders as "—"; an unknown end date draws no countdown.
 public struct SeasonalEventView: View {
 
     private let model: SeasonalEventModel
@@ -48,6 +49,7 @@ public struct SeasonalEventView: View {
     private func loadedView(event: SeasonalEvent, progress: EventProgress?) -> some View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
                 eventHeaderCard(event)
 
                 if event.hasJoined, let progress {
@@ -85,8 +87,10 @@ public struct SeasonalEventView: View {
                     Spacer()
 
                     if let badge = event.badge, let icon = badge.icon {
-                        Text(icon)
-                            .font(.system(size: 40))
+                        // The server names a lucide icon; draw its SF Symbol, never the name.
+                        Image(systemName: BadgeCatalog.systemImage(forLucide: icon))
+                            .font(.system(size: 36))
+                            .foregroundStyle(Color.cfAccent)
                             .accessibilityHidden(true)
                     } else {
                         Image(systemName: "star.circle.fill")
@@ -110,49 +114,53 @@ public struct SeasonalEventView: View {
 
     // MARK: - Countdown row
 
+    @ViewBuilder
     private func countdownRow(_ event: SeasonalEvent) -> some View {
-        HStack(spacing: .cfSpacing12) {
-            Image(systemName: "timer")
-                .font(.cfSubheadline)
-                .foregroundStyle(model.secondsRemaining > 0 ? Color.cfAccent : Color.cfTertiaryLabel)
-                .accessibilityHidden(true)
+        if let seconds = model.secondsRemaining, let text = model.countdownText {
+            HStack(spacing: .cfSpacing12) {
+                Image(systemName: "timer")
+                    .font(.cfSubheadline)
+                    .foregroundStyle(seconds > 0 ? Color.cfAccent : Color.cfTertiaryLabel)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: .cfSpacing2) {
-                Text(model.secondsRemaining > 0 ? "Time remaining" : "Event ended")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfTertiaryLabel)
+                VStack(alignment: .leading, spacing: .cfSpacing2) {
+                    Text(seconds > 0 ? "Time remaining" : "Event ended")
+                        .font(.cfCaption)
+                        .foregroundStyle(Color.cfTertiaryLabel)
 
-                Text(model.secondsRemaining > 0 ? model.countdownText : "—")
-                    .font(.cfTitle3.monospacedDigit())
-                    .foregroundStyle(
-                        model.secondsRemaining < 3600
-                            ? Color.orange
-                            : Color.cfLabel
-                    )
-                    .contentTransition(.numericText(countsDown: true))
-                    .animation(
-                        reduceMotion ? .none : .linear(duration: 0.2),
-                        value: model.countdownText
-                    )
+                    Text(seconds > 0 ? text : "—")
+                        .font(.cfTitle3.monospacedDigit())
+                        .foregroundStyle(
+                            seconds < 3600
+                                ? Color.orange
+                                : Color.cfLabel
+                        )
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(
+                            reduceMotion ? .none : .linear(duration: 0.2),
+                            value: text
+                        )
+                }
+
+                Spacer()
             }
-
-            Spacer()
+            .accessibilityLabel(
+                seconds > 0
+                    ? "Time remaining: \(text)"
+                    : "Event has ended"
+            )
         }
-        .accessibilityLabel(
-            model.secondsRemaining > 0
-                ? "Time remaining: \(model.countdownText)"
-                : "Event has ended"
-        )
+        // No parseable end date: no countdown at all (never one from 1970).
     }
 
     // MARK: - Reward pills
 
     private func rewardPills(_ event: SeasonalEvent) -> some View {
         HStack(spacing: .cfSpacing8) {
-            if event.bonusIp > 0 {
+            if let bonus = event.bonusIp, bonus > 0 {
                 rewardPill(
                     icon: "bolt.fill",
-                    label: "+\(event.bonusIp) IP",
+                    label: "+\(bonus) IP",
                     color: .yellow
                 )
             }
@@ -190,11 +198,19 @@ public struct SeasonalEventView: View {
                     Text("Ready to join?")
                         .font(.cfSubheadline.weight(.semibold))
                         .foregroundStyle(Color.cfLabel)
-                    Text("Complete \(event.targetChapters) chapters before the event ends to earn your badge and bonus IP.")
-                        .font(.cfBody)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let target = event.targetChapters {
+                        Text("Complete \(target) chapters before the event ends to earn your badge and bonus IP.")
+                            .font(.cfBody)
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let joinError = model.joinError {
+                        Text(joinError.errorDescription ?? "Couldn't join the event.")
+                            .font(.cfFootnote)
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .multilineTextAlignment(.center)
+                    }
                 }
 
                 Button {
@@ -213,7 +229,7 @@ public struct SeasonalEventView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.isJoining || model.secondsRemaining <= 0)
+                .disabled(model.isJoining || (model.secondsRemaining.map { $0 <= 0 } ?? false))
                 .accessibilityLabel(model.isJoining ? "Joining event" : "Join event")
                 .accessibilityHint("Join the \(event.title) challenge")
             }
@@ -233,7 +249,7 @@ public struct SeasonalEventView: View {
                     // Total progress
                     progressRow(
                         label: "Total progress",
-                        current: progress.chaptersCompleted,
+                        current: progress.totalChaptersCompleted,
                         target: event.targetChapters,
                         icon: "book.fill",
                         color: .cfAccent
@@ -241,10 +257,10 @@ public struct SeasonalEventView: View {
 
                     Divider()
 
-                    // Daily progress
+                    // Daily progress: the server keys days in UTC (`events-repo.ts:100`).
                     progressRow(
-                        label: "Today",
-                        current: progress.dailyChaptersCompleted,
+                        label: "Today (UTC)",
+                        current: progress.chaptersCompleted(onUTCDayOf: Date()),
                         target: event.dailyTarget,
                         icon: "sun.max.fill",
                         color: .orange
@@ -256,18 +272,25 @@ public struct SeasonalEventView: View {
 
     private func progressRow(
         label: String,
-        current: Int,
-        target: Int,
+        current: Int?,
+        target: Int?,
         icon: String,
         color: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: .cfSpacing8) {
+        let fraction: Double = {
+            guard let current, let target, target > 0 else { return 0 }
+            return min(1, Double(current) / Double(target))
+        }()
+        let currentText = current.map(String.init) ?? "—"
+        let targetText = target.map(String.init) ?? "—"
+        let isKnown = current != nil && target != nil
+        return VStack(alignment: .leading, spacing: .cfSpacing8) {
             HStack {
                 Label(label, systemImage: icon)
                     .font(.cfSubheadline.weight(.medium))
                     .foregroundStyle(Color.cfLabel)
                 Spacer()
-                Text("\(current) / \(target)")
+                Text("\(currentText) / \(targetText)")
                     .font(.cfSubheadline.monospacedDigit())
                     .foregroundStyle(color)
             }
@@ -277,22 +300,21 @@ public struct SeasonalEventView: View {
                     RoundedRectangle(cornerRadius: .cfRadius4)
                         .fill(Color.cfSecondaryFill)
                         .frame(height: 8)
-                    RoundedRectangle(cornerRadius: .cfRadius4)
-                        .fill(color)
-                        .frame(
-                            width: geo.size.width * min(1, target > 0 ? Double(current) / Double(target) : 0),
-                            height: 8
-                        )
-                        .animation(
-                            reduceMotion ? .none : .spring(response: 0.4, dampingFraction: 0.8),
-                            value: current
-                        )
+                    if isKnown {
+                        RoundedRectangle(cornerRadius: .cfRadius4)
+                            .fill(color)
+                            .frame(width: geo.size.width * fraction, height: 8)
+                            .animation(
+                                reduceMotion ? .none : .spring(response: 0.4, dampingFraction: 0.8),
+                                value: fraction
+                            )
+                    }
                 }
             }
             .frame(height: 8)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label): \(current) of \(target) chapters")
+        .accessibilityLabel("\(label): \(currentText) of \(targetText) chapters")
     }
 
     // MARK: - Completed banner
@@ -339,13 +361,13 @@ public struct SeasonalEventView: View {
                 VStack(spacing: 0) {
                     detailRow(
                         label: "Target",
-                        value: "\(event.targetChapters) chapters",
+                        value: event.targetChapters.map { "\($0) chapters" } ?? "—",
                         icon: "target"
                     )
                     Divider().padding(.leading, .cfSpacing32 + .cfSpacing12)
                     detailRow(
                         label: "Daily pace",
-                        value: "\(event.dailyTarget) chapter\(event.dailyTarget == 1 ? "" : "s") / day",
+                        value: event.dailyTarget.map { "\($0) chapter\($0 == 1 ? "" : "s") / day" } ?? "—",
                         icon: "calendar"
                     )
                     Divider().padding(.leading, .cfSpacing32 + .cfSpacing12)
@@ -379,9 +401,7 @@ public struct SeasonalEventView: View {
     }
 
     private func eventEndDateText(_ event: SeasonalEvent) -> String {
-        guard let date = JSONDecoder.chapterFlow.dateFromStringPublic(event.endsAt) else {
-            return event.endsAt
-        }
+        guard let date = event.endDate else { return "—" }
         return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
@@ -402,6 +422,7 @@ public struct SeasonalEventView: View {
 
     private var emptyView: some View {
         VStack(spacing: .cfSpacing16) {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
             Spacer()
             Image(systemName: "calendar.badge.clock")
                 .font(.system(size: 48))
@@ -437,22 +458,6 @@ public struct SeasonalEventView: View {
             Spacer()
         }
         .padding(.cfSpacing24)
-    }
-}
-
-// MARK: - JSONDecoder date helper (view-accessible)
-
-extension JSONDecoder {
-    func dateFromStringPublic(_ string: String) -> Date? {
-        try? decode(SingleDateWrapper.self, from: Data("\"\(string)\"".utf8)).date
-    }
-
-    private struct SingleDateWrapper: Decodable {
-        let date: Date
-        init(from decoder: any Decoder) throws {
-            let c = try decoder.singleValueContainer()
-            self.date = try c.decode(Date.self)
-        }
     }
 }
 
@@ -516,4 +521,29 @@ extension JSONDecoder {
         SeasonalEventView(model: model)
     }
     .dynamicTypeSize(.accessibility3)
+}
+
+// MARK: - SeasonalEventLinkView
+
+/// The active event as an `events` link or push names it.
+///
+/// Opens the event screen; once the server says no event is running it calls
+/// `onNoneActive` (the shell returns the reader to Profile), so a link never
+/// leaves the reader on an empty event screen it named.
+public struct SeasonalEventLinkView: View {
+
+    private let model: SeasonalEventModel
+    private let onNoneActive: @MainActor () -> Void
+
+    public init(model: SeasonalEventModel, onNoneActive: @escaping @MainActor () -> Void) {
+        self.model = model
+        self.onNoneActive = onNoneActive
+    }
+
+    public var body: some View {
+        SeasonalEventView(model: model)
+            .onChange(of: model.isKnownToHaveNoActiveEvent, initial: true) { _, noneActive in
+                if noneActive { onNoneActive() }
+            }
+    }
 }

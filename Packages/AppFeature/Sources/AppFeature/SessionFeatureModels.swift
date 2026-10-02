@@ -49,6 +49,13 @@ final class SessionFeatureModels {
     /// never drawn over the next one's shell.
     let celebrations: CelebrationPresenter
 
+    /// Badges, Tier, Insight Points & Shop, Journeys, the Seasonal Event,
+    /// Commitments and the chapter-end Apply sheet: their repositories and
+    /// models, once per scope, from this scope's graph (CL-044, invariant 19).
+    /// `nil` only for an owner a test assembled without a graph, which then
+    /// offers Streak and Today's Goal alone.
+    let engagementSurfaces: SessionEngagementSurfaces?
+
     /// Where the background snapshot publish gets its time from iOS.
     private let backgroundTasks: any BackgroundTaskAsserting
 
@@ -69,6 +76,7 @@ final class SessionFeatureModels {
         self.scopeID = scopeID
         let celebrations = CelebrationPresenter()
         self.celebrations = celebrations
+        engagementSurfaces = SessionEngagementSurfaces(graph: graph, celebrations: celebrations)
         backgroundTasks = SystemBackgroundTasks.shared
         streak = StreakModel(
             repository: graph.engagementRepository,
@@ -167,6 +175,7 @@ final class SessionFeatureModels {
         celebrations: CelebrationPresenter,
         dailyGoal: DailyGoalModel,
         dashboard: DashboardModel,
+        engagementSurfaces: SessionEngagementSurfaces? = nil,
         backgroundTasks: any BackgroundTaskAsserting = SystemBackgroundTasks.shared
     ) {
         self.scopeID = scopeID
@@ -177,6 +186,7 @@ final class SessionFeatureModels {
         self.celebrations = celebrations
         self.dailyGoal = dailyGoal
         self.dashboard = dashboard
+        self.engagementSurfaces = engagementSurfaces
         self.backgroundTasks = backgroundTasks
     }
 

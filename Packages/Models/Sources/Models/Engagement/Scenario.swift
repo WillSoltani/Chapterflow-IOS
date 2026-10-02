@@ -287,36 +287,40 @@ public struct ScenariosResponse: Codable, Sendable {
     }
 }
 
-/// Response for `POST /book/me/books/{bookId}/chapters/{n}/scenarios`.
+/// Response for `POST /book/me/books/{bookId}/chapters/{n}/scenarios`
+/// (`scenarios/route.ts:427-440`): `{submission:{submissionId, title, scenario,
+/// whatToDo, whyItMatters, scope, status, createdAt, reviewNotes?}, points}`.
+///
+/// `points` is the user's Insight Points total after the submission, not an
+/// award. A 2xx whose body does not decode is still an accepted submission: the
+/// caller records it as "submitted, details unavailable" and refetches.
 public struct ScenarioResponse: Codable, Sendable {
-    public let scenario: UserScenario
+    public let submission: UserScenario
+    public let points: Int?
 
-    public init(scenario: UserScenario) {
-        self.scenario = scenario
+    public init(submission: UserScenario, points: Int? = nil) {
+        self.submission = submission
+        self.points = points
     }
 }
 
-// MARK: - Request body
+// MARK: - ScenarioBounds
 
-/// Body for `POST /book/me/books/{bookId}/chapters/{n}/scenarios`.
-public struct CreateScenarioRequest: Encodable, Sendable {
-    public let title: String
-    public let scenario: String
-    public let whatToDo: String
-    public let whyItMatters: String
-    public let scope: ScenarioScope
+/// The POST route's field bounds (`scenarios/route.ts:167-184`, `requireString`
+/// in `_lib/http.ts:328-346`): trimmed UTF-16 lengths, exactly what the server
+/// measures. `scope` must be work, school or personal (`route.ts:78-84`).
+public enum ScenarioBounds {
+    public static let title = 6...160
+    public static let scenario = 40...2500
+    public static let whatToDo = 20...2500
+    public static let whyItMatters = 20...2500
 
-    public init(
-        title: String,
-        scenario: String,
-        whatToDo: String,
-        whyItMatters: String,
-        scope: ScenarioScope
-    ) {
-        self.title = title
-        self.scenario = scenario
-        self.whatToDo = whatToDo
-        self.whyItMatters = whyItMatters
-        self.scope = scope
+    /// The server's length of `text` (trimmed UTF-16 code units).
+    public static func serverLength(_ text: String) -> Int {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+    }
+
+    public static func fits(_ text: String, _ bounds: ClosedRange<Int>) -> Bool {
+        bounds.contains(serverLength(text))
     }
 }
