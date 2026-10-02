@@ -184,7 +184,10 @@ struct ReaderScrollColumnContent: View {
 /// It is 1 pt rather than full-size because a full-size overlay over the column
 /// would sit in front of the block elements `JourneyRobot.placement(of:)` reads.
 /// Hit testing is off: it is a label, not a target.
-private struct ReaderCitationWashState: View {
+///
+/// Paginated reading overlays the same leaf on its pager
+/// (`ReaderControlSurface`), so a wash painted on a page fades on the same clock.
+struct ReaderCitationWashState: View {
 
     let model: ReaderControlsModel
 

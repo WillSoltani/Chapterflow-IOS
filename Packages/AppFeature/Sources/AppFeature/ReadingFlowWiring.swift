@@ -136,10 +136,13 @@ struct ReadingFlowReaderFactory {
     let analytics: any AnalyticsClient
     /// Production leaves this `nil` and reads `reachability`; tests pin it.
     var connectivityCheck: (@Sendable () -> Bool)?
+    /// The background-task assertion every chapter's reader commits its reading
+    /// time under when the app leaves the foreground (CL-018); `nil` gives none.
+    var backgroundTask: (any ReadingBackgroundTask)?
 
     @MainActor
     func makeReader(chapter: Int) -> ReaderModel {
-        ReaderModel(
+        let reader = ReaderModel(
             bookId: bookId,
             chapterNumber: chapter,
             variantFamily: variantFamily,
@@ -155,6 +158,8 @@ struct ReadingFlowReaderFactory {
             analytics: analytics,
             connectivityCheck: connectivityCheck
         )
+        if let backgroundTask { reader.readingBackgroundTask = backgroundTask }
+        return reader
     }
 }
 

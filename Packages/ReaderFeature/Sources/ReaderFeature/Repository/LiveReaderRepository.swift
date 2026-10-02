@@ -366,39 +366,30 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
                 sessionId: sessionId,
                 increment: post.increment
             )
-            // The key carries the accrual token so a retry is CORRELATABLE in
-            // request logs. It is not a dedupe guarantee: the deployed route
-            // reads no Idempotency-Key header and performs an unconditional
-            // `ADD totalActiveMs :delta`
-            // (app/app/api/book/_lib/book-metrics-repo.ts:111), so any delivery
-            // that reaches the handler is counted. Not sending the same interval
-            // twice is therefore the client's job, and belongs to the accrual's
-            // single-flight latch (ReadingSessionAccrual.beginPost), not to this
-            // key. The missing server-side dedupe is an OPEN backend drift in
-            // contracts/native-ios/v1/contract-drift-ledger.json
-            // (reading-sessions.post, dimension idempotency).
+            // The key is the interval's outbox `mutationId` (ReadingSessionKey),
+            // the key the SYNC-03 drain sends for the same interval, so the live
+            // post and the drain never carry one interval under two keys
+            // (CL-018). The deployed route still reads no Idempotency-Key and
+            // ADDs every delivery (`book-metrics-repo.ts:111`; OPEN drift
+            // reading-sessions.post/idempotency): not sending twice stays the
+            // client's job — the accrual's single-flight latch — until W8
+            // deploys backend main's `runIdempotent` on this key.
             let _: ReadingSessionAcceptedResponse = try await client.send(
                 endpoint,
-                idempotencyKey: "reading-session:\(sessionId ?? "local"):\(post.token)"
+                idempotencyKey: ReadingSessionKey.mutationId(
+                    bookId: bookId, chapterId: chapterId, sessionId: sessionId ?? "local", token: post.token
+                )
             )
             return true
         } catch is CancellationError {
-            // **Cancellation is not rejection.** `APIClient` normalises a
-            // cancelled transport into `CancellationError`. The request may
-            // already have been committed by the server, and the route accepts no
-            // idempotency key, so re-offering it would credit the same minutes
-            // twice. Answering "accepted" treats the interval as possibly
-            // recorded and retires it. That is the stated trade: losing the tail
-            // of one window is a smaller lie than inflating a reader's minutes
-            // (AGENTS §9 — handle `CancellationError` separately from
-            // user-facing failures).
-            //
-            // Caveat, stated rather than hidden: the same missing idempotency key
-            // means a response lost AFTER the server committed it — a dropped
-            // connection rather than a cancellation — is still indistinguishable
-            // from a rejection and is retried. Closing that needs a server-side
-            // dedupe key; it is an OPEN backend drift in the ledger
-            // (reading-sessions.post, dimension idempotency).
+            // **Cancellation is not rejection** (AGENTS §9). The server may have
+            // committed it and the deployed route dedupes nothing, so "accepted"
+            // retires the interval as possibly recorded — on every path, the
+            // background's staged row included (ReadingTimeHandOff): losing the
+            // tail of one window is a smaller lie than inflating a reader's
+            // minutes. Caveat: a response lost AFTER the server committed it (a
+            // dropped connection) still reads as a rejection and is re-sent
+            // under the same key, which only W8's deployed dedupe makes harmless.
             logger.debug("Reading increment cancelled in flight; not re-sent.")
             return true
         } catch let error as URLError where error.code == .cancelled {
@@ -433,21 +424,12 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool {
         guard let container else { return false }
-        // Deterministic identity: re-offering the same interval (a retried
-        // teardown, a relaunch that replays the same accrual token) must not
-        // add a second additive increment.
-        //
-        // `sessionId` is what makes it an identity rather than a collision.
-        // The accrual mints `post.token` from a counter that restarts at 1 per
-        // reader model, so book+chapter+token alone repeats across sittings.
-        // This id therefore may never fall back to a shared constant: two
-        // sittings would produce the SAME id, the second insert would find the
-        // first row, and its measured time would be reported durable and
-        // silently dropped. The type refuses that at compile time — the
-        // parameter is non-optional and the caller passes an identity unique to
-        // the token space (`ReaderModel.readingSessionIdentity`).
-        let mutationId = "reading-session:\(bookId):\(chapterId):"
-            + "\(sessionId):\(post.token)"
+        // Deterministic identity, and the live post's key too (ReadingSessionKey):
+        // re-offering the same interval (a retried teardown, a relaunch that
+        // replays the same accrual token) must not add a second increment.
+        let mutationId = ReadingSessionKey.mutationId(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, token: post.token
+        )
         do {
             let ctx = ModelContext(container)
             var existing = FetchDescriptor<PendingMutation>(
@@ -477,6 +459,31 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
             logger.debug("Reading increment enqueue failed: \(error.localizedDescription)")
             return false
         }
+    }
+
+    /// The staged row is the outbox row itself, under the live post's key.
+    public func stageReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await enqueueUnpostedReadingSession(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+    }
+
+    /// Deletes the staged row once its live post was accepted. A row the drain
+    /// holds `inflight` is the drain's: it is sending it under this same key.
+    public func retireStagedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async {
+        guard let container else { return }
+        let mutationId = ReadingSessionKey.mutationId(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, token: post.token
+        )
+        let inflight = MutationStatus.inflight.rawValue
+        let ctx = ModelContext(container)
+        let rows = (try? ctx.fetch(FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.mutationId == mutationId && $0.statusRaw != inflight }
+        ))) ?? []
+        rows.forEach(ctx.delete)
+        try? ctx.save()
     }
 
     // MARK: - Book state

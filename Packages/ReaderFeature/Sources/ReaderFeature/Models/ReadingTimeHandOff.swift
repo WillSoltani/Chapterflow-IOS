@@ -58,6 +58,66 @@ struct ReadingTimeHandOff: Sendable {
         return await persist(owed)
     }
 
+    /// The background order (CL-018): every claimed interval is made durable
+    /// FIRST, and only then does anything touch the network.
+    ///
+    /// The foreground close (``endSessionAndPersist()``) posts first and persists
+    /// what the server refused, because the process is still alive to do the
+    /// second half. A backgrounded process is not: iOS may suspend or kill it
+    /// mid-POST, and before this a sitting whose POST never came back was lost
+    /// with it. So here each interval's outbox row is written before any request
+    /// for it starts, inside the background-task assertion the caller holds.
+    ///
+    /// Then the session's lifecycle end is made, offering ONE interval live — the
+    /// first one whose row this repository can retire. Its live post carries the
+    /// row's own `mutationId` as its `Idempotency-Key`
+    /// (``ReadingSessionKey/mutationId(bookId:chapterId:sessionId:token:)``), the
+    /// key the SYNC-03 drain sends for that row, and the row is retired when the
+    /// server accepts it. Everything else stays with the outbox, its only poster.
+    /// A repository that cannot stage (the protocol default) gets the outbox as
+    /// the only poster for every interval, and the lifecycle end transmits
+    /// nothing. An interval nothing could make durable is still offered live,
+    /// because there is nothing else that could record it.
+    ///
+    /// **The window that remains until W8.** The deployed
+    /// `POST /book/me/reading-sessions` reads no `Idempotency-Key` and adds every
+    /// delivery. If the app dies after the server accepted the live post but
+    /// before the row was retired, or a drain that fetched the row races the live
+    /// post, the row is sent again under the same key and the deployed route
+    /// counts it twice. Backend main (`22e021d84`) dedupes on that key
+    /// (`runIdempotent`, `me/reading-sessions/route.ts:68-85`); the window closes
+    /// when W8-BE-SHIP deploys it. Until then this trades a rare double count for
+    /// never losing a sitting to a background kill.
+    ///
+    /// - Returns: the intervals that are still unrecorded, in claim order.
+    func persistThenEndSession() async -> [ReadingSessionAccrual.PendingPost] {
+        var staged: [ReadingSessionAccrual.PendingPost] = []
+        var unrecorded: [ReadingSessionAccrual.PendingPost] = []
+        for post in claimed {
+            if await repository.stageReadingSession(
+                bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
+            ) {
+                staged.append(post)
+            } else if await repository.enqueueUnpostedReadingSession(
+                bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
+            ) == false {
+                unrecorded.append(post)
+            }
+        }
+        // Durable first; only now may anything go on the wire.
+        let live = staged.first ?? unrecorded.first
+        let accepted = await repository.endReadingSession(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: live
+        )
+        guard accepted, let live else { return unrecorded }
+        if staged.first == live {
+            await repository.retireStagedReadingSession(
+                bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: live
+            )
+        }
+        return unrecorded.filter { $0 != live }
+    }
+
     /// Makes every claimed interval durable without ending the session — the
     /// app is leaving the foreground, not the reader leaving the screen.
     ///
@@ -86,3 +146,23 @@ struct ReadingTimeHandOff: Sendable {
 /// Shorthand for the accrual's claimed-interval type, which appears in every
 /// signature on the hand-off path.
 typealias PendingReadingPost = ReadingSessionAccrual.PendingPost
+
+/// The one identity of one measured interval, on every path that can send it.
+///
+/// It is the SYNC-03 outbox row's `mutationId`, which the drain sends as the
+/// `Idempotency-Key` (`SyncDispatch` `send(endpoint, idempotencyKey:
+/// snapshot.mutationId)`), and it is the key the live post sends too, so the
+/// same interval is never posted under two keys (CL-018, invariant 29).
+///
+/// `sessionId` is what makes it an identity rather than a collision: the
+/// accrual mints `token` from a counter that restarts at 1 per reader model, so
+/// book + chapter + token alone repeats across sittings, and two sittings would
+/// share one row — the second insert finding the first, its time reported
+/// durable and silently dropped. The outbox path therefore never falls back to a
+/// shared constant (`ReaderRepository.enqueueUnpostedReadingSession` takes a
+/// non-optional identity, `ReaderModel.readingSessionIdentity`).
+enum ReadingSessionKey {
+    static func mutationId(bookId: String, chapterId: String, sessionId: String, token: UInt64) -> String {
+        "reading-session:\(bookId):\(chapterId):\(sessionId):\(token)"
+    }
+}

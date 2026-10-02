@@ -408,6 +408,7 @@ public struct AppRootView: View {
                 store: model.sessionCoordinator.keyValueStore,
                 workPermit: model.sessionCoordinator.workPermit,
                 reachability: model.reachability,
+                backgroundTask: ReadingBackgroundTaskLive(), // CL-018: reading time commits under an assertion
                 analytics: model.sessionCoordinator.analytics,
                 onDismiss: { readingFlow = nil },
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) },

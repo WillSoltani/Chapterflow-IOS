@@ -268,6 +268,36 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
         return acceptsOutboxEnqueue
     }
 
+    /// Every `stageReadingSession` — an interval made durable BEFORE it was
+    /// offered live (the background order, CL-018). Recorded in call order in
+    /// `sessionEventLog` as `stage:<chapterId>`; answered by
+    /// ``acceptsOutboxEnqueue``, because it is the same simulated outbox.
+    public private(set) var stagedReadingSessions: [OutboxEnqueue] = []
+
+    /// Every `retireStagedReadingSession`, logged as `retire:<chapterId>`.
+    public private(set) var retiredReadingSessions: [OutboxEnqueue] = []
+
+    public func stageReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        sessionEventLog.append("stage:\(chapterId)")
+        stagedReadingSessions.append(OutboxEnqueue(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId,
+            deltaMs: post.deltaMs, occurredAt: post.occurredAt
+        ))
+        return acceptsOutboxEnqueue
+    }
+
+    public func retireStagedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async {
+        sessionEventLog.append("retire:\(chapterId)")
+        retiredReadingSessions.append(OutboxEnqueue(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId,
+            deltaMs: post.deltaMs, occurredAt: post.occurredAt
+        ))
+    }
+
     private func recordReport(
         bookId: String,
         chapterId: String,

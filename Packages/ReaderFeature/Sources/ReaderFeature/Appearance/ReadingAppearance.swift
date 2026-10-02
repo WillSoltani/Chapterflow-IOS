@@ -36,8 +36,8 @@ public struct ReadingAppearance: Sendable {
     ///
     /// - Parameter typeface: the face prose is set in. Defaults to
     ///   ``ReaderTypeface/default`` so the surfaces that have no typography
-    ///   owner — previews, `ReaderContentView` — keep rendering exactly as they
-    ///   did. The reader itself passes ``ReaderTypographySettings/typeface``.
+    ///   owner — previews — keep rendering exactly as they did. The reader
+    ///   itself passes ``ReaderTypographySettings/typeface``.
     @MainActor
     public init(preferences: AppPreferences, typeface: ReaderTypeface = .default) {
         let theme = preferences.readerTheme
@@ -75,7 +75,8 @@ private struct ReadingAppearanceKey: EnvironmentKey {
 }
 
 public extension EnvironmentValues {
-    /// The current reading appearance; set by `ReaderContentView`.
+    /// The current reading appearance; set by the reader's columns and pages
+    /// (`ReaderScrollColumn`, `ReaderPaginatedView`) and by previews.
     var readerAppearance: ReadingAppearance {
         get { self[ReadingAppearanceKey.self] }
         set { self[ReadingAppearanceKey.self] = newValue }

@@ -99,6 +99,35 @@ public protocol ReaderRepository: Sendable {
         sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool
+
+    /// Makes one measured interval durable in the outbox BEFORE it is offered
+    /// live — the background order (CL-018, ``ReadingTimeHandOff``). The row is
+    /// the one ``enqueueUnpostedReadingSession(bookId:chapterId:sessionId:post:)``
+    /// writes, under ``ReadingSessionKey``, the key the live post also carries.
+    ///
+    /// - Returns: `true` only when the row is durable AND this repository will
+    ///   remove it in ``retireStagedReadingSession(bookId:chapterId:sessionId:post:)``.
+    ///   The default answers `false`, and the caller then leaves the outbox as
+    ///   that interval's only poster: a row that could not be retired after a
+    ///   live post would be the same interval sent twice.
+    func stageReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
+
+    /// Removes the row ``stageReadingSession(bookId:chapterId:sessionId:post:)``
+    /// wrote, once the live post carrying the same key was accepted — or ended
+    /// in cancellation, which ``LiveReaderRepository`` treats as possibly
+    /// recorded on every path. A row the drain already holds in flight is left
+    /// to the drain.
+    func retireStagedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async
     /// How many durable writes are queued for this account and not yet accepted
     /// by the server.
     ///
@@ -170,6 +199,16 @@ public struct ReaderChapterOpen: Sendable {
 extension ReaderRepository {
     /// No progress source: unknown, so nothing is adopted.
     public func fetchBookProgress(bookId: String) async throws -> BookProgress? { nil }
+
+    /// No staging: the outbox stays the only poster of a background interval.
+    public func stageReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool { false }
+
+    /// Nothing was staged, so there is nothing to retire.
+    public func retireStagedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async {}
 
     public func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen {
         let response = try await getChapter(bookId: bookId, n: n, mode: mode)

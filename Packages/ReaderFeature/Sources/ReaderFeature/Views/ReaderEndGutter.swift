@@ -255,9 +255,9 @@ struct ReaderEndGutter: View {
     /// Whether the row at `index` is the one the gutter is drawn behind.
     ///
     /// Only in the reader's own scrolling column, and only under the last block.
-    /// A list that reports no position is a preview, `ReaderContentView`, or a
-    /// paginated page — and a paginated page must not grow a screen of blank
-    /// space at the end of every page it renders.
+    /// A list that reports no position is a preview or a paginated page — and
+    /// a paginated page must not grow a screen of blank space at the end of
+    /// every page it renders.
     nonisolated static func isLastRowOfTheReadingColumn(
         index: Int,
         blockCount: Int,

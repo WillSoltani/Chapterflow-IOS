@@ -415,8 +415,13 @@ public final class ReaderControlsModel {
     /// it is, with no wash and no claim about a passage. Book Detail's Ask chips
     /// open the reader at chapter level and never call this.
     ///
-    /// The paginated presentation (``ReaderPaginatedView``) is not handed a wash
-    /// source, so a jump in pages mode moves the page but paints no wash.
+    /// Paginated reading carries the same live wash source
+    /// (``ReaderPageContent``) under the same measured-landing rule. There a
+    /// jump turns to the page holding the block, and the position a page
+    /// measures is its first block, so the wash paints only when the cited block
+    /// is within ``ReaderCitationJump/paragraphTolerance`` of the top of the page
+    /// the reader lands on; deeper into a page the page still turns, and nothing
+    /// is washed.
     ///
     /// - Parameter blockIndex: the cited block. Clamped into the chapter;
     ///   ignored entirely when the chapter has no blocks.

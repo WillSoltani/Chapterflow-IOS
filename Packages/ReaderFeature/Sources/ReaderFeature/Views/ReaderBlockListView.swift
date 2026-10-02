@@ -15,11 +15,14 @@ import DesignSystem
 /// out exactly costs one pass and gives the scroll view a content size that does
 /// not move (docs/PerfBudget.md).
 ///
-/// Package-internal. Shared by `ReaderContentView` (which adds a `ScrollView`
-/// wrapper) and `ReaderControlSurface` (which wraps it in a `ScrollViewReader`-
-/// aware scroll container for anchor-based position restoration).
+/// Package-internal, and the one block renderer the package has (CL-159). The
+/// reader builds it twice: the continuous column (``ReaderScrollColumn``, a
+/// `ScrollViewReader`-aware container for anchor-based position restoration)
+/// and one list per page in paginated reading (``ReaderPageContent``). The
+/// previews render it too, so a preview shows what a reader is shown.
 ///
-/// Each block is tagged `.id(index)` so callers can use `ScrollViewReader.scrollTo(_:anchor:)`
+/// Each block is tagged `.id(index)` with its **chapter** index
+/// (``startIndex`` + row) so callers can use `ScrollViewReader.scrollTo(_:anchor:)`
 /// to move the reader across content switches, seeks and restores.
 ///
 /// **Where the reader is, is measured here.** When `onBlockCrossedTop` is
@@ -49,8 +52,8 @@ struct ReaderBlockListView: View {
     /// reading line of the scrolling column it is rendered in.
     ///
     /// `nil` for lists that are not the reader's own scrolling column (previews,
-    /// `ReaderContentView`, a paginated page), which have no position to report
-    /// and no column to measure against.
+    /// a paginated page), which have no position to report and no column to
+    /// measure against.
     var onBlockCrossedTop: ((Int) -> Void)?
     /// Where a row's citation wash comes from — a fixed answer for the lists
     /// that can never have one, or the live reader model.
@@ -64,6 +67,14 @@ struct ReaderBlockListView: View {
     /// invalidates is the leaves and not the rows. See
     /// ``ReaderCitationWashSource``.
     var wash: ReaderCitationWashSource = .fixed(nil)
+    /// The chapter index of ``blocks``' first element: `0` for the whole
+    /// chapter, and `pagination.blockIndices(onPage:).lowerBound` for a page.
+    ///
+    /// Every index this list hands to annotation, anchor, wash and position
+    /// code is `startIndex + row` (CL-013). A page that numbered its rows from
+    /// zero would file a highlight made on page 2 against a block on page 1, and
+    /// switching modes would show it on the wrong paragraph or not at all.
+    var startIndex = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -94,15 +105,19 @@ struct ReaderBlockListView: View {
     /// height this row actually ships with is a *call to* the rule
     /// ``ReaderEndGutterTests`` grades rather than a side effect of stacking
     /// that a second, hand-written copy of the rule stands in for.
+    ///
+    /// Internal rather than private so a test can read the row the list really
+    /// builds — which block index it annotates and washes — without a renderer.
     @ViewBuilder
-    private func row(index: Int) -> some View {
-        let block = blockRow(index: index, block: blocks[index])
+    func row(index: Int) -> some View {
+        let chapterIndex = startIndex + index
+        let block = blockRow(index: chapterIndex, block: blocks[index])
             .padding(.horizontal, .cfSpacing24)
             // `.background { }` does not evaluate its content while this body
             // runs, so the wash is read one level down and not here.
-            .background { CitationWashLayer(source: wash, index: index) }
-            .id(index)
-            .reportsTopBlock(index: index, report: onBlockCrossedTop)
+            .background { CitationWashLayer(source: wash, index: chapterIndex) }
+            .id(chapterIndex)
+            .reportsTopBlock(index: chapterIndex, report: onBlockCrossedTop)
 
         if ReaderEndGutter.isLastRowOfTheReadingColumn(
             index: index,
@@ -203,11 +218,11 @@ struct ReaderBlockListView: View {
 /// Two cases, because there are two kinds of block list and only one of them can
 /// ever be washed:
 ///
-/// - ``fixed(_:)`` — a value decided by the caller. Every list that is not the
-///   reader's own scrolling column (previews, `ReaderContentView`, a paginated
-///   page, the render lanes) and, as `.fixed(nil)`, the default.
-/// - ``live(_:)`` — the reader's own column, which reads
-///   ``ReaderControlsModel/citationWash``.
+/// - ``fixed(_:)`` — a value decided by the caller. Every list that is not one
+///   of the reader's own (previews, the render lanes) and, as `.fixed(nil)`,
+///   the default.
+/// - ``live(_:)`` — the reader's own lists, the scrolling column and every
+///   paginated page, which read ``ReaderControlsModel/citationWash``.
 ///
 /// **The reason this is a source and not a `Bool`.** `citationWash` is
 /// observable, and whatever body reads it is rebuilt when it changes. The
@@ -259,7 +274,10 @@ enum ReaderCitationWashSource {
 /// ``ReaderCitationWashSource/washes(blockIndex:)`` — an observable read, when
 /// the source is live — happens in *this* body and not in the block list's. See
 /// ``ReaderCitationWashSource``.
-private struct CitationWashLayer: View {
+///
+/// Internal rather than private so a test can find the layer a row really
+/// builds and ask it whether it is washed.
+struct CitationWashLayer: View {
 
     let source: ReaderCitationWashSource
     let index: Int

@@ -77,8 +77,8 @@ extension View {
     /// reading column's top reading line.
     ///
     /// A no-op when `report` is nil, which is also what keeps lists rendered
-    /// outside the reading column (previews, `ReaderContentView`, a paginated
-    /// page) from measuring against a coordinate space that is not there.
+    /// outside the reading column (previews, a paginated page) from measuring
+    /// against a coordinate space that is not there.
     @ViewBuilder
     func reportsTopBlock(index: Int, report: ((Int) -> Void)?) -> some View {
         if let report {

@@ -202,17 +202,26 @@ public struct ReaderControlSurface: View {
         case .paginate:
 #if os(iOS)
             ReaderPaginatedView(
-                blocks: model.blocks,
-                pagination: model.pagination,
+                content: paginatedContent(appearance: appearance),
                 currentPage: pageSelection,
-                appearance: appearance,
                 reportPageOnScreen: reportPageOnScreen
             )
+            // The wash's two seconds and its column identifier, in the same 1 pt
+            // leaf the scrolling column uses — pages wash too (CL-013, CL-082).
+            .overlay(alignment: .topLeading) { ReaderCitationWashState(model: model) }
             // A seek reaches paginated reading as a page turn. Same anchor, same
             // four writers; `.task(id:)` rather than `.onChange` so an anchor
             // that is already set when this view is built — the saved-position
             // restore — is honoured instead of being missed.
             .task(id: model.pendingScrollAnchor) { seekPaginatedReadingToPendingAnchor() }
+            // Pages filter highlights by depth and tone exactly as the column
+            // does, so a switch made while paging re-filters them here too.
+            .onChange(of: model.selectedVariant.rawValue) { _, vk in
+                annotationModel?.updateVariantTone(variant: vk, tone: model.selectedTone.rawValue)
+            }
+            .onChange(of: model.selectedTone.rawValue) { _, tk in
+                annotationModel?.updateVariantTone(variant: model.selectedVariant.rawValue, tone: tk)
+            }
 #else
             scrollContent(appearance: appearance)
 #endif
@@ -225,6 +234,26 @@ public struct ReaderControlSurface: View {
             appearance: appearance,
             annotationModel: annotationModel,
             reportTopBlock: positionSink
+        )
+    }
+
+    /// What paginated reading builds each page from: the annotation model, the
+    /// cross-variant switch and the **live** wash source the scrolling column
+    /// gets, with chapter-absolute indices (``ReaderPageContent``, CL-013).
+    ///
+    /// Built here on every platform, rather than inside the iOS-only pager, so
+    /// the macOS lane can prove a page carries all three.
+    func paginatedContent(appearance: ReadingAppearance) -> ReaderPageContent {
+        ReaderPageContent(
+            blocks: model.blocks,
+            pagination: model.pagination,
+            appearance: appearance,
+            annotationModel: annotationModel,
+            switchToVariantTone: { [model] vk, tk in
+                model.switchVariant(VariantKey(rawValue: vk), currentTopIndex: model.currentTopBlockIndex)
+                model.switchTone(ToneKey(rawValue: tk), currentTopIndex: model.currentTopBlockIndex)
+            },
+            wash: .live(model)
         )
     }
 

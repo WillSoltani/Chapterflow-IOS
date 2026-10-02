@@ -96,6 +96,7 @@ struct ReadingFlowView: View {
         store: KeyValueStore,
         workPermit: SessionWorkPermit,
         reachability: ReachabilityService,
+        backgroundTask: any ReadingBackgroundTask,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         onDismiss: @escaping () -> Void,
         onQuizPassed: @escaping () -> Void = {},
@@ -115,7 +116,8 @@ struct ReadingFlowView: View {
                 store: store,
                 workPermit: workPermit,
                 reachability: reachability,
-                analytics: analytics
+                analytics: analytics,
+                backgroundTask: backgroundTask
             ),
             chapterApplyAvailable: chapterApply != nil,
             destinations: destinations,
