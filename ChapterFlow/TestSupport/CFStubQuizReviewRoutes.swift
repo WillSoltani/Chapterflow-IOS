@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import Synchronization
 
 // swiftlint:disable line_length
 /// The hermetic quiz and review overlay for XCUITests (W3-QUIZ-REVIEW).
@@ -46,33 +47,13 @@ nonisolated enum CFStubQuizReviewRoutes {
 
     // MARK: - Server state for this process
 
-    private final class Ledger: @unchecked Sendable {
-        private let lock = NSLock()
-        private var failedSubmitAt: Date?
-        private var gradedCardIDs: Set<String> = []
-
-        func recordFailedSubmit(at date: Date) {
-            lock.lock(); defer { lock.unlock() }
-            failedSubmitAt = date
-        }
-
-        var lastFailedSubmit: Date? {
-            lock.lock(); defer { lock.unlock() }
-            return failedSubmitAt
-        }
-
-        func recordGrade(_ cardId: String) {
-            lock.lock(); defer { lock.unlock() }
-            gradedCardIDs.insert(cardId)
-        }
-
-        var graded: Set<String> {
-            lock.lock(); defer { lock.unlock() }
-            return gradedCardIDs
-        }
+    private struct Ledger {
+        var failedSubmitAt: Date?
+        var gradedCardIDs: Set<String> = []
     }
 
-    private static let ledger = Ledger()
+    /// `URLProtocol` answers on arbitrary threads; the mutex is the only way in.
+    private static let ledger = Mutex(Ledger())
 
     // MARK: - Quiz (CF_STUB_QUIZ_FAILS)
 
@@ -87,10 +68,10 @@ nonisolated enum CFStubQuizReviewRoutes {
     private static func quizResponse(path: String, method: String) -> CFStubRoutes.Response? {
         if method == "POST", path == submitPath {
             let now = Date()
-            ledger.recordFailedSubmit(at: now)
+            ledger.withLock { $0.failedSubmitAt = now }
             return json(cooldownQuizBody(failedAt: now, remaining: cooldownSeconds))
         }
-        guard method == "GET", path == quizPath, let failedAt = ledger.lastFailedSubmit else { return nil }
+        guard method == "GET", path == quizPath, let failedAt = ledger.withLock({ $0.failedSubmitAt }) else { return nil }
         let eligibleAt = failedAt.addingTimeInterval(TimeInterval(cooldownSeconds))
         // `remainingCooldownSeconds` (`quiz-session.ts:98-102`): ceil, never negative.
         let remaining = max(0, Int(eligibleAt.timeIntervalSinceNow.rounded(.up)))
@@ -150,11 +131,11 @@ nonisolated enum CFStubQuizReviewRoutes {
         if method == "POST", path.hasPrefix(gradePrefix) {
             let cardId = String(path.dropFirst(gradePrefix.count))
             guard let index = (1...dueCardTotal).first(where: { Self.cardId($0) == cardId }) else { return nil }
-            ledger.recordGrade(cardId)
+            ledger.withLock { _ = $0.gradedCardIDs.insert(cardId) }
             return json(#"{"card":\#(card(index, dueAt: "2099-01-01T00:00:00.000Z", reps: 4))}"#)
         }
         guard method == "GET", path == reviewsPath else { return nil }
-        let graded = ledger.graded
+        let graded = ledger.withLock { $0.gradedCardIDs }
         let due = (1...dueCardTotal).filter { !graded.contains(cardId($0)) }
         let items = URLComponents(string: "?" + (query ?? ""))?.queryItems ?? []
         if items.contains(where: { $0.name == "mode" && $0.value == "stats" }) {
