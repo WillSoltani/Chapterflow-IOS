@@ -2,9 +2,11 @@ import SwiftUI
 import DesignSystem
 import CoreKit
 
-/// What a reading partner can see: the reader's streak and books-finished
-/// count, the two partner-visibility settings the server stores
-/// (`settings.privacy.publicProfile`).
+/// What a reading partner can see: the reader's streak and books, the two
+/// partner-visibility settings the server stores
+/// (`settings.privacy.publicProfile`). Under OD-33 they control the Reading
+/// Partners screens (`GET /book/me/pairs`, V1-02) and the public profile
+/// (`GET /book/users/{id}/profile`), and the copy says exactly that (V1-05).
 ///
 /// Both start off. The screen shows what the server stored, reads it before
 /// offering a toggle, and says so when it cannot (no defaulted switches). A
@@ -61,7 +63,7 @@ public struct PrivacySettingsView: View {
         Section {
             privacyToggle(
                 title: "Show Reading Streak",
-                subtitle: "Partners can see your current streak",
+                subtitle: Copy.streakSubtitle,
                 systemImage: "flame",
                 isOn: Binding(
                     get: { model.visibility?.showStreak ?? false },
@@ -70,7 +72,7 @@ public struct PrivacySettingsView: View {
             )
             privacyToggle(
                 title: "Show Books Finished",
-                subtitle: "Partners can see how many books you've completed",
+                subtitle: Copy.booksSubtitle,
                 systemImage: "books.vertical",
                 isOn: Binding(
                     get: { model.visibility?.showBooksFinished ?? false },
@@ -80,7 +82,7 @@ public struct PrivacySettingsView: View {
         } header: {
             Text("What Partners Can See")
         } footer: {
-            Text("These settings control what a reading partner sees on your public profile. All fields are hidden by default.")
+            Text(Copy.footer)
                 .font(.cf(.caption))
         }
     }
@@ -103,11 +105,27 @@ public struct PrivacySettingsView: View {
         }
     }
 
+    // MARK: - Copy
+
+    /// What each toggle controls, word for word (V1-05, OD-33). A partner sees
+    /// a figure the reader hid as "Hidden by your partner", never as 0.
+    enum Copy {
+        static let streakSubtitle = String(
+            localized: "Your reading partner sees your streak and last active day on the Reading Partners screens, and your streak on your public profile."
+        )
+        static let booksSubtitle = String(
+            localized: "Your reading partner sees how many books you're reading on the Reading Partners screens, and how many you've finished on your public profile."
+        )
+        static let footer = String(
+            localized: "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default."
+        )
+    }
+
     // MARK: - Components
 
     private func privacyToggle(
         title: LocalizedStringKey,
-        subtitle: LocalizedStringKey,
+        subtitle: String,
         systemImage: String,
         isOn: Binding<Bool>
     ) -> some View {

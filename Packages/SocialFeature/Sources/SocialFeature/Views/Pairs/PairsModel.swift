@@ -103,6 +103,10 @@ public final class PairsModel {
 
     // MARK: - Init
 
+    /// This session's repository, for pair detail's "View profile" entry only
+    /// (CL-115): the partner's profile is read on the session that read the pair.
+    var profileRepository: any SocialRepository { repository }
+
     public init(repository: any SocialRepository) {
         self.repository = repository
     }

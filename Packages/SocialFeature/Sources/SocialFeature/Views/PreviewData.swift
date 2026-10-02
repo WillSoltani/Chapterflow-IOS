@@ -216,24 +216,29 @@ extension FakeSocialRepository {
         )
     }
 
-    /// Repository seeded with reflections for reflections-screen previews.
+    /// Repository seeded with the W1-BE-NOTEBOOK history of one chapter, one
+    /// reflection per example (`exampleId`), for the reflections part previews.
     public static var reflectionsPreview: FakeSocialRepository {
         let reflections = [
             ChapterReflection(
-                reflectionId: "r1",
+                reflectionId: "atomic-habits:3:ex-cue-1",
                 bookId: "atomic-habits",
                 chapterN: 3,
-                text: "The habit loop diagram clicked for me — cue, routine, reward. I've been running on autopilot and never realised how many cues are controlling my day.",
+                text: "The habit loop diagram clicked for me. I've been running on autopilot and never realised how many cues are controlling my day.",
                 createdAt: Date(timeIntervalSinceNow: -86400 * 3),
-                feedbackText: "You've noticed something fundamental: awareness is the first step to change. The habit loop reveals that most of our behaviour is triggered before we even think about it. Recognising your cues is already a powerful shift."
+                feedbackText: "You've noticed something fundamental: awareness is the first step to change.",
+                exampleId: "ex-cue-1",
+                updatedAt: Date(timeIntervalSinceNow: -86400 * 2)
             ),
             ChapterReflection(
-                reflectionId: "r2",
+                reflectionId: "atomic-habits:3:ex-cue-2",
                 bookId: "atomic-habits",
                 chapterN: 3,
-                text: "I want to try habit stacking — link my new reading habit to my morning coffee.",
+                text: "I want to try habit stacking: link my new reading habit to my morning coffee.",
                 createdAt: Date(timeIntervalSinceNow: -86400),
-                feedbackText: nil
+                feedbackText: nil,
+                exampleId: "ex-cue-2",
+                updatedAt: nil
             ),
         ]
         return FakeSocialRepository(
@@ -244,6 +249,42 @@ extension FakeSocialRepository {
     }
 }
 
+// MARK: - Chapter example preview fixtures
+
+extension ResolvedExample {
+    /// Three examples of one chapter: two with an `exampleId` (a composer is
+    /// offered) and one without (none is).
+    public static let reflectionPreviews: [ResolvedExample] = [
+        ResolvedExample(
+            exampleId: "ex-cue-1",
+            title: "Notice the cue",
+            scenario: "You reach for your phone the moment you sit down at your desk.",
+            whatToDo: ["Name the cue out loud."],
+            whyItMatters: "A cue you can name is a cue you can change.",
+            contexts: ["work"],
+            category: nil
+        ),
+        ResolvedExample(
+            exampleId: "ex-cue-2",
+            title: "Stack the habit",
+            scenario: "You want to read every day but never find the moment.",
+            whatToDo: ["Read one page right after your morning coffee."],
+            whyItMatters: "An existing habit is a reliable trigger.",
+            contexts: ["home"],
+            category: nil
+        ),
+        ResolvedExample(
+            exampleId: nil,
+            title: "An example without an id",
+            scenario: "Shown in the chapter, but no reflection can be saved for it.",
+            whatToDo: [],
+            whyItMatters: "",
+            contexts: [],
+            category: nil
+        ),
+    ]
+}
+
 // MARK: - ChapterReflection preview fixtures
 
 extension ChapterReflection {
@@ -252,7 +293,8 @@ extension ChapterReflection {
         bookId: String = "atomic-habits",
         chapterN: Int = 3,
         text: String = "A short preview reflection for tests and snapshots.",
-        feedbackText: String? = nil
+        feedbackText: String? = nil,
+        exampleId: String? = "ex-cue-2"
     ) -> ChapterReflection {
         ChapterReflection(
             reflectionId: id,
@@ -260,7 +302,8 @@ extension ChapterReflection {
             chapterN: chapterN,
             text: text,
             createdAt: Date(timeIntervalSinceNow: -3600),
-            feedbackText: feedbackText
+            feedbackText: feedbackText,
+            exampleId: exampleId
         )
     }
 }

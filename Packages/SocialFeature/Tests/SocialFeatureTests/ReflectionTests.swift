@@ -86,6 +86,72 @@ struct ChapterReflectionTests {
         let response = try JSONDecoder.chapterFlow.decode(ReflectionFeedbackResponse.self, from: json)
         #expect(response.feedbackText == "Great reflection on the core idea!")
     }
+
+    /// Target C. The fixture is copied verbatim from the W1-BE-NOTEBOOK brief
+    /// (Contracts, `GET /book/me/reflections/{bookId}/{chapterNumber}`): the
+    /// shape `_lib/reflection-core.ts` `reflectionItemToChapterReflection`
+    /// serializes for the GET at `route.ts:46-61` (backend base e2326db).
+    @Test("the W1 GET decodes with exampleId and updatedAt, ignores unknown keys, one item per example")
+    func reflectionsGetDecodesW1FixtureKeyedByExampleId() async throws {
+        let w1 = """
+        { "reflections": [ {
+          "reflectionId": "atomic-habits:3:ex-cue-2", "bookId": "atomic-habits", "chapterN": 3,
+          "exampleId": "ex-cue-2", "text": "I stack the cue onto brushing my teeth.",
+          "createdAt": "2026-10-01T12:00:00.000Z", "updatedAt": "2026-10-02T08:00:00.000Z",
+          "feedbackText": null } ] }
+        """
+        let decoded = try JSONDecoder.chapterFlow.decode(ReflectionsResponse.self, from: Data(w1.utf8)).reflections
+        let item = try #require(decoded.first)
+        #expect(decoded.count == 1)
+        #expect(item.reflectionId == "atomic-habits:3:ex-cue-2")
+        #expect(item.bookId == "atomic-habits")
+        #expect(item.chapterN == 3)
+        #expect(item.exampleId == "ex-cue-2")
+        #expect(item.text == "I stack the cue onto brushing my teeth.")
+        #expect(item.createdAt == (try Date("2026-10-01T12:00:00Z", strategy: .iso8601)))
+        #expect(item.updatedAt == (try Date("2026-10-02T08:00:00Z", strategy: .iso8601)))
+        #expect(item.feedbackText == nil)
+
+        let withUnknownKeys = w1.replacingOccurrences(
+            of: #""feedbackText": null"#,
+            with: #""feedbackText": null, "mood": "calm", "wordCount": 7"#
+        )
+        #expect(try JSONDecoder.chapterFlow.decode(
+            ReflectionsResponse.self, from: Data(withUnknownKeys.utf8)
+        ).reflections == decoded)
+
+        // One reflection per example: the latest-written text, where the example first appears.
+        let reSaved = """
+        { "reflections": [
+          { "reflectionId": "atomic-habits:3:ex-cue-2", "bookId": "atomic-habits", "chapterN": 3,
+            "exampleId": "ex-cue-2", "text": "I stack the cue onto brushing my teeth.",
+            "createdAt": "2026-10-01T12:00:00.000Z", "updatedAt": "2026-10-01T12:00:00.000Z", "feedbackText": null },
+          { "reflectionId": "atomic-habits:3:ex-loop-1", "bookId": "atomic-habits", "chapterN": 3,
+            "exampleId": "ex-loop-1", "text": "Craving is the engine of the loop for me.",
+            "createdAt": "2026-10-01T13:00:00.000Z", "updatedAt": "2026-10-01T13:00:00.000Z", "feedbackText": null },
+          { "reflectionId": "atomic-habits:3:ex-cue-2", "bookId": "atomic-habits", "chapterN": 3,
+            "exampleId": "ex-cue-2", "text": "I stack the cue onto my morning coffee instead.",
+            "createdAt": "2026-10-01T12:00:00.000Z", "updatedAt": "2026-10-02T08:00:00.000Z", "feedbackText": null }
+        ] }
+        """
+        let listed = try JSONDecoder.chapterFlow.decode(ReflectionsResponse.self, from: Data(reSaved.utf8)).reflections
+        #expect(listed.map(\.exampleId) == ["ex-cue-2", "ex-loop-1"])
+        #expect(listed.first?.text == "I stack the cue onto my morning coffee instead.")
+
+        // A re-save of the same example replaces its entry instead of adding one.
+        let repo = FakeSocialRepository()
+        _ = try await repo.postReflection(
+            bookId: "atomic-habits", chapterN: 3, exampleId: "ex-cue-2",
+            text: "I stack the cue onto brushing my teeth."
+        )
+        _ = try await repo.postReflection(
+            bookId: "atomic-habits", chapterN: 3, exampleId: "ex-cue-2",
+            text: "I stack the cue onto my morning coffee instead."
+        )
+        let fetched = try await repo.getReflections(bookId: "atomic-habits", chapterN: 3)
+        #expect(fetched.map(\.exampleId) == ["ex-cue-2"])
+        #expect(fetched.map(\.text) == ["I stack the cue onto my morning coffee instead."])
+    }
 }
 
 // MARK: - PendingReflectionItem tests
@@ -154,12 +220,16 @@ struct FakeSocialRepositoryReflectionTests {
         #expect(fetched[0].reflectionId == "r1")
     }
 
-    @Test("postReflection auto-syncs in fake and appends to server list")
+    @Test("postReflection saves in fake and appends to server list")
     func postReflectionAutoSyncs() async throws {
         let repo = FakeSocialRepository()
-        let item = try await repo.postReflection(bookId: "bk", chapterN: 1, text: "My thought")
-        #expect(item.syncState == .synced)
-        #expect(item.serverReflectionId != nil)
+        let outcome = try await repo.postReflection(bookId: "bk", chapterN: 1, exampleId: "ex-1", text: "My thought")
+        guard case .saved(let stored, _) = outcome else {
+            Issue.record("expected saved, got \(outcome)")
+            return
+        }
+        #expect(stored.exampleId == "ex-1")
+        #expect(!stored.reflectionId.isEmpty)
 
         let serverList = try? await repo.getReflections(bookId: "bk", chapterN: 1)
         #expect(serverList?.count == 1)
@@ -168,9 +238,9 @@ struct FakeSocialRepositoryReflectionTests {
 
     @Test("getPendingReflections returns only items for matching book/chapter")
     func getPendingFiltersCorrectly() async throws {
-        let repo = FakeSocialRepository()
-        _ = try await repo.postReflection(bookId: "bk", chapterN: 1, text: "Chapter 1 thought")
-        _ = try await repo.postReflection(bookId: "bk", chapterN: 2, text: "Chapter 2 thought")
+        let repo = FakeSocialRepository(error: .offline)
+        _ = try await repo.postReflection(bookId: "bk", chapterN: 1, exampleId: "ex-1", text: "Chapter 1 thought")
+        _ = try await repo.postReflection(bookId: "bk", chapterN: 2, exampleId: "ex-1", text: "Chapter 2 thought")
 
         let ch1Pending = await repo.getPendingReflections(bookId: "bk", chapterN: 1)
         let ch2Pending = await repo.getPendingReflections(bookId: "bk", chapterN: 2)
@@ -184,7 +254,7 @@ struct FakeSocialRepositoryReflectionTests {
     func requestFeedbackReturnsText() async throws {
         let repo = FakeSocialRepository()
         let text = try await repo.requestFeedback(
-            bookId: "bk", chapterN: 1, serverReflectionId: "r-any"
+            bookId: "bk", chapterN: 1, exampleId: "ex-1", reflectionText: "My reflection on the chapter"
         )
         #expect(!text.isEmpty)
     }
@@ -195,7 +265,7 @@ struct FakeSocialRepositoryReflectionTests {
         var caught = false
         do {
             _ = try await repo.requestFeedback(
-                bookId: "bk", chapterN: 1, serverReflectionId: "r-any"
+                bookId: "bk", chapterN: 1, exampleId: "ex-1", reflectionText: "My reflection on the chapter"
             )
         } catch let e as AppError {
             if case .offline = e { caught = true }
@@ -205,16 +275,20 @@ struct FakeSocialRepositoryReflectionTests {
 
     @Test("queueFeedbackForPending marks item feedbackState as pending")
     func queueFeedbackMarksPending() async throws {
-        let repo = FakeSocialRepository()
-        let posted = try await repo.postReflection(bookId: "bk", chapterN: 1, text: "Insight")
+        let repo = FakeSocialRepository(error: .offline)
+        let outcome = try await repo.postReflection(bookId: "bk", chapterN: 1, exampleId: "ex-1", text: "Insight")
+        guard case .pending(let posted) = outcome else {
+            Issue.record("expected pending, got \(outcome)")
+            return
+        }
         let updated = try await repo.queueFeedbackForPending(localId: posted.localId)
         #expect(updated?.feedbackState == .pending)
     }
 
     @Test("syncPendingReflections returns current pending list")
     func syncPendingReflectionsReturns() async throws {
-        let repo = FakeSocialRepository()
-        _ = try await repo.postReflection(bookId: "bk", chapterN: 3, text: "To sync")
+        let repo = FakeSocialRepository(error: .offline)
+        _ = try await repo.postReflection(bookId: "bk", chapterN: 3, exampleId: "ex-1", text: "To sync")
         let result = try await repo.syncPendingReflections(bookId: "bk", chapterN: 3)
         #expect(!result.isEmpty)
     }
@@ -438,64 +512,54 @@ struct ReflectionOutboxTests {
     }
 }
 
-// MARK: - ReflectionDisplayItem tests
+// MARK: - ReflectionRow tests
 
-@Suite("ReflectionDisplayItem")
-struct ReflectionDisplayItemTests {
+/// What one listed reflection may claim (CL-114, invariants 4, 6 and 7).
+/// `ReflectionRow` replaced `ReflectionDisplayItem` in stage 4: the old type
+/// showed a local item's queued feedback text and exposed the feedback
+/// request ids that invariant 20 removes from the UI.
+@Suite("ReflectionRow")
+struct ReflectionRowTests {
 
-    @Test("pending item reports isLocalPending correctly")
-    func pendingItemIsLocalPending() {
-        let item = PendingReflectionItem(bookId: "bk", chapterN: 1, text: "Test", syncState: .pending)
-        let display = ReflectionDisplayItem.pending(item)
-        #expect(display.isLocalPending)
-        #expect(!display.hasFeedback)
-    }
-
-    @Test("synced item is not local pending")
-    func syncedItemNotLocalPending() {
+    @Test("a history item reads saved and carries its cached feedback")
+    func serverItemIsSavedWithItsFeedback() {
         let refl = ChapterReflection(
-            reflectionId: "r1", bookId: "bk", chapterN: 1,
-            text: "Text", createdAt: Date()
+            reflectionId: "atomic-habits:3:ex-1", bookId: "bk", chapterN: 3,
+            text: "Text", createdAt: Date(), feedbackText: "Excellent!", exampleId: "ex-1"
         )
-        let display = ReflectionDisplayItem.synced(refl)
-        #expect(!display.isLocalPending)
+        let row = ReflectionRow(server: refl)
+        #expect(row.status == .saved)
+        #expect(row.exampleId == "ex-1")
+        #expect(row.feedbackText == "Excellent!")
+        #expect(ReflectionRow(server: .preview(feedbackText: nil)).feedbackText == nil)
     }
 
-    @Test("feedbackText proxied from pending item")
-    func feedbackTextFromPending() {
-        var item = PendingReflectionItem(bookId: "bk", chapterN: 1, text: "Hi")
+    @Test("a local item never shows feedback, even one the base outbox received")
+    func localItemNeverShowsFeedback() {
+        var item = PendingReflectionItem(bookId: "bk", chapterN: 1, exampleId: "ex-1", text: "Hi")
+        item.feedbackState = .received
         item.feedbackText = "Good job!"
-        let display = ReflectionDisplayItem.pending(item)
-        #expect(display.feedbackText == "Good job!")
-        #expect(display.hasFeedback)
+        #expect(ReflectionRow(local: item).feedbackText == nil)
     }
 
-    @Test("feedbackText proxied from synced reflection")
-    func feedbackTextFromSynced() {
-        let refl = ChapterReflection(
-            reflectionId: "r1", bookId: "bk", chapterN: 1,
-            text: "Text", createdAt: Date(), feedbackText: "Excellent!"
-        )
-        let display = ReflectionDisplayItem.synced(refl)
-        #expect(display.feedbackText == "Excellent!")
-        #expect(display.hasFeedback)
-    }
-
-    @Test("isFeedbackLoading only true for pending item with feedbackState == .pending")
-    func isFeedbackLoadingState() {
-        var item = PendingReflectionItem(bookId: "bk", chapterN: 1, text: "Hi")
-        item.feedbackState = .pending
-        let display = ReflectionDisplayItem.pending(item)
-        #expect(display.isFeedbackLoading)
-    }
-
-    @Test("serverReflectionId from synced uses reflectionId")
-    func serverReflectionIdFromSynced() {
-        let refl = ChapterReflection(
-            reflectionId: "srv-abc", bookId: "bk", chapterN: 1,
-            text: "Text", createdAt: Date()
-        )
-        let display = ReflectionDisplayItem.synced(refl)
-        #expect(display.serverReflectionId == "srv-abc")
+    @Test("each local state reads only what it established")
+    func localStatesReadHonestly() {
+        func status(_ state: PendingReflectionItem.SyncState, exampleId: String? = "ex-1",
+                    rejection: ReflectionSaveRejection? = nil) -> ReflectionRowStatus {
+            ReflectionRow(local: PendingReflectionItem(
+                bookId: "bk", chapterN: 1, exampleId: exampleId, text: "Hi",
+                syncState: state, rejection: rejection
+            )).status
+        }
+        #expect(status(.pending) == .notSavedYet)
+        #expect(status(.sent) == .sentUnconfirmed)
+        #expect(status(.synced) == .sentUnconfirmed, "a base-format synced item was never confirmed by a history read")
+        let locked = ReflectionSaveRejection(code: "chapter_locked", message: "This chapter is locked.")
+        #expect(status(.rejected, rejection: locked) == .notSaved(reason: "This chapter is locked."))
+        #expect(status(.pending, exampleId: nil) == .notSaved(reason: ReflectionsCopy.notLinked))
+        #expect(ReflectionRowView.statusTitle(.saved) == "Saved")
+        #expect(ReflectionRowView.statusTitle(.sentUnconfirmed) == "Sent, not yet confirmed")
+        #expect(ReflectionRowView.statusTitle(.notSavedYet) == "Not saved yet")
+        #expect(ReflectionRowView.statusTitle(.notSaved(reason: "x")) == "Not saved")
     }
 }

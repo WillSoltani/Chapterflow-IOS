@@ -1,7 +1,17 @@
 /// A reading partner's public profile — the subset visible to other users.
 ///
-/// Returned by `GET /book/users/{userId}/profile`. Fields the user has hidden
-/// via privacy settings (P7.8) may be `nil`.
+/// Returned by `GET /book/users/{userId}/profile`. Source: the W1-BE-PROFILE-PREFS
+/// route, backend base e2326db, `app/app/api/book/users/[userId]/profile/route.ts`
+/// (`GET`, body `bookOk(buildPublicProfile(...))`), whose keys are fixed by
+/// `_lib/public-profile-core.ts` `PUBLIC_PROFILE_FIELDS`: `userId`, `displayName`,
+/// `avatarUrl`, `avatarEmoji`, `tier`, `currentStreak`, `booksFinished`,
+/// `equippedFrame`, `equippedTheme`, `badgeCount`, `joinedAt`. Every key is
+/// always sent; `userId`, `tier` and `badgeCount` are never `null`.
+/// `currentStreak` and `booksFinished` are `null` unless the owner's privacy
+/// toggle shows them (unknown, never 0). `avatarUrl`, `avatarEmoji`,
+/// `equippedFrame` and `equippedTheme` are always `null` in v1: they are decoded
+/// and never drawn (OD-30). The route is absent on the deployed server until W8
+/// (a 404, ``PublicProfileRefusal``). Pinned by `publicProfileDecodesW1Fixture`.
 public struct PublicProfile: Codable, Sendable, Equatable {
     public let userId: String
     public let displayName: String?

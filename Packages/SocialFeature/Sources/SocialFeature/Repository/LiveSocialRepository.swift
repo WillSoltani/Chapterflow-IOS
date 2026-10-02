@@ -180,11 +180,13 @@ public actor LiveSocialRepository: SocialRepository {
 
     // MARK: - Reflections
 
+    /// The reflection wire, over this repository's client, outbox and permit.
+    private var reflectionFlow: ReflectionSaveFlow {
+        ReflectionSaveFlow(client: client, outbox: outbox, workPermit: workPermit)
+    }
+
     public func getReflections(bookId: String, chapterN: Int) async throws -> [ChapterReflection] {
-        let response: ReflectionsResponse = try await client.send(
-            Endpoints.getReflections(bookId: bookId, chapterN: chapterN)
-        )
-        return response.reflections
+        try await reflectionFlow.history(bookId: bookId, chapterN: chapterN)
     }
 
     public func getPendingReflections(bookId: String, chapterN: Int) async -> [PendingReflectionItem] {
@@ -194,37 +196,27 @@ public actor LiveSocialRepository: SocialRepository {
     public func postReflection(
         bookId: String,
         chapterN: Int,
+        exampleId: String,
         text: String
-    ) async throws -> PendingReflectionItem {
-        let ticket = try workPermit.begin()
-        let pendingItem = PendingReflectionItem(bookId: bookId, chapterN: chapterN, text: text)
-        try await outbox.append(pendingItem, ticket: ticket)
-
-        do {
-            let endpoint = try Endpoints.postReflection(bookId: bookId, chapterN: chapterN, text: text)
-            let response: PostReflectionResponse = try await client.send(endpoint)
-            var syncedItem = pendingItem
-            syncedItem.syncState = .synced
-            syncedItem.serverReflectionId = response.reflection.reflectionId
-            try await outbox.update(syncedItem, ticket: ticket)
-            return syncedItem
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            logger.warning("Reflection upload failed, queued for retry: \(error.localizedDescription)")
-            return pendingItem
+    ) async throws -> ReflectionSaveOutcome {
+        let outcome = try await reflectionFlow.save(bookId: bookId, chapterN: chapterN, exampleId: exampleId, text: text)
+        if case .pending = outcome {
+            logger.warning("Reflection save not confirmed; kept pending for a later load")
         }
+        return outcome
     }
 
     public func requestFeedback(
         bookId: String,
         chapterN: Int,
-        serverReflectionId: String
+        exampleId: String,
+        reflectionText: String
     ) async throws -> String {
         let endpoint = try Endpoints.requestReflectionFeedback(
             bookId: bookId,
             chapterN: chapterN,
-            reflectionId: serverReflectionId
+            exampleId: exampleId,
+            reflectionText: reflectionText
         )
         let response: ReflectionFeedbackResponse = try await client.send(endpoint)
         return response.feedbackText
@@ -477,47 +469,6 @@ public actor LiveSocialRepository: SocialRepository {
         bookId: String,
         chapterN: Int
     ) async throws -> [PendingReflectionItem] {
-        let ticket = try workPermit.begin()
-        let pending = await outbox.all(bookId: bookId, chapterN: chapterN)
-        for item in pending where item.syncState == .pending {
-            var updated = item
-            do {
-                let endpoint = try Endpoints.postReflection(
-                    bookId: bookId,
-                    chapterN: chapterN,
-                    text: item.text
-                )
-                let response: PostReflectionResponse = try await client.send(endpoint)
-                updated.syncState = .synced
-                updated.serverReflectionId = response.reflection.reflectionId
-                try await outbox.update(updated, ticket: ticket)
-
-                // Auto-fetch feedback if it was queued before the reflection synced.
-                if updated.feedbackState == .pending, let serverId = updated.serverReflectionId {
-                    do {
-                        let fbEndpoint = try Endpoints.requestReflectionFeedback(
-                            bookId: bookId,
-                            chapterN: chapterN,
-                            reflectionId: serverId
-                        )
-                        let fbResponse: ReflectionFeedbackResponse = try await client.send(fbEndpoint)
-                        try await outbox.markFeedbackReceived(
-                            localId: item.localId,
-                            feedbackText: fbResponse.feedbackText,
-                            ticket: ticket
-                        )
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        logger.warning("Feedback fetch failed for \(item.localId): \(error.localizedDescription)")
-                    }
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                logger.warning("Sync failed for pending reflection \(item.localId): \(error.localizedDescription)")
-            }
-        }
-        return await outbox.all(bookId: bookId, chapterN: chapterN)
+        try await reflectionFlow.syncPending(bookId: bookId, chapterN: chapterN)
     }
 }

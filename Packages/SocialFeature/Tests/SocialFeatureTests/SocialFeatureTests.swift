@@ -424,10 +424,10 @@ struct SocialEndpointsTests {
         #expect(endpoint.requiresAuth)
     }
 
-    @Test("postReflection builds POST with text body")
+    @Test("postReflection builds POST with exampleId and reflectionText body")
     func postReflectionEndpoint() throws {
         let endpoint = try Endpoints.postReflection(
-            bookId: "deep-work", chapterN: 7, text: "My thoughts"
+            bookId: "deep-work", chapterN: 7, exampleId: "ex-1", text: "My thoughts on deep focus"
         )
         #expect(endpoint.path == "/book/me/reflections/deep-work/7")
         #expect(endpoint.method == .post)
@@ -438,7 +438,8 @@ struct SocialEndpointsTests {
     @Test("requestReflectionFeedback builds POST to /feedback")
     func requestReflectionFeedbackEndpoint() throws {
         let endpoint = try Endpoints.requestReflectionFeedback(
-            bookId: "atomic-habits", chapterN: 3, reflectionId: "refl-123"
+            bookId: "atomic-habits", chapterN: 3, exampleId: "ex-cue-2",
+            reflectionText: "I stack the cue onto brushing my teeth."
         )
         #expect(endpoint.path == "/book/me/reflections/atomic-habits/3/feedback")
         #expect(endpoint.method == .post)

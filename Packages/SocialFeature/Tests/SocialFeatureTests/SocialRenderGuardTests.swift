@@ -7,6 +7,8 @@
 // and crashes across the light / dark / Dynamic-Type / device-size matrix.
 // See docs/VISUAL-QA.md.
 
+import Foundation
+import Models
 import SwiftUI
 import Testing
 @testable import SocialFeature
@@ -117,5 +119,167 @@ struct SocialRenderGuardTests {
             SafetySurfaceStrip(error: nil, reportState: .queued)
                 .padding()
         }
+    }
+}
+
+// MARK: - Public profile (CL-115)
+
+/// The bitmap `view` renders at phone size, for comparing two renders.
+@MainActor
+private func renderedBitmap(_ view: some View) -> Data? {
+    let renderer = ImageRenderer(
+        content: view.frame(width: RenderDevice.phone.width, height: RenderDevice.phone.height)
+    )
+    renderer.scale = 1
+    guard let image = renderer.cgImage, let data = image.dataProvider?.data else { return nil }
+    return data as Data
+}
+
+/// The W1 profile with every field the brief names as never drawn set to a
+/// value, so a surface that draws any of them renders differently from one
+/// that falls back to initials.
+private func profileWithCosmetics(_ base: PublicProfile) -> PublicProfile {
+    PublicProfile(
+        userId: base.userId,
+        displayName: base.displayName,
+        avatarUrl: "https://example.invalid/avatar.png",
+        avatarEmoji: "🦊",
+        tier: base.tier,
+        currentStreak: base.currentStreak,
+        booksFinished: base.booksFinished,
+        equippedFrame: CosmeticItem(itemId: "frame-gold", name: "Gold", itemType: .avatarFrame),
+        equippedTheme: CosmeticItem(itemId: "theme-dusk", name: "Dusk", itemType: .profileTheme),
+        badgeCount: base.badgeCount,
+        joinedAt: base.joinedAt
+    )
+}
+
+@MainActor
+@Suite("Social — public profile render guards (CL-115)")
+struct PublicProfileRenderGuardTests {
+
+    private func w1Profile() throws -> PublicProfile {
+        try JSONDecoder.chapterFlow.decode(
+            PublicProfileResponse.self, from: Data(DeployedPublicProfileTests.w1Fixture.utf8)
+        ).profile
+    }
+
+    /// Target L (invariant 11). The W1 body hides the streak and the books
+    /// figure (`null`): neither is stated, and nothing reads "0". A figure the
+    /// server sent is stated as sent, and the owner's own privacy settings still
+    /// hide it in "how others see me" mode. Already true at the base
+    /// (`PrivacySettings.visibleStreak`/`visibleBooksFinished`); this pins it.
+    @Test("a hidden streak and books figure render absent, never 0")
+    func hiddenStreakAndBooksRenderAbsentNotZero() throws {
+        let hidden = try w1Profile()
+        let figures = PublicProfileView.figures(for: hidden, honoring: nil)
+        #expect(figures.map(\.label) == ["Badges"], "only the badge count was sent")
+        #expect(figures.map(\.value) == ["3"])
+        #expect(!figures.contains { $0.value == "0" }, "an unknown figure was drawn as 0")
+
+        let shown = PublicProfile(
+            userId: hidden.userId, displayName: hidden.displayName, avatarUrl: nil,
+            avatarEmoji: nil, tier: hidden.tier, currentStreak: 5, booksFinished: 2,
+            equippedFrame: nil, equippedTheme: nil, badgeCount: 3, joinedAt: nil
+        )
+        #expect(
+            PublicProfileView.figures(for: shown, honoring: nil).map(\.value) == ["5", "2", "3"]
+        )
+        let ownerHidesBoth = PrivacySettings(
+            showStreak: false, showBooksFinished: false, showProgress: false,
+            useDisplayName: true, leaderboardOptIn: false, discoverabilityOptIn: false
+        )
+        #expect(
+            PublicProfileView.figures(for: shown, honoring: ownerHidesBoth).map(\.label) == ["Badges"]
+        )
+
+        assertMatrix("Public profile (W1, figures hidden)") {
+            PublicProfileCard(profile: hidden, privacySettings: nil)
+        }
+    }
+
+    /// Invariant 11 / OD-30. `avatarUrl`, `avatarEmoji`, `equippedFrame` and
+    /// `equippedTheme` are decoded and never drawn: a profile carrying all four
+    /// renders pixel-identical to the same profile without them (initials).
+    @Test("the profile draws initials only: no emoji, frame, theme or remote avatar")
+    func publicProfileDrawsInitialsOnly() throws {
+        let plain = try w1Profile()
+        let decorated = profileWithCosmetics(plain)
+        let plainBitmap = try #require(renderedBitmap(PublicProfileCard(profile: plain, privacySettings: nil)))
+        let decoratedBitmap = try #require(
+            renderedBitmap(PublicProfileCard(profile: decorated, privacySettings: nil))
+        )
+        #expect(plainBitmap == decoratedBitmap, "a cosmetic or emoji the profile must not draw was drawn")
+    }
+
+    /// A tier the client does not recognise is not drawn as "Reader": the badge
+    /// states only one of the five tiers the server defines.
+    @Test("an unrecognised tier draws no tier badge")
+    func unrecognisedTierDrawsNoBadge() {
+        #expect(PublicProfileView.tierBadgeLabel(for: .analyst) == "Analyst")
+        #expect(PublicProfileView.tierBadgeLabel(for: .unknown("archmage")) == nil)
+    }
+}
+
+// MARK: - Chapter reflections part (CL-114)
+
+@MainActor
+@Suite("Social — chapter reflections part render guards (CL-114)")
+struct ReflectionsPartRenderGuardTests {
+
+    /// The part in a loaded state and in the failed-history state, across the
+    /// matrix (iPad included: no fixed widths, OD-16).
+    @Test("the reflections part renders loaded and history-unavailable states")
+    func reflectionsPartMatrix() async {
+        let loaded = ReflectionsModel(
+            repository: FakeSocialRepository.reflectionsPreview, bookId: "atomic-habits", chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        await loaded.load()
+        #expect(loaded.historyPhase == .loaded)
+        let failed = ReflectionsModel(
+            repository: FakeSocialRepository(error: .offline), bookId: "atomic-habits", chapterN: 3,
+            examples: ResolvedExample.reflectionPreviews
+        )
+        await failed.load()
+        #expect(failed.historyPhase == .failed)
+        assertMatrix("Reflections part (loaded)") { ScrollView { ReflectionsView(model: loaded).padding() } }
+        assertMatrix("Reflections part (history unavailable)") { ScrollView { ReflectionsView(model: failed).padding() } }
+    }
+
+    /// Target J (invariant 20, OD-09, Q2). Asking for AI feedback sends the
+    /// reader's text to an AI processor, which needs the consent W2-AI-ASK
+    /// builds. Until then no UI may reach `requestFeedback` or
+    /// `queueFeedbackForPending`: their only callers are the repository files
+    /// that declare and implement them. Every non-comment line of every Swift
+    /// source in the packages and the app host is read.
+    @Test("no feedback control is drawn and nothing outside the repository asks for feedback")
+    func feedbackControlIsNotDrawn() throws {
+        let packages = URL(fileURLWithPath: "\(#filePath)")
+            .deletingLastPathComponent() // SocialFeatureTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // SocialFeature
+            .deletingLastPathComponent() // Packages
+        let roots = try FileManager.default.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)
+            .map { $0.appending(path: "Sources") }
+            + [packages.deletingLastPathComponent().appending(path: "ChapterFlow")]
+        let banned = ["requestFeedback(", "queueFeedbackForPending(", "onRequestFeedback", "Get AI feedback"]
+        var scanned: [String] = []
+        var offenders: [String] = []
+        for root in roots {
+            guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
+            for case let file as URL in files where file.pathExtension == "swift" {
+                scanned.append(file.path)
+                if file.path.contains("/SocialFeature/Repository/") { continue }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                for line in source.split(separator: "\n")
+                where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                    if banned.contains(where: { line.contains($0) }) { offenders.append("\(file.lastPathComponent): \(line)") }
+                }
+            }
+        }
+        #expect(scanned.contains { $0.hasSuffix("/Views/Reflections/ReflectionRowView.swift") }, "the scan missed the reflections views")
+        #expect(scanned.contains { $0.hasSuffix("/AppFeature/Sources/AppFeature/AppRootView.swift") }, "the scan missed the shell")
+        #expect(offenders.isEmpty, "a UI path reaches AI feedback: \(offenders)")
     }
 }

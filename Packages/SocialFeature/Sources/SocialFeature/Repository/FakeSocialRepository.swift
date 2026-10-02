@@ -257,43 +257,58 @@ public actor FakeSocialRepository: SocialRepository {
         pendingReflections.filter { $0.bookId == bookId && $0.chapterN == chapterN }
     }
 
+    /// As the W1-BE-NOTEBOOK server does: one reflection per example, the
+    /// latest text wins and `createdAt` is kept. A forced error is classified
+    /// as the live repository classifies it: a final refusal queues nothing,
+    /// anything else queues the item as pending.
     public func postReflection(
         bookId: String,
         chapterN: Int,
+        exampleId: String,
         text: String
-    ) async throws -> PendingReflectionItem {
+    ) async throws -> ReflectionSaveOutcome {
         reflectionIdCounter += 1
-        var item = PendingReflectionItem(
-            localId: "local-\(reflectionIdCounter)",
-            bookId: bookId,
-            chapterN: chapterN,
-            text: text,
-            createdAt: Date()
-        )
-        // Fake always "syncs" immediately (no forced offline here — the error affects reads only).
-        if forcedError == nil {
-            item.syncState = .synced
-            item.serverReflectionId = "server-\(reflectionIdCounter)"
-            // Also add to serverReflections so getReflections picks it up.
-            let reflection = ChapterReflection(
-                reflectionId: item.serverReflectionId!,
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSameExample: (PendingReflectionItem) -> Bool = {
+            $0.bookId == bookId && $0.chapterN == chapterN && $0.exampleId == exampleId
+        }
+        if let err = forcedError {
+            if case .rejected(let rejection) = ReflectionSaveFailure(err) { return .rejected(rejection) }
+            let item = PendingReflectionItem(
+                localId: "local-\(reflectionIdCounter)",
                 bookId: bookId,
                 chapterN: chapterN,
-                text: text,
-                createdAt: item.createdAt
+                exampleId: exampleId,
+                text: trimmed
             )
-            if serverReflections[bookId] == nil { serverReflections[bookId] = [:] }
-            let key = "\(chapterN)"
-            serverReflections[bookId]![key, default: []].append(reflection)
+            pendingReflections.removeAll(where: isSameExample)
+            pendingReflections.append(item)
+            return .pending(item)
         }
-        pendingReflections.append(item)
-        return item
+        let key = "\(chapterN)"
+        var stored = serverReflections[bookId]?[key] ?? []
+        let existing = stored.firstIndex { $0.exampleId == exampleId }
+        let now = Date()
+        let reflection = ChapterReflection(
+            reflectionId: "\(bookId):\(chapterN):\(exampleId)",
+            bookId: bookId,
+            chapterN: chapterN,
+            text: trimmed,
+            createdAt: existing.map { stored[$0].createdAt } ?? now,
+            exampleId: exampleId,
+            updatedAt: now
+        )
+        if let existing { stored[existing] = reflection } else { stored.append(reflection) }
+        serverReflections[bookId, default: [:]][key] = stored
+        pendingReflections.removeAll(where: isSameExample)
+        return .saved(reflection, award: nil)
     }
 
     public func requestFeedback(
         bookId: String,
         chapterN: Int,
-        serverReflectionId: String
+        exampleId: String,
+        reflectionText: String
     ) async throws -> String {
         if let err = forcedError { throw err }
         return "Great reflection! Your insight about this chapter shows real depth of understanding. Keep exploring these ideas as you continue reading."
@@ -311,7 +326,7 @@ public actor FakeSocialRepository: SocialRepository {
         bookId: String,
         chapterN: Int
     ) async throws -> [PendingReflectionItem] {
-        // Fake: everything is already synced; just return pending list.
+        // Fake: no network; the queued items stay as they are.
         return pendingReflections.filter { $0.bookId == bookId && $0.chapterN == chapterN }
     }
 

@@ -161,6 +161,14 @@ actor ReflectionOutbox {
         }
     }
 
+    /// Removes every item in `localIds` in one write. An empty set writes nothing.
+    func removeAll(localIds: Set<String>, ticket: UInt64) throws {
+        guard !localIds.isEmpty else { return }
+        try commit(ticket: ticket) { updated in
+            updated.removeAll { localIds.contains($0.localId) }
+        }
+    }
+
     // MARK: - Persistence
 
     private func commit(

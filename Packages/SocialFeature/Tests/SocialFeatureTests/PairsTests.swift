@@ -583,3 +583,15 @@ struct DeployedPairsContractTests {
         #expect(offenders.isEmpty, "per-partner pair GET callers: \(offenders)")
     }
 }
+
+// V1-05 (OD-33): the Privacy copy says what each toggle controls, and no more.
+@Test("the privacy copy names the Reading Partners screens and the public profile, hidden by default")
+func privacyCopySaysWhatEachToggleControls() {
+    let copy = PrivacySettingsView.Copy.self
+    for text in [copy.streakSubtitle, copy.booksSubtitle, copy.footer] {
+        #expect(text.contains("Reading Partners screens") && text.contains("public profile"), "\(text)")
+    }
+    #expect(copy.streakSubtitle.contains("streak and last active day"))
+    #expect(copy.booksSubtitle.contains("books you're reading") && copy.booksSubtitle.contains("you've finished"))
+    #expect(copy.footer.hasSuffix("All fields are hidden by default."))
+}
