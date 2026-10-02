@@ -11,10 +11,25 @@ import CoreKit
 
 /// The parameters needed to open a reading session.
 struct ReadingFlow: Identifiable, Equatable {
-    let id = UUID()
+    let id: UUID
     let bookId: String
     let chapterNumber: Int
     let variantFamily: VariantFamily
+
+    init(id: UUID = UUID(), bookId: String, chapterNumber: Int, variantFamily: VariantFamily) {
+        self.id = id
+        self.bookId = bookId
+        self.chapterNumber = chapterNumber
+        self.variantFamily = variantFamily
+    }
+
+    /// This flow, naming `chapter` as the one on screen. Same `id`, so the reader
+    /// cover is not re-presented by an in-reader chapter switch; a different value,
+    /// so the Handoff dedupe (`AppRootView.presentHandoffIfReady`) compares against
+    /// the chapter actually on screen.
+    func showing(chapter: Int) -> ReadingFlow {
+        ReadingFlow(id: id, bookId: bookId, chapterNumber: chapter, variantFamily: variantFamily)
+    }
 
     static func == (lhs: ReadingFlow, rhs: ReadingFlow) -> Bool {
         lhs.bookId == rhs.bookId
@@ -35,32 +50,32 @@ struct QuizContext: Identifiable {
 
 // MARK: - ReadingFlowView
 
-/// Hosts the full reading session: a NavigationStack with ReaderView and
-/// a sheet-based QuizView wired to the reader's chapter-end CTA.
+/// Hosts the full reading session: a NavigationStack with the reader for the
+/// chapter on screen, and the one sheet over it (the quiz, or the chapter's
+/// Apply sheet).
 ///
 /// Presented as a `.fullScreenCover` from `AppRootView` so that it sits on
 /// top of the tab shell without disturbing the library navigation stack.
+///
+/// Everything it decides lives in ``ReadingFlowModel`` (the chapter on screen,
+/// chapter navigation, the quiz's Continue, Chapter Complete) and
+/// ``ReadingFlowWiring`` (the reader's hooks); this view renders them.
 ///
 /// It also carries narration (CL-021): a Listen control for the chapter on
 /// screen and an in-reader transport. The cover hides the root mini-player, so
 /// without its own transport a listener who started a chapter here could not
 /// see, pause or stop it until they left the reader.
 struct ReadingFlowView: View {
-    @State private var readerModel: ReaderModel
-    @State private var quizContext: QuizContext?
+    @State private var flow: ReadingFlowModel
     /// Injected by `AppRootView` on this view inside the reader's
     /// `.fullScreenCover` content (a presentation does not inherit an environment
     /// value set on views nested inside its own modifier). Optional so a host
     /// without a player (a preview) offers no narration rather than crashing.
     @Environment(AudioPlayerModel.self) private var audioPlayer: AudioPlayerModel?
     @State private var narrationNeedsPro = false
-    /// The chapter the Reflect CTA asked to apply, presenting its sheet.
-    @State private var applyRequest: ChapterApplyRequest?
 
     private let quizRepository: any QuizRepository
     private let workPermit: SessionWorkPermit
-    private let onDismiss: () -> Void
-    private let onQuizPassed: () -> Void
     /// The session's chapter sheets; `nil` without an active scope, and then
     /// the Reflect CTA is not drawn (invariant 21).
     private let chapterApply: ChapterApplyEntry?
@@ -83,41 +98,46 @@ struct ReadingFlowView: View {
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         onDismiss: @escaping () -> Void,
         onQuizPassed: @escaping () -> Void = {},
+        onChapterChange: @escaping (Int) -> Void = { _ in },
         chapterApply: ChapterApplyEntry? = nil,
         reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)? = nil
     ) {
-        _readerModel = State(initialValue: ReaderModel(
-            bookId: flow.bookId,
-            chapterNumber: flow.chapterNumber,
-            variantFamily: flow.variantFamily,
-            repository: readerRepository,
-            preferences: preferences,
-            // The reader is a fullScreenCover: the app-level offline banner is
-            // not on screen behind it, so the reader reads the shared
-            // reachability service itself and mounts its own treatment.
-            reachability: reachability,
-            store: store,
-            workPermit: workPermit,
-            annotationRepository: annotationRepository,
-            analytics: analytics
+        _flow = State(initialValue: ReadingFlowModel(
+            chapter: flow.chapterNumber,
+            factory: ReadingFlowReaderFactory(
+                bookId: flow.bookId,
+                variantFamily: flow.variantFamily,
+                readerRepository: readerRepository,
+                annotationRepository: annotationRepository,
+                preferences: preferences,
+                store: store,
+                workPermit: workPermit,
+                reachability: reachability,
+                analytics: analytics
+            ),
+            chapterApplyAvailable: chapterApply != nil,
+            onDismiss: onDismiss,
+            onQuizPassed: onQuizPassed,
+            onChapterChange: onChapterChange
         ))
         self.quizRepository = quizRepository
         self.workPermit = workPermit
-        self.onDismiss = onDismiss
-        self.onQuizPassed = onQuizPassed
         self.chapterApply = chapterApply
         self.reflections = reflections
     }
 
     var body: some View {
         NavigationStack {
-            ReaderView(readerModel: readerModel)
+            // A fresh view identity per chapter: `ReaderView` holds its model in
+            // `@State`, so a new model under the same identity would never load.
+            ReaderView(readerModel: flow.reader)
+                .id(ObjectIdentifier(flow.reader))
                 .navigationBarBackButtonHidden(true)
                 .toolbar {
                     #if os(iOS)
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Done") {
-                            onDismiss()
+                            flow.close()
                         }
                         .accessibilityLabel("Close reader")
                     }
@@ -125,7 +145,7 @@ struct ReadingFlowView: View {
                     #else
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") {
-                            onDismiss()
+                            flow.close()
                         }
                         .accessibilityLabel("Close reader")
                     }
@@ -134,30 +154,26 @@ struct ReadingFlowView: View {
                 }
                 .safeAreaInset(edge: .bottom) { narrationTransport }
         }
-        .sheet(item: $quizContext) { ctx in
-            QuizView(
-                bookId: ctx.bookId,
-                chapterNumber: ctx.chapterNumber,
-                tone: ctx.toneKey,
-                repository: quizRepository,
-                workPermit: workPermit,
-                onContinue: {
-                    quizContext = nil
-                    onDismiss()
-                },
-                onQuizPassed: onQuizPassed
-            )
-        }
-        .sheet(item: $applyRequest) { request in
-            if let chapterApply {
-                ChapterApplyHostView(request: request, entry: chapterApply, reflections: reflections)
+        .sheet(item: $flow.sheet) { sheet in
+            switch sheet {
+            case .quiz(let context):
+                let callbacks = flow.quizCallbacks(for: context)
+                QuizView(
+                    bookId: context.bookId,
+                    chapterNumber: context.chapterNumber,
+                    tone: context.toneKey,
+                    repository: quizRepository,
+                    workPermit: workPermit,
+                    onContinue: callbacks.onContinue,
+                    onQuizPassed: callbacks.onQuizPassed
+                )
+            case .apply(let request):
+                if let chapterApply {
+                    ChapterApplyHostView(request: request, entry: chapterApply, reflections: reflections)
+                }
             }
         }
-        .task {
-            wireQuizCTA()
-            wireReflectCTA()
-            wireNarrationEntry()
-        }
+        .task { wireNarrationEntry() }
         // The entitlement is refreshed after the reader may already be open, so
         // the chapter-end Listen follows the predicate rather than a snapshot.
         .onChange(of: audioPlayer?.offersListen) { wireNarrationEntry() }
@@ -166,10 +182,12 @@ struct ReadingFlowView: View {
         } message: {
             Text("Listening to chapters is part of ChapterFlow Pro.")
         }
-        // Advertise the reading session for Continuity Handoff.
+        // Advertise the reading session for Continuity Handoff — the chapter on
+        // screen, which a chapter switch replaces (invariant 4).
         // Sets webpageURL so non-iOS devices (e.g. Mac without the app) can open
         // the web equivalent in Safari.
         .userActivity(HandoffActivityType.reading) { activity in
+            let readerModel = flow.reader
             let bookId = readerModel.bookId
             let chapter = readerModel.chapterNumber
             let variantRaw = readerModel.variantFamily.rawValue
@@ -189,28 +207,11 @@ struct ReadingFlowView: View {
 
     // MARK: - Wiring
 
-    @MainActor
-    private func wireQuizCTA() {
-        let rm = readerModel
-        readerModel.onTakeQuiz = {
-            guard case .loaded(let controls) = rm.phase else { return }
-            quizContext = QuizContext(
-                bookId: rm.bookId,
-                chapterNumber: rm.chapterNumber,
-                toneKey: controls.selectedTone
-            )
-        }
-    }
-
     /// The chapter-end Reflect CTA (CL-044, invariant 21): opens the Apply sheet
     /// for the chapter the reader has loaded. Assigned only with an active
     /// scope's chapter sheets; otherwise `onReflect` stays `nil` and
-    /// `ChapterEndCTA` draws no Reflect.
-    @MainActor
-    private func wireReflectCTA() {
-        Self.wireReflect(readerModel: readerModel, available: chapterApply != nil) { applyRequest = $0 }
-    }
-
+    /// `ChapterEndCTA` draws no Reflect. Called by ``ReadingFlowWiring`` for
+    /// every chapter's reader.
     @MainActor
     static func wireReflect(
         readerModel: ReaderModel,
@@ -234,8 +235,9 @@ struct ReadingFlowView: View {
 
     // MARK: - Narration (CL-021)
     //
-    // Everything that connects this reader to narration is below, so a later
-    // rewiring of this host (W3-READER-LOOP) moves one block. Both Listen
+    // Everything that connects this reader to narration is below. Each chapter's
+    // reader is wired by ``ReadingFlowWiring`` with the player held by
+    // ``ReadingFlowModel/updateNarration(audio:onNeedsPro:)``. Both Listen
     // controls — the toolbar's and `ChapterEndCTA`'s (`ReaderModel.onListen`) —
     // go through ``startNarration(of:with:onNeedsPro:)`` and therefore through
     // `AudioPlayerModel.play(bookId:chapterNumber:…)`, and both are offered by
@@ -246,7 +248,7 @@ struct ReadingFlowView: View {
     private var listenControl: some View {
         if let audioPlayer, audioPlayer.offersListen {
             Button {
-                Self.startNarration(of: readerModel, with: audioPlayer) { narrationNeedsPro = true }
+                Self.startNarration(of: flow.reader, with: audioPlayer) { narrationNeedsPro = true }
             } label: {
                 Label("Listen", systemImage: "headphones")
             }
@@ -269,7 +271,7 @@ struct ReadingFlowView: View {
 
     @MainActor
     private func wireNarrationEntry() {
-        Self.wireNarration(readerModel: readerModel, audio: audioPlayer) { narrationNeedsPro = true }
+        flow.updateNarration(audio: audioPlayer) { narrationNeedsPro = true }
     }
 
     /// Assigns `ReaderModel.onListen` when narration is offered, and withdraws

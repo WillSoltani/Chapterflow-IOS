@@ -411,6 +411,8 @@ public struct AppRootView: View {
                 analytics: model.sessionCoordinator.analytics,
                 onDismiss: { readingFlow = nil },
                 onQuizPassed: { requestReviewAfterQuizPass(model, requestReview) },
+                // In-reader chapter switch: name the chapter on screen, same cover id.
+                onChapterChange: { readingFlow = readingFlow?.showing(chapter: $0) },
                 chapterApply: chapterApplyEntry, // Reflect CTA → this chapter's Apply sheet
                 reflections: model.sessionCoordinator.socialReflectionsPartBuilder // the sheet's reflections part (CL-114)
             )
