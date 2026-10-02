@@ -193,7 +193,7 @@ struct HomeTodayLane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.md)
-        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: .cfRadius12))
+        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
     }
 
     // MARK: Values (unknown is "—", never 0)

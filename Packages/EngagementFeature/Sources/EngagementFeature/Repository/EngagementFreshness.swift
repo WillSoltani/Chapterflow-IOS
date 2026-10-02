@@ -53,7 +53,7 @@ struct EngagementFreshnessNote: View {
     var body: some View {
         if let text = Self.text(freshness: freshness, refreshFailed: refreshFailed) {
             Label(text, systemImage: refreshFailed ? "exclamationmark.arrow.circlepath" : "clock")
-                .font(.cfCaption)
+                .font(.cf(.caption))
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
