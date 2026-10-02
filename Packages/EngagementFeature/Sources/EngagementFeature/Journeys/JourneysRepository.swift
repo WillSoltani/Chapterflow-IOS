@@ -56,44 +56,53 @@ public actor JourneysRepository {
 
     // MARK: - Public API
 
-    /// Fetches the list of all available journey paths.
-    public func fetchJourneys(forceRefresh: Bool = false) async throws -> [JourneyCatalogItem] {
+    /// Fetches the list of all available journey paths, with how fresh it is
+    /// (invariant 15): a TTL hit or an offline fallback is `isFromCache` with
+    /// the time the server answered, never re-stamped as fresh.
+    public func fetchJourneys(forceRefresh: Bool = false) async throws -> EngagementRead<[JourneyCatalogItem]> {
         if !forceRefresh, let entry = memCatalog, !entry.isStale(ttl: catalogTTL) {
-            return entry.value
+            return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
         }
         do {
             let resp: JourneysListResponse = try await apiClient.send(Endpoints.getJourneys())
             let value = resp.journeys
-            memCatalog = MemEntry(value: value, storedAt: Date())
+            let answeredAt = Date()
+            memCatalog = MemEntry(value: value, storedAt: answeredAt)
             persistToDisk(
                 key: JourneysCacheKey.catalog,
-                encodable: JourneysListResponse(journeys: value.map(Self.definitionOnly))
+                encodable: JourneysListResponse(journeys: value.map(Self.definitionOnly)),
+                at: answeredAt
             )
-            return value
+            return EngagementRead(value: value, fetchedAt: answeredAt, isFromCache: false)
         } catch AppError.offline {
-            // Served as it was cached; never re-stamped as fresh, so the next
-            // read asks the server again.
-            if let entry = memCatalog { return entry.value }
-            if let cached: JourneysListResponse = loadFromDisk(key: JourneysCacheKey.catalog) {
-                return cached.journeys
+            // Served as it was cached, with its original time; never re-stamped
+            // as fresh, so the next read asks the server again.
+            if let entry = memCatalog {
+                return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
+            }
+            if let cached: MemEntry<JourneysListResponse> = loadFromDisk(key: JourneysCacheKey.catalog) {
+                return EngagementRead(value: cached.value.journeys, fetchedAt: cached.storedAt, isFromCache: true)
             }
             throw AppError.offline
         }
     }
 
     /// Fetches the journey's detail and the user's progress (`progress == nil`:
-    /// not started). A 404 means the journey does not exist.
-    public func fetchUserJourney(id: String, forceRefresh: Bool = false) async throws -> UserJourney {
+    /// not started), with how fresh it is. A 404 means the journey does not exist.
+    public func fetchUserJourney(id: String, forceRefresh: Bool = false) async throws -> EngagementRead<UserJourney> {
         if !forceRefresh, let entry = memUserJourneys[id], !entry.isStale(ttl: userJourneyTTL) {
-            return entry.value
+            return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
         }
         do {
             let resp: UserJourneyResponse = try await apiClient.send(Endpoints.getUserJourney(id: id))
             let value = resp.journey
-            memUserJourneys[id] = MemEntry(value: value, storedAt: Date())
-            return value
+            let answeredAt = Date()
+            memUserJourneys[id] = MemEntry(value: value, storedAt: answeredAt)
+            return EngagementRead(value: value, fetchedAt: answeredAt, isFromCache: false)
         } catch AppError.offline {
-            if let entry = memUserJourneys[id] { return entry.value }
+            if let entry = memUserJourneys[id] {
+                return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
+            }
             throw AppError.offline
         }
     }
@@ -116,7 +125,7 @@ public actor JourneysRepository {
         } catch let error as AppError {
             switch JourneyStartRefusal.classify(error) {
             case .alreadyStarted:
-                return try await fetchUserJourney(id: id, forceRefresh: true)
+                return try await fetchUserJourney(id: id, forceRefresh: true).value
             case .maxJourneys(let message):
                 throw JourneyStartRefusal.maxJourneys(message: message)
             case nil:
@@ -149,7 +158,7 @@ public actor JourneysRepository {
         )
     }
 
-    private func persistToDisk<T: Encodable>(key: String, encodable: T) {
+    private func persistToDisk<T: Encodable>(key: String, encodable: T, at answeredAt: Date) {
         guard let container = modelContainer else { return }
         guard let data = try? JSONCoding.encoder.encode(encodable),
               let json = String(data: data, encoding: .utf8) else { return }
@@ -160,9 +169,9 @@ public actor JourneysRepository {
         descriptor.fetchLimit = 1
         if let existing = (try? context.fetch(descriptor))?.first {
             existing.value = json
-            existing.updatedAt = Date()
+            existing.updatedAt = answeredAt
         } else {
-            context.insert(CachedKeyValue(key: key, value: json))
+            context.insert(CachedKeyValue(key: key, value: json, updatedAt: answeredAt))
         }
         do {
             try context.save()
@@ -171,7 +180,8 @@ public actor JourneysRepository {
         }
     }
 
-    private func loadFromDisk<T: Decodable>(key: String) -> T? {
+    /// The disk copy with the time it was written (= when the server answered).
+    private func loadFromDisk<T: Decodable & Sendable>(key: String) -> MemEntry<T>? {
         guard let container = modelContainer else { return nil }
         let context = ModelContext(container)
         var descriptor = FetchDescriptor<CachedKeyValue>(
@@ -179,8 +189,9 @@ public actor JourneysRepository {
         )
         descriptor.fetchLimit = 1
         guard let entry = (try? context.fetch(descriptor))?.first else { return nil }
-        guard let data = entry.value.data(using: .utf8) else { return nil }
-        return try? JSONCoding.decoder.decode(T.self, from: data)
+        guard let data = entry.value.data(using: .utf8),
+              let value = try? JSONCoding.decoder.decode(T.self, from: data) else { return nil }
+        return MemEntry(value: value, storedAt: entry.updatedAt)
     }
 }
 

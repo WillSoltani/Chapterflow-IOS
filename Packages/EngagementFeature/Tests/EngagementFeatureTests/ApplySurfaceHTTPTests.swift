@@ -143,7 +143,7 @@ struct SeasonalEventHTTPTests {
             "GET /book/me/events/autumn/progress": [.error(404, "not_joined", "You haven't joined this event")],
         ])
         let repo = SeasonalEventRepository(apiClient: client)
-        #expect(try await repo.fetchEventProgress(eventId: "autumn") == nil) // 404 not_joined
+        #expect(try await repo.fetchEventProgress(eventId: "autumn").value == nil) // 404 not_joined
 
         let model = SeasonalEventModel(repository: repo, celebrationPresenter: CelebrationPresenter())
         await model.refresh()
@@ -225,8 +225,14 @@ struct ScenariosHTTPTests {
     """#
     private static let empty = #"{"approvedScenarios":[],"mySubmissions":[],"points":140}"#
 
-    private func filledModel(_ client: APIClient) -> ScenariosModel {
-        let model = ScenariosModel(repository: ScenarioRepository(apiClient: client), bookId: "b1", chapterNumber: 2)
+    /// One minute before the listed submission `s-9` was created: an
+    /// unconfirmed send at this time can have created it.
+    private static let sendTime = ISO8601DateFormatter().date(from: "2026-09-26T11:59:00Z")!
+
+    private func filledModel(_ client: APIClient, now: Date = sendTime) -> ScenariosModel {
+        let model = ScenariosModel(
+            repository: ScenarioRepository(apiClient: client), bookId: "b1", chapterNumber: 2, now: { now }
+        )
         model.title = "Coffee page"
         model.scenario = "Maya pours coffee every morning and reads one page."
         model.whatToDo = "Read a page while the coffee brews."

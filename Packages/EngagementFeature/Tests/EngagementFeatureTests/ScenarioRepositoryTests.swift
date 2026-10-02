@@ -59,7 +59,7 @@ struct ScenarioRepositoryTests {
         let scenario = makeSampleScenario()
         let repo = makeRepo(scenarios: [scenario])
 
-        let result = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3)
+        let result = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3).value
 
         #expect(result.scenarios.count == 1)
         #expect(result.scenarios[0].id == "s-1")
@@ -71,7 +71,7 @@ struct ScenarioRepositoryTests {
 
         _ = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3)
         // Second call with same key returns cached — not an error
-        let second = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3)
+        let second = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3).value
         #expect(second.scenarios.count == 1)
     }
 
@@ -80,7 +80,7 @@ struct ScenarioRepositoryTests {
         let repo = makeRepo(scenarios: [makeSampleScenario()])
 
         _ = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3)
-        let second = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3, forceRefresh: true)
+        let second = try await repo.fetchScenarios(bookId: "atomic-habits", chapterNumber: 3, forceRefresh: true).value
         #expect(second.scenarios.count == 1)
     }
 
@@ -89,8 +89,8 @@ struct ScenarioRepositoryTests {
         let repo1 = makeRepo(scenarios: [makeSampleScenario(id: "ch1")])
         let repo2 = makeRepo(scenarios: [makeSampleScenario(id: "ch2")])
 
-        let r1 = try await repo1.fetchScenarios(bookId: "book-1", chapterNumber: 1)
-        let r2 = try await repo2.fetchScenarios(bookId: "book-1", chapterNumber: 2)
+        let r1 = try await repo1.fetchScenarios(bookId: "book-1", chapterNumber: 1).value
+        let r2 = try await repo2.fetchScenarios(bookId: "book-1", chapterNumber: 2).value
 
         #expect(r1.scenarios[0].id == "ch1")
         #expect(r2.scenarios[0].id == "ch2")
@@ -492,5 +492,108 @@ struct ScenariosModelTests {
             chapterNumber: 1
         )
         #expect(model.communityScenarios.isEmpty)
+    }
+}
+
+// MARK: - Resending after an unknown outcome (a claimed unit of user work is never silently dropped)
+// Real HTTP through the production `APIClient` (`ApplyRouteStub`); shapes from `me/books/[bookId]/chapters/
+// [chapterNumber]/scenarios/route.ts` (GET :148-190; POST → `{submission, points}` :427-440).
+
+@Suite("Scenarios — resend check after an unknown outcome")
+@MainActor
+struct ScenarioResendCheckTests {
+
+    private static let newSubmission = #"""
+    {"submission":{"submissionId":"s-9","title":"Coffee page","scenario":"Maya pours coffee every morning and reads one page.",
+     "whatToDo":"Read a page while the coffee brews.","whyItMatters":"It anchors a new habit to an old one.","scope":"personal",
+     "status":"pending","createdAt":"2026-09-26T12:00:00.000Z"},"points":140}
+    """#
+
+    /// One minute before `s-9` was created.
+    private static let sendTime = ISO8601DateFormatter().date(from: "2026-09-26T11:59:00Z")!
+
+    private func filledModel(_ client: APIClient) -> ScenariosModel {
+        let sent = Self.sendTime
+        let model = ScenariosModel(repository: ScenarioRepository(apiClient: client), bookId: "b1", chapterNumber: 2, now: { sent })
+        model.title = "Coffee page"
+        model.scenario = "Maya pours coffee every morning and reads one page."
+        model.whatToDo = "Read a page while the coffee brews."
+        model.whyItMatters = "It anchors a new habit to an old one."
+        model.selectedScope = .personal
+        return model
+    }
+
+    /// An APPROVED submission of the reader's with the same title as the draft
+    /// but different text, listed with `createdAt`.
+    private static func olderSameTitled(createdAt: String) -> String {
+        #"""
+        {"approvedScenarios":[],"mySubmissions":[{"submissionId":"s-1","title":"Coffee page",
+          "scenario":"Sam drinks coffee at noon and skims a chapter summary.","whatToDo":"Skim one summary.",
+          "whyItMatters":"It keeps the book in mind.","scope":"work","status":"approved",
+          "createdAt":"\#(createdAt)","reviewedAt":"2026-09-20T00:00:00.000Z","reviewNotes":null}],"points":140}
+        """#
+    }
+
+    @Test("an older submission that only shares the title never stands in for an unconfirmed send")
+    func olderSameTitledSubmissionDoesNotSuppressTheNewOne() async throws {
+        // (a) The list was read before the send: the submissions it held cannot
+        // be what the send created — even when the device clock is behind the
+        // server's (the older row's createdAt is after the send time here).
+        let skewed = Self.olderSameTitled(createdAt: "2026-09-26T12:30:00.000Z")
+        let (client, host) = ApplyRouteStub.client([
+            "GET /book/me/books/b1/chapters/2/scenarios": [.json(200, skewed)],
+            "POST /book/me/books/b1/chapters/2/scenarios": [.offline, .json(200, Self.newSubmission)],
+        ])
+        let model = filledModel(client)
+        await model.refresh()
+        await model.submitScenario()
+        #expect(model.submitState == .mayHaveBeenSubmitted)
+        await model.submitScenario()
+        guard case .accepted(let accepted) = model.submitState else {
+            Issue.record("Expected the new submission to be sent and accepted, got \(model.submitState)")
+            return
+        }
+        #expect(accepted.id == "s-9", "the older same-titled submission stood in for the new draft")
+        #expect(ApplyRouteStub.requests(host: host).filter { $0.method == "POST" }.count == 2)
+
+        // (b) No list was read before the send: one created before the send is not its.
+        let older = Self.olderSameTitled(createdAt: "2026-09-19T08:00:00.000Z")
+        let (client2, host2) = ApplyRouteStub.client([
+            "GET /book/me/books/b1/chapters/2/scenarios": [.json(200, older)],
+            "POST /book/me/books/b1/chapters/2/scenarios": [.offline, .json(200, Self.newSubmission)],
+        ])
+        let model2 = filledModel(client2)
+        await model2.submitScenario()
+        await model2.submitScenario()
+        guard case .accepted(let accepted2) = model2.submitState else {
+            Issue.record("Expected the new submission to be sent and accepted, got \(model2.submitState)")
+            return
+        }
+        #expect(accepted2.id == "s-9")
+        #expect(ApplyRouteStub.requests(host: host2).filter { $0.method == "POST" }.count == 2)
+
+        // (c) The list was read before the send, and afterwards it lists a new
+        // same-titled submission: that one is the send's, nothing is resent.
+        let both = #"""
+        {"approvedScenarios":[],"mySubmissions":[{"submissionId":"s-9","title":"Coffee page",
+          "scenario":"Maya pours coffee every morning and reads one page.","whatToDo":"Read a page while the coffee brews.",
+          "whyItMatters":"It anchors a new habit to an old one.","scope":"personal","status":"pending",
+          "createdAt":"2026-09-26T12:00:00.000Z","reviewedAt":null,"reviewNotes":null},
+         {"submissionId":"s-1","title":"Coffee page","scenario":"Sam drinks coffee at noon and skims a chapter summary.",
+          "whatToDo":"Skim one summary.","whyItMatters":"It keeps the book in mind.","scope":"work","status":"approved",
+          "createdAt":"2026-09-19T08:00:00.000Z","reviewedAt":null,"reviewNotes":null}],"points":140}
+        """#
+        let (client3, host3) = ApplyRouteStub.client([
+            "GET /book/me/books/b1/chapters/2/scenarios": [.json(200, older), .json(200, both)],
+            "POST /book/me/books/b1/chapters/2/scenarios": [.offline],
+        ])
+        let model3 = filledModel(client3)
+        await model3.refresh()
+        await model3.submitScenario()
+        await model3.submitScenario()
+        if case .accepted(let found) = model3.submitState { #expect(found.id == "s-9") } else {
+            Issue.record("Expected the listed new submission, got \(model3.submitState)")
+        }
+        #expect(ApplyRouteStub.requests(host: host3).filter { $0.method == "POST" }.count == 1)
     }
 }

@@ -70,7 +70,7 @@ struct CommitmentRepositoryTests {
             return try JSONCoding.encoder.encode(CommitmentsResponse(commitments: [.testActive, .testDone]))
         }
         let repo = CommitmentRepository(apiClient: client)
-        let result = try await repo.fetchCommitments()
+        let result = try await repo.fetchCommitments().value
         #expect(result.count == 2)
         #expect(result[0].id == "test-001")
     }
@@ -111,7 +111,7 @@ struct CommitmentRepositoryTests {
         let repo = CommitmentRepository(apiClient: client)
         _ = try await repo.fetchCommitments()
         shouldFail.value = true
-        let result = try await repo.fetchCommitments(forceRefresh: true)
+        let result = try await repo.fetchCommitments(forceRefresh: true).value
         #expect(result.count == 1)
     }
 

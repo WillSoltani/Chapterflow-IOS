@@ -28,6 +28,10 @@ public final class JourneysModel {
 
     public private(set) var loadState: LoadState = .loading
     public private(set) var isRefreshing = false
+    /// How fresh the loaded catalog is (invariant 15).
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded list stays.
+    public private(set) var refreshFailure: AppError?
 
     // MARK: Dependencies
 
@@ -59,8 +63,15 @@ public final class JourneysModel {
 
     // MARK: - Intents
 
+    /// Called on appear and by "Try Again". No-op while loaded or while a load
+    /// is in flight; after a failure it starts a new load (this model lives for
+    /// the whole session scope, so a failed load must not stick).
     public func load() {
-        guard case .loading = loadState else { return }
+        switch loadState {
+        case .loaded: return
+        case .loading: guard !loadSlot.isLive else { return }
+        case .error: loadState = .loading
+        }
         beginLoad()
     }
 
@@ -102,14 +113,22 @@ public final class JourneysModel {
 
     private func performFetch(forceRefresh: Bool) async {
         do {
-            let journeys = try await repository.fetchJourneys(forceRefresh: forceRefresh)
-            loadState = .loaded(journeys)
-        } catch let appErr as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(appErr)
+            let read = try await repository.fetchJourneys(forceRefresh: forceRefresh)
+            guard !Task.isCancelled else { return }
+            loadState = .loaded(read.value)
+            freshness = read.freshness
+            refreshFailure = nil
+        } catch is CancellationError {
+            return
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            guard !Task.isCancelled else { return }
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError)
+            }
         }
     }
 }

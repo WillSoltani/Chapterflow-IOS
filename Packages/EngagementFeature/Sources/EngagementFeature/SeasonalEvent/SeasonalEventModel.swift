@@ -38,6 +38,11 @@ public final class SeasonalEventModel {
     public private(set) var loadState: LoadState = .loading
     public private(set) var isJoining = false
     public private(set) var isRefreshing = false
+    /// How fresh the loaded event and participation are (invariant 15): the
+    /// older of the two answers, cached if either was.
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded event stays.
+    public private(set) var refreshFailure: AppError?
     /// The last join refusal or failure; the loaded event stays on screen.
     public private(set) var joinError: AppError?
 
@@ -102,9 +107,16 @@ public final class SeasonalEventModel {
 
     // MARK: - Intents
 
-    /// Begin loading — call from `.task {}` in the view.
+    /// Begin loading — call from `.task {}` in the view, and by "Try Again".
+    /// No-op while loaded or while a load is in flight; after a failure it
+    /// starts a new load (this model lives for the whole session scope, so one
+    /// failed read must not hide the event until the scope ends).
     public func load() {
-        guard case .loading = loadState else { return }
+        switch loadState {
+        case .loaded: return
+        case .loading: guard !loadSlot.isLive else { return }
+        case .error: loadState = .loading
+        }
         beginLoad()
     }
 
@@ -147,27 +159,47 @@ public final class SeasonalEventModel {
 
     private func performFetch(forceRefresh: Bool) async {
         do {
-            let event = try await repository.fetchActiveEvent(forceRefresh: forceRefresh)
+            let eventRead = try await repository.fetchActiveEvent(forceRefresh: forceRefresh)
+            let event = eventRead.value
             // Capture the server time offset now that the repository has it.
             serverTimeOffset = await repository.serverTimeOffset
             var progress: EventProgress?
+            var readFreshness = eventRead.freshness
             if let event, event.hasJoined {
                 // Seeded from the feed's `participation`; a 404 is "not joined".
-                progress = try await repository.fetchEventProgress(eventId: event.eventId)
+                let progressRead = try await repository.fetchEventProgress(eventId: event.eventId)
+                progress = progressRead.value
+                readFreshness = Self.older(readFreshness, progressRead.freshness)
             }
+            guard !Task.isCancelled else { return }
             loadState = .loaded(event: event, progress: progress)
+            freshness = readFreshness
+            refreshFailure = nil
             updateCountdown(for: event)
             startCountdownLoop(for: event)
             if let event, let progress, progress.isCompleted {
                 celebrateCompletionOnce(event: event)
             }
-        } catch let appErr as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(appErr)
+        } catch is CancellationError {
+            return
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            guard !Task.isCancelled else { return }
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError)
+            }
         }
+    }
+
+    /// The staler of two reads: the earlier answer time, cached if either was.
+    private static func older(_ lhs: EngagementFreshness, _ rhs: EngagementFreshness) -> EngagementFreshness {
+        EngagementFreshness(
+            fetchedAt: min(lhs.fetchedAt, rhs.fetchedAt),
+            isFromCache: lhs.isFromCache || rhs.isFromCache
+        )
     }
 
     // MARK: - Countdown

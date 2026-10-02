@@ -72,6 +72,7 @@ public struct JourneyDetailView: View {
 
     private var contentSection: some View {
         VStack(spacing: .cfSpacing20) {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
             descriptionCard
             progressSection
             rewardsSection

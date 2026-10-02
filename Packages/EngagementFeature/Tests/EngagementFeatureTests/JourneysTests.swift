@@ -93,7 +93,7 @@ struct JourneysRepositoryTests {
         let journey = Self.makeJourney()
         let client = JourneysTestClient(journeys: [journey], userJourney: nil)
         let sut = JourneysRepository(apiClient: client)
-        let result = try await sut.fetchJourneys()
+        let result = try await sut.fetchJourneys().value
         #expect(result.count == 1)
         #expect(result.first?.journeyId == "j-1")
     }
@@ -140,7 +140,7 @@ struct JourneysRepositoryTests {
         let uj = Self.makeUserJourney()
         let client = JourneysTestClient(journeys: [], userJourney: uj)
         let sut = JourneysRepository(apiClient: client)
-        let result = try await sut.fetchUserJourney(id: "j-1")
+        let result = try await sut.fetchUserJourney(id: "j-1").value
         #expect(result.journeyId == "j-1")
         #expect(!result.isCompleted)
     }

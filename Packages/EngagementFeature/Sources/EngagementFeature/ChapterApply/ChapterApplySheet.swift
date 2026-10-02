@@ -104,6 +104,10 @@ public struct ChapterApplySheet: View {
     @ViewBuilder
     private var commitmentSection: some View {
         Section {
+            EngagementFreshnessNote(
+                freshness: model.commitments.freshness,
+                refreshFailed: model.commitments.refreshFailure != nil
+            )
             if let active = model.activeCommitment {
                 CommitmentRow(commitment: active, onReflect: nil)
                     .accessibilityIdentifier("chapterApply.activeCommitment")
@@ -144,6 +148,10 @@ public struct ChapterApplySheet: View {
                     .font(.cf(.footnote))
                     .foregroundStyle(Color.cfSecondaryLabel)
             case .loaded:
+                EngagementFreshnessNote(
+                    freshness: model.scenarios.freshness,
+                    refreshFailed: model.scenarios.refreshFailure != nil
+                )
                 ForEach(model.scenarios.myScenarios) { scenario in
                     ScenarioRow(scenario: scenario)
                 }

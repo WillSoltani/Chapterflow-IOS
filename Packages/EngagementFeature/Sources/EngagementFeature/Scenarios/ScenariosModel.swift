@@ -80,9 +80,24 @@ public final class ScenariosModel {
     public private(set) var loadState: ScenarioLoadState = .idle
     public private(set) var submitState: ScenarioSubmitState = .idle
 
+    /// How fresh the loaded list is (invariant 15).
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded list stays.
+    public private(set) var refreshFailure: AppError?
+
+    /// A send whose outcome was unknown: when it started, and the submissions
+    /// the server had listed before it (`nil` when no list had been read).
+    /// Kept from the FIRST unconfirmed send until a check or send is confirmed.
+    private struct UnconfirmedSend {
+        let startedAt: Date
+        let priorSubmissionIds: Set<String>?
+    }
+
+    private var unconfirmedSend: UnconfirmedSend?
+
     /// Set after a send with an unknown outcome; the next submit re-reads the
     /// chapter's submissions first and does not resend one the server has.
-    public private(set) var mustCheckBeforeResubmit = false
+    public var mustCheckBeforeResubmit: Bool { unconfirmedSend != nil }
 
     public var isSubmitting: Bool { submitState == .submitting }
 
@@ -109,10 +124,17 @@ public final class ScenariosModel {
 
     // MARK: Init
 
-    public init(repository: ScenarioRepository, bookId: String, chapterNumber: Int) {
+    private let now: @Sendable () -> Date
+
+    public convenience init(repository: ScenarioRepository, bookId: String, chapterNumber: Int) {
+        self.init(repository: repository, bookId: bookId, chapterNumber: chapterNumber, now: { Date() })
+    }
+
+    init(repository: ScenarioRepository, bookId: String, chapterNumber: Int, now: @escaping @Sendable () -> Date) {
         self.repository = repository
         self.bookId = bookId
         self.chapterNumber = chapterNumber
+        self.now = now
     }
 
     // MARK: - Load
@@ -136,10 +158,17 @@ public final class ScenariosModel {
                 chapterNumber: chapterNumber,
                 forceRefresh: forceRefresh
             )
-            loadState = .loaded(resp)
+            loadState = .loaded(resp.value)
+            freshness = resp.freshness
+            refreshFailure = nil
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(error.localizedDescription)
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError.errorDescription ?? error.localizedDescription)
+            }
         }
     }
 
@@ -189,18 +218,25 @@ public final class ScenariosModel {
             whyItMatters: whyItMatters.trimmingCharacters(in: .whitespacesAndNewlines),
             scope: selectedScope.rawValue
         )
+        // This send, or the earlier unconfirmed one it may repeat: the check
+        // looks for a submission THAT send could have created.
+        let attempt = unconfirmedSend ?? UnconfirmedSend(startedAt: now(), priorSubmissionIds: knownSubmissionIds)
         do {
-            if mustCheckBeforeResubmit {
+            if let pending = unconfirmedSend {
                 if let existing = try await repository.serverHasSubmission(
-                    matching: body, bookId: bookId, chapterNumber: chapterNumber
+                    matching: body,
+                    sentAt: pending.startedAt,
+                    priorSubmissionIds: pending.priorSubmissionIds,
+                    bookId: bookId,
+                    chapterNumber: chapterNumber
                 ) {
                     // The earlier send did arrive: do not spend another one.
-                    mustCheckBeforeResubmit = false
+                    unconfirmedSend = nil
                     finishAccepted(.accepted(existing))
                     await fetchScenarios(forceRefresh: true)
                     return
                 }
-                mustCheckBeforeResubmit = false
+                unconfirmedSend = nil
             }
             let result = try await repository.submitScenario(
                 bookId: bookId, chapterNumber: chapterNumber, body: body
@@ -208,7 +244,7 @@ public final class ScenariosModel {
             finishAccepted(result)
             await fetchScenarios(forceRefresh: true)
         } catch AppError.offline {
-            mustCheckBeforeResubmit = true
+            unconfirmedSend = attempt
             submitState = .mayHaveBeenSubmitted
         } catch let error as AppError {
             switch error {
@@ -247,6 +283,13 @@ public final class ScenariosModel {
     }
 
     // MARK: - Derived accessors
+
+    /// The ids of the submissions the server listed, or `nil` before a list
+    /// has been read (unknown, not "none").
+    private var knownSubmissionIds: Set<String>? {
+        guard case .loaded(let resp) = loadState else { return nil }
+        return Set(resp.scenarios.map(\.id))
+    }
 
     public var myScenarios: [UserScenario] {
         guard case .loaded(let resp) = loadState else { return [] }

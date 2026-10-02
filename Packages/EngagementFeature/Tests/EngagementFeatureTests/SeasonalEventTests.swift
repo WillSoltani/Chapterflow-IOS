@@ -28,7 +28,7 @@ struct SeasonalEventRepositoryTests {
         let event = Self.makeEvent()
         let client = EventTestClient(event: event, progress: nil)
         let sut = SeasonalEventRepository(apiClient: client)
-        let result = try await sut.fetchActiveEvent()
+        let result = try await sut.fetchActiveEvent().value
         #expect(result?.eventId == "evt-1")
         #expect(result?.title == "Summer Challenge")
     }
@@ -37,7 +37,7 @@ struct SeasonalEventRepositoryTests {
     func fetchActiveEventNone() async throws {
         let client = EventTestClient(event: nil, progress: nil)
         let sut = SeasonalEventRepository(apiClient: client)
-        let result = try await sut.fetchActiveEvent()
+        let result = try await sut.fetchActiveEvent().value
         #expect(result == nil)
     }
 
@@ -72,7 +72,7 @@ struct SeasonalEventRepositoryTests {
         _ = try await sut.fetchActiveEvent()
         try await sut.joinEvent(eventId: "evt-1")
         // After join, cached event should reflect joined state.
-        let cached = try await sut.fetchActiveEvent(forceRefresh: false)
+        let cached = try await sut.fetchActiveEvent(forceRefresh: false).value
         #expect(cached?.hasJoined == true)
     }
 
@@ -84,7 +84,7 @@ struct SeasonalEventRepositoryTests {
         let progress = Self.makeProgress()
         let client = EventTestClient(event: event, progress: progress)
         let sut = SeasonalEventRepository(apiClient: client)
-        let result = try await sut.fetchEventProgress(eventId: "evt-1")
+        let result = try await sut.fetchEventProgress(eventId: "evt-1").value
         #expect(result?.totalChaptersCompleted == 5)
         #expect(result?.isCompleted == false)
     }
@@ -107,7 +107,7 @@ struct SeasonalEventRepositoryTests {
         let progress = Self.makeProgress(completed: true)
         let client = EventTestClient(event: event, progress: progress)
         let sut = SeasonalEventRepository(apiClient: client)
-        let result = try await sut.fetchEventProgress(eventId: "evt-1", forceRefresh: true)
+        let result = try await sut.fetchEventProgress(eventId: "evt-1", forceRefresh: true).value
         #expect(result?.isCompleted == true)
         #expect(result?.totalChaptersCompleted == 20)
         #expect(client.postCount == 0)

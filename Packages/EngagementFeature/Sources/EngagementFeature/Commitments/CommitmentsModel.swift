@@ -76,6 +76,10 @@ public final class CommitmentsModel {
     public internal(set) var loadState: LoadState = .idle
     public private(set) var isCreating: Bool = false
     public private(set) var isSubmittingReflection: Bool = false
+    /// How fresh the loaded list is (invariant 15).
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded list stays.
+    public private(set) var refreshFailure: AppError?
 
     // MARK: Dependencies
 
@@ -221,14 +225,18 @@ public final class CommitmentsModel {
             loadState = .loading
         }
         do {
-            let list = try await repository.fetchCommitments(forceRefresh: forceRefresh)
-            loadState = .loaded(list)
-        } catch let error as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(error)
+            let read = try await repository.fetchCommitments(forceRefresh: forceRefresh)
+            loadState = .loaded(read.value)
+            freshness = read.freshness
+            refreshFailure = nil
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError)
+            }
         }
     }
 }

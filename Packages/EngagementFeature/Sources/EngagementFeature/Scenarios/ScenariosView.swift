@@ -97,6 +97,8 @@ public struct ScenariosView: View {
     @ViewBuilder
     private var loadedContent: some View {
         List {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                .listRowBackground(Color.clear)
             submitResultBanner
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())

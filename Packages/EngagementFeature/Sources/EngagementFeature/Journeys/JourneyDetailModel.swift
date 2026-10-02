@@ -31,6 +31,10 @@ public final class JourneyDetailModel {
     public private(set) var loadState: LoadState = .loading
     public private(set) var isRefreshing = false
     public private(set) var isStarting = false
+    /// How fresh the loaded journey is (invariant 15).
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded journey stays.
+    public private(set) var refreshFailure: AppError?
     /// The last start refusal or failure, shown next to the Start button.
     public private(set) var startError: String?
 
@@ -70,8 +74,15 @@ public final class JourneyDetailModel {
 
     // MARK: - Intents
 
+    /// Called on appear and by "Try Again". No-op while loaded or while a load
+    /// is in flight; after a failure it starts a new load (the model is reused
+    /// for the whole session scope, so a failed load must not stick).
     public func load() {
-        guard case .loading = loadState else { return }
+        switch loadState {
+        case .loaded: return
+        case .loading: guard !loadSlot.isLive else { return }
+        case .error: loadState = .loading
+        }
         beginLoad()
     }
 
@@ -90,6 +101,8 @@ public final class JourneyDetailModel {
         do {
             let userJourney = try await repository.startJourney(id: journey.journeyId)
             loadState = .loaded(userJourney)
+            freshness = EngagementFreshness(fetchedAt: Date(), isFromCache: false)
+            refreshFailure = nil
             checkAndFireCompletion(userJourney)
         } catch let refusal as JourneyStartRefusal {
             startError = refusal.message
@@ -152,18 +165,26 @@ public final class JourneyDetailModel {
 
     private func performFetch(forceRefresh: Bool) async {
         do {
-            let userJourney = try await repository.fetchUserJourney(
+            let read = try await repository.fetchUserJourney(
                 id: journey.journeyId,
                 forceRefresh: forceRefresh
             )
-            loadState = .loaded(userJourney)
-            checkAndFireCompletion(userJourney)
-        } catch let appErr as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(appErr)
+            guard !Task.isCancelled else { return }
+            loadState = .loaded(read.value)
+            freshness = read.freshness
+            refreshFailure = nil
+            checkAndFireCompletion(read.value)
+        } catch is CancellationError {
+            return
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            guard !Task.isCancelled else { return }
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError)
+            }
         }
     }
 

@@ -88,6 +88,8 @@ public struct CommitmentsView: View {
 
     private func commitmentList(_ all: [Commitment]) -> some View {
         List {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                .listRowBackground(Color.clear)
             let overdue = model.overdueCommitments
             if !overdue.isEmpty {
                 Section("Ready for reflection") {
@@ -133,6 +135,8 @@ public struct CommitmentsView: View {
 
     private var emptyState: some View {
         VStack(spacing: .cfSpacing24) {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                .padding(.horizontal, .cfSpacing16)
             Spacer()
             Image(systemName: "checkmark.seal")
                 .font(.system(size: 56))

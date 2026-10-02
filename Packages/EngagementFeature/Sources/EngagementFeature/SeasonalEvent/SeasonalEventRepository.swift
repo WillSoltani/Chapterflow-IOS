@@ -60,27 +60,30 @@ public actor SeasonalEventRepository {
 
     // MARK: - Fetch active event
 
-    /// Returns the currently active event, or `nil` when the server says none is running.
+    /// Returns the currently active event (`nil` when the server says none is
+    /// running), with how fresh it is (invariant 15): a TTL hit is `isFromCache`
+    /// with the time the server answered.
     ///
     /// Caches the result for `eventTTL`. Also captures the server time offset
     /// from the HTTP `Date` header so the model can display server-accurate countdowns.
-    public func fetchActiveEvent(forceRefresh: Bool = false) async throws -> SeasonalEvent? {
+    public func fetchActiveEvent(forceRefresh: Bool = false) async throws -> EngagementRead<SeasonalEvent?> {
         if !forceRefresh, let entry = memEvent, !entry.isStale(ttl: eventTTL) {
-            return entry.value
+            return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
         }
         let (resp, serverDate): (ActiveEventResponse, Date?) = try await apiClient.sendWithServerDate(
             Endpoints.getActiveEvent()
         )
         let event = resp.event
-        memEvent = MemEntry(value: event, storedAt: Date())
+        let answeredAt = Date()
+        memEvent = MemEntry(value: event, storedAt: answeredAt)
         if let event {
-            memProgress[event.eventId] = MemEntry(value: event.participation, storedAt: Date())
+            memProgress[event.eventId] = MemEntry(value: event.participation, storedAt: answeredAt)
         }
         // Compute offset from the server's claimed current time vs device time.
         if let serverDate {
             serverTimeOffset = serverDate.timeIntervalSinceReferenceDate - Date().timeIntervalSinceReferenceDate
         }
-        return event
+        return EngagementRead(value: event, fetchedAt: answeredAt, isFromCache: false)
     }
 
     // MARK: - Join event
@@ -101,19 +104,25 @@ public actor SeasonalEventRepository {
     // MARK: - Event progress
 
     /// The user's participation in the event, or `nil` when the server answers
-    /// 404 `not_joined` (the route's only 404, `progress/route.ts:20-22`).
-    public func fetchEventProgress(eventId: String, forceRefresh: Bool = false) async throws -> EventProgress? {
+    /// 404 `not_joined` (the route's only 404, `progress/route.ts:20-22`), with
+    /// how fresh it is: a TTL hit is `isFromCache` with the time it was answered.
+    public func fetchEventProgress(
+        eventId: String,
+        forceRefresh: Bool = false
+    ) async throws -> EngagementRead<EventProgress?> {
         if !forceRefresh, let entry = memProgress[eventId], !entry.isStale(ttl: progressTTL) {
-            return entry.value
+            return EngagementRead(value: entry.value, fetchedAt: entry.storedAt, isFromCache: true)
         }
         do {
             let resp: EventProgressResponse = try await apiClient.send(Endpoints.getEventProgress(eventId: eventId))
-            memProgress[eventId] = MemEntry(value: resp.progress, storedAt: Date())
-            return resp.progress
+            let answeredAt = Date()
+            memProgress[eventId] = MemEntry(value: resp.progress, storedAt: answeredAt)
+            return EngagementRead(value: resp.progress, fetchedAt: answeredAt, isFromCache: false)
         } catch AppError.notFound {
-            memProgress[eventId] = MemEntry(value: nil, storedAt: Date())
+            let answeredAt = Date()
+            memProgress[eventId] = MemEntry(value: nil, storedAt: answeredAt)
             log.debug("Event progress: not joined")
-            return nil
+            return EngagementRead(value: nil, fetchedAt: answeredAt, isFromCache: false)
         }
     }
 

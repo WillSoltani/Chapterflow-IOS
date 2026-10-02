@@ -31,6 +31,10 @@ public actor CommitmentRepository {
     // MARK: In-memory cache
 
     private var memCommitments: [Commitment]?
+    /// When the server answered the list read that ``memCommitments`` holds;
+    /// `nil` when no list read has been answered (a list holding only a
+    /// just-created commitment is not the server's list and is never served).
+    private var memFetchedAt: Date?
 
     // MARK: Init
 
@@ -40,25 +44,31 @@ public actor CommitmentRepository {
 
     // MARK: - Fetch all commitments
 
-    /// The user's commitments as the server last listed them. Offline, the last
-    /// list is served as it was; with none, `.offline` is thrown.
-    public func fetchCommitments(forceRefresh: Bool = false) async throws -> [Commitment] {
-        if !forceRefresh, let cached = memCommitments {
-            return cached
+    /// The user's commitments as the server last listed them, with how fresh
+    /// they are (invariant 15). A cache hit or an offline fallback is
+    /// `isFromCache` with the time the server answered, never re-stamped;
+    /// offline with no answered list, `.offline` is thrown.
+    public func fetchCommitments(forceRefresh: Bool = false) async throws -> EngagementRead<[Commitment]> {
+        if !forceRefresh, let cached = memCommitments, let fetchedAt = memFetchedAt {
+            return EngagementRead(value: cached, fetchedAt: fetchedAt, isFromCache: true)
         }
         do {
             let resp: CommitmentsResponse = try await apiClient.send(Endpoints.getCommitments())
+            let answeredAt = Date()
             memCommitments = resp.commitments
-            return resp.commitments
+            memFetchedAt = answeredAt
+            return EngagementRead(value: resp.commitments, fetchedAt: answeredAt, isFromCache: false)
         } catch AppError.offline {
-            if let cached = memCommitments { return cached }
+            if let cached = memCommitments, let fetchedAt = memFetchedAt {
+                return EngagementRead(value: cached, fetchedAt: fetchedAt, isFromCache: true)
+            }
             throw AppError.offline
         }
     }
 
     /// One commitment's detail, derived from the list (never `GET …/{id}`).
     public func commitment(id: String, forceRefresh: Bool = false) async throws -> Commitment? {
-        try await fetchCommitments(forceRefresh: forceRefresh).first { $0.id == id }
+        try await fetchCommitments(forceRefresh: forceRefresh).value.first { $0.id == id }
     }
 
     // MARK: - Create
@@ -128,6 +138,7 @@ public actor CommitmentRepository {
 
     public func invalidate() {
         memCommitments = nil
+        memFetchedAt = nil
     }
 
     // MARK: - Local notification scheduling

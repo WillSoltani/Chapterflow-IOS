@@ -2,6 +2,7 @@ import CoreKit
 import Foundation
 import Models
 import Networking
+import os
 import Persistence
 import ReaderFeature
 import SocialFeature
@@ -271,4 +272,85 @@ struct EngagementSurfaceSeamTests {
         #expect(scanned > 500, "the scan must actually read the sources (read \(scanned))")
         #expect(offenders.isEmpty, "DashboardView is constructed outside previews: \(offenders)")
     }
+}
+
+// MARK: - Profile facts survive one failed check (invariant 18, doctrine: a
+// control that appears to do something must do it)
+
+@Suite("Profile facts retry")
+@MainActor
+struct ProfileFactsRetryTests {
+
+    /// The session-owned event model outlives one failed check: Profile asking
+    /// again (it does on every appearance) reads the server again, so a reader
+    /// offline at launch is not left without the Event row for the whole scope.
+    @Test("one failed event check does not hide a running event for the rest of the scope")
+    func profileListsTheEventAfterARetriedCheck() async throws {
+        EventOutageURLProtocol.eventsDown.withLock { $0 = true }
+        let graph = try await makeEngagementSeamGraph(urlSession: EventOutageURLProtocol.session())
+        let owner = makeOwner(graph: graph)
+        let surfaces = try #require(owner.engagementSurfaces)
+
+        surfaces.loadProfileFacts()
+        await settleOnMain(reason: "the failed event check") {
+            if case .error = surfaces.seasonalEvent.loadState { return true }
+            return false
+        }
+        if case .error = surfaces.seasonalEvent.loadState { } else {
+            Issue.record("the outage must fail the check, got \(surfaces.seasonalEvent.loadState)")
+        }
+        #expect(!surfaces.profileRoutes.contains(.seasonalEvent))
+
+        EventOutageURLProtocol.eventsDown.withLock { $0 = false }
+        surfaces.loadProfileFacts() // Profile appears again
+        await settleOnMain(reason: "the retried event check") { surfaces.seasonalEvent.activeEvent != nil }
+        #expect(surfaces.profileRoutes.contains(.seasonalEvent), "one failed check hid the event for the whole scope")
+    }
+}
+
+/// `SurfaceWireURLProtocol`'s deployed answers, except that `GET /book/events/active`
+/// fails in transport while ``eventsDown`` is on (offline at launch). Only
+/// ``ProfileFactsRetryTests/profileListsTheEventAfterARetriedCheck()``
+/// uses this class, so the switch is not shared with any other test.
+final class EventOutageURLProtocol: URLProtocol, @unchecked Sendable {
+    // concurrency-invariant: `eventsDown` is only read and written through its lock.
+    static let eventsDown = OSAllocatedUnfairLock(initialState: false)
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [EventOutageURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let path = url.path
+        if path.hasSuffix("/book/events/active"), Self.eventsDown.withLock({ $0 }) {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        let body: Data? = if path.hasSuffix("/book/me/tier") {
+            SurfaceWireURLProtocol.tier
+        } else if path.hasSuffix("/book/events/active") {
+            SurfaceWireURLProtocol.activeEvents
+        } else {
+            DeployedEngagementWire.body(
+                forPath: path,
+                streak: DeployedEngagementWire.streak(current: 3, lastActiveDate: "2026-09-25")
+            )
+        }
+        if let response = HTTPURLResponse(
+            url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        ) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        }
+        client?.urlProtocol(self, didLoad: body ?? Data(#"{"error":{"code":"not_found"}}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

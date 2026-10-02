@@ -49,6 +49,7 @@ public struct SeasonalEventView: View {
     private func loadedView(event: SeasonalEvent, progress: EventProgress?) -> some View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
                 eventHeaderCard(event)
 
                 if event.hasJoined, let progress {
@@ -421,6 +422,7 @@ public struct SeasonalEventView: View {
 
     private var emptyView: some View {
         VStack(spacing: .cfSpacing16) {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
             Spacer()
             Image(systemName: "calendar.badge.clock")
                 .font(.system(size: 48))

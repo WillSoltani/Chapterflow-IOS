@@ -27,18 +27,24 @@ public struct JourneysListView: View {
             case .loading:
                 JourneysSkeletonView()
             case .loaded(let journeys) where journeys.isEmpty:
-                CFEmptyState(
-                    systemImage: "map",
-                    title: "No Journeys Yet",
-                    description: "Curated multi-book paths will appear here."
-                )
+                VStack(spacing: .cfSpacing16) {
+                    EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+                    CFEmptyState(
+                        systemImage: "map",
+                        title: "No Journeys Yet",
+                        description: "Curated multi-book paths will appear here."
+                    )
+                }
+                .padding(.horizontal, .cfSpacing16)
             case .loaded(let journeys):
                 journeyList(journeys)
             case .error(let error):
                 CFEmptyState(
                     systemImage: "exclamationmark.triangle",
                     title: "Couldn't Load Journeys",
-                    description: error.localizedDescription
+                    description: error.localizedDescription,
+                    actionLabel: "Try Again",
+                    action: { model.load() }
                 )
             }
         }
@@ -56,6 +62,7 @@ public struct JourneysListView: View {
     private func journeyList(_ journeys: [JourneyCatalogItem]) -> some View {
         ScrollView {
             LazyVStack(spacing: .cfSpacing16) {
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
                 ForEach(journeys) { journey in
                     NavigationLink {
                         JourneyDetailView(model: model.detailModel(for: journey), onOpenBook: onOpenBook)
@@ -108,11 +115,13 @@ public struct JourneyLinkView: View {
                     .navigationTitle("Journeys")
                 }
             case .error:
-                ContentUnavailableView(
-                    "Couldn't Load This Journey",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text("The journeys list could not be loaded. Go back and try again.")
-                )
+                ContentUnavailableView {
+                    Label("Couldn't Load This Journey", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("The journeys list could not be loaded. Go back and try again.")
+                } actions: {
+                    Button("Try Again") { model.load() }
+                }
                 .navigationTitle("Journeys")
             }
         }
