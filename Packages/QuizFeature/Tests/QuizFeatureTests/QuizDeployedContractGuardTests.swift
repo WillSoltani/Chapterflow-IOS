@@ -1,4 +1,6 @@
+import CoreKit
 import Foundation
+import Persistence
 import Synchronization
 import Testing
 import Networking
@@ -61,13 +63,89 @@ struct QuizDeployedContractGuardTests {
         #expect(submit.path == "/book/me/quiz/b-ah/1/submit")
         #expect(submit.method == HTTPMethod.post)
 
+        // Kept for the contract inventory with no production caller (QEVENT).
         let event = try Endpoints.postQuizEvent(
             bookId: "b-ah",
             n: 1,
-            event: QuizEventPayload(eventType: "quiz_passed")
+            event: .nextChapterClicked
         )
         #expect(event.path == "/book/me/quiz/b-ah/1/events")
         #expect(event.method == HTTPMethod.post)
+    }
+
+    // MARK: QEVENT (CR1-contract-decode-exhaustive-17)
+    //
+    // The deployed events route, `me/quiz/[bookId]/[chapterNumber]/events/route.ts:30-49`
+    // at `ef6f6a7ee`, accepts exactly `quiz_explanation_opened` (with a non-blank
+    // `questionId`) and `next_chapter_clicked`; anything else is 400 `invalid_event`.
+    // The server records `quiz_passed` / `quiz_failed` itself on submit
+    // (`_lib/quiz-submit-service.ts:821`), so the app posts nothing after grading.
+
+    @Test("A graded pass, a graded fail and a stale refresh send no quiz event")
+    @MainActor
+    func aGradedSubmitSendsNoQuizEvent() async throws {
+        for scenario in QuizEventScenario.allCases {
+            let client = MockAPIClient()
+            let session = quizEventSession(attempt: 2)
+            switch scenario {
+            case .pass, .fail:
+                try await client.setStub(quizEventResult(passed: scenario == .pass), for: quizEventSubmitPath)
+            case .staleRefresh:
+                await client.setStub(
+                    .failure(.server(code: "quiz_session_stale", message: "Refresh required", requestId: nil)),
+                    for: quizEventSubmitPath
+                )
+                try await client.setStub(
+                    QuizResponse(quiz: quizEventSession(attempt: 3), progress: quizEventProgress),
+                    for: "/book/books/b-ev/chapters/1/quiz"
+                )
+            }
+            let repository = LiveQuizRepository(
+                client: client, container: try PersistenceController(storage: .inMemory).container,
+                reachability: ReachabilityService(), accountID: "account-a", connectivityCheck: { true }
+            )
+            let model = QuizModel(bookId: "b-ev", chapterNumber: 1, repository: repository)
+            model.injectActiveForPreview(session: session, isOnline: true)
+            model.selectAnswer("c-1", for: "q-1")
+            await model.waitForDraftSave()
+            await model.submit()
+            #expect(model.phase == (scenario == .staleRefresh ? .active : .result), "\(scenario)")
+            #expect(await client.recordedEndpoints.contains { $0.path == quizEventSubmitPath }, "\(scenario)")
+
+            // Bounded: a fire-and-forget post gets every chance to reach the wire.
+            let deadline = ContinuousClock.now.advanced(by: .milliseconds(500))
+            while ContinuousClock.now < deadline {
+                if await client.recordedEndpoints.contains(where: { $0.path.hasSuffix("/events") }) { break }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let events = await client.recordedEndpoints.filter { $0.path.hasSuffix("/events") }
+            #expect(events.isEmpty, "\(scenario) sent \(events.map(\.path))")
+        }
+    }
+
+    @Test("The quiz event payload encodes only the deployed event types")
+    func quizEventPayloadEncodesOnlyDeployedTypes() throws {
+        let opened = try #require(QuizEventPayload.explanationOpened(questionId: " q1 "))
+        #expect(try encodedObject(opened) == ["eventType": "quiz_explanation_opened", "questionId": "q1"])
+        #expect(try encodedObject(.nextChapterClicked) == ["eventType": "next_chapter_clicked"])
+        // The route rejects a blank questionId (`events/route.ts:39-49`).
+        #expect(QuizEventPayload.explanationOpened(questionId: "") == nil)
+        #expect(QuizEventPayload.explanationOpened(questionId: "  ") == nil)
+
+        // No free-form payload can be built anywhere in QuizFeature, and nothing
+        // in it posts one.
+        let types = try quizFeatureSource("QuizTypes.swift")
+        #expect(
+            types.components(separatedBy: "init(eventType").count
+                == types.components(separatedBy: "private init(eventType").count,
+            "QuizEventPayload offers a non-private free-form eventType initializer"
+        )
+        let sources = try quizFeatureSourceFiles()
+        #expect(sources.count >= 5, "no QuizFeature sources found to scan")
+        for (name, contents) in sources where name != "QuizTypes.swift" {
+            #expect(!contents.contains("QuizEventPayload("), "\(name) builds a QuizEventPayload")
+            #expect(!contents.contains("postEvent("), "\(name) posts a quiz event")
+        }
     }
 
     @Test("QuizFeature starts no path monitor of its own")
@@ -335,4 +413,46 @@ private func pathTemplates(in source: String) throws -> [String] {
             withTemplate: "{}"
         )
     }
+}
+
+// MARK: - QEVENT fixtures
+
+private enum QuizEventScenario: CaseIterable { case pass, fail, staleRefresh }
+
+private let quizEventSubmitPath = "/book/me/quiz/b-ev/1/submit"
+
+private let quizEventProgress = BookProgress(
+    currentChapterNumber: 1, unlockedThroughChapterNumber: 1, completedChapters: [],
+    bestScoreByChapter: [:], preferredVariant: nil, progressRev: 1
+)
+
+private func quizEventSession(attempt: Int) -> QuizClientSession {
+    QuizClientSession(
+        sessionId: "ev-\(attempt)", attemptNumber: attempt, nextAttemptNumber: attempt, status: .ready,
+        questions: [
+            QuizQuestion(
+                questionId: "q-1", prompt: "Prompt",
+                choices: [QuizChoice(choiceId: "c-1", text: "One"), QuizChoice(choiceId: "c-2", text: "Two")]
+            ),
+        ],
+        passingScorePercent: 70, bookId: "b-ev", chapterNumber: 1, tone: nil
+    )
+}
+
+private func quizEventResult(passed: Bool) -> QuizAttemptResult {
+    QuizAttemptResult(
+        passed: passed, scorePercent: passed ? 100 : 0, correctCount: passed ? 1 : 0, totalQuestions: 1,
+        cooldownSeconds: passed ? 0 : 60, nextEligibleAttemptAt: nil, unlockedNextChapter: passed,
+        questionResults: [
+            QuizQuestionResult(
+                questionId: "q-1", selectedChoiceId: "c-1",
+                correctChoiceId: passed ? "c-1" : "c-2", isCorrect: passed
+            ),
+        ]
+    )
+}
+
+private func encodedObject(_ payload: QuizEventPayload) throws -> [String: String] {
+    let data = try JSONEncoder().encode(payload)
+    return try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
 }

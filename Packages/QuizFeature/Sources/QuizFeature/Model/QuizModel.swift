@@ -80,7 +80,6 @@ public final class QuizModel {
     /// path monitor, never a monitor of this model's own.
     @ObservationIgnored private var isConnected: @Sendable () -> Bool
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var draftRevision = 0
 
     /// - Parameter isConnected: the reachability probe used until ``load()``
@@ -142,14 +141,6 @@ public final class QuizModel {
     /// ``refreshConnectivity()`` — never nested inside another commit.
     private func publishMeasuredConnectivity() {
         isOnline = isConnected()
-    }
-
-    // MARK: - Lifecycle
-
-    /// Stops the account-scoped background work this model owns.
-    public func stopBackgroundWork() {
-        eventTask?.cancel()
-        eventTask = nil
     }
 
     // MARK: - Actions
@@ -310,7 +301,7 @@ public final class QuizModel {
                         : .failed("The server graded this quiz, but the local draft still needs cleanup.")
                     phase = .result
                 }
-                recordServerResult(graded, ticket: ticket)
+                recordServerResult(graded)
 
             case .draftSavedRequiresConnection:
                 try workPermit.commit(ticket) {
@@ -448,7 +439,11 @@ public final class QuizModel {
             ?? String(localized: "The quiz changed on the server. Review it before submitting again.")
     }
 
-    private func recordServerResult(_ graded: QuizAttemptResult, ticket: UInt64) {
+    /// Client analytics only (consent-gated, W4-SETTINGS-ANALYTICS). Nothing is
+    /// posted to the quiz events route: the server records `quiz_passed` /
+    /// `quiz_failed` itself on submit (`_lib/quiz-submit-service.ts:821`), and the
+    /// route rejects both types with 400 `invalid_event` (`events/route.ts:30-38`).
+    private func recordServerResult(_ graded: QuizAttemptResult) {
         let score = graded.scorePercent
         analytics.track(.quizSubmitted(bookId: bookId, chapter: chapterNumber, score: score))
         if graded.passed {
@@ -457,22 +452,6 @@ public final class QuizModel {
                 "chapter": String(chapterNumber),
                 "score": String(score),
             ]))
-        }
-
-        eventTask?.cancel()
-        eventTask = Task { [weak self] in
-            guard let self,
-                  (try? self.workPermit.validate(ticket)) != nil else {
-                return
-            }
-            let event = QuizEventPayload(
-                eventType: graded.passed ? "quiz_passed" : "quiz_failed"
-            )
-            try? await self.repository.postEvent(
-                bookId: self.bookId,
-                n: self.chapterNumber,
-                event: event
-            )
         }
     }
 

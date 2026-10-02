@@ -241,13 +241,6 @@ struct FakeQuizRepositoryTests {
         #expect(await repo.recordedResponses == responses)
         #expect(await repo.recordedAttemptNumber == 2)
     }
-    @Test("postEvent increments eventCount")
-    func testPostEvent() async throws {
-        let repo = FakeQuizRepository()
-        try await repo.postEvent(bookId: "b-test", n: 1, event: QuizEventPayload(eventType: "test"))
-        let count = await repo.eventCount
-        #expect(count == 1)
-    }
     @Test("forcedError propagates through all methods")
     func testForcedError() async throws {
         let repo = FakeQuizRepository(error: .offline)

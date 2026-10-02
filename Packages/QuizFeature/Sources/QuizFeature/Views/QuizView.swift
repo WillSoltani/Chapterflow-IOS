@@ -90,9 +90,6 @@ public struct QuizView: View {
         .onChange(of: reachability?.isConnected) { _, _ in
             model.refreshConnectivity()
         }
-        .onDisappear {
-            model.stopBackgroundWork()
-        }
         .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
     }
 

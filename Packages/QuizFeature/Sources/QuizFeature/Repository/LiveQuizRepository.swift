@@ -438,14 +438,6 @@ public actor LiveQuizRepository: QuizRepository {
             return false
         }
     }
-
-    // MARK: - Event (online-only)
-
-    public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {
-        guard isConnected() else { return }
-        let endpoint = try Endpoints.postQuizEvent(bookId: bookId, n: n, event: event)
-        let _: QuizEventAck = try await client.send(endpoint)
-    }
 }
 
 // MARK: - BookProgress placeholder

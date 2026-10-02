@@ -86,9 +86,6 @@ public protocol QuizRepository: Sendable {
         session: QuizClientSession,
         responses: [QuizAnswerSubmission]
     ) async throws -> QuizSubmissionOutcome
-
-    /// Posts a quiz lifecycle event for analytics (fire-and-forget; allowed to throw).
-    func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws
 }
 
 public extension QuizRepository {

@@ -20,7 +20,6 @@ public actor FakeQuizRepository: QuizRepository {
     public private(set) var savedDraft: [String: String] = [:]
     public private(set) var draftSaveCount: Int = 0
     public private(set) var networkSubmitCount: Int = 0
-    public private(set) var eventCount: Int = 0
 
     /// When `true`, submit confirms the local draft and performs no transport.
     public var simulateOfflineSubmit: Bool = false
@@ -134,10 +133,5 @@ public actor FakeQuizRepository: QuizRepository {
         if let submissionOutcome { return submissionOutcome }
         guard let stub = submitStub else { throw AppError.notFound }
         return .graded(stub, draftCleared: true)
-    }
-
-    public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {
-        if let e = forcedError { throw e }
-        eventCount += 1
     }
 }
