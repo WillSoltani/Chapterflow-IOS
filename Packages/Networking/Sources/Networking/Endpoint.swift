@@ -303,10 +303,9 @@ public enum Endpoints {
     /// The route pages at 500 by default; pass the previous page's `nextCursor`
     /// as `cursor` to read the next one (`list-pagination-core.ts:39-53`).
     public static func getNotebook(bookId: String? = nil, chapter: Int? = nil, cursor: String? = nil) -> Endpoint {
-        var query: [URLQueryItem] = []
+        var query: [URLQueryItem] = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
         if let bookId { query.append(URLQueryItem(name: "bookId", value: bookId)) }
         if let chapter { query.append(URLQueryItem(name: "chapter", value: String(chapter))) }
-        if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         return Endpoint(method: .get, path: "/book/me/notebook", query: query)
     }
 

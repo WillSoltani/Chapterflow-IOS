@@ -64,6 +64,10 @@ struct NotebookWireIdentityTests {
         #expect(next.path == "/book/me/notebook")
         #expect(next.query == [URLQueryItem(name: "cursor", value: "eyJvZmZzZXQiOjUwMH0")])
         let filtered = Endpoints.getNotebook(bookId: "b", chapter: 2, cursor: "c")
-        #expect(filtered.query.map(\.name) == ["bookId", "chapter", "cursor"])
+        #expect(Set(filtered.query) == [
+            URLQueryItem(name: "bookId", value: "b"),
+            URLQueryItem(name: "chapter", value: "2"),
+            URLQueryItem(name: "cursor", value: "c"),
+        ])
     }
 }

@@ -188,8 +188,6 @@ public struct NotebookEntryRequest: Encodable, Sendable {
     public let snippet: String?
     /// The highlight colour raw value (e.g. "yellow"); highlights and notes.
     public let color: String?
-    /// Where in the chapter the annotation was made.
-    public let anchor: Anchor?
     /// A note's tags; encoded for notes only (`[]` when nil).
     public let tags: [String]?
     /// A note about the whole book: encoded as `"chapterNumber": null`. Never set
@@ -197,6 +195,8 @@ public struct NotebookEntryRequest: Encodable, Sendable {
     public let isBookLevel: Bool
     /// The capture, for `type == "capture"`.
     public let capture: Capture?
+    /// Where in the chapter the annotation was made.
+    public let anchor: Anchor?
 
     public init(
         bookId: String,
