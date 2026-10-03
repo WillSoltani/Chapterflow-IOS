@@ -201,7 +201,9 @@ public struct NotebookView: View {
                 ) {
                     notebookModel.selectedTypeFilter = nil
                 }
-                ForEach(NotebookEntryType.allCases, id: \.rawValue) { type in
+                // The list never requests captures (no `include=captures`), so a
+                // Capture chip would filter to a list that is always empty.
+                ForEach(NotebookEntryType.allCases.filter { $0 != .capture }, id: \.rawValue) { type in
                     TypeFilterChip(
                         label: type.displayName,
                         systemImage: type.systemImage,

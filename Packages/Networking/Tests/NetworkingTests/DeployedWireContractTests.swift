@@ -161,30 +161,54 @@ struct DeployedWireContractTests {
         #expect(body["color"] as? String == "green")
     }
 
-    @Test("notebook PATCH never encodes fields the deployed route cannot apply")
-    func notebookPatchDropsUnsupportedFields() throws {
-        // The deployed PATCH updates color / snippet / anchor only. Note
-        // content/tags have no server-side update route, so they never reach the
-        // wire — but the applicable fields still do.
-        let endpoint = try Endpoints.patchNotebookEntry(
+    // W3-NOTEBOOK replaces "notebook PATCH never encodes fields the deployed
+    // route cannot apply" and "notebook PATCH refuses a body the deployed route
+    // would reject with 400". At BACKEND=e37a8b2 (W1-BE-NOTEBOOK) the PATCH
+    // classifies the body `id` (`notebook-entries-core.ts` `classifyNotebookEntryId`,
+    // 410-438): a `note:<uuid>` takes `content` / `tags` (`parseNoteUpdateInput`,
+    // 349-361); a bare or `highlight:` id keeps the highlight body; bookmark and
+    // capture ids answer 400 unsupported_update and derived ids 409 entry_read_only.
+
+    @Test("notebook PATCH of a note:<uuid> sends exactly { id, content, tags }; a highlight id keeps the legacy body")
+    func notebookPatchEncodesFirstClassNoteEdit() throws {
+        let note = try Endpoints.patchNotebookEntry(
+            entryId: "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a",
+            body: NotebookUpdateRequest(content: "Make the cue obvious and easy.", tags: [], color: "blue")
+        )
+        #expect(note.method == .patch)
+        #expect(note.path == "/book/me/notebook")
+        let body = try bodyObject(note)
+        #expect(Set(body.keys) == ["id", "content", "tags"])
+        #expect(body["id"] as? String == "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a")
+        #expect(body["content"] as? String == "Make the cue obvious and easy.")
+        #expect(body["tags"] as? [String] == [])
+
+        let highlight = try Endpoints.patchNotebookEntry(
             entryId: "entry-1",
             body: NotebookUpdateRequest(content: "edited note", tags: ["a"], color: "blue")
         )
-        let body = try bodyObject(endpoint)
-        #expect(body["content"] == nil)
-        #expect(body["tags"] == nil)
-        #expect(Set(body.keys) == ["highlightId", "color"])
+        #expect(Set(try bodyObject(highlight).keys) == ["highlightId", "color"])
     }
 
-    @Test("notebook PATCH refuses a body the deployed route would reject with 400")
-    func notebookPatchRefusesInapplicableBody() {
-        // notebook-highlights-core.ts:208-221 rejects a patch carrying none of
-        // color/snippet/anchor. Encoding a `{ highlightId }`-only body would
-        // spend a round trip on a certain 400, so the producer refuses it.
+    @Test("notebook PATCH refuses a note edit the addressed entry cannot take")
+    func notebookPatchRefusesUnaddressableEdits() {
         let noteEdit = NotebookUpdateRequest(content: "edited note", tags: ["a"])
-        #expect(!noteEdit.hasServerApplicableFields)
+        for entryId in [
+            "entry-1",                                                   // a highlight: no text to edit
+            "highlight:abc-123",
+            "note:atomic-habits:3",                                      // derived: 409 entry_read_only
+            "bookmark:9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a4",             // 400 unsupported_update
+            "capture:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+        ] {
+            #expect(throws: NotebookContractError.unsupportedUpdateFields) {
+                _ = try Endpoints.patchNotebookEntry(entryId: entryId, body: noteEdit)
+            }
+        }
         #expect(throws: NotebookContractError.unsupportedUpdateFields) {
-            _ = try Endpoints.patchNotebookEntry(entryId: "entry-1", body: noteEdit)
+            _ = try Endpoints.patchNotebookEntry(
+                entryId: "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a",
+                body: NotebookUpdateRequest(color: "blue")
+            )
         }
     }
 
@@ -266,19 +290,76 @@ struct DeployedWireContractTests {
         }
     }
 
-    @Test("notebook POST refuses a note or bookmark the create route cannot serve")
-    func notebookCreateRefusesUnsupportedType() {
-        // POST /book/me/notebook creates highlights only; any other `type` is
-        // rejected with 400 unsupported_type (notebook-highlights-core.ts:178-185).
+    // W3-NOTEBOOK replaces "notebook POST refuses a note or bookmark the create
+    // route cannot serve". At BACKEND=e37a8b2 the POST dispatches on `type`
+    // (`notebook-entries-core.ts` `parseNotebookCreateInput`, 324-344): note
+    // (219-240), bookmark (242-258) and capture (265-322). The registry request
+    // fixture `notebook.post` (native-contract-registry.ts:618-636) is the note.
+
+    @Test("notebook POST encodes note, bookmark and capture bodies with exactly the W1 keys")
+    func notebookCreateEncodesFirstClassBodies() throws {
+        let anchor = NotebookEntryRequest.Anchor(
+            variantKey: "standard", toneKey: "direct", blockIndex: 2,
+            blockType: "paragraph", startChar: 10, endChar: 42, snippet: "The cue triggers the brain"
+        )
+        let note = try bodyObject(Endpoints.postNotebookEntry(NotebookEntryRequest(
+            bookId: "atomic-habits", chapterId: "ch-3", chapterNumber: 3, type: "note",
+            content: "Make the cue obvious.", snippet: "The cue triggers the brain",
+            color: "yellow", anchor: anchor, tags: ["ai-answer"]
+        )))
+        #expect(Set(note.keys) == ["type", "bookId", "chapterNumber", "content", "tags", "snippet", "color", "anchor"])
+        #expect(note["type"] as? String == "note")
+        #expect(note["chapterNumber"] as? Int == 3)
+        #expect(note["content"] as? String == "Make the cue obvious.")
+        #expect(note["tags"] as? [String] == ["ai-answer"])
+
+        let bookLevel = try bodyObject(Endpoints.postNotebookEntry(NotebookEntryRequest(
+            bookId: "atomic-habits", chapterId: "", type: "note",
+            content: "Q: …\n\nA: …", tags: ["ai-answer"], isBookLevel: true
+        )))
+        #expect(Set(bookLevel.keys) == ["type", "bookId", "chapterNumber", "content", "tags"])
+        #expect(bookLevel["chapterNumber"] is NSNull)
+
+        let bookmark = try bodyObject(Endpoints.postNotebookEntry(NotebookEntryRequest(
+            bookId: "atomic-habits", chapterId: "ch-3", chapterNumber: 3, type: "bookmark",
+            content: "ignored", snippet: "The cue triggers the brain", anchor: anchor
+        )))
+        #expect(Set(bookmark.keys) == ["type", "bookId", "chapterNumber", "snippet", "anchor"])
+
+        let capture = try bodyObject(Endpoints.postNotebookEntry(.capture(.init(
+            captureId: "3f2504e0-4f89-41d3-9a0c-0305e82c3301", kind: "link",
+            content: "https://example.com/a", userNote: "read later",
+            sourceTitle: "An article", sourceURL: "https://example.com/a",
+            capturedAt: Date(timeIntervalSince1970: 1_790_855_880)
+        ))))
+        #expect(Set(capture.keys) == [
+            "type", "captureId", "kind", "content", "userNote", "sourceTitle", "sourceURL",
+            "capturedAt", "bookId", "chapterNumber",
+        ])
+        #expect(capture["type"] as? String == "capture")
+        #expect(capture["capturedAt"] as? String == "2026-10-01T11:58:00.000Z")
+        #expect(capture["bookId"] is NSNull)
+        #expect(capture["chapterNumber"] is NSNull)
+    }
+
+    @Test("notebook POST refuses a bookmark or a non-book-level note without its chapterNumber, and unknown types")
+    func notebookCreateRefusesChapterlessAndUnknown() {
         for type in ["note", "bookmark"] {
-            #expect(throws: NotebookContractError.unsupportedEntryType(type)) {
-                _ = try Endpoints.postNotebookEntry(
-                    NotebookEntryRequest(
-                        bookId: "book-1", chapterId: "ch-1", chapterNumber: 2,
-                        type: type, content: "text", snippet: "x"
-                    )
-                )
+            #expect(throws: NotebookContractError.missingChapterNumber) {
+                _ = try Endpoints.postNotebookEntry(NotebookEntryRequest(
+                    bookId: "b", chapterId: "ch-1", type: type, content: "text"
+                ))
             }
+        }
+        #expect(throws: NotebookContractError.missingChapterNumber) {
+            _ = try Endpoints.postNotebookEntry(NotebookEntryRequest(
+                bookId: "b", chapterId: "", type: "bookmark", isBookLevel: true
+            ))
+        }
+        #expect(throws: NotebookContractError.unsupportedEntryType("commitment")) {
+            _ = try Endpoints.postNotebookEntry(NotebookEntryRequest(
+                bookId: "b", chapterId: "ch-1", chapterNumber: 1, type: "commitment", content: "x"
+            ))
         }
     }
 

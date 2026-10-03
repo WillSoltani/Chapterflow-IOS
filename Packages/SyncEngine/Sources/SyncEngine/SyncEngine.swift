@@ -178,6 +178,14 @@ public actor SyncEngine {
         (try? await store.countQuarantinedMutations(userId: userId)) ?? 0
     }
 
+    /// The one unsaved-writes count the Notebook renders for `userId`: that
+    /// account's notebook-family rows (highlight, note, bookmark, capture and
+    /// Ask-note writes, and notebook deletes) that are quarantined or failed.
+    /// Throws when the journal cannot be read: unknown, never zero.
+    public func notebookUnsavedWriteCount(userId: String) async throws -> Int {
+        try await store.countNotebookFamilyUnsaved(userId: userId)
+    }
+
     // MARK: - Drain trigger
 
     /// Schedules a drain pass if one is not already running.

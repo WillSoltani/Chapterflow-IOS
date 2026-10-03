@@ -20,9 +20,9 @@ import Testing
 /// WP-READTIME-01 corrected the fixtures, not the claims: the route creates
 /// HIGHLIGHTS only, and requires an integer `chapterNumber`
 /// (`notebook-highlights-core.ts:178-194`). A create the route cannot represent
-/// is refused before transport, so it can never reach the confirmation path
-/// these tests describe — that refusal is pinned by
-/// ``unservableAICreateIsRefusedBeforeTransport`` below.
+/// is refused before transport. W3-NOTEBOOK adds the book-level note Ask saves
+/// (``bookLevelAINoteIsSentOnceAndNotDuplicated``), which the W1-BE-NOTEBOOK
+/// create accepts with `chapterNumber: null`.
 @Suite("Confirmed notebook create durability", .serialized)
 struct ConfirmedCreateDurabilityTests {
 
@@ -154,28 +154,54 @@ struct ConfirmedCreateDurabilityTests {
         #expect(fetchAINotebookCreateMutation(from: settled) == nil)
     }
 
-    @Test("the AI note create today's producer writes is refused before transport")
+    @Test("the AI note create is sent once as a book-level note (chapterNumber null) and not re-sent after teardown")
     @MainActor
-    func unservableAICreateIsRefusedBeforeTransport() async throws {
-        // `POST /book/me/notebook` answers 400 `unsupported_type` for any type
-        // other than "highlight" (`notebook-highlights-core.ts:178-185`), so the
-        // AI "Save to Notebook" row is held, counted, and left recoverable —
-        // never sent, and never reported applied. The producer-side fix is
-        // routed in the drift ledger under `notebook.post`.
+    func bookLevelAINoteIsSentOnceAndNotDuplicated() async throws {
+        // W3-NOTEBOOK replaces "the AI note create today's producer writes is
+        // refused before transport". Ask's "Save to Notebook" journals a
+        // book-level note (no local annotation, tag `ai-answer`), which the
+        // W1-BE-NOTEBOOK POST accepts with `chapterNumber: null`
+        // (BACKEND=e37a8b2, `parseNoteCreateInput` / `optionalChapterNumber`).
+        // The row is the fixture shape ``FirstClassNotebookFixtures/bookLevelAINotePayload``.
         let context = try resetConfirmedCreateJournal()
-        insertUnservableAINoteCreateFixture(in: context)
+        insertBookLevelAINoteFixture(in: context)
         try context.save()
 
-        let client = RecordingCreateClient()
-        let engine = SyncEngine(apiClient: client, container: confirmedCreateContainer)
-        await engine.drainAndWait(userId: "account-a")
+        // Pass 1: offline. The request is built and carries the book-level body.
+        let offlineClient = RecordingCreateClient(stubbedError: .offline)
+        let offlineEngine = SyncEngine(apiClient: offlineClient, container: confirmedCreateContainer)
+        await offlineEngine.drainAndWait(userId: "account-a")
+        let endpoint = try #require(await offlineClient.endpoints.first)
+        #expect(endpoint.method == .post)
+        #expect(endpoint.path == "/book/me/notebook")
+        #expect(endpoint.idempotencyKey == bookLevelAINoteMutationID)
+        let body = try firstClassBodyObject(endpoint)
+        #expect(body["type"] as? String == "note")
+        #expect(body["chapterNumber"] is NSNull)
+        #expect(body["tags"] as? [String] == ["ai-answer"])
+        #expect(body["chapterId"] == nil)
 
-        #expect(await client.callCount == 0)
-        let verification = ModelContext(confirmedCreateContainer)
-        let mutation = try #require(fetchUnservableAICreateMutation(from: verification))
-        #expect(mutation.status == .quarantined)
-        #expect(mutation.lastError
-            == MutationQuarantineReason.unrepresentableOnDeployedContract.safeCode)
+        // Pass 2: the POST succeeds, then the scope is torn down mid-drain.
+        let firstClient = LateReturningCreateClient(
+            responseJSON: FirstClassNotebookFixtures.bookLevelNoteCreateResponse
+        )
+        let firstEngine = SyncEngine(apiClient: firstClient, container: confirmedCreateContainer)
+        await firstEngine.triggerDrain(userId: "account-a")
+        await firstClient.waitUntilFirstCallStarts()
+        let stopTask = Task { await firstEngine.stop() }
+        await firstClient.waitUntilCancellationIsObserved()
+        await firstClient.releaseFirstCall()
+        await stopTask.value
+        #expect(await firstClient.callCount == 1)
+
+        // Pass 3 (next launch): the note exists in the account; no second POST.
+        let secondClient = RecordingCreateClient(
+            responseJSON: FirstClassNotebookFixtures.bookLevelNoteCreateResponse
+        )
+        let secondEngine = SyncEngine(apiClient: secondClient, container: confirmedCreateContainer)
+        await secondEngine.drainAndWait(userId: "account-a")
+        #expect(await secondClient.callCount == 0)
+        #expect(fetchBookLevelAINoteMutation(from: ModelContext(confirmedCreateContainer)) == nil)
     }
 
     @Test("an AI create the server never answered is still sent on the next pass")
@@ -394,40 +420,25 @@ private func insertAINotebookCreateFixture(in context: ModelContext) {
     context.insert(mutation)
 }
 
-private let unservableAICreateMutationID = "mutation-ai-save-to-notebook-unservable"
+private let bookLevelAINoteMutationID = "mutation-ai-save-to-notebook-book-level"
 
 @MainActor
-private func fetchUnservableAICreateMutation(from context: ModelContext) -> PendingMutation? {
-    let mutationID = unservableAICreateMutationID
+private func fetchBookLevelAINoteMutation(from context: ModelContext) -> PendingMutation? {
+    let mutationID = bookLevelAINoteMutationID
     let descriptor = FetchDescriptor<PendingMutation>(
         predicate: #Predicate { $0.mutationId == mutationID }
     )
     return try? context.fetch(descriptor).first
 }
 
-/// The exact row `AskTheBookModel.saveToNotebook` queues today: a note create
-/// with no `localAnnotationId` and no `chapterNumber`.
+/// Ask's "Save to Notebook" row: a book-level note with no `localAnnotationId`.
 @MainActor
-private func insertUnservableAINoteCreateFixture(in context: ModelContext) {
-    let payload = NotebookWritePayload(
-        entryId: nil,
-        localAnnotationId: nil,
-        bookId: "book-a",
-        chapterId: "",
-        type: "note",
-        content: "Q: what is the thesis?\n\nA: the thesis is …",
-        quote: nil,
-        color: nil,
-        anchor: nil
-    )
-    // swiftlint:disable:next force_try
-    let mutation = try! PendingMutation.make(
-        mutationId: unservableAICreateMutationID,
-        userId: "account-a",
+private func insertBookLevelAINoteFixture(in context: ModelContext) {
+    context.insert(FirstClassNotebookFixtures.row(
+        bookLevelAINoteMutationID,
         kind: .notebookWrite,
-        payload: payload
-    )
-    context.insert(mutation)
+        payload: FirstClassNotebookFixtures.bookLevelAINotePayload
+    ))
 }
 
 @MainActor

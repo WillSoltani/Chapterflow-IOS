@@ -105,7 +105,7 @@ struct NotebookEntryTypeEvolutionTests {
 
     @Test("allCases excludes .unknown")
     func allCasesKnownOnly() {
-        let known: Set<String> = ["note", "reflection", "bookmark", "commitment", "highlight"]
+        let known: Set<String> = ["note", "reflection", "bookmark", "commitment", "highlight", "capture"]
         #expect(Set(NotebookEntryType.allCases.map(\.rawValue)) == known)
     }
 }

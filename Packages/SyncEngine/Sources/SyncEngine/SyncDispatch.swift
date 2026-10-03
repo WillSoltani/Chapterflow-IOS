@@ -21,11 +21,12 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
     /// held (never deleted) and exposed as a quarantine count so it stops being
     /// retried forever — the terminal-error policy required by AGENTS §13.
     case terminalRetryExhausted = "terminal_retry_exhausted"
-    /// The stored value cannot be expressed in the deployed contract at all —
-    /// a note's text (no deployed update route), a create with no derivable
-    /// integer `chapterNumber`, or a reading increment outside the accepted
-    /// 1…3_600_000 ms range. Retrying cannot succeed, so nothing is sent and the
-    /// row is held and surfaced, never deleted.
+    /// The stored value cannot be expressed on the contract at all — a reader
+    /// create whose integer `chapterNumber` is not known yet (re-armed by
+    /// ``SyncStore`` once the chapter resolves), an edit the addressed entry
+    /// cannot take, or a reading increment outside the accepted 1…3_600_000 ms
+    /// range. Retrying as-is cannot succeed, so nothing is sent and the row is
+    /// held and surfaced, never deleted.
     ///
     /// This replaced WP-NOTE-02's `route_unavailable`, which was raised on the
     /// premise that `/book/me/notebook` has no mutation routes at all. It does:
@@ -39,19 +40,11 @@ enum MutationQuarantineReason: String, Sendable, Equatable {
 
 private struct StoredPayloadDecodeFailure: Error, Sendable {}
 
-/// A view of the stored payload blob that reads ONLY the integer chapter the
-/// deployed notebook-create route requires
-/// (`notebook-highlights-core.ts:156-161` — `requireChapterNumber` answers 400
-/// `invalid_input` for an absent or non-integer value).
-///
-/// `HighlightWritePayload` / `NotebookWritePayload` live in Packages/Persistence
-/// and do not declare `chapterNumber` yet; adding it is the routed fix recorded
-/// in the drift ledger under `notebook.post`. Reading the key off the stored
-/// JSON rather than off the typed payload means a row written by the fixed
-/// producer dispatches correctly with no further SyncEngine change, while every
-/// row written today resolves to `nil` and is refused before transport.
-private struct StoredChapterNumber: Decodable, Sendable {
-    let chapterNumber: Int?
+/// A view of a `.notebookWrite` blob that reads ONLY its `type`, so a capture
+/// upload (``NotebookCaptureWritePayload``) is told apart from a note or
+/// bookmark before either typed payload is decoded.
+private struct StoredEntryType: Decodable, Sendable {
+    let type: String?
 }
 
 // MARK: - Dispatch extension
@@ -118,171 +111,174 @@ extension SyncEngine {
     private func dispatchNotebookWrite(
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
+        if (try? snapshot.decodePayload(as: StoredEntryType.self))?.type == "capture" {
+            return try await dispatchCaptureCreate(snapshot)
+        }
         let payload = try decodeStoredPayload(snapshot, as: NotebookWritePayload.self)
-        if payload.entryId != nil {
-            // Note/bookmark text edit. `PATCH /book/me/notebook` updates a
-            // HIGHLIGHT's color/snippet/anchor only and rejects a body carrying
-            // none of them (notebook-highlights-core.ts:208-221); no deployed
-            // route updates a note's content or tags. No request is built, so
-            // nothing reaches the wire, and the row is held and counted (never
-            // deleted, never reported applied) instead of being retried against
-            // a route that can never accept it.
-            return .quarantined(.unrepresentableOnDeployedContract)
-        } else {
-            if let settled = try await settledCreateOutcome(
-                snapshot: snapshot,
-                localAnnotationId: payload.localAnnotationId
-            ) {
-                return settled
-            }
-            // Create new entry. `POST /book/me/notebook` creates HIGHLIGHTS only
-            // (notebook-highlights-core.ts:178-185 rejects any other `type` with
-            // 400 unsupported_type) and requires an integer chapterNumber the
-            // journal does not carry. `Endpoints.postNotebookEntry` refuses both
-            // before transport; the row is then held for the backend create
-            // route this needs. See the drift ledger, notebook.post.
-            let anchor = payload.anchor.map {
-                NotebookEntryRequest.Anchor(
-                    variantKey: $0.variantKey,
-                    toneKey: $0.toneKey,
-                    blockIndex: $0.blockIndex,
-                    blockType: $0.blockType,
-                    startChar: $0.startChar,
-                    endChar: $0.endChar,
-                    snippet: $0.snippet
-                )
-            }
-            let request = NotebookEntryRequest(
-                bookId: payload.bookId,
-                chapterId: payload.chapterId,
-                chapterNumber: storedChapterNumber(snapshot),
-                type: payload.type,
-                content: payload.content,
-                snippet: payload.quote,
-                color: payload.color,
-                anchor: anchor
-            )
+        if let entryId = payload.entryId {
+            // A note text edit. The W1 PATCH applies `content` / `tags` to a
+            // first-class `note:<uuid>`; any other id (a highlight, a derived
+            // note, a bookmark) cannot take it, so `patchNotebookEntry` refuses
+            // and the row is held rather than spent on a certain 4xx.
             let endpoint: Endpoint
             do {
-                endpoint = try Endpoints.postNotebookEntry(request)
+                endpoint = try Endpoints.patchNotebookEntry(
+                    entryId: entryId,
+                    body: NotebookUpdateRequest(content: payload.content, tags: payload.tags)
+                )
             } catch is NotebookContractError {
                 return .quarantined(.unrepresentableOnDeployedContract)
             }
-            let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            // `highlightId` is the BARE id: the create response projects
-            // `"highlight:<uuid>"` but DELETE/PATCH key on the raw stored id
-            // (`notebook/route.ts:226,244-249`).
-            try await recordConfirmedCreate(
-                snapshot: snapshot,
-                serverEntryId: response.highlightId,
-                localAnnotationId: payload.localAnnotationId
-            )
+            let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
+            return .applied
         }
+        if let settled = try await settledCreateOutcome(
+            snapshot: snapshot,
+            localAnnotationId: payload.localAnnotationId
+        ) {
+            return settled
+        }
+        // A W1 first-class create (or a highlight carried on this kind). A reader
+        // row with no chapterNumber is refused by `postNotebookEntry` and held;
+        // only an explicitly book-level note goes out with `chapterNumber: null`.
+        let request = NotebookEntryRequest(
+            bookId: payload.bookId,
+            chapterId: payload.chapterId,
+            chapterNumber: payload.chapterNumber,
+            type: payload.type,
+            content: payload.content,
+            snippet: payload.quote,
+            color: payload.color,
+            anchor: payload.anchor.map(Self.wireAnchor),
+            tags: payload.tags,
+            isBookLevel: payload.isBookLevel == true
+        )
+        return try await sendCreate(request, snapshot: snapshot, localAnnotationId: payload.localAnnotationId)
+    }
+
+    /// Uploads one imported Share/Action capture (client half of CL-100). A 201
+    /// or a 200 (already held, first write wins) both confirm it.
+    private func dispatchCaptureCreate(
+        _ snapshot: SyncMutationSnapshot
+    ) async throws -> MutationDispatchOutcome {
+        let payload = try decodeStoredPayload(snapshot, as: NotebookCaptureWritePayload.self)
+        if let settled = try await settledCreateOutcome(snapshot: snapshot, localAnnotationId: nil) {
+            return settled
+        }
+        let request = NotebookEntryRequest.capture(.init(
+            captureId: payload.captureId,
+            kind: payload.kind,
+            content: payload.content,
+            userNote: payload.userNote,
+            sourceTitle: payload.sourceTitle,
+            sourceURL: payload.sourceURL,
+            capturedAt: payload.capturedAt
+        ))
+        return try await sendCreate(request, snapshot: snapshot, localAnnotationId: nil)
+    }
+
+    /// Sends one notebook create and records the server's id before reporting
+    /// it applied. A body the route must reject is held, never sent.
+    private func sendCreate(
+        _ request: NotebookEntryRequest,
+        snapshot: SyncMutationSnapshot,
+        localAnnotationId: String?
+    ) async throws -> MutationDispatchOutcome {
+        let endpoint: Endpoint
+        do {
+            endpoint = try Endpoints.postNotebookEntry(request)
+        } catch is NotebookContractError {
+            return .quarantined(.unrepresentableOnDeployedContract)
+        }
+        let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
+        // A highlight is stored by its BARE id (DELETE/PATCH key on the raw
+        // highlight id); a first-class `note:`/`bookmark:`/`capture:` id verbatim.
+        try await recordConfirmedCreate(
+            snapshot: snapshot,
+            serverEntryId: response.storedEntryId,
+            localAnnotationId: localAnnotationId
+        )
         return .applied
+    }
+
+    private static func wireAnchor(_ anchor: NotebookAnchorPayload) -> NotebookEntryRequest.Anchor {
+        NotebookEntryRequest.Anchor(
+            variantKey: anchor.variantKey,
+            toneKey: anchor.toneKey,
+            blockIndex: anchor.blockIndex,
+            blockType: anchor.blockType,
+            startChar: anchor.startChar,
+            endChar: anchor.endChar,
+            snippet: anchor.snippet
+        )
     }
 
     private func dispatchHighlightWrite(
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: HighlightWritePayload.self)
+        let anchor = NotebookEntryRequest.Anchor(
+            variantKey: payload.variantKey,
+            toneKey: payload.toneKey,
+            blockIndex: payload.blockIndex,
+            blockType: payload.blockType,
+            startChar: payload.startChar,
+            endChar: payload.endChar,
+            snippet: payload.snippet
+        )
         if let entryId = payload.entryId {
             // The deployed PATCH applies color / snippet / anchor keyed by a
-            // body `highlightId`. The previous empty `{ content: nil, tags: nil }`
-            // body carried nothing the route could apply and was rejected with
-            // 400 invalid_input, so a highlight recolour never reached the server.
-            let body = NotebookUpdateRequest(
-                color: payload.color,
-                snippet: payload.snippet,
-                anchor: NotebookEntryRequest.Anchor(
-                    variantKey: payload.variantKey,
-                    toneKey: payload.toneKey,
-                    blockIndex: payload.blockIndex,
-                    blockType: payload.blockType,
-                    startChar: payload.startChar,
-                    endChar: payload.endChar,
-                    snippet: payload.snippet
-                )
-            )
+            // body `highlightId`.
+            let body = NotebookUpdateRequest(color: payload.color, snippet: payload.snippet, anchor: anchor)
             let endpoint: Endpoint
             do {
                 endpoint = try Endpoints.patchNotebookEntry(entryId: entryId, body: body)
             } catch is NotebookContractError {
-                // No applicable field for the deployed route to write. Held, not
-                // sent — see the note-edit branch of dispatchNotebookWrite.
                 return .quarantined(.unrepresentableOnDeployedContract)
             }
             let _: NotebookUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-        } else {
-            if let settled = try await settledCreateOutcome(
-                snapshot: snapshot,
-                localAnnotationId: payload.localAnnotationId
-            ) {
-                return settled
-            }
-            let anchor = NotebookEntryRequest.Anchor(
-                variantKey: payload.variantKey,
-                toneKey: payload.toneKey,
-                blockIndex: payload.blockIndex,
-                blockType: payload.blockType,
-                startChar: payload.startChar,
-                endChar: payload.endChar,
-                snippet: payload.snippet
-            )
-            // `chapterNumber` is the one deployed create field the native
-            // annotation journal does not carry: `HighlightWritePayload` stores
-            // the opaque string `chapterId` ("ch-ah-1"), which is not derivable
-            // into the integer the route requires
-            // (notebook-highlights-core.ts:156-161). `postNotebookEntry` throws
-            // NotebookContractError.missingChapterNumber for such a body, so NO
-            // request is built and none is sent: the row is quarantined —
-            // held, counted, surfaced, never deleted — instead of burning three
-            // dispatch attempts on a guaranteed 400. See the notebook.post entry
-            // in the drift ledger for the routed fix.
-            let request = NotebookEntryRequest(
-                bookId: payload.bookId,
-                chapterId: payload.chapterId,
-                chapterNumber: storedChapterNumber(snapshot),
-                type: NotebookEntryRequest.servableType,
-                content: nil,
-                snippet: payload.snippet,
-                color: payload.color,
-                anchor: anchor
-            )
-            let endpoint: Endpoint
-            do {
-                endpoint = try Endpoints.postNotebookEntry(request)
-            } catch is NotebookContractError {
-                return .quarantined(.unrepresentableOnDeployedContract)
-            }
-            let response: NotebookCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-            // `highlightId` is the BARE id: the create response projects
-            // `"highlight:<uuid>"` but DELETE/PATCH key on the raw stored id
-            // (`notebook/route.ts:226,244-249`).
-            try await recordConfirmedCreate(
-                snapshot: snapshot,
-                serverEntryId: response.highlightId,
-                localAnnotationId: payload.localAnnotationId
-            )
+            return .applied
         }
-        return .applied
+        if let settled = try await settledCreateOutcome(
+            snapshot: snapshot,
+            localAnnotationId: payload.localAnnotationId
+        ) {
+            return settled
+        }
+        // The route requires an integer chapterNumber
+        // (notebook-highlights-core.ts:156-161). A row without one — every row a
+        // base build wrote — is refused before transport and held; SyncStore
+        // re-arms it with the resolved number once its chapter is cached.
+        let request = NotebookEntryRequest(
+            bookId: payload.bookId,
+            chapterId: payload.chapterId,
+            chapterNumber: payload.chapterNumber,
+            type: NotebookEntryRequest.servableType,
+            snippet: payload.snippet,
+            color: payload.color,
+            anchor: anchor
+        )
+        return try await sendCreate(request, snapshot: snapshot, localAnnotationId: payload.localAnnotationId)
     }
 
     private func dispatchNotebookDelete(
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
         let payload = try decodeStoredPayload(snapshot, as: NotebookDeletePayload.self)
-        guard !payload.localAnnotationId.isEmpty, !payload.serverEntryId.isEmpty else {
+        guard payload.localAnnotationId?.isEmpty != true, !payload.serverEntryId.isEmpty else {
             return .quarantined(.missingRequiredField)
         }
-        // `DELETE /book/me/notebook?id=` is served by the deployed collection
-        // route (`notebook/route.ts:239-253`), so the delete goes on the wire.
+        // `DELETE /book/me/notebook?id=`: a highlight by its bare id, a
+        // first-class entry verbatim (`deleteNotebookEntry`).
         let endpoint = Endpoints.deleteNotebookEntry(entryId: payload.serverEntryId)
         let _: NotebookDeleteResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
         try Task.checkCancellation()
-        try await store.removeConfirmedAnnotationDelete(
-            localAnnotationId: payload.localAnnotationId,
-            serverEntryId: payload.serverEntryId
-        )
+        if let localAnnotationId = payload.localAnnotationId {
+            try await store.removeConfirmedAnnotationDelete(
+                localAnnotationId: localAnnotationId,
+                serverEntryId: payload.serverEntryId
+            )
+        }
         return .applied
     }
 
@@ -513,12 +509,6 @@ extension SyncEngine {
     }
 
     // MARK: - Stored-payload decoding
-
-    /// The integer chapter carried by the stored payload blob, if any.
-    /// See ``StoredChapterNumber`` for why this is read off the JSON.
-    private func storedChapterNumber(_ snapshot: SyncMutationSnapshot) -> Int? {
-        (try? snapshot.decodePayload(as: StoredChapterNumber.self))?.chapterNumber
-    }
 
     func decodeStoredPayload<Payload: Decodable>(
         _ snapshot: SyncMutationSnapshot,

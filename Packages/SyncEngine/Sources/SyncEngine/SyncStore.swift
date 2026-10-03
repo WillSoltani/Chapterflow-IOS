@@ -60,8 +60,12 @@ actor SyncStore {
     /// Returns all pending mutations for a user, ordered by creation time (FIFO).
     ///
     /// Mutations in `inflight` state (left over from a previous interrupted drain)
-    /// are reset to `pending` so the engine replays them.
+    /// are reset to `pending` so the engine replays them, and held annotation
+    /// creates whose chapter now resolves are re-armed first
+    /// (``rearmResolvableHeldAnnotations(userId:)``), so every drain — session
+    /// start, reconnect, foreground — picks up a chapter cached since the last one.
     func fetchPendingMutations(userId: String) throws -> [SyncMutationSnapshot] {
+        try rearmResolvableHeldAnnotations(userId: userId)
         // Reset any stuck inflight mutations from a previous crashed drain.
         let inflightDesc = FetchDescriptor<PendingMutation>(
             predicate: #Predicate { $0.userId == userId && $0.statusRaw == "inflight" }
@@ -103,6 +107,86 @@ actor SyncStore {
             predicate: #Predicate { $0.userId == userId && $0.statusRaw == quarantinedStatus }
         )
         return try modelContext.fetchCount(descriptor)
+    }
+
+    /// Counts this account's held or failed notebook-family rows (highlight and
+    /// note/bookmark/capture/AI-note writes, deletes): work not in the account yet.
+    func countNotebookFamilyUnsaved(userId: String) throws -> Int {
+        let quarantined = MutationStatus.quarantined.rawValue
+        let failed = MutationStatus.failed.rawValue
+        let write = MutationKind.notebookWrite.rawValue
+        let highlight = MutationKind.highlightWrite.rawValue
+        let delete = MutationKind.notebookDelete.rawValue
+        let descriptor = FetchDescriptor<PendingMutation>(
+            predicate: #Predicate {
+                $0.userId == userId
+                    && ($0.statusRaw == quarantined || $0.statusRaw == failed)
+                    && ($0.kindRaw == write || $0.kindRaw == highlight || $0.kindRaw == delete)
+            }
+        )
+        return try modelContext.fetchCount(descriptor)
+    }
+
+    // MARK: - Held annotation re-arm
+
+    /// Releases reader creates a build held because they carried no chapter
+    /// number, once the chapter resolves from this account's cache.
+    ///
+    /// Candidates: this account's `highlightWrite`/`notebookWrite` CREATE rows
+    /// quarantined as `unrepresentable_on_deployed_contract` that name a chapter
+    /// but carry no `chapterNumber` and are not book-level. A resolved number is
+    /// written into the stored JSON and the row returns to `pending` with its
+    /// `mutationId` (the server's `Idempotency-Key` replay still dedupes) and
+    /// attempt count unchanged; the written number makes this happen exactly
+    /// once. A row that does not resolve is left as it was — held and counted.
+    @discardableResult
+    func rearmResolvableHeldAnnotations(userId: String) throws -> Int {
+        let quarantined = MutationStatus.quarantined.rawValue
+        let reason = MutationQuarantineReason.unrepresentableOnDeployedContract.safeCode
+        let write = MutationKind.notebookWrite.rawValue
+        let highlight = MutationKind.highlightWrite.rawValue
+        let descriptor = FetchDescriptor<PendingMutation>(
+            predicate: #Predicate {
+                $0.userId == userId && $0.statusRaw == quarantined && $0.lastError == reason
+                    && ($0.kindRaw == write || $0.kindRaw == highlight)
+            }
+        )
+        var rearmed = 0
+        var resolved: [[String]: Int?] = [:]   // one cache read per chapter per pass
+        for row in try modelContext.fetch(descriptor) {
+            guard var object = Self.heldChapterlessCreate(row),
+                  let bookId = object["bookId"] as? String,
+                  let chapterId = object["chapterId"] as? String else { continue }
+            let number = try resolved[[bookId, chapterId]] ?? NotebookChapterNumberResolver.chapterNumber(
+                userId: userId, bookId: bookId, chapterId: chapterId, in: modelContext
+            )
+            resolved[[bookId, chapterId]] = number
+            guard let number else { continue }
+            object["chapterNumber"] = number
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+            guard let json = String(bytes: data, encoding: .utf8) else { continue }
+            row.payloadJSON = json
+            row.statusRaw = MutationStatus.pending.rawValue
+            row.lastError = nil
+            rearmed += 1
+        }
+        if rearmed > 0 { try saveOrRollback() }
+        return rearmed
+    }
+
+    /// The stored JSON of a held reader create lacking only its chapter number;
+    /// `nil` for an edit, a book-level note, a capture, a numbered or unreadable row.
+    private static func heldChapterlessCreate(_ row: PendingMutation) -> [String: Any]? {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(row.payloadJSON.utf8))) as? [String: Any],
+              object["entryId"] == nil || object["entryId"] is NSNull,
+              object["chapterNumber"] == nil || object["chapterNumber"] is NSNull,
+              object["isBookLevel"] as? Bool != true else { return nil }
+        if row.kind == .notebookWrite {
+            guard let type = object["type"] as? String, ["note", "bookmark", "highlight"].contains(type) else {
+                return nil
+            }
+        }
+        return object
     }
 
     // MARK: - Status updates
@@ -262,6 +346,18 @@ actor SyncStore {
         }
         try Task.checkCancellation()
         stageCreateReceipt(mutationId: mutationId, userId: userId, serverEntryId: serverEntryId)
+        if serverEntryId.hasPrefix("capture:") {
+            // The capture screen's only evidence that the ACCOUNT holds this
+            // capture. Recorded in the same save as the receipt, under the
+            // account that sent it, in the ledger account erasure removes
+            // (`AccountLocalStore.mutationOutcomeLedger`).
+            MutationOutcomeLedger.stage(
+                .applied,
+                mutationId: mutationId,
+                for: MutationOutcomeSubject(userId: userId, kind: .notebookWrite, subjectId: serverEntryId),
+                in: modelContext
+            )
+        }
         try saveOrRollback()
     }
 
@@ -425,6 +521,76 @@ actor SyncStore {
         } catch {
             modelContext.rollback()
             throw error
+        }
+    }
+}
+
+// MARK: - Chapter number resolver
+
+/// Resolves a reader annotation's integer chapter number from the account's
+/// OWN cache — never by parsing the opaque `chapterId` string. Sources, in order:
+/// 1. `CachedChapter` rows of (`userId`, `bookId`), which `LiveReaderRepository`
+///    writes when a chapter is read: the row's `number` column, for the row whose
+///    `dataJSON` (an encoded `Chapter`) names this `chapterId`;
+/// 2. the `CachedManifest` of (`userId`, `bookId`), written by the download path:
+///    `chapters[].chapterId → number`.
+///
+/// `nil` when neither names the chapter or the cache disagrees with itself (two
+/// numbers for one id): unknown, never guessed. Public so the reader producer
+/// (ReaderFeature depends on this package) journals it in its annotation's save.
+public enum NotebookChapterNumberResolver {
+
+    public static func chapterNumber(
+        userId: String,
+        bookId: String,
+        chapterId: String,
+        in context: ModelContext
+    ) throws -> Int? {
+        guard !userId.isEmpty, !bookId.isEmpty, !chapterId.isEmpty else { return nil }
+        // The id as the encoder writes it (escapes included), to skip decoding
+        // chapter blobs that cannot name it; a match is still confirmed by decode.
+        guard let needle = String(bytes: try JSONEncoder().encode(chapterId), encoding: .utf8) else { return nil }
+        let chapters = try context.fetch(FetchDescriptor<CachedChapter>(
+            predicate: #Predicate { $0.userId == userId && $0.bookId == bookId }
+        ))
+        let fromChapters = Set(chapters.compactMap { row -> Int? in
+            guard row.dataJSON.contains(needle),
+                  let probe = try? JSONDecoder().decode(ChapterIdentityProbe.self, from: Data(row.dataJSON.utf8)),
+                  probe.identity == chapterId else { return nil }
+            return row.number
+        })
+        if !fromChapters.isEmpty { return fromChapters.count == 1 ? fromChapters.first : nil }
+
+        let rowId = CachedManifest.makeRowId(userId: userId, bookId: bookId)
+        var manifestDescriptor = FetchDescriptor<CachedManifest>(predicate: #Predicate { $0.rowId == rowId })
+        manifestDescriptor.fetchLimit = 1
+        guard let manifest = try context.fetch(manifestDescriptor).first,
+              manifest.userId == userId,
+              let probe = try? JSONDecoder().decode(ManifestChaptersProbe.self, from: Data(manifest.dataJSON.utf8))
+        else { return nil }
+        let fromManifest = Set(probe.chapters.compactMap { $0.identity == chapterId ? $0.number : nil })
+        return fromManifest.count == 1 ? fromManifest.first : nil
+    }
+
+    private struct ChapterIdentityProbe: Decodable {
+        let chapterId: String?, id: String?, number: Int?
+        var identity: String? { chapterId ?? id }
+    }
+
+    private struct ManifestChaptersProbe: Decodable {
+        let chapters: [ChapterIdentityProbe]
+
+        private enum CodingKeys: String, CodingKey { case chapters }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // One malformed chapter entry must not hide the others.
+            chapters = (try c.decode([Lossy].self, forKey: .chapters)).compactMap(\.value)
+        }
+
+        private struct Lossy: Decodable {
+            let value: ChapterIdentityProbe?
+            init(from decoder: any Decoder) throws { value = try? ChapterIdentityProbe(from: decoder) }
         }
     }
 }
