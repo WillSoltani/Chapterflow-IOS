@@ -299,7 +299,7 @@ enum NotebookLegacyQueue {
                 var lookup = FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.mutationId == id })
                 lookup.fetchLimit = 1
                 guard let found = try check.fetch(lookup).first, found.userId == accountId,
-                      found.kindRaw == row.kind, found.payloadJSON == row.payload else { return .failed }
+                      found.kindRaw == row.kind, sameJSON(found.payloadJSON, row.payload) else { return .failed }
             }
             guard let stale = try check.fetch(descriptor).first else { return .failed }
             check.delete(stale)
@@ -308,6 +308,14 @@ enum NotebookLegacyQueue {
         } catch {
             return .failed
         }
+    }
+
+    /// Equal as JSON values. Key order is not part of the value: two encodes of
+    /// one payload may order keys differently.
+    private static func sameJSON(_ lhs: String, _ rhs: String) -> Bool {
+        guard let left = try? JSONSerialization.jsonObject(with: Data(lhs.utf8)) as? NSDictionary,
+              let right = try? JSONSerialization.jsonObject(with: Data(rhs.utf8)) as? NSDictionary else { return false }
+        return left == right
     }
 
     private static func journalRow(for row: PendingNotebookMutation, accountId: String) throws -> PendingMutation {

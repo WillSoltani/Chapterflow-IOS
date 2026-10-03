@@ -117,12 +117,13 @@ struct NotebookUnifiedOutboxTests {
         ]
         try Self.seedLegacy(legacy, in: container)
         // A crash after an earlier run journaled l-1 but before it removed the
-        // key: the rerun must not journal l-1 twice.
-        let earlier = try PendingMutation.make(
+        // key: the rerun must not journal l-1 twice, and its read-back must
+        // accept the row an earlier encode wrote (JSON key order is not stable
+        // across encodes, so these keys are deliberately in another order).
+        let earlier = PendingMutation(
             mutationId: NotebookLegacyQueue.mutationId(accountId: Self.account, legacyId: "l-1"),
-            userId: Self.account, kind: .notebookWrite,
-            payload: NotebookWritePayload(entryId: Self.noteId, bookId: "", chapterId: "", type: "note",
-                                          content: "typed on the old build", tags: ["habits"]),
+            userId: Self.account, kindRaw: "notebookWrite",
+            payloadJSON: #"{"tags":["habits"],"type":"note","content":"typed on the old build","chapterId":"","bookId":"","entryId":"\#(Self.noteId)"}"#,
             createdAt: Date(timeIntervalSince1970: 1_000)
         )
         let seed = ModelContext(container)

@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import Synchronization
 
 /// The hermetic `/book/me/notebook` collection route for XCUITests (W3-NOTEBOOK).
 ///
@@ -28,7 +29,7 @@ import Foundation
 ///  • DELETE `?id=` (a bare highlight id or a verbatim first-class id) → 200
 ///    `{ deleted: true }`; an unknown id 404.
 @objc(CFStubNotebookURLProtocol)
-nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Sendable {
+nonisolated final class CFStubNotebookURLProtocol: URLProtocol {
 
     static let path = "/book/me/notebook"
 
@@ -39,11 +40,14 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Senda
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let (status, body) = Self.store.answer(
-            method: request.httpMethod ?? "GET",
-            query: request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? [],
-            body: Self.bodyData(of: request)
-        )
+        let method = request.httpMethod ?? "GET"
+        let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        let body = Self.bodyData(of: request)
+        let (status, answer) = Self.store.withLock { entries in
+            var notebook = Notebook(entries: entries)
+            defer { entries = notebook.entries }
+            return notebook.answer(method: method, query: query, body: body)
+        }
         guard let url = request.url,
               let response = HTTPURLResponse(
                   url: url, statusCode: status, httpVersion: "HTTP/1.1",
@@ -53,7 +57,7 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Senda
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocol(self, didLoad: answer)
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -75,16 +79,15 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Senda
         return data
     }
 
-    private static let store = Store()
+    /// The process-lifetime notebook, only ever touched inside the mutex.
+    private static let store = Mutex<[[String: Any]]>([])
 
-    /// The process-lifetime notebook. The lock is the synchronization invariant.
-    private final class Store: @unchecked Sendable {
-        private let lock = NSLock()
-        private var entries: [[String: Any]] = []
+    /// One request's view of the notebook: the mutex hands it the entries and
+    /// takes them back when the answer is built.
+    private struct Notebook {
+        var entries: [[String: Any]]
 
-        func answer(method: String, query: [URLQueryItem], body: Data) -> (Int, Data) {
-            lock.lock()
-            defer { lock.unlock() }
+        mutating func answer(method: String, query: [URLQueryItem], body: Data) -> (Int, Data) {
             let input = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
             switch method {
             case "GET":
@@ -99,7 +102,7 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Senda
             }
         }
 
-        private func create(_ input: [String: Any]) -> (Int, Data) {
+        private mutating func create(_ input: [String: Any]) -> (Int, Data) {
             let type = input["type"] as? String ?? "highlight"
             let chapter = input["chapterNumber"] as? Int
             let now = ISO8601DateFormatter().string(from: Date())
@@ -142,7 +145,7 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Senda
             return (201, json(["entry": entry]))
         }
 
-        private func update(_ input: [String: Any]) -> (Int, Data) {
+        private mutating func update(_ input: [String: Any]) -> (Int, Data) {
             if let id = input["id"] as? String {
                 if id.hasPrefix("bookmark:") || id.hasPrefix("capture:") { return error(400, "unsupported_update") }
                 guard id.hasPrefix("note:"), !id.dropFirst(5).contains(":") else { return error(409, "entry_read_only") }
@@ -162,7 +165,7 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol, @unchecked Senda
             return ok(["entry": entries[index]])
         }
 
-        private func delete(id: String) -> (Int, Data) {
+        private mutating func delete(id: String) -> (Int, Data) {
             let stored = id.contains(":") ? id : "highlight:\(id)"
             guard let index = entries.firstIndex(where: { $0["id"] as? String == stored }) else {
                 return error(404, "not_found")
