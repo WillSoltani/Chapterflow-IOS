@@ -1101,6 +1101,17 @@ it on every run, and would fail if it stopped reproducing. All of them are
 | Reader — scroll / paginated / chapter end | `Table of Contents` | 96.0×32.3 pt | `Packages/ReaderFeature` — `ReaderToolbar.swift:165-182` |
 | Discover — Home, Discover — Library catalog | book card focus order | the save control is laid out above the title/author/category and announced after them, at both type sizes | `Packages/LibraryFeature` — `BookCardView` layout order |
 
+**Fixed, and out of the ledger (W3-READER-LOOP, NL-codex-reconcile-14).** The
+reader's depth and tone chips measured 110.0×36.0 pt and were routed on all
+three reader surfaces (18 rows). They now take `ReaderToolbar.chipMinHeight`,
+44 pt, which `ReaderLoopSurfaceMountingTests` pins, and their rows are gone: a
+routed row that stops reproducing fails the matrix, so the matrix is what says
+they are fixed. `scripts/accessibility-matrix.sh` at `bd5ff4a` (one defaults
+run, 47 tests, 0 failures) certified `AccessibilityReadingMatrixTests` with 3
+routed defects — the `Table of Contents` chip on each reader surface, still
+32.3 pt — and the 6 selection groups unchanged. The run table below records an
+earlier revision and is not restated here.
+
 **Observed but not filed:** three `ToolbarItem`s measure 36 pt tall — Home's
 notification bell (39.3×36.0), the reader's `Close reader` (64.3×36.0) and the
 review session's `Close review session` (67.0×36.0). They are excluded from the
