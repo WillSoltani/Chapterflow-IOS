@@ -81,10 +81,12 @@ struct ReadingFlowView: View {
     /// the Reflect CTA is not drawn (invariant 21).
     private let chapterApply: ChapterApplyEntry?
     /// The chapter sheet's reflections part — W2-SOCIAL-SURFACES' builder,
-    /// passed by `AppRootView` (WAVE_PLAN wiring[2]). `nil` without an active
-    /// matching scope, or from a caller that passes none: the sheet then
-    /// draws no reflections part.
-    let reflections: (@MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView)?
+    /// passed by `AppRootView` (WAVE_PLAN wiring[2]), held ONLY in its
+    /// ``reflectionsAsOneListRow(_:)`` form: the init wraps it, so the sheet
+    /// cannot be handed the raw part whose buttons all fire on one tap. `nil`
+    /// without an active matching scope, or from a caller that passes none: the
+    /// sheet then draws no reflections part.
+    let reflections: ReflectionsPartBuilder?
 
     @MainActor
     init(
@@ -128,7 +130,7 @@ struct ReadingFlowView: View {
         self.quizRepository = quizRepository
         self.workPermit = workPermit
         self.chapterApply = chapterApply
-        self.reflections = reflections
+        self.reflections = Self.reflectionsAsOneListRow(reflections)
     }
 
     var body: some View {
@@ -177,7 +179,7 @@ struct ReadingFlowView: View {
                     ChapterApplyHostView(
                         request: request,
                         entry: chapterApply,
-                        reflections: Self.reflectionsAsOneListRow(reflections)
+                        reflections: reflections
                     )
                 }
             case .ask(let ask):

@@ -3,6 +3,7 @@ import CoreKit
 import Foundation
 import Models
 import Persistence
+import QuizFeature
 import ReaderFeature
 import SwiftUI
 import Testing
@@ -430,5 +431,42 @@ struct ReadingFlowReflectionsRowTests {
         #expect(contains("BorderlessButtonStyle", in: view), "the part's buttons keep the automatic style inside the List row")
         #expect(!contains("BorderlessButtonStyle", in: part("atomic-habits", 3, [])), "the probe would pass on any part")
         #expect(ReadingFlowView.reflectionsAsOneListRow(nil) == nil, "a session without the part gets none")
+    }
+
+    /// The reader cover exactly as `AppRootView` builds it, with `reflections` as given.
+    private func readingFlowView(reflections: ReadingFlowView.ReflectionsPartBuilder?) -> ReadingFlowView {
+        let suite = "ReadingFlowReflectionsRowTests.\(UUID().uuidString)"
+        return ReadingFlowView(
+            flow: ReadingFlow(bookId: "atomic-habits", chapterNumber: 3, variantFamily: .emh),
+            readerRepository: FakeReaderRepository(),
+            quizRepository: FakeQuizRepository(),
+            annotationRepository: nil,
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)!, keyPrefix: "rf."),
+            store: KeyValueStore(defaults: UserDefaults(suiteName: suite + ".kv")!),
+            workPermit: SessionWorkPermit(),
+            reachability: ReachabilityService(),
+            backgroundTask: NoReadingBackgroundTime(),
+            onDismiss: {},
+            reflections: reflections
+        )
+    }
+
+    // The helper above is only half of the fix: the Apply sheet is built from
+    // what the reader cover holds, so a cover that kept the part it was handed
+    // would give the sheet the raw part again with the helper still green.
+    @Test("the reader cover AppRootView builds holds only the borderless reflections part, never the raw one")
+    func readerCoverHandsTheSheetTheRowSafePart() throws {
+        var built: [String] = []
+        let part: ReadingFlowView.ReflectionsPartBuilder = { bookId, chapterNumber, examples in
+            built.append("\(bookId):\(chapterNumber):\(examples.count)")
+            return AnyView(Text("part"))
+        }
+        let cover = readingFlowView(reflections: part)
+        let held = try #require(cover.reflections, "the cover dropped the reflections part it was given")
+        let view = held("atomic-habits", 3, [])
+        #expect(built == ["atomic-habits:3:0"], "the cover's part is not the one AppRootView passed")
+        #expect(contains("BorderlessButtonStyle", in: view),
+                "the cover holds the raw part, so the Apply sheet's List row fires every button for one tap")
+        #expect(readingFlowView(reflections: nil).reflections == nil, "a cover given no part invents one")
     }
 }
