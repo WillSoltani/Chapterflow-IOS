@@ -77,7 +77,7 @@ public struct QuizChoiceButton: View {
     /// that is not interactive and adds `.isSelected` to the active selection.
     static func presentedTraits(for state: DisplayState) -> AccessibilityTraits {
         var traits: AccessibilityTraits = isInteractive(state) ? .isButton : []
-        if state == .selected { traits.insert(.isSelected) }
+        if state == .selected { traits.formUnion(.isSelected) }
         return traits
     }
 
