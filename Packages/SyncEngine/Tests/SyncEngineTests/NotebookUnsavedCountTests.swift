@@ -13,7 +13,7 @@ struct NotebookUnsavedCountTests {
 
     private typealias Fix = FirstClassNotebookFixtures
 
-    @Test("the notebook-family unsaved count is this account's quarantined plus failed highlight, note and delete rows")
+    @Test("the notebook-family unsaved count is this account's quarantined plus failed highlight, note, delete and saved-toggle rows")
     @MainActor
     func countsHeldAndFailedNotebookRowsPerAccount() async throws {
         let context = unsavedCountContainer.mainContext
@@ -27,9 +27,12 @@ struct NotebookUnsavedCountTests {
                              status: .failed, lastError: "sync.failure.offline"))
         context.insert(Fix.row("u-4", kind: .notebookWrite, payload: Fix.captureCreatePayload,
                              status: .quarantined, lastError: "sync.quarantine.terminal_retry_exhausted"))
+        // The Notebook's saved toggle has no other producer: notebook-family.
+        context.insert(Fix.row("u-8", kind: .savedToggle, payload: #"{"bookId":"b","saved":true}"#,
+                             status: .failed, lastError: "sync.failure.server"))
         // Not counted: still owed but not failed, another kind, another account.
         context.insert(Fix.row("u-5", kind: .notebookWrite, payload: Fix.noteEditPayload))
-        context.insert(Fix.row("u-6", kind: .savedToggle, payload: #"{"bookId":"b","saved":true}"#,
+        context.insert(Fix.row("u-6", kind: .progressCursor, payload: #"{"bookId":"b","chapterId":"c"}"#,
                              status: .quarantined, lastError: "sync.quarantine.malformed_payload"))
         context.insert(Fix.row("u-7", kind: .notebookWrite, payload: Fix.bookLevelAINotePayload,
                              status: .failed, userId: "account-b"))
@@ -39,7 +42,7 @@ struct NotebookUnsavedCountTests {
             container: unsavedCountContainer
         )
 
-        #expect(try await engine.notebookUnsavedWriteCount(userId: Fix.account) == 4)
+        #expect(try await engine.notebookUnsavedWriteCount(userId: Fix.account) == 5)
         #expect(try await engine.notebookUnsavedWriteCount(userId: "account-b") == 1)
         #expect(try await engine.notebookUnsavedWriteCount(userId: "account-c") == 0)
     }

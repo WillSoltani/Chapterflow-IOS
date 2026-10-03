@@ -180,11 +180,36 @@ public actor SyncEngine {
 
     /// The one unsaved-writes count the Notebook renders for `userId`: that
     /// account's notebook-family rows (highlight, note, bookmark, capture and
-    /// Ask-note writes, and notebook deletes) that are quarantined or failed.
+    /// Ask-note writes, notebook deletes, and the Notebook's saved toggles) that
+    /// are quarantined or failed.
     /// Throws when the journal cannot be read: unknown, never zero.
     public func notebookUnsavedWriteCount(userId: String) async throws -> Int {
         try await store.countNotebookFamilyUnsaved(userId: userId)
     }
+
+    /// How many of those rows a retry could land: failed rows, and rows held at
+    /// the retry ceiling. The Notebook offers Try Again only when this is > 0.
+    public func notebookRetryableWriteCount(userId: String) async throws -> Int {
+        try await store.countNotebookFamilyRetryable(userId: userId)
+    }
+
+    /// The Notebook's Try Again: re-arms every notebook-family row a retry could
+    /// land (``notebookRetryableWriteCount(userId:)``) and hands them to the
+    /// next pass (``drainPendingWork(userId:)``). This engine stays the only
+    /// dispatcher; the rows keep their `mutationId`.
+    public func retryNotebookWrites(userId: String) async {
+        guard acceptsDrainTriggers else { return }
+        do {
+            try await store.rearmNotebookFamilyForRetry(userId: userId)
+        } catch {
+            logger.error("SyncEngine: could not re-arm notebook writes for retry")
+        }
+        await drainPendingWork(userId: userId)
+    }
+
+    /// The attempts after which a failing row is held instead of retried (the
+    /// terminal-error policy every journaled write follows).
+    public static var terminalRetryCeiling: Int { SyncStore.defaultTerminalRetryCeiling }
 
     // MARK: - Drain trigger
 

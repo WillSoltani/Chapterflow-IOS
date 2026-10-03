@@ -110,21 +110,49 @@ actor SyncStore {
     }
 
     /// Counts this account's held or failed notebook-family rows (highlight and
-    /// note/bookmark/capture/AI-note writes, deletes): work not in the account yet.
+    /// note/bookmark/capture/AI-note writes, deletes, and the Notebook's saved
+    /// toggles, which have no other producer): work not in the account yet.
     func countNotebookFamilyUnsaved(userId: String) throws -> Int {
-        let quarantined = MutationStatus.quarantined.rawValue
-        let failed = MutationStatus.failed.rawValue
-        let write = MutationKind.notebookWrite.rawValue
-        let highlight = MutationKind.highlightWrite.rawValue
-        let delete = MutationKind.notebookDelete.rawValue
-        let descriptor = FetchDescriptor<PendingMutation>(
-            predicate: #Predicate {
-                $0.userId == userId
-                    && ($0.statusRaw == quarantined || $0.statusRaw == failed)
-                    && ($0.kindRaw == write || $0.kindRaw == highlight || $0.kindRaw == delete)
-            }
-        )
-        return try modelContext.fetchCount(descriptor)
+        try modelContext.fetchCount(FetchDescriptor(predicate: Self.heldNotebookFamily(userId)))
+    }
+
+    /// Failed rows plus rows quarantined at the retry ceiling: the notebook-family
+    /// rows a retry could still land. A row held as unrepresentable, malformed or
+    /// of an unknown kind is excluded, because re-sending it cannot succeed.
+    func countNotebookFamilyRetryable(userId: String) throws -> Int {
+        try notebookFamilyRetryable(userId: userId).count
+    }
+
+    private func notebookFamilyRetryable(userId: String) throws -> [PendingMutation] {
+        let exhausted = MutationQuarantineReason.terminalRetryExhausted.safeCode
+        return try modelContext.fetch(FetchDescriptor(predicate: Self.heldNotebookFamily(userId)))
+            .filter { $0.status == .failed || $0.lastError == exhausted }
+    }
+
+    /// Try Again: returns every retryable notebook-family row to `pending` with a
+    /// fresh attempt budget. `mutationId` (the `Idempotency-Key`) is unchanged.
+    @discardableResult
+    func rearmNotebookFamilyForRetry(userId: String) throws -> Int {
+        let rows = try notebookFamilyRetryable(userId: userId)
+        for row in rows {
+            row.statusRaw = MutationStatus.pending.rawValue
+            row.attemptCount = 0
+            row.lastError = nil
+        }
+        if !rows.isEmpty { try saveOrRollback() }
+        return rows.count
+    }
+
+    /// This account's quarantined or failed notebook-family rows.
+    private static func heldNotebookFamily(_ userId: String) -> Predicate<PendingMutation> {
+        let quarantined = MutationStatus.quarantined.rawValue, failed = MutationStatus.failed.rawValue
+        let write = MutationKind.notebookWrite.rawValue, highlight = MutationKind.highlightWrite.rawValue
+        let delete = MutationKind.notebookDelete.rawValue, saved = MutationKind.savedToggle.rawValue
+        return #Predicate<PendingMutation> { row in
+            row.userId == userId
+                && (row.statusRaw == quarantined || row.statusRaw == failed)
+                && (row.kindRaw == write || row.kindRaw == highlight || row.kindRaw == delete || row.kindRaw == saved)
+        }
     }
 
     // MARK: - Held annotation re-arm
