@@ -2015,6 +2015,16 @@
         }
       }
     },
+    "Can't Check Your Unsaved Changes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't Check Your Unsaved Changes"
+          }
+        }
+      }
+    },
     "Can't check your saved items" : {
       "localizations" : {
         "en" : {
@@ -2335,6 +2345,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow couldn't open the shared area the Share sheet saves into, so it doesn't know whether anything is waiting there. Nothing was changed or removed."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't read the changes kept on this device, so it can't say whether they're saved. Nothing was deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't read the changes kept on this device, so it can't say whether they're saved. Nothing was deleted."
           }
         }
       }
