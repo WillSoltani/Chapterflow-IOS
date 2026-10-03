@@ -2,16 +2,18 @@ import UIKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Root view controller for the Action Extension ("Ask ChapterFlow about this").
+/// Root view controller for the Action Extension, which saves the selected
+/// question to the reader's ChapterFlow captures.
 ///
 /// Reads the selected text from the action's `NSExtensionItem` payload and embeds
 /// `ActionView` (SwiftUI) via `UIHostingController`.
 /// Never imports or opens the main SwiftData store (RF4).
 ///
 /// The order matters: `ActionView` stages the question and only then calls
-/// back here to open the app. This controller no longer writes anything, so
-/// there is no path on which the app is opened for a question the outbox did
-/// not keep.
+/// back here to finish the request. This controller writes nothing, so there
+/// is no path on which the sheet closes for a question the outbox did not keep.
+/// It does not try to launch the app: Apple documents that for the Today and
+/// iMessage extension points only, so from here it would quietly do nothing.
 final class ActionViewController: UIViewController {
 
     private var hostingController: UIHostingController<ActionView>?
@@ -74,7 +76,7 @@ final class ActionViewController: UIViewController {
         let actionView = ActionView(
             capture: capture,
             session: session,
-            onStaged: { [weak self] query in self?.openApp(query: query) },
+            onStaged: { [weak self] in self?.finishAfterConfirmedSave() },
             onCancel: { [weak self] in self?.dismissExtension() }
         )
 
@@ -94,30 +96,14 @@ final class ActionViewController: UIViewController {
 
     // MARK: - Actions
 
-    /// Opens the main app on a question that is already staged.
+    /// Closes the extension once the question is staged.
     ///
-    /// Be exact about what this does today, because the screen is worded from
-    /// it: `DeepLink` has no `ask` route, so `chapterflow://ask?text=…` parses as
-    /// `.unknown` and the app simply opens where it would have opened anyway.
-    /// The copy of record is the outbox row, which is why a link the system
-    /// refuses to open loses nothing — and why no copy here says the question
-    /// will be waiting on screen. When a route exists to receive it, this is
-    /// where it arrives.
-    private func openApp(query: String) {
-        var urlString = "chapterflow://home"
-        if !query.isEmpty,
-           let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            urlString = "chapterflow://ask?text=\(encoded)"
-        }
-
-        guard let url = URL(string: urlString) else {
-            dismissExtension()
-            return
-        }
-        extensionContext?.open(url) { [weak self] _ in
-            // The completion arrives off the main actor; the dismissal is UI.
-            DispatchQueue.main.async { self?.dismissExtension() }
-        }
+    /// `ActionView` calls this only after the outbox confirmed the row by
+    /// reading it back. The copy of record is that row: the app imports it into
+    /// the reader's captures the next time it opens, which is all the screen
+    /// told the reader.
+    private func finishAfterConfirmedSave() {
+        dismissExtension()
     }
 
     private func dismissExtension() {

@@ -407,13 +407,15 @@ struct ExtensionCaptureTests {
                 "\(path) does not show the reader a refused write"
             )
         }
-        // The Action controller opens the main app. It must do so only on the
-        // callback the view makes after a confirmed commit — never on its own.
+        // The Action controller closes the extension after a save. It must do
+        // so only on the callback the view makes after a confirmed commit —
+        // never on its own. (It no longer opens the app: Action extensions
+        // cannot, CR2-third-party-extensions-policy-05.)
         let controller = try AppGroupSurfaceGuardTests.source(
             at: "ActionExtension/ActionViewController.swift"
         )
         #expect(!controller.contains("commitToOutbox("))
-        #expect(controller.contains("onStaged: { [weak self] query in self?.openApp(query: query) }"))
+        #expect(controller.contains("onStaged: { [weak self] in self?.finishAfterConfirmedSave() }"))
     }
 
     /// Attribution has to reach a real device, not just compile.

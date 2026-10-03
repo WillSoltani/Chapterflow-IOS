@@ -1,16 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Ask ChapterFlow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ask ChapterFlow"
-          }
-        }
-      }
-    },
     "Cancel" : {
       "localizations" : {
         "en" : {
@@ -111,12 +101,32 @@
         }
       }
     },
-    "Select a passage and try again — there's nothing here to ask about." : {
+    "Save Question" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select a passage and try again — there's nothing here to ask about."
+            "value" : "Save Question"
+          }
+        }
+      }
+    },
+    "Save to Captures" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save to Captures"
+          }
+        }
+      }
+    },
+    "Select a passage and try again — there's nothing here to save." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a passage and try again — there's nothing here to save."
           }
         }
       }
