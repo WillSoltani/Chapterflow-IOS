@@ -172,7 +172,9 @@ struct NotebookRefreshFailureBanner: View {
 /// "lost", because the text is still on the device, and it only offers a retry
 /// when a retry could actually land.
 struct NotebookBlockedWritesBanner: View {
-    let blockedCount: Int
+    /// `nil`: the app could not read what it holds, so it says that instead of
+    /// a number (unknown is not zero).
+    let blockedCount: Int?
     let retryableCount: Int
     let onRetry: () -> Void
 
@@ -190,26 +192,37 @@ struct NotebookBlockedWritesBanner: View {
     }
 
     private var title: String {
-        blockedCount == 1 ? "1 Change Isn't Saved" : "\(blockedCount) Changes Aren't Saved"
+        guard let blockedCount else { return Self.unknownCopy.title }
+        return blockedCount == 1 ? "1 Change Isn't Saved" : "\(blockedCount) Changes Aren't Saved"
     }
 
     private var message: String {
-        retryableCount > 0
+        if blockedCount == nil { return Self.unknownCopy.message }
+        return retryableCount > 0
             ? "Your text is kept on this device. ChapterFlow stopped retrying — try again when you're ready."
             : "Your text is kept on this device. ChapterFlow can't save these to your account yet, so it won't pretend it has."
     }
+
+    /// Said when the count is unknown. Localizable, and passed to the inline
+    /// state as a value, like the counted copy above.
+    private static let unknownCopy = (
+        title: String(localized: "Can't Check Your Unsaved Changes"),
+        message: String(localized: "ChapterFlow couldn't read the changes kept on this device, so it can't say whether they're saved. Nothing was deleted.")
+    )
 }
 
 /// The treatment for the write that just failed.
 struct NotebookMutationNoticeBanner: View {
     let notice: NotebookMutationNotice
+    /// A failed or retry-ceilinged write exists that Try Again could land.
+    var canRetry = true
     let onRetry: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
         CFInlineStateView(
             state: CFInlineState(kind: kind, title: title, message: message),
-            retryAction: notice.isRetryable ? CFInlineRetryAction("Try Again", action: onRetry) : nil
+            retryAction: notice.isRetryable && canRetry ? CFInlineRetryAction("Try Again", action: onRetry) : nil
         )
         .padding(.horizontal, .cfSpacing16)
         .padding(.bottom, .cfSpacing8)

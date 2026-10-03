@@ -110,34 +110,74 @@ struct NotebookRepositoryTests {
 
     // MARK: - Edit entry
 
-    @Test("editEntry applies the optimistic patch even though the write is refused")
-    func editEntryOptimistic() async throws {
-        // No deployed route updates a note's content or tags, so the edit is
-        // reported as refused — but what the reader typed is still applied to the
-        // cache and queued. Losing it is the worst thing this feature can do.
-        let client = PartialOfflineStubClient(entries: NotebookEntry.previewEntries)
-        let repo = NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: nil
+    // Replaces "editEntry applies the optimistic patch even though the write is
+    // refused" (W3-NOTEBOOK, CL-075 / CR2-unaudited-…-04): the W1 route PATCHes a
+    // first-class note's `content`/`tags` (`notebook.patch`, BACKEND e37a8b2), so
+    // the edit is SENT, and the cache shows the text only once the server took
+    // it. An id the route cannot edit is refused before transport and the cache
+    // is not patched with text the server never saw.
+    @Test("editEntry sends a first-class note's text as PATCH { id, content, tags } and shows it only once confirmed; any other id is refused and the cache is untouched")
+    func editEntrySendsFirstClassAndRefusesTheRest() async throws {
+        let note = NotebookEntry(
+            entryId: "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a", bookId: "atomic-habits", chapterId: nil,
+            type: .note, content: "Make the cue obvious.", quote: nil,
+            createdAt: "2026-10-01T12:00:00.000Z", updatedAt: "2026-10-01T12:00:00.000Z",
+            tags: [], mutable: true
         )
-        _ = try await repo.fetchEntries()  // populate memory cache
+        let client = FirstClassPatchClient(entries: [note] + NotebookEntry.previewEntries)
+        let repo = NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: nil)
+        _ = try await repo.fetchEntries()
 
-        let entry = NotebookEntry.previewEntries[0]
+        let result = try await repo.editEntry(
+            entryId: note.entryId, content: "Make the cue obvious and easy.", tags: ["habits"]
+        )
+
+        guard case .confirmed(let updated) = result else {
+            Issue.record("a confirmed PATCH must be reported confirmed")
+            return
+        }
+        #expect(updated.content == "Make the cue obvious and easy.")
+        let sent = await client.patchBodies().compactMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary }
+        #expect(sent == [
+            ["id": note.entryId, "content": "Make the cue obvious and easy.", "tags": ["habits"]] as NSDictionary,
+        ])
+        let cached = try #require(await repo.cachedEntries()?.first { $0.entryId == note.entryId })
+        #expect(cached.content == "Make the cue obvious and easy.")
+
+        let derived = NotebookEntry.previewEntries[0]
         do {
-            _ = try await repo.editEntry(
-                entryId: entry.entryId,
-                content: "Updated content",
-                tags: ["new-tag"]
-            )
-            Issue.record("a write with no deployed representation must be reported")
+            _ = try await repo.editEntry(entryId: derived.entryId, content: "Updated content", tags: ["new-tag"])
+            Issue.record("an edit the route cannot apply must be refused, not sent")
         } catch NotebookMutationError.unsupportedByDeployedAPI {
             // expected
         }
-        let patched = try #require(
-            await repo.cachedEntries()?.first { $0.entryId == entry.entryId }
-        )
-        #expect(patched.content == "Updated content")
+        #expect(await client.patchBodies().count == 1)
+        let untouched = try #require(await repo.cachedEntries()?.first { $0.entryId == derived.entryId })
+        #expect(untouched.content == derived.content)
+    }
+}
+
+/// Serves GET in the deployed envelope and PATCH in the W1 `{ entry }` shape,
+/// recording each PATCH body.
+private actor FirstClassPatchClient: APIClientProtocol {
+    private let entries: [NotebookEntry]
+    private var bodies: [Data] = []
+
+    init(entries: [NotebookEntry]) {
+        self.entries = entries
+    }
+
+    func patchBodies() -> [Data] { bodies }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        let data: Data
+        if endpoint.method == .patch {
+            if let raw = endpoint.httpBody { bodies.append(raw) }
+            data = try JSONSerialization.data(withJSONObject: ["entry": ["id": "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a", "type": "note"]])
+        } else {
+            data = try JSONCoding.encoder.encode(StubEntriesWrap(entries: entries))
+        }
+        return try JSONCoding.decoder.decode(T.self, from: data)
     }
 }
 

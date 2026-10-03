@@ -182,11 +182,15 @@ public struct NotebookEntry: Codable, Sendable, Identifiable {
 /// logged while the rest of the list survives.
 ///
 /// The route pages (`notebook/route.ts`: default 500, max 2000) and answers
-/// `{ entries, items, totalCount, nextCursor, hasMore }`. A page is the whole
-/// notebook only when `hasMore == false`; `nil` (an envelope without paging
-/// keys) is unknown, not "no more".
+/// `{ entries, items, totalCount, nextCursor, hasMore }`. A page ends the read
+/// when `hasMore == false`. An envelope with neither `hasMore` nor `nextCursor`
+/// is the pre-pagination contract (the whole list in one response); a reader
+/// never treats a page that says `hasMore: true` as the complete list.
 public struct NotebookResponse: Codable, Sendable {
     public let entries: [NotebookEntry]
+    /// How many elements the server sent in `entries`, counting any the lossy
+    /// decode dropped: what `totalCount` is compared against.
+    public let receivedEntryCount: Int
     /// The full filtered count across every page, when the server sent it.
     public let totalCount: Int?
     /// The cursor for the next page; `nil` on the last page.
@@ -199,6 +203,7 @@ public struct NotebookResponse: Codable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.entries = try container.decodeLossy(NotebookEntry.self, forKey: .entries)
+        self.receivedEntryCount = try container.nestedUnkeyedContainer(forKey: .entries).count ?? entries.count
         self.totalCount = try? container.decodeIfPresent(Int.self, forKey: .totalCount)
         self.nextCursor = try? container.decodeIfPresent(String.self, forKey: .nextCursor)
         self.hasMore = try? container.decodeIfPresent(Bool.self, forKey: .hasMore)

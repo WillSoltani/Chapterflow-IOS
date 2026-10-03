@@ -4,6 +4,7 @@ import Models
 import Networking
 import Persistence
 import SwiftData
+import SyncEngine
 import Testing
 @testable import EngagementFeature
 
@@ -32,10 +33,8 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: .offline
         )
-        let repo = NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: container
+        let repo = makeJournaledRepo(
+            client, accountId: "account-a", container: container, connected: false
         )
         _ = try await repo.fetchEntries()
 
@@ -59,10 +58,8 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: nil
         )
-        let repo = NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: container
+        let repo = makeJournaledRepo(
+            client, accountId: "account-a", container: container, connected: true
         )
         _ = try await repo.fetchEntries()
 
@@ -90,17 +87,15 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: .offline
         )
-        let repo = NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: container
+        let repo = makeJournaledRepo(
+            client, accountId: "account-a", container: container, connected: false
         )
         _ = try await repo.fetchEntries()
         try await repo.deleteEntry(entryId: highlightEntry.entryId)
 
         await client.setMutationError(.notFound)
         await client.resetMutationCallCount()
-        for _ in 0..<(PendingNotebookMutation.retryCeiling + 3) {
+        for _ in 0..<(SyncEngine.terminalRetryCeiling + 3) {
             await repo.drainPendingMutations()
         }
 
@@ -109,7 +104,7 @@ struct NotebookDurabilityTests {
         // A transport failure is transient, so the user is offered a retry.
         #expect(await repo.retryableBlockedMutationCount == 1)
         // Retries stopped at the ceiling instead of hammering the route forever.
-        #expect(await client.mutationCallCount == PendingNotebookMutation.retryCeiling)
+        #expect(await client.mutationCallCount == SyncEngine.terminalRetryCeiling)
     }
 
     @Test("a server refusal of a live delete is surfaced, and the entry is kept")
@@ -119,10 +114,8 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: .notFound
         )
-        let repo = NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: container
+        let repo = makeJournaledRepo(
+            client, accountId: "account-a", container: container, connected: true
         )
         _ = try await repo.fetchEntries()
 
@@ -150,10 +143,8 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: nil
         )
-        let repo = NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: container
+        let repo = makeJournaledRepo(
+            client, accountId: "account-a", container: container, connected: true
         )
         _ = try await repo.fetchEntries()
 
@@ -179,10 +170,8 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: .offline
         )
-        let repoA = NotebookRepository(
-            apiClient: clientA,
-            accountId: "account-a",
-            modelContainer: container
+        let repoA = makeJournaledRepo(
+            clientA, accountId: "account-a", container: container, connected: false
         )
         _ = try await repoA.fetchEntries()
         // Refused by the contract, but still queued and still account A's.
@@ -196,10 +185,8 @@ struct NotebookDurabilityTests {
         // Sign out, sign in as B. B is offline, so anything B can see must come
         // from B's own durable state — of which there is none.
         let clientB = NotebookOfflineClient()
-        let repoB = NotebookRepository(
-            apiClient: clientB,
-            accountId: "account-b",
-            modelContainer: container
+        let repoB = makeJournaledRepo(
+            clientB, accountId: "account-b", container: container, connected: false
         )
         #expect(await repoB.pendingMutationCount == 0)
         #expect(await repoB.unsyncedEntryIds.isEmpty)
@@ -221,10 +208,8 @@ struct NotebookDurabilityTests {
             entries: NotebookEntry.previewEntries,
             mutationError: .offline
         )
-        let repoA = NotebookRepository(
-            apiClient: clientA,
-            accountId: "account-a",
-            modelContainer: container
+        let repoA = makeJournaledRepo(
+            clientA, accountId: "account-a", container: container, connected: false
         )
         _ = try await repoA.fetchEntries()
         // Refused by the contract, but still queued and still account A's.
@@ -235,10 +220,8 @@ struct NotebookDurabilityTests {
         )
 
         let clientB = NotebookScriptedClient(entries: [], mutationError: nil)
-        let repoB = NotebookRepository(
-            apiClient: clientB,
-            accountId: "account-b",
-            modelContainer: container
+        let repoB = makeJournaledRepo(
+            clientB, accountId: "account-b", container: container, connected: false
         )
         await repoB.drainPendingMutations()
 
@@ -263,13 +246,10 @@ struct NotebookUnrepresentableWriteTests {
 
     private func makeDeployedRepo(
         _ container: ModelContainer,
-        client: NotebookScriptedClient
+        client: NotebookScriptedClient,
+        connected: Bool = true
     ) -> NotebookRepository {
-        NotebookRepository(
-            apiClient: client,
-            accountId: "account-a",
-            modelContainer: container
-        )
+        makeJournaledRepo(client, accountId: "account-a", container: container, connected: connected)
     }
 
     @Test("a note text edit is never sent, because no route can apply it")
@@ -301,7 +281,7 @@ struct NotebookUnrepresentableWriteTests {
         let target = NotebookEntry.previewEntries[0]
         _ = try? await repo.editEntry(entryId: target.entryId, content: "kept text", tags: nil)
 
-        for _ in 0..<(PendingNotebookMutation.retryCeiling + 3) {
+        for _ in 0..<(SyncEngine.terminalRetryCeiling + 3) {
             await repo.drainPendingMutations()
         }
 
@@ -346,7 +326,7 @@ struct NotebookUnrepresentableWriteTests {
             tags: nil
         )
 
-        for _ in 0..<(PendingNotebookMutation.retryCeiling + 3) {
+        for _ in 0..<(SyncEngine.terminalRetryCeiling + 3) {
             await repo.drainPendingMutations()
         }
 
@@ -390,11 +370,11 @@ struct NotebookUnrepresentableWriteTests {
         // A saved-toggle blocked by a transient server failure IS retryable; the
         // saved route exists on the deployed backend.
         let client = NotebookScriptedClient(entries: [], mutationError: .offline)
-        let repo = makeDeployedRepo(container, client: client)
+        let repo = makeDeployedRepo(container, client: client, connected: false)
         _ = try await repo.toggleSaved(bookId: "atomic-habits", saved: true)
 
         await client.setMutationError(.server(code: "boom", message: "", requestId: nil))
-        for _ in 0..<PendingNotebookMutation.retryCeiling {
+        for _ in 0..<SyncEngine.terminalRetryCeiling {
             await repo.drainPendingMutations()
         }
         #expect(await repo.blockedMutationCount == 1)
@@ -414,6 +394,33 @@ struct NotebookUnrepresentableWriteTests {
 private var highlightEntry: NotebookEntry {
     // swiftlint:disable:next force_unwrapping
     NotebookEntry.previewEntries.first { $0.entryId.hasPrefix("highlight:") }!
+}
+
+// MARK: - Re-plumbed construction (W3-NOTEBOOK, CL-075)
+
+/// A repository whose writes are journaled to `PendingMutation` and handed to a
+/// `SyncEngine` over the SAME scripted client — the engine is the only
+/// dispatcher now that the repository's private queue is retired. `connected`
+/// is the path probe, set to what the scripted client says about writes.
+private func makeJournaledRepo(
+    _ client: some APIClientProtocol,
+    accountId: String,
+    container: ModelContainer,
+    connected: Bool
+) -> NotebookRepository {
+    let engine = SyncEngine(apiClient: client, container: container)
+    return NotebookRepository(
+        apiClient: client,
+        accountId: accountId,
+        modelContainer: container,
+        outbox: NotebookOutboxDispatcher(
+            drain: { await engine.drainPendingWork(userId: accountId) },
+            retry: { await engine.retryNotebookWrites(userId: accountId) },
+            unsavedCount: { try await engine.notebookUnsavedWriteCount(userId: accountId) },
+            retryableCount: { try await engine.notebookRetryableWriteCount(userId: accountId) }
+        ),
+        isConnected: { connected }
+    )
 }
 
 // MARK: - Container

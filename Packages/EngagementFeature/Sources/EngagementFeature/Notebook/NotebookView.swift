@@ -92,12 +92,14 @@ public struct NotebookView: View {
             if let notice = notebookModel.mutationNotice {
                 NotebookMutationNoticeBanner(
                     notice: notice,
+                    canRetry: notebookModel.retryableBlockedCount > 0,
                     onRetry: { Task { await notebookModel.retryBlockedMutations() } },
                     onDismiss: { notebookModel.dismissMutationNotice() }
                 )
                 .padding(.top, .cfSpacing8)
             }
-            if notebookModel.blockedMutationCount > 0 {
+            // Unknown (nil) is said too: it is not "nothing unsaved".
+            if notebookModel.blockedMutationCount != 0 {
                 NotebookBlockedWritesBanner(
                     blockedCount: notebookModel.blockedMutationCount,
                     retryableCount: notebookModel.retryableBlockedCount,
@@ -169,10 +171,13 @@ public struct NotebookView: View {
                                 .contentShape(Rectangle())
                                 .onTapGesture { selectedEntry = entry }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        Task { await notebookModel.deleteEntry(entryId: entry.entryId) }
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
+                                    // Only where the delete can land.
+                                    if NotebookEntryCapability(entry: entry).canDelete {
+                                        Button(role: .destructive) {
+                                            Task { await notebookModel.deleteEntry(entryId: entry.entryId) }
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
                                     }
                                 }
                             Divider()

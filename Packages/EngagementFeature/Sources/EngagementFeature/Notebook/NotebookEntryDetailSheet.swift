@@ -1,6 +1,61 @@
 import SwiftUI
 import DesignSystem
 import Models
+import Networking
+
+// MARK: - NotebookEntryCapability
+
+/// What an entry's server representation lets the app offer (W1 contract,
+/// `notebook/route.ts` at BACKEND e37a8b2). A pure decision, so every control
+/// that edits or deletes an entry asks the same question.
+///
+/// - Edit: only a first-class note (`note:<uuid>`) the server marks `mutable`.
+///   PATCH applies `content`/`tags` to nothing else (`unsupported_update`,
+///   `entry_read_only`).
+/// - Delete: an entry the server marks `mutable`, or — where `mutable` is
+///   unknown, as on the deployed `ef6f6a7ee` route — a `highlight:<uuid>`, the
+///   one id that route deletes.
+/// - Neither for a derived entry (`note:<book>:<n>`, `bookmark:<book>:<n>:<i>`,
+///   `commitment:*`) or one marked `mutable: false`.
+/// - Chapter navigation only for an entry made in a chapter: a book-level note
+///   (`chapterNumber: null`) has no chapter to open.
+public struct NotebookEntryCapability: Sendable, Equatable {
+    public let canEdit: Bool
+    public let canDelete: Bool
+    public let showsChapterNavigation: Bool
+
+    public init(entry: NotebookEntry) {
+        let id = entry.entryId
+        let derived = Self.isDerivedId(id)
+        canEdit = !derived && entry.mutable == true && NotebookEntryID.isFirstClassNote(id)
+        canDelete = !derived && (entry.mutable == true || (entry.mutable == nil && Self.isHighlightUUID(id)))
+        showsChapterNavigation = entry.chapterNumber != nil
+    }
+
+    /// A highlight or a first-class `note:`/`bookmark:`/`capture:` id: the ids
+    /// `DELETE ?id=` can address.
+    static func isDeletableId(_ id: String) -> Bool {
+        if isHighlightUUID(id) { return true }
+        guard let colon = id.firstIndex(of: ":"),
+              ["note", "bookmark", "capture"].contains(String(id[..<colon])) else { return false }
+        let rest = id[id.index(after: colon)...]
+        return !rest.isEmpty && !rest.contains(":")
+    }
+
+    private static func isHighlightUUID(_ id: String) -> Bool {
+        let rest = id.dropFirst(NotebookEntryID.highlightPrefix.count)
+        return NotebookEntryID.isHighlight(id) && !rest.isEmpty && !rest.contains(":")
+    }
+
+    /// Projections of other records: `commitment:*`, or a note/bookmark id with
+    /// more than one segment after its namespace.
+    private static func isDerivedId(_ id: String) -> Bool {
+        if id.hasPrefix("commitment:") { return true }
+        guard id.hasPrefix("note:") || id.hasPrefix("bookmark:"),
+              let colon = id.firstIndex(of: ":") else { return false }
+        return id[id.index(after: colon)...].contains(":")
+    }
+}
 
 // MARK: - NotebookEntryDetailSheet
 
@@ -26,6 +81,8 @@ struct NotebookEntryDetailSheet: View {
     @State private var isEditing = false
     @State private var showDeleteConfirm = false
     @Environment(\.dismiss) private var dismiss
+
+    private var capability: NotebookEntryCapability { NotebookEntryCapability(entry: entry) }
 
     init(
         entry: NotebookEntry,
@@ -67,7 +124,8 @@ struct NotebookEntryDetailSheet: View {
 
                     // Navigate to chapter button — only when there is both a
                     // chapter to open and a host that can open it.
-                    if let chapterNum = entry.chapterNumber, let navigate = onNavigateToChapter {
+                    if capability.showsChapterNavigation,
+                       let chapterNum = entry.chapterNumber, let navigate = onNavigateToChapter {
                         navigateButton(chapterNum: chapterNum, navigate: navigate)
                     }
 
@@ -84,19 +142,27 @@ struct NotebookEntryDetailSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button(isEditing ? "Stop Editing" : "Edit") {
-                            if isEditing { saveChanges() }
-                            isEditing.toggle()
-                        }
-                        Button(role: .destructive) {
-                            showDeleteConfirm = true
+                // Only actions the entry's server representation can land
+                // (``NotebookEntryCapability``); with neither, no menu at all.
+                if capability.canEdit || capability.canDelete {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            if capability.canEdit {
+                                Button(isEditing ? "Stop Editing" : "Edit") {
+                                    if isEditing { saveChanges() }
+                                    isEditing.toggle()
+                                }
+                            }
+                            if capability.canDelete {
+                                Button(role: .destructive) {
+                                    showDeleteConfirm = true
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                         } label: {
-                            Label("Delete", systemImage: "trash")
+                            Image(systemName: "ellipsis.circle")
                         }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
                     }
                 }
                 if isEditing {

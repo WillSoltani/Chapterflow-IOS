@@ -50,7 +50,9 @@ public final class NotebookModel {
     // MARK: Published state
 
     public private(set) var loadState: NotebookLoadState = .loading
-    public private(set) var allEntries: [NotebookEntry] = []
+    public private(set) var allEntries: [NotebookEntry] = [] {
+        didSet { entriesRevision &+= 1 }
+    }
     public private(set) var isBusy = false
 
     // MARK: Honest-write state
@@ -63,9 +65,13 @@ public final class NotebookModel {
 
     /// Entries whose latest edit or delete the server has not confirmed.
     public private(set) var unsyncedEntryIds: Set<String> = []
-    /// Retained writes that have stopped being retried. Stuck, not gone.
-    public private(set) var blockedMutationCount = 0
-    /// Blocked writes a user-initiated retry could still land.
+    /// This account's notebook writes the server has not taken: SyncEngine's
+    /// notebook-family count (quarantined + failed rows — highlight creates,
+    /// notes, Ask notes, captures, edits, deletes). `nil` is UNKNOWN (the
+    /// journal or a legacy queue could not be read), never zero.
+    public private(set) var blockedMutationCount: Int? = 0
+    /// Failed or retry-ceilinged writes Try Again could still land. Try Again is
+    /// offered only when this is > 0.
     public private(set) var retryableBlockedCount = 0
     /// The treatment to render for the most recent failed write, if any.
     public var mutationNotice: NotebookMutationNotice?
@@ -78,6 +84,21 @@ public final class NotebookModel {
     public var searchText: String = ""
     public var selectedTags: Set<String> = []
     public var selectedTypeFilter: NotebookEntryType? = nil
+
+    // MARK: Filter memo (CR2-…-08)
+
+    /// Bumped on every assignment to ``allEntries``: the memo's entries input.
+    @ObservationIgnored private var entriesRevision = 0
+    @ObservationIgnored private var filterMemo: (key: FilterKey, value: [NotebookEntry])?
+    /// How many times the filter actually ran. Test seam for the memo.
+    @ObservationIgnored private(set) var filterComputationCount = 0
+
+    private struct FilterKey: Equatable {
+        let revision: Int
+        let search: String
+        let tags: Set<String>
+        let type: NotebookEntryType?
+    }
 
     // MARK: What the screen is allowed to replace
     //
@@ -117,21 +138,38 @@ public final class NotebookModel {
         return Array(Set(tags)).sorted()
     }
 
-    /// Entries filtered by search text, type, and selected tags.
+    /// Entries filtered by search text, type, and selected tags, most recent
+    /// first.
+    ///
+    /// Computed once per change of (`allEntries`, `searchText`, `selectedTags`,
+    /// `selectedTypeFilter`), however many times a body pass reads it. Reading
+    /// the four inputs here keeps the observation dependency on a memo hit.
     public var filteredEntries: [NotebookEntry] {
-        var result = allEntries
-        // Type filter
-        if let typeFilter = selectedTypeFilter {
-            result = result.filter { $0.type == typeFilter }
+        let key = FilterKey(
+            revision: entriesRevision, search: searchText, tags: selectedTags, type: selectedTypeFilter
+        )
+        _ = allEntries.count
+        if let memo = filterMemo, memo.key == key { return memo.value }
+        let value = Self.filter(allEntries, search: searchText, tags: selectedTags, type: selectedTypeFilter)
+        filterComputationCount += 1
+        filterMemo = (key, value)
+        return value
+    }
+
+    private static func filter(
+        _ entries: [NotebookEntry],
+        search: String,
+        tags: Set<String>,
+        type: NotebookEntryType?
+    ) -> [NotebookEntry] {
+        var result = entries
+        if let type {
+            result = result.filter { $0.type == type }
         }
-        // Tag filter
-        if !selectedTags.isEmpty {
-            result = result.filter { entry in
-                !selectedTags.isDisjoint(with: Set(entry.effectiveTags))
-            }
+        if !tags.isEmpty {
+            result = result.filter { !tags.isDisjoint(with: Set($0.effectiveTags)) }
         }
-        // Search text
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         if !query.isEmpty {
             result = result.filter { entry in
                 let inContent = entry.content?.lowercased().contains(query) ?? false
@@ -142,8 +180,20 @@ public final class NotebookModel {
                 return inContent || inQuote || inBook || inChapter || inTags
             }
         }
-        // Most recent first
-        return result.sorted { $0.updatedAt > $1.updatedAt }
+        // Most recent first, on parsed dates ("09:00:00.500Z" is after
+        // "09:00:00Z", which a string compare gets wrong); ties broken by id.
+        return result
+            .map { (entry: $0, date: Self.parsedDate($0.updatedAt)) }
+            .sorted { lhs, rhs in
+                if lhs.date != rhs.date { return (lhs.date ?? .distantPast) > (rhs.date ?? .distantPast) }
+                return lhs.entry.entryId < rhs.entry.entryId
+            }
+            .map(\.entry)
+    }
+
+    static func parsedDate(_ iso: String) -> Date? {
+        (try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            ?? (try? Date(iso, strategy: Date.ISO8601FormatStyle()))
     }
 
     // MARK: Dependencies
@@ -221,13 +271,15 @@ public final class NotebookModel {
         isBusy = true
         defer { isBusy = false }
         do {
-            let updated = try await repository.editEntry(
-                entryId: entryId,
-                content: content,
-                tags: tags
-            )
-            replaceEntry(entryId: entryId, with: updated)
-            mutationNotice = nil
+            switch try await repository.editEntry(entryId: entryId, content: content, tags: tags) {
+            case .confirmed(let updated):
+                replaceEntry(entryId: entryId, with: updated)
+                mutationNotice = nil
+            case .queued:
+                // Durable in the journal and owed; sent when there is a path.
+                showUnsavedText(entryId: entryId, content: content, tags: tags)
+                mutationNotice = .queuedOffline
+            }
         } catch is NotebookMutationError {
             showUnsavedText(entryId: entryId, content: content, tags: tags)
             mutationNotice = .writeNotSupported
@@ -243,40 +295,47 @@ public final class NotebookModel {
 
     // MARK: - Delete
 
-    /// Delete an entry only once the deletion is real.
+    /// Delete an entry, and say exactly what happened to it.
     ///
-    /// A row is removed when the server confirmed it, or when it was queued
-    /// offline (the repository has already removed it from the cache, so the two
-    /// agree). A refused delete leaves the row exactly where it is: removing it
-    /// would be a false success that reappears on the next refresh.
+    /// A confirmed or queued delete takes the row off screen; a queued one stays
+    /// off it (the repository hides an entry while its delete is open, even when
+    /// a refresh still lists it). A refused delete leaves the row exactly where
+    /// it is with the failure shown; a transient failure keeps it hidden, because
+    /// the delete is still owed and will be retried.
     public func deleteEntry(entryId: String) async {
         isBusy = true
         defer { isBusy = false }
         do {
-            try await repository.deleteEntry(entryId: entryId)
+            let outcome = try await repository.deleteEntry(entryId: entryId)
             allEntries.removeAll { $0.entryId == entryId }
-            mutationNotice = nil
+            mutationNotice = outcome == .confirmed ? nil : .queuedOffline
         } catch is NotebookMutationError {
             mutationNotice = .writeNotSupported
-        } catch AppError.offline {
-            // The repository removed it from the durable cache and queued the
-            // delete, so the list and the cache still agree.
-            allEntries.removeAll { $0.entryId == entryId }
-            mutationNotice = .queuedOffline
         } catch {
-            mutationNotice = .writeFailed
+            if await repository.hiddenEntryIds.contains(entryId) {
+                allEntries.removeAll { $0.entryId == entryId }
+            }
+            if case AppError.offline = error {
+                mutationNotice = .queuedOffline
+            } else {
+                mutationNotice = .writeFailed
+            }
         }
         await refreshPendingState()
     }
 
     // MARK: - Drain
 
+    /// Hands every journaled write to SyncEngine and reloads. The engine also
+    /// drains on its own (reconnect, foreground, session start); this is only the
+    /// screen asking for a pass now.
     public func drainPendingMutations() async {
         await repository.drainPendingMutations()
         await reloadAfterDrain()
     }
 
-    /// User-initiated retry of writes that stopped retrying on their own.
+    /// Try Again: re-sends every failed or retry-ceilinged write a retry could
+    /// land, through SyncEngine.
     public func retryBlockedMutations() async {
         isBusy = true
         defer { isBusy = false }
@@ -292,7 +351,7 @@ public final class NotebookModel {
         // Refresh the list whenever there is one to refresh. Entries retained
         // through a failed refresh are still on screen, so they are still worth
         // updating; a failed fetch here changes nothing, which is the point.
-        if isShowingEntries, let entries = try? await repository.fetchEntries() {
+        if isShowingEntries, let entries = try? await repository.fetchEntries(forceRefresh: true) {
             allEntries = await overlayQueuedEdits(onto: entries)
         }
         await refreshPendingState()
@@ -319,10 +378,14 @@ public final class NotebookModel {
 
     // MARK: - Honest-state plumbing
 
+    /// Publishes the journal's state. The count is published only when the
+    /// session it was measured against is still the live one; a measurement of
+    /// a session that is over is published nowhere.
     private func refreshPendingState() async {
         unsyncedEntryIds = await repository.unsyncedEntryIds
-        blockedMutationCount = await repository.blockedMutationCount
-        retryableBlockedCount = await repository.retryableBlockedMutationCount
+        guard let measured = await repository.unsavedWrites() else { return }
+        blockedMutationCount = measured.unsaved
+        retryableBlockedCount = measured.retryable
     }
 
     /// Replace each entry's content with the text still queued for it, so what the
