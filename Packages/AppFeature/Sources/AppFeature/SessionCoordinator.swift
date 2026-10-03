@@ -565,11 +565,23 @@ final class SessionCoordinator {
     /// and with no account named there is nothing to write into and nobody to
     /// ask. Reads the same `activeMatchingScope` every other private
     /// dependency does, so it can never vend the previous account's graph.
+    ///
+    /// The inbox lives in THIS scope's own store (`graph.persistence`, opened
+    /// for its namespace under Application Support) under a key minted from
+    /// its account id, the id the account erasure is handed. The scope's
+    /// `keyValueStore` is the App Group suite, and is passed only as the
+    /// legacy store its old captures move out of.
     var activeCaptureDestination: CaptureImportDestination? {
-        guard let scope = activeMatchingScope, let graph = scope.graph else { return nil }
+        guard let scope = activeMatchingScope, let graph = scope.graph,
+              graph.persistence.matches(storageNamespace: scope.context.storageNamespace),
+              let inbox = ImportedCaptureInbox(
+                  accountStore: graph.persistence,
+                  accountID: scope.context.accountID,
+                  legacyStore: graph.keyValueStore
+              ) else { return nil }
         return CaptureImportDestination(
             fingerprint: AccountFingerprint.of(accountSubject: scope.context.accountID),
-            inbox: ImportedCaptureInbox(store: graph.keyValueStore),
+            inbox: inbox,
             permit: scope.permit
         )
     }

@@ -336,6 +336,57 @@ struct AccountErasureTests {
         #expect(receipt.failed == [.downloads])
         #expect(!receipt.isComplete)
     }
+
+    // MARK: - The imported-capture inbox (CL-099)
+
+    /// The inbox lives in the account's own store as an ``AccountScopedCache``
+    /// row, so ``AccountLocalStore/accountScopedCache`` is the claim that covers
+    /// it. Measured by re-reading the inbox after the production erasure,
+    /// keyed by the same id the erasure is handed.
+    @Test("account erasure re-reads the imported-capture inbox empty")
+    @MainActor
+    func erasureEmptiesTheImportedCaptureInbox() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespace = "account-erasure-captures"
+        let resources = try await DefaultAccountPersistenceLoader(accountsRoot: root)
+            .load(storageNamespace: namespace)
+        let suiteName = "test.erasure.captures.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let legacy = KeyValueStore(defaults: defaults, keyPrefix: "account.\(namespace).")
+        let inbox = try #require(ImportedCaptureInbox(
+            accountStore: resources, accountID: "account-a", legacyStore: legacy
+        ))
+        let held = ImportedCapture(
+            id: "erasure-capture",
+            kind: .text,
+            text: "a passage the reader kept",
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            importedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        #expect(inbox.insert(held) == .imported)
+
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let receipt = await LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [defaults]
+        ).eraseAccountData(accountID: "account-a")
+
+        #expect(receipt.erased.contains(.accountScopedCache))
+        let reread = try #require(ImportedCaptureInbox(
+            accountStore: resources, accountID: "account-a", legacyStore: legacy
+        ))
+        #expect(reread.storedIDs() == [])
+        #expect(reread.all().isEmpty)
+        let key = AccountScopedCache.key(userId: "account-a", name: ImportedCaptureInbox.storeKey)
+        #expect(try ModelContext(resources.controller.container).fetchCount(
+            FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
+        ) == 0)
+    }
 }
 
 // MARK: - Stub
