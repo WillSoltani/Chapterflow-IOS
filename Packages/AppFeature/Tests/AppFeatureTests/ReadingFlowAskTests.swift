@@ -4,6 +4,7 @@ import Foundation
 import Models
 import Persistence
 import ReaderFeature
+import SwiftUI
 import Testing
 @testable import AppFeature
 
@@ -396,5 +397,38 @@ struct ReadingFlowAskTests {
             try await Task.sleep(for: .milliseconds(100))
             #expect(quietControls.recommendedVariant == nil, "an unconfirmed recommendation shows a hint")
         }
+    }
+}
+
+// Chapter end → Reflect → save: the reflections part is ONE row of the chapter
+// sheet's `List`, and a `List` row whose buttons keep the automatic style fires
+// every one of them for a tap on any. Save then also ran Cancel, which closed the
+// composer before the save read it, and nothing was sent
+// (`SocialSurfacesJourneyTests.testChapterEndReflectSavesAndReadsBack`, red at the
+// wave base). The host hands the sheet a part whose buttons are borderless.
+@MainActor
+@Suite("Reading flow reflections part is a safe List row")
+struct ReadingFlowReflectionsRowTests {
+
+    /// Whether the reflected tree holds a value whose type name contains `name`.
+    private func contains(_ name: String, in value: Any, depth: Int = 0) -> Bool {
+        if String(reflecting: type(of: value)).contains(name) { return true }
+        guard depth < 40 else { return false }
+        return Mirror(reflecting: value).children.contains { contains(name, in: $0.value, depth: depth + 1) }
+    }
+
+    @Test("the host gives the chapter sheet a reflections part with borderless buttons, and no part when there is none")
+    func reflectionsPartButtonsAreHitTestedOneByOne() throws {
+        var built: [String] = []
+        let part: ReadingFlowView.ReflectionsPartBuilder = { bookId, chapterNumber, examples in
+            built.append("\(bookId):\(chapterNumber):\(examples.count)")
+            return AnyView(Text("part"))
+        }
+        let rowSafe = try #require(ReadingFlowView.reflectionsAsOneListRow(part))
+        let view = rowSafe("atomic-habits", 3, [])
+        #expect(built == ["atomic-habits:3:0"], "the part is built for the chapter it was asked for")
+        #expect(contains("BorderlessButtonStyle", in: view), "the part's buttons keep the automatic style inside the List row")
+        #expect(!contains("BorderlessButtonStyle", in: part("atomic-habits", 3, [])), "the probe would pass on any part")
+        #expect(ReadingFlowView.reflectionsAsOneListRow(nil) == nil, "a session without the part gets none")
     }
 }

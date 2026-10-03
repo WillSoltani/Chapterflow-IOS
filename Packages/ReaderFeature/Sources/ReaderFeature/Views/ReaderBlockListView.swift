@@ -83,8 +83,9 @@ struct ReaderBlockListView: View {
             }
         }
         .padding(.vertical, ReaderTopBlockProbe.columnTopInset)
-        .frame(maxWidth: 680)
-        .frame(maxWidth: .infinity)
+        // The design system's prose measure (CL-130): about 70 characters of
+        // `.body`, scaling with Dynamic Type, centred in a wider window.
+        .readableWidth()
     }
 
     /// One measured block row, and — for the last one, in the reader's own

@@ -44,6 +44,11 @@ public struct ReaderToolbar: View {
     /// `READER-SCROLL-STALL` was; the stall survived it and was fixed elsewhere.
     private var topIndexAtTapTime: Int { model.currentTopBlockIndex }
 
+    /// The depth and tone chips' minimum height: the 44 pt touch target
+    /// (AGENTS §14, NL-codex-reconcile-14). They were 36 pt, which the
+    /// accessibility matrix measured and routed as `undersized-target`.
+    static let chipMinHeight: CGFloat = 44
+
     public var body: some View {
         VStack(spacing: 0) {
             recommendedHint
@@ -265,7 +270,7 @@ public struct ReaderToolbar: View {
                     .font(.cfSubheadline)
                     .foregroundStyle(isSelected ? Color.white : Color.cfLabel)
             }
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: Self.chipMinHeight)
             .background(
                 RoundedRectangle(cornerRadius: .cfRadius8)
                     .fill(bgColor)
@@ -303,7 +308,7 @@ public struct ReaderToolbar: View {
             Text(model.displayName(for: tone))
                 .font(.cfSubheadline)
                 .foregroundStyle(isSelected ? Color.white : Color.cfLabel)
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .frame(maxWidth: .infinity, minHeight: Self.chipMinHeight)
                 .background(
                     RoundedRectangle(cornerRadius: .cfRadius8)
                         .fill(isSelected ? Color.cfAccent : Color.cfSecondaryFill)

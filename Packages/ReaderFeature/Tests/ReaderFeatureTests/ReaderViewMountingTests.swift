@@ -141,3 +141,166 @@ struct ReaderViewMountingTests {
         )
     }
 }
+
+// MARK: - Stage 4: loading, measure, chip targets, VoiceOver immersion
+
+/// CL-129, CL-130, NL-codex-reconcile-14 and CL-058, read from the views the
+/// reader really builds (the same Mirror walk as the suite above).
+@MainActor
+@Suite("Reader loading, measure, targets and VoiceOver actions")
+struct ReaderLoopSurfaceMountingTests {
+
+    private func firstView<T>(_ type: T.Type, in value: Any, depth: Int = 0) -> T? {
+        if let match = value as? T { return match }
+        guard depth < 32 else { return nil }
+        for child in Mirror(reflecting: value).children {
+            if let match = firstView(type, in: child.value, depth: depth + 1) { return match }
+        }
+        return nil
+    }
+
+    /// Whether any value in the reflected tree has a type whose name starts with `prefix`.
+    private func containsType(prefixed prefix: String, in value: Any, depth: Int = 0) -> Bool {
+        if String(describing: type(of: value)).hasPrefix(prefix) { return true }
+        guard depth < 32 else { return false }
+        return Mirror(reflecting: value).children.contains {
+            containsType(prefixed: prefix, in: $0.value, depth: depth + 1)
+        }
+    }
+
+    private func controlsModel(_ name: String) throws -> ReaderControlsModel {
+        let key = "test.reader.stage4.\(name)"
+        let defaults = try #require(UserDefaults(suiteName: key))
+        defaults.removePersistentDomain(forName: key)
+        return ReaderControlsModel(
+            chapter: previewChapterRaw,
+            bookId: "b-atomic-habits",
+            variantFamily: .emh,
+            preferences: AppPreferences(defaults: defaults),
+            store: KeyValueStore(defaults: defaults)
+        )
+    }
+
+    // MARK: N — the loading phase is a skeleton (CL-129)
+
+    @Test("the loading phase mounts ReaderSkeletonView and no ProgressView")
+    func loadingPhaseMountsTheSkeleton() throws {
+        let model = ReaderModel(
+            bookId: "b-atomic-habits",
+            chapterNumber: 1,
+            variantFamily: .emh,
+            repository: FakeReaderRepository(),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: "cf.test.mount.skeleton")),
+            isConnected: { true }
+        )
+        guard case .loading = model.phase else {
+            Issue.record("a reader that was never loaded is not in its loading phase")
+            return
+        }
+        let body = ReaderView(readerModel: model).body
+        #expect(firstView(ReaderSkeletonView.self, in: body) != nil, "the loading phase mounts no ReaderSkeletonView")
+        #expect(!containsType(prefixed: "ProgressView<", in: body), "a bare ProgressView is still the loading treatment")
+
+        let skeleton = ReaderSkeletonView().body
+        #expect(firstView(CFSkeleton.self, in: skeleton) != nil, "the skeleton is not built from CFSkeleton")
+        #expect(firstView(ReadableWidthModifier.self, in: skeleton) != nil, "the skeleton's bars are not at the column's measure")
+        #expect(!containsType(prefixed: "ProgressView<", in: skeleton))
+    }
+
+    // MARK: O — the column's measure is the design system's (CL-130)
+
+    @Test("the block column carries ReadableWidthModifier and no raw maxWidth number")
+    func blockColumnCarriesTheReadableMeasure() throws {
+        let list = ReaderBlockListView(
+            blocks: Array(ReaderContentBuilder().build(from: previewChapterEMH).prefix(3)),
+            appearance: .default
+        )
+        #expect(firstView(ReadableWidthModifier.self, in: list.body) != nil, "the block column has no readable measure")
+
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appending(path: "../../Sources/ReaderFeature/Views/ReaderBlockListView.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        #expect(!text.contains("maxWidth: 680"), "ReaderBlockListView still caps the column with a raw 680")
+        #expect(
+            text.range(of: #"maxWidth: *[0-9]"#, options: .regularExpression) == nil,
+            "ReaderBlockListView sets a raw numeric maxWidth instead of .readableWidth()"
+        )
+    }
+
+    // MARK: P — the chips are a 44 pt target (NL-codex-reconcile-14)
+
+    @Test("the depth and tone chips' minimum height is at least 44 pt")
+    func chipMinimumHeightIsATouchTarget() {
+        #expect(ReaderToolbar.chipMinHeight >= 44)
+    }
+
+    // MARK: Q — VoiceOver can do what the coordinate tap does (CL-058)
+
+    /// The accessibility attachment on the reading column — the `ModifiedContent`
+    /// whose content is the column (``ReaderScrollColumn``) and whose modifier is
+    /// SwiftUI's accessibility attachment. Nil when the column carries none.
+    private func readingColumnAttachment(in value: Any, depth: Int = 0) -> Any? {
+        let mirror = Mirror(reflecting: value)
+        if String(describing: type(of: value)).hasPrefix("ModifiedContent<"),
+           let modifier = mirror.children.first(where: { $0.label == "modifier" })?.value,
+           String(describing: type(of: modifier)) == "AccessibilityAttachmentModifier",
+           let content = mirror.children.first(where: { $0.label == "content" })?.value,
+           containsType(prefixed: "ReaderScrollColumn", in: content) {
+            return modifier
+        }
+        guard depth < 32 else { return nil }
+        for child in mirror.children {
+            if let found = readingColumnAttachment(in: child.value, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    /// The text of the reflected attachment, for reading its action names and value.
+    private func described(_ attachment: Any) -> String {
+        var out = ""
+        dump(attachment, to: &out, maxDepth: 40)
+        return out
+    }
+
+    /// The attachment on the column a fresh surface over `model` builds.
+    private func attachment(_ model: ReaderControlsModel) throws -> Any {
+        try #require(
+            readingColumnAttachment(in: ReaderControlSurface(model: model).body),
+            "the reading column carries no accessibility actions: VoiceOver cannot do what the tap does"
+        )
+    }
+
+    /// SwiftUI keeps an action's handler as a closure over a type it does not
+    /// export, so the test cannot call it through the view. It reads the view for
+    /// the two named actions and the state value instead, and calls the same
+    /// ``ReaderColumnAccessibilityAction/perform(on:)`` both handlers call.
+    @Test("the reading column offers named VoiceOver actions that flip immersion and the toolbar, and says the state")
+    func readingColumnOffersImmersionAndToolbarActions() throws {
+        let model = try controlsModel("Q")
+        let shown = described(try attachment(model))
+        #expect(shown.contains("key: \"Enter focus mode\""), "no 'Enter focus mode' action on the reading column")
+        #expect(shown.contains("key: \"Hide reader controls\""), "no 'Hide reader controls' action on the reading column")
+        #expect(shown.contains("\"Reader controls shown\""), "the column does not say the controls are showing")
+        #expect(shown.components(separatedBy: "AnyAccessibilityAction\n").count - 1 == 2, "the column offers exactly the two actions")
+
+        // Immersion: in, the toolbar goes with it, and the column offers the way out.
+        ReaderColumnAccessibilityAction.focusMode.perform(on: model)
+        #expect(model.isFocusModeActive)
+        #expect(!model.isToolbarVisible)
+        let immersed = described(try attachment(model))
+        #expect(immersed.contains("key: \"Exit focus mode\""))
+        #expect(immersed.contains("\"Focus mode on\""))
+        ReaderColumnAccessibilityAction.focusMode.perform(on: model)
+        #expect(!model.isFocusModeActive)
+        #expect(model.isToolbarVisible)
+
+        // The toolbar alone.
+        ReaderColumnAccessibilityAction.toolbar.perform(on: model)
+        #expect(!model.isToolbarVisible)
+        #expect(!model.isFocusModeActive)
+        let hidden = described(try attachment(model))
+        #expect(hidden.contains("key: \"Show reader controls\""))
+        #expect(hidden.contains("\"Reader controls hidden\""))
+    }
+}

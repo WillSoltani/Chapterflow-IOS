@@ -122,6 +122,17 @@ public struct ReaderControlSurface: View {
                         )
                     }
                 }
+                // The tap above is a coordinate (centre vs side band), which
+                // VoiceOver cannot aim. These are its named equivalents: the
+                // same two model methods, and the state they leave behind as
+                // the column's value (CL-058).
+                .accessibilityValue(readingChromeState)
+                .accessibilityAction(named: ReaderColumnAccessibilityAction.focusMode.name(for: model)) {
+                    performColumnAction(.focusMode)
+                }
+                .accessibilityAction(named: ReaderColumnAccessibilityAction.toolbar.name(for: model)) {
+                    performColumnAction(.toolbar)
+                }
 
             toolbarLayer
         }
@@ -342,6 +353,17 @@ public struct ReaderControlSurface: View {
         }
     }
 
+    /// What the reading column says about the chrome: immersion, or whether the
+    /// reader's controls are showing.
+    private var readingChromeState: Text {
+        if model.isFocusModeActive { return Text("Focus mode on") }
+        return model.isToolbarVisible ? Text("Reader controls shown") : Text("Reader controls hidden")
+    }
+
+    private func performColumnAction(_ action: ReaderColumnAccessibilityAction) {
+        withAnimation(ReaderMotion.chrome(reduceMotion: reduceMotion)) { action.perform(on: model) }
+    }
+
     // MARK: - Focus mode exit hint
 
     private var focusModeHint: some View {
@@ -360,5 +382,38 @@ public struct ReaderControlSurface: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Show reader controls")
         .accessibilityHint("Exits focus mode")
+    }
+}
+
+// MARK: - VoiceOver equivalents of the coordinate tap (CL-058)
+
+/// The reading column's named accessibility actions: what a centre tap and a
+/// side-band tap do (``ReaderTapAction``), offered to VoiceOver by name because
+/// a coordinate cannot be aimed with it. Each calls the model method the tap
+/// reaches; the names say what the action will do from the current state.
+enum ReaderColumnAccessibilityAction: CaseIterable {
+    /// Immersion in or out: `toggleFocusMode()`, which takes the toolbar with it.
+    case focusMode
+    /// The toolbar alone: `toggleToolbar()`.
+    case toolbar
+
+    @MainActor
+    func name(for model: ReaderControlsModel) -> Text {
+        switch self {
+        case .focusMode:
+            if model.isFocusModeActive { return Text("Exit focus mode") }
+            return Text("Enter focus mode")
+        case .toolbar:
+            if model.isToolbarVisible { return Text("Hide reader controls") }
+            return Text("Show reader controls")
+        }
+    }
+
+    @MainActor
+    func perform(on model: ReaderControlsModel) {
+        switch self {
+        case .focusMode: model.toggleFocusMode()
+        case .toolbar: model.toggleToolbar()
+        }
     }
 }

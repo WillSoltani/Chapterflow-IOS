@@ -64,17 +64,10 @@ public struct ReaderView: View {
 
     // MARK: - Loading
 
+    /// A skeleton of the block column, not a spinner (CL-129): the design spec
+    /// forbids a bare centred `ProgressView` for content that has a shape.
     private var loadingView: some View {
-        VStack(spacing: .cfSpacing16) {
-            ProgressView()
-                .scaleEffect(1.2)
-            Text("Loading chapter…")
-                .font(.cfBody)
-                .foregroundStyle(Color.cfSecondaryLabel)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.cfBackground)
-        .accessibilityLabel("Loading chapter")
+        ReaderSkeletonView()
     }
 
     // MARK: - Error

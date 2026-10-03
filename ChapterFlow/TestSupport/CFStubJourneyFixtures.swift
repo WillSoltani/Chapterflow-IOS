@@ -184,6 +184,169 @@ nonisolated enum CFStubJourneyFixtures {
     static let pairsPartnerHidden = """
     {"pair":{"PK":"BOOKUSER#uitest-user-123","SK":"PAIR#ACTIVE","entity":"BOOK_USER_PAIR","userId":"uitest-user-123","partnerId":"uitest-partner-456","pairedAt":"2026-09-01T10:00:00.000Z","status":"active","createdAt":"2026-09-01T10:00:00.000Z","updatedAt":"2026-09-01T10:00:00.000Z"},"partner":{"displayName":"Sam Rivera","currentStreak":null,"booksInProgress":null,"lastActiveDate":null,"visibility":{"showStreak":false,"showBooksFinished":false}}}
     """
+
+    // MARK: - Reader loop world (W3-READER-LOOP, `CF_STUB_READER_LOOP=1`)
+
+    /// The opt-in env var for the reader-loop journeys (`ReaderLoopJourneyTests`).
+    static let readerLoopKey = "CF_STUB_READER_LOOP"
+
+    /// The reader-loop world, by exact path (so `/chapters/2` never answers
+    /// `/chapters/2/quiz`): a reader who has passed chapter 1. Chapter 1 and 2 both
+    /// carry the progress `buildProgressAfterQuizPass` leaves
+    /// (`_lib/quiz-session.ts:297-327`: current and unlocked-through 2, chapter 1
+    /// completed), and `GET /book/me/progress` serves it in the deployed shape.
+    static func readerLoopBody(for path: String) -> String? {
+        switch path {
+        case "/book/books/b-atomic-habits/chapters/1": chapterOnePassed
+        case "/book/books/b-atomic-habits/chapters/2": chapterTwo
+        case "/book/me/progress": progressAfterPass
+        default: nil
+        }
+    }
+
+    /// Chapter 1's body with the post-pass progress envelope. Derived from
+    /// ``chapter`` so the content is the one every other journey reads; if that
+    /// envelope ever changes, this replaces nothing and Next stays locked, which
+    /// the journey reports.
+    static let chapterOnePassed: String = chapter.replacingOccurrences(
+        of: #""progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}"#,
+        with: #""progress":{"currentChapterNumber":2,"unlockedThroughChapterNumber":2,"completedChapters":[1]}"#
+    )
+
+    /// The title the manifest gives chapter 2 (``CFStubRoutes`` `bookManifest`).
+    static let chapterTwoTitle = "How Habits Shape Your Identity"
+
+    /// `GET /book/books/{bookId}/chapters/2` in the DEPLOYED shape:
+    /// `books/[bookId]/chapters/[chapterNumber]/route.ts:59-83` (backend-ref
+    /// `ef6f6a7ee`) sends `content` (the active variant) beside `contentVariants`,
+    /// and a `progress` projected to exactly `currentChapterNumber`,
+    /// `unlockedThroughChapterNumber` and `completedChapters`.
+    static var chapterTwo: String {
+        let medium = """
+        {"chapterBreakdown":\(tone(identityBreakdown)),"keyTakeaways":[{"point":\(tone("Identity journey takeaway one: behaviour follows identity."))},{"point":\(tone("Identity journey takeaway two: every action is a vote."))}],"oneMinuteRecap":\(tone("Identity journey recap: decide who you are.")),"activationPrompt":\(tone("Identity journey activation: name the person you want to be.")),"selfCheckPrompts":[\(tone("Identity journey self-check one."))],"reflectionPrompts":[\(tone("Identity journey reflection one."))]}
+        """
+        return """
+        {"chapter":{"chapterId":"ch-ah-2","number":2,"title":"\(chapterTwoTitle)","readingTimeMinutes":18,"activeVariant":"medium","availableVariants":["easy","medium","hard"],"content":\(medium),"contentVariants":{"medium":\(medium)},"examples":[],"implementationPlan":null,"reviewCards":[],"keyTakeawayCard":null,"v21Extras":null},"progress":{"currentChapterNumber":2,"unlockedThroughChapterNumber":2,"completedChapters":[1]}}
+        """
+    }
+
+    /// Chapter 2's opening paragraph — in no other fixture.
+    static let identityBreakdown = "Identity journey paragraph: lasting change starts with who you believe you are."
+
+    /// `GET /book/me/progress` in the DEPLOYED shape, `me/progress/route.ts:40-53`
+    /// (`summary` from `_lib/progress-repo.ts:458` `summarizeProgress`).
+    static let progressAfterPass = """
+    {"summary":{"booksStarted":1,"booksCompleted":0,"chaptersCompleted":1,"averageBestScore":100,"plan":"FREE","freeBookSlots":2,"unlockedBooksCount":1},"books":[{"bookId":"b-atomic-habits","pinnedBookVersion":3,"currentChapterNumber":2,"unlockedThroughChapterNumber":2,"completedChapters":[1],"bestScoreByChapter":{"1":100},"lastOpenedAt":"2026-10-01T12:00:00.000Z","lastActiveAt":"2026-10-01T12:00:00.000Z","updatedAt":"2026-10-01T12:00:00.000Z"}]}
+    """
+
+    // MARK: - Social surfaces world (carried from W2-SOCIAL-SURFACES, `CF_STUB_SOCIAL_SURFACES=1`)
+
+    /// The opt-in env var for `SocialSurfacesJourneyTests` (invariants 35-36).
+    static let socialSurfacesKey = "CF_STUB_SOCIAL_SURFACES"
+
+    /// The partner of the one active pair, and the profile it opens.
+    static let socialPartnerId = "uitest-partner-789"
+    static let socialPartnerName = "Riley Chen"
+
+    /// `GET /book/me/pairs` with one active pair whose partner shares both
+    /// figures, in the V1-02 shape ``pairsPartnerHidden`` documents
+    /// (`{pair, partner}`, `_lib/pair-partner-core.ts` `buildPairPartnerSummary`).
+    static let pairsSocialSurfaces = """
+    {"pair":{"PK":"BOOKUSER#uitest-user-123","SK":"PAIR#ACTIVE","entity":"BOOK_USER_PAIR","userId":"uitest-user-123","partnerId":"\(socialPartnerId)","pairedAt":"2026-09-01T10:00:00.000Z","status":"active","createdAt":"2026-09-01T10:00:00.000Z","updatedAt":"2026-09-01T10:00:00.000Z"},"partner":{"displayName":"\(socialPartnerName)","currentStreak":5,"booksInProgress":2,"lastActiveDate":"2026-09-30","visibility":{"showStreak":true,"showBooksFinished":true}}}
+    """
+
+    /// `GET /book/users/{userId}/profile` 200, the W1-BE-PROFILE-PREFS shape
+    /// (`PLAN/state/waves/packages/W1-BE-PROFILE-PREFS.md`, "Contracts";
+    /// backend branch `w1/be-profile-prefs`, not deployed until W8), with a
+    /// non-null `displayName`. `badgeCount` is a figure only the profile shows.
+    static let partnerPublicProfile = """
+    {"profile":{"userId":"\(socialPartnerId)","displayName":"\(socialPartnerName)","avatarUrl":null,"avatarEmoji":null,"tier":"analyst","currentStreak":5,"booksFinished":2,"equippedFrame":null,"equippedTheme":null,"badgeCount":3,"joinedAt":"2026-01-01T00:00:00.000Z"}}
+    """
+
+    /// The one example the reflections part offers a composer for.
+    static let socialExampleId = "ex-journey-cue"
+    static let socialExampleTitle = "Journey example: the morning cue"
+
+    /// Chapter 1 with one example that carries an `exampleId` (the shared
+    /// ``chapter`` has `"examples":[]`). Same content otherwise.
+    static let chapterWithExamples: String = chapter.replacingOccurrences(
+        of: #""examples":[]"#,
+        with: #""examples":[{"exampleId":"\#(socialExampleId)","title":"\#(socialExampleTitle)","scenario":\#(tone("Journey example scenario: the book waits on the pillow every morning.")),"whatToDo":["Put the book where the day starts."],"whyItMatters":\#(tone("An obvious cue lets the habit start itself.")),"contexts":["personal"],"category":"personal"}]"#
+    )
+
+    /// What the reflect journey types. The stub cannot read a request body
+    /// (`CFStubRoutes.response(for:method:)` takes none), so the read-back serves
+    /// exactly this text, and the journey types exactly this text.
+    static let socialReflectionText = "Journey reflection: I read one page with my morning coffee."
+
+    /// One stored reflection, the W1-BE-NOTEBOOK `reflections.get` item shape
+    /// (`PLAN/state/waves/packages/W1-BE-NOTEBOOK.md`, as quoted in
+    /// W2-SOCIAL-SURFACES.md "Contracts"; backend branch `w1/be-notebook`).
+    private static func storedReflection(chapter: Int) -> String {
+        #"{"reflectionId":"b-atomic-habits:\#(chapter):\#(socialExampleId)","bookId":"b-atomic-habits","chapterN":\#(chapter),"exampleId":"\#(socialExampleId)","text":"\#(socialReflectionText)","createdAt":"2026-10-01T12:00:00.000Z","updatedAt":"2026-10-01T12:00:00.000Z","feedbackText":null}"#
+    }
+
+    /// `POST /book/me/reflections/{bookId}/{n}`: the deployed keys
+    /// (`me/reflections/[bookId]/[chapterNumber]/route.ts:136-142`; `amount` is
+    /// `INSIGHT_POINTS_AMOUNTS.reflectionSubmitted`, 5) plus W1-BE-NOTEBOOK's
+    /// `reflection`, the stored item.
+    static func reflectionPosted(chapter: Int) -> String {
+        #"{"awarded":true,"amount":5,"alreadyClaimed":false,"reason":null,"balance":125,"reflection":"# + storedReflection(chapter: chapter) + "}"
+    }
+
+    /// `GET /book/me/reflections/{bookId}/{n}` once this launch's `POST` was answered.
+    static func reflectionsAfterSave(chapter: Int) -> String {
+        #"{"reflections":["# + storedReflection(chapter: chapter) + "]}"
+    }
+}
+
+// MARK: - W2-SURFACES engagement bodies
+
+/// Moved here unchanged from `CFStubRoutes.swift` (W3-READER-LOOP) so that file
+/// stays under swiftlint's 600-line limit; the route rows still name them.
+nonisolated extension CFStubRoutes {
+    /// `GET /book/me/shop` — `me/shop/route.ts:57-94` (`type` from `personalization-catalog.ts:6`).
+    static let engagementShop = #"{"items":[{"id":"obsidian","name":"Obsidian","description":"Pure black tones with subtle geometric patterns.","type":"theme","ipCost":400,"tierGate":null,"meetsTierGate":true,"affordable":false},{"id":"frame-analyst","name":"Analyst Frame","description":"A frame for analysts.","type":"frame","ipCost":150,"tierGate":"analyst","meetsTierGate":false,"affordable":false}],"giftAFriend":{"id":"gift_friend_pro_week","name":"Gift a Friend 1 Week Pro","description":"Give a friend a free week of Pro access.","ipCost":800,"repeatable":true,"availableToAll":true,"affordable":false},"balance":120,"currentTier":"reader"}"#
+
+    static let engagementJourneyDefinition = ##""journeyId":"j-habits","title":"Habits That Stick","description":"Build habits that last.","category":"productivity","difficulty":"beginner","estimatedWeeks":4,"badge":{"badgeId":"journey-habits","name":"Habit Architect","icon":"repeat"},"bonusIP":300,"coverGradient":["#2D6A4F","#1B4332"]"##
+
+    /// `GET /book/books/journeys` — `books/journeys/route.ts:13-27` (definitions, no `progress` until started).
+    static var engagementJourneys: String {
+        #"{"journeys":[{"# + engagementJourneyDefinition + #","books":[{"bookId":"b-atomic-habits","order":1,"reason":"Start with the system."}]}]}"#
+    }
+
+    /// `GET /book/me/journeys/{id}` — `me/journeys/[journeyId]/route.ts:15-61`; not started, so no `progress`.
+    static var engagementJourneyDetail: String {
+        #"{"journey":{"# + engagementJourneyDefinition + #","books":[{"bookId":"b-atomic-habits","order":1,"reason":"Start with the system.","title":"Atomic Habits","author":"James Clear","coverImage":null,"category":"Productivity","completed":false}]}}"#
+    }
+
+    /// `POST /book/me/journeys/{id}/start` — `start/route.ts:39-40`: the flat progress item.
+    static let engagementJourneyStart = #"{"journey":{"userId":"uitest-user-123","journeyId":"j-habits","startedAt":"2026-09-26T12:00:00.000Z","currentBookIndex":0,"completedBookIds":[],"completedAt":null,"createdAt":"2026-09-26T12:00:00.000Z","updatedAt":"2026-09-26T12:00:00.000Z"},"started":true}"#
+
+    /// `GET /book/events/active` — `events/active/route.ts:16-43`, `_lib/types.ts:1059-1070`; not joined.
+    static let engagementActiveEvent = #"{"events":[{"eventId":"autumn-sprint","title":"Autumn Sprint","description":"Read ten chapters before the leaves fall.","startDate":"2026-09-15T00:00:00.000Z","endDate":"2099-10-15T00:00:00.000Z","books":["b-atomic-habits"],"dailyChapterTarget":2,"targetChapters":10,"badge":{"badgeId":"event-autumn","name":"Autumn Reader","icon":"leaf"},"bonusIP":200}]}"#
+
+    static let engagementParticipation = #"{"userId":"uitest-user-123","eventId":"autumn-sprint","joinedAt":"2026-09-26T12:00:00.000Z","dailyProgress":{},"totalChaptersCompleted":0,"completed":false,"completedAt":null,"badgeAwarded":false,"ipBonusAwarded":false,"createdAt":"2026-09-26T12:00:00.000Z","updatedAt":"2026-09-26T12:00:00.000Z"}"#
+
+    /// `POST /book/me/events/{id}/join` — `join/route.ts:13-42` (`types.ts:1079-1091`).
+    static var engagementEventJoin: String { #"{"participation":"# + engagementParticipation + #","isNew":true}"# }
+
+    /// `GET /book/me/events/{id}/progress` — `progress/route.ts:12-25`.
+    static var engagementEventProgress: String { #"{"progress":"# + engagementParticipation + "}" }
+
+    static let engagementCommitment = #"{"userId":"uitest-user-123","commitmentId":"c-ah-2","bookId":"b-atomic-habits","chapterNumber":2,"ifThenPlan":"If I pour my coffee, then I read one page.","commitDate":"2026-09-25T12:00:00.000Z","followUpDate":"2099-09-28T12:00:00.000Z","followUpDays":3,"status":"active","followThroughReflection":null,"followThroughSubmittedAt":null,"ipAwarded":0,"notificationSentAt":null,"createdAt":"2026-09-25T12:00:00.000Z","updatedAt":"2026-09-25T12:00:00.000Z"}"#
+
+    /// `GET /book/me/commitments` — `me/commitments/route.ts:83-97` (`_lib/types.ts:821-838`): one, for chapter 2.
+    static var engagementCommitments: String { #"{"commitments":["# + engagementCommitment + "]}" }
+
+    /// `POST /book/me/commitments` — `route.ts:79`.
+    static var engagementCommitmentCreated: String { #"{"commitment":"# + engagementCommitment + #","created":true}"# }
+
+    /// `GET /book/me/books/{id}/chapters/{n}/scenarios` — `scenarios/route.ts:121-146`.
+    static let engagementScenarios = #"{"approvedScenarios":[{"id":"community-sub-7","title":"Two-minute start","scope":"work","scenario":"Before opening email I set a two-minute timer and start the report.","whatToDo":"Start the hardest task for two minutes.","whyItMatters":"Starting is the habit; the rest follows."}],"mySubmissions":[{"submissionId":"sub-1","title":"Shoes by the door","scenario":"I leave my running shoes by the door every night so the morning run starts itself.","whatToDo":"Make the cue obvious the night before.","whyItMatters":"Environment beats motivation.","scope":"personal","status":"approved","createdAt":"2026-09-20T10:00:00.000Z","reviewedAt":"2026-09-20T10:05:00.000Z"}],"points":120}"#
+
+    /// `POST /book/moderation/reports` — W0-BE-MODERATION `moderation/reports/route.ts:20-30` (201 there).
+    static let engagementReportReceived = #"{"reportId":"r-stub-1","status":"received"}"#
 }
 // swiftlint:enable line_length
 #endif

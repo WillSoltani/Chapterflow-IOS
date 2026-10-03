@@ -174,7 +174,11 @@ struct ReadingFlowView: View {
                 )
             case .apply(let request):
                 if let chapterApply {
-                    ChapterApplyHostView(request: request, entry: chapterApply, reflections: reflections)
+                    ChapterApplyHostView(
+                        request: request,
+                        entry: chapterApply,
+                        reflections: Self.reflectionsAsOneListRow(reflections)
+                    )
                 }
             case .ask(let ask):
                 AskTheBookSheet(model: ask.model)
@@ -215,6 +219,27 @@ struct ReadingFlowView: View {
             )
         }
     }
+
+    /// The reflections part, made safe to be ONE row of the chapter sheet's `List`.
+    ///
+    /// The sheet hosts the whole part in a single `List` row, and the part holds
+    /// several buttons (Write a reflection, Cancel, Save reflection, Try again).
+    /// A `List` row whose buttons keep the automatic style answers a tap on any
+    /// of them by firing them all: Save also ran Cancel, which closed the composer
+    /// before the save read it, so nothing was ever sent (found by
+    /// `SocialSurfacesJourneyTests.testChapterEndReflectSavesAndReadsBack`, and
+    /// reproduced at the wave base). Borderless buttons are hit-tested one by one.
+    static func reflectionsAsOneListRow(_ reflections: ReflectionsPartBuilder?) -> ReflectionsPartBuilder? {
+        guard let build = reflections else { return nil }
+        let rowSafe: ReflectionsPartBuilder = { bookId, chapterNumber, examples in
+            let part: AnyView = build(bookId, chapterNumber, examples)
+            return AnyView(part.buttonStyle(.borderless))
+        }
+        return rowSafe
+    }
+
+    /// The chapter sheet's reflections-part builder type (`SessionCoordinator.socialReflectionsPartBuilder`).
+    typealias ReflectionsPartBuilder = @MainActor (_ bookId: String, _ chapterNumber: Int, _ examples: [ResolvedExample]) -> AnyView
 
     // MARK: - Wiring
 
