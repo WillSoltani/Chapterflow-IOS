@@ -286,9 +286,9 @@ final class SessionPrivateGraph {
             isConnected: { [reachability] in reachability.isConnectedSync }
         )
         notebookRepository = NotebookRepository(
-            apiClient: client,
-            accountId: context.accountID,
-            modelContainer: container
+            apiClient: client, accountId: context.accountID, modelContainer: container,
+            outbox: .syncEngine(syncEngine, accountID: context.accountID), workPermit: permit,
+            isConnected: { [reachability] in reachability.isConnectedSync }
         )
         engagementRepository = EngagementRepository(
             apiClient: client,

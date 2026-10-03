@@ -43,6 +43,7 @@ enum CFAppLaunchSupport {
             // configuration, intercepting all requests on URLSession.shared and
             // any session created from the default configuration (including Amplify).
             URLProtocol.registerClass(CFStubURLProtocol.self)
+            URLProtocol.registerClass(CFStubNotebookURLProtocol.self) // last registered is consulted first
         }
 
         resetHermeticAccountStateIfRequested(environment: env)
