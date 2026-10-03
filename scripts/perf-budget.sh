@@ -42,6 +42,7 @@ BUDGET_SUITES=(
     "Packages/LibraryFeature:PerfBudgetTests|PerfBudgetMemoryTests|DownloadStorageTotalTests"
     "Packages/SettingsFeature:SettingsPerfBudgetTests"
     "Packages/ReaderFeature:ReaderPerfBudgetTests"
+    "Packages/ReaderFeature:AnnotationLoadBudgetTests"
 )
 
 # Every gate needs a bound that FAILS rather than hangs. A budget suite that
