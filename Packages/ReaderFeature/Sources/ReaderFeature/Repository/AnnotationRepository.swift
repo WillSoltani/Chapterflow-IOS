@@ -32,4 +32,8 @@ public protocol AnnotationRepository: AnyObject {
 
     /// Stages a durable local delete; server-confirmed removal is owned by SyncEngine.
     func deleteAnnotation(_ annotation: LocalAnnotation) async throws
+
+    /// Changes the colour of this one existing highlight in place: the row is
+    /// updated and at most one update reaches the server. Never a second create.
+    func recolourHighlight(_ annotation: LocalAnnotation, to color: HighlightColor) async throws
 }

@@ -331,7 +331,8 @@ actor SyncStore {
         mutationId: String,
         userId: String,
         serverEntryId: String,
-        localAnnotationId: String?
+        localAnnotationId: String?,
+        sentHighlight: HighlightWritePayload? = nil
     ) throws {
         try Task.checkCancellation()
         guard !serverEntryId.isEmpty else {
@@ -341,7 +342,8 @@ actor SyncStore {
             try stageAnnotationCreateReconciliation(
                 localAnnotationId: localAnnotationId,
                 serverEntryId: serverEntryId,
-                userId: userId
+                userId: userId,
+                sentHighlight: sentHighlight
             )
         }
         try Task.checkCancellation()
@@ -376,7 +378,8 @@ actor SyncStore {
     private func stageAnnotationCreateReconciliation(
         localAnnotationId: String,
         serverEntryId: String,
-        userId: String
+        userId: String,
+        sentHighlight: HighlightWritePayload?
     ) throws {
         guard let annotation = try fetchAnnotation(annotationId: localAnnotationId) else {
             throw AnnotationReconciliationFailure.missingLocalAnnotation
@@ -409,6 +412,10 @@ actor SyncStore {
             }
         }
 
+        let recolour = try annotation.syncStatus == .pendingDelete ? nil : stagedRecolour(
+            of: annotation, sent: sentHighlight, serverEntryId: serverEntryId, userId: userId
+        )
+
         try Task.checkCancellation()
         annotation.serverEntryId = serverEntryId
         if annotation.syncStatus != .pendingDelete {
@@ -417,6 +424,34 @@ actor SyncStore {
         if let deleteMutation {
             modelContext.insert(deleteMutation)
         }
+        if let recolour {
+            modelContext.insert(recolour)
+        }
+    }
+
+    /// The one recolour owed after a create the reader recoloured while it was
+    /// on the wire (CL-015): the server holds the colour that was SENT, the row
+    /// holds the colour the reader now sees, so one `PATCH` keyed by the server's
+    /// id is journaled behind the create. `nil` when they agree. Its fixed id
+    /// makes a repeated reconciliation journal it once.
+    private func stagedRecolour(
+        of annotation: LocalAnnotation,
+        sent: HighlightWritePayload?,
+        serverEntryId: String,
+        userId: String
+    ) throws -> PendingMutation? {
+        guard let sent, annotation.type == "highlight",
+              let current = annotation.colorRaw, current != sent.color else { return nil }
+        let mutationID = AnnotationMutationID.update(
+            localAnnotationId: annotation.annotationId, revision: "after-create"
+        )
+        guard try fetchMutation(mutationId: mutationID) == nil else { return nil }
+        return try PendingMutation.make(
+            mutationId: mutationID,
+            userId: userId,
+            kind: .highlightWrite,
+            payload: sent.recoloured(current, entryId: serverEntryId)
+        )
     }
 
     /// Removes a hidden local tombstone only after DELETE has succeeded.
@@ -521,76 +556,6 @@ actor SyncStore {
         } catch {
             modelContext.rollback()
             throw error
-        }
-    }
-}
-
-// MARK: - Chapter number resolver
-
-/// Resolves a reader annotation's integer chapter number from the account's
-/// OWN cache — never by parsing the opaque `chapterId` string. Sources, in order:
-/// 1. `CachedChapter` rows of (`userId`, `bookId`), which `LiveReaderRepository`
-///    writes when a chapter is read: the row's `number` column, for the row whose
-///    `dataJSON` (an encoded `Chapter`) names this `chapterId`;
-/// 2. the `CachedManifest` of (`userId`, `bookId`), written by the download path:
-///    `chapters[].chapterId → number`.
-///
-/// `nil` when neither names the chapter or the cache disagrees with itself (two
-/// numbers for one id): unknown, never guessed. Public so the reader producer
-/// (ReaderFeature depends on this package) journals it in its annotation's save.
-public enum NotebookChapterNumberResolver {
-
-    public static func chapterNumber(
-        userId: String,
-        bookId: String,
-        chapterId: String,
-        in context: ModelContext
-    ) throws -> Int? {
-        guard !userId.isEmpty, !bookId.isEmpty, !chapterId.isEmpty else { return nil }
-        // The id as the encoder writes it (escapes included), to skip decoding
-        // chapter blobs that cannot name it; a match is still confirmed by decode.
-        guard let needle = String(bytes: try JSONEncoder().encode(chapterId), encoding: .utf8) else { return nil }
-        let chapters = try context.fetch(FetchDescriptor<CachedChapter>(
-            predicate: #Predicate { $0.userId == userId && $0.bookId == bookId }
-        ))
-        let fromChapters = Set(chapters.compactMap { row -> Int? in
-            guard row.dataJSON.contains(needle),
-                  let probe = try? JSONDecoder().decode(ChapterIdentityProbe.self, from: Data(row.dataJSON.utf8)),
-                  probe.identity == chapterId else { return nil }
-            return row.number
-        })
-        if !fromChapters.isEmpty { return fromChapters.count == 1 ? fromChapters.first : nil }
-
-        let rowId = CachedManifest.makeRowId(userId: userId, bookId: bookId)
-        var manifestDescriptor = FetchDescriptor<CachedManifest>(predicate: #Predicate { $0.rowId == rowId })
-        manifestDescriptor.fetchLimit = 1
-        guard let manifest = try context.fetch(manifestDescriptor).first,
-              manifest.userId == userId,
-              let probe = try? JSONDecoder().decode(ManifestChaptersProbe.self, from: Data(manifest.dataJSON.utf8))
-        else { return nil }
-        let fromManifest = Set(probe.chapters.compactMap { $0.identity == chapterId ? $0.number : nil })
-        return fromManifest.count == 1 ? fromManifest.first : nil
-    }
-
-    private struct ChapterIdentityProbe: Decodable {
-        let chapterId: String?, id: String?, number: Int?
-        var identity: String? { chapterId ?? id }
-    }
-
-    private struct ManifestChaptersProbe: Decodable {
-        let chapters: [ChapterIdentityProbe]
-
-        private enum CodingKeys: String, CodingKey { case chapters }
-
-        init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            // One malformed chapter entry must not hide the others.
-            chapters = (try c.decode([Lossy].self, forKey: .chapters)).compactMap(\.value)
-        }
-
-        private struct Lossy: Decodable {
-            let value: ChapterIdentityProbe?
-            init(from decoder: any Decoder) throws { value = try? ChapterIdentityProbe(from: decoder) }
         }
     }
 }

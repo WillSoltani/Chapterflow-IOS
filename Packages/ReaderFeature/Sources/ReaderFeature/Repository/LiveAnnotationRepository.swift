@@ -17,6 +17,7 @@ public final class LiveAnnotationRepository: AnnotationRepository {
     private let accountID: String
     private let triggerSync: @Sendable () async -> Void
     private let workPermit: SessionWorkPermit
+    private let chapterResolver: AnnotationChapterResolver
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "AnnotationRepo")
     private var didInspectLegacyUploads = false
 
@@ -31,6 +32,7 @@ public final class LiveAnnotationRepository: AnnotationRepository {
         self.accountID = accountID
         self.triggerSync = triggerSync
         self.workPermit = workPermit
+        self.chapterResolver = AnnotationChapterResolver(accountID: accountID)
     }
 
     public func loadAnnotations(bookId: String, chapterId: String) async throws -> [LocalAnnotation] {
@@ -75,7 +77,8 @@ public final class LiveAnnotationRepository: AnnotationRepository {
             startChar: anchor.startChar,
             endChar: anchor.endChar,
             snippet: anchor.snippet,
-            color: color.rawValue
+            color: color.rawValue,
+            chapterNumber: chapterNumber(bookId: bookId, chapterId: chapterId)
         )
         try persistCreate(annotation, payload: .highlight(payload), ticket: ticket)
         await triggerSync()
@@ -106,7 +109,8 @@ public final class LiveAnnotationRepository: AnnotationRepository {
             type: "note",
             content: content,
             quote: anchor?.snippet,
-            anchor: anchor.map(NotebookAnchorPayload.init)
+            anchor: anchor.map(NotebookAnchorPayload.init),
+            chapterNumber: chapterNumber(bookId: bookId, chapterId: chapterId)
         )
         try persistCreate(annotation, payload: .notebook(payload), ticket: ticket)
         await triggerSync()
@@ -142,7 +146,8 @@ public final class LiveAnnotationRepository: AnnotationRepository {
             localAnnotationId: annotation.annotationId,
             bookId: bookId,
             chapterId: chapterId,
-            type: "bookmark"
+            type: "bookmark",
+            chapterNumber: chapterNumber(bookId: bookId, chapterId: chapterId)
         )
         try persistCreate(annotation, payload: .notebook(payload), ticket: ticket)
         await triggerSync()
@@ -152,9 +157,71 @@ public final class LiveAnnotationRepository: AnnotationRepository {
     public func deleteAnnotation(_ annotation: LocalAnnotation) async throws {
         try await prepareForOperation()
         let ticket = try workPermit.begin()
-        if try stageDelete(annotation, ticket: ticket) {
+        if try stageDelete(refreshed(annotation), ticket: ticket) {
             await triggerSync()
         }
+    }
+
+    /// Changes the colour of this ONE highlight row (CL-015); never a second
+    /// create. The same three cases as ``stageDelete(_:ticket:)``:
+    /// - confirmed (server id known): one `PATCH` keyed by that id is journaled;
+    /// - create never sent: the pending create is rewritten to carry the colour;
+    /// - create on the wire: only the row changes, and SyncEngine journals one
+    ///   `PATCH` behind the create when the server's id arrives (it compares the
+    ///   colour it SENT with the row's).
+    /// The row's colour and its journal change in one save.
+    public func recolourHighlight(_ highlight: LocalAnnotation, to color: HighlightColor) async throws {
+        try await prepareForOperation()
+        let ticket = try workPermit.begin()
+        let annotation = try refreshed(highlight)
+        guard annotation.type == "highlight", !annotation.isPendingDeletion else {
+            throw AnnotationJournalFailure.notARecolourableHighlight
+        }
+        guard annotation.colorRaw != color.rawValue else { return }
+        let createID = AnnotationMutationID.create(localAnnotationId: annotation.annotationId)
+        let create = try fetchMutation(mutationID: createID)
+        let createPayload = try create.map { try $0.decodePayload(as: HighlightWritePayload.self) }
+
+        var update: PendingMutation?
+        var rewrittenCreate: String?
+        if let serverEntryID = annotation.serverEntryId {
+            guard let base = createPayload ?? annotation.highlightPayload() else {
+                throw AnnotationJournalFailure.notARecolourableHighlight
+            }
+            update = try PendingMutation.make(
+                mutationId: AnnotationMutationID.update(localAnnotationId: annotation.annotationId),
+                userId: accountID,
+                kind: .highlightWrite,
+                payload: base.recoloured(color.rawValue, entryId: serverEntryID)
+            )
+        } else if let create, let createPayload, create.attemptCount == 0,
+                  create.status != .inflight, create.status != .failed {
+            let data = try JSONEncoder().encode(createPayload.recoloured(color.rawValue, entryId: nil))
+            rewrittenCreate = String(bytes: data, encoding: .utf8)
+        } else if create == nil {
+            throw AnnotationJournalFailure.missingServerEntryID
+        }
+
+        try commitContext(ticket: ticket) {
+            annotation.colorRaw = color.rawValue
+            if let rewrittenCreate, let create { create.payloadJSON = rewrittenCreate }
+            if let update { context.insert(update) }
+        }
+        if update != nil { await triggerSync() }
+    }
+
+    /// The row as the store holds it NOW. A row the reader is holding was read
+    /// before SyncEngine (another context) recorded its server id: deciding on
+    /// that copy would treat a confirmed create as never sent — a recolour or
+    /// delete that never reaches the server. Re-fetching refreshes it.
+    private func refreshed(_ annotation: LocalAnnotation) throws -> LocalAnnotation {
+        try fetchAnnotation(annotationID: annotation.annotationId) ?? annotation
+    }
+
+    /// The highlight's chapter number from this account's cache, read with the
+    /// context the create is committed through; `nil` holds the create.
+    private func chapterNumber(bookId: String, chapterId: String) -> Int? {
+        chapterResolver.chapterNumber(bookId: bookId, chapterId: chapterId, in: context)
     }
 
     private func persistCreate(
@@ -390,6 +457,7 @@ public final class LiveAnnotationRepository: AnnotationRepository {
 private enum AnnotationJournalFailure: Error {
     case missingServerEntryID
     case mutationIdentityCollision
+    case notARecolourableHighlight
 }
 
 private struct LegacyMigrationDiagnostics {
@@ -401,101 +469,6 @@ private struct LegacyMigrationDiagnostics {
 private struct LegacyMigrationAction {
     let upload: PendingAnnotationUpload
     let mutation: PendingMutation?
-}
-
-private enum AnnotationCreatePayload {
-    case notebook(NotebookWritePayload)
-    case highlight(HighlightWritePayload)
-
-    init?(request: LegacyAnnotationUploadRequest, annotation: LocalAnnotation) {
-        switch request.type {
-        case "highlight":
-            guard let anchor = request.anchor, let color = request.color else { return nil }
-            self = .highlight(HighlightWritePayload(
-                localAnnotationId: annotation.annotationId,
-                bookId: request.bookId,
-                chapterId: request.chapterId,
-                variantKey: anchor.variantKey,
-                toneKey: anchor.toneKey,
-                blockIndex: anchor.blockIndex,
-                blockType: anchor.blockType,
-                startChar: anchor.startChar,
-                endChar: anchor.endChar,
-                snippet: anchor.snippet,
-                color: color
-            ))
-        case "note", "bookmark":
-            self = .notebook(NotebookWritePayload(
-                localAnnotationId: annotation.annotationId,
-                bookId: request.bookId,
-                chapterId: request.chapterId,
-                type: request.type,
-                content: request.content,
-                quote: request.quote,
-                color: request.color,
-                anchor: request.anchor.map(NotebookAnchorPayload.init)
-            ))
-        default:
-            return nil
-        }
-    }
-
-    func makeMutation(mutationID: String, accountID: String) throws -> PendingMutation {
-        switch self {
-        case .notebook(let payload):
-            return try PendingMutation.make(
-                mutationId: mutationID,
-                userId: accountID,
-                kind: .notebookWrite,
-                payload: payload
-            )
-        case .highlight(let payload):
-            return try PendingMutation.make(
-                mutationId: mutationID,
-                userId: accountID,
-                kind: .highlightWrite,
-                payload: payload
-            )
-        }
-    }
-
-    func matches(_ mutation: PendingMutation, accountID: String) -> Bool {
-        guard mutation.userId == accountID else { return false }
-        switch self {
-        case .notebook(let payload):
-            return mutation.kind == .notebookWrite
-                && (try? mutation.decodePayload(as: NotebookWritePayload.self)) == payload
-        case .highlight(let payload):
-            return mutation.kind == .highlightWrite
-                && (try? mutation.decodePayload(as: HighlightWritePayload.self)) == payload
-        }
-    }
-}
-
-private extension NotebookAnchorPayload {
-    init(_ anchor: AnnotationAnchor) {
-        self.init(
-            variantKey: anchor.variantKey,
-            toneKey: anchor.toneKey,
-            blockIndex: anchor.blockIndex,
-            blockType: anchor.blockType,
-            startChar: anchor.startChar,
-            endChar: anchor.endChar,
-            snippet: anchor.snippet
-        )
-    }
-
-    init(_ anchor: LegacyAnnotationUploadRequest.Anchor) {
-        self.init(
-            variantKey: anchor.variantKey,
-            toneKey: anchor.toneKey,
-            blockIndex: anchor.blockIndex,
-            blockType: anchor.blockType,
-            startChar: anchor.startChar,
-            endChar: anchor.endChar,
-            snippet: anchor.snippet
-        )
-    }
 }
 
 extension LegacyAnnotationUploadRequest {

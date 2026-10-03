@@ -182,7 +182,8 @@ extension SyncEngine {
     private func sendCreate(
         _ request: NotebookEntryRequest,
         snapshot: SyncMutationSnapshot,
-        localAnnotationId: String?
+        localAnnotationId: String?,
+        sentHighlight: HighlightWritePayload? = nil
     ) async throws -> MutationDispatchOutcome {
         let endpoint: Endpoint
         do {
@@ -196,7 +197,8 @@ extension SyncEngine {
         try await recordConfirmedCreate(
             snapshot: snapshot,
             serverEntryId: response.storedEntryId,
-            localAnnotationId: localAnnotationId
+            localAnnotationId: localAnnotationId,
+            sentHighlight: sentHighlight
         )
         return .applied
     }
@@ -258,7 +260,12 @@ extension SyncEngine {
             color: payload.color,
             anchor: anchor
         )
-        return try await sendCreate(request, snapshot: snapshot, localAnnotationId: payload.localAnnotationId)
+        // The payload as SENT: if the reader recoloured the highlight while this
+        // create was on the wire, reconciliation journals one PATCH to the colour
+        // the reader now sees (CL-015).
+        return try await sendCreate(
+            request, snapshot: snapshot, localAnnotationId: payload.localAnnotationId, sentHighlight: payload
+        )
     }
 
     private func dispatchNotebookDelete(
@@ -493,7 +500,8 @@ extension SyncEngine {
     private func recordConfirmedCreate(
         snapshot: SyncMutationSnapshot,
         serverEntryId: String,
-        localAnnotationId: String?
+        localAnnotationId: String?,
+        sentHighlight: HighlightWritePayload?
     ) async throws {
         let store = self.store
         let mutationId = snapshot.mutationId
@@ -503,7 +511,8 @@ extension SyncEngine {
                 mutationId: mutationId,
                 userId: userId,
                 serverEntryId: serverEntryId,
-                localAnnotationId: localAnnotationId
+                localAnnotationId: localAnnotationId,
+                sentHighlight: sentHighlight
             )
         }.value
     }

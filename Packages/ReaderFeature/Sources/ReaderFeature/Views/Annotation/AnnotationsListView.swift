@@ -5,6 +5,11 @@ import DesignSystem
 /// A sheet listing all annotations for the chapter, grouped by type.
 ///
 /// Tapping a highlight scrolls the reader to its anchored block via `onJumpToBlock`.
+///
+/// "No highlights yet" is shown only once the chapter's annotations were READ
+/// and there are none. A failed read says so and offers a retry; before the
+/// first read the list says it is loading (CL-014: unknown is not empty). A
+/// delete from this list that fails is shown here, and the row stays.
 struct AnnotationsListView: View {
     @Bindable var model: AnnotationModel
     /// Called when the user taps an annotation that has a block anchor.
@@ -13,9 +18,15 @@ struct AnnotationsListView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.annotations.isEmpty {
+                switch model.loadState {
+                case .failed:
+                    loadFailedState
+                case .notLoaded where model.annotations.isEmpty:
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .loaded where model.annotations.isEmpty:
                     emptyState
-                } else {
+                default:
                     annotationList
                 }
             }
@@ -37,6 +48,12 @@ struct AnnotationsListView: View {
 
     private var annotationList: some View {
         List {
+            if let failure = model.failure, failure.host == .list {
+                Section {
+                    listFailureRow(failure)
+                }
+            }
+
             let highlights = model.annotations.filter { $0.type == "highlight" }
             let notes = model.annotations.filter { $0.type == "note" }
             let bookmarks = model.annotations.filter { $0.type == "bookmark" }
@@ -100,6 +117,50 @@ struct AnnotationsListView: View {
 #endif
     }
 
+    private func listFailureRow(_ failure: AnnotationFailure) -> some View {
+        HStack(alignment: .top, spacing: .cfSpacing12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.cfStateDanger)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Text(failure.title)
+                    .font(.cf(.headline))
+                    .foregroundStyle(Color.cfContentPrimary)
+                Text(failure.message)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfContentSecondary)
+            }
+            Spacer()
+            Button("Dismiss") {
+                model.dismissFailure()
+            }
+            .font(.cf(.caption))
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var loadFailedState: some View {
+        VStack(spacing: .cfSpacing16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.cf(.title))
+                .foregroundStyle(Color.cfStateDanger)
+                .accessibilityHidden(true)
+            Text("Couldn't load your highlights")
+                .font(.cf(.titleS))
+                .foregroundStyle(Color.cfContentPrimary)
+            Text("Your highlights and notes for this chapter couldn't be read on this device.")
+                .font(.cf(.body))
+                .foregroundStyle(Color.cfContentSecondary)
+                .multilineTextAlignment(.center)
+            Button("Try Again") {
+                Task { await model.load() }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.cfSpacing32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var emptyState: some View {
         VStack(spacing: .cfSpacing16) {
             Image(systemName: "highlighter")
@@ -121,6 +182,31 @@ struct AnnotationsListView: View {
 
     private func anchorBlockIndex(for annotation: LocalAnnotation) -> Int? {
         annotation.anchorJSON.flatMap { AnnotationAnchor.from(json: $0) }?.blockIndex
+    }
+}
+
+// MARK: - Failure copy
+
+extension AnnotationFailure {
+    /// What failed, in the reader's words. Nothing here says it reached the account.
+    var title: LocalizedStringKey {
+        switch action {
+        case .highlight: "Highlight not saved"
+        case .recolour: "Colour not changed"
+        case .note: "Note not saved"
+        case .bookmark: "Bookmark not changed"
+        case .delete: "Couldn't remove it"
+        }
+    }
+
+    var message: LocalizedStringKey {
+        switch action {
+        case .highlight: "The highlight couldn't be saved on this device. Try again."
+        case .recolour: "The highlight keeps its colour. Try again."
+        case .note: "Your note wasn't saved. Your text is still here, so you can try again."
+        case .bookmark: "The bookmark couldn't be changed on this device. Try again."
+        case .delete: "It's still here. Try again."
+        }
     }
 }
 
