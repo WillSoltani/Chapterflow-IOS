@@ -18,18 +18,21 @@ import Testing
 // chapter's 20 rows with 10,000 rows of OTHER books in the store, against the
 // same fetch with none.
 //
-// Measured on this branch (W3-NOTEBOOK stage 2, Apple Silicon, `swift test`,
-// in-memory store, median of 15 after 3 warm-ups) — see the PERF line this test
-// prints:
-//   no foreign rows      ≈ MEASURED_EMPTY
-//   10,000 foreign rows  ≈ MEASURED_LOADED
-//   ratio                ≈ MEASURED_RATIO
-// An index on (bookId, chapterId) would hold the ratio near 1. Adding it is a
-// SwiftData schema change (every `PersistenceSchemaV1…V8` lists the live
-// `LocalAnnotation`), which W5-SYNC-RESILIENCE owns; this suite pins today's
-// cost so it cannot grow unseen, and that package lowers the ceiling with the
-// index. The ceiling below is the measured ratio with headroom for a contended
-// runner, not a statement that the scan is acceptable.
+// Measured (Apple Silicon Mac, `swift test`, in-memory SwiftData store, median
+// of 15 fetches after 3 warm-ups; each run prints a PERF line):
+//   at the wave base 89faf85 (this file copied in, fetch code identical):
+//     no foreign rows 0.62-0.70 ms | 10,000 foreign rows 1.09-1.21 ms | ratio 1.55-1.90 (3 runs)
+//   at W3-NOTEBOOK stage 2 (b2bb7ca/7784e9e):
+//     no foreign rows 0.64-1.34 ms | 10,000 foreign rows 1.09-2.75 ms | ratio 1.72-2.05 (3 runs)
+// The cost grows with rows the chapter never shows: the defect CL-139 names.
+// TARGET for W5-SYNC-RESILIENCE: ratio <= 1.25 with an index on (bookId,
+// chapterId). It is a target, not a measurement: no such index exists to measure.
+// Adding it is a SwiftData schema change (every `PersistenceSchemaV1…V8` lists
+// the live `LocalAnnotation`), which W5-SYNC-RESILIENCE owns, so this suite does
+// not enforce the target. It ENFORCES `ratioCeiling`: the measured ratio with
+// about 2x headroom for a contended runner. That is a regression guard (a fetch
+// that materialised every row, for example, lands far above it), not a claim
+// that the scan is acceptable. W5 lowers the ceiling with the index.
 
 @Suite("Performance budgets — chapter-open annotation fetch", .serialized)
 @MainActor
