@@ -321,15 +321,15 @@ now generated from the committed inventory rather than counted by hand:
 
 <!-- BEGIN GENERATED: which patterns carry the worklist -->
 ```text
-7 of 11 patterns match nothing in the scanned roots:
-  accessibility_action
+6 of 11 patterns match nothing in the scanned roots:
   list_edit_action
   long_press
   long_press_menu
   multi_tap
   raw_gesture
   uikit_interaction
-4 of 11 carry the whole worklist:
+5 of 11 carry the whole worklist:
+  accessibility_action
   context_menu
   drag_and_drop
   pull_to_refresh
@@ -344,18 +344,20 @@ written to contain it — `test_every_pattern_in_the_derivation_produces_a_row`
 in `scripts/tests/test_ci_accessibility_lane.py`, which also fails if a
 mechanism is added to the gate without a sample that makes it match — so a
 pattern nobody could trigger cannot sit in the list looking like coverage.
-`accessibility_action` is the sharpest case: it finds nothing here and matches
-real shipping source one package over (`SocialFeature`'s
-`PairsView.swift:273`), which is outside the scan roots, so its zero is a
-**scope** zero rather than an absence of the mechanism from the app. The other
-six find nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
+`accessibility_action` found nothing in the scanned roots until W3-READER-LOOP
+added the reader column's two `accessibilityAction(named:)` sites
+(`ReaderControlSurface.swift:130, :133`, CL-058); before that its zero was a
+**scope** zero rather than an absence of the mechanism from the app, because it
+already matched real shipping source one package over (`SocialFeature`'s
+`PairsView.swift:273`), outside the scan roots. The six still at zero find
+nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
 at this revision the app declares no `Menu(primaryAction:)`, no `.onDelete` /
 `.onMove`, no `onLongPressGesture` / `LongPressGesture(`, no
 `.onTapGesture(count:)`, no `.gesture(` / `.simultaneousGesture(` /
 `.highPriorityGesture(` (its last sites went with the Concept Graph, deferred
 post-v1 under OD-09 and deleted by W2-AI-ASK) and no `UIContextMenuInteraction` /
 `addGestureRecognizer(`. Those six are guards against one arriving; the whole
-worklist below is carried by the four that do find something.
+worklist below is carried by the five that do find something.
 
 The record is `<path> <mechanism> <count>`, and `<count>` is **occurrences, not
 lines that hold one** — which is the difference between that sentence being true
@@ -425,7 +427,7 @@ the file they describe:
 
 <!-- BEGIN GENERATED: inventory yield by mechanism -->
 ```text
-accessibility_action rows=0 sites=0
+accessibility_action rows=1 sites=2
 context_menu rows=4 sites=4
 drag_and_drop rows=2 sites=3
 list_edit_action rows=0 sites=0
@@ -436,7 +438,7 @@ pull_to_refresh rows=16 sites=16
 raw_gesture rows=0 sites=0
 swipe_actions rows=2 sites=4
 uikit_interaction rows=0 sites=0
-TOTAL rows=24 sites=27
+TOTAL rows=25 sites=29
 ```
 <!-- END GENERATED -->
 
@@ -482,7 +484,7 @@ What cannot go stale unnoticed is which file offers how many of which mechanism.
 ### The worklist, at the certified revision
 
 Twenty-five (file, mechanism) rows, twenty-nine sites — the two numbers the
-gate itself prints, and since it counts occurrences the twenty-seven is the
+gate itself prints, and since it counts occurrences the twenty-nine is the
 count it enforces, not a tally kept by hand alongside it. "Reaches a certified
 surface" is read from the composition, not measured, except where a routed
 ledger row proves the view was captured on that surface.
