@@ -1854,6 +1854,16 @@
         }
       }
     },
+    "Bookmark not changed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bookmark not changed"
+          }
+        }
+      }
+    },
     "Books" : {
       "localizations" : {
         "en" : {
@@ -2580,6 +2590,16 @@
         }
       }
     },
+    "Colour not changed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colour not changed"
+          }
+        }
+      }
+    },
     "Coming Soon" : {
       "localizations" : {
         "en" : {
@@ -3083,6 +3103,16 @@
         }
       }
     },
+    "Couldn't load your highlights" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load your highlights"
+          }
+        }
+      }
+    },
     "Couldn't load your reflections" : {
       "comment" : "Reflections error: earlier reflections could not be loaded. Unknown, not 'no reflections'.",
       "localizations" : {
@@ -3110,6 +3140,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't refresh. Showing books from the last update."
+          }
+        }
+      }
+    },
+    "Couldn't remove it" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't remove it"
           }
         }
       }
@@ -3692,6 +3732,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Disabled until you type the confirmation phrase"
+          }
+        }
+      }
+    },
+    "Discard Note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard Note"
+          }
+        }
+      }
+    },
+    "Discard this note?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard this note?"
           }
         }
       }
@@ -4874,6 +4934,16 @@
         }
       }
     },
+    "Highlight not saved" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Highlight not saved"
+          }
+        }
+      }
+    },
     "Highlight: %@" : {
       "localizations" : {
         "en" : {
@@ -5176,6 +5246,16 @@
         }
       }
     },
+    "It's still here. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It's still here. Try again."
+          }
+        }
+      }
+    },
     "Join ChapterFlow and start learning." : {
       "localizations" : {
         "en" : {
@@ -5292,6 +5372,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Just finished"
+          }
+        }
+      }
+    },
+    "Keep Editing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep Editing"
           }
         }
       }
@@ -6351,6 +6441,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Note"
+          }
+        }
+      }
+    },
+    "Note not saved" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Note not saved"
           }
         }
       }
@@ -10276,6 +10376,16 @@
         }
       }
     },
+    "The bookmark couldn't be changed on this device. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The bookmark couldn't be changed on this device. Try again."
+          }
+        }
+      }
+    },
     "The chapter you're on, when the app knows it" : {
       "comment" : "AI-processing disclosure list item: the current chapter is sent when known.",
       "localizations" : {
@@ -10283,6 +10393,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The chapter you're on, when the app knows it"
+          }
+        }
+      }
+    },
+    "The highlight couldn't be saved on this device. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The highlight couldn't be saved on this device. Try again."
+          }
+        }
+      }
+    },
+    "The highlight keeps its colour. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The highlight keeps its colour. Try again."
           }
         }
       }
@@ -12035,6 +12165,16 @@
         }
       }
     },
+    "Your highlights and notes for this chapter couldn't be read on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your highlights and notes for this chapter couldn't be read on this device."
+          }
+        }
+      }
+    },
     "Your license is managed with your ChapterFlow account." : {
       "comment" : "Subscription screen: the reader's Pro access comes from a license (not an App Store subscription) and is managed with their account.",
       "localizations" : {
@@ -12052,6 +12192,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your new reading partner will appear in Reading Partners."
+          }
+        }
+      }
+    },
+    "Your note wasn't saved. Your text is still here, so you can try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your note wasn't saved. Your text is still here, so you can try again."
           }
         }
       }
