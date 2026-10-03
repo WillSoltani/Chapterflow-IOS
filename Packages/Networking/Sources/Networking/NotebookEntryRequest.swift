@@ -389,19 +389,33 @@ public struct NotebookUpdateRequest: Sendable {
     }
 }
 
-/// The highlight wire body of `PATCH /book/me/notebook`: the id travels in the body.
+/// The wire body of `PATCH /book/me/notebook`; the id travels in the body.
+///
+/// Exactly one of two shapes: `{ id, content?, tags? }` for a first-class note
+/// (`parseNoteUpdateInput`), or the deployed `{ highlightId, color?, snippet?,
+/// anchor? }` for a highlight. `nil` when the addressed entry can apply nothing
+/// in the request (a bookmark, capture or derived id, or no applicable field).
 struct NotebookUpdateWireBody: Encodable, Sendable {
-    let highlightId: String
+    let id: String?
+    let content: String?
+    let tags: [String]?
+    let highlightId: String?
     let color: String?
     let snippet: String?
     let anchor: NotebookEntryRequest.Anchor?
-}
 
-/// The first-class note wire body of `PATCH /book/me/notebook` (`parseNoteUpdateInput`).
-struct NotebookNoteUpdateWireBody: Encodable, Sendable {
-    let id: String
-    let content: String?
-    let tags: [String]?
+    init?(entryId: String, body: NotebookUpdateRequest) {
+        if NotebookEntryID.isFirstClassNote(entryId), body.hasNoteFields {
+            (id, content, tags) = (entryId, body.content, body.tags)
+            (highlightId, color, snippet, anchor) = (nil, nil, nil, nil)
+        } else if NotebookEntryID.isAddressableHighlight(entryId), body.hasServerApplicableFields {
+            (id, content, tags) = (nil, nil, nil)
+            highlightId = NotebookEntryID.bareHighlightId(entryId)
+            (color, snippet, anchor) = (body.color, body.snippet, body.anchor)
+        } else {
+            return nil
+        }
+    }
 }
 
 /// Response from `PATCH /book/me/notebook` — the updated entry.

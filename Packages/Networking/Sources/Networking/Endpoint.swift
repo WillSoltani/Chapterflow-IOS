@@ -335,22 +335,10 @@ public enum Endpoints {
     public static func patchNotebookEntry(
         entryId: String, body: NotebookUpdateRequest
     ) throws -> Endpoint {
-        if NotebookEntryID.isFirstClassNote(entryId), body.hasNoteFields {
-            return try Endpoint(
-                method: .patch, path: "/book/me/notebook",
-                body: NotebookNoteUpdateWireBody(id: entryId, content: body.content, tags: body.tags)
-            )
-        }
-        guard NotebookEntryID.isAddressableHighlight(entryId), body.hasServerApplicableFields else {
+        guard let wire = NotebookUpdateWireBody(entryId: entryId, body: body) else {
             throw NotebookContractError.unsupportedUpdateFields
         }
-        return try Endpoint(
-            method: .patch, path: "/book/me/notebook",
-            body: NotebookUpdateWireBody(
-                highlightId: NotebookEntryID.bareHighlightId(entryId),
-                color: body.color, snippet: body.snippet, anchor: body.anchor
-            )
-        )
+        return try Endpoint(method: .patch, path: "/book/me/notebook", body: wire)
     }
 
     // MARK: - Reading & listening sessions
