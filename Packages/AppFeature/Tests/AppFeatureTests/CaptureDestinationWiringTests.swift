@@ -3,6 +3,7 @@ import CoreKit
 import Foundation
 import Networking
 import Persistence
+import SwiftData
 import Testing
 @testable import AppFeature
 
@@ -137,6 +138,67 @@ struct CaptureDestinationWiringTests {
 
         #expect(model.capturedItems.isEmpty)
     }
+
+    // MARK: - Where the inbox lives (CL-099)
+
+    /// The production destination, on a real graph-backed scope. The inbox used
+    /// to be built on the scope's `keyValueStore`, an account-PREFIXED view of
+    /// the App Group `UserDefaults` suite both extensions and every widget open;
+    /// it must now be built on the account's own SwiftData store.
+    @Test("the active scope's capture destination builds its inbox on account-private storage: an insert through it leaves the App Group suite untouched")
+    func activeDestinationKeepsCapturesOffTheAppGroup() async throws {
+        let harness = try await CaptureStorageHarness.signedIn(subject: "capture-storage-\(UUID().uuidString)")
+        defer { harness.cleanUp() }
+        let scope = try #require(harness.model.activeSessionScope)
+        let graph = try #require(scope.graph)
+        let groupKey = captureStorageGroupKey(namespace: scope.context.storageNamespace)
+        harness.forget(groupKey: groupKey)
+        let destination = try #require(harness.model.sessionCoordinator.activeCaptureDestination)
+
+        #expect(destination.inbox.insert(captureStorageCapture("wired-capture")) == .imported)
+
+        let group = try #require(UserDefaults(suiteName: AppGroup.identifier))
+        #expect(group.object(forKey: groupKey) == nil)
+        // In the account's own store, under the account's own key.
+        #expect(try captureStorageRowIDs(
+            in: graph.persistence,
+            accountID: scope.context.accountID
+        ) == ["wired-capture"])
+    }
+
+    /// The migration runs through the production destination, out of the
+    /// signed-in account's own legacy value only, the next account to sign in
+    /// on the device is handed an inbox with none of it, and the first account
+    /// finds its captures again when it signs back in.
+    @Test("the active destination migrates its own account's App Group inbox, hands the next account none of it, and keeps it across sign-out")
+    func activeDestinationMigratesOnlyItsOwnAccount() async throws {
+        let subjectA = "capture-storage-a-\(UUID().uuidString)"
+        let subjectB = "capture-storage-b-\(UUID().uuidString)"
+        let config = makeTestValidatedConfig()
+        let namespaceA = AccountContext(identity: try captureStorageIdentity(subjectA), config: config).storageNamespace
+        let groupKeyA = captureStorageGroupKey(namespace: namespaceA)
+        let group = try #require(UserDefaults(suiteName: AppGroup.identifier))
+        group.set(try JSONEncoder().encode([captureStorageCapture("legacy-a")]), forKey: groupKeyA)
+        defer { group.removeObject(forKey: groupKeyA) }
+        let harness = try await CaptureStorageHarness.signedIn(subject: subjectA)
+        defer { harness.cleanUp() }
+
+        let destinationA = try #require(harness.model.sessionCoordinator.activeCaptureDestination)
+        #expect(destinationA.inbox.storedIDs() == ["legacy-a"])
+        #expect(group.object(forKey: groupKeyA) == nil)
+
+        try await harness.switchAccount(to: subjectB)
+        let scopeB = try #require(harness.model.activeSessionScope)
+        #expect(scopeB.context.accountID == subjectB)
+        let destinationB = try #require(harness.model.sessionCoordinator.activeCaptureDestination)
+        #expect(destinationB.inbox.storedIDs() == [])
+        #expect(!destinationB.inbox.contains(id: "legacy-a"))
+
+        // Signing out never touched A's captures: they are owed to the account.
+        try await harness.switchAccount(to: subjectA)
+        let destinationAAgain = try #require(harness.model.sessionCoordinator.activeCaptureDestination)
+        #expect(destinationAAgain.inbox.storedIDs() == ["legacy-a"])
+    }
 }
 
 // MARK: - Helpers
@@ -153,6 +215,160 @@ private func appFeatureSource(_ name: String) throws -> String {
         .map { $0.trimmingCharacters(in: .whitespaces) }
         .filter { !$0.hasPrefix("//") }
         .joined(separator: "\n")
+}
+
+// MARK: - Capture storage harness
+
+/// A signed-in account over the production scope factory, with every request
+/// answered offline so nothing leaves the process.
+@MainActor
+private final class CaptureStorageHarness {
+    let model: AppModel
+    private let session: SessionManager
+    private let persistenceRoot: URL
+    private var namespaces: [String] = []
+    private var groupKeys: [String] = []
+
+    private init(model: AppModel, session: SessionManager, persistenceRoot: URL) {
+        self.model = model
+        self.session = session
+        self.persistenceRoot = persistenceRoot
+    }
+
+    static func signedIn(subject: String) async throws -> CaptureStorageHarness {
+        let session = SessionManager(
+            tokenStore: InMemoryTokenStore(tokens: captureStorageTokens(subject: subject)),
+            refresher: StubTokenRefresher(),
+            hermeticIdentity: try captureStorageIdentity(subject)
+        )
+        let config = makeTestValidatedConfig()
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "cf-capture-storage-\(UUID().uuidString)")
+        let factory = DefaultSessionScopeFactory(
+            config: config,
+            apiClientFactory: LiveAPIClientFactory(
+                config: config.value,
+                session: CaptureStorageOfflineURLProtocol.session(),
+                observer: NoopAPIClientObserver()
+            ),
+            session: session,
+            persistenceLoader: InMemoryAccountPersistenceLoader(root: root),
+            reachability: ReachabilityService(),
+            backgroundBroker: SessionBackgroundWorkBroker()
+        )
+        let model = makeTestAppModel(session: session) { context in
+            do {
+                return try await factory.make(context: context)
+            } catch {
+                Issue.record("the production scope factory failed: \(error)")
+                throw error
+            }
+        }
+        let harness = CaptureStorageHarness(model: model, session: session, persistenceRoot: root)
+        await model.reconcileCurrentSession()
+        try harness.recordActiveNamespace()
+        return harness
+    }
+
+    /// Signs `subject` in on the same device after a sign-out.
+    func switchAccount(to subject: String) async throws {
+        await model.signOut()
+        try session.establishHermeticSession(
+            identity: try captureStorageIdentity(subject),
+            tokens: captureStorageTokens(subject: subject)
+        )
+        await model.reconcileCurrentSession()
+        try recordActiveNamespace()
+    }
+
+    /// An App Group key this test may have caused to exist, removed at the end.
+    func forget(groupKey: String) {
+        groupKeys.append(groupKey)
+    }
+
+    private func recordActiveNamespace() throws {
+        #expect(model.sessionScopePhase == .active)
+        let scope = try #require(model.activeSessionScope)
+        #expect(model.hasActiveMatchingSessionScope)
+        namespaces.append(scope.context.storageNamespace)
+    }
+
+    func cleanUp() {
+        let group = UserDefaults(suiteName: AppGroup.identifier)
+        for key in groupKeys { group?.removeObject(forKey: key) }
+        try? FileManager.default.removeItem(at: persistenceRoot)
+        guard let support = try? FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        ) else { return }
+        for namespace in namespaces {
+            try? FileManager.default.removeItem(
+                at: support.appending(path: "com.chapterflow/accounts/\(namespace)", directoryHint: .isDirectory)
+            )
+        }
+    }
+}
+
+/// Every request fails as offline: the graph's background work must not reach
+/// a network, and this suite asserts nothing about it.
+private final class CaptureStorageOfflineURLProtocol: URLProtocol, @unchecked Sendable {
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CaptureStorageOfflineURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
+}
+
+/// The account-prefixed App Group key the inbox used to be written under.
+private func captureStorageGroupKey(namespace: String) -> String {
+    "account.\(namespace).\(ImportedCaptureInbox.storeKey)"
+}
+
+/// Tokens whose id token is an unsigned JWT with `sub` = `subject`: the live
+/// stack hands the id token on only when its `sub` is the scope's account.
+private func captureStorageTokens(subject: String) -> StoredTokens {
+    func encoded(_ json: String) -> String {
+        Data(json.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+    return StoredTokens(
+        idToken: encoded(#"{"alg":"none","typ":"JWT"}"#) + "."
+            + encoded(#"{"sub":"\#(subject)","name":"Reader"}"#) + ".unsigned",
+        accessToken: "access-\(subject)",
+        refreshToken: "refresh-\(subject)",
+        expiresAt: Date().addingTimeInterval(3_600)
+    )
+}
+
+private func captureStorageIdentity(_ subject: String) throws -> SessionIdentity {
+    try #require(SessionIdentity(subject: subject, username: "Reader", email: nil, source: .cognitoUserPool))
+}
+
+private func captureStorageCapture(_ id: String) -> ImportedCapture {
+    ImportedCapture(
+        id: id,
+        kind: .text,
+        text: "a passage worth keeping",
+        capturedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        importedAt: Date(timeIntervalSince1970: 1_700_000_100)
+    )
+}
+
+/// The capture ids in the account's own row, read from the store itself.
+private func captureStorageRowIDs(in resources: AccountPersistenceResources, accountID: String) throws -> [String] {
+    let key = AccountScopedCache.key(userId: accountID, name: ImportedCaptureInbox.storeKey)
+    var descriptor = FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
+    descriptor.fetchLimit = 1
+    guard let row = try ModelContext(resources.controller.container).fetch(descriptor).first else { return [] }
+    return try JSONDecoder().decode([ImportedCapture].self, from: Data(row.value.utf8)).map(\.id)
 }
 
 @MainActor

@@ -64,7 +64,45 @@ struct ExtensionCopyGuardTests {
         "in your Notebook",
         "Saved to Notebook",
         "filed into a book automatically",
+        // CR2-third-party-extensions-policy-05: neither extension runs an Ask.
+        "Ask ChapterFlow",
     ]
+
+    // MARK: - The Action extension saves; it does not ask
+
+    /// Every file that speaks for the Action extension: its screen, the
+    /// controller that hosts it, the catalog that ships the screen's strings,
+    /// and the Info.plist whose display name is the row a reader taps in the
+    /// share sheet.
+    private static let actionSurfaces = [
+        "ActionExtension/ActionView.swift",
+        "ActionExtension/ActionViewController.swift",
+        "ActionExtension/Localizable.xcstrings",
+        "ActionExtension/Info.plist",
+    ]
+
+    /// What the Action extension may not say, matched case-insensitively.
+    ///
+    /// The extension stages the selected question in the App Group outbox and
+    /// the app files it with the reader's captures. Ask-the-Book is book-scoped
+    /// (`POST /book/books/{bookId}/ask`) and runs only in the app, behind its
+    /// own consent (OD-09); a question from another app carries no book, so
+    /// nothing asks it and nothing answers it. The brain glyph read as "this
+    /// gets answered", and `chapterflow://ask` was a route `DeepLink` never had.
+    private static let unperformedAskPromises = [
+        "Ask ChapterFlow",
+        "ask about",
+        "answer",
+        "brain.head.profile",
+        "chapterflow://ask",
+    ]
+
+    /// The share-sheet row: it names the save and the app it goes to.
+    private static let actionDisplayName = "Save Question to ChapterFlow"
+    /// The screen title and the primary button: the question is saved to the
+    /// reader's captures, which `placedOnNextOpen` then locates exactly.
+    private static let actionTitle = "Save Question"
+    private static let actionPrimaryButton = "Save to Captures"
 
     // MARK: - Guards
 
@@ -179,6 +217,60 @@ struct ExtensionCopyGuardTests {
         // reaches disk and the reader, so it must not compile away with a rename.
         #expect(!UnattributedCaptureReason.allCases.contains { $0.rawValue.contains("StoredSession") })
         #expect(UnattributedCaptureReason.allCases.contains { $0.rawValue == "noPublishedIdentity" })
+    }
+
+    /// CR2-third-party-extensions-policy-05.
+    ///
+    /// The Action extension was labelled "Ask ChapterFlow" and, after staging
+    /// the question, called `extensionContext.open` on a `chapterflow://ask`
+    /// link. Apple documents that call for the Today and iMessage extension
+    /// points, not for Action extensions, and the app has no ask route anyway,
+    /// so no ask ever ran. The extension now says what it
+    /// does (it saves the question to the reader's captures) and simply closes
+    /// once the outbox has confirmed the row.
+    @Test("the Action screen, its catalog and Info.plist promise no ask or answer, and ActionViewController contains no extensionContext.open")
+    func actionExtensionPromisesNoAskOrAnswer() throws {
+        for path in Self.actionSurfaces {
+            let text = try AppGroupSurfaceGuardTests.source(at: path).lowercased()
+            for promise in Self.unperformedAskPromises {
+                #expect(
+                    !text.contains(promise.lowercased()),
+                    "\(path) still implies an ask or an answer: \(promise)"
+                )
+            }
+        }
+
+        // The share-sheet row says what the extension does.
+        let plistData = Data(try AppGroupSurfaceGuardTests.source(at: "ActionExtension/Info.plist").utf8)
+        let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        #expect(
+            plist?["CFBundleDisplayName"] as? String == Self.actionDisplayName,
+            "the Action extension's share-sheet name no longer says it saves the question"
+        )
+
+        // So do the title and the button, in the screen AND in the catalog
+        // that ships them (quoted, so "Save Question" does not match as a
+        // prefix of a longer key).
+        for path in ["ActionExtension/ActionView.swift", "ActionExtension/Localizable.xcstrings"] {
+            let text = try AppGroupSurfaceGuardTests.source(at: path)
+            for label in [Self.actionTitle, Self.actionPrimaryButton] {
+                #expect(text.contains("\"\(label)\""), "\(path) no longer says: \(label)")
+            }
+        }
+
+        // No attempt to launch the app from an Action extension: no open call
+        // in any spelling, no responder-chain openURL, no app link.
+        let controller = try AppGroupSurfaceGuardTests.source(
+            at: "ActionExtension/ActionViewController.swift"
+        )
+        #expect(!controller.contains("extensionContext?.open"))
+        #expect(!controller.contains("extensionContext!.open"))
+        #expect(!controller.contains("extensionContext.open"))
+        #expect(controller.range(of: #"\.open\s*\("#, options: .regularExpression) == nil)
+        #expect(!controller.contains("openURL"))
+        #expect(!controller.contains("chapterflow://"))
+        // It still finishes the request, so a confirmed save closes the sheet.
+        #expect(controller.contains("completeRequest("))
     }
 
     // MARK: - The precondition the copy is written for

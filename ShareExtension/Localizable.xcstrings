@@ -41,6 +41,16 @@
         }
       }
     },
+    "ChapterFlow couldn't read what the other app handed over, so nothing has been saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't read what the other app handed over, so nothing has been saved."
+          }
+        }
+      }
+    },
     "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app." : {
       "localizations" : {
         "en" : {
@@ -77,6 +87,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow will add it to your captures the next time you open the app."
+          }
+        }
+      }
+    },
+    "Couldn't read what was shared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read what was shared"
           }
         }
       }

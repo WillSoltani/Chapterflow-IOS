@@ -11,10 +11,32 @@ import Testing
 /// would notice that the deletion flow's "removed from this device" had quietly
 /// stopped being true.
 ///
-/// This reads the shipping sources — not a copy — finds every file that reaches
-/// the App Group, and requires each one to be classified. A new writer fails
-/// this suite until someone says which store erases it, or names the exclusion
-/// and the reason.
+/// This reads the shipping sources — not a copy — finds every file that holds
+/// one of ``appGroupTokens``, and requires each one to be classified. A new
+/// writer fails this suite until someone says which store erases it, or names
+/// the exclusion and the reason.
+///
+/// What "reaches the App Group" means here is exactly what those tokens
+/// match, compared with whitespace removed (``containsAny(_:of:)``): the
+/// group's own spellings; the stores whose suite DEFAULTS to the group, in the
+/// spellings that can leave that default in place (`KeyValueStore()`,
+/// `AppPreferences(keyPrefix:`, `DailyGoalStore.shared`, `SharedStateReader(`,
+/// `ExtensionOutbox()`, a declared `defaults: UserDefaults?`, an implicit-member
+/// default such as `store: DailyGoalStore = .shared`, and the rest the list
+/// names); the group's container types and factories; and the extension
+/// kit's `commitToOutbox(` and `resolveCaptureSession(`, whose storage
+/// defaults to the group. ``defaultedForms`` pins a synthetic line for each
+/// spelling named here.
+///
+/// What it does NOT match, and so does not claim to find:
+/// - a store handed a `defaults:` value that is an optional nil at run time
+///   but is not declared `defaults: UserDefaults?` in the same file (for
+///   example a `UserDefaults(suiteName:)` that fails and is passed on);
+/// - a `Type.init(…)` spelling, a typealias of a store type, or a store
+///   constructed through a generic or a protocol-typed factory;
+/// - TRANSITIVE reach: a file that builds a type whose own default builds a
+///   store (`WhatsNewModel()` → `WhatsNewStore()` → `KeyValueStore()`). The
+///   file holding the store's construction is the one classified.
 @Suite("App Group surface guard")
 struct AppGroupSurfaceGuardTests {
 
@@ -37,6 +59,16 @@ struct AppGroupSurfaceGuardTests {
         case testSupportOnly
         /// The App Group appears only in prose.
         case documentationOnly
+        /// Reached only inside `#if DEBUG` previews, which Xcode's canvas runs
+        /// and no account session does.
+        case previewOnly
+        /// Reached only through a store argument's DEFAULT, or a render seam
+        /// that builds one. A write through that default has no
+        /// `account.<namespace>.` prefix and `AccountDefaultsPurge` does not
+        /// sweep it: no erasure is claimed. The session's stores are classified
+        /// where built (`SessionPresentationStores.swift`); whether every
+        /// shipping caller passes its own is NOT checked by this suite.
+        case defaultedStoreOnly
     }
 
     /// Every product source that reaches the App Group, and what the erasure
@@ -113,6 +145,84 @@ struct AppGroupSurfaceGuardTests {
         "ChapterFlow/TestSupport/CFAppLaunchSupport.swift": .testSupportOnly,
         "Packages/EngagementFeature/Sources/EngagementFeature/EngagementFeature.swift":
             .documentationOnly,
+
+        // ——— Found once the scan matched defaulted stores (CL-150) ———
+
+        // — The erasure, and prose
+        // Finishes an interrupted deletion on a later launch; it runs
+        // `AppGroupAccountPurge.production()`.
+        "Packages/Persistence/Sources/Persistence/Offline/AccountStoragePurge.swift": .erasureItself,
+        "Packages/Persistence/Sources/Persistence/SharedAppStateSnapshot.swift": .documentationOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Session/ReadingActivitySurface.swift": .documentationOnly,
+        "ChapterFlow/LiveActivities/ReadingSessionActivityManager.swift": .documentationOnly,
+
+        // — The widget snapshot, through `SharedStateWriter.shared`: the one
+        //   process writer the erase seal covers
+        // Also defaults `SharedCaptureIdentityStore()`, erased with
+        // `.appGroupExtensionStaging`.
+        "Packages/AppFeature/Sources/AppFeature/AppModel.swift": .erasedBy(.appGroupWidgetSnapshot),
+        // Also assembles the erasure's App Group purge (`appGroup: .production()`).
+        "Packages/AppFeature/Sources/AppFeature/SessionFeatureModels.swift": .erasedBy(.appGroupWidgetSnapshot),
+        "Packages/AppFeature/Sources/AppFeature/SessionScope.swift": .erasedBy(.appGroupWidgetSnapshot),
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/EngagementRepository.swift": .erasedBy(.appGroupWidgetSnapshot),
+        // Opens nothing itself: it renders the cover bytes `WidgetArtworkStore`
+        // stages, sized by that store's constants.
+        "Packages/LibraryFeature/Sources/LibraryFeature/Artwork/WidgetCoverProducer.swift": .erasedBy(.appGroupWidgetSnapshot),
+        "ChapterFlow/LiveActivities/LiveActivityInstaller.swift": .readsOnly,
+
+        // — Extension staging and the capture identity
+        "Packages/AppFeature/Sources/AppFeature/AppModel+Extensions.swift": .erasedBy(.appGroupExtensionStaging),
+        "Packages/AppFeature/Sources/AppFeature/SessionCoordinator.swift": .erasedBy(.appGroupExtensionStaging),
+        // `commitToOutbox(item)` takes the kit's default App Group storage.
+        "ShareExtension/ShareView.swift": .erasedBy(.appGroupExtensionStaging),
+        "ActionExtension/ActionView.swift": .erasedBy(.appGroupExtensionStaging),
+        // `resolveCaptureSession()` reads the published fingerprint; nothing written.
+        "ShareExtension/ShareViewController.swift": .readsOnly,
+        "ActionExtension/ActionViewController.swift": .readsOnly,
+
+        // — The session's own presentation stores. The account store is under
+        //   `account.<namespace>.`, which `AccountDefaultsPurge` sweeps; the
+        //   guest store's `guest.` prefix is guest state, owned by no account.
+        "Packages/AppFeature/Sources/AppFeature/SessionPresentationStores.swift": .erasedBy(.accountDefaults),
+
+        // — Install-level markers the shipping app writes through the
+        //   defaulted, unprefixed store. No account content; an erasure
+        //   leaves them.
+        // The last good app config and the dismissed update-nudge version
+        // (`AppEnvironment.swift` builds it with the default store).
+        "Packages/AppFeature/Sources/AppFeature/AppConfigService.swift": .excluded(.deviceLevelSettings),
+        // The last version the review prompt ran for.
+        "Packages/AppFeature/Sources/AppFeature/ReviewPromptWiring.swift": .excluded(.deviceLevelSettings),
+        // The last version What's New was shown for.
+        "Packages/SettingsFeature/Sources/SettingsFeature/WhatsNew/WhatsNewStore.swift": .excluded(.deviceLevelSettings),
+
+        // — A defaulted store argument or a render seam; the session passes
+        //   its own store (see `defaultedStoreOnly`)
+        "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookPreferencesModel.swift": .defaultedStoreOnly,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Model/SearchModel.swift": .defaultedStoreOnly,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/GlobalSearchView.swift": .defaultedStoreOnly,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift": .defaultedStoreOnly,
+        // The render seam `init(model:bookDetailRepository:)`, plus previews.
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift": .defaultedStoreOnly,
+        "Packages/PaywallFeature/Sources/PaywallFeature/EntitlementService.swift": .defaultedStoreOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Appearance/ReaderTypeface.swift": .defaultedStoreOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderControlSurface.swift": .defaultedStoreOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderControlsModel.swift": .defaultedStoreOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel.swift": .defaultedStoreOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Models/ReaderModel+Connectivity.swift": .defaultedStoreOnly,
+        "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift": .defaultedStoreOnly,
+        // Defaults `DailyGoalStore = .shared` (unprefixed) and
+        // `SharedStateWriter.shared` (erased with the widget snapshot).
+        "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalModel.swift": .defaultedStoreOnly,
+
+        // — Previews only
+        "Packages/AIFeature/Sources/AIFeature/Views/Audio/MiniPlayerBar.swift": .previewOnly,
+        "Packages/AIFeature/Sources/AIFeature/Views/Audio/NowPlayingView.swift": .previewOnly,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/CategoryDetailView.swift": .previewOnly,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift": .previewOnly,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift": .previewOnly,
+        "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsView.swift": .previewOnly,
+        "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+Previews.swift": .previewOnly,
     ]
 
     /// What an account's deletion does about one path in the App Group
@@ -202,10 +312,26 @@ struct AppGroupSurfaceGuardTests {
         "SharedExtensionKit",
     ]
 
+    /// Every spelling the scan treats as reaching the group. The suite doc
+    /// lists what these match and what they do not. Tokens hold no
+    /// whitespace: ``containsAny(_:of:)`` compares against the compacted source.
     private static let appGroupTokens = [
-        "group.com.chapterflow",
-        "AppGroup.identifier",
-        "forSecurityApplicationGroupIdentifier",
+        "group.com.chapterflow", "AppGroup.identifier", "forSecurityApplicationGroupIdentifier",
+        // Stores whose suite defaults to the group, with the default taken.
+        "KeyValueStore()", "SharedStateReader()", "SharedStateWriter.shared", "ExtensionOutbox()",
+        "SharedCaptureIdentityStore(", "AppGroupSnapshotContainer", "WidgetArtworkStore",
+        "AppPreferences()", "DailyGoalStore()",
+        // The same stores with an argument given and the suite still omitted.
+        "KeyValueStore(keyPrefix:", "AppPreferences(keyPrefix:", "DailyGoalStore(keyPrefix:",
+        "(defaults:nil", "defaults:UserDefaults?", "DailyGoalStore.shared", "SharedStateReader(",
+        "SharedStateWriter(", "ExtensionOutbox(suiteName:", "AppGroupOutboxStorage(",
+        // A defaulted parameter written as an implicit member.
+        "KeyValueStore=.", "AppPreferences=.", "DailyGoalStore=.", "SharedStateReader=.",
+        "SharedStateWriter=.", "ExtensionOutbox=.", "SharedCaptureIdentityStore=.",
+        // The group's container factories, including the implicit-member form.
+        "AppGroupAccountPurge", ".production()",
+        // The extension kit's entry points, whose storage defaults to the group.
+        "commitToOutbox(", "resolveCaptureSession(",
     ]
 
     static func repositoryRoot() throws -> URL {
@@ -232,7 +358,8 @@ struct AppGroupSurfaceGuardTests {
     }
 
     /// Every product source containing any of `tokens`, as repo-relative paths.
-    static func filesContaining(_ tokens: [String]) throws -> Set<String> {
+    /// `compacted` matches through ``containsAny(_:of:)`` instead of verbatim.
+    static func filesContaining(_ tokens: [String], compacted: Bool = false) throws -> Set<String> {
         let root = try repositoryRoot()
         let manager = FileManager.default
         var found: Set<String> = []
@@ -254,7 +381,7 @@ struct AppGroupSurfaceGuardTests {
                     continue
                 }
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-                if tokens.contains(where: { text.contains($0) }) {
+                if compacted ? containsAny(text, of: tokens) : tokens.contains(where: { text.contains($0) }) {
                     found.insert(relative)
                 }
             }
@@ -262,11 +389,23 @@ struct AppGroupSurfaceGuardTests {
         return found
     }
 
+    /// The App Group scan's matcher. Whitespace and line breaks are removed
+    /// from the source first, so a constructor written across lines reads the
+    /// same as one on a single line, and a token holds no whitespace.
+    static func containsAny(_ text: String, of tokens: [String]) -> Bool {
+        let compact = String(
+            String.UnicodeScalarView(
+                text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
+            )
+        )
+        return tokens.contains { compact.contains($0) }
+    }
+
     // MARK: - Guards
 
     @Test("every source that reaches the App Group is classified")
     func everyAppGroupSourceIsClassified() throws {
-        let found = try Self.filesContaining(Self.appGroupTokens)
+        let found = try Self.filesContaining(Self.appGroupTokens, compacted: true)
         #expect(!found.isEmpty)
         let classified = Set(Self.inventory.keys)
 
@@ -277,6 +416,63 @@ struct AppGroupSurfaceGuardTests {
         // A classified file that no longer exists, or no longer touches the App
         // Group. The inventory is a claim about the code, so it goes stale too.
         #expect(classified.subtracting(found).isEmpty)
+    }
+
+    /// A source that reaches the group ONLY through a store's defaulted
+    /// suite: no literal identifier, no container call — just the default.
+    static let defaultedKeyValueStoreSource = """
+        import Persistence
+
+        struct LastSeenMarker {
+            private let store: KeyValueStore
+
+            init(store: KeyValueStore = KeyValueStore()) {
+                self.store = store
+            }
+        }
+        """
+
+    @Test("a file reaching the group only through a defaulted KeyValueStore() is found by the scan")
+    func defaultedKeyValueStoreIsFound() {
+        #expect(Self.containsAny(Self.defaultedKeyValueStoreSource, of: Self.appGroupTokens))
+    }
+
+    /// One line per form the suite doc says the scan matches, each reaching
+    /// the group with no literal identifier in sight.
+    static let defaultedForms = [
+        "let prefs = AppPreferences()", "let goals = DailyGoalStore()",
+        "store: KeyValueStore(keyPrefix: \"preview.home.\")", "AppPreferences(keyPrefix: \"preview.category.\")",
+        "DailyGoalStore(keyPrefix: prefix)", "KeyValueStore(defaults: nil, keyPrefix: prefix)",
+        "static func make(defaults: UserDefaults?) -> KeyValueStore", "AppPreferences(\n    keyPrefix: \"preview.home.\"\n)",
+        "store: DailyGoalStore = .shared,", "let goals = DailyGoalStore.shared",
+        "streakAtRisk: { SharedStateReader().load().streakAtRisk }", "sharedState: SharedStateWriter.shared,",
+        "await importStagedCaptures(from: ExtensionOutbox())", "captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore()",
+        "into storage: some ExtensionOutboxStorage = AppGroupOutboxStorage()", "await writer.configure(artworkStore: .production())",
+        "let outcome = commitToOutbox(item)", "private lazy var session: CaptureSession = resolveCaptureSession()",
+    ]
+
+    @Test("every defaulted form the suite doc names is found by the scan", arguments: defaultedForms)
+    func defaultedFormIsFound(_ line: String) {
+        #expect(Self.containsAny(line, of: Self.appGroupTokens), "not found: \(line)")
+    }
+
+    @Test("a store handed an explicit suite of its own is not taken for a reacher")
+    func explicitSuiteIsNotAReacher() {
+        let preview = """
+            let prefs = AppPreferences(defaults: UserDefaults(suiteName: "preview.reader.light"))
+            let store = KeyValueStore(defaults: UserDefaults(suiteName: "preview.search") ?? .standard)
+            """
+        #expect(!Self.containsAny(preview, of: Self.appGroupTokens))
+    }
+
+    @Test("no scan token holds whitespace, which the compacted source could never contain")
+    func tokensHoldNoWhitespace() {
+        for token in Self.appGroupTokens {
+            #expect(
+                token.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                "\(token) can never match"
+            )
+        }
     }
 
     @Test("every classified writer names a store the erasure actually runs")

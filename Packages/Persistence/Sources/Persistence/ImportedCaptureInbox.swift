@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 // MARK: - ImportedCapture
 
@@ -6,8 +7,8 @@ import Foundation
 ///
 /// The staged row it came from lives in the App Group, where both extensions
 /// and every widget can read it and where it carries no account of its own.
-/// Importing is the move out of that shared container into the account's
-/// durable, erasable, account-prefixed store — the first point at which the
+/// Importing is the move out of that shared container into the account's own
+/// durable, erasable store — the first point at which the
 /// capture is the reader's rather than the device's.
 ///
 /// ``id`` is the capture id the extension minted, carried across unchanged. It
@@ -168,11 +169,17 @@ public enum CaptureImportOutcome: Sendable, Equatable {
 
 /// The captures one account holds on this device.
 ///
-/// Backed by the account-prefixed ``KeyValueStore`` the session composition root
-/// builds (`account.<storageNamespace>.`), so it is isolated from every other
-/// account on the device by construction and swept by ``AccountDefaultsPurge``
-/// with the rest of the account's keys when the account is erased —
-/// ``AccountLocalStore/accountDefaults``.
+/// Production builds it with ``init(accountStore:accountID:legacyStore:)``: one
+/// ``CachedKeyValue`` row in the account's OWN SwiftData store
+/// (``AccountPersistenceResources``, opened under Application Support by the
+/// account loader), keyed through ``AccountScopedCache``. That row is erased
+/// with the account as ``AccountLocalStore/accountScopedCache``, and it is not
+/// in the App Group: the reader's captured text, links and questions no longer
+/// sit in the `UserDefaults` suite both extensions and every widget open.
+///
+/// ``init(store:)`` is the earlier backing, an account-prefixed
+/// ``KeyValueStore``. It keeps its meaning for the callers built against it;
+/// production no longer builds an inbox on it.
 ///
 /// Signing out does not touch it. These are captures the reader made; they are
 /// owed to the account, not to the session, and they are still owed when it
@@ -182,17 +189,52 @@ public enum CaptureImportOutcome: Sendable, Equatable {
 /// the alternative would be an `@unchecked` hatch bought for nothing.
 public struct ImportedCaptureInbox {
 
-    /// The key under the account prefix. Part of the durable address: renaming
-    /// it orphans every capture already stored.
+    /// The key under the account prefix, and the name of the account's
+    /// ``AccountScopedCache`` row. Part of the durable address: renaming it
+    /// orphans every capture already stored.
     public static let storeKey = "extensions.imported-captures"
 
-    private let store: KeyValueStore
+    private let backing: Backing
 
     /// - Parameter store: an ACCOUNT-PREFIXED key-value store. Handing an
     ///   unprefixed one would put one reader's captures where the next account
     ///   on the device can read them.
     public init(store: KeyValueStore) {
-        self.store = store
+        backing = .defaults(store)
+    }
+
+    /// The account's inbox, in the account's own store.
+    ///
+    /// The first read moves any captures still held in the account's legacy
+    /// App Group value (`legacyStore`, the account-prefixed store the inbox
+    /// used to be written to) into the account's row: a union by capture id,
+    /// read back from the store, and only then removed from the App Group. An
+    /// undecodable legacy value, or a move that could not be confirmed, is left
+    /// exactly where it is, and until it moves the inbox reads as unreadable —
+    /// the ``CaptureImportFailure/inboxUnreadable`` refusal — rather than as if
+    /// those captures did not exist.
+    ///
+    /// - Parameters:
+    ///   - accountStore: the account's own resources. Their type is the
+    ///     guarantee: only the account loaders in `AccountPersistence.swift`
+    ///     can build them, so the app-level store in the App Group container
+    ///     cannot be handed here.
+    ///   - accountID: the id the account erasure is handed for this account.
+    ///     `nil` for an empty id: an inbox no account owns is never built.
+    ///   - legacyStore: the ACCOUNT-PREFIXED store the inbox used to live in.
+    public init?(
+        accountStore: AccountPersistenceResources,
+        accountID: String,
+        legacyStore: KeyValueStore
+    ) {
+        guard !accountID.isEmpty else { return nil }
+        backing = .account(
+            AccountInboxRow(
+                container: accountStore.controller.container,
+                key: AccountScopedCache.key(userId: accountID, name: Self.storeKey)
+            ),
+            legacy: legacyStore
+        )
     }
 
     // MARK: - Reading
@@ -210,8 +252,8 @@ public struct ImportedCaptureInbox {
     /// The stored captures, or `nil` when bytes are stored that this build
     /// cannot decode. NOT the same as none.
     func stored() -> [ImportedCapture]? {
-        guard store.contains(Self.storeKey) else { return [] }
-        return store.value([ImportedCapture].self, forKey: Self.storeKey)
+        guard case .readable(let captures, _) = load() else { return nil }
+        return captures
     }
 
     /// Whether this capture id is already held.
@@ -259,7 +301,10 @@ public struct ImportedCaptureInbox {
     /// is true.
     public func insert(contentsOf captures: [ImportedCapture]) -> [String: CaptureImportOutcome] {
         guard !captures.isEmpty else { return [:] }
-        guard let existing = stored() else {
+        // The stored bytes are measured by the same read that decodes them:
+        // the value was written from this same encoder, so its size is
+        // already on disk to be read, not re-encoded.
+        guard case .readable(let existing, let storedBytes) = load() else {
             return Dictionary(
                 uniqueKeysWithValues: captures.map { ($0.id, .failed(.inboxUnreadable)) }
             )
@@ -269,9 +314,7 @@ public struct ImportedCaptureInbox {
         var held = Set(existing.map(\.id))
         var accepted: [ImportedCapture] = []
         let encoder = JSONEncoder()
-        // The stored bytes, not a re-encoding of them: the value was written
-        // from this same encoder, so its size is already on disk to be read.
-        var projectedBytes = store.data(forKey: Self.storeKey)?.count ?? 2
+        var projectedBytes = storedBytes
 
         for capture in captures {
             if held.contains(capture.id) {
@@ -314,7 +357,7 @@ public struct ImportedCaptureInbox {
             for capture in accepted { outcome[capture.id] = .failed(.inboxTooLarge) }
             return outcome
         }
-        store.setData(payload, forKey: Self.storeKey)
+        backing.write(payload)
 
         // Confirm from the store, once, for the whole batch. A capture the
         // re-read does not find is not kept, whatever the write returned.
@@ -346,10 +389,169 @@ public struct ImportedCaptureInbox {
         guard existing.contains(where: { $0.id == id }) else { return .notHeld }
         let next = existing.filter { $0.id != id }
         guard let payload = try? JSONEncoder().encode(next) else { return .notRemoved }
-        store.setData(payload, forKey: Self.storeKey)
+        backing.write(payload)
         // The store, not the write's return. A removal is claimed only where a
         // re-read no longer finds the capture.
         guard let after = stored() else { return .notRemoved }
         return after.contains(where: { $0.id == id }) ? .notRemoved : .removed
+    }
+
+    // MARK: - Storage
+
+    /// What one read of the inbox found, with the size of the bytes it read.
+    private enum Loaded {
+        case readable([ImportedCapture], byteCount: Int)
+        case unreadable
+    }
+
+    /// One read, after any legacy value has moved. An account inbox whose
+    /// legacy captures have not all moved is not a whole inbox, so it reads as
+    /// unreadable: unknown, never the subset that happens to be in the row.
+    private func load() -> Loaded {
+        if case .account(let row, let legacy) = backing,
+           !Self.migrateLegacy(from: legacy, into: row) {
+            return .unreadable
+        }
+        return Self.decode(backing.read())
+    }
+
+    private static func decode(_ value: StoredValue) -> Loaded {
+        switch value {
+        case .absent:
+            // What an empty array encodes to: the size the ceiling starts from.
+            return .readable([], byteCount: 2)
+        case .unreadable:
+            return .unreadable
+        case .present(let data):
+            guard let captures = try? JSONDecoder().decode([ImportedCapture].self, from: data) else {
+                return .unreadable
+            }
+            return .readable(captures, byteCount: data.count)
+        }
+    }
+
+    /// Moves the account's legacy App Group captures into its own row, and
+    /// says whether the inbox is now whole.
+    ///
+    /// A one-way door, so it runs in the import order the outbox uses: read,
+    /// validate, write, READ BACK, and only then clear. Captures are united by
+    /// id, so a capture already in the row is never doubled and a move
+    /// interrupted after the write and before the clear repeats as a no-op.
+    /// Nothing is dropped to fit: a merge over
+    /// ``ImportedCaptureLimits/maxInboxBytes`` is still written whole, and the
+    /// ceiling then refuses further captures until the reader makes room.
+    private static func migrateLegacy(from legacy: KeyValueStore, into row: AccountInboxRow) -> Bool {
+        guard legacy.contains(storeKey) else { return true }
+        // Undecodable: left exactly where it is, and reported by the caller.
+        guard let legacyBytes = legacy.data(forKey: storeKey),
+              let moving = try? JSONDecoder().decode([ImportedCapture].self, from: legacyBytes) else {
+            return false
+        }
+        // A row this build cannot decode is not overwritten by the merge.
+        guard case .readable(let current, _) = decode(row.read()) else { return false }
+
+        var held = Set(current.map(\.id))
+        var merged = current
+        for capture in moving where !held.contains(capture.id) {
+            merged.append(capture)
+            held.insert(capture.id)
+        }
+        if merged.count > current.count {
+            guard let payload = try? JSONEncoder().encode(merged), row.write(payload) else {
+                return false
+            }
+        }
+
+        guard case .readable(let confirmed, _) = decode(row.read()) else { return false }
+        let confirmedIDs = Set(confirmed.map(\.id))
+        guard moving.allSatisfy({ confirmedIDs.contains($0.id) }) else { return false }
+        legacy.removeValue(forKey: storeKey)
+        return true
+    }
+}
+
+// MARK: - Backing
+
+/// What a read of the stored value found.
+private enum StoredValue {
+    /// Nothing is stored.
+    case absent
+    case present(Data)
+    /// Something is stored, or may be, and it could not be read as bytes.
+    case unreadable
+}
+
+/// Where an inbox keeps its one value.
+private enum Backing {
+    /// The earlier backing: an account-prefixed ``KeyValueStore``.
+    case defaults(KeyValueStore)
+    /// The account's own row, and the legacy store its old value moves out of.
+    case account(AccountInboxRow, legacy: KeyValueStore)
+
+    func read() -> StoredValue {
+        switch self {
+        case .defaults(let store):
+            guard store.contains(ImportedCaptureInbox.storeKey) else { return .absent }
+            guard let data = store.data(forKey: ImportedCaptureInbox.storeKey) else { return .unreadable }
+            return .present(data)
+        case .account(let row, _):
+            return row.read()
+        }
+    }
+
+    /// Writes without a claim: every caller confirms by re-reading.
+    func write(_ data: Data) {
+        switch self {
+        case .defaults(let store):
+            store.setData(data, forKey: ImportedCaptureInbox.storeKey)
+        case .account(let row, _):
+            _ = row.write(data)
+        }
+    }
+}
+
+/// One account's inbox row in that account's own SwiftData store.
+///
+/// Every read and write opens its own `ModelContext`, so a read after a write
+/// is answered by the store, not by a context that still holds what it was
+/// just handed.
+private struct AccountInboxRow {
+    let container: ModelContainer
+    let key: String
+
+    func read() -> StoredValue {
+        do {
+            guard let row = try fetch(in: ModelContext(container)) else { return .absent }
+            return .present(Data(row.value.utf8))
+        } catch {
+            // Unknown, not absent: an empty answer here would let a write
+            // replace captures this read could not see.
+            return .unreadable
+        }
+    }
+
+    /// Upserts the row. `false` when it did not save.
+    func write(_ data: Data) -> Bool {
+        guard let value = String(data: data, encoding: .utf8) else { return false }
+        let context = ModelContext(container)
+        do {
+            if let row = try fetch(in: context) {
+                row.value = value
+                row.updatedAt = Date()
+            } else {
+                context.insert(CachedKeyValue(key: key, value: value))
+            }
+            try context.save()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func fetch(in context: ModelContext) throws -> CachedKeyValue? {
+        let key = self.key
+        var descriptor = FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
     }
 }

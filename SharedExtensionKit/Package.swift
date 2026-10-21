@@ -36,6 +36,7 @@ let package = Package(
             // targets would be tested and never shipped.
             sources: [
                 "ExtensionOutboxWriter.swift",
+                "ExtensionPayloadResolver.swift",
                 "ExtensionTokenCheck.swift",
             ]
         ),
