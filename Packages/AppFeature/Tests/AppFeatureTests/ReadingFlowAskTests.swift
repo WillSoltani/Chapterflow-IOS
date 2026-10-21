@@ -1,7 +1,9 @@
 import AIFeature
+import AuthKit
 import CoreKit
 import Foundation
 import Models
+import Networking
 import Persistence
 import QuizFeature
 import ReaderFeature
@@ -400,6 +402,106 @@ struct ReadingFlowAskTests {
             try await Task.sleep(for: .milliseconds(100))
             #expect(quietControls.recommendedVariant == nil, "an unconfirmed recommendation shows a hint")
         }
+    }
+
+    // MARK: - S: the reader's Ask can save to the Notebook (W3-NOTEBOOK invariant 22)
+
+    // `canSaveToNotebook` is `modelContext != nil`, and `presentAsk` passes no
+    // context: the store reaches the reader's Ask only as its destination
+    // repository's `historyContainer`, the same path Book Detail's Ask takes.
+    // These pin each link of that path, so dropping any one of them withdraws
+    // "Save to Notebook" from the reader with a red test.
+
+    /// The production account graph (`DefaultSessionScopeFactory`), built but
+    /// never activated, so nothing reaches a network.
+    private static func productionGraph(root: URL) async throws -> SessionPrivateGraph {
+        let config = makeTestValidatedConfig()
+        let subject = "reader-ask-store-\(UUID().uuidString)"
+        let identity = try #require(SessionIdentity(subject: subject, username: "Reader", email: nil, source: .cognitoUserPool))
+        let session = SessionManager(
+            tokenStore: InMemoryTokenStore(tokens: StoredTokens(
+                idToken: "id-\(subject)", accessToken: "access-\(subject)",
+                refreshToken: "refresh-\(subject)", expiresAt: Date().addingTimeInterval(3_600)
+            )),
+            refresher: StubTokenRefresher(),
+            hermeticIdentity: identity
+        )
+        let factory = DefaultSessionScopeFactory(
+            config: config,
+            apiClientFactory: LiveAPIClientFactory(
+                config: config.value, session: URLSession(configuration: .ephemeral), observer: NoopAPIClientObserver()
+            ),
+            session: session,
+            persistenceLoader: InMemoryAccountPersistenceLoader(root: root),
+            reachability: ReachabilityService(),
+            backgroundBroker: SessionBackgroundWorkBroker()
+        )
+        let scope = try await factory.make(context: AccountContext(identity: identity, config: config))
+        return try #require(scope.graph)
+    }
+
+    @Test("the reader's Ask offers Save to Notebook exactly when its destination repository carries an account store",
+          .timeLimit(.minutes(1)))
+    func readerAskOffersSaveToNotebookOnlyWithTheRepositoryStore() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-reader-ask-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let container = try await Self.productionGraph(root: root).persistence.controller.container
+        let stored = FakeAIRepository(accountID: "u-reader", consentNamespace: "reader-ask-\(UUID().uuidString)", historyContainer: container)
+
+        let flow = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: stored))
+        _ = try await Self.show(flow)
+        flow.reader.onAsk?()
+        let chapterEnd = try #require(Self.presentedAsk(flow)?.model, "the chapter-end Ask presented nothing")
+        #expect(chapterEnd.canSaveToNotebook, "the reader's Ask has no store, so Save to Notebook is withdrawn")
+        #expect(chapterEnd.historyContainer === container, "the reader's Ask keeps its thread outside the repository's store")
+        flow.reader.annotationModel?.askAbout(Self.takeaways[0])
+        #expect(try #require(Self.presentedAsk(flow)?.model).canSaveToNotebook, "the passage Ask has no store")
+
+        // Control: a repository with no store offers nothing it cannot keep.
+        let bare = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository()))
+        _ = try await Self.show(bare)
+        bare.reader.onAsk?()
+        let unstored = try #require(Self.presentedAsk(bare)?.model)
+        #expect(!unstored.canSaveToNotebook, "Save to Notebook is offered with nowhere to journal the note")
+        #expect(unstored.historyContainer == nil)
+    }
+
+    @Test("the production session's AI repository carries the account's own store, so the reader's Ask built from it can save to the Notebook",
+          .timeLimit(.minutes(1)))
+    func productionSessionRepositoryThreadsTheAccountStoreIntoTheReaderAsk() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-reader-ask-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let graph = try await Self.productionGraph(root: root)
+        let container = graph.persistence.controller.container
+        #expect(graph.aiRepository.historyContainer === container,
+                "SessionScope builds the AI repository without the account's store")
+
+        let flow = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: graph.aiRepository))
+        _ = try await Self.show(flow)
+        flow.reader.onAsk?()
+        let model = try #require(Self.presentedAsk(flow)?.model, "the chapter-end Ask presented nothing")
+        #expect(model.canSaveToNotebook, "the production reader's Ask does not offer Save to Notebook")
+        #expect(model.historyContainer === container, "the production reader's Ask keeps its thread outside the account store")
+    }
+
+    @Test("AppRootView gives the reader the session coordinator's AI repository, which is the active graph's")
+    func appRootViewPassesTheSessionRepositoryToTheReader() throws {
+        func source(_ name: String) throws -> String {
+            let url = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Sources/AppFeature/\(name)")
+            return try String(contentsOf: url, encoding: .utf8)
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.hasPrefix("//") }
+                .joined(separator: "\n")
+        }
+        #expect(try source("AppRootView.swift").contains(
+            "destinations: ReadingFlowDestinations(aiRepository: model.sessionCoordinator.aiRepository)"
+        ), "the reader cover is not given the session's AI repository")
+        #expect(try source("SessionCoordinator.swift").contains(
+            "var aiRepository: any AIRepository { requiredGraph.aiRepository }"
+        ), "the coordinator's AI repository is not the active graph's")
     }
 }
 
