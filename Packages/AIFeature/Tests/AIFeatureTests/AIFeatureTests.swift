@@ -274,19 +274,25 @@ struct AskBookEndpointTests {
         #expect(endpoint.requiresAuth == true)
     }
 
-    @Test("encodes question in body")
+    // Superseded (W3-NOTEBOOK, askBook follow-up): "encodes question in body"
+    // asserted that `context` and `tone` are encoded. The deployed route reads only
+    // `question`, `history` and `chapterNumber` (ask/route.ts:46, :60, :113).
+    @Test("encodes question, and chapterNumber when given; never context or tone")
     func encodesBody() throws {
-        let endpoint = try Endpoints.askBook(
-            bookId: "b-test",
-            question: "Test question",
-            selectionContext: "Highlighted text",
-            tone: "gentle"
-        )
-        #expect(endpoint.httpBody != nil)
-        let body = try JSONDecoder().decode(AskBody.self, from: endpoint.httpBody!)
+        let endpoint = try Endpoints.askBook(bookId: "b-test", question: "Test question", chapterNumber: 3)
+        let data = try #require(endpoint.httpBody)
+        let body = try JSONDecoder().decode(AskBody.self, from: data)
         #expect(body.question == "Test question")
-        #expect(body.context == "Highlighted text")
-        #expect(body.tone == "gentle")
+        #expect(body.context == nil)
+        #expect(body.tone == nil)
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(json.keys) == ["question", "chapterNumber"])
+        #expect((json["chapterNumber"] as? NSNumber)?.intValue == 3)
+
+        let withoutChapter = try Endpoints.askBook(bookId: "b-test", question: "Test question")
+        let bareData = try #require(withoutChapter.httpBody)
+        let bare = try #require(try JSONSerialization.jsonObject(with: bareData) as? [String: Any])
+        #expect(Set(bare.keys) == ["question"])
     }
 
     @Test("nil selectionContext and tone produce nil fields")
@@ -332,11 +338,12 @@ actor CapturingAIRepository: AIRepository {
         lastCall = call
     }
 
-    nonisolated func askBook(
+    nonisolated func askBook( // swiftlint:disable:this function_parameter_count
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
+        chapterNumber: Int?,
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
         let call = Call(

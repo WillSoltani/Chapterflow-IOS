@@ -31,28 +31,32 @@ public actor LiveAIRepository: AIRepository {
 
     /// Streams the deployed SSE answer (`route.ts:202-245` cached, `:276-391` live).
     ///
-    /// `selectionContext` and `tone` are not sent: the route reads only `question`,
-    /// `history` and `chapterNumber` (`route.ts:46-113`), so the body carries
-    /// neither key. After `done` (or an `error` event) the rest of the stream is
+    /// The body carries exactly what the route reads (`route.ts:46`, `:60`, `:113`):
+    /// `question`, `history` when given and `chapterNumber` when given.
+    /// `selectionContext` and `tone` are never sent; the body has no key for either.
+    /// After `done` (or an `error` event) the rest of the stream is
     /// drained, not abandoned, so the request ends with the server's close and
     /// records its real outcome; later events are ignored.
-    public nonisolated func askBook(
+    public nonisolated func askBook( // swiftlint:disable:this function_parameter_count
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
+        chapterNumber: Int?,
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
         let client = self.client
+        let makeEndpoint: @Sendable () throws -> Endpoint = {
+            try Endpoints.askBook(
+                bookId: bookId,
+                question: question,
+                chapterNumber: chapterNumber,
+                conversationHistory: history
+            )
+        }
         return AsyncThrowingStream { continuation in
             let task = Task {
-                await Self.relay(
-                    client: client,
-                    bookId: bookId,
-                    question: question,
-                    history: history,
-                    into: continuation
-                )
+                await Self.relay(client: client, makeEndpoint: makeEndpoint, into: continuation)
             }
             continuation.onTermination = { _ in task.cancel() }
         }
@@ -60,20 +64,12 @@ public actor LiveAIRepository: AIRepository {
 
     private static func relay(
         client: any APIClientProtocol,
-        bookId: String,
-        question: String,
-        history: [AskConversationTurn]?,
+        makeEndpoint: @Sendable () throws -> Endpoint,
         into continuation: AsyncThrowingStream<AskStreamUpdate, any Error>.Continuation
     ) async {
         var ended: AskStreamTerminal?
         do {
-            let endpoint = try Endpoints.askBook(
-                bookId: bookId,
-                question: question,
-                selectionContext: nil,
-                tone: nil,
-                conversationHistory: history
-            )
+            let endpoint = try makeEndpoint()
             for try await event in client.streamEvents(endpoint) {
                 guard ended == nil, let payload = event.decodeJSON(AskStreamEvent.self) else { continue }
                 switch payload.type {

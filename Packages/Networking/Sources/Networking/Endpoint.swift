@@ -437,28 +437,26 @@ public enum Endpoints {
         Endpoint(method: .get, path: "/book/books/\(bookId)/concept-graph", requiresAuth: true)
     }
 
-    /// `POST /book/books/{bookId}/ask` — AI Q&A (daily-limited).
+    /// `POST /book/books/{bookId}/ask` — AI Q&A (daily-limited). Answers `200`
+    /// `text/event-stream` (`token` events, then `done`, or an `error` event);
+    /// consume it with `streamEvents`, never as JSON.
     ///
-    /// Returns `{ answer, citations, remainingQuestions? }`.
+    /// The body carries only the three keys the route reads: `question`, `history`
+    /// when given, and `chapterNumber` (a JSON integer) when given. There is no
+    /// passage grounding: a passage reaches the server only inside `question`.
     ///
     /// - Parameters:
-    ///   - bookId: The book being asked about.
-    ///   - question: The user's question text.
-    ///   - selectionContext: Optional passage the user highlighted in the reader;
-    ///     grounds the answer in that excerpt.
-    ///   - tone: Optional reading-tone preference string (`gentle`/`direct`/`competitive`).
-    ///   - conversationHistory: Prior Q&A turns for thread context; nil → fresh question.
+    ///   - chapterNumber: The chapter the user is asking from, for the route's
+    ///     chapter focus; nil → no `chapterNumber` key.
+    ///   - conversationHistory: Prior `{role, content}` turns; nil → no `history` key.
     public static func askBook(
-        bookId: String, question: String, selectionContext: String? = nil,
-        tone: String? = nil, conversationHistory: [AskConversationTurn]? = nil
+        bookId: String, question: String, chapterNumber: Int? = nil,
+        conversationHistory: [AskConversationTurn]? = nil
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/books/\(bookId)/ask",
-            body: AskBookBody(
-                question: question, context: selectionContext,
-                tone: tone, history: conversationHistory
-            )
+            body: AskBookBody(question: question, history: conversationHistory, chapterNumber: chapterNumber)
         )
     }
 

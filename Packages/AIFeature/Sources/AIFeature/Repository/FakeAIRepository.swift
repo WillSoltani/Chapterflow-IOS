@@ -64,11 +64,12 @@ public actor FakeAIRepository: AIRepository {
         self.delay = delay
     }
 
-    public nonisolated func askBook(
+    public nonisolated func askBook( // swiftlint:disable:this function_parameter_count
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
+        chapterNumber: Int?,
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
         // With no delay and no forced error, the whole stream is buffered up front,

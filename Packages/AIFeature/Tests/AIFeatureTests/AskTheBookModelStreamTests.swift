@@ -31,11 +31,12 @@ final class GatedAIRepository: AIRepository, @unchecked Sendable {
         continuations.withLock { $0.last?.finish(throwing: error) }
     }
 
-    func askBook(
+    func askBook( // swiftlint:disable:this function_parameter_count
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
+        chapterNumber: Int?,
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
         let (stream, continuation) = AsyncThrowingStream<AskStreamUpdate, any Error>.makeStream()

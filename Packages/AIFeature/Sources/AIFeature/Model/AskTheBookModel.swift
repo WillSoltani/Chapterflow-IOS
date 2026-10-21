@@ -105,12 +105,20 @@ public final class AskTheBookModel: Identifiable {
     /// Immutable account authority used for thread and outbox keying.
     public let accountID: String
 
-    /// Optional highlighted passage shown as a context chip. It is **not** sent:
-    /// the deployed route never reads `context` (`route.ts:46-113`).
+    /// Optional highlighted passage shown as a context chip. It never reaches the
+    /// server: the deployed route never reads `context` (`route.ts:46-113`) and the
+    /// request body has no key for it. A passage reaches the server only when the
+    /// host quotes it into the question the user sends.
     public let selectionContext: String?
 
-    /// The reader's tone preference. It is **not** sent: the route never reads `tone`.
+    /// The reader's tone preference. It never reaches the server: the route never
+    /// reads `tone`, and the request body has no key for it.
     public let tone: String?
+
+    /// The chapter the user is asking from, sent as the body's integer
+    /// `chapterNumber` (`route.ts:113`) on every ask this model makes: the first
+    /// question, follow-ups and resends. `nil` (Book Detail) sends no key.
+    public let chapterNumber: Int?
 
     /// The book's chapter count when known; citation chips outside `1...chapterCount`
     /// are not shown.
@@ -140,6 +148,11 @@ public final class AskTheBookModel: Identifiable {
     // MARK: - Init
 
     /// - Parameters:
+    ///   - selectionContext: Shown as a context chip and kept with each message;
+    ///     never sent (see ``selectionContext``).
+    ///   - tone: Kept for callers that hold one; never sent (see ``tone``).
+    ///   - chapterNumber: The chapter being asked from; it rides every ask
+    ///     (see ``chapterNumber``). Defaults to none.
     ///   - modelContext: Where the thread is kept. `nil` (production) uses a
     ///     context on the repository's ``AIRepository/historyContainer``, the
     ///     signed-in account's store (CL-124); with neither, the thread lives in
@@ -154,6 +167,7 @@ public final class AskTheBookModel: Identifiable {
         selectionContext: String? = nil,
         tone: String? = nil,
         chapterCount: Int? = nil,
+        chapterNumber: Int? = nil,
         modelContext: ModelContext? = nil,
         consent: AIProcessingConsent = AIProcessingConsent(),
         now: @escaping @Sendable () -> Date = { Date() },
@@ -167,6 +181,7 @@ public final class AskTheBookModel: Identifiable {
         self.selectionContext = selectionContext
         self.tone = tone
         self.chapterCount = chapterCount
+        self.chapterNumber = chapterNumber
         self.modelContext = modelContext ?? repository.historyContainer.map { ModelContext($0) }
         self.consent = consent
         self.now = now
@@ -415,6 +430,7 @@ public final class AskTheBookModel: Identifiable {
                 question: question,
                 selectionContext: selectionContext,
                 tone: tone,
+                chapterNumber: chapterNumber,
                 history: history
             )
             for try await update in stream {
