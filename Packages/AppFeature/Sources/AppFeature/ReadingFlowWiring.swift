@@ -323,7 +323,8 @@ final class ReadingFlowModel {
             bookTitle: manifest?.title,
             repository: repository,
             chapterCount: manifest?.chapterCount
-                ?? manifest.flatMap { $0.chapters.isEmpty ? nil : $0.chapters.count }
+                ?? manifest.flatMap { $0.chapters.isEmpty ? nil : $0.chapters.count },
+            chapterNumber: reader.chapterNumber
         )
         if let passage { model.inputText = ReadingFlowPassageQuote.prefill(passage) }
         let chapter = reader.chapterNumber

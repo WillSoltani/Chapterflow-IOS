@@ -176,6 +176,7 @@ struct ReadingFlowAskTests {
         #expect(model.bookTitle == "Atomic Habits")
         #expect(model.chapterCount == 2)
         #expect(ask.chapterNumber == 1)
+        #expect(model.chapterNumber == 1, "the passage Ask does not send the chapter on screen")
         #expect(model.inputText == "\u{201C}\(passage)\u{201D}\n\n", "the passage is not quoted into the question")
         // OD-31: no second field the reader cannot see, and no grounding claim.
         #expect(model.selectionContext == nil)
@@ -244,6 +245,7 @@ struct ReadingFlowAskTests {
             let ask = try #require(Self.presentedAsk(flow), "chapter \(expected): Ask opened nothing")
             #expect(ask.model.bookId == Self.bookId)
             #expect(ask.chapterNumber == expected)
+            #expect(ask.model.chapterNumber == expected, "chapter \(expected): Ask does not send the chapter on screen")
             #expect(ask.passage == nil)
             #expect(ask.model.inputText.isEmpty)
             flow.sheet = nil
