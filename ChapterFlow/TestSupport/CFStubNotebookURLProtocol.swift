@@ -185,4 +185,13 @@ nonisolated final class CFStubNotebookURLProtocol: URLProtocol {
         }
     }
 }
+
+/// Not Sendable, said explicitly. Left implicit, the compiler's first Sendable
+/// query on this class materialises `URLProtocol`'s unavailable conformance
+/// before ``CFStubURLProtocol`` declares its own, and the XCUI support layer
+/// then warns at `CFStubURLProtocol.swift:10` (scripts/xcui-concurrency-ratchet.sh,
+/// baseline 0). An `@unchecked Sendable` would silence it too, but it is an
+/// escape hatch `scripts/concurrency-ratchet.sh` counts; this is not one.
+@available(*, unavailable)
+extension CFStubNotebookURLProtocol: Sendable {}
 #endif
