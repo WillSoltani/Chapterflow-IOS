@@ -320,8 +320,7 @@ built once.
 index (`LocalAnnotation` declares only `@Attribute(.unique) annotationId`), so SQLite scans every annotation
 row to find one chapter's handful. Suite: `Packages/ReaderFeature` `AnnotationLoadBudgetTests` (20 chapter rows;
 median of 15 fetches after 3 warm-ups; in-memory store; Apple Silicon Mac, `swift test`).
-It is enforced by the ReaderFeature package suite; `scripts/perf-budget.sh` does not run it (its ReaderFeature
-filter is `ReaderPerfBudgetTests`).
+`scripts/perf-budget.sh` runs it (`Packages/ReaderFeature:AnnotationLoadBudgetTests`).
 
 | | no foreign rows | 10,000 foreign rows | ratio |
 |---|---|---|---|
