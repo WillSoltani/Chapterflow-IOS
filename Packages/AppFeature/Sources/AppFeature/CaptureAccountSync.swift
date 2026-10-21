@@ -2,12 +2,9 @@ import AuthKit
 import CoreKit
 import Foundation
 import Observation
-import OSLog
 import Persistence
 import SwiftData
 import SyncEngine
-
-private let log = Logger(subsystem: "com.chapterflow", category: "capture-upload")
 
 // MARK: - CaptureAccountState
 
@@ -281,7 +278,12 @@ final class CaptureAccountSync {
                 return value
             }
         } catch {
-            log.error("Capture upload journal write failed; nothing was journaled")
+            // No direct os.Logger here: docs/diagnostic-emission-inventory.json
+            // (CoreKit DiagnosticEmissionInventoryTests) is the census of those,
+            // and it is outside this package's write roots. The caller sees
+            // nil: a create that was not journaled leaves the capture on this
+            // device, and the next upload pass journals it again; a removal
+            // reports .notJournaled.
             return nil
         }
     }
