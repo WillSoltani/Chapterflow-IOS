@@ -307,9 +307,11 @@ actor, so the resolve and block build genuinely block the chapter's first frame
 reader.** The budgets are kept as regression guards so the day that work grows
 into a real cost, the lane says so.
 
-`ReaderContentView` — which rebuilds its block array in `init` and would be a
-per-body cost — was inspected and is reachable only from `#Preview`s. The live
-reader renders `ReaderControlsModel.blocks`, built once. Nothing to fix.
+`ReaderContentView` — which rebuilt its block array in `init` and would have been
+a per-body cost — was inspected and was reachable only from `#Preview`s. It has
+since been deleted (W3-READER-LOOP, CL-159): the previews render the production
+`ReaderBlockListView`, and the live reader renders `ReaderControlsModel.blocks`,
+built once.
 
 ### Not evaluated
 
@@ -472,17 +474,45 @@ is ~25 blocks and the perf-budget fixture is 93 — so laying it out exactly cos
 one pass and gives the scroll view a content size that does not move. All of
 `measureEstimates` leaves the profile with it.
 
-**OPEN RISK — nothing bounds how large a chapter may be.** `VStack` lays a
+**How large a chapter is — measured (W3-READER-LOOP, CL-138).** `VStack` lays a
 chapter out **eagerly**: every block of it is built and measured when the column
 appears, not as it is scrolled to. That is what removes the estimation loop, and
-it is also a cost that grows with the chapter. It was measured at two sizes and
-no further — **25 blocks** (the journey fixture, on device) and **93** (the
-perf-budget fixture, in `ReaderFeature`'s `PerfBudget` suite) — and the budgets
-held at both. **No lane pins an upper bound**: nothing fails if a shipped book
-produces a chapter of 500 blocks, and this document does not know what such a
-chapter costs to open, because nobody has measured one. Stated as an open risk
-with the number measuring stopped at, rather than as a bound the fix does not
-have.
+it is also a cost that grows with the chapter, so the catalog's real chapters were
+counted rather than assumed.
+
+*Method.* Every chapter of the 140 `~/cf-wt/backend-ref/book-packages/*.v21.json`
+(backend-ref `ef6f6a7ee`, read-only) was adapted by the deployed
+`validateBookPackage` (`_lib/validate-book-package.ts` → `adaptV21ToV13`), shaped
+as the chapter route's body (`chapters/[chapterNumber]/route.ts:59-83` over
+`_lib/ingestion.ts:372-384`), decoded as `Chapter` with `JSONDecoder.chapterFlow`,
+and built through `ChapterContentResolver` → `ReaderContentBuilder` — the reader's
+own path — for every available variant and all three tones. "Characters" is every
+string a built block carries. A throwaway harness did the counting; no catalog
+prose entered this repository (OD-22).
+
+| 1 903 chapters, 17 127 builds | p50 | p99 | max |
+|---|---|---|---|
+| Blocks per build | 31 | 32 | **35** (`the-year-of-less` ch 5, easy) |
+| Characters per build | 8 185 | 19 387 | **27 478** (`noise` ch 34, hard, 30 blocks) |
+| Chapter JSON, all variants | 40 767 B | 71 929 B | 90 338 B |
+
+The 93-block perf-budget fixture already exceeds the block maximum, but **not the
+text**: it carries 18 439 characters, below the catalog's p99.
+
+*What is bounded, and by which lane.* `ReaderFeature`'s `PerfBudget` suite, run by
+`scripts/perf-budget.sh`, builds a second fixture sized to the measurement — 139
+blocks and 28 471 characters in its smallest variant/tone, against 35 and 27 478 —
+asserts it is at least the catalog maximum in both, and holds the pre-render
+budget on it: main-actor resolve + build ≤ the chapter's own decode
+(`budgetFixtureCoversTheCatalogMaximum`). First run (229 KB fixture, a shared
+machine): decode 1 104.6 µs, resolve + build 48.6 µs, ratio 0.044. That is all
+this lane bounds.
+
+*What is not.* No lane measures the eager `VStack` **layout and render** of the
+largest chapter: that was measured on device at 25 blocks (the journey fixture)
+and no further. Nothing caps the size of a chapter a future book may ship; the
+two constants in `PerfBudgetTests` describe today's catalog, and a book that
+outgrows them needs this measurement re-run, not a lane to notice.
 
 **Measured after, same lane, same device, same journey:**
 

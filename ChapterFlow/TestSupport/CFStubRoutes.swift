@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 
 // swiftlint:disable line_length
 /// Route table for ``CFStubURLProtocol``.
@@ -31,6 +32,9 @@ nonisolated enum CFStubRoutes {
         }
         if let failure = profileFailure(for: path, method: method) {
             return failure
+        }
+        if let world = journeyWorldRoute(for: path, method: method) {
+            return world
         }
         if let answer = queryRoute(for: path, method: method, query: query) {
             return answer
@@ -105,6 +109,48 @@ nonisolated enum CFStubRoutes {
             contentType: "application/json",
             cachePolicy: .notAllowed
         )
+    }
+
+    /// The W3-READER-LOOP journey worlds, each behind one opt-in env var only its
+    /// journeys set (`CF_STUB_READER_LOOP`, `CF_STUB_SOCIAL_SURFACES`; bodies and
+    /// meaning in `CFStubJourneyFixtures`). Exact paths, so a chapter row never
+    /// shadows its own `/quiz` under longest-prefix routing.
+    private nonisolated static func journeyWorldRoute(for path: String, method: String) -> Response? {
+        let environment = ProcessInfo.processInfo.environment
+        var body: String?
+        if environment[CFStubJourneyFixtures.readerLoopKey] == "1", method == "GET" {
+            body = CFStubJourneyFixtures.readerLoopBody(for: path)
+        }
+        if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1" {
+            body = socialSurfacesBody(for: path, method: method)
+        }
+        guard let body else { return nil }
+        return Response(statusCode: 200, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
+    }
+
+    /// Whether THIS launch's reflection `POST` was answered: before it the `GET`
+    /// serves `[]`, after it the one item the journey typed. Locked: the URL
+    /// loading system answers on its own threads.
+    private static let reflectionSaved = OSAllocatedUnfairLock(initialState: false)
+
+    private nonisolated static func socialSurfacesBody(for path: String, method: String) -> String? {
+        if method == "GET", path == "/book/books/b-atomic-habits/chapters/1" {
+            return CFStubJourneyFixtures.chapterWithExamples
+        }
+        if method == "GET", path == "/book/users/\(CFStubJourneyFixtures.socialPartnerId)/profile" {
+            return CFStubJourneyFixtures.partnerPublicProfile
+        }
+        let prefix = "/book/me/reflections/b-atomic-habits/"
+        guard path.hasPrefix(prefix), let chapter = Int(path.dropFirst(prefix.count)) else { return nil }
+        switch method {
+        case "POST":
+            reflectionSaved.withLock { $0 = true }
+            return CFStubJourneyFixtures.reflectionPosted(chapter: chapter)
+        case "GET":
+            return reflectionSaved.withLock { $0 } ? CFStubJourneyFixtures.reflectionsAfterSave(chapter: chapter) : #"{"reflections":[]}"#
+        default:
+            return nil
+        }
     }
 
     /// Routes whose deployed answer depends on the query, which the prefix
@@ -454,7 +500,12 @@ nonisolated enum CFStubRoutes {
     /// `CF_STUB_PARTNER_HIDDEN=1` is the partner who turned every toggle off:
     /// one active pair in the V1-02 shape (``CFStubJourneyFixtures/pairsPartnerHidden``),
     /// which the partner journey must show as hidden, never as 0. Off by default.
+    /// `CF_STUB_SOCIAL_SURFACES=1` is one active pair whose partner shares their
+    /// figures, the pair the carried social journeys open a profile from.
     private static var pairs: String {
+        if ProcessInfo.processInfo.environment[CFStubJourneyFixtures.socialSurfacesKey] == "1" {
+            return CFStubJourneyFixtures.pairsSocialSurfaces
+        }
         guard ProcessInfo.processInfo.environment["CF_STUB_PARTNER_HIDDEN"] == "1" else {
             return #"{"pair":null,"partner":null}"#
         }
@@ -521,50 +572,9 @@ nonisolated enum CFStubRoutes {
     {"notifications":[]}
     """
 
-    // MARK: - Engagement surfaces (W2-SURFACES; deployed backend `ef6f6a7ee`)
-
-    /// `GET /book/me/shop` — `me/shop/route.ts:57-94` (`type` from `personalization-catalog.ts:6`).
-    private static let engagementShop = #"{"items":[{"id":"obsidian","name":"Obsidian","description":"Pure black tones with subtle geometric patterns.","type":"theme","ipCost":400,"tierGate":null,"meetsTierGate":true,"affordable":false},{"id":"frame-analyst","name":"Analyst Frame","description":"A frame for analysts.","type":"frame","ipCost":150,"tierGate":"analyst","meetsTierGate":false,"affordable":false}],"giftAFriend":{"id":"gift_friend_pro_week","name":"Gift a Friend 1 Week Pro","description":"Give a friend a free week of Pro access.","ipCost":800,"repeatable":true,"availableToAll":true,"affordable":false},"balance":120,"currentTier":"reader"}"#
-
-    private static let engagementJourneyDefinition = ##""journeyId":"j-habits","title":"Habits That Stick","description":"Build habits that last.","category":"productivity","difficulty":"beginner","estimatedWeeks":4,"badge":{"badgeId":"journey-habits","name":"Habit Architect","icon":"repeat"},"bonusIP":300,"coverGradient":["#2D6A4F","#1B4332"]"##
-
-    /// `GET /book/books/journeys` — `books/journeys/route.ts:13-27` (definitions, no `progress` until started).
-    private static var engagementJourneys: String {
-        #"{"journeys":[{"# + engagementJourneyDefinition + #","books":[{"bookId":"b-atomic-habits","order":1,"reason":"Start with the system."}]}]}"#
-    }
-
-    /// `GET /book/me/journeys/{id}` — `me/journeys/[journeyId]/route.ts:15-61`; not started, so no `progress`.
-    private static var engagementJourneyDetail: String {
-        #"{"journey":{"# + engagementJourneyDefinition + #","books":[{"bookId":"b-atomic-habits","order":1,"reason":"Start with the system.","title":"Atomic Habits","author":"James Clear","coverImage":null,"category":"Productivity","completed":false}]}}"#
-    }
-
-    /// `POST /book/me/journeys/{id}/start` — `start/route.ts:39-40`: the flat progress item.
-    private static let engagementJourneyStart = #"{"journey":{"userId":"uitest-user-123","journeyId":"j-habits","startedAt":"2026-09-26T12:00:00.000Z","currentBookIndex":0,"completedBookIds":[],"completedAt":null,"createdAt":"2026-09-26T12:00:00.000Z","updatedAt":"2026-09-26T12:00:00.000Z"},"started":true}"#
-
-    /// `GET /book/events/active` — `events/active/route.ts:16-43`, `_lib/types.ts:1059-1070`; not joined.
-    private static let engagementActiveEvent = #"{"events":[{"eventId":"autumn-sprint","title":"Autumn Sprint","description":"Read ten chapters before the leaves fall.","startDate":"2026-09-15T00:00:00.000Z","endDate":"2099-10-15T00:00:00.000Z","books":["b-atomic-habits"],"dailyChapterTarget":2,"targetChapters":10,"badge":{"badgeId":"event-autumn","name":"Autumn Reader","icon":"leaf"},"bonusIP":200}]}"#
-
-    private static let engagementParticipation = #"{"userId":"uitest-user-123","eventId":"autumn-sprint","joinedAt":"2026-09-26T12:00:00.000Z","dailyProgress":{},"totalChaptersCompleted":0,"completed":false,"completedAt":null,"badgeAwarded":false,"ipBonusAwarded":false,"createdAt":"2026-09-26T12:00:00.000Z","updatedAt":"2026-09-26T12:00:00.000Z"}"#
-
-    /// `POST /book/me/events/{id}/join` — `join/route.ts:13-42` (`types.ts:1079-1091`).
-    private static var engagementEventJoin: String { #"{"participation":"# + engagementParticipation + #","isNew":true}"# }
-
-    /// `GET /book/me/events/{id}/progress` — `progress/route.ts:12-25`.
-    private static var engagementEventProgress: String { #"{"progress":"# + engagementParticipation + "}" }
-
-    private static let engagementCommitment = #"{"userId":"uitest-user-123","commitmentId":"c-ah-2","bookId":"b-atomic-habits","chapterNumber":2,"ifThenPlan":"If I pour my coffee, then I read one page.","commitDate":"2026-09-25T12:00:00.000Z","followUpDate":"2099-09-28T12:00:00.000Z","followUpDays":3,"status":"active","followThroughReflection":null,"followThroughSubmittedAt":null,"ipAwarded":0,"notificationSentAt":null,"createdAt":"2026-09-25T12:00:00.000Z","updatedAt":"2026-09-25T12:00:00.000Z"}"#
-
-    /// `GET /book/me/commitments` — `me/commitments/route.ts:83-97` (`_lib/types.ts:821-838`): one, for chapter 2.
-    private static var engagementCommitments: String { #"{"commitments":["# + engagementCommitment + "]}" }
-
-    /// `POST /book/me/commitments` — `route.ts:79`.
-    private static var engagementCommitmentCreated: String { #"{"commitment":"# + engagementCommitment + #","created":true}"# }
-
-    /// `GET /book/me/books/{id}/chapters/{n}/scenarios` — `scenarios/route.ts:121-146`.
-    private static let engagementScenarios = #"{"approvedScenarios":[{"id":"community-sub-7","title":"Two-minute start","scope":"work","scenario":"Before opening email I set a two-minute timer and start the report.","whatToDo":"Start the hardest task for two minutes.","whyItMatters":"Starting is the habit; the rest follows."}],"mySubmissions":[{"submissionId":"sub-1","title":"Shoes by the door","scenario":"I leave my running shoes by the door every night so the morning run starts itself.","whatToDo":"Make the cue obvious the night before.","whyItMatters":"Environment beats motivation.","scope":"personal","status":"approved","createdAt":"2026-09-20T10:00:00.000Z","reviewedAt":"2026-09-20T10:05:00.000Z"}],"points":120}"#
-
-    /// `POST /book/moderation/reports` — W0-BE-MODERATION `moderation/reports/route.ts:20-30` (201 there).
-    private static let engagementReportReceived = #"{"reportId":"r-stub-1","status":"received"}"#
+    // The W2-SURFACES engagement bodies (`engagementShop` … `engagementReportReceived`)
+    // live in `CFStubJourneyFixtures.swift`, unchanged, so this file stays under
+    // swiftlint's 600-line limit.
 
     private static let entitlementFree = """
     {"entitlement":{"plan":"FREE","proStatus":null,"proSource":null,"freeBookSlots":2,"unlockedBookIds":["b-atomic-habits"],"unlockedBooksCount":1,"remainingFreeStarts":1,"currentPeriodEnd":null,"cancelAtPeriodEnd":null,"licenseKey":null,"licenseExpiresAt":null},"paywall":{"price":"$9.99/month","pricingTiers":[{"id":"pro_monthly","name":"Monthly","price":"$9.99","period":"month","isPopular":false},{"id":"pro_annual","name":"Annual","price":"$79.99","period":"year","isPopular":true}],"benefits":["Unlimited books","All depth variants","Priority support"]}}

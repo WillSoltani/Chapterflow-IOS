@@ -4579,6 +4579,16 @@
         }
       }
     },
+    "Focus mode on" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Focus mode on"
+          }
+        }
+      }
+    },
     "Follow-up reminder" : {
       "localizations" : {
         "en" : {
@@ -4860,6 +4870,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hide password"
+          }
+        }
+      }
+    },
+    "Hide reader controls" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide reader controls"
           }
         }
       }
@@ -5546,16 +5566,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading chapter"
-          }
-        }
-      }
-    },
-    "Loading chapter…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Loading chapter…"
           }
         }
       }
@@ -7667,6 +7677,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reader Theme"
+          }
+        }
+      }
+    },
+    "Reader controls hidden" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reader controls hidden"
+          }
+        }
+      }
+    },
+    "Reader controls shown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reader controls shown"
           }
         }
       }

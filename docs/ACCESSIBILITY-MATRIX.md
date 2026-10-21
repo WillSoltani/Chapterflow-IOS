@@ -321,15 +321,15 @@ now generated from the committed inventory rather than counted by hand:
 
 <!-- BEGIN GENERATED: which patterns carry the worklist -->
 ```text
-7 of 11 patterns match nothing in the scanned roots:
-  accessibility_action
+6 of 11 patterns match nothing in the scanned roots:
   list_edit_action
   long_press
   long_press_menu
   multi_tap
   raw_gesture
   uikit_interaction
-4 of 11 carry the whole worklist:
+5 of 11 carry the whole worklist:
+  accessibility_action
   context_menu
   drag_and_drop
   pull_to_refresh
@@ -344,18 +344,20 @@ written to contain it — `test_every_pattern_in_the_derivation_produces_a_row`
 in `scripts/tests/test_ci_accessibility_lane.py`, which also fails if a
 mechanism is added to the gate without a sample that makes it match — so a
 pattern nobody could trigger cannot sit in the list looking like coverage.
-`accessibility_action` is the sharpest case: it finds nothing here and matches
-real shipping source one package over (`SocialFeature`'s
-`PairsView.swift:273`), which is outside the scan roots, so its zero is a
-**scope** zero rather than an absence of the mechanism from the app. The other
-six find nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
+`accessibility_action` found nothing in the scanned roots until W3-READER-LOOP
+added the reader column's two `accessibilityAction(named:)` sites
+(`ReaderControlSurface.swift:130, :133`, CL-058); before that its zero was a
+**scope** zero rather than an absence of the mechanism from the app, because it
+already matched real shipping source one package over (`SocialFeature`'s
+`PairsView.swift:273`), outside the scan roots. The six still at zero find
+nothing anywhere under `Packages/` or `ChapterFlow/`, tests included:
 at this revision the app declares no `Menu(primaryAction:)`, no `.onDelete` /
 `.onMove`, no `onLongPressGesture` / `LongPressGesture(`, no
 `.onTapGesture(count:)`, no `.gesture(` / `.simultaneousGesture(` /
 `.highPriorityGesture(` (its last sites went with the Concept Graph, deferred
 post-v1 under OD-09 and deleted by W2-AI-ASK) and no `UIContextMenuInteraction` /
 `addGestureRecognizer(`. Those six are guards against one arriving; the whole
-worklist below is carried by the four that do find something.
+worklist below is carried by the five that do find something.
 
 The record is `<path> <mechanism> <count>`, and `<count>` is **occurrences, not
 lines that hold one** — which is the difference between that sentence being true
@@ -425,7 +427,7 @@ the file they describe:
 
 <!-- BEGIN GENERATED: inventory yield by mechanism -->
 ```text
-accessibility_action rows=0 sites=0
+accessibility_action rows=1 sites=2
 context_menu rows=4 sites=4
 drag_and_drop rows=2 sites=3
 list_edit_action rows=0 sites=0
@@ -436,7 +438,7 @@ pull_to_refresh rows=16 sites=16
 raw_gesture rows=0 sites=0
 swipe_actions rows=2 sites=4
 uikit_interaction rows=0 sites=0
-TOTAL rows=24 sites=27
+TOTAL rows=25 sites=29
 ```
 <!-- END GENERATED -->
 
@@ -481,8 +483,8 @@ What cannot go stale unnoticed is which file offers how many of which mechanism.
 
 ### The worklist, at the certified revision
 
-Twenty-four (file, mechanism) rows, twenty-seven sites — the two numbers the
-gate itself prints, and since it counts occurrences the twenty-seven is the
+Twenty-five (file, mechanism) rows, twenty-nine sites — the two numbers the
+gate itself prints, and since it counts occurrences the twenty-nine is the
 count it enforces, not a tally kept by hand alongside it. "Reaches a certified
 surface" is read from the composition, not measured, except where a routed
 ledger row proves the view was captured on that surface.
@@ -501,6 +503,7 @@ half.
 | `LibraryFeature` — `BookCardView.swift:93-94` | `draggable`, `dropDestination` | drag the book URL out; drop a book URL to save | Yes, same card |
 | `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
 | `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
+| `ReaderFeature` — `ReaderControlSurface.swift:130, :133` | `accessibilityAction(named:)` (×2) | **Enter / Exit focus mode** and **Show / Hide reader controls** on the reading column — the named equivalents of the coordinate tap (centre: immersion; side bands: the toolbar), calling the same `toggleFocusMode()` / `toggleToolbar()`; the column's value says the state ("Focus mode on", "Reader controls shown/hidden"). Added by W3-READER-LOOP (CL-058); `ReaderLoopSurfaceMountingTests` pins the names, the value and the methods, and nothing on any lane has driven them through VoiceOver | **Yes** — the reading column is on every reader surface the matrix certifies. Not hand-verified yet: the rotor check below is owed |
 | `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | **Delete** — destructive, and swipe-only | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
 | `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Copy Answer, Share with Attribution (Save to Notebook only for a caller that passes it; the production sheet and Ask history do not — CL-055) | No — the matrix certifies Ask's opening state, which has no messages. The answered state and History are driven by `CentralLoopJourneyTests.testAskStreamsAnAnswerAfterConsent`, a journey, not a certificate |
 | `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | **Delete** — destructive, full-swipe, and swipe-only | No — the notebook is not a certified surface |
@@ -1097,9 +1100,19 @@ it on every run, and would fail if it stopped reproducing. All of them are
 | Discover — Home, Discover — Library catalog | book-card save control, **one row per card**: `id:bookmark in "Atomic Habits, by James Clear"` and `id:bookmark in "Deep Work, by Cal Newport"` on each surface | 11.3×18.0 pt at default, 35.0×55.7 pt at AX5 | `Packages/LibraryFeature` — `BookCardView.swift:61-68` |
 | Discover — Library catalog | filter chips `label:All`, `label:Saved in "ChapterFlow"`, `label:Productivity in "ChapterFlow"` | 39.0×32.3, 88.3×32.3 and 94.3×32.3 pt at default (they do pass at AX5) | `Packages/LibraryFeature` — `LibraryView.swift:332-350` |
 | Book Detail | `Download book for offline reading` | 195.3×20.0 pt | `Packages/LibraryFeature` — `BookDownloadButton.swift` |
-| Reader — scroll / paginated / chapter end | depth chips (`Easy/Medium/Hard depth`), tone chips (`Gentle/Direct/Competitive tone`) | 110.0×36.0 pt | `Packages/ReaderFeature` — `ReaderToolbar.swift` |
 | Reader — scroll / paginated / chapter end | `Table of Contents` | 96.0×32.3 pt | `Packages/ReaderFeature` — `ReaderToolbar.swift:165-182` |
 | Discover — Home, Discover — Library catalog | book card focus order | the save control is laid out above the title/author/category and announced after them, at both type sizes | `Packages/LibraryFeature` — `BookCardView` layout order |
+
+**Fixed, and out of the ledger (W3-READER-LOOP, NL-codex-reconcile-14).** The
+reader's depth and tone chips measured 110.0×36.0 pt and were routed on all
+three reader surfaces (18 rows). They now take `ReaderToolbar.chipMinHeight`,
+44 pt, which `ReaderLoopSurfaceMountingTests` pins, and their rows are gone: a
+routed row that stops reproducing fails the matrix, so the matrix is what says
+they are fixed. `scripts/accessibility-matrix.sh` at `bd5ff4a` (one defaults
+run, 47 tests, 0 failures) certified `AccessibilityReadingMatrixTests` with 3
+routed defects — the `Table of Contents` chip on each reader surface, still
+32.3 pt — and the 6 selection groups unchanged. The run table below records an
+earlier revision and is not restated here.
 
 **Observed but not filed:** three `ToolbarItem`s measure 36 pt tall — Home's
 notification bell (39.3×36.0), the reader's `Close reader` (64.3×36.0) and the

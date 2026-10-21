@@ -10,11 +10,14 @@ import CoreKit
 /// reader's writes are debounced and the process does not always get to run
 /// again:
 ///
-/// | Exit | Delivered by | Covered |
-/// |---|---|---|
-/// | Reader closed / dismissed | `onDisappear` | ``ReaderModel/onDisappear()`` |
-/// | App backgrounded, then force-quit or killed | `scenePhase == .background` | ``ReaderModel/onEnterBackground()`` |
-/// | Foreground crash / jetsam | nothing | not coverable from the client |
+/// | Exit | Delivered by | Covered | Reading time |
+/// |---|---|---|---|
+/// | Reader closed / dismissed | `onDisappear` | ``ReaderModel/onDisappear()`` | the final interval is posted live; what the server did not take goes to the outbox |
+/// | App backgrounded, then force-quit or killed | `scenePhase == .background` | ``ReaderModel/onEnterBackground()`` | inside a background-task assertion (``readingBackgroundTask``), every claimed interval is written to the outbox **before** any request; one is then posted live under its row's key and the row retired on acceptance (CL-018) |
+/// | Foreground crash / jetsam | nothing | not coverable from the client | what was measured since the last accepted report is lost |
+///
+/// Outside the account scope (signed out, A → B) no path transmits anything:
+/// every claimed interval goes to account A's own outbox.
 @MainActor
 extension ReaderModel {
 
@@ -46,6 +49,7 @@ extension ReaderModel {
         bookStateTask?.cancel()
         recommendationTask?.cancel()
         navTask?.cancel()
+        progressRefreshTask?.cancel()
 
         commitPendingWork()
     }
@@ -68,6 +72,10 @@ extension ReaderModel {
     /// Honest limit: this closes backgrounding and background force-quit. A crash
     /// or jetsam while the app is in the *foreground* still loses at most the
     /// current ``ReaderModel/scrollSaveDelay`` window, because nothing precedes it.
+    ///
+    /// Reading time takes the background order (CL-018): the assertion is begun
+    /// first, then every claimed interval is made durable in the outbox, and
+    /// only then does a request start — so a kill mid-POST loses nothing.
     public func onEnterBackground() {
         session.stopReporting()
         // Nothing may poll while the app is not on screen; the treatment is
@@ -75,7 +83,16 @@ extension ReaderModel {
         stopConnectivityWatch()
         scrollSaveTask?.cancel()
 
-        commitPendingWork()
+        commitPendingWork(leavingForeground: true)
+    }
+
+    /// Where the background commit asks iOS for the time to finish — the
+    /// AppFeature host injects `UIApplication`'s background tasks through
+    /// `ReadingFlowView`. Defaults to no time, which leaves the commit durable
+    /// first but unasserted (previews, tests, macOS).
+    public var readingBackgroundTask: any ReadingBackgroundTask {
+        get { session.backgroundTask }
+        set { session.backgroundTask = newValue }
     }
 
     /// Resumes reading-time accrual after the scene returns to `.active`.
@@ -98,7 +115,7 @@ extension ReaderModel {
     ///
     /// Shared by every exit path, because they owe the same three writes and a
     /// path that forgot one is exactly how a reader loses their place.
-    private func commitPendingWork() {
+    private func commitPendingWork(leavingForeground: Bool = false) {
         // No live session scope (signed out, or A → B): nothing may be
         // TRANSMITTED, because the write would be attributed to whoever is
         // signed in now.
@@ -117,14 +134,14 @@ extension ReaderModel {
             // drawing a signed-out — or deleted — account's book title, and a
             // scope that has stopped issuing tickets is exactly that account.
             session.endActivity(reason: .scopeEnded)
-            session.end(ticket: nil)
+            session.end(ticket: nil, leavingForeground: leavingForeground)
             return
         }
         // Write the reader's place through synchronously. The debounce that keeps
         // fast scrolling off UserDefaults must not swallow the last position when
         // the screen — or the process — goes away inside the debounce window.
         flushPendingScrollPosition(ticket: ticket)
-        session.end(ticket: ticket)
+        session.end(ticket: ticket, leavingForeground: leavingForeground)
 
         if case .loaded(let controlsModel) = phase {
             patchCursorIfNeeded(

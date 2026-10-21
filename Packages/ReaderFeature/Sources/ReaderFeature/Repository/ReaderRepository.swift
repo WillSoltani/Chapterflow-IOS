@@ -99,6 +99,35 @@ public protocol ReaderRepository: Sendable {
         sessionId: String,
         post: ReadingSessionAccrual.PendingPost
     ) async -> Bool
+
+    /// Makes one measured interval durable in the outbox BEFORE it is offered
+    /// live — the background order (CL-018, ``ReadingTimeHandOff``). The row is
+    /// the one ``enqueueUnpostedReadingSession(bookId:chapterId:sessionId:post:)``
+    /// writes, under ``ReadingSessionKey``, the key the live post also carries.
+    ///
+    /// - Returns: `true` only when the row is durable AND this repository will
+    ///   remove it in ``retireStagedReadingSession(bookId:chapterId:sessionId:post:)``.
+    ///   The default answers `false`, and the caller then leaves the outbox as
+    ///   that interval's only poster: a row that could not be retired after a
+    ///   live post would be the same interval sent twice.
+    func stageReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool
+
+    /// Removes the row ``stageReadingSession(bookId:chapterId:sessionId:post:)``
+    /// wrote, once the live post carrying the same key was accepted — or ended
+    /// in cancellation, which ``LiveReaderRepository`` treats as possibly
+    /// recorded on every path. A row the drain already holds in flight is left
+    /// to the drain.
+    func retireStagedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async
     /// How many durable writes are queued for this account and not yet accepted
     /// by the server.
     ///
@@ -133,6 +162,12 @@ public protocol ReaderRepository: Sendable {
     /// Used to populate the in-reader table of contents.
     /// Failures are handled gracefully by the caller — the reader still works without it.
     func getBookManifest(bookId: String) async throws -> BookManifest
+
+    /// This book's server progress from the side-effect-free
+    /// `GET /book/me/progress` (deployed `me/progress/route.ts:40-53`), or
+    /// `nil` when the account has no row for it. Never a chapter GET, which
+    /// runs `ensureUserBookStarted` and is an "open", not a refresh.
+    func fetchBookProgress(bookId: String) async throws -> BookProgress?
 }
 
 // MARK: - Opening a chapter
@@ -162,8 +197,51 @@ public struct ReaderChapterOpen: Sendable {
 }
 
 extension ReaderRepository {
+    /// No progress source: unknown, so nothing is adopted.
+    public func fetchBookProgress(bookId: String) async throws -> BookProgress? { nil }
+
+    /// No staging: the outbox stays the only poster of a background interval.
+    public func stageReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool { false }
+
+    /// Nothing was staged, so there is nothing to retire.
+    public func retireStagedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async {}
+
     public func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen {
         let response = try await getChapter(bookId: bookId, n: n, mode: mode)
         return ReaderChapterOpen(chapter: response.chapter, progress: response.progress)
     }
+}
+
+// MARK: - Progress overview rows
+
+/// The rows of the deployed `GET /book/me/progress` body,
+/// `{ summary, books: [{ bookId, currentChapterNumber, unlockedThroughChapterNumber,
+/// completedChapters, bestScoreByChapter, … }] }` (`me/progress/route.ts:40-53`).
+///
+/// `BookProgress` defaults a missing gate to chapter 1. A refresh must not adopt
+/// that guess (unknown is not empty), so a row without its numbers fails the read.
+struct ReaderProgressRows: Decodable, Sendable {
+    struct Row: Decodable, Sendable {
+        let bookId: String
+        let progress: BookProgress
+
+        private enum Keys: String, CodingKey {
+            case bookId, currentChapterNumber, unlockedThroughChapterNumber, completedChapters
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            bookId = try container.decode(String.self, forKey: .bookId)
+            _ = try container.decode(Int.self, forKey: .currentChapterNumber)
+            _ = try container.decode(Int.self, forKey: .unlockedThroughChapterNumber)
+            _ = try container.decode([Int].self, forKey: .completedChapters)
+            progress = try BookProgress(from: decoder)
+        }
+    }
+
+    let books: [Row]
 }

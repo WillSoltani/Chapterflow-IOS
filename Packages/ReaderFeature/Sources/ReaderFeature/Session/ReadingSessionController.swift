@@ -59,6 +59,10 @@ import Networking
 ///   synchronously and the hand-off runs on a task that owns them by value,
 ///   because the moment the write must happen is the moment the screen is being
 ///   released.
+/// - **Leaving the foreground is durable before it is networked (CL-018).** The
+///   background path holds a background-task assertion, writes every claimed
+///   interval to the outbox, and only then posts one live under its row's key —
+///   so a process killed mid-POST loses nothing (``ReadingTimeHandOff/persistThenEndSession()``).
 /// - **Teardown never cancels a post that is already flying.** ``stopReporting()``
 ///   cancels the heartbeat *loop*, not the write: the loop hands each post to the
 ///   (never-cancelled) lifecycle queue rather than awaiting it inside the
@@ -151,6 +155,10 @@ final class ReadingSessionController {
 
     /// Interval between reading-time reports. Production is 30 s; tests shorten it.
     var reportInterval: Duration = .seconds(30)
+
+    /// Where the background commit asks iOS for time to finish (CL-018). The
+    /// host injects the UIKit assertion; without one the commit runs unasserted.
+    var backgroundTask: any ReadingBackgroundTask = NoReadingBackgroundTime()
 
     /// Measured time the server has not accepted, including any post in flight.
     /// Exposed for tests and diagnostics; never presented as recorded time.
@@ -250,13 +258,24 @@ final class ReadingSessionController {
     /// it does come along — that time is on no wire — and when the hanging post
     /// finally fails the accrual gives it up to its sender, which records it
     /// durably instead of returning it to a bank nothing will read again.
-    func end(ticket: UInt64?) {
+    ///
+    /// `leavingForeground` is the background path (`onEnterBackground`, CL-018):
+    /// a ``ReadingBackgroundHold`` is begun BEFORE anything is claimed or
+    /// written and ended exactly once — when the queued commit settles, or by
+    /// iOS's expiry handler — and the hand-off writes every claimed interval to
+    /// the outbox before any request for it starts
+    /// (``ReadingTimeHandOff/persistThenEndSession()``).
+    func end(ticket: UInt64?, leavingForeground: Bool = false) {
+        let hold = leavingForeground ? ReadingBackgroundHold(beginningWith: backgroundTask) : nil
         stopReporting()
         isAccruing = false
         let shouldEndSession = hasOpenSession
         hasOpenSession = false
         let handOff = claimHandOff()
-        guard shouldEndSession || !handOff.isEmpty else { return }
+        guard shouldEndSession || !handOff.isEmpty else {
+            hold?.end()
+            return
+        }
 
         // Without a live ticket nothing may be TRANSMITTED: the write would be
         // attributed to whichever account is signed in now, and account A's
@@ -269,16 +288,22 @@ final class ReadingSessionController {
         // reader — is a silent loss of reading the user really did, which is the
         // failure this package exists to prevent.
         guard let ticket, (try? workPermit.validate(ticket)) != nil else {
-            return persistOutOfScope(handOff)
+            return persistOutOfScope(handOff, hold: hold)
         }
         enqueue { controller in
             guard (try? controller.workPermit.validate(ticket)) != nil else {
-                return controller.persistOutOfScope(handOff)
+                return controller.persistOutOfScope(handOff, hold: hold)
             }
-            let unrecorded = shouldEndSession
-                ? await handOff.endSessionAndPersist()
-                : await handOff.persistClaimed()
+            let unrecorded: [PendingReadingPost]
+            if !shouldEndSession {
+                unrecorded = await handOff.persistClaimed()
+            } else if hold != nil {
+                unrecorded = await handOff.persistThenEndSession()
+            } else {
+                unrecorded = await handOff.endSessionAndPersist()
+            }
             controller.returnUnrecorded(unrecorded)
+            hold?.end()
         }
     }
 
@@ -365,10 +390,14 @@ final class ReadingSessionController {
     ///
     /// Runs on its own task so it survives the reader being released in the same
     /// turn, and consults this controller only to re-bank what the outbox refused.
-    private func persistOutOfScope(_ handOff: ReadingTimeHandOff) {
-        guard !handOff.isEmpty else { return }
+    private func persistOutOfScope(_ handOff: ReadingTimeHandOff, hold: ReadingBackgroundHold? = nil) {
+        guard !handOff.isEmpty else {
+            hold?.end()
+            return
+        }
         enqueue { controller in
             controller.returnUnrecorded(await handOff.persistClaimed())
+            hold?.end()
         }
     }
 

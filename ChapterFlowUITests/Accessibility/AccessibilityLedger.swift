@@ -155,18 +155,20 @@ enum AccessibilityLedger {
 
     // MARK: - Packages/ReaderFeature — the reader's control surface
 
-    /// `ReaderToolbar.swift`: the depth and tone chips are `.cfCaption` labels
-    /// with 8 pt vertical padding (110.0×36.0 pt measured) and the Contents chip
-    /// is the same shape (96.0×32.3 pt). They are the reader's own controls, in
-    /// content, not system bar items — and they are the controls a reader uses
+    /// `ReaderToolbar.swift`: the Contents chip is a `.cfCaption` label with
+    /// 8 pt vertical padding (96.0×32.3 pt measured). It is the reader's own
+    /// control, in content, not a system bar item — and one a reader uses
     /// mid-chapter, which is when precision is worst.
+    ///
+    /// The depth and tone chips that shared this row (110.0×36.0 pt) were raised
+    /// to `ReaderToolbar.chipMinHeight` (44 pt) by W3-READER-LOOP
+    /// (NL-codex-reconcile-14), so their rows are gone: a routed row that stops
+    /// reproducing fails the matrix.
     ///
     /// Present on every reader surface because the control surface is, so the
     /// rows are generated across the three rather than written out: a row per
     /// (surface, control) is still one exact row per measured defect.
-    private static let readerControlChipKeys = AccessibilitySelectionGroups.readerDepthChipKeys
-        + AccessibilitySelectionGroups.readerToneChipKeys
-        + ["label:Table of Contents"]
+    private static let readerControlChipKeys = ["label:Table of Contents"]
 
     private static let readerControlChips: [AXRoutedDefect] = AccessibilitySelectionGroups
         .readerSurfaces
@@ -176,11 +178,11 @@ enum AccessibilityLedger {
                     surface: surface,
                     rule: .undersizedTarget,
                     element: control,
-                    owner: "Packages/ReaderFeature — ReaderToolbar depth/tone/contents chips",
+                    owner: "Packages/ReaderFeature — ReaderToolbar contents chip",
                     expectation: """
                     A reader control measures at least 44 pt in the axis a finger \
-                    has to hit. Measured 36.0 pt (depth/tone) and 32.3 pt (contents) \
-                    tall at the default type size.
+                    has to hit. Measured 32.3 pt (contents) tall at the default \
+                    type size.
                     """
                 )
             }

@@ -104,6 +104,63 @@ struct ReaderPerfBudgetTests {
     }
 }
 
+// MARK: - The catalog bound (CL-138)
+
+/// The largest chapter the catalog renders, measured — not a guess. Method, in
+/// docs/PerfBudget.md ("READER-SCROLL-STALL"): every chapter of the 140
+/// `backend-ref/book-packages/*.v21.json` at `ef6f6a7ee`, adapted by the deployed
+/// `validateBookPackage`, decoded as `Chapter`, and built through
+/// `ChapterContentResolver` → `ReaderContentBuilder` for every available variant
+/// and all three tones (1 903 chapters, 17 127 builds). Characters are every
+/// string a built block carries, summed the same way as below.
+extension ReaderPerfBudgetTests {
+
+    static let catalogMaxBlocks = 35
+    static let catalogMaxRenderedCharacters = 27_478
+
+    /// Every character a block list carries, however deeply a block nests it.
+    private static func renderedCharacters(_ value: Any) -> Int {
+        if let string = value as? String { return string.count }
+        return Mirror(reflecting: value).children.reduce(0) { $0 + renderedCharacters($1.value) }
+    }
+
+    @Test("the budget fixture is at least the catalog's largest chapter in blocks and text, and the pre-render budget holds on it")
+    func budgetFixtureCoversTheCatalogMaximum() throws {
+        // Sized to the measurement: in its SMALLEST variant/tone it is 139 blocks
+        // and 28 471 characters, against the catalog's 35 and 27 478. The 93-block
+        // fixture above covers the block count but not the text (18 439).
+        let payload = makeLargeChapterJSON(keyTakeaways: 20, examples: 16, bullets: 40, prompts: 20)
+        let chapter = try JSONDecoder.chapterFlow.decode(Chapter.self, from: payload)
+        let resolver = ChapterContentResolver()
+        let builder = ReaderContentBuilder()
+
+        for variant in [VariantKey.easy, .medium, .hard] {
+            for tone in [ToneKey.gentle, .direct, .competitive] {
+                let blocks = builder.build(from: resolver.resolve(chapter: chapter, selectedVariant: variant, selectedTone: tone))
+                #expect(blocks.count >= Self.catalogMaxBlocks, "\(variant.rawValue)/\(tone): fewer blocks than the catalog's largest chapter")
+                #expect(
+                    Self.renderedCharacters(blocks) >= Self.catalogMaxRenderedCharacters,
+                    "\(variant.rawValue)/\(tone): less text than the catalog's largest chapter"
+                )
+            }
+        }
+
+        let decodeCost = ReaderPerfClock.median(iterations: 11) {
+            _ = try? JSONDecoder.chapterFlow.decode(Chapter.self, from: payload)
+        }
+        let preRenderCost = ReaderPerfClock.median(iterations: 11) {
+            _ = builder.build(from: resolver.resolve(chapter: chapter, selectedVariant: .medium, selectedTone: .gentle))
+        }
+        print(
+            "PERF catalog-max fixture (\(payload.count / 1_024) KB)"
+                + " | chapter JSON decode=\(ReaderPerfClock.format(decodeCost))"
+                + " | resolve + build=\(ReaderPerfClock.format(preRenderCost))"
+                + " | ratio=\(String(format: "%.3f", ReaderPerfClock.ratio(preRenderCost, decodeCost)))"
+        )
+        #expect(ReaderPerfClock.ratio(preRenderCost, decodeCost) <= 1.0)
+    }
+}
+
 // MARK: - Measurement
 
 enum ReaderPerfClock {

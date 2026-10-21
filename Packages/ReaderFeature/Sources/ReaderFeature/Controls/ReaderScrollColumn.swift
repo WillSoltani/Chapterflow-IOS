@@ -176,16 +176,18 @@ struct ReaderScrollColumnContent: View {
 /// announce-nothing stop at the top of every chapter for VoiceOver, which is a
 /// real cost paid for a test hook. The trade that buys is stated rather than
 /// hidden — whether XCUI can query an identifier carried this way is
-/// **unverified**, and it cannot be verified here, because nothing in the
-/// product opens a citation jump at all (see
-/// ``ReaderControlsModel/jumpToCitation(blockIndex:)``, "REPORTED CONFLICT"). The
-/// state is still carried by the shipped view rather than existing only in a
-/// value type, and the day the chip is wired is the day a lane can ask for it.
+/// **unverified**: no UI lane drives a citation jump, which needs a streamed Ask
+/// answer citing the chapter on screen after a passage Ask (see
+/// ``ReaderControlsModel/jumpToCitation(blockIndex:)``). The state is still
+/// carried by the shipped view rather than existing only in a value type.
 ///
 /// It is 1 pt rather than full-size because a full-size overlay over the column
 /// would sit in front of the block elements `JourneyRobot.placement(of:)` reads.
 /// Hit testing is off: it is a label, not a target.
-private struct ReaderCitationWashState: View {
+///
+/// Paginated reading overlays the same leaf on its pager
+/// (`ReaderControlSurface`), so a wash painted on a page fades on the same clock.
+struct ReaderCitationWashState: View {
 
     let model: ReaderControlsModel
 

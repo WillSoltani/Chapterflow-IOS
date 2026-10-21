@@ -320,3 +320,44 @@ struct ChapterNavLockHelperTests {
         #expect(!model.isCompleted(ch3))
     }
 }
+
+// MARK: - W3-READER-LOOP: the manifest's next chapter and the post-pass refresh
+
+/// CL-034 / invariant 6: "a next chapter exists" is manifest truth, never an
+/// unlock — the server unlocks N + 1 even past the last chapter
+/// (`_lib/quiz-session.ts:317-320`). Invariant 9: after a pass, Next unlocks from
+/// a later server report, and an older report never re-locks a chapter.
+@MainActor
+struct ChapterNavServerRefreshTests {
+
+    @Test("the next chapter is the manifest's, and none on the last chapter however far the server unlocked")
+    func nextChapterInManifestIsManifestTruth() {
+        #expect(makeModel(currentChapter: 2, unlockedThrough: 2, chapterCount: 3).nextChapterInManifest == 3)
+        // Not yet unlocked, but it exists: whether it opens is the server's call.
+        #expect(makeModel(currentChapter: 1, unlockedThrough: 1, chapterCount: 3).nextChapterInManifest == 2)
+        // The last chapter, with the server reporting N + 1 unlocked.
+        #expect(makeModel(currentChapter: 3, unlockedThrough: 4, chapterCount: 3).nextChapterInManifest == nil)
+    }
+
+    @Test("adopting the server's post-pass report enables Next and the next contents row")
+    func adoptingALaterReportUnlocksNext() {
+        let model = makeModel(currentChapter: 1, unlockedThrough: 1, completed: [], chapterCount: 3)
+        #expect(!model.canGoNext)
+        model.adoptServerProgress(makeProgress(currentChapter: 2, unlockedThrough: 2, completed: [1]))
+        #expect(model.canGoNext)
+        #expect(model.items.first { $0.chapter.number == 2 }?.isLocked == false)
+        #expect(model.items.first { $0.chapter.number == 1 }?.isCompleted == true)
+        var received: Int?
+        model.onNavigateToChapter = { received = $0 }
+        model.goToNextChapter()
+        #expect(received == 2)
+    }
+
+    @Test("an older report never re-locks a chapter the server already opened")
+    func olderReportNeverRelocks() {
+        let model = makeModel(currentChapter: 2, unlockedThrough: 3, completed: [1, 2], chapterCount: 5)
+        model.adoptServerProgress(makeProgress(currentChapter: 1, unlockedThrough: 1, completed: []))
+        #expect(model.progress.unlockedThroughChapterNumber == 3)
+        #expect(model.canGoNext)
+    }
+}

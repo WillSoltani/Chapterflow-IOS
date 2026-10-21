@@ -15,7 +15,7 @@ struct AskAnswerText: View {
                 blockView(for: parsedBlocks()[index])
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .readableWidth()
     }
 
     // MARK: - Block model

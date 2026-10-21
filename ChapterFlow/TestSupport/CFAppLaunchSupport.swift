@@ -77,7 +77,8 @@ enum CFAppLaunchSupport {
     /// store files must not be open when they are removed.
     static func resetHermeticAccountStateIfRequested(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        defaults: UserDefaults? = UserDefaults(suiteName: AppGroup.identifier)
+        defaults: UserDefaults? = UserDefaults(suiteName: AppGroup.identifier),
+        standardDefaults: UserDefaults = .standard
     ) {
         guard environment[resetAccountStateKey] == "1",
               environment[invalidConfigurationKey] != "1",
@@ -104,6 +105,15 @@ enum CFAppLaunchSupport {
         // Account-scoped preferences live in the app-group defaults under an
         // `account.<namespace>.` prefix (see `seedHermeticAccountPreferencesIfNeeded`),
         // including the saved reading position an exact-resume journey asserts on.
+        //
+        // And in `.standard`, where `AIProcessingConsent` keeps the account's
+        // `account.<namespace>.aiProcessingConsent.disclosureVersion` (V2-18):
+        // without this a consent given in one journey was still granted in the
+        // next, so the disclosure the Ask journey requires never appeared on a
+        // reused simulator install.
+        for key in standardDefaults.dictionaryRepresentation().keys where key.hasPrefix("account.") {
+            standardDefaults.removeObject(forKey: key)
+        }
         guard let defaults else { return }
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("account.") {
             defaults.removeObject(forKey: key)

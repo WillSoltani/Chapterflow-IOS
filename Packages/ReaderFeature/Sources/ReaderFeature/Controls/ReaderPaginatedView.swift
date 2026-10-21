@@ -1,7 +1,46 @@
-#if os(iOS)
 import SwiftUI
 import Models
 import DesignSystem
+
+/// What every page of paginated reading is built from, and the one place a page
+/// is turned into a block list (CL-013).
+///
+/// A page is the same reading as the scrolling column, cut at the chapter's
+/// headings, so it gets what the column gets: the annotation model (highlight
+/// tint, note badge, the long-press menu and "My Highlights" via
+/// `AnnotatedBlock`), the cross-variant switch, and the **live** citation wash
+/// source. Its rows are numbered from
+/// `pagination.blockIndices(onPage:).lowerBound`, so every index a page hands
+/// to annotation, anchor, wash and position code is the chapter's own: a
+/// highlight made on page 2 is the highlight scroll mode shows on that block.
+///
+/// Compiled on every platform, unlike the pager, so the macOS `swift test` lane
+/// can build the page a reader is shown and read what it wraps.
+@MainActor
+struct ReaderPageContent {
+    let blocks: [ReaderBlock]
+    let pagination: ReaderPagination
+    let appearance: ReadingAppearance
+    var annotationModel: AnnotationModel?
+    var switchToVariantTone: ((String, String) -> Void)?
+    var wash: ReaderCitationWashSource = .fixed(nil)
+
+    /// The block list for `page`, numbered in chapter blocks.
+    func blockList(onPage page: Int) -> ReaderBlockListView {
+        let range = pagination.blockIndices(onPage: page)
+        let fits = range.lowerBound >= 0 && range.upperBound <= blocks.count
+        return ReaderBlockListView(
+            blocks: fits ? Array(blocks[range]) : [],
+            appearance: appearance,
+            annotationModel: annotationModel,
+            switchToVariantTone: switchToVariantTone,
+            wash: wash,
+            startIndex: range.lowerBound
+        )
+    }
+}
+
+#if os(iOS)
 
 /// A page-based reading view where each page contains one chapter section.
 ///
@@ -32,9 +71,11 @@ import DesignSystem
 /// the one map, read by this view for its content and by the control surface for
 /// the position, so a page and a block index can never name two different places.
 public struct ReaderPaginatedView: View {
-    private let blocks: [ReaderBlock]
-    private let pagination: ReaderPagination
-    private let appearance: ReadingAppearance
+    /// Everything a page is built from. Internal so a test can build the page the
+    /// mounted pager would and read what it wraps.
+    let content: ReaderPageContent
+    private var pagination: ReaderPagination { content.pagination }
+    private var appearance: ReadingAppearance { content.appearance }
 
     /// The page the pager is selected on.
     ///
@@ -59,17 +100,13 @@ public struct ReaderPaginatedView: View {
     /// rendering.
     let reportPageOnScreen: (Int) -> Void
 
-    public init(
-        blocks: [ReaderBlock],
-        pagination: ReaderPagination,
+    init(
+        content: ReaderPageContent,
         currentPage: Binding<Int>,
-        appearance: ReadingAppearance,
         reportPageOnScreen: @escaping (Int) -> Void
     ) {
-        self.blocks = blocks
-        self.pagination = pagination
+        self.content = content
         self._currentPage = currentPage
-        self.appearance = appearance
         self.reportPageOnScreen = reportPageOnScreen
     }
 
@@ -78,7 +115,7 @@ public struct ReaderPaginatedView: View {
             TabView(selection: $currentPage) {
                 ForEach(0..<pagination.pageCount, id: \.self) { index in
                     ScrollView {
-                        ReaderBlockListView(blocks: pageBlocks(index), appearance: appearance)
+                        content.blockList(onPage: index)
                     }
                     .background(appearance.colors.pageBg)
                     .reportsVisiblePage(index: index, inPager: pagerFrame) { page in
@@ -105,14 +142,6 @@ public struct ReaderPaginatedView: View {
             }
         }
         .readerAppearance(appearance)
-    }
-
-    // MARK: - Page content
-
-    private func pageBlocks(_ page: Int) -> [ReaderBlock] {
-        let range = pagination.blockIndices(onPage: page)
-        guard range.lowerBound >= 0, range.upperBound <= blocks.count else { return [] }
-        return Array(blocks[range])
     }
 
     // MARK: - Page indicator

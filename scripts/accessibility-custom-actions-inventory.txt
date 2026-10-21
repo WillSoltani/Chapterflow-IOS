@@ -30,5 +30,6 @@ Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.s
 Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift pull_to_refresh 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift pull_to_refresh 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift pull_to_refresh 1
+Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderControlSurface.swift accessibility_action 2
 Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotatedBlock.swift context_menu 1
 Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotationsListView.swift swipe_actions 3
