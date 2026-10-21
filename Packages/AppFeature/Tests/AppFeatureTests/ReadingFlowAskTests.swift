@@ -454,8 +454,14 @@ struct ReadingFlowAskTests {
         let chapterEnd = try #require(Self.presentedAsk(flow)?.model, "the chapter-end Ask presented nothing")
         #expect(chapterEnd.canSaveToNotebook, "the reader's Ask has no store, so Save to Notebook is withdrawn")
         #expect(chapterEnd.historyContainer === container, "the reader's Ask keeps its thread outside the repository's store")
+        // Dismiss the chapter-end Ask first, so only a passage Ask can satisfy what follows.
+        flow.sheet = nil
         flow.reader.annotationModel?.askAbout(Self.takeaways[0])
-        #expect(try #require(Self.presentedAsk(flow)?.model).canSaveToNotebook, "the passage Ask has no store")
+        let passageAsk = try #require(Self.presentedAsk(flow), "Ask about this presented nothing")
+        #expect(passageAsk.passage == Self.takeaways[0], "the presented Ask is not the passage Ask")
+        #expect(passageAsk.model !== chapterEnd, "the passage Ask reused the chapter-end model")
+        #expect(passageAsk.model.canSaveToNotebook, "the passage Ask has no store")
+        #expect(passageAsk.model.historyContainer === container, "the passage Ask keeps its thread outside the repository's store")
 
         // Control: a repository with no store offers nothing it cannot keep.
         let bare = Self.makeFlow(Self.repository(), destinations: ReadingFlowDestinations(aiRepository: Self.aiRepository()))
