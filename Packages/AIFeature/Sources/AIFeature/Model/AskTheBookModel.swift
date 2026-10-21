@@ -269,21 +269,43 @@ public final class AskTheBookModel: Identifiable {
         onJumpToChapter?(number)
     }
 
-    /// Saves an answer to the user's notebook as a note entry.
-    ///
-    /// Creates a local ``CachedNotebookEntry`` immediately and queues a
-    /// ``PendingMutation`` so the SyncEngine uploads it when online.
-    /// The production sheet does not offer this action (CL-055, W3-NOTEBOOK).
-    public func saveToNotebook(_ message: AskMessage) {
-        guard let context = modelContext else { return }
+    /// Whether **Save to Notebook** can be offered: only when the model holds the
+    /// signed-in account's store (its own context, or one on the repository's
+    /// ``AIRepository/historyContainer``, which production passes). With no store
+    /// there is nowhere to journal the note, so the sheet does not offer it.
+    public var canSaveToNotebook: Bool { modelContext != nil }
 
-        let entryId = UUID().uuidString
+    /// The answer whose last **Save to Notebook** did not commit, so the sheet can
+    /// say so on that answer. Cleared by the next attempt.
+    public private(set) var notebookSaveFailedMessageId: String?
+
+    /// Commits the save's inserts. A seam so a test can make the commit fail;
+    /// production saves the context.
+    @ObservationIgnored
+    var notebookCommit: (ModelContext) throws -> Void = { try $0.save() }
+
+    /// Saves an answer to the user's notebook as a book-level note (CL-055).
+    ///
+    /// Journals exactly one ``MutationKind/notebookWrite`` create: a
+    /// ``NotebookWritePayload`` of `type` `note`, `isBookLevel` `true`, no
+    /// `chapterNumber`, tags `["ai-answer"]`, the question and answer as content
+    /// and the selection as `quote`. The SyncEngine sends it to the account; until
+    /// the server confirms it the row is still owed. A ``CachedNotebookEntry`` is
+    /// kept beside it in the same commit.
+    ///
+    /// The answer is pinned only after the commit returned. If the commit throws,
+    /// the inserts are rolled back, nothing is pinned, and
+    /// ``notebookSaveFailedMessageId`` names the answer. Does nothing without a
+    /// store (``canSaveToNotebook``) or for an answer already pinned.
+    public func saveToNotebook(_ message: AskMessage) {
+        let messageId = message.id.uuidString
+        guard let context = modelContext, !pinnedMessageIds.contains(messageId) else { return }
+        notebookSaveFailedMessageId = nil
+
         let content = buildNotebookContent(question: message.question, answer: message.answer)
         let now = ISO8601DateFormatter().string(from: Date())
-
-        // 1. Cache locally for immediate notebook display.
         let domain = NotebookEntry(
-            entryId: entryId,
+            entryId: UUID().uuidString,
             bookId: bookId,
             chapterId: nil,
             type: .note,
@@ -294,48 +316,31 @@ public final class AskTheBookModel: Identifiable {
             bookTitle: bookTitle,
             tags: ["ai-answer"]
         )
-        if let cached = try? CachedNotebookEntry.from(domain, userId: accountID) {
-            context.insert(cached)
-        }
-
-        // 2. Queue a server write for the SyncEngine.
-        // Uses an inline Codable payload matching the NotebookWritePayload wire format
-        // so AIFeature doesn't need to depend on SyncEngine.
-        struct AINotebookWritePayload: Encodable {
-            let entryId: String?
-            let bookId: String
-            let chapterId: String
-            let type: String
-            let content: String?
-            let quote: String?
-            let color: String?
-        }
-        let payload = AINotebookWritePayload(
-            entryId: nil,
+        // The W1 book-level note create (`chapterNumber: null`); `chapterId` is
+        // the payload's required string, which a book-level note leaves empty.
+        let payload = NotebookWritePayload(
             bookId: bookId,
             chapterId: "",
             type: NotebookEntryType.note.rawValue,
             content: content,
             quote: message.selectionContext,
-            color: nil
+            tags: ["ai-answer"],
+            isBookLevel: true
         )
-        if let mutation = try? PendingMutation.make(
-            userId: accountID,
-            kind: .notebookWrite,
-            payload: payload
-        ) {
-            context.insert(mutation)
-        }
-
         do {
-            try context.save()
+            context.insert(try CachedNotebookEntry.from(domain, userId: accountID))
+            context.insert(try PendingMutation.make(userId: accountID, kind: .notebookWrite, payload: payload))
+            try notebookCommit(context)
         } catch {
-            log.error("AskTheBookModel: notebook save failed — \(error.localizedDescription)")
+            context.rollback()
+            notebookSaveFailedMessageId = messageId
+            log.error("AskTheBookModel: notebook save did not commit — \(error.localizedDescription)")
+            return
         }
 
-        // 3. Mark message as pinned in the thread.
-        pinnedMessageIds.insert(message.id.uuidString)
-        updateStoredPinState(messageId: message.id.uuidString, isPinned: true)
+        // Committed: only now is the answer shown as saved.
+        pinnedMessageIds.insert(messageId)
+        updateStoredPinState(messageId: messageId, isPinned: true)
     }
 
     /// Returns a share-ready string for an answer with attribution.

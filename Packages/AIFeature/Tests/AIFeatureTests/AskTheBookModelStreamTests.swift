@@ -345,9 +345,11 @@ struct AskStreamPersistenceTests {
     }
 }
 
-/// Red-team R (Invariant 32): the production sheet offers no Save to Notebook,
-/// so with an account store wired a full Ask cycle enqueues no `.notebookWrite`
-/// (whose `chapterId: ""` would quarantine while the UI said "saved", CL-055).
+/// Red-team R (Invariant 32): the production sheet offers no Save to Notebook
+/// when there is no store to save into, so a full Ask cycle enqueues no
+/// `.notebookWrite`. W3-NOTEBOOK Invariant 22 re-enabled the action for a model
+/// that holds the account store (that half is `AskSaveToNotebookTests`), so this
+/// case now builds the model with no store (W3-NOTEBOOK: construction only).
 @MainActor
 @Suite("AskNotebookWithdrawalTests")
 struct AskNotebookWithdrawalTests {
@@ -361,7 +363,6 @@ struct AskNotebookWithdrawalTests {
             bookId: "b-notebook",
             bookTitle: "Atomic Habits",
             repository: repository,
-            modelContext: ctx,
             consent: TestConsent.granted(for: repository)
         )
         model.inputText = "What is the 1% rule?"

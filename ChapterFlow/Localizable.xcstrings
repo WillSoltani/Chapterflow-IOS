@@ -6443,6 +6443,16 @@
         }
       }
     },
+    "Not saved to Notebook. Try again from this answer's menu." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved to Notebook. Try again from this answer's menu."
+          }
+        }
+      }
+    },
     "Not saved yet" : {
       "comment" : "Status of a reflection the server has not saved yet.",
       "localizations" : {
