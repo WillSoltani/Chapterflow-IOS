@@ -101,7 +101,8 @@
       "iosProducer": "Endpoints.getNotebook@Packages/Networking/Sources/Networking/Endpoint.swift",
       "iosQueryKeys": [
         "bookId",
-        "chapter"
+        "chapter",
+        "cursor"
       ],
       "iosRoute": "/book/me/notebook",
       "iosSurfaceSource": "networking_swift",
