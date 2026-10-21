@@ -16,7 +16,7 @@ OnboardingFeature 13
 PaywallFeature 57
 Persistence 0
 QuizFeature 39
-ReaderFeature 124
+ReaderFeature 123
 SettingsFeature 35
 SocialFeature 113
 SyncEngine 0
