@@ -5125,6 +5125,16 @@
         }
       }
     },
+    "In your account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In your account"
+          }
+        }
+      }
+    },
     "In your captures" : {
       "localizations" : {
         "en" : {
