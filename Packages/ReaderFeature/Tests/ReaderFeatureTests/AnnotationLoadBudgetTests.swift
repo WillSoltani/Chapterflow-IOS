@@ -29,10 +29,17 @@ import Testing
 // chapterId). It is a target, not a measurement: no such index exists to measure.
 // Adding it is a SwiftData schema change (every `PersistenceSchemaV1…V8` lists
 // the live `LocalAnnotation`), which W5-SYNC-RESILIENCE owns, so this suite does
-// not enforce the target. It ENFORCES `ratioCeiling`: the measured ratio with
-// about 2x headroom for a contended runner. That is a regression guard (a fetch
-// that materialised every row, for example, lands far above it), not a claim
-// that the scan is acceptable. W5 lowers the ceiling with the index.
+// not enforce the target. It ENFORCES `ratioCeiling`: about 2x the measured
+// ratio. That is a regression guard (a fetch that materialised every row, for
+// example, lands far above it), not a claim that the scan is acceptable. W5
+// lowers the ceiling with the index.
+//
+// The headroom does NOT cover a saturated machine. The two phases are measured
+// one after the other, so contention that starts between them lands on one side
+// only. At 6ceaddd, inside a full `swift test --parallel` run at load average
+// ~36, one run measured 0.708 ms | 4.617 ms | ratio 6.52 and failed; the rerun
+// measured ratio 1.86, and `scripts/perf-budget.sh` (this suite alone) 1.78.
+// A failure here under heavy load is rerun, never answered by raising the ceiling.
 
 @Suite("Performance budgets — chapter-open annotation fetch", .serialized)
 @MainActor
