@@ -40,18 +40,23 @@ public protocol AIRepository: Sendable {
     /// is cancelled (which also cancels the request).
     ///
     /// - Parameters:
-    ///   - selectionContext: Accepted for callers that hold a selection. The live
-    ///     repository does **not** send it, because the deployed route never reads
-    ///     `context` (`route.ts:46-113`); nothing may claim it shaped the answer.
-    ///   - tone: Likewise accepted and not sent (the route never reads `tone`).
+    ///   - selectionContext: Accepted for callers that hold a selection. It never
+    ///     reaches the server: the deployed route never reads `context`
+    ///     (`route.ts:46-113`), and the request body has no key for it, so nothing
+    ///     may claim it shaped the answer.
+    ///   - tone: Likewise accepted and never sent (the route never reads `tone`).
+    ///   - chapterNumber: The chapter the user is asking from. The live repository
+    ///     sends it as the body's integer `chapterNumber` (`route.ts:113`, the
+    ///     prompt's chapter focus); `nil` sends no `chapterNumber` key.
     ///   - history: Completed prior messages of this book's thread, already in the
     ///     route's `{role, content}` shape and within its caps
     ///     (``AskHistoryBuilder``). `nil` asks a standalone question.
-    func askBook(
+    func askBook( // swiftlint:disable:this function_parameter_count
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
+        chapterNumber: Int?,
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error>
 
@@ -68,7 +73,7 @@ public protocol AIRepository: Sendable {
 
 // MARK: - Stream steps
 
-/// One step of a streamed Ask answer, as ``AIRepository/askBook(bookId:question:selectionContext:tone:history:)``
+/// One step of a streamed Ask answer, as ``AIRepository/askBook(bookId:question:selectionContext:tone:chapterNumber:history:)``
 /// delivers it.
 ///
 /// The deployed route answers `200 text/event-stream` on both exits

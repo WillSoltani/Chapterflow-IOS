@@ -110,7 +110,7 @@ struct NotebookEntryRowView: View {
 
     private var primaryText: String? {
         switch entry.type {
-        case .note, .reflection, .commitment:
+        case .note, .reflection, .commitment, .capture:
             return entry.content
         case .highlight, .bookmark:
             return entry.quote
@@ -126,7 +126,7 @@ struct NotebookEntryRowView: View {
         case .bookmark:    return Color(red: 0.85, green: 0.50, blue: 0.15)
         case .commitment:  return Color(red: 0.18, green: 0.65, blue: 0.40)
         case .highlight:   return Color(red: 0.90, green: 0.75, blue: 0.10)
-        case .unknown:     return Color.cfSecondaryLabel
+        case .capture, .unknown: return Color.cfSecondaryLabel
         }
     }
 
@@ -191,6 +191,7 @@ extension NotebookEntryType {
         case .bookmark:    return "bookmark"
         case .commitment:  return "checkmark.circle"
         case .highlight:   return "highlighter"
+        case .capture:     return "tray.and.arrow.down"
         case .unknown:     return "doc.questionmark"
         }
     }
@@ -202,6 +203,7 @@ extension NotebookEntryType {
         case .bookmark:    return "Bookmark"
         case .commitment:  return "Commitment"
         case .highlight:   return "Highlight"
+        case .capture:     return "Capture"
         case .unknown(let s): return s.capitalized
         }
     }

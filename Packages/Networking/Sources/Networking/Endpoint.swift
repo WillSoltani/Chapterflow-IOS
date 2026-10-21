@@ -281,48 +281,39 @@ public enum Endpoints {
     }
     // MARK: - Notebook
 
-    /// `POST /book/me/notebook` — create a highlight entry.
+    /// `POST /book/me/notebook` — create a highlight, note, bookmark or capture.
     ///
-    /// Encodes exactly the keys the deployed route reads: `bookId`, integer
-    /// `chapterNumber`, `type`, top-level `snippet`, `color`, and the
-    /// backend-shaped `anchor` (`notebook-highlights-core.ts:178-195`).
+    /// Encodes per `type` exactly the keys the W1-BE-NOTEBOOK route reads
+    /// (`notebook-entries-core.ts` `parseNotebookCreateInput`); the highlight body
+    /// is the deployed one (`notebook-highlights-core.ts:178-195`). A body the
+    /// route must reject is refused HERE, before transport.
     ///
-    /// Two create gaps remain OPEN and are recorded in the drift ledger: no
-    /// native producer supplies `chapterNumber` yet, and the route serves
-    /// highlights only. Both are refused HERE, before transport, so no caller
-    /// spends a round trip on a body the route must reject.
-    ///
-    /// - Throws: ``NotebookContractError/unsupportedEntryType(_:)`` for a
-    ///   note/bookmark create (`notebook-highlights-core.ts:178-185`) and
-    ///   ``NotebookContractError/missingChapterNumber`` when the required
-    ///   integer `chapterNumber` is absent (`…-core.ts:156-161,186-194`).
+    /// - Throws: ``NotebookContractError/missingChapterNumber`` for a highlight or
+    ///   bookmark without its integer chapter, or a note that is neither in a
+    ///   chapter nor book-level; ``NotebookContractError/unsupportedEntryType(_:)``
+    ///   for any other type (400 `unsupported_type`).
     public static func postNotebookEntry(_ body: NotebookEntryRequest) throws -> Endpoint {
-        guard body.type == NotebookEntryRequest.servableType else {
-            throw NotebookContractError.unsupportedEntryType(body.type)
-        }
-        guard body.chapterNumber != nil else {
-            throw NotebookContractError.missingChapterNumber
-        }
+        if let refusal = body.contractError { throw refusal }
         return try Endpoint(method: .post, path: "/book/me/notebook", body: body)
     }
 
-    /// `GET /book/me/notebook` — list notebook entries, optionally filtered.
+    /// `GET /book/me/notebook` — one page of notebook entries, optionally filtered.
     ///
-    /// The chapter filter reads an INTEGER `chapter` param
-    /// (`notebook/route.ts:44-49`); the native string `chapterId` was silently
-    /// ignored, returning unfiltered entries.
-    public static func getNotebook(bookId: String? = nil, chapter: Int? = nil) -> Endpoint {
-        var query: [URLQueryItem] = []
+    /// The chapter filter reads an INTEGER `chapter` param (`notebook/route.ts:44-49`).
+    /// The route pages at 500 by default; pass the previous page's `nextCursor`
+    /// as `cursor` to read the next one (`list-pagination-core.ts:39-53`).
+    public static func getNotebook(bookId: String? = nil, chapter: Int? = nil, cursor: String? = nil) -> Endpoint {
+        var query: [URLQueryItem] = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
         if let bookId { query.append(URLQueryItem(name: "bookId", value: bookId)) }
         if let chapter { query.append(URLQueryItem(name: "chapter", value: String(chapter))) }
         return Endpoint(method: .get, path: "/book/me/notebook", query: query)
     }
 
-    /// `DELETE /book/me/notebook?id=` — remove a highlight entry.
+    /// `DELETE /book/me/notebook?id=` — remove a notebook entry.
     ///
-    /// There is no `/book/me/notebook/{entryId}` route; the deployed handler
-    /// reads the id from the query (`notebook/route.ts:244-249`) and resolves the
-    /// BARE highlight id, so a namespaced `"highlight:<uuid>"` is normalised.
+    /// The handler reads the id from the query (`notebook/route.ts:244-249`): a
+    /// highlight by its BARE id (`highlight:` is stripped), a first-class
+    /// `note:`/`bookmark:`/`capture:` id verbatim.
     public static func deleteNotebookEntry(entryId: String) -> Endpoint {
         Endpoint(
             method: .delete,
@@ -331,33 +322,22 @@ public enum Endpoints {
         )
     }
 
-    /// `PATCH /book/me/notebook` — update a highlight's colour, snippet, or anchor.
+    /// `PATCH /book/me/notebook` — edit a first-class note or recolour a highlight.
     ///
-    /// The id travels in the BODY as `highlightId` (`notebook/route.ts:226`), and
-    /// the route applies only `color` / `snippet` / `anchor`. A note's `content`
-    /// or `tags` have no deployed update route and are therefore not encoded —
-    /// and a body carrying nothing else is refused here rather than sent as a
-    /// `{ highlightId }`-only body the route rejects with 400 `invalid_input`.
+    /// The id travels in the BODY. A `note:<uuid>` sends `{ id, content, tags }`
+    /// (`parseNoteUpdateInput`); a bare or `highlight:` id sends the deployed
+    /// `{ highlightId, color, snippet, anchor }` (`notebook/route.ts:226`).
     ///
-    /// - Throws: ``NotebookContractError/unsupportedUpdateFields`` when
-    ///   ``NotebookUpdateRequest/hasServerApplicableFields`` is false
-    ///   (`notebook-highlights-core.ts:208-221`).
+    /// - Throws: ``NotebookContractError/unsupportedUpdateFields`` when the body has
+    ///   nothing the addressed entry applies, or the id is a bookmark, capture or
+    ///   derived entry (400 `unsupported_update` / 409 `entry_read_only`).
     public static func patchNotebookEntry(
         entryId: String, body: NotebookUpdateRequest
     ) throws -> Endpoint {
-        guard body.hasServerApplicableFields else {
+        guard let wire = NotebookUpdateWireBody(entryId: entryId, body: body) else {
             throw NotebookContractError.unsupportedUpdateFields
         }
-        return try Endpoint(
-            method: .patch,
-            path: "/book/me/notebook",
-            body: NotebookUpdateWireBody(
-                highlightId: NotebookEntryID.bareHighlightId(entryId),
-                color: body.color,
-                snippet: body.snippet,
-                anchor: body.anchor
-            )
-        )
+        return try Endpoint(method: .patch, path: "/book/me/notebook", body: wire)
     }
 
     // MARK: - Reading & listening sessions
@@ -457,28 +437,26 @@ public enum Endpoints {
         Endpoint(method: .get, path: "/book/books/\(bookId)/concept-graph", requiresAuth: true)
     }
 
-    /// `POST /book/books/{bookId}/ask` — AI Q&A (daily-limited).
+    /// `POST /book/books/{bookId}/ask` — AI Q&A (daily-limited). Answers `200`
+    /// `text/event-stream` (`token` events, then `done`, or an `error` event);
+    /// consume it with `streamEvents`, never as JSON.
     ///
-    /// Returns `{ answer, citations, remainingQuestions? }`.
+    /// The body carries only the three keys the route reads: `question`, `history`
+    /// when given, and `chapterNumber` (a JSON integer) when given. There is no
+    /// passage grounding: a passage reaches the server only inside `question`.
     ///
     /// - Parameters:
-    ///   - bookId: The book being asked about.
-    ///   - question: The user's question text.
-    ///   - selectionContext: Optional passage the user highlighted in the reader;
-    ///     grounds the answer in that excerpt.
-    ///   - tone: Optional reading-tone preference string (`gentle`/`direct`/`competitive`).
-    ///   - conversationHistory: Prior Q&A turns for thread context; nil → fresh question.
+    ///   - chapterNumber: The chapter the user is asking from, for the route's
+    ///     chapter focus; nil → no `chapterNumber` key.
+    ///   - conversationHistory: Prior `{role, content}` turns; nil → no `history` key.
     public static func askBook(
-        bookId: String, question: String, selectionContext: String? = nil,
-        tone: String? = nil, conversationHistory: [AskConversationTurn]? = nil
+        bookId: String, question: String, chapterNumber: Int? = nil,
+        conversationHistory: [AskConversationTurn]? = nil
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/books/\(bookId)/ask",
-            body: AskBookBody(
-                question: question, context: selectionContext,
-                tone: tone, history: conversationHistory
-            )
+            body: AskBookBody(question: question, history: conversationHistory, chapterNumber: chapterNumber)
         )
     }
 

@@ -40,6 +40,11 @@ extension AppModel {
     /// transition (AGENTS §9). Each chunk is now a fixed number of passes
     /// whatever its size, and the main actor is yielded between chunks.
     ///
+    /// ### Then to the account
+    ///
+    /// What the account's inbox holds afterwards is journaled for upload, once
+    /// per capture, and handed to SyncEngine (``CaptureAccountSync``).
+    ///
     /// Nothing here logs captured content, a source URL or a capture id.
     public func importStagedCaptures() async {
         await importStagedCaptures(from: ExtensionOutbox())
@@ -53,7 +58,11 @@ extension AppModel {
     /// concurrently see each other's rows, and the resulting failure looks like
     /// a flake rather than the collision it is.
     func importStagedCaptures(from outbox: ExtensionOutbox) async {
-        publish(await measureStagedCaptures(from: outbox))
+        let measurement = await measureStagedCaptures(from: outbox)
+        publish(measurement)
+        // Then to the account, for the session the drain measured and no other
+        // (``uploadImportedCaptures(measuredAgainst:)``, W3-NOTEBOOK Invariant 23).
+        await uploadImportedCaptures(measuredAgainst: measurement.identity)
     }
 
     /// Drains the outbox and records WHICH session the result describes,
@@ -97,6 +106,7 @@ extension AppModel {
             summary: await importer.placeConfirmed(captureID: id, into: destination),
             identity: identity
         ))
+        await uploadImportedCaptures(measuredAgainst: identity)
     }
 
     /// Drops one capture the reader chose to remove, and redraws from the store.
@@ -110,14 +120,18 @@ extension AppModel {
     ///
     /// The list is re-read from the store afterwards rather than adjusted in
     /// memory. A removal the store refused therefore leaves the capture on
-    /// screen, which is the truth: it is still held.
+    /// screen, which is the truth: it is still held. A confirmed removal of a
+    /// capture the server holds journals its `DELETE ?id=capture:<id>`
+    /// (``journalCaptureRemoval(id:from:)``).
     public func removeImportedCapture(id: String) {
         guard let destination = sessionCoordinator.activeCaptureDestination,
               let ticket = try? destination.permit.begin() else { return }
-        _ = try? destination.permit.commit(ticket) {
+        let removal = try? destination.permit.commit(ticket) {
             destination.inbox.remove(id: id)
         }
         capturedItems = destination.inbox.all()
+        // The account's copy follows only a removal the store confirmed.
+        if removal == .removed { journalCaptureRemoval(id: id, from: destination) }
     }
 
     // MARK: - The durable entry

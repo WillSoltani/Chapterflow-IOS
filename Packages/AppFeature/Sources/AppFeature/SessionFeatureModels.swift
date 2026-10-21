@@ -320,3 +320,20 @@ struct SessionAccountWorkQuiesce: AccountWorkQuiescing {
         await downloads.cancelAll()
     }
 }
+
+// MARK: - Notebook composition
+
+extension NotebookOutboxDispatcher {
+    /// The notebook's hand-off to this scope's `SyncEngine`, bound to one
+    /// account: the engine is the only dispatcher of the rows the notebook
+    /// journals (CL-075), and the banner count is the engine's notebook-family
+    /// count for that account.
+    static func syncEngine(_ engine: SyncEngine, accountID: String) -> NotebookOutboxDispatcher {
+        NotebookOutboxDispatcher(
+            drain: { await engine.drainPendingWork(userId: accountID) },
+            retry: { await engine.retryNotebookWrites(userId: accountID) },
+            unsavedCount: { try await engine.notebookUnsavedWriteCount(userId: accountID) },
+            retryableCount: { try await engine.notebookRetryableWriteCount(userId: accountID) }
+        )
+    }
+}

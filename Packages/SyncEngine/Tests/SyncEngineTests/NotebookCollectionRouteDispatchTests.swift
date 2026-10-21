@@ -27,9 +27,9 @@ import Testing
 /// |---|---|
 /// | a queued delete is never sent | it IS sent, to the collection route, with the bare id |
 /// | a refused delete restores the entry | a CONFIRMED delete removes it; a FAILED one keeps it |
-/// | a note update is never sent | still never sent — no route can apply a note's text |
+/// | a note update is never sent | a `note:<uuid>` edit IS sent as `{ id, content, tags }` (W1-BE-NOTEBOOK); any other id with only note fields is not |
 /// | a highlight update is never sent | it IS sent, carrying colour / snippet / anchor |
-/// | a note create is dispatched | it is REFUSED: POST creates highlights only |
+/// | a note create is dispatched | it IS dispatched with its chapterNumber (W1-BE-NOTEBOOK); without one it is held |
 /// | entry routes dispatch when available | they dispatch, full stop |
 ///
 /// A write that reaches the wire is not "held": the row is applied and cleared.
@@ -101,17 +101,32 @@ struct NotebookCollectionRouteDispatchTests {
         #expect(annotation.content == "private note")
     }
 
-    @Test("a queued note text edit is never sent, and never reported applied")
+    @Test("a queued note text edit of note:<uuid> is sent as { id, content }; the same edit on a non-note id is never sent")
     @MainActor
-    func noteUpdateIsNeverSent() async throws {
-        // Unchanged in substance from the suite this replaces, for a corrected
-        // reason: `PATCH /book/me/notebook` exists but applies colour / snippet /
-        // anchor to a highlight. No deployed route updates a note's content or
-        // tags (`notebook-highlights-core.ts:208-221`).
+    func noteUpdateIsSentOnlyToFirstClassNotes() async throws {
+        // W3-NOTEBOOK replaces "a queued note text edit is never sent, and never
+        // reported applied". The W1-BE-NOTEBOOK PATCH (BACKEND=e37a8b2,
+        // notebook/route.ts PATCH, `classifyNotebookEntryId` +
+        // `parseNoteUpdateInput`) edits a first-class note addressed by body
+        // `id`. A bare id still means a highlight, which has no text to edit, so
+        // that row is held exactly as before.
         _ = try resetCollectionJournal()
-        let client = CollectionRecordingClient()
+        let client = CollectionRecordingClient(
+            responseJSON: "{\"entry\":{\"id\":\"note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a\"}}"
+        )
         let engine = SyncEngine(apiClient: client, container: collectionRouteContainer)
-        let mutation = try PendingMutation.make(
+        let firstClass = try PendingMutation.make(
+            userId: "account-a",
+            kind: .notebookWrite,
+            payload: NotebookWritePayload(
+                entryId: "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a",
+                bookId: "book-a",
+                chapterId: "chapter-a",
+                type: "note",
+                content: "edited text"
+            )
+        )
+        let highlightAddressed = try PendingMutation.make(
             userId: "account-a",
             kind: .notebookWrite,
             payload: NotebookWritePayload(
@@ -123,10 +138,17 @@ struct NotebookCollectionRouteDispatchTests {
             )
         )
 
-        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+        let sent = try await engine.dispatchMutation(SyncMutationSnapshot(from: firstClass))
+        let held = try await engine.dispatchMutation(SyncMutationSnapshot(from: highlightAddressed))
 
-        #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
-        #expect(await client.callCount == 0)
+        #expect(sent == .applied)
+        #expect(held == .quarantined(.unrepresentableOnDeployedContract))
+        #expect(await client.methods == [.patch])
+        #expect(await client.paths == ["/book/me/notebook"])
+        let body = try #require(await client.bodies.first)
+        let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(object["id"] as? String == "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a")
+        #expect(object["content"] as? String == "edited text")
     }
 
     @Test("a queued highlight update reaches the deployed route with the fields it applies")
@@ -172,18 +194,24 @@ struct NotebookCollectionRouteDispatchTests {
         #expect(object["snippet"] as? String == "text")
     }
 
-    @Test("a note create is refused before transport, not dispatched")
+    @Test("a note create carrying its chapterNumber is dispatched; one without it is held before transport")
     @MainActor
-    func noteCreateIsRefused() async throws {
-        // The other inversion: the old suite asserted a note create was applied
-        // against `/book/me/notebook`. The route rejects any `type` other than
-        // "highlight" with 400 `unsupported_type`
-        // (`notebook-highlights-core.ts:178-185`), so the row is held for the
-        // create route it needs — never sent, never reported applied.
+    func noteCreateIsDispatchedWithItsChapter() async throws {
+        // W3-NOTEBOOK replaces "a note create is refused before transport, not
+        // dispatched": the W1-BE-NOTEBOOK POST creates notes (BACKEND=e37a8b2,
+        // `parseNoteCreateInput`). A reader note whose chapter is unknown is
+        // still held — never guessed, never sent as a book-level note.
         _ = try resetCollectionJournal()
-        let client = CollectionRecordingClient()
+        let client = CollectionRecordingClient(
+            responseJSON: "{\"entry\":{\"id\":\"note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a\"}}"
+        )
         let engine = SyncEngine(apiClient: client, container: collectionRouteContainer)
-        let mutation = try PendingMutation.make(
+        let withChapter = PendingMutation(
+            userId: "account-a",
+            kindRaw: MutationKind.notebookWrite.rawValue,
+            payloadJSON: #"{"bookId":"book-a","chapterId":"chapter-a","chapterNumber":4,"type":"note","content":"new text"}"#
+        )
+        let withoutChapter = try PendingMutation.make(
             userId: "account-a",
             kind: .notebookWrite,
             payload: NotebookWritePayload(
@@ -194,10 +222,13 @@ struct NotebookCollectionRouteDispatchTests {
             )
         )
 
-        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+        let sent = try await engine.dispatchMutation(SyncMutationSnapshot(from: withChapter))
+        let held = try await engine.dispatchMutation(SyncMutationSnapshot(from: withoutChapter))
 
-        #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
-        #expect(await client.paths.isEmpty)
+        #expect(sent == .applied)
+        #expect(held == .quarantined(.unrepresentableOnDeployedContract))
+        #expect(await client.methods == [.post])
+        #expect(await client.paths == ["/book/me/notebook"])
     }
 }
 

@@ -253,33 +253,58 @@ struct DeployedContractDispatchTests {
         #expect(anchor["tone"] as? String == "plain")
     }
 
-    @Test("a note text edit is never sent and never reported applied")
+    @Test("a note text edit of a first-class note is PATCHed once and reported applied; a derived note is never sent")
     @MainActor
-    func noteEditIsNotSentOrApplied() async throws {
-        // No deployed route updates a note's content or tags, so the durable row
-        // must be held — not transported, and not marked applied.
-        let mutation = try PendingMutation.make(
+    func noteEditIsPatchedOnlyForFirstClassNotes() async throws {
+        // W3-NOTEBOOK replaces "a note text edit is never sent and never
+        // reported applied": the W1-BE-NOTEBOOK PATCH (BACKEND=e37a8b2,
+        // notebook/route.ts PATCH, `parseNoteUpdateInput`) applies `content` /
+        // `tags` to a `note:<uuid>` addressed by a body `id`. A derived note
+        // (`note:<bookId>:<n>`) answers 409 entry_read_only, so it stays held.
+        let firstClass = try PendingMutation.make(
             mutationId: "note-update:a",
             userId: "account-a",
             kind: .notebookWrite,
             payload: NotebookWritePayload(
-                entryId: "entry-1",
-                localAnnotationId: "local-1",
+                entryId: "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a",
                 bookId: "book-a",
                 chapterId: "ch-a",
                 type: "note",
                 content: "edited note"
             )
         )
-        let client = ContractRecordingClient()
+        let client = ContractRecordingClient(
+            responseJSON: #"{"entry":{"id":"note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a"}}"#
+        )
         let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
 
-        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
+        let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: firstClass))
 
-        // Permanent, not transient: held and counted rather than retried to the
-        // terminal ceiling against a route that can never accept it.
-        #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
-        #expect(await client.callCount == 0)
+        #expect(outcome == .applied)
+        #expect(await client.callCount == 1)
+        let endpoint = try #require(await client.lastEndpoint)
+        #expect(endpoint.method == .patch)
+        #expect(endpoint.path == "/book/me/notebook")
+        #expect(endpoint.idempotencyKey == "note-update:a")
+        let body = try requireBodyObject(endpoint)
+        #expect(body["id"] as? String == "note:6f1c2a4e-2b1d-4c0e-9d7a-1f2e3d4c5b6a")
+        #expect(body["content"] as? String == "edited note")
+        #expect(body["highlightId"] == nil)
+
+        let derived = try PendingMutation.make(
+            mutationId: "note-update:derived",
+            userId: "account-a",
+            kind: .notebookWrite,
+            payload: NotebookWritePayload(
+                entryId: "note:book-a:3", bookId: "book-a", chapterId: "ch-a",
+                type: "note", content: "edited note"
+            )
+        )
+        let derivedClient = ContractRecordingClient()
+        let derivedEngine = SyncEngine(apiClient: derivedClient, container: deployedContractContainer)
+        let derivedOutcome = try await derivedEngine.dispatchMutation(SyncMutationSnapshot(from: derived))
+        #expect(derivedOutcome == .quarantined(.unrepresentableOnDeployedContract))
+        #expect(await derivedClient.callCount == 0)
     }
 
     @Test("a highlight create with no chapterNumber is refused before transport")
@@ -316,32 +341,39 @@ struct DeployedContractDispatchTests {
         #expect(await client.callCount == 0)   // no round trip on a certain 400
     }
 
-    @Test("a note or bookmark create is refused before transport")
+    @Test("a note or bookmark create carrying its chapterNumber is POSTed with the W1 body")
     @MainActor
-    func noteCreateIsNotSent() async throws {
-        // POST /book/me/notebook creates highlights only (400 unsupported_type
-        // otherwise), so these rows are held for the create route they need.
+    func noteAndBookmarkCreatesAreSent() async throws {
+        // W3-NOTEBOOK replaces "a note or bookmark create is refused before
+        // transport": the W1-BE-NOTEBOOK POST (BACKEND=e37a8b2,
+        // `parseNoteCreateInput` / `parseBookmarkCreateInput`) creates both.
+        // The rows are stored JSON as the producer journals them.
         for type in ["note", "bookmark"] {
-            let mutation = try PendingMutation.make(
+            let mutation = PendingMutation(
                 mutationId: "notebook-create:\(type)",
                 userId: "account-a",
-                kind: .notebookWrite,
-                payload: NotebookWritePayload(
-                    entryId: nil,
-                    localAnnotationId: nil,
-                    bookId: "book-a",
-                    chapterId: "ch-a",
-                    type: type,
-                    content: "text"
-                )
+                kindRaw: MutationKind.notebookWrite.rawValue,
+                payloadJSON: #"{"bookId":"book-a","chapterId":"ch-a","chapterNumber":2,"type":"\#(type)","content":"text","quote":"x"}"#
             )
-            let client = ContractRecordingClient()
+            let client = ContractRecordingClient(
+                responseJSON: #"{"entry":{"id":"\#(type):9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a4"}}"#
+            )
             let engine = SyncEngine(apiClient: client, container: deployedContractContainer)
 
             let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
 
-            #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
-            #expect(await client.callCount == 0)
+            #expect(outcome == .applied)
+            #expect(await client.callCount == 1)
+            let endpoint = try #require(await client.lastEndpoint)
+            #expect(endpoint.method == .post)
+            #expect(endpoint.idempotencyKey == "notebook-create:\(type)")
+            let body = try requireBodyObject(endpoint)
+            #expect(body["type"] as? String == type)
+            #expect(body["chapterNumber"] as? Int == 2)
+            #expect(body["snippet"] as? String == "x")
+            #expect(body["chapterId"] == nil)
+            // A bookmark has no text of its own on the W1 contract.
+            #expect((body["content"] as? String) == (type == "note" ? "text" : nil))
         }
     }
 

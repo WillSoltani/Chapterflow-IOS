@@ -24,6 +24,10 @@ struct CapturedItemsView: View {
     let summary: CaptureImportSummary?
     /// The captures this account holds, newest first.
     let captures: [ImportedCapture]
+    /// Which of ``captures`` the server is recorded to hold. A capture is "in
+    /// your account" only once its upload was confirmed; otherwise it is "on
+    /// this device" — which is also what an empty set says, and it is true.
+    let inAccountIDs: Set<String>
     /// Whether an account is signed in to import into at all.
     let hasSignedInAccount: Bool
     let onPlaceConfirmed: (String) -> Void
@@ -207,7 +211,8 @@ struct CapturedItemsView: View {
                     text: capture.text,
                     userNote: capture.userNote,
                     sourceTitle: capture.sourceTitle,
-                    capturedAt: capture.capturedAt
+                    capturedAt: capture.capturedAt,
+                    accountState: CaptureAccountState(captureID: capture.id, inAccountIDs: inAccountIDs)
                 )
             }
             // The only delete in the surface, and it is the reader's.
@@ -346,6 +351,8 @@ private struct CapturedItemRow: View {
     let userNote: String?
     let sourceTitle: String?
     let capturedAt: Date
+    /// Imported captures only; a held row is in neither place yet.
+    var accountState: CaptureAccountState?
 
     var body: some View {
         HStack(alignment: .top, spacing: .cfSpacing12) {
@@ -372,10 +379,24 @@ private struct CapturedItemRow: View {
                 Text(capturedAt, format: .relative(presentation: .named))
                     .font(.cfCaption)
                     .foregroundStyle(Color.cfContentTertiary)
+                if let accountState {
+                    Label(Self.place(accountState), systemImage: accountState == .inAccount ? "checkmark.icloud" : "iphone")
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfContentTertiary)
+                }
             }
         }
         .padding(.vertical, .cfSpacing4)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Says where the capture is and no further: in the account only after
+    /// the server confirmed its upload.
+    private static func place(_ state: CaptureAccountState) -> LocalizedStringKey {
+        switch state {
+        case .inAccount: return "In your account"
+        case .onThisDevice: return "On this device"
+        }
     }
 
     private var symbol: String {
@@ -556,6 +577,7 @@ extension View {
             CapturedItemsView(
                 summary: model.captureImport,
                 captures: model.capturedItems,
+                inAccountIDs: model.capturesInAccount,
                 hasSignedInAccount: model.hasActiveMatchingSessionScope,
                 onPlaceConfirmed: { id in Task { await model.placeConfirmedCapture(id: id) } },
                 onRemove: { id in model.removeImportedCapture(id: id) },

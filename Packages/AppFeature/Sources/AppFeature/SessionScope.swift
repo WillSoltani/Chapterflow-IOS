@@ -144,6 +144,7 @@ final class SessionPrivateGraph {
     let annotationRepository: any AnnotationRepository
     let reviewsRepository: ReviewsRepository
     let notebookRepository: NotebookRepository
+    let captureAccountSync: CaptureAccountSync
     /// The account's engagement read path — dashboard, streak, progress, badges,
     /// flow points, tier — and, through `fetchDashboardSnapshot`, the ONLY
     /// producer of the App Group snapshot the home-screen widgets and the streak
@@ -286,10 +287,11 @@ final class SessionPrivateGraph {
             isConnected: { [reachability] in reachability.isConnectedSync }
         )
         notebookRepository = NotebookRepository(
-            apiClient: client,
-            accountId: context.accountID,
-            modelContainer: container
+            apiClient: client, accountId: context.accountID, modelContainer: container,
+            outbox: .syncEngine(syncEngine, accountID: context.accountID), workPermit: permit,
+            isConnected: { [reachability] in reachability.isConnectedSync }
         )
+        captureAccountSync = CaptureAccountSync(context: context, container: container, permit: permit, syncEngine: syncEngine)
         engagementRepository = EngagementRepository(
             apiClient: client,
             modelContainer: container,

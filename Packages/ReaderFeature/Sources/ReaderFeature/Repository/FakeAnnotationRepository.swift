@@ -66,5 +66,9 @@ public final class FakeAnnotationRepository: AnnotationRepository {
     public func deleteAnnotation(_ annotation: LocalAnnotation) async throws {
         store.removeAll { $0.annotationId == annotation.annotationId }
     }
+
+    public func recolourHighlight(_ annotation: LocalAnnotation, to color: HighlightColor) async throws {
+        annotation.colorRaw = color.rawValue
+    }
 }
 #endif

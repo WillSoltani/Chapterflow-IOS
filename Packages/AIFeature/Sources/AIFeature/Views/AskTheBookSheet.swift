@@ -56,15 +56,18 @@ public struct AskTheBookSheet: View {
         )
     }
 
-    /// The production message row: Copy and Share, and **no** Save to Notebook
-    /// (Invariant 32; CL-055 is W3-NOTEBOOK's). `internal` so a test can pin it.
+    /// The production message row: Copy and Share, and **Save to Notebook** only
+    /// when the model holds the account's store (CL-055, W3-NOTEBOOK Invariant 22);
+    /// a save that did not commit is shown on its answer. `internal` so a test can
+    /// pin it.
     static func messageView(for message: AskMessage, model: AskTheBookModel) -> AskMessageView {
         AskMessageView(
             message: message,
             isPinned: model.pinnedMessageIds.contains(message.id.uuidString),
             onJumpToChapter: { model.jumpToChapter($0) },
-            onSaveToNotebook: nil,
-            shareText: model.shareText(for: message)
+            onSaveToNotebook: model.canSaveToNotebook ? { model.saveToNotebook($0) } : nil,
+            shareText: model.shareText(for: message),
+            saveFailed: model.notebookSaveFailedMessageId == message.id.uuidString
         )
     }
 

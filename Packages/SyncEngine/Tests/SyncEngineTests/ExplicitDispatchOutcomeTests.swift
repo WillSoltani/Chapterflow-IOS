@@ -375,13 +375,20 @@ struct ExplicitDispatchOutcomeTests {
             #expect(outcome == .quarantined(.unsupportedPayloadVersion))
             #expect(await client.callCount == 0)
         } else if kind == .notebookWrite {
-            // A note/bookmark create has NO deployed route:
-            // POST /book/me/notebook answers 400 unsupported_type for any type
-            // other than "highlight" (notebook-highlights-core.ts:178-185). The
-            // row is held and counted rather than spending a round trip on a
-            // certain rejection. Routed in the drift ledger (notebook.post).
+            // W3-NOTEBOOK: a note create reaches transport on the W1-BE-NOTEBOOK
+            // contract (BACKEND=e37a8b2, `parseNoteCreateInput`) once it carries
+            // its chapter. The shared snapshot above is a reader note with no
+            // chapterNumber, which is still held (never guessed, never sent as a
+            // book-level note); the same note with its chapter is sent once.
             #expect(outcome == .quarantined(.unrepresentableOnDeployedContract))
             #expect(await client.callCount == 0)
+            let sendable = SyncMutationSnapshot(from: PendingMutation(
+                userId: "account-a",
+                kindRaw: kind.rawValue,
+                payloadJSON: #"{"bookId":"book-a","chapterId":"chapter-a","chapterNumber":1,"type":"note","content":"note"}"#
+            ))
+            #expect(try await engine.dispatchMutation(sendable) == .applied)
+            #expect(await client.callCount == 1)
         } else {
             #expect(outcome == .applied)
             #expect(await client.callCount == 1)

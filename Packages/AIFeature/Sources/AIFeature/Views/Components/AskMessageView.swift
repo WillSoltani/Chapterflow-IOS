@@ -9,9 +9,9 @@ import DesignSystem
 ///
 /// Long-pressing the answer card reveals a context menu to copy the answer
 /// and share it with attribution. **Save to Notebook** appears only when a
-/// caller passes `onSaveToNotebook`; the production sheet does not (CL-055:
-/// the write it queues has no chapter and quarantines, so W3-NOTEBOOK
-/// re-enables it on the notebook contract).
+/// caller passes `onSaveToNotebook`: the production sheet does so only when its
+/// model holds the account's store (CL-055). When a save did not commit
+/// (`saveFailed`), the answer says so and the action stays offered.
 ///
 /// Citation chips are buttons only when a caller can open that chapter
 /// (`onJumpToChapter`); without one (a past thread of another book in Ask
@@ -23,19 +23,23 @@ struct AskMessageView: View {
     let onJumpToChapter: ((Int) -> Void)?
     var onSaveToNotebook: ((AskMessage) -> Void)?
     var shareText: String?
+    /// The last **Save to Notebook** of this answer did not commit.
+    var saveFailed: Bool
 
     init(
         message: AskMessage,
         isPinned: Bool = false,
         onJumpToChapter: ((Int) -> Void)?,
         onSaveToNotebook: ((AskMessage) -> Void)? = nil,
-        shareText: String? = nil
+        shareText: String? = nil,
+        saveFailed: Bool = false
     ) {
         self.message = message
         self.isPinned = isPinned
         self.onJumpToChapter = onJumpToChapter
         self.onSaveToNotebook = onSaveToNotebook
         self.shareText = shareText
+        self.saveFailed = saveFailed
     }
 
     var body: some View {
@@ -101,6 +105,10 @@ struct AskMessageView: View {
             if !message.citations.isEmpty {
                 citationsRow
             }
+
+            if saveFailed {
+                saveFailureLabel
+            }
         }
         .padding(.cfSpacing16)
         .background(answerBackground, in: RoundedRectangle(cornerRadius: .cfRadius16, style: .continuous))
@@ -132,6 +140,14 @@ struct AskMessageView: View {
                 Label("Share with Attribution", systemImage: "square.and.arrow.up")
             }
         }
+    }
+
+    /// A save that did not commit: nothing was kept, so the answer is not marked.
+    private var saveFailureLabel: some View {
+        Label("Not saved to Notebook. Try again from this answer's menu.", systemImage: "exclamationmark.circle")
+            .font(.cf(.caption))
+            .foregroundStyle(Color.cfStateDanger)
+            .accessibilityIdentifier("ask-save-failed")
     }
 
     private var citationsRow: some View {

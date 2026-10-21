@@ -238,11 +238,12 @@ final class ScriptedAIRepository: AIRepository, @unchecked Sendable {
 
     var calls: [Call] { state.withLock { $0.calls } }
 
-    func askBook(
+    func askBook( // swiftlint:disable:this function_parameter_count
         bookId: String,
         question: String,
         selectionContext: String?,
         tone: String?,
+        chapterNumber: Int?,
         history: [AskConversationTurn]?
     ) -> AsyncThrowingStream<AskStreamUpdate, any Error> {
         let script = state.withLock { state -> Script in

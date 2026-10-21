@@ -119,12 +119,16 @@ struct CursorPatchBody: Encodable, Sendable {
 
 // MARK: - Ask the book
 
-/// `POST /book/books/{bookId}/ask`.
+/// `POST /book/books/{bookId}/ask`: exactly the keys the deployed route reads
+/// (`ask/route.ts:46` `question`, `:60` `history`, `:113` `chapterNumber`).
+///
+/// There is no passage and no tone: the route reads neither, so a selected
+/// passage reaches the server only inside `question`. Optional keys are omitted
+/// when `nil`; `chapterNumber` is a JSON integer when present.
 struct AskBookBody: Encodable, Sendable {
     let question: String
-    let context: String?
-    let tone: String?
     let history: [AskConversationTurn]?
+    let chapterNumber: Int?
 }
 
 // MARK: - Commitments

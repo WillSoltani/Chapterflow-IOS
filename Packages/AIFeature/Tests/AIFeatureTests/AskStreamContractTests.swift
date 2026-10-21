@@ -92,7 +92,7 @@ struct AskStreamContractTests {
         let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
-            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
+            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, chapterNumber: nil, history: nil)
         )
 
         #expect(error == nil)
@@ -106,7 +106,7 @@ struct AskStreamContractTests {
         let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
-            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
+            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, chapterNumber: nil, history: nil)
         )
 
         #expect(updates == [.token("In Chapter 3, ")])
@@ -128,7 +128,7 @@ struct AskStreamContractTests {
         let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
-            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
+            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, chapterNumber: nil, history: nil)
         )
 
         #expect(updates == DeployedAsk.liveTokens.map(AskStreamUpdate.token))
@@ -147,7 +147,7 @@ struct AskStreamContractTests {
         let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
-            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
+            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, chapterNumber: nil, history: nil)
         )
 
         #expect(error == nil)
@@ -166,7 +166,7 @@ struct AskStreamContractTests {
         let repository = LiveAIRepository(client: AskStub.client(), accountID: "acct-a", consentNamespace: "account-v1-a", historyContainer: nil)
 
         let (updates, error) = await Self.drain(
-            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, history: nil)
+            repository.askBook(bookId: bookId, question: "Q?", selectionContext: nil, tone: nil, chapterNumber: nil, history: nil)
         )
 
         #expect(updates.isEmpty)
