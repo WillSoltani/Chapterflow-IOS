@@ -29,6 +29,9 @@ public struct QuizView: View {
     /// mark a genuine positive moment (e.g. to consider an App Store review request). Never
     /// fires on a failure, local draft, or error result.
     public let onQuizPassed: () -> Void
+    /// Whether the host's manifest lists a chapter after this one; passed to
+    /// ``QuizResultView`` (QUIZ-CONT). Defaults to `true` for hosts that do not know.
+    public let nextChapterExists: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// The ONE shared path monitor, if the composition root's environment
@@ -50,7 +53,8 @@ public struct QuizView: View {
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
         onContinue: @escaping () -> Void,
-        onQuizPassed: @escaping () -> Void = {}
+        onQuizPassed: @escaping () -> Void = {},
+        nextChapterExists: Bool = true
     ) {
         _model = State(initialValue: QuizModel(
             bookId: bookId,
@@ -62,6 +66,7 @@ public struct QuizView: View {
         ))
         self.onContinue = onContinue
         self.onQuizPassed = onQuizPassed
+        self.nextChapterExists = nextChapterExists
     }
 
     public var body: some View {
@@ -113,7 +118,8 @@ public struct QuizView: View {
                 model: model,
                 onContinue: onContinue,
                 onRetry: { Task { await model.retry() } },
-                onQuizPassed: onQuizPassed
+                onQuizPassed: onQuizPassed,
+                nextChapterExists: nextChapterExists
             )
         case .error(let msg):
             errorView(msg)

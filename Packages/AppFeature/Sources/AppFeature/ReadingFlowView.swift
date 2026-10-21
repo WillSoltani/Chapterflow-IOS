@@ -172,7 +172,8 @@ struct ReadingFlowView: View {
                     repository: quizRepository,
                     workPermit: workPermit,
                     onContinue: callbacks.onContinue,
-                    onQuizPassed: callbacks.onQuizPassed
+                    onQuizPassed: callbacks.onQuizPassed,
+                    nextChapterExists: flow.nextChapterInManifest != nil
                 )
             case .apply(let request):
                 if let chapterApply {

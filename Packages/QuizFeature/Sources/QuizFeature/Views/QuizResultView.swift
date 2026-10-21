@@ -20,6 +20,11 @@ public struct QuizResultView: View {
     public let onRetry: () -> Void
     /// Fired once when a *passing* result appears. Never fires on a failing result.
     public let onQuizPassed: () -> Void
+    /// Whether the host's manifest lists a chapter after this one. The server
+    /// unlocks N + 1 even past the last chapter, so an unlock alone never proves
+    /// a next chapter exists (QUIZ-CONT). Defaults to `true` for hosts that do
+    /// not know.
+    public let nextChapterExists: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,12 +32,14 @@ public struct QuizResultView: View {
         model: QuizModel,
         onContinue: @escaping () -> Void,
         onRetry: @escaping () -> Void,
-        onQuizPassed: @escaping () -> Void = {}
+        onQuizPassed: @escaping () -> Void = {},
+        nextChapterExists: Bool = true
     ) {
         self.model = model
         self.onContinue = onContinue
         self.onRetry = onRetry
         self.onQuizPassed = onQuizPassed
+        self.nextChapterExists = nextChapterExists
     }
 
     private var result: QuizAttemptResult? { model.result }
@@ -102,7 +109,11 @@ public struct QuizResultView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if result.passed && model.unlockedNextChapter {
+            if Self.claimsNextChapterUnlocked(
+                passed: result.passed,
+                unlocked: model.unlockedNextChapter,
+                nextChapterExists: nextChapterExists
+            ) {
                 nextChapterUnlockedBanner
             }
         }
@@ -118,7 +129,11 @@ public struct QuizResultView: View {
         if !result.passed {
             parts.append("You need \(model.passingScorePercent)% to pass")
         }
-        if result.passed && model.unlockedNextChapter {
+        if Self.claimsNextChapterUnlocked(
+            passed: result.passed,
+            unlocked: model.unlockedNextChapter,
+            nextChapterExists: nextChapterExists
+        ) {
             parts.append("Next chapter unlocked")
         }
         return parts.joined(separator: ". ")
@@ -136,7 +151,19 @@ public struct QuizResultView: View {
                 .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Continue to the next chapter")
+        .accessibilityLabel(Text(Self.continueAccessibilityLabel(nextChapterExists: nextChapterExists)))
+    }
+
+    /// Whether the result says a next chapter is unlocked: a server-graded pass
+    /// that unlocked N + 1, AND a host whose manifest lists a chapter N + 1.
+    static func claimsNextChapterUnlocked(passed: Bool, unlocked: Bool, nextChapterExists: Bool) -> Bool {
+        passed && unlocked && nextChapterExists
+    }
+
+    /// The pass button's spoken name. With no next chapter, Continue only closes
+    /// the quiz, so it must not promise the next chapter.
+    static func continueAccessibilityLabel(nextChapterExists: Bool) -> LocalizedStringResource {
+        nextChapterExists ? "Continue to the next chapter" : "Close the quiz"
     }
 
     // MARK: - Fail actions
