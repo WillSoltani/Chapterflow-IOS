@@ -1,6 +1,49 @@
 import Foundation
 import Models
 
+// MARK: - ReviewsDueCompleteness
+
+/// Whether a due figure is the whole of what is due, or only the part the server
+/// sent.
+///
+/// `GET /book/me/reviews` answers with ONE page (20 cards by default,
+/// `me/reviews/route.ts:13-14`) and its `count` is that page's length
+/// (`:68-71`, `:87`), never the total due. So the number on a page is exact only
+/// when the server said nothing follows it. Otherwise it is a floor: "at least
+/// this many".
+public enum ReviewsDueCompleteness: String, Codable, Sendable, Equatable {
+    /// The read proved it saw every due card: `hasMore == false`, or `hasMore`
+    /// absent and fewer cards than the page size came back.
+    case exact
+    /// The server reported more due cards after this page (or sent a full page
+    /// without saying either way). The figure is a lower bound.
+    case lowerBound
+    /// Nothing proves either: a deck cached before this fact was recorded. Never
+    /// treated as exact.
+    case unknown
+
+    /// The page size `Endpoints.getReviews()` gets: it sends no `limit`, so the
+    /// route's default applies (`me/reviews/route.ts:13`, `REVIEWS_DEFAULT_PAGE_SIZE = 20`).
+    public static let serverDefaultPageSize = 20
+
+    /// What one due-mode read proves about its own figure.
+    ///
+    /// `hasMore` is the server's answer when it gave one. When it did not (an
+    /// older body, or a malformed value), a page shorter than the page size can
+    /// only mean the list ran out; a full one says nothing, so it is a floor.
+    public static func of(
+        hasMore: Bool?,
+        cardsReturned: Int,
+        pageSize: Int = serverDefaultPageSize
+    ) -> ReviewsDueCompleteness {
+        switch hasMore {
+        case .some(true): return .lowerBound
+        case .some(false): return .exact
+        case .none: return cardsReturned < pageSize ? .exact : .lowerBound
+        }
+    }
+}
+
 // MARK: - ReviewsDeck
 
 /// The review deck as the app may honestly present it.
@@ -20,7 +63,14 @@ public struct ReviewsDeck: Sendable {
     public let cards: [FsrsCard]
 
     /// The server's due count. Never decremented by an unacknowledged grade.
+    ///
+    /// It is the length of the page the server sent, so it is the whole due
+    /// figure only when ``dueCompleteness`` is ``ReviewsDueCompleteness/exact``.
     public let dueCount: Int
+
+    /// Whether ``dueCount`` is everything due or only a floor. Carried from the
+    /// server read that produced the deck, through the account-scoped cache.
+    public let dueCompleteness: ReviewsDueCompleteness
 
     /// Cards graded on this device that the server has not acknowledged yet.
     /// Durable: these ids come from the shared mutation journal, not memory.
@@ -56,6 +106,7 @@ public struct ReviewsDeck: Sendable {
     public init(
         cards: [FsrsCard],
         dueCount: Int,
+        dueCompleteness: ReviewsDueCompleteness = .unknown,
         pendingCardIDs: Set<String> = [],
         heldCardIDs: Set<String> = [],
         awaitingScheduleCardIDs: Set<String> = [],
@@ -64,6 +115,7 @@ public struct ReviewsDeck: Sendable {
     ) {
         self.cards = cards
         self.dueCount = dueCount
+        self.dueCompleteness = dueCompleteness
         self.pendingCardIDs = pendingCardIDs
         self.heldCardIDs = heldCardIDs
         self.awaitingScheduleCardIDs = awaitingScheduleCardIDs
@@ -116,7 +168,7 @@ public struct ReviewGradeReceipt: Sendable {
         /// The server accepted the grade and returned the authoritative card.
         case confirmed
         /// The grade is durably journaled under this account and will be
-        /// replayed. The card carried here is a local projection, not truth.
+        /// replayed. No card is carried: only the server schedules it.
         case pendingSync
         /// There was nowhere durable to record the grade and the server did not
         /// accept it. Nothing was saved; the caller must not report success.
@@ -125,11 +177,12 @@ public struct ReviewGradeReceipt: Sendable {
 
     /// The server-authoritative card, when one was actually read back.
     ///
-    /// `nil` for a grade the shared dispatcher applied: it discards the response
-    /// body, so the card's new schedule is genuinely unknown here until the next
-    /// deck read. A projection is NEVER substituted under a ``Durability/confirmed``
-    /// receipt — displaying a made-up next-due date as though the server had sent
-    /// it is exactly the dishonesty this type exists to prevent.
+    /// `nil` under every ``Durability/pendingSync`` and ``Durability/notDurable``
+    /// receipt, and for a grade the shared dispatcher applied: it discards the
+    /// response body, so the card's new schedule is genuinely unknown here until
+    /// the next deck read. The app computes no schedule of its own — displaying a
+    /// made-up next-due date as though the server had sent it is exactly the
+    /// dishonesty this type exists to prevent.
     public let card: FsrsCard?
     public let durability: Durability
 

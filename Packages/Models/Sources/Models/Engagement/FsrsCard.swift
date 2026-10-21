@@ -138,37 +138,57 @@ public struct ReviewCardResponse: Codable, Sendable {
 
 // MARK: - ReviewsResponse
 
-/// Response from `GET /book/me/reviews`.
+/// Response from `GET /book/me/reviews` (default `mode=due`).
 ///
-/// The server returns the due-card count as `"count"`. The decoder also
-/// accepts `"dueCount"` for backward compatibility with test fixtures.
+/// The deployed route (`me/reviews/route.ts:85-91`) sends one PAGE of due cards:
+/// `cards`, `count` (`page.items.length` — the length of this page, never the
+/// total due), `items` (the same objects), `nextCursor` and `hasMore`. The
+/// decoder also accepts `"dueCount"` for backward compatibility with test
+/// fixtures.
+///
+/// Unknown is not empty: an absent or malformed `hasMore` decodes as `nil`, never
+/// `false`, and a body that carried cards without a `count` reports at least the
+/// cards it decoded, never zero.
 ///
 /// The `cards` array decodes lossily — one malformed card is dropped and
 /// logged while the rest of the deck survives.
 public struct ReviewsResponse: Codable, Sendable {
     public let cards: [FsrsCard]
-    /// Number of due cards. Resolved from either `"count"` or `"dueCount"` in JSON.
+    /// Due cards on this page. Resolved from either `"count"` or `"dueCount"`
+    /// in JSON; when neither is present, the number of cards decoded.
     public let dueCount: Int
+    /// Whether the server reported more due cards after this page. `nil` when
+    /// the body did not say — unknown, never "nothing more".
+    public let hasMore: Bool?
+    /// The server's opaque cursor for the next page, when it sent one.
+    public let nextCursor: String?
 
-    private enum CodingKeys: String, CodingKey { case cards, count, dueCount }
+    private enum CodingKeys: String, CodingKey { case cards, count, dueCount, hasMore, nextCursor }
 
-    public init(cards: [FsrsCard], dueCount: Int) {
-        self.cards    = cards
-        self.dueCount = dueCount
+    public init(cards: [FsrsCard], dueCount: Int, hasMore: Bool? = nil, nextCursor: String? = nil) {
+        self.cards      = cards
+        self.dueCount   = dueCount
+        self.hasMore    = hasMore
+        self.nextCursor = nextCursor
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.cards = try container.decodeLossy(FsrsCard.self, forKey: .cards)
-        // Server returns "count"; test fixtures may use "dueCount".
+        // Server returns "count"; test fixtures may use "dueCount". Neither
+        // present is unknown, and the cards that did arrive are due.
         self.dueCount = (try? container.decode(Int.self, forKey: .count))
                      ?? (try? container.decode(Int.self, forKey: .dueCount))
-                     ?? 0
+                     ?? cards.count
+        self.hasMore = try? container.decodeIfPresent(Bool.self, forKey: .hasMore)
+        self.nextCursor = try? container.decodeIfPresent(String.self, forKey: .nextCursor)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(cards, forKey: .cards)
         try container.encode(dueCount, forKey: .count)
+        try container.encodeIfPresent(hasMore, forKey: .hasMore)
+        try container.encodeIfPresent(nextCursor, forKey: .nextCursor)
     }
 }

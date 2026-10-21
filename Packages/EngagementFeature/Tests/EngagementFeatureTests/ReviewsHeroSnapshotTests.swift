@@ -83,8 +83,8 @@ struct ReviewsHeroSnapshotTests {
     func deckAnswersAreDistinct(variant: CFSnapshotVariant) async throws {
         try await runner().assertRendersDistinctly(
             [
-                CFSnapshotCase("cards-due") { hero(.loaded(dueCount: 7, nextDue: nil)) },
-                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("cards-due") { hero(.loaded(dueCount: 7, nextDue: nil, dueCompleteness: .exact)) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil, dueCompleteness: .exact)) },
                 CFSnapshotCase("offline-unknown") { hero(.offline) },
                 CFSnapshotCase("load-failed") { hero(.error(loadFailure)) },
                 CFSnapshotCase("loading") { hero(.loading) },
@@ -107,7 +107,7 @@ struct ReviewsHeroSnapshotTests {
     func caughtUpIsNotAFailedLoad(variant: CFSnapshotVariant) async throws {
         try await runner().assertRendersDistinctly(
             [
-                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil, dueCompleteness: .exact)) },
                 CFSnapshotCase("load-failed") { hero(.error(loadFailure)) },
             ],
             variant: variant,
@@ -128,7 +128,50 @@ struct ReviewsHeroSnapshotTests {
         try await runner().assertRendersDistinctly(
             [
                 CFSnapshotCase("offline-unknown") { hero(.offline) },
-                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil, dueCompleteness: .exact)) },
+            ],
+            variant: variant,
+            size: heroSize,
+            minimumDivergence: 0.02
+        )
+    }
+
+    // MARK: - A page is not the total (DUETOTAL)
+
+    /// The server sends one page of due cards; its `count` is that page's
+    /// length (`me/reviews/route.ts:68-71`, `:87`). When the server said more
+    /// follow, "20" and "at least 20" are different claims, so they must be
+    /// different pictures — otherwise a floor reads as the whole deck.
+    @Test("an exact due figure and a lower bound of the same number render differently", arguments: [
+        CFSnapshotVariant.light, .dark,
+    ])
+    func exactAndLowerBoundAreDistinct(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("exact-20") { hero(.loaded(dueCount: 20, nextDue: nil, dueCompleteness: .exact)) },
+                CFSnapshotCase("lower-bound-20") {
+                    hero(.loaded(dueCount: 20, nextDue: nil, dueCompleteness: .lowerBound))
+                },
+            ],
+            variant: variant,
+            size: heroSize,
+            minimumDivergence: 0.01
+        )
+    }
+
+    /// "All caught up" is a claim only a complete read can make. A zero that
+    /// nothing proves complete (a deck cached before the app recorded that) is
+    /// its own picture, never the calm finished one.
+    @Test("an unproven zero never looks caught up", arguments: [
+        CFSnapshotVariant.light, .dark,
+    ])
+    func unprovenZeroIsNotCaughtUp(variant: CFSnapshotVariant) async throws {
+        try await runner().assertRendersDistinctly(
+            [
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil, dueCompleteness: .exact)) },
+                CFSnapshotCase("unproven-zero") {
+                    hero(.loaded(dueCount: 0, nextDue: nil, dueCompleteness: .unknown))
+                },
             ],
             variant: variant,
             size: heroSize,
@@ -162,8 +205,8 @@ struct ReviewsHeroSnapshotTests {
     func heroesScaleWithDynamicType() async throws {
         let evidence = try await runner().dynamicTypeEvidence(
             for: [
-                CFSnapshotCase("cards-due") { hero(.loaded(dueCount: 7, nextDue: nil)) },
-                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil)) },
+                CFSnapshotCase("cards-due") { hero(.loaded(dueCount: 7, nextDue: nil, dueCompleteness: .exact)) },
+                CFSnapshotCase("caught-up") { hero(.loaded(dueCount: 0, nextDue: nil, dueCompleteness: .exact)) },
                 CFSnapshotCase("offline-unknown") { hero(.offline) },
                 CFSnapshotCase("load-failed") { hero(.error(loadFailure)) },
             ],

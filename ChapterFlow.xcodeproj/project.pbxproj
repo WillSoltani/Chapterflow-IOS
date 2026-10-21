@@ -13,6 +13,7 @@
 		14C3A45F44DE05D294C05C8D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6B3BA729B61E00BBCA98E5D2 /* PrivacyInfo.xcprivacy */; };
 		154FAC4F259F770A660CDCFF /* AppRobot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EF5D4DCFFA62699AA5D2DB /* AppRobot.swift */; };
 		19AB713E33095AB194B6483F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 17BE303DCA845DE04BECEA02 /* PrivacyInfo.xcprivacy */; };
+		2331D8E75A9B8AA3017B2244 /* QuizReviewHonestyJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D49EFC66300969D0C82C55FB /* QuizReviewHonestyJourneyTests.swift */; };
 		236EFD36ECB2C27CFDF7A0E4 /* SmokeLaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23EAB3CE617CB627A5CD649 /* SmokeLaneTests.swift */; };
 		2407C1347F9A7DADCB0E9201 /* ChapterflowWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8EA7DDEFAE3D456CE7B77F71 /* ChapterflowWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2491DC7565B0F20AC5DC4B57 /* FirstRunJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 001354957FF85052D7C07A92 /* FirstRunJourneyTests.swift */; };
@@ -235,6 +236,7 @@
 		C13F2B651927183CE1FEF2D5 /* ActionExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ActionExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D21DA3CA4633BCC2AC43D204 /* ControlWidgetIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControlWidgetIntents.swift; sourceTree = "<group>"; };
 		D23EAB3CE617CB627A5CD649 /* SmokeLaneTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SmokeLaneTests.swift; sourceTree = "<group>"; };
+		D49EFC66300969D0C82C55FB /* QuizReviewHonestyJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuizReviewHonestyJourneyTests.swift; sourceTree = "<group>"; };
 		D508754251CADA755D8511E4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		DD1A92E410D3B0C50678EB25 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		E04CAB02AF39E4B3C81F199F /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -368,6 +370,7 @@
 				54770C84DA5B73718457D6D2 /* AudioListenJourneyTests.swift */,
 				2F7A49024741F35E125A058B /* JourneyRobot+Audio.swift */,
 				82D46F53533E020C11395DFC /* ProfileSocialJourneyTests.swift */,
+				D49EFC66300969D0C82C55FB /* QuizReviewHonestyJourneyTests.swift */,
 			);
 			name = Journeys;
 			path = Journeys;
@@ -863,6 +866,7 @@
 				41FDC481E2BCF3F63C50824B /* AudioListenJourneyTests.swift in Sources */,
 				6BB7A7128A14C9F9B766A59C /* JourneyRobot+Audio.swift in Sources */,
 				F0374D1C892B7DDCF1EB08DD /* ProfileSocialJourneyTests.swift in Sources */,
+				2331D8E75A9B8AA3017B2244 /* QuizReviewHonestyJourneyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -63,9 +63,8 @@
 /// - ``ReviewsDeck`` / ``ReviewGradeReceipt`` — server scheduling truth kept separable
 ///   from grades this device has not had acknowledged
 /// - ``ReviewNotificationScheduler`` — actor; schedules one UNCalendarNotificationTrigger per due batch
-/// - ``FSRSScheduler`` — pure FSRS-5 port (19 weights); deterministic scheduling for offline use
-/// - ``FSRSGrade`` — `again / hard / good / easy` with `localizedTitle` and `intervalHint`
-/// - ``FSRSScheduleInput`` / ``FSRSScheduleResult`` — input/output types for the scheduler
+/// - ``FSRSGrade`` — `again / hard / good / easy` with `localizedTitle` and a relative
+///   `intervalHint`; the app computes no schedule — the server schedules every grade
 ///
 /// Public API added in P5.7:
 /// - ``SeasonalEventView`` — active event card with live server-time countdown, join CTA,

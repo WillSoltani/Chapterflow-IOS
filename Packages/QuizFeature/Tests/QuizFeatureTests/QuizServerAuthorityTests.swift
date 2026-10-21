@@ -170,6 +170,160 @@ struct QuizServerAuthorityTests {
     }
 }
 
+// MARK: - DISMISS: a recorded attempt surfaces on reopen
+
+/// The deployed quiz GET body for a chapter cooling down after a failed attempt,
+/// copied from the shape `buildQuizClientSession` returns
+/// (`app/app/api/book/_lib/quiz-session.ts:438-509`; `result` at `:489-499` is
+/// non-null because `status !== "ready"` and the stored attempt matches the
+/// question count) inside the route's `{quiz, progress}` envelope
+/// (`books/[bookId]/chapters/[chapterNumber]/quiz/route.ts:126-150`).
+private let deployedCooldownQuizBody = """
+{"quiz":{"chapterId":"ch-ah-1","chapterNumber":1,"title":"Chapter 1","passingScorePercent":80,"status":"cooldown",
+  "attemptNumber":1,"nextAttemptNumber":2,"attemptsCount":1,"failureStreak":1,"cooldownSeconds":42,
+  "nextAttemptAvailableAt":"2026-01-01T00:01:00.000Z","highestScorePercent":50,"unlockedNextChapter":false,
+  "latestAttemptAt":"2026-01-01T00:00:00.000Z",
+  "questions":[{"questionId":"q1","prompt":"First?","choices":[{"choiceId":"c1a","text":"A"},{"choiceId":"c1b","text":"B"}],
+    "selectedChoiceId":"c1b","correctChoiceId":"c1a","isCorrect":false},
+   {"questionId":"q2","prompt":"Second?","choices":[{"choiceId":"c2a","text":"A"},{"choiceId":"c2b","text":"B"}],
+    "selectedChoiceId":"c2a","correctChoiceId":"c2a","isCorrect":true}],
+  "result":{"attemptNumber":1,"scorePercent":50,"correctAnswers":1,"totalQuestions":2,"passed":false,
+    "submittedAt":"2026-01-01T00:00:00.000Z"},
+  "history":[{"attemptNumber":1,"scorePercent":50,"correctAnswers":1,"totalQuestions":2,"passed":false,
+    "submittedAt":"2026-01-01T00:00:00.000Z"}]},
+ "progress":{"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[]}}
+"""
+
+/// Answers the quiz GET with a fixed deployed body, decoded through the app's
+/// canonical decoder, and records every path it was asked for.
+private actor FixedQuizBodyClient: APIClientProtocol {
+    private(set) var recordedPaths: [String] = []
+    private var body: String
+
+    init(body: String) { self.body = body }
+
+    func setBody(_ body: String) { self.body = body }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        recordedPaths.append(endpoint.path)
+        guard endpoint.path.hasSuffix("/quiz") else { throw AppError.notFound }
+        return try JSONCoding.decoder.decode(T.self, from: Data(body.utf8))
+    }
+}
+
+private final class ConnectivitySwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var connected = true
+    var isConnected: Bool { lock.withLock { connected } }
+    func set(_ value: Bool) { lock.withLock { connected = value } }
+}
+
+@Suite("Quiz recorded attempt on reopen", .serialized)
+struct QuizRecordedAttemptTests {
+
+    @MainActor
+    private func liveModel(
+        client: FixedQuizBodyClient,
+        connectivity: ConnectivitySwitch
+    ) throws -> QuizModel {
+        let repository = LiveQuizRepository(
+            client: client,
+            container: try PersistenceController(storage: .inMemory).container,
+            reachability: ReachabilityService(),
+            accountID: "account-a",
+            connectivityCheck: { connectivity.isConnected }
+        )
+        return QuizModel(bookId: "b-test", chapterNumber: 1, repository: repository)
+    }
+
+    @Test("a recorded failed attempt shows its server score on reopen")
+    @MainActor
+    func aRecordedFailedAttemptShowsItsServerScoreOnReopen() async throws {
+        let client = FixedQuizBodyClient(body: deployedCooldownQuizBody)
+        let model = try liveModel(client: client, connectivity: ConnectivitySwitch())
+
+        await model.load()
+
+        #expect(await client.recordedPaths == ["/book/books/b-test/chapters/1/quiz"])
+        #expect(model.session?.status == .cooldown)
+        let recorded = try #require(model.serverRecordedScore, "the server's quiz.result block must surface")
+        #expect(recorded == RecordedQuizAttempt(scorePercent: 50, correctAnswers: 1, totalQuestions: 2, passed: false))
+        // Rendered labelled as the server's record, with the server's figures.
+        let spoken = String(localized: QuizRecordedAttemptCard.spokenSummary(recorded))
+        #expect(spoken.contains("Recorded by the server"))
+        #expect(spoken.contains("50 percent"))
+        #expect(spoken.contains("1 of 2 correct"))
+        #expect(spoken.contains("not passed"))
+        // The server-authority behaviour around it is unchanged.
+        #expect(model.serverRecordedAttempt == .recordedAwaitingRetry)
+        #expect(model.result == nil, "a reopen is not a fresh grade")
+    }
+
+    @Test("a cache-served load never shows a recorded score")
+    @MainActor
+    func aCacheServedLoadNeverShowsARecordedScore() async throws {
+        let connectivity = ConnectivitySwitch()
+        let client = FixedQuizBodyClient(body: deployedCooldownQuizBody)
+        let model = try liveModel(client: client, connectivity: connectivity)
+        await model.load()  // caches the cooldown session for this account
+
+        // Offline: the same chapter reopens from the account cache, which
+        // reached no server on this call. (Whether the online load showed the
+        // score is `aRecordedFailedAttemptShowsItsServerScoreOnReopen`'s claim;
+        // this test holds on both sides of that decode.)
+        connectivity.set(false)
+        await model.load()
+        #expect(model.phase == .active)
+        #expect(model.serverRecordedScore == nil)
+
+        // A stubbed load that claims a result but reached no server shows none.
+        let fake = FakeQuizRepository(
+            quiz: QuizResponse(quiz: authoritySession(attempt: 1, next: 2, status: .cooldown),
+                               progress: authorityProgress(unlockedThrough: 1))
+        )
+        await fake.setRecordedAttempt(RecordedQuizAttempt(scorePercent: 50, correctAnswers: 1, totalQuestions: 2, passed: false))
+        await fake.setLoadIsServerConfirmed(false)
+        let cached = QuizModel(bookId: "b-test", chapterNumber: 1, repository: fake)
+        await cached.load()
+        #expect(cached.serverRecordedScore == nil)
+    }
+
+    @Test("a ready session or a body without result shows no score, and nothing is derived")
+    @MainActor
+    func readyOrResultlessLoadsShowNoScore() async throws {
+        let withoutResult = deployedCooldownQuizBody.replacingOccurrences(
+            of: #""result":{"attemptNumber":1,"scorePercent":50,"correctAnswers":1,"totalQuestions":2,"passed":false,"#
+                + "\n" + #"    "submittedAt":"2026-01-01T00:00:00.000Z"},"#,
+            with: #""result":null,"#
+        )
+        #expect(withoutResult != deployedCooldownQuizBody, "the fixture edit must apply")
+        let client = FixedQuizBodyClient(body: withoutResult)
+        let model = try liveModel(client: client, connectivity: ConnectivitySwitch())
+        await model.load()
+        #expect(model.session?.status == .cooldown)
+        #expect(model.serverRecordedScore == nil, "graded questions are never turned into a score")
+
+        let ready = deployedCooldownQuizBody.replacingOccurrences(of: #""status":"cooldown""#, with: #""status":"ready""#)
+        await client.setBody(ready)
+        await model.load()
+        #expect(model.session?.status == .ready)
+        #expect(model.serverRecordedScore == nil)
+    }
+
+    @Test("a recorded pass surfaces as passed")
+    @MainActor
+    func aRecordedPassSurfaces() async throws {
+        let passed = deployedCooldownQuizBody
+            .replacingOccurrences(of: #""status":"cooldown""#, with: #""status":"passed""#)
+            .replacingOccurrences(of: #""scorePercent":50,"correctAnswers":1,"totalQuestions":2,"passed":false,"#
+                + "\n" + #"    "submittedAt""#,
+                with: #""scorePercent":100,"correctAnswers":2,"totalQuestions":2,"passed":true,"submittedAt""#)
+        let model = try liveModel(client: FixedQuizBodyClient(body: passed), connectivity: ConnectivitySwitch())
+        await model.load()
+        #expect(model.serverRecordedScore == RecordedQuizAttempt(scorePercent: 100, correctAnswers: 2, totalQuestions: 2, passed: true))
+    }
+}
+
 // MARK: - Designed states: pending vs. answered
 
 @Suite("Quiz submission notice states")

@@ -109,9 +109,12 @@ public actor LiveQuizRepository: QuizRepository {
         tone: ToneKey?,
         ticket: UInt64
     ) async throws -> LoadedQuiz {
-        let response: QuizResponse = try await client.send(
+        // A plain send: a reopen inside the route's `max-age=10` can be answered
+        // by `URLCache` (disclosed gap, routed to W4-SESSION-NETWORK).
+        let envelope: QuizGetEnvelope = try await client.send(
             Endpoints.getQuiz(bookId: bookId, n: n, tone: tone?.rawValue)
         )
+        let response = envelope.response
         let answers: [String: String]
         if let container {
             answers = try workPermit.commit(ticket) {
@@ -126,7 +129,11 @@ public actor LiveQuizRepository: QuizRepository {
             try workPermit.validate(ticket)
             answers = [:]
         }
-        return LoadedQuiz(response: response, selectedAnswers: answers)
+        return LoadedQuiz(
+            response: response,
+            selectedAnswers: answers,
+            recordedAttempt: envelope.recordedAttempt
+        )
     }
 
     /// Stores a fresh server session while carrying forward only a matching draft.
@@ -239,9 +246,10 @@ public actor LiveQuizRepository: QuizRepository {
             // request, so nothing is ever fetched or posted for a signed-out
             // account (the local commit below is guarded by the same ticket).
             try workPermit.validate(ticket)
-            let refreshed: QuizResponse = try await client.send(
+            let envelope: QuizGetEnvelope = try await client.send(
                 Endpoints.getQuiz(bookId: bookId, n: n, tone: session.tone?.rawValue)
             )
+            let refreshed = envelope.response
             let restored = try workPermit.commit(ticket) {
                 try reconcileStaleDraft(
                     submittedAttempt: attemptNumber,
@@ -251,7 +259,11 @@ public actor LiveQuizRepository: QuizRepository {
                 )
             }
             return .refreshedAfterStale(
-                LoadedQuiz(response: refreshed, selectedAnswers: restored)
+                LoadedQuiz(
+                    response: refreshed,
+                    selectedAnswers: restored,
+                    recordedAttempt: envelope.recordedAttempt
+                )
             )
         }
     }
@@ -438,14 +450,6 @@ public actor LiveQuizRepository: QuizRepository {
             return false
         }
     }
-
-    // MARK: - Event (online-only)
-
-    public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {
-        guard isConnected() else { return }
-        let endpoint = try Endpoints.postQuizEvent(bookId: bookId, n: n, event: event)
-        let _: QuizEventAck = try await client.send(endpoint)
-    }
 }
 
 // MARK: - BookProgress placeholder
@@ -460,5 +464,33 @@ private extension BookProgress {
             preferredVariant: nil,
             progressRev: nil
         )
+    }
+}
+
+// MARK: - Quiz GET envelope
+
+/// The quiz GET body (`{quiz, progress}`, `quiz/route.ts:126-150`) decoded as
+/// ``QuizResponse`` plus the server's `quiz.result` block.
+///
+/// `result` is read only when it is present and non-null, and only through
+/// ``RecordedQuizAttempt``'s required fields. `QuizAttemptResult`'s envelope
+/// decoder is deliberately NOT reused: it derives a score and a pass from the
+/// questions when `result` is absent, and a recorded score is never computed on
+/// the device. A malformed block is unknown, so it is dropped, never guessed.
+struct QuizGetEnvelope: Decodable, Sendable {
+    let response: QuizResponse
+    let recordedAttempt: RecordedQuizAttempt?
+
+    private enum RootKeys: String, CodingKey { case quiz }
+    private enum QuizKeys: String, CodingKey { case result }
+
+    init(from decoder: any Decoder) throws {
+        response = try QuizResponse(from: decoder)
+        let quiz = try decoder.container(keyedBy: RootKeys.self)
+            .nestedContainer(keyedBy: QuizKeys.self, forKey: .quiz)
+        let isPresent = try quiz.contains(.result) && !quiz.decodeNil(forKey: .result)
+        recordedAttempt = isPresent
+            ? try? quiz.decode(RecordedQuizAttempt.self, forKey: .result)
+            : nil
     }
 }

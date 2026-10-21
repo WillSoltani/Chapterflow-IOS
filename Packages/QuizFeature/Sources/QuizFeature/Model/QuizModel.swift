@@ -68,6 +68,12 @@ public final class QuizModel {
     /// Server-reported unlock that came back with a recorded attempt. Derived
     /// from `BookProgress.unlockedThroughChapterNumber`, never from a local guess.
     public private(set) var serverConfirmedUnlockedNextChapter: Bool = false
+    /// The score the server says it recorded for this chapter's latest attempt:
+    /// the quiz GET's `quiz.result` block, exposed only for a server-confirmed
+    /// load whose session is `cooldown` or `passed`. Never computed on the
+    /// device; `nil` for a cache-served load, a `ready` session, or a body
+    /// without `result`. See ``QuizModel/serverRecordedScore(in:)``.
+    public private(set) var serverRecordedScore: RecordedQuizAttempt?
 
     public let bookId: String
     public let chapterNumber: Int
@@ -79,8 +85,10 @@ public final class QuizModel {
     /// The NET-02 reachability probe: a point-in-time read of the ONE shared
     /// path monitor, never a monitor of this model's own.
     @ObservationIgnored private var isConnected: @Sendable () -> Bool
+    /// The ONE time source for the retry gate and the displayed remaining
+    /// cooldown: the device clock unless a test injects one.
+    @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var draftRevision = 0
 
     /// - Parameter isConnected: the reachability probe used until ``load()``
@@ -93,6 +101,9 @@ public final class QuizModel {
     ///   that may not resolve. The `true` default therefore governs only the
     ///   window before the first load reaches the repository — previews and
     ///   render guards. `QuizConnectivityTests` pins each of those claims.
+    /// - Parameter now: the clock the retry cooldown is anchored to (the device
+    ///   clock plus the server's `cooldownSeconds`). Tests inject one to watch
+    ///   ``canRetry(at:)`` flip at exactly the eligible instant.
     public init(
         bookId: String,
         chapterNumber: Int,
@@ -100,7 +111,8 @@ public final class QuizModel {
         repository: any QuizRepository,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
-        isConnected: @escaping @Sendable () -> Bool = { true }
+        isConnected: @escaping @Sendable () -> Bool = { true },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.bookId = bookId
         self.chapterNumber = chapterNumber
@@ -109,6 +121,7 @@ public final class QuizModel {
         self.workPermit = workPermit
         self.analytics = analytics
         self.isConnected = isConnected
+        self.now = now
     }
 
     // MARK: - Connectivity
@@ -142,14 +155,6 @@ public final class QuizModel {
     /// ``refreshConnectivity()`` — never nested inside another commit.
     private func publishMeasuredConnectivity() {
         isOnline = isConnected()
-    }
-
-    // MARK: - Lifecycle
-
-    /// Stops the account-scoped background work this model owns.
-    public func stopBackgroundWork() {
-        eventTask?.cancel()
-        eventTask = nil
     }
 
     // MARK: - Actions
@@ -191,6 +196,9 @@ public final class QuizModel {
                 selectedAnswers = loaded.selectedAnswers
                 draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
                 phase = .active
+                // The one gate (server-confirmed, cooldown or passed) lives in
+                // `serverRecordedScore(in:)`; a cache-served load yields nil.
+                serverRecordedScore = Self.serverRecordedScore(in: loaded)
                 if loaded.isServerConfirmed {
                     apply(confirmation, answeringPending: pending)
                 } else {
@@ -298,7 +306,7 @@ public final class QuizModel {
             case .graded(let graded, let draftCleared):
                 try workPermit.commit(ticket) {
                     if !graded.passed, graded.cooldownSeconds > 0 {
-                        retryEligibleAt = Date().addingTimeInterval(
+                        retryEligibleAt = now().addingTimeInterval(
                             TimeInterval(graded.cooldownSeconds)
                         )
                     } else {
@@ -310,7 +318,7 @@ public final class QuizModel {
                         : .failed("The server graded this quiz, but the local draft still needs cleanup.")
                     phase = .result
                 }
-                recordServerResult(graded, ticket: ticket)
+                recordServerResult(graded)
 
             case .draftSavedRequiresConnection:
                 try workPermit.commit(ticket) {
@@ -369,6 +377,7 @@ public final class QuizModel {
         serverRecordedAttempt = nil
         submissionIsUnverified = false
         serverConfirmedUnlockedNextChapter = false
+        serverRecordedScore = nil
     }
 
     /// What the server has told us so far about an attempt this device sent.
@@ -441,6 +450,7 @@ public final class QuizModel {
         phase = .active
 
         let confirmation = serverConfirmation(in: loaded, submittedAttempt: submittedAttempt)
+        serverRecordedScore = Self.serverRecordedScore(in: loaded)
         serverRecordedAttempt = confirmation.recorded
         submissionIsUnverified = false
         serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
@@ -448,7 +458,11 @@ public final class QuizModel {
             ?? String(localized: "The quiz changed on the server. Review it before submitting again.")
     }
 
-    private func recordServerResult(_ graded: QuizAttemptResult, ticket: UInt64) {
+    /// Client analytics only (consent-gated, W4-SETTINGS-ANALYTICS). Nothing is
+    /// posted to the quiz events route: the server records `quiz_passed` /
+    /// `quiz_failed` itself on submit (`_lib/quiz-submit-service.ts:821`), and the
+    /// route rejects both types with 400 `invalid_event` (`events/route.ts:30-38`).
+    private func recordServerResult(_ graded: QuizAttemptResult) {
         let score = graded.scorePercent
         analytics.track(.quizSubmitted(bookId: bookId, chapter: chapterNumber, score: score))
         if graded.passed {
@@ -458,26 +472,10 @@ public final class QuizModel {
                 "score": String(score),
             ]))
         }
-
-        eventTask?.cancel()
-        eventTask = Task { [weak self] in
-            guard let self,
-                  (try? self.workPermit.validate(ticket)) != nil else {
-                return
-            }
-            let event = QuizEventPayload(
-                eventType: graded.passed ? "quiz_passed" : "quiz_failed"
-            )
-            try? await self.repository.postEvent(
-                bookId: self.bookId,
-                n: self.chapterNumber,
-                event: event
-            )
-        }
     }
 
     public func retry() async {
-        guard canRetry else { return }
+        guard canRetry(at: now()) else { return }
         await load()
     }
 
@@ -522,16 +520,27 @@ public final class QuizModel {
         return session.questions.allSatisfy { selectedAnswers[$0.questionId] != nil }
     }
 
-    public var canRetry: Bool {
+    /// Whether a failed attempt may be retried at `date`. A view passes its
+    /// `TimelineView` date, so the gate opens on screen at the eligible instant
+    /// with no model mutation.
+    public func canRetry(at date: Date) -> Bool {
         guard let result, !result.passed else { return false }
         guard let eligibleAt = retryEligibleAt else { return true }
-        return Date() >= eligibleAt
+        return date >= eligibleAt
     }
 
-    public var cooldownRemaining: TimeInterval {
+    /// Seconds left before a retry is allowed, measured at `date`.
+    public func cooldownRemaining(at date: Date) -> TimeInterval {
         guard let eligibleAt = retryEligibleAt else { return 0 }
-        return max(0, eligibleAt.timeIntervalSinceNow)
+        return max(0, eligibleAt.timeIntervalSince(date))
     }
+
+    /// ``canRetry(at:)`` on this model's clock, read when called. Not a live
+    /// signal: a screen that must change at expiry reads ``canRetry(at:)``.
+    public var canRetry: Bool { canRetry(at: now()) }
+
+    /// ``cooldownRemaining(at:)`` on this model's clock, read when called.
+    public var cooldownRemaining: TimeInterval { cooldownRemaining(at: now()) }
 
     public var passingScorePercent: Int {
         session?.passingScorePercent ?? 70
@@ -553,7 +562,7 @@ extension QuizModel {
         self.result = result
         self.phase = .result
         if !result.passed, cooldownSeconds > 0 {
-            self.retryEligibleAt = Date().addingTimeInterval(TimeInterval(cooldownSeconds))
+            self.retryEligibleAt = now().addingTimeInterval(TimeInterval(cooldownSeconds))
         }
         self.selectedAnswers = Dictionary(
             uniqueKeysWithValues: result.questionResults.compactMap { questionResult in

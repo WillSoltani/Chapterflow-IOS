@@ -46,7 +46,11 @@ extension Endpoints {
 
     /// `POST /book/me/quiz/{bookId}/{n}/events`
     ///
-    /// Post a quiz lifecycle event for server-side analytics / progress tracking.
+    /// Kept for the contract inventory only (`quiz-event.post` needs an iOS
+    /// producer); nothing in the app calls it. The route is an account-keyed
+    /// analytics sink, and analytics are opt-in (OD-15). ``QuizEventPayload``
+    /// can carry only the two event types the route accepts. Remove both once
+    /// the backend registry drops `quiz-event.post`.
     public static func postQuizEvent(
         bookId: String,
         n: Int,

@@ -160,6 +160,10 @@ public actor ReviewsRepository {
     private struct MemEntry {
         var cards: [FsrsCard]
         var dueCount: Int
+        /// What the read that produced `dueCount` proved about it. A local
+        /// recount (``replaceInCache(_:)``) keeps this as it is: it can lower a
+        /// floor, never turn one into the whole figure.
+        let dueCompleteness: ReviewsDueCompleteness
         let storedAt: Date
         var isFromCache: Bool
         /// The cards this deck could not describe when it was stored. When that
@@ -224,7 +228,7 @@ public actor ReviewsRepository {
         let unsettled = unsettledCardIDs()
         if !forceRefresh, let entry = memCache, !entry.isStale(ttl: cacheTTL),
            entry.unsettledCardIDs == unsettled {
-            return deck(cards: entry.cards, dueCount: entry.dueCount, isFromCache: entry.isFromCache)
+            return deck(entry)
         }
 
         // Captured BEFORE the request goes out. A deck the server computed at
@@ -237,31 +241,41 @@ public actor ReviewsRepository {
 
         do {
             let resp: ReviewsResponse = try await apiClient.send(Endpoints.getReviews())
+            // One page, so its count is the whole figure only when the read
+            // proves nothing follows it (`ReviewsDueCompleteness.of`).
+            let completeness = ReviewsDueCompleteness.of(
+                hasMore: resp.hasMore,
+                cardsReturned: max(resp.cards.count, resp.dueCount)
+            )
+            let entry = MemEntry(
+                cards: resp.cards, dueCount: resp.dueCount, dueCompleteness: completeness,
+                storedAt: Date(), isFromCache: false, unsettledCardIDs: []
+            )
             try workPermit.commit(ticket) {
                 // The server has told us the real schedule of every card it knew
                 // about, so those acknowledgements have been read back and are
                 // spent. Anything acknowledged since is still unaccounted for.
                 journal.consumeAcknowledgements(cardIDs: answeredByThisResponse)
-                memCache = MemEntry(
-                    cards: resp.cards, dueCount: resp.dueCount, storedAt: Date(),
-                    isFromCache: false, unsettledCardIDs: unsettledCardIDs()
-                )
-                cacheStore.saveDeck(cards: resp.cards, dueCount: resp.dueCount)
+                var stored = entry
+                stored.unsettledCardIDs = unsettledCardIDs()
+                memCache = stored
+                cacheStore.saveDeck(cards: resp.cards, dueCount: resp.dueCount, dueCompleteness: completeness)
             }
-            return deck(cards: resp.cards, dueCount: resp.dueCount, isFromCache: false)
+            return deck(entry)
         } catch AppError.offline {
             try workPermit.validate(ticket)
             if let cached = cacheStore.loadDeck() {
-                try workPermit.commit(ticket) {
-                    memCache = MemEntry(
-                        cards: cached.cards, dueCount: cached.dueCount,
-                        storedAt: Date(), isFromCache: true, unsettledCardIDs: unsettled
-                    )
-                }
-                return deck(cards: cached.cards, dueCount: cached.dueCount, isFromCache: true)
+                let entry = MemEntry(
+                    cards: cached.cards, dueCount: cached.dueCount,
+                    dueCompleteness: cached.dueCompleteness,
+                    storedAt: Date(), isFromCache: true, unsettledCardIDs: unsettled
+                )
+                try workPermit.commit(ticket) { memCache = entry }
+                return deck(entry)
             }
-            if let entry = memCache {
-                return deck(cards: entry.cards, dueCount: entry.dueCount, isFromCache: true)
+            if var entry = memCache {
+                entry.isFromCache = true
+                return deck(entry)
             }
             // Unknown is not empty: no cache means no claim about the deck.
             throw AppError.offline
@@ -293,12 +307,12 @@ public actor ReviewsRepository {
         now: Date = Date()
     ) async throws -> ReviewGradeReceipt {
         let ticket = try workPermit.begin()
-        let projection = projectedCard(card, grade: grade, now: now)
 
         // Already queued: one grade per card in flight. A repeat tap must not
-        // mint a second row that would apply the card's schedule twice.
+        // mint a second row that would apply the card's schedule twice. The
+        // server has not scheduled the card yet, so no card is carried.
         if journalPendingCardIDs().contains(card.cardId) {
-            return ReviewGradeReceipt(card: projection, durability: .pendingSync)
+            return ReviewGradeReceipt(card: nil, durability: .pendingSync)
         }
 
         // The server has this grade: the dispatcher said so when it received the
@@ -316,7 +330,7 @@ public actor ReviewsRepository {
         }
 
         guard journal.isAvailable else {
-            return try await gradeWithoutDurableStore(card, grade: grade, projection: projection, ticket: ticket)
+            return try await gradeWithoutDurableStore(card, grade: grade, ticket: ticket)
         }
 
         gradeSequence &+= 1
@@ -331,9 +345,10 @@ public actor ReviewsRepository {
         }
 
         // Durable. Hand it over without waiting: the reader's next card must not
-        // be gated on an outbox drain, and the row is hers either way.
+        // be gated on an outbox drain, and the row is hers either way. The new
+        // schedule is the server's to compute, so none is carried here.
         startHandOff()
-        return ReviewGradeReceipt(card: projection, durability: .pendingSync)
+        return ReviewGradeReceipt(card: nil, durability: .pendingSync)
     }
 
     /// Previews and tests run with no durable store. A grade made there can be
@@ -342,7 +357,6 @@ public actor ReviewsRepository {
     private func gradeWithoutDurableStore(
         _ card: FsrsCard,
         grade: FSRSGrade,
-        projection: FsrsCard,
         ticket: UInt64
     ) async throws -> ReviewGradeReceipt {
         do {
@@ -353,7 +367,7 @@ public actor ReviewsRepository {
             throw CancellationError()
         } catch {
             log.warning("A review grade could not be saved: no durable account-scoped store.")
-            return ReviewGradeReceipt(card: projection, durability: .notDurable)
+            return ReviewGradeReceipt(card: nil, durability: .notDurable)
         }
     }
 
@@ -361,31 +375,6 @@ public actor ReviewsRepository {
         let endpoint = try Endpoints.gradeReviewCard(cardId: cardID, rating: rating)
         let resp: ReviewCardResponse = try await apiClient.send(endpoint, idempotencyKey: mutationID)
         return resp.card
-    }
-
-    /// The schedule this grade *would* produce. Shown as a projection only —
-    /// it never enters the cached deck or the due count.
-    private func projectedCard(_ card: FsrsCard, grade: FSRSGrade, now: Date) -> FsrsCard {
-        let result = FSRSScheduler.schedule(input: FSRSScheduleInput(card: card), grade: grade, now: now)
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return FsrsCard(
-            cardId: card.cardId,
-            bookId: card.bookId,
-            chapterId: card.chapterId,
-            front: card.front,
-            back: card.back,
-            dueAt: formatter.string(from: result.nextDueDate),
-            stability: result.stability,
-            difficulty: result.difficulty,
-            state: result.newState,
-            lastReviewAt: formatter.string(from: now),
-            reps: (card.reps ?? 0) + 1,
-            lapses: result.lapses,
-            elapsedDays: result.elapsedDays,
-            scheduledDays: result.scheduledDays,
-            retrievability: nil
-        )
     }
 
     // MARK: - Hand journaled grades to the dispatcher
@@ -504,15 +493,16 @@ public actor ReviewsRepository {
 
     // MARK: - Deck assembly
 
-    private func deck(cards: [FsrsCard], dueCount: Int, isFromCache: Bool) -> ReviewsDeck {
+    private func deck(_ entry: MemEntry) -> ReviewsDeck {
         ReviewsDeck(
-            cards: cards,
-            dueCount: dueCount,
+            cards: entry.cards,
+            dueCount: entry.dueCount,
+            dueCompleteness: entry.dueCompleteness,
             pendingCardIDs: journalPendingCardIDs(),
             heldCardIDs: Set(journal.heldRows().map(\.cardID)),
             awaitingScheduleCardIDs: acknowledgedCardIDs(),
             legacyHeldGradeCount: journal.legacyUnattributedCount(),
-            isFromCache: isFromCache
+            isFromCache: entry.isFromCache
         )
     }
 
@@ -526,6 +516,10 @@ public actor ReviewsRepository {
     /// is recomputed only from cards the server has scheduled, so it can never
     /// advance ahead of the server.
     ///
+    /// The recount covers only the cards this page holds, so it never upgrades
+    /// the figure's completeness: a floor of 20 with one card answered is a
+    /// floor of 19, not "19 due" — the cards after the page are still due.
+    ///
     /// Only the no-durable-store path reaches this: a journaled grade is applied
     /// by the dispatcher, which discards the response, so there is no server card
     /// to write back and the deck is re-read instead.
@@ -536,7 +530,9 @@ public actor ReviewsRepository {
         }
         entry.dueCount = entry.cards.filter { $0.isDue() }.count
         memCache = entry
-        cacheStore.saveDeck(cards: entry.cards, dueCount: entry.dueCount)
+        cacheStore.saveDeck(
+            cards: entry.cards, dueCount: entry.dueCount, dueCompleteness: entry.dueCompleteness
+        )
     }
 
     // MARK: - Cache invalidation

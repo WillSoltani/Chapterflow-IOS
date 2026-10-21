@@ -39,6 +39,21 @@ extension QuizModel {
         )
     }
 
+    /// The score the server recorded for this chapter's latest attempt, when a
+    /// load may show it: the load reached the server on this call, its session
+    /// is `cooldown` or `passed`, and the body carried a non-null `quiz.result`
+    /// (`_lib/quiz-session.ts:489-499`). Anything else exposes nothing, and no
+    /// branch derives a score from the questions.
+    static func serverRecordedScore(in loaded: LoadedQuiz) -> RecordedQuizAttempt? {
+        guard loaded.isServerConfirmed else { return nil }
+        switch loaded.response.quiz.status {
+        case .cooldown, .passed:
+            return loaded.recordedAttempt
+        case .ready, .unknown, nil:
+            return nil
+        }
+    }
+
     /// Reads server-confirmed proof that this chapter already has an outcome.
     ///
     /// `nil` means the response proves nothing of the kind — the session simply

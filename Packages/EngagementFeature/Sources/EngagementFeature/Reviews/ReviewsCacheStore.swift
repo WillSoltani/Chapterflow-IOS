@@ -8,9 +8,33 @@ import SwiftData
 
 /// Thin `Codable` wrapper that round-trips the server deck through SwiftData's
 /// JSON blob cache without re-implementing the custom `init(from:)` decoder.
+///
+/// `dueCompleteness` is what the server read proved about `dueCount` (the page
+/// length): everything due, or only a floor. A row written before this field
+/// existed has no such proof, so it decodes as ``ReviewsDueCompleteness/unknown``
+/// — never as exact. So does a value this build does not recognise: an
+/// unreadable fact is not a reason to drop the whole cached deck.
 struct ReviewsCacheEnvelope: Codable {
     let cards: [FsrsCard]
     let dueCount: Int
+    let dueCompleteness: ReviewsDueCompleteness
+
+    private enum CodingKeys: String, CodingKey { case cards, dueCount, dueCompleteness }
+
+    init(cards: [FsrsCard], dueCount: Int, dueCompleteness: ReviewsDueCompleteness) {
+        self.cards = cards
+        self.dueCount = dueCount
+        self.dueCompleteness = dueCompleteness
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cards = try container.decode([FsrsCard].self, forKey: .cards)
+        dueCount = try container.decode(Int.self, forKey: .dueCount)
+        dueCompleteness = (try? container.decodeIfPresent(
+            ReviewsDueCompleteness.self, forKey: .dueCompleteness
+        )) ?? .unknown
+    }
 }
 
 // MARK: - ReviewsCacheStore
@@ -39,8 +63,8 @@ struct ReviewsCacheStore: Sendable {
         return try? JSONCoding.decoder.decode(ReviewsCacheEnvelope.self, from: data)
     }
 
-    func saveDeck(cards: [FsrsCard], dueCount: Int) {
-        let envelope = ReviewsCacheEnvelope(cards: cards, dueCount: dueCount)
+    func saveDeck(cards: [FsrsCard], dueCount: Int, dueCompleteness: ReviewsDueCompleteness) {
+        let envelope = ReviewsCacheEnvelope(cards: cards, dueCount: dueCount, dueCompleteness: dueCompleteness)
         guard let data = try? JSONCoding.encoder.encode(envelope),
               let json = String(data: data, encoding: .utf8) else { return }
         write(json, key: deckKey)

@@ -20,12 +20,13 @@ public actor FakeQuizRepository: QuizRepository {
     public private(set) var savedDraft: [String: String] = [:]
     public private(set) var draftSaveCount: Int = 0
     public private(set) var networkSubmitCount: Int = 0
-    public private(set) var eventCount: Int = 0
 
     /// When `true`, submit confirms the local draft and performs no transport.
     public var simulateOfflineSubmit: Bool = false
     /// When `false`, `loadQuiz` reports a cache-served load that reached no server.
     public var loadIsServerConfirmed: Bool = true
+    /// The `quiz.result` block `loadQuiz` reports, as a live load would decode it.
+    public var recordedAttemptStub: RecordedQuizAttempt?
     /// The probe ``QuizModel`` adopts on load. Answers `true` until a test says
     /// otherwise, mirroring a device with a usable path.
     public private(set) var connectivity: @Sendable () -> Bool = { true }
@@ -75,6 +76,11 @@ public actor FakeQuizRepository: QuizRepository {
         loadIsServerConfirmed = confirmed
     }
 
+    /// Makes `loadQuiz` carry this server `quiz.result` block.
+    public func setRecordedAttempt(_ attempt: RecordedQuizAttempt?) {
+        recordedAttemptStub = attempt
+    }
+
     /// Fails every call, including quiz loading.
     public func setForcedError(_ error: AppError?) {
         forcedError = error
@@ -90,7 +96,8 @@ public actor FakeQuizRepository: QuizRepository {
         LoadedQuiz(
             response: try await getQuiz(bookId: bookId, n: n, tone: tone),
             selectedAnswers: restoredAnswers,
-            isServerConfirmed: loadIsServerConfirmed
+            isServerConfirmed: loadIsServerConfirmed,
+            recordedAttempt: recordedAttemptStub
         )
     }
 
@@ -134,10 +141,5 @@ public actor FakeQuizRepository: QuizRepository {
         if let submissionOutcome { return submissionOutcome }
         guard let stub = submitStub else { throw AppError.notFound }
         return .graded(stub, draftCleared: true)
-    }
-
-    public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {
-        if let e = forcedError { throw e }
-        eventCount += 1
     }
 }

@@ -90,10 +90,11 @@ public struct QuizView: View {
         .onChange(of: reachability?.isConnected) { _, _ in
             model.refreshConnectivity()
         }
-        .onDisappear {
-            model.stopBackgroundWork()
-        }
         .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
+        // While the server is grading, a swipe must not take the screen away:
+        // the grade would land in a model nobody shows. The enclosing sheet
+        // honours this from its content; every other phase dismisses as before.
+        .interactiveDismissDisabled(model.phase == .submitting)
     }
 
     // MARK: - Phase routing
@@ -140,6 +141,9 @@ public struct QuizView: View {
                 if let message = model.submissionMessage {
                     submitNotice(message)
                 }
+                if let recorded = model.serverRecordedScore {
+                    QuizRecordedAttemptCard(attempt: recorded)
+                }
                 if let session = model.session {
                     ForEach(Array(session.questions.enumerated()), id: \.element.id) { index, question in
                         QuizQuestionCard(
@@ -159,9 +163,10 @@ public struct QuizView: View {
                 Spacer(minLength: .cfSpacing8)
             }
             .padding(.cfSpacing20)
-            .padding(.bottom, 120)  // room for the sticky submit area
         }
-        .overlay(alignment: .bottom) {
+        // The submit area's own height is reserved at every text size, so the
+        // last choice can always scroll clear of it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             submitArea
         }
     }
@@ -519,79 +524,3 @@ public struct QuizView: View {
     }
 
 }
-
-// MARK: - Previews
-
-#if DEBUG
-#Preview("Quiz — loading") {
-    QuizView(
-        bookId: "b-atomic-habits",
-        chapterNumber: 1,
-        repository: QuizPreviewData.passRepo,
-        onContinue: {}
-    )
-}
-
-#Preview("Quiz — active (partial answers)") {
-    let model = QuizPreviewData.activeModel()
-    return QuizView(
-        bookId: "b-atomic-habits",
-        chapterNumber: 1,
-        repository: QuizPreviewData.passRepo,
-        onContinue: {}
-    )
-    .task { _ = model }  // suppress unused warning
-}
-
-#Preview("Quiz — passed result") {
-    let model = QuizPreviewData.passedModel()
-    return QuizResultView(
-        model: model,
-        onContinue: {},
-        onRetry: {}
-    )
-}
-
-#Preview("Quiz — passed result (dark)") {
-    let model = QuizPreviewData.passedModel()
-    return QuizResultView(
-        model: model,
-        onContinue: {},
-        onRetry: {}
-    )
-    .preferredColorScheme(.dark)
-}
-
-#Preview("Quiz — failed with cooldown") {
-    let model = QuizPreviewData.failedModel()
-    return QuizResultView(
-        model: model,
-        onContinue: {},
-        onRetry: {}
-    )
-}
-
-#Preview("Quiz — offline (submit disabled)") {
-    let model = QuizPreviewData.activeModel()
-    model.injectActiveForPreview(
-        session: QuizPreviewData.session,
-        selectedAnswers: ["q-1": "c-1-b", "q-2": "c-2-a", "q-3": "c-3-b"],
-        isOnline: false
-    )
-    return QuizResultView(
-        model: model,
-        onContinue: {},
-        onRetry: {}
-    )
-}
-
-#Preview("Quiz — XXL text") {
-    QuizView(
-        bookId: "b-atomic-habits",
-        chapterNumber: 1,
-        repository: QuizPreviewData.passRepo,
-        onContinue: {}
-    )
-    .dynamicTypeSize(.accessibility3)
-}
-#endif

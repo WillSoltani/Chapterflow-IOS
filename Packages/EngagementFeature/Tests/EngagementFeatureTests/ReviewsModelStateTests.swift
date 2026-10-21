@@ -41,7 +41,7 @@ struct ReviewsModelStateTests {
     func emptyDeckIsLoadedNotError() async {
         let model = ReviewsModel(repository: makeRepository(deck: .empty, gradeSucceeds: true))
         await model.refresh()
-        guard case .loaded(let dueCount, _) = model.loadState else {
+        guard case .loaded(let dueCount, _, _) = model.loadState else {
             Issue.record("Expected .loaded, got \(model.loadState)")
             return
         }
@@ -92,7 +92,7 @@ struct ReviewsModelStateTests {
         let client = ReviewsFlakyDeckClient()
         let model = ReviewsModel(repository: ReviewsRepository(apiClient: client))
         await model.refresh()
-        guard case .loaded(let dueCount, _) = model.loadState, dueCount == 1 else {
+        guard case .loaded(let dueCount, _, _) = model.loadState, dueCount == 1 else {
             Issue.record("Expected a loaded deck, got \(model.loadState)")
             return
         }
@@ -102,7 +102,7 @@ struct ReviewsModelStateTests {
 
         // The hub said "1 card due today". A transient 500 must not turn that
         // into "we couldn't load your cards" — the deck is still known.
-        guard case .loaded(let retained, _) = model.loadState else {
+        guard case .loaded(let retained, _, _) = model.loadState else {
             Issue.record("A failed refresh erased the loaded deck: \(model.loadState)")
             return
         }
@@ -170,7 +170,7 @@ struct ReviewsModelStateTests {
         let model = ReviewsModel(repository: repository)
         await model.refresh()
 
-        guard case .loaded(let dueCount, _) = model.loadState else {
+        guard case .loaded(let dueCount, _, _) = model.loadState else {
             Issue.record("Expected a loaded deck, got \(model.loadState)")
             return
         }
@@ -203,6 +203,72 @@ struct ReviewsModelStateTests {
         try await waitUntil("the session to start") { model.sessionState != .inactive }
         #expect(model.sessionState == .front)
         #expect(model.sessionUnavailable == nil)
+    }
+
+    // MARK: - DUETOTAL: a page is a floor until the server says it is all
+
+    @Test("a full page with more due is a lower bound, shown and spoken as one")
+    func aFullPageWithMoreDueIsALowerBound() async throws {
+        // `me/reviews/route.ts:85-91`: twenty cards, `count` 20 (the page
+        // length), and `hasMore: true` — the server has more due than it sent.
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: ReviewsPageClient(page: .fullWithMore)))
+        await model.refresh()
+        guard case .loaded(let dueCount, _, let completeness) = model.loadState else {
+            Issue.record("Expected a loaded deck, got \(model.loadState)")
+            return
+        }
+        #expect(dueCount == 20)
+        #expect(completeness == .lowerBound)
+        #expect(spokenDueFigure(dueCount, completeness) == "At least 20 cards due today")
+    }
+
+    @Test(
+        "the due figure is exact only when the read proves it complete",
+        arguments: [
+            (ReviewsPage.fullWithMore, ReviewsDueCompleteness.lowerBound),
+            (.fullNoMore, .exact),
+            (.fullUnsaid, .lowerBound),
+            (.shortUnsaid, .exact),
+        ]
+    )
+    func theFigureIsExactOnlyWhenProven(page: ReviewsPage, expected: ReviewsDueCompleteness) async {
+        let model = ReviewsModel(repository: ReviewsRepository(apiClient: ReviewsPageClient(page: page)))
+        await model.refresh()
+        guard case .loaded(_, _, let completeness) = model.loadState else {
+            Issue.record("Expected a loaded deck, got \(model.loadState)")
+            return
+        }
+        #expect(completeness == expected)
+    }
+
+    @Test("an exact figure is spoken as the count alone")
+    func anExactFigureIsSpokenAsTheCount() {
+        #expect(spokenDueFigure(20, .exact) == "20 cards due today")
+        #expect(spokenDueFigure(1, .exact) == "1 card due today")
+    }
+
+    @Test("finishing a page while the server reported more is not 'All caught up'")
+    func finishingAPageWithMoreDueIsNotCaughtUp() async throws {
+        let model = ReviewsModel(repository: makePagedRepository(page: .fullWithMore))
+        model.startSession()
+        try await waitUntil("the session to start") { model.sessionState == .front }
+        try await gradeUntilDone(model)
+
+        #expect(model.sessionState == .done(reviewed: 20, dueCompleteness: .lowerBound))
+        let headline = String(localized: ReviewSessionView.doneHeadline(dueCompleteness: .lowerBound))
+        #expect(headline == "More cards are due")
+        #expect(headline != "All caught up")
+    }
+
+    @Test("finishing a complete deck is still 'All caught up'")
+    func finishingACompleteDeckIsCaughtUp() async throws {
+        let model = ReviewsModel(repository: makePagedRepository(page: .shortUnsaid))
+        model.startSession()
+        try await waitUntil("the session to start") { model.sessionState == .front }
+        try await gradeUntilDone(model)
+
+        #expect(model.sessionState == .done(reviewed: 2, dueCompleteness: .exact))
+        #expect(String(localized: ReviewSessionView.doneHeadline(dueCompleteness: .exact)) == "All caught up")
     }
 
     // MARK: - Held legacy rows reach a surface a person can see
@@ -258,6 +324,96 @@ private func waitUntil(
         try await Task.sleep(nanoseconds: 1_000_000)
     }
     Issue.record("Timed out waiting for \(description)", sourceLocation: sourceLocation)
+}
+
+private func spokenDueFigure(_ dueCount: Int, _ completeness: ReviewsDueCompleteness) -> String {
+    String(AttributedString(localized: ReviewsHeroView.spokenDueFigure(
+        dueCount: dueCount, completeness: completeness
+    )).characters)
+}
+
+/// Grades every card the session presents, bounded so a stuck session fails
+/// instead of spinning.
+@MainActor
+private func gradeUntilDone(_ model: ReviewsModel) async throws {
+    for _ in 0..<60 {
+        guard model.sessionState == .front, let card = model.currentCard else { return }
+        model.revealBack()
+        model.grade(.good)
+        try await waitUntil("\(card.cardId)'s grade to advance the session") {
+            !model.isGrading && model.currentCard?.cardId != card.cardId
+        }
+    }
+    Issue.record("The session never ended")
+}
+
+/// A journaled-only repository (no dispatcher): every grade is durable at the
+/// tap and advances the session.
+@MainActor
+private func makePagedRepository(page: ReviewsModelStateTests.ReviewsPage) -> ReviewsRepository {
+    let schema = Schema(PersistenceSchemaV8.models)
+    let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+    let container = try? ModelStoreOpener.open(for: schema, configurations: configuration)
+    return ReviewsRepository(
+        apiClient: ReviewsPageClient(page: page),
+        modelContainer: container,
+        accountID: "account-a"
+    )
+}
+
+// Nested in the suite: `EngagementFeatureTests` gains other packages' files
+// this wave, so a top-level helper name here could collide.
+extension ReviewsModelStateTests {
+
+    /// Due-mode bodies in the deployed shape (`me/reviews/route.ts:85-91`), and
+    /// the older shape that carried no `hasMore`.
+    enum ReviewsPage: Sendable, CustomStringConvertible {
+        /// 20 cards, `hasMore: true`.
+        case fullWithMore
+        /// 20 cards, `hasMore: false`.
+        case fullNoMore
+        /// 20 cards, no `hasMore` key.
+        case fullUnsaid
+        /// 2 cards, no `hasMore` key.
+        case shortUnsaid
+
+        var description: String {
+            switch self {
+            case .fullWithMore: "fullWithMore"
+            case .fullNoMore: "fullNoMore"
+            case .fullUnsaid: "fullUnsaid"
+            case .shortUnsaid: "shortUnsaid"
+            }
+        }
+
+        var json: String {
+            let size = self == .shortUnsaid ? 2 : 20
+            let cards = (1...size).map { index in
+                #"{"userId":"u","cardId":"page-\#(index)","bookId":"b1","chapterNumber":1,"front":"Q","back":"A","stability":5.2,"difficulty":5,"elapsedDays":3,"scheduledDays":4,"reps":3,"lapses":0,"state":"review","dueAt":"2020-01-01T00:00:00.000Z","lastReviewAt":"2019-12-28T00:00:00.000Z","createdAt":"2019-12-01T00:00:00.000Z","updatedAt":"2019-12-28T00:00:00.000Z","retrievability":0.9}"#
+            }.joined(separator: ",")
+            switch self {
+            case .fullWithMore:
+                return #"{"cards":[\#(cards)],"count":20,"items":[\#(cards)],"nextCursor":"eyJrIjoicGFnZS0yMCJ9","hasMore":true}"#
+            case .fullNoMore:
+                return #"{"cards":[\#(cards)],"count":20,"items":[\#(cards)],"nextCursor":null,"hasMore":false}"#
+            case .fullUnsaid:
+                return #"{"cards":[\#(cards)],"count":20}"#
+            case .shortUnsaid:
+                return #"{"cards":[\#(cards)],"count":2}"#
+            }
+        }
+    }
+}
+
+/// Serves one fixed due page; a grade is refused offline, so with a journal it
+/// is queued and the session advances.
+private struct ReviewsPageClient: APIClientProtocol {
+    let page: ReviewsModelStateTests.ReviewsPage
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        guard endpoint.path == "/book/me/reviews" else { throw AppError.offline }
+        return try JSONCoding.decoder.decode(T.self, from: Data(page.json.utf8))
+    }
 }
 
 private enum ReviewsStateDeck {

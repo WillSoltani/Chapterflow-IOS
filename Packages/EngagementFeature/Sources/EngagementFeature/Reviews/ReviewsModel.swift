@@ -42,8 +42,10 @@ public final class ReviewsModel {
         case idle
         case loading
         /// The server answered. `dueCount` is the server's count, never reduced
-        /// by a grade it has not acknowledged.
-        case loaded(dueCount: Int, nextDue: Date?)
+        /// by a grade it has not acknowledged. It is the length of one page, so
+        /// `dueCompleteness` says whether it is everything due or only a floor;
+        /// the hub never shows a floor as the total.
+        case loaded(dueCount: Int, nextDue: Date?, dueCompleteness: ReviewsDueCompleteness)
         /// Offline with nothing cached: the deck is unknown, not empty.
         case offline
         case error(AppError)
@@ -55,6 +57,7 @@ public final class ReviewsModel {
     /// refresh has something to keep showing. `nil` until one has loaded.
     private var retainedDueCount: Int?
     private var retainedNextDue: Date?
+    private var retainedDueCompleteness: ReviewsDueCompleteness = .unknown
 
     /// Whether a deck is on screen that a failure must not erase.
     private var hasLoadedDeck: Bool { retainedDueCount != nil }
@@ -78,8 +81,14 @@ public final class ReviewsModel {
         case front
         /// Card flipped — back visible, grade buttons active.
         case back
-        /// Session complete.
-        case done(reviewed: Int)
+        /// The cards this session could ask have all been graded.
+        ///
+        /// `reviewed` counts every card graded in the session, across
+        /// continuations. `dueCompleteness` is what the read that supplied the
+        /// last page proved: only ``ReviewsDueCompleteness/exact`` means nothing
+        /// due was left unasked, so only it may say "All caught up". Otherwise
+        /// more cards are (or may be) due and ``continueSession()`` reaches them.
+        case done(reviewed: Int, dueCompleteness: ReviewsDueCompleteness)
     }
 
     public var sessionState: SessionState = .inactive
@@ -113,6 +122,27 @@ public final class ReviewsModel {
 
     private var sessionCards: [FsrsCard] = []
     private var sessionIndex: Int = 0
+
+    /// Every card graded in this session, across continuations. A continuation
+    /// never offers one of these again, even if a re-read still lists it.
+    private var gradedThisSession: Set<String> = []
+    /// What the read that supplied ``sessionCards`` proved about its figure.
+    private var sessionDueCompleteness: ReviewsDueCompleteness = .unknown
+
+    /// Why the last tap on Continue found nothing to ask.
+    public enum ContinueProblem: Sendable, Equatable {
+        /// The server still reports due cards, but every one it sent is graded
+        /// here and waiting to sync (or graded in this session already). The
+        /// rest are reachable once those grades land.
+        case nothingAnswerableYet
+        /// The re-read failed. Nothing changed; the reader can try again.
+        case couldNotLoad
+    }
+
+    /// A continuation re-read is in flight.
+    public private(set) var isContinuing = false
+    /// Why Continue could not move on. `nil` while it can, or has.
+    public private(set) var continueProblem: ContinueProblem?
 
     /// The card currently under review (nil between cards or when the session is inactive).
     public var currentCard: FsrsCard? {
@@ -190,14 +220,10 @@ public final class ReviewsModel {
         }
         do {
             let deck = try await repository.fetchDueCards(forceRefresh: forceRefresh)
-            let nextDue = deck.nextDueDate()
             try workPermit.commit(ticket) {
                 isRefreshing = false
                 refreshFailure = nil
-                retainedDueCount = deck.dueCount
-                retainedNextDue = nextDue
-                loadState = .loaded(dueCount: deck.dueCount, nextDue: nextDue)
-                apply(deck)
+                applyLoaded(deck)
             }
         } catch is CancellationError {
             try? workPermit.commit(ticket) { isRefreshing = false }
@@ -223,12 +249,25 @@ public final class ReviewsModel {
             isRefreshing = false
             if let dueCount = retainedDueCount {
                 refreshFailure = error
-                loadState = .loaded(dueCount: dueCount, nextDue: retainedNextDue)
+                loadState = .loaded(
+                    dueCount: dueCount, nextDue: retainedNextDue, dueCompleteness: retainedDueCompleteness
+                )
             } else {
                 refreshFailure = nil
                 loadState = fallback
             }
         }
+    }
+
+    /// Puts a deck the server (or the cache standing in for it) answered with
+    /// on the hub, figure and completeness together.
+    private func applyLoaded(_ deck: ReviewsDeck) {
+        let nextDue = deck.nextDueDate()
+        retainedDueCount = deck.dueCount
+        retainedNextDue = nextDue
+        retainedDueCompleteness = deck.dueCompleteness
+        loadState = .loaded(dueCount: deck.dueCount, nextDue: nextDue, dueCompleteness: deck.dueCompleteness)
+        apply(deck)
     }
 
     private func apply(_ deck: ReviewsDeck) {
@@ -274,6 +313,9 @@ public final class ReviewsModel {
                     sessionUnavailable = nil
                     sessionCards = due
                     sessionIndex = 0
+                    gradedThisSession = []
+                    sessionDueCompleteness = deck.dueCompleteness
+                    continueProblem = nil
                     sessionState = .front
                 }
             } catch is CancellationError {
@@ -322,6 +364,7 @@ public final class ReviewsModel {
                     heldGradeCount = held
                     switch receipt.durability {
                     case .confirmed, .pendingSync:
+                        gradedThisSession.insert(capturedCard.cardId)
                         advanceSession(ticket: ticket)
                     case .notDurable:
                         lastGradeWasNotSaved = true
@@ -342,10 +385,62 @@ public final class ReviewsModel {
         sessionIndex += 1
         if sessionIndex >= sessionCards.count {
             analytics.track(.reviewCompleted(reviewed: sessionCards.count))
-            sessionState = .done(reviewed: sessionCards.count)
+            sessionState = .done(reviewed: gradedThisSession.count, dueCompleteness: sessionDueCompleteness)
             Task { await fetch(forceRefresh: true, ticket: ticket) }
         } else {
             sessionState = .front
+        }
+    }
+
+    /// Reaches the due cards the finished page did not hold.
+    ///
+    /// Re-reads page 1, never the server's `nextCursor`: a cursor whose anchor
+    /// card is no longer due falls back to a stored offset
+    /// (`_lib/list-pagination-core.ts:157-161`), and once grades have landed that
+    /// offset skips due cards. Page 1 after grading is the next page: the server
+    /// has rescheduled what it received, and ``ReviewsDeck/dueCards(now:)``
+    /// withholds what it has not (pending) or has but not yet read back
+    /// (awaiting schedule). A card graded earlier in this session is withheld as
+    /// well, so a stale re-read can never ask the same card twice.
+    ///
+    /// Offered only from a done state that is not exact. When the re-read leaves
+    /// nothing to ask, the session stays done and says why
+    /// (``continueProblem``) instead of opening an empty page.
+    public func continueSession() {
+        guard case .done(let reviewed, let completeness) = sessionState,
+              completeness != .exact,
+              !isContinuing,
+              let ticket = try? workPermit.begin() else { return }
+        isContinuing = true
+        continueProblem = nil
+        Task {
+            do {
+                let deck = try await repository.fetchDueCards(forceRefresh: true)
+                let graded = gradedThisSession
+                let next = deck.dueCards().filter { !graded.contains($0.cardId) }
+                try workPermit.commit(ticket) {
+                    isContinuing = false
+                    applyLoaded(deck)
+                    // Closed while the read was on the wire: nothing to resume.
+                    guard case .done = sessionState else { return }
+                    guard !next.isEmpty else {
+                        sessionState = .done(reviewed: reviewed, dueCompleteness: deck.dueCompleteness)
+                        if deck.dueCompleteness != .exact { continueProblem = .nothingAnswerableYet }
+                        return
+                    }
+                    sessionCards = next
+                    sessionIndex = 0
+                    sessionDueCompleteness = deck.dueCompleteness
+                    sessionState = .front
+                }
+            } catch is CancellationError {
+                try? workPermit.commit(ticket) { isContinuing = false }
+            } catch {
+                try? workPermit.commit(ticket) {
+                    isContinuing = false
+                    continueProblem = .couldNotLoad
+                }
+            }
         }
     }
 
@@ -364,9 +459,10 @@ public final class ReviewsModel {
         self.reviewableCardCount = reviewableCardCount
         self.sessionUnavailable = sessionUnavailable
         self.loadState = loadState
-        if case .loaded(let dueCount, let nextDue) = loadState {
+        if case .loaded(let dueCount, let nextDue, let completeness) = loadState {
             retainedDueCount = dueCount
             retainedNextDue = nextDue
+            retainedDueCompleteness = completeness
         }
         self.refreshFailure = refreshFailure
         self.pendingGradeCount = pendingGradeCount
@@ -384,6 +480,10 @@ public final class ReviewsModel {
             sessionState = .inactive
             sessionCards = []
             sessionIndex = 0
+            gradedThisSession = []
+            sessionDueCompleteness = .unknown
+            isContinuing = false
+            continueProblem = nil
             isGrading = false
             gradeError = nil
             lastGradeWasNotSaved = false
