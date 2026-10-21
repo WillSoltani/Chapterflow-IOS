@@ -130,11 +130,10 @@ nonisolated enum CFStubJourneyFixtures {
     /// A deck of exactly two cards whose due dates are fixed points in 2020, so
     /// they are due regardless of the machine clock or the hour of the run.
     ///
-    /// `stability` and `difficulty` are carried deliberately. They are optional
-    /// in `FsrsCard` under the server-evolution contract, but grading a card
-    /// without them crashes the app in `FSRSScheduler.nextInterval` — see the
-    /// finding filed with this package. This fixture therefore exercises the
-    /// review loop rather than that crash, which needs its own owner.
+    /// `stability` and `difficulty` are carried to match the deployed card shape.
+    /// They are optional in `FsrsCard` under the server-evolution contract, and a
+    /// card without them still decodes and grades: the app computes no schedule of
+    /// its own (W3-QUIZ-REVIEW removed the client FSRS port).
     static let reviewsDeckDue = """
     {"cards":[{"cardId":"card-journey-1","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review one: what compounds?","back":"Journey answer one: small habits compound.","dueAt":"2020-01-01T00:00:00.000Z","state":"due","stability":5.2,"difficulty":5,"elapsedDays":3,"scheduledDays":4,"retrievability":0.9,"lastReviewAt":"2019-12-28T00:00:00.000Z","reps":3,"lapses":0},{"cardId":"card-journey-2","bookId":"b-atomic-habits","chapterId":"ch-ah-1","front":"Journey review two: what is the 1% rule?","back":"Journey answer two: one percent better every day.","dueAt":"2020-01-02T00:00:00.000Z","state":"due","stability":4.1,"difficulty":6,"elapsedDays":2,"scheduledDays":3,"retrievability":0.88,"lastReviewAt":"2019-12-30T00:00:00.000Z","reps":2,"lapses":1}],"count":2}
     """
