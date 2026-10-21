@@ -2651,6 +2651,16 @@
         }
       }
     },
+    "Close the quiz" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close the quiz"
+          }
+        }
+      }
+    },
     "Closes this commitment without a reflection" : {
       "localizations" : {
         "en" : {
