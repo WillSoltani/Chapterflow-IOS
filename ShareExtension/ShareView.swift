@@ -52,10 +52,15 @@ struct ShareView: View {
 
     // MARK: - Input
 
-    /// `nil` while the host's payload is still being read.
-    let capture: SharedCapture?
+    /// What the host handed over, as ``ExtensionPayloadResolver`` decided it:
+    /// still loading, something to save, truly nothing, or something this
+    /// extension couldn't read.
+    let payload: ExtensionPayloadState
     /// Resolved once for this extension launch — the capture-time session.
     let session: CaptureSession
+    /// Asks the host for its payload again. Offered only on the
+    /// "couldn't read what was shared" state.
+    let onRetry: () -> Void
     let onFinish: () -> Void
     let onCancel: () -> Void
 
@@ -80,20 +85,31 @@ struct ShareView: View {
         }
     }
 
+    /// The shared content, once there is some to save.
+    private var capture: SharedCapture? {
+        guard case .content(let shared) = payload else { return nil }
+        return SharedCapture(text: shared.text, url: shared.url, sourceTitle: shared.sourceTitle)
+    }
+
     @ViewBuilder
     private var content: some View {
-        if let capture {
-            if capture.isEmpty {
-                emptyBody
-            } else {
+        switch payload {
+        case .loading:
+            loadingBody
+        case .unreadable:
+            unreadableBody
+        case .nothingShared:
+            emptyBody
+        case .content:
+            if let capture, !capture.isEmpty {
                 switch phase {
                 case .composing: composeBody(capture)
                 case .saved: savedBody
                 case .failed(let failure): failedBody(failure)
                 }
+            } else {
+                emptyBody
             }
-        } else {
-            loadingBody
         }
     }
 
@@ -124,8 +140,33 @@ struct ShareView: View {
         .accessibilityElement(children: .combine)
     }
 
+    // MARK: - Unreadable
+
+    /// The host shared something and this extension couldn't read it, in time
+    /// or at all. That is not "nothing to save", so it is not drawn as such:
+    /// the reader did share something, and Try Again asks the host again.
+    private var unreadableBody: some View {
+        VStack(spacing: 20) {
+            statusBody(
+                symbol: "exclamationmark.arrow.triangle.2.circlepath",
+                tint: .orange,
+                title: Text("Couldn't read what was shared"),
+                detail: Text("ChapterFlow couldn't read what the other app handed over, so nothing has been saved.")
+            )
+            Button("Try Again", action: onRetry)
+                .fontWeight(.semibold)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     // MARK: - Empty
 
+    /// The host truly shared nothing this extension can save.
     private var emptyBody: some View {
         statusBody(
             symbol: "tray",
@@ -323,12 +364,13 @@ private let previewSignedInSession = CaptureSession(
 
 #Preview("Composing — text") {
     ShareView(
-        capture: SharedCapture(
+        payload: .content(ExtensionPayload(
             text: "The key to great habits is starting with an identity, not a goal.",
             url: nil,
             sourceTitle: "Safari"
-        ),
+        )),
         session: previewSignedInSession,
+        onRetry: {},
         onFinish: {},
         onCancel: {}
     )
@@ -336,25 +378,37 @@ private let previewSignedInSession = CaptureSession(
 
 #Preview("Composing — no published identity") {
     ShareView(
-        capture: SharedCapture(
+        payload: .content(ExtensionPayload(
             text: nil,
             url: "https://example.com/article",
             sourceTitle: "Example Article"
-        ),
+        )),
         session: CaptureSession(attribution: .unattributed(.noPublishedIdentity)),
+        onRetry: {},
         onFinish: {},
         onCancel: {}
     )
 }
 
 #Preview("Still reading the shared item") {
-    ShareView(capture: nil, session: previewSignedInSession, onFinish: {}, onCancel: {})
+    ShareView(payload: .loading, session: previewSignedInSession, onRetry: {}, onFinish: {}, onCancel: {})
+}
+
+#Preview("Couldn't read the shared item") {
+    ShareView(
+        payload: .unreadable(.timedOut),
+        session: previewSignedInSession,
+        onRetry: {},
+        onFinish: {},
+        onCancel: {}
+    )
 }
 
 #Preview("Nothing shared") {
     ShareView(
-        capture: SharedCapture(text: nil, url: nil, sourceTitle: nil),
+        payload: .nothingShared(sourceTitle: nil),
         session: previewSignedInSession,
+        onRetry: {},
         onFinish: {},
         onCancel: {}
     )

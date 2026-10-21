@@ -1,6 +1,5 @@
 import UIKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Root view controller for the Share Extension.
 ///
@@ -11,9 +10,15 @@ import UniformTypeIdentifiers
 /// Two things are decided here rather than in the view. The session is resolved
 /// once, at launch, so every capture in this launch is stamped with the account
 /// that was active when the reader invoked the extension. And the host's
-/// payload is loaded under a deadline: a provider that never calls back leaves
-/// the reader on a spinner forever, so an unanswered load resolves to the empty
-/// state instead.
+/// payload is loaded under a deadline, so a provider that never calls back
+/// cannot leave the reader on a spinner.
+///
+/// What the payload means, and what the screen shows while it arrives, is not
+/// decided here: ``ExtensionPayloadResolver`` (SharedExtensionKit) picks the
+/// attachment, coerces the item, turns an expired deadline into a retryable
+/// "couldn't read what was shared" state rather than an empty share, and lets a
+/// payload that arrives late replace only that state. This controller reports
+/// each event to it and redraws when it says the screen changed.
 final class ShareViewController: UIViewController {
 
     private var hostingController: UIHostingController<ShareView>?
@@ -21,31 +26,33 @@ final class ShareViewController: UIViewController {
     /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
     private lazy var session: CaptureSession = resolveCaptureSession()
 
-    /// How long a host provider gets before its payload is treated as absent.
-    private static let payloadDeadline: TimeInterval = 5
-
-    private var hasResolvedPayload = false
+    /// What the screen shows, decided by the kit.
+    private var resolver = ExtensionPayloadResolver()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         // Draw the loading state before asking for anything, so the reader
         // never faces a blank sheet.
-        present(capture: nil)
+        present()
         loadSharedContent()
     }
 
     // MARK: - Shared content extraction
 
+    /// Asks the host for its payload, once per attempt.
+    ///
+    /// The deadline is armed for THIS attempt: if the provider has not answered
+    /// by then the screen offers a retry, and the answer is still taken if it
+    /// comes afterwards.
     private func loadSharedContent() {
-        // A bound that fails to the empty state rather than hanging: whatever
-        // the host does or does not do, this resolves.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.payloadDeadline) { [weak self] in
-            self?.resolve(SharedCapture(text: nil, url: nil, sourceTitle: nil))
+        let attempt = resolver.attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
+            self?.update { $0.deadlineExpired(attempt: attempt) }
         }
 
         guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            resolve(SharedCapture(text: nil, url: nil, sourceTitle: nil))
+            update { $0.receive(.nothingShared, sourceTitle: nil) }
             return
         }
 
@@ -53,51 +60,45 @@ final class ShareViewController: UIViewController {
         let title = item.attributedContentText?.string
             ?? item.attributedTitle?.string
 
-        // Prefer URL over plain text when both are present.
-        let urlType = UTType.url.identifier
-        let textType = UTType.plainText.identifier
-        let webpageType = "public.url"
+        // A link over text, wherever it sits among the attachments.
+        guard let request = ExtensionPayloadResolver.request(
+            providerCount: providers.count,
+            accepting: [.url, .text],
+            conforms: { providers[$0].hasItemConformingToTypeIdentifier($1) }
+        ) else {
+            update { $0.receive(.nothingShared, sourceTitle: title) }
+            return
+        }
 
-        if let urlProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(urlType) || $0.hasItemConformingToTypeIdentifier(webpageType) }) {
-            let typeId = urlProvider.hasItemConformingToTypeIdentifier(urlType) ? urlType : webpageType
-            urlProvider.loadItem(forTypeIdentifier: typeId) { [weak self] item, _ in
-                let urlString: String?
-                if let url = item as? URL {
-                    urlString = url.absoluteString
-                } else if let str = item as? String {
-                    urlString = str
-                } else {
-                    urlString = nil
-                }
-                DispatchQueue.main.async {
-                    self?.resolve(SharedCapture(text: nil, url: urlString, sourceTitle: title))
-                }
+        let slot = request.slot
+        providers[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] item, _ in
+            let reading = ExtensionPayloadResolver.read(item, as: slot)
+            DispatchQueue.main.async {
+                self?.update { $0.receive(reading, sourceTitle: title) }
             }
-        } else if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(textType) }) {
-            textProvider.loadItem(forTypeIdentifier: textType) { [weak self] item, _ in
-                let text = item as? String
-                DispatchQueue.main.async {
-                    self?.resolve(SharedCapture(text: text, url: nil, sourceTitle: title))
-                }
-            }
-        } else {
-            resolve(SharedCapture(text: nil, url: nil, sourceTitle: title))
         }
     }
 
-    /// Accepts the first payload to arrive and ignores the rest, so a provider
-    /// that answers after the deadline cannot replace what the reader is
-    /// already editing.
-    private func resolve(_ capture: SharedCapture) {
-        guard !hasResolvedPayload else { return }
-        hasResolvedPayload = true
-        present(capture: capture)
+    /// Reports one event to the resolver and redraws if the screen changed.
+    private func update(_ event: (inout ExtensionPayloadResolver) -> Bool) {
+        if event(&resolver) {
+            present()
+        }
     }
 
-    private func present(capture: SharedCapture?) {
+    /// Try Again on the "couldn't read what was shared" state: the resolver
+    /// starts a new attempt and the providers are asked again.
+    private func retryLoading() {
+        guard resolver.retry() else { return }
+        present()
+        loadSharedContent()
+    }
+
+    private func present() {
         let shareView = ShareView(
-            capture: capture,
+            payload: resolver.state,
             session: session,
+            onRetry: { [weak self] in self?.retryLoading() },
             onFinish: { [weak self] in self?.finish() },
             onCancel: { [weak self] in self?.finish() }
         )

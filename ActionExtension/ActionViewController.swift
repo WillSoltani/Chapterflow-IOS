@@ -1,6 +1,5 @@
 import UIKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Root view controller for the Action Extension, which saves the selected
 /// question to the reader's ChapterFlow captures.
@@ -14,6 +13,12 @@ import UniformTypeIdentifiers
 /// is no path on which the sheet closes for a question the outbox did not keep.
 /// It does not try to launch the app: Apple documents that for the Today and
 /// iMessage extension points only, so from here it would quietly do nothing.
+///
+/// What the selection means, and what the screen shows while it arrives, is
+/// decided by ``ExtensionPayloadResolver`` (SharedExtensionKit), the same
+/// decision the Share extension uses: a selection the host has not handed over
+/// by the deadline is shown as "couldn't read what was shared" with a retry,
+/// never as "no text selected", and one that arrives late still replaces it.
 final class ActionViewController: UIViewController {
 
     private var hostingController: UIHostingController<ActionView>?
@@ -21,28 +26,28 @@ final class ActionViewController: UIViewController {
     /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
     private lazy var session: CaptureSession = resolveCaptureSession()
 
-    /// How long the host gets before its selection is treated as absent.
-    private static let payloadDeadline: TimeInterval = 5
-
-    private var hasResolvedPayload = false
+    /// What the screen shows, decided by the kit.
+    private var resolver = ExtensionPayloadResolver()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        present(capture: nil)
+        present()
         loadSelectedText()
     }
 
     // MARK: - Text extraction
 
+    /// Asks the host for the selection, once per attempt, under a deadline
+    /// armed for that attempt.
     private func loadSelectedText() {
-        // A bound that fails to the empty state rather than hanging.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.payloadDeadline) { [weak self] in
-            self?.resolve(AskCapture(text: nil, sourceTitle: nil))
+        let attempt = resolver.attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
+            self?.update { $0.deadlineExpired(attempt: attempt) }
         }
 
         guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            resolve(AskCapture(text: nil, sourceTitle: nil))
+            update { $0.receive(.nothingShared, sourceTitle: nil) }
             return
         }
 
@@ -50,32 +55,46 @@ final class ActionViewController: UIViewController {
         let sourceTitle = item.attributedTitle?.string
             ?? item.attributedContentText?.string
 
-        let textType = UTType.plainText.identifier
+        // The Action extension takes selected text only (its activation rule
+        // is NSExtensionActivationSupportsText).
+        guard let request = ExtensionPayloadResolver.request(
+            providerCount: providers.count,
+            accepting: [.text],
+            conforms: { providers[$0].hasItemConformingToTypeIdentifier($1) }
+        ) else {
+            update { $0.receive(.nothingShared, sourceTitle: sourceTitle) }
+            return
+        }
 
-        if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(textType) }) {
-            textProvider.loadItem(forTypeIdentifier: textType) { [weak self] itemValue, _ in
-                let text = itemValue as? String
-                DispatchQueue.main.async {
-                    self?.resolve(AskCapture(text: text, sourceTitle: sourceTitle))
-                }
+        let slot = request.slot
+        providers[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] itemValue, _ in
+            let reading = ExtensionPayloadResolver.read(itemValue, as: slot)
+            DispatchQueue.main.async {
+                self?.update { $0.receive(reading, sourceTitle: sourceTitle) }
             }
-        } else {
-            resolve(AskCapture(text: nil, sourceTitle: sourceTitle))
         }
     }
 
-    /// First payload wins, so a late provider cannot replace what the reader is
-    /// already looking at.
-    private func resolve(_ capture: AskCapture) {
-        guard !hasResolvedPayload else { return }
-        hasResolvedPayload = true
-        present(capture: capture)
+    /// Reports one event to the resolver and redraws if the screen changed.
+    private func update(_ event: (inout ExtensionPayloadResolver) -> Bool) {
+        if event(&resolver) {
+            present()
+        }
     }
 
-    private func present(capture: AskCapture?) {
+    /// Try Again on the "couldn't read what was shared" state: the resolver
+    /// starts a new attempt and the host is asked again.
+    private func retryLoading() {
+        guard resolver.retry() else { return }
+        present()
+        loadSelectedText()
+    }
+
+    private func present() {
         let actionView = ActionView(
-            capture: capture,
+            payload: resolver.state,
             session: session,
+            onRetry: { [weak self] in self?.retryLoading() },
             onStaged: { [weak self] in self?.finishAfterConfirmedSave() },
             onCancel: { [weak self] in self?.dismissExtension() }
         )

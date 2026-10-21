@@ -24,6 +24,7 @@
 		395D4114A7DCE61D8B617E05 /* ContinueReadingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9D4C311CC0366A2B5B4008 /* ContinueReadingWidget.swift */; };
 		3A1095CD2CCE676D593CE128 /* NextReviewWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61F7E717429A35DF5B29CCE /* NextReviewWidget.swift */; };
 		3B0A5EA357FF70603E67E49D /* ChapterFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA9CA550E375E3A7D380397 /* ChapterFlowUITests.swift */; };
+		4015C0A59CF71143931321CE /* ExtensionPayloadResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEFD0D8257C34C8B82948AA /* ExtensionPayloadResolver.swift */; };
 		41FDC481E2BCF3F63C50824B /* AudioListenJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54770C84DA5B73718457D6D2 /* AudioListenJourneyTests.swift */; };
 		446C5C647E6327449032ABB3 /* AccessibilityExactnessSelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFA937C8280D867B7E0BE6FC /* AccessibilityExactnessSelfTests.swift */; };
 		4EE68ABF407384BBC9B87569 /* PurchaseFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C8556826731B4C5B553BC9 /* PurchaseFlowTests.swift */; };
@@ -61,6 +62,7 @@
 		B2062F9FDA19502F53667C79 /* JourneyRobot+IPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */; };
 		BB3658E7AA5FE592823E62D4 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01BF66985E4B1ED2CC4984CF /* Foundation.framework */; };
 		BB55A3BC5FD538904A5971D2 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 18FF57D0D7433275E7686E57 /* Localizable.xcstrings */; };
+		BC0CAF40DD7BB43985064406 /* ExtensionPayloadResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEFD0D8257C34C8B82948AA /* ExtensionPayloadResolver.swift */; };
 		BE9698F7FE270865500EFA3B /* ControlWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D21DA3CA4633BCC2AC43D204 /* ControlWidgetIntents.swift */; };
 		BF1EF742C2C8F3C2A94184A5 /* ShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 265E98A1D657A0C95A2D2865 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C0C735752FB1A07B86575055 /* JourneyRobot+Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039D7E03E5FFEAB14D70F50D /* JourneyRobot+Catalog.swift */; };
@@ -195,6 +197,7 @@
 		3439D5BFE5F7A771123B64FD /* StreakWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StreakWidget.swift; sourceTree = "<group>"; };
 		344F580FA2AB47E35D5426C3 /* SignInFlowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignInFlowTests.swift; sourceTree = "<group>"; };
 		347FE5F629C8705D0F7EB894 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		3EEFD0D8257C34C8B82948AA /* ExtensionPayloadResolver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExtensionPayloadResolver.swift; sourceTree = "<group>"; };
 		3F0CE0636209E9DAAC909D4A /* ChapterflowWidgetsBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChapterflowWidgetsBundle.swift; sourceTree = "<group>"; };
 		46BE1F7DE8820FF56531C444 /* ReadQuizUnlockFlowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReadQuizUnlockFlowTests.swift; sourceTree = "<group>"; };
 		4A18BD4A98A6DFECCF5AC3CC /* BadgeCelebrationView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BadgeCelebrationView.swift; sourceTree = "<group>"; };
@@ -343,6 +346,7 @@
 			children = (
 				86526C10B376721C9BB3C055 /* ExtensionTokenCheck.swift */,
 				016E977DC8E592B02DF6568A /* ExtensionOutboxWriter.swift */,
+				3EEFD0D8257C34C8B82948AA /* ExtensionPayloadResolver.swift */,
 			);
 			name = SharedExtensionKit;
 			path = SharedExtensionKit;
@@ -799,6 +803,7 @@
 				30E7D87BAA23C5A45C9D952B /* ActionView.swift in Sources */,
 				0A1CB7F017CCEB42C5E3B9E3 /* ExtensionTokenCheck.swift in Sources */,
 				CF1F8E5654B29F2ED92C71E5 /* ExtensionOutboxWriter.swift in Sources */,
+				4015C0A59CF71143931321CE /* ExtensionPayloadResolver.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -892,6 +897,7 @@
 				C9A45739BD57E65564E6C701 /* ShareView.swift in Sources */,
 				EB7753C3D0F406A32F61E926 /* ExtensionTokenCheck.swift in Sources */,
 				8B9C50D81A4553FA9A52CB5B /* ExtensionOutboxWriter.swift in Sources */,
+				BC0CAF40DD7BB43985064406 /* ExtensionPayloadResolver.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
