@@ -94,8 +94,11 @@ extension TokenStoring {
 /// to this store, after it has verified sign-in, restoration, or refresh through the
 /// active Amplify/Cognito session. No other production path may call `save(_:)`.
 ///
-/// Extensions must NOT call `save(_:)` or `delete()` — they read only the cached
-/// `idToken` via `load()` for authenticated requests.
+/// Extensions never read, write or delete these tokens: there is no extension
+/// token sharing (D2-AUTH-KEYCHAIN = NO_EXTENSION_TOKEN_SHARING), and the Share
+/// and Action extensions declare no `keychain-access-groups` at all. Capture
+/// attribution comes from ``SharedCaptureIdentityStore``, the account
+/// fingerprint the app publishes into the App Group.
 ///
 /// ## Keychain Security
 /// Items use `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`:

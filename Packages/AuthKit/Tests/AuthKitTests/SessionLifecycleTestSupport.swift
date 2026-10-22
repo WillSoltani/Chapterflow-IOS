@@ -1,3 +1,5 @@
+@preconcurrency import Amplify
+@preconcurrency import AWSCognitoAuthPlugin
 import CoreKit
 import Foundation
 import Persistence
@@ -13,17 +15,28 @@ enum TestExpiryClaim: Sendable {
     case text
 }
 
+/// Mints a test id token the way Cognito does: `iat` is the minting instant on
+/// the SERVER's clock and `exp` is `iat + expiresIn`.
+///
+/// `clockOffset` is server time minus device time, so `+7_200` models a device
+/// clock running two hours BEHIND the server and `-7_200` one running two
+/// hours AHEAD (both claims move together, exactly as a real mint would).
+/// `includeIssuedAt: false` produces a token with no `iat` claim at all.
 func makeIDToken(
     subject: String?,
     expiresIn: TimeInterval = 3_600,
-    expiryClaim: TestExpiryClaim = .valid
+    expiryClaim: TestExpiryClaim = .valid,
+    clockOffset: TimeInterval = 0,
+    includeIssuedAt: Bool = true
 ) -> String {
     let header = Data(#"{"alg":"none","typ":"JWT"}"#.utf8)
         .base64URLEncodedString()
+    let mintedAt = Date().addingTimeInterval(clockOffset)
     var claims: [String: Any] = ["name": "Reader"]
+    if includeIssuedAt { claims["iat"] = mintedAt.timeIntervalSince1970.rounded(.down) }
     switch expiryClaim {
     case .valid:
-        claims["exp"] = Date().addingTimeInterval(expiresIn).timeIntervalSince1970
+        claims["exp"] = mintedAt.addingTimeInterval(expiresIn).timeIntervalSince1970
     case .missing:
         break
     case .text:
@@ -39,17 +52,49 @@ func makeSessionTokens(
     subject: String? = subjectA,
     expiresIn: TimeInterval = 3_600,
     marker: String = "a",
-    expiryClaim: TestExpiryClaim = .valid
+    expiryClaim: TestExpiryClaim = .valid,
+    clockOffset: TimeInterval = 0
 ) -> StoredTokens {
     StoredTokens(
         idToken: makeIDToken(
             subject: subject,
             expiresIn: expiresIn,
-            expiryClaim: expiryClaim
+            expiryClaim: expiryClaim,
+            clockOffset: clockOffset
         ),
         accessToken: "access-\(marker)",
         refreshToken: "refresh-\(marker)",
-        expiresAt: Date().addingTimeInterval(expiresIn)
+        // `StoredTokens.expiresAt` is the JWT `exp` (CognitoSessionClient.swift),
+        // so it carries the same server-clock offset.
+        expiresAt: Date().addingTimeInterval(clockOffset + expiresIn)
+    )
+}
+
+/// Amplify's offline token failure, byte for byte the shape
+/// `AuthCognitoSignedInSessionHelper.makeOfflineSignedInSession()` puts in
+/// `cognitoTokensResult` (amplify-swift 2.58.4,
+/// `AWSCognitoAuthPlugin/Support/Helpers/AuthCognitoSignedInSessionHelper.swift:25-29`):
+/// `AuthError.service(…, …, AWSCognitoAuthError.network)`.
+/// `AmplifyCognitoSessionClient.fetchSession` rethrows it from
+/// `provider.getCognitoTokens().get()`.
+func amplifyOfflineTokensError() -> AuthError {
+    AuthError.service(
+        // AuthPluginErrorConstants.swift:126-129 (cognitoTokenOfflineError).
+        "A network error occured while trying to fetch AWS Cognito Tokens",
+        "Try again with exponential backoff",
+        AWSCognitoAuthError.network
+    )
+}
+
+/// Amplify's revoked/expired refresh-token shape
+/// (`makeExpiredSignedInSession`, the same helper file `:40-58`, reached from
+/// `FetchAuthSessionOperationHelper.swift:141-146`).
+func amplifySessionExpiredError() -> AuthError {
+    // AuthPluginErrorConstants.swift:156-159 (cognitoTokensSessionExpiredError).
+    AuthError.sessionExpired(
+        "Session expired could not fetch cognito tokens",
+        "Invoke Auth.signIn to re-authenticate the user",
+        nil
     )
 }
 
@@ -148,6 +193,7 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
     func fetchSession(forceRefresh: Bool) async throws -> CognitoSessionSnapshot {
         fetchCallCount += 1
         guard forceRefresh else {
+            if let fetchFailure, !shouldSuspendFetch { throw fetchFailure }
             guard shouldSuspendFetch else { return session }
             // The cancellation handler is what makes a SUPERSEDED restoration
             // observable at all. A checked continuation does not answer
@@ -166,6 +212,7 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
         let ready = refreshStartWaiters.filter { $0.0 <= refreshCallCount }
         refreshStartWaiters.removeAll { $0.0 <= refreshCallCount }
         ready.forEach { $0.1.resume() }
+        if let refreshFailure, !shouldSuspendRefresh { throw refreshFailure }
         guard shouldSuspendRefresh else { return session }
         return try await withCheckedThrowingContinuation { continuation in
             refreshContinuations.append(continuation)
@@ -174,8 +221,42 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
 
     func currentUser() async throws -> CognitoUserSnapshot {
         currentUserCallCount += 1
+        if let currentUserFailure { throw currentUserFailure }
         return user
     }
+
+    // MARK: Scripted failures (W4-SESSION-NETWORK)
+
+    /// When set, every NON-forced `fetchSession` (restoration) that is not
+    /// held by ``suspendFetches()`` throws this, exactly as
+    /// `AmplifyCognitoSessionClient.fetchSession` rethrows Amplify's
+    /// `getCognitoTokens()` failure.
+    private var fetchFailure: Error?
+    /// When set, every FORCED `fetchSession` (refresh) that is not held by
+    /// `suspendRefresh` throws this.
+    private var refreshFailure: Error?
+    /// When set, `currentUser()` throws this instead of answering locally.
+    private var currentUserFailure: Error?
+
+    func failFetches(with error: Error?) {
+        fetchFailure = error
+    }
+
+    func failRefreshes(with error: Error?) {
+        refreshFailure = error
+    }
+
+    func failCurrentUser(with error: Error?) {
+        currentUserFailure = error
+    }
+
+    /// Holds every FORCED `fetchSession` on a continuation until
+    /// ``releaseRefresh(with:)``.
+    func suspendRefreshes() {
+        shouldSuspendRefresh = true
+    }
+
+    var heldRefreshCount: Int { refreshContinuations.count }
 
     func signOut() async -> CognitoSignOutOutcome {
         signOutCallCount += 1
