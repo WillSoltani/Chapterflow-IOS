@@ -39,11 +39,12 @@ public struct BookDetailView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) var dismiss
+    /// The served kill switches (OD-19): Ask's toolbar entry reads `ai_tutor`.
+    @Environment(\.featureFlags) private var featureFlags
 
     private let aiRepository: (any AIRepository)?
     private let preferences: AppPreferences
     private let store: KeyValueStore
-    private let preferencesRepository: (any BookPreferencesRepository)?
     private let automaticallyFetch: Bool
 
     public init(
@@ -53,7 +54,6 @@ public struct BookDetailView: View {
         aiRepository: (any AIRepository)? = nil,
         preferences: AppPreferences = AppPreferences(),
         store: KeyValueStore = KeyValueStore(),
-        preferencesRepository: (any BookPreferencesRepository)? = nil,
         downloadManager: DownloadManager? = nil,
         accountID: String? = nil,
         isGuest: Bool = false,
@@ -86,7 +86,6 @@ public struct BookDetailView: View {
         self.aiRepository = aiRepository
         self.preferences = preferences
         self.store = store
-        self.preferencesRepository = preferencesRepository
         self.automaticallyFetch = true
     }
 
@@ -96,7 +95,6 @@ public struct BookDetailView: View {
         self.aiRepository = nil
         self.preferences = AppPreferences()
         self.store = KeyValueStore()
-        self.preferencesRepository = nil
         self.automaticallyFetch = automaticallyFetch
     }
 
@@ -134,8 +132,7 @@ public struct BookDetailView: View {
                             bookId: model.bookId,
                             variantFamily: variantFamily,
                             store: store,
-                            preferences: preferences,
-                            repository: preferencesRepository
+                            preferences: preferences
                         )
                     )
                     .presentationDetents([.large])
@@ -471,9 +468,15 @@ public struct BookDetailView: View {
 
     // MARK: - Ask the book toolbar
 
+    /// Whether Book Detail draws its Ask entry: an Ask destination, and the
+    /// served `ai_tutor` kill switch not false (OD-19).
+    static func offersAsk(hasRepository: Bool, flags: FeatureFlags) -> Bool {
+        hasRepository && flags.isEnabled(.aiTutor)
+    }
+
     @ToolbarContentBuilder
     private var askToolbarButton: some ToolbarContent {
-        if aiRepository != nil {
+        if Self.offersAsk(hasRepository: aiRepository != nil, flags: featureFlags) {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     presentAskSheet(selectionContext: nil)

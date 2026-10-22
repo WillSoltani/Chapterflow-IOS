@@ -65,14 +65,13 @@ struct ReadingFlowDestinations {
     /// `GET /book/me/books/{bookId}/depth-recommendation`, through the session's
     /// AI repository. A closure, so a test can observe what the reader asks.
     var depthRecommendation: (@Sendable (String) async throws -> DepthRecommendation)?
-    /// What Book Detail gives its preferences sheet. Production Book Detail
-    /// passes none (`LibraryView+Routes.swift`, `HomeView.swift`), so neither
-    /// entry point syncs: per-book preferences stay device-local (OD-10).
-    var preferencesRepository: (any BookPreferencesRepository)?
+    /// The served kill switches, read when a chapter's reader is wired (OD-19).
+    /// Production reads the config the app holds; a test passes its own.
+    var featureFlags: @MainActor () -> FeatureFlags
 
     init(
         aiRepository: (any AIRepository)? = nil,
-        preferencesRepository: (any BookPreferencesRepository)? = nil
+        featureFlags: @escaping @MainActor () -> FeatureFlags = { RemoteKillSwitches.current }
     ) {
         self.askRepository = aiRepository
         if let aiRepository {
@@ -82,7 +81,7 @@ struct ReadingFlowDestinations {
         } else {
             self.depthRecommendation = nil
         }
-        self.preferencesRepository = preferencesRepository
+        self.featureFlags = featureFlags
     }
 }
 
@@ -309,8 +308,14 @@ final class ReadingFlowModel {
     // MARK: Ask (CL-017, CL-016, CL-082)
 
     /// Whether the reader offers Ask at all — the chapter-end Ask and the
-    /// passage "Ask about this" alike. The one predicate (OD-19 gates it later).
-    var offersAsk: Bool { destinations.askRepository != nil }
+    /// passage "Ask about this" alike. The one predicate: an Ask destination,
+    /// and the served `ai_tutor` kill switch not false (OD-19).
+    var offersAsk: Bool {
+        RemoteKillSwitches.offersAsk(
+            hasDestination: destinations.askRepository != nil,
+            flags: destinations.featureFlags()
+        )
+    }
 
     /// Presents Ask for the chapter `reader` shows, with `passage` quoted into
     /// the editable question (OD-31). Nothing is sent: the reader taps Send, and
@@ -361,8 +366,7 @@ final class ReadingFlowModel {
             bookId: reader.bookId,
             variantFamily: reader.variantFamily,
             store: factory.store,
-            preferences: factory.preferences,
-            repository: destinations.preferencesRepository
+            preferences: factory.preferences
         )))
     }
 

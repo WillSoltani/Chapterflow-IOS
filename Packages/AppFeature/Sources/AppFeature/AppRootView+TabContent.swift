@@ -62,14 +62,31 @@ extension AppRootView {
     /// empty screen behind a chevron.
     @ViewBuilder
     var profileTab: some View {
+        // The served `social` switch (OD-19): while it is false the accept sheet
+        // never sees a pair-accept code, and the link lands on an alert instead.
+        let flags = RemoteKillSwitches.current
         ProfileView(
             repository: model.sessionCoordinator.socialRepository,
-            pendingPairAcceptCode: $model.pendingPairAcceptCode,
+            pendingPairAcceptCode: Binding(
+                get: { RemoteKillSwitches.pairAcceptCode(pending: model.pendingPairAcceptCode, flags: flags) },
+                set: { model.pendingPairAcceptCode = $0 }
+            ),
             engagement: profileEngagementDestinations
         )
         // Whether an event is running decides whether Profile lists it.
         .task(id: model.activeScopeInstanceID) {
             model.activeSessionFeatureModels?.engagementSurfaces?.loadProfileFacts()
+        }
+        .alert(
+            "Not available right now",
+            isPresented: Binding(
+                get: { RemoteKillSwitches.pairLinkIsUnavailable(pending: model.pendingPairAcceptCode, flags: flags) },
+                set: { if !$0 { model.pendingPairAcceptCode = "" } }
+            )
+        ) {
+            Button("OK") { model.pendingPairAcceptCode = "" }
+        } message: {
+            Text("Reading partners are turned off for the moment. Try the invite link again later.")
         }
     }
 
@@ -78,8 +95,10 @@ extension AppRootView {
         let surfaces = models.engagementSurfaces
         let profileRouter = model.profileRouter
         let openBook: (String) -> Void = { [model] bookId in model.handle(deepLink: .book(id: bookId)) }
+        let flags = RemoteKillSwitches.current
         return ProfileEngagementDestinations(
-            routes: [.streak, .dailyGoal] + (surfaces?.profileRoutes ?? []),
+            // The served `shop` switch (OD-19) withdraws the shop's one route.
+            routes: RemoteKillSwitches.profileRoutes([.streak, .dailyGoal] + (surfaces?.profileRoutes ?? []), flags: flags),
             linkRoutes: surfaces == nil ? [] : SessionEngagementSurfaces.profileLinkRoutes,
             router: profileRouter,
             build: { route in
@@ -89,7 +108,8 @@ extension AppRootView {
                     // Read when a route is built, never while listing routes.
                     socialRepository: { [model] in model.sessionCoordinator.socialRepository },
                     openBook: openBook,
-                    returnToProfile: { profileRouter.popToRoot() }
+                    returnToProfile: { profileRouter.popToRoot() },
+                    flags: flags
                 ) ?? AnyView(EmptyView())
             }
         )
@@ -102,7 +122,8 @@ extension AppRootView {
         models: SessionFeatureModels,
         socialRepository: () -> any SocialRepository,
         openBook: @escaping (String) -> Void,
-        returnToProfile: @escaping @MainActor () -> Void
+        returnToProfile: @escaping @MainActor () -> Void,
+        flags: FeatureFlags = RemoteKillSwitches.current
     ) -> AnyView? {
         switch route {
         case .streak:
@@ -112,6 +133,10 @@ extension AppRootView {
         case .partners:
             // Offered only as a link route, i.e. only with the scope's surfaces.
             guard models.engagementSurfaces != nil else { return nil }
+            // A `partner` link while the `social` switch is false (OD-19).
+            guard RemoteKillSwitches.opensPartners(flags: flags) else {
+                return AnyView(RemoteSurfaceUnavailableView())
+            }
             return AnyView(PairsView(repository: socialRepository()))
         default:
             break

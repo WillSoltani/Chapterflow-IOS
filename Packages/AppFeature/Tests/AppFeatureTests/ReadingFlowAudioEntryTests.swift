@@ -160,7 +160,9 @@ struct ReadingFlowAudioEntryTests {
         // private graph that builds it needs a live session and persistence,
         // which no host test constructs.
         let scope = try String(contentsOf: Self.appFeatureSources.appending(path: "SessionScope.swift"), encoding: .utf8)
-        #expect(scope.contains("offersListen: { [weak entitlementService] in entitlementService?.isPro ?? false }"))
+        // OD-19 composes the served `audio_narration` kill switch into the same
+        // single predicate; the entitlement half is unchanged.
+        #expect(scope.contains("offersListen: { [weak entitlementService] in RemoteKillSwitches.offersListen(isPro: entitlementService?.isPro ?? false, flags: RemoteKillSwitches.current) }"))
         #expect(scope.components(separatedBy: "offersListen:").count == 2, "a second Listen predicate entered the scope")
     }
 

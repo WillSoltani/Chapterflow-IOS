@@ -363,11 +363,12 @@ final class SessionPrivateGraph {
         self.entitlementService = entitlementService
         // No audio session is touched here (CL-020): the model takes it on the
         // first accepted play. Listen is offered only to a server-confirmed Pro
-        // account — `isPro` is false until the backend says otherwise.
+        // account — `isPro` is false until the backend says otherwise — while
+        // the served `audio_narration` kill switch is not false (OD-19).
         audioPlayerModel = AudioPlayerModel(
             player: audioPlayer,
             preferences: preferences,
-            offersListen: { [weak entitlementService] in entitlementService?.isPro ?? false }
+            offersListen: { [weak entitlementService] in RemoteKillSwitches.offersListen(isPro: entitlementService?.isPro ?? false, flags: RemoteKillSwitches.current) }
         )
 
         #if os(iOS)
