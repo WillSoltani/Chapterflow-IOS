@@ -26,6 +26,17 @@ extension SessionManager {
         markReconnected()
     }
 
+    /// `TokenProviding`'s authenticated-success signal (RECONNECT, Invariant 18):
+    /// the server accepted `token` on an auth-required request. It counts only
+    /// for the account that token names, so a late success for account A never
+    /// changes account B's state.
+    public func authenticatedRequestSucceeded(with token: String) async {
+        // Every authenticated 2xx lands here: decode the token only when there is a state to leave.
+        guard authState == .reconnecting || isRestoredFromLocalEvidence,
+              let subject = UserProfile.from(idToken: token)?.sub else { return }
+        markReconnected(forAccountID: subject)
+    }
+
     public func reportSessionError(_ error: AppError) async {
         if case .verifierUnavailable = error, case .signedIn = authState {
             authState = .reconnecting

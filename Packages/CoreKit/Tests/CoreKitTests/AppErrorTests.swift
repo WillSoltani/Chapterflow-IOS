@@ -118,4 +118,38 @@ struct AppErrorTests {
         #expect(!(noMessage.errorDescription ?? "going a little fast").contains("going a little fast"))
         #expect(!(noMessage.errorDescription ?? "").isEmpty)
     }
+
+    // MARK: W4-SESSION-NETWORK (DEGRADED, THROTTLE)
+
+    @Test("the local-auth failure is a typed, non-auth, non-server value that never says signed out")
+    func localAuthUnavailable() {
+        let error = AppError.localAuthUnavailable
+        #expect(error.isLocalAuthUnavailable)
+        #expect(error.code == "local_auth_unavailable")
+        #expect(!error.isAuthenticationFailure, "nothing signs out on it")
+        #expect(error.clientRefusal == nil)
+        #expect(error.serverEnvelope == nil, "the server said nothing")
+        let description = error.errorDescription ?? ""
+        #expect(!description.isEmpty)
+        #expect(!description.contains("signed out"))
+        #expect(description != AppError.unauthenticated.errorDescription)
+    }
+
+    @Test("only the client-built value is the local-auth failure")
+    func localAuthUnavailableIsNotForgeable() {
+        #expect(!AppError.server(code: "local_auth_unavailable", message: "m", requestId: "req-1").isLocalAuthUnavailable)
+        #expect(!AppError.server(code: "E", message: "m", requestId: nil).isLocalAuthUnavailable)
+        #expect(!AppError.offline.isLocalAuthUnavailable)
+    }
+
+    @Test("a 503 throttled value is retryable, unrefused and says the service is busy")
+    func serviceBusy() {
+        let error = AppError.server(code: "throttled", message: "The service is temporarily busy. Please retry.", requestId: "req-503")
+        #expect(error.isServiceBusy)
+        #expect(error.isRetryable)
+        #expect(!error.isAuthenticationFailure)
+        #expect(!(error.errorDescription ?? "").contains("going a little fast"))
+        #expect(!AppError.server(code: "throttled", message: "", requestId: nil, refusal: .badRequest).isServiceBusy)
+        #expect(!AppError.rateLimited(retryAfter: 1).isServiceBusy)
+    }
 }

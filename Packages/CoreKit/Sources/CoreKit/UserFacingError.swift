@@ -23,6 +23,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case lockedContent
         /// A daily-cap 429. Not retryable until the server's day rolls over.
         case dailyLimitReached
+        /// The server refused the request before acting on it with a 400 that
+        /// is not a validation error (`already_owned`, `insufficient_points`, …).
+        /// Not retryable: the same request gets the same answer (V2-12).
+        case requestNotCompleted
     }
 
     public enum Recovery: Sendable, Equatable {
@@ -41,6 +45,7 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case upgradeRequired = "CF-BD-UPGRADE-001"
         case lockedContent = "CF-BD-LOCKED-001"
         case dailyLimitReached = "CF-BD-LIMIT-001"
+        case requestNotCompleted = "CF-BD-REQUEST-001"
     }
 
     public let category: Category
@@ -87,9 +92,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return UserFacingError(category: .contentUnavailable)
         case .decoding:
             return UserFacingError(category: .unexpectedResponse)
+        case .server(_, _, let requestId, .badRequest?):
+            // A 400 refusal that is not a validation error (V2-12, OWNER_DECISIONS §I).
+            return UserFacingError(category: .requestNotCompleted, recovery: .none, requestId: requestId)
         case .server(_, _, let requestId, _):
-            // Includes a 400 refusal (`.badRequest`): no reviewed copy names it yet,
-            // so it keeps the category it had before W2-AI-ASK.
             return UserFacingError(category: .serviceUnavailable, requestId: requestId)
         case .verifierUnavailable, .rateLimited, .invalidInput:
             return UserFacingError(category: .serviceUnavailable)
@@ -121,6 +127,8 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "Not Unlocked Yet"
         case .dailyLimitReached:
             return "Daily Limit Reached"
+        case .requestNotCompleted:
+            return "Request Not Completed"
         }
     }
 
@@ -147,6 +155,8 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "This part of the book isn't unlocked for your account yet."
         case .dailyLimitReached:
             return "You've reached today's limit for this."
+        case .requestNotCompleted:
+            return "ChapterFlow couldn't complete this request."
         }
     }
 
@@ -186,6 +196,7 @@ private extension UserFacingError.Category {
         case .upgradeRequired:    return .upgradeRequired
         case .lockedContent:      return .lockedContent
         case .dailyLimitReached:  return .dailyLimitReached
+        case .requestNotCompleted: return .requestNotCompleted
         }
     }
 }

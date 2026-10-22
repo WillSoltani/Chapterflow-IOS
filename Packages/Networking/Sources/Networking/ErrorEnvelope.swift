@@ -123,6 +123,15 @@ enum ErrorMapper {
             return .rateLimited(retryAfter: retryAfter, envelope: serverEnvelope, scope: isDailyCap ? .daily : .burst)
         case 503 where code == "verifier_unavailable":
             return .verifierUnavailable
+        case 503 where code == AppError.serviceBusyCode:
+            // `_lib/http.ts:284-297`: an AWS throttle mid-request, `Retry-After: 1`.
+            // Retryable and never a refusal (a write may have applied). The GET
+            // retry reads `Retry-After` from the response itself (THROTTLE).
+            return .server(
+                code: code,
+                message: message.isEmpty ? "ChapterFlow is busy right now. Please try again in a moment." : message,
+                requestId: requestId
+            )
         case 400 where code.hasPrefix("invalid"):
             // `invalid_*` validation errors — surface the server's message.
             return .invalidInput(message.isEmpty ? "The request was invalid." : message, envelope: serverEnvelope)

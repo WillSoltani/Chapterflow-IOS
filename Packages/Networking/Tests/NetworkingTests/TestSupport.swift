@@ -147,24 +147,59 @@ actor FakeTokenProvider: TokenProviding {
     private(set) var refreshCount = 0
     private(set) var stepUpCount = 0
     private(set) var reportedErrors: [AppError] = []
+    /// The token each token-bound refresh was asked to replace, in order.
+    private(set) var rejectedTokens: [String] = []
+    /// Tokens the server accepted (`authenticatedRequestSucceeded(with:)`), in order.
+    private(set) var acceptedTokens: [String] = []
     private let refreshedToken: String
     private let stepUpShouldFail: Bool
+    /// When set, `validToken()` serves these first, one per call (a request that
+    /// acquired a token before an earlier refresh replaced it).
+    private var scriptedTokens: [String]
+    /// When `true`, a token-bound refresh for a token that is no longer current
+    /// returns the current token without refreshing (the provider half of STAGGER).
+    private let skipsRefreshForReplacedToken: Bool
+    /// When set, `validToken()` throws it (a non-`AppError` token-acquisition failure).
+    private let tokenError: (any Error)?
 
     init(
         token: String?,
         refreshedToken: String = "refreshed-token",
-        stepUpShouldFail: Bool = false
+        stepUpShouldFail: Bool = false,
+        scriptedTokens: [String] = [],
+        skipsRefreshForReplacedToken: Bool = false,
+        tokenError: (any Error)? = nil
     ) {
         self.token = token
         self.refreshedToken = refreshedToken
         self.stepUpShouldFail = stepUpShouldFail
+        self.scriptedTokens = scriptedTokens
+        self.skipsRefreshForReplacedToken = skipsRefreshForReplacedToken
+        self.tokenError = tokenError
     }
 
-    func validToken() async throws -> String? { token }
+    func validToken() async throws -> String? {
+        if let tokenError { throw tokenError }
+        if !scriptedTokens.isEmpty { return scriptedTokens.removeFirst() }
+        return token
+    }
 
     func refresh() async throws {
         refreshCount += 1
         token = refreshedToken
+    }
+
+    func refresh(replacing rejectedToken: String) async throws -> String {
+        rejectedTokens.append(rejectedToken)
+        if skipsRefreshForReplacedToken, let token, token != rejectedToken {
+            return token
+        }
+        try await refresh()
+        return refreshedToken
+    }
+
+    func authenticatedRequestSucceeded(with token: String) async {
+        acceptedTokens.append(token)
     }
 
     func stepUp() async throws {
@@ -178,6 +213,8 @@ actor FakeTokenProvider: TokenProviding {
     }
 
     func currentRefreshCount() -> Int { refreshCount }
+    func currentRejectedTokens() -> [String] { rejectedTokens }
+    func currentAcceptedTokens() -> [String] { acceptedTokens }
     func currentStepUpCount() -> Int { stepUpCount }
     func currentReportedErrors() -> [AppError] { reportedErrors }
 }
