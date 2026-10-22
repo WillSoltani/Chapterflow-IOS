@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The one ceiling on any server-provided `Retry-After` the app honours (CLAMP,
 /// CL-080, W4-SESSION-NETWORK Invariant 20).
@@ -35,17 +36,20 @@ public enum RetryAfterPolicy {
 /// last service-busy response asked for. Outside a sink, recording is a no-op.
 public enum ServiceBusyRetryAfter {
     /// Holds the honoured wait one attempt's service-busy response asked for.
-    public final class Sink: @unchecked Sendable {
-        private let lock = NSLock()
-        private var honoured: Duration?
+    ///
+    /// Checked `Sendable` with no escape hatch: its only stored property is a
+    /// `let` `OSAllocatedUnfairLock` over a `Sendable` state (CoreKit targets
+    /// macOS 14, so `Synchronization.Mutex` is not available).
+    public final class Sink: Sendable {
+        private let honoured = OSAllocatedUnfairLock<Duration?>(initialState: nil)
 
         public init() {}
 
         /// The clamped wait, or `nil` when no usable `Retry-After` was recorded.
-        public var wait: Duration? { lock.withLock { honoured } }
+        public var wait: Duration? { honoured.withLock { $0 } }
 
         fileprivate func store(_ wait: Duration?) {
-            lock.withLock { honoured = wait }
+            honoured.withLock { $0 = wait }
         }
     }
 
@@ -56,21 +60,6 @@ public enum ServiceBusyRetryAfter {
     /// header records "no hint", replacing any earlier one.
     public static func record(retryAfterSeconds: TimeInterval?) {
         sink?.store(retryAfterSeconds.flatMap(RetryAfterPolicy.honouredWait(forRetryAfter:)))
-    }
-
-    /// Runs `operation` and returns its result together with the honoured wait
-    /// its last service-busy response recorded.
-    public static func capture<T>(
-        isolation: isolated (any Actor)? = #isolation,
-        _ operation: () async throws -> T
-    ) async -> (result: Result<T, Error>, wait: Duration?) {
-        let local = Sink()
-        do {
-            let value = try await $sink.withValue(local) { try await operation() }
-            return (.success(value), local.wait)
-        } catch {
-            return (.failure(error), local.wait)
-        }
     }
 }
 

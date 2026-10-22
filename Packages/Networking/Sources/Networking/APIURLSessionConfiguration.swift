@@ -23,35 +23,29 @@ import Foundation
 public enum APIURLSessionConfiguration {
     /// A fresh configuration for the API session.
     ///
-    /// - Parameter protocolClasses: test-only transport stubs. When `nil`, a
-    ///   Debug build launched with `CF_STUB_SERVER=1` routes through the app's
-    ///   hermetic stub protocols, because global `URLProtocol` registration does
-    ///   not reach a newly constructed session (the
-    ///   `BookArtworkLoader.makeConfiguration` precedent). Release builds contain
-    ///   no stub reference.
-    public static func make(protocolClasses: [AnyClass]? = nil) -> URLSessionConfiguration {
+    /// A Debug build launched with `CF_STUB_SERVER=1` routes through the app's
+    /// hermetic stub protocols, because global `URLProtocol` registration does
+    /// not reach a newly constructed session (the
+    /// `BookArtworkLoader.makeConfiguration` precedent). Release builds contain
+    /// no stub reference and take no transport parameter.
+    public static func make() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        var resolvedProtocolClasses = protocolClasses
         #if DEBUG
-        if resolvedProtocolClasses == nil,
-           ProcessInfo.processInfo.environment["CF_STUB_SERVER"] == "1" {
+        if ProcessInfo.processInfo.environment["CF_STUB_SERVER"] == "1" {
             // The notebook stub claims only its own path and is consulted first,
             // exactly as its later global registration orders it.
             let stubs = ["CFStubNotebookURLProtocol", "CFStubURLProtocol"].compactMap(NSClassFromString)
             if !stubs.isEmpty {
-                resolvedProtocolClasses = stubs + (configuration.protocolClasses ?? [])
+                configuration.protocolClasses = stubs + (configuration.protocolClasses ?? [])
             }
         }
         #endif
-        if let resolvedProtocolClasses {
-            configuration.protocolClasses = resolvedProtocolClasses
-        }
         return configuration
     }
 
-    /// The process-wide API session built from ``make(protocolClasses:)``. The
+    /// The process-wide API session built from ``make()``. The
     /// app's one live client and every account scope's client share it
     /// (`LiveAPIClientFactory`), so one connection pool serves them all.
     public static let sharedSession = URLSession(configuration: make())

@@ -177,3 +177,21 @@ extension NetworkingTests {
         #expect(clock.recordedSleeps == [.milliseconds(300)])
     }
 }
+
+/// Test support (never in Sources, Invariant 24): runs `operation` inside a
+/// fresh ``ServiceBusyRetryAfter/Sink``, as `withAsyncRetry` binds one per
+/// attempt, and returns its result with the honoured wait it recorded.
+extension ServiceBusyRetryAfter {
+    static func capture<T>(
+        isolation: isolated (any Actor)? = #isolation,
+        _ operation: () async throws -> T
+    ) async -> (result: Result<T, Error>, wait: Duration?) {
+        let local = Sink()
+        do {
+            let value = try await $sink.withValue(local) { try await operation() }
+            return (.success(value), local.wait)
+        } catch {
+            return (.failure(error), local.wait)
+        }
+    }
+}
