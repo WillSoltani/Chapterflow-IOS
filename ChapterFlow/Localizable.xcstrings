@@ -6956,6 +6956,16 @@
         }
       }
     },
+    "Not available right now" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not available right now"
+          }
+        }
+      }
+    },
     "Not checked" : {
       "localizations" : {
         "en" : {
@@ -8607,6 +8617,26 @@
         }
       }
     },
+    "Reading partners are turned off for the moment. Try again later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading partners are turned off for the moment. Try again later."
+          }
+        }
+      }
+    },
+    "Reading partners are turned off for the moment. Try the invite link again later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading partners are turned off for the moment. Try the invite link again later."
+          }
+        }
+      }
+    },
     "Reading streak" : {
       "localizations" : {
         "en" : {
@@ -9918,16 +9948,6 @@
         }
       }
     },
-    "Sets the default entry point when you open a chapter." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sets the default entry point when you open a chapter."
-          }
-        }
-      }
-    },
     "Settings" : {
       "localizations" : {
         "en" : {
@@ -10499,16 +10519,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Start the %@ journey"
-          }
-        }
-      }
-    },
-    "Start with Audio" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start with Audio"
           }
         }
       }
@@ -11522,6 +11532,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "These are still on this device. Sign in and ChapterFlow will file them into your account."
+          }
+        }
+      }
+    },
+    "These preferences are saved on this device only. They apply when you open this book here." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These preferences are saved on this device only. They apply when you open this book here."
           }
         }
       }
@@ -12679,16 +12699,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "What's New"
-          }
-        }
-      }
-    },
-    "When enabled, the audio player opens automatically with each chapter." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When enabled, the audio player opens automatically with each chapter."
           }
         }
       }
