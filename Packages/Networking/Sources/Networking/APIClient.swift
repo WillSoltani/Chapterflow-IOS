@@ -90,7 +90,7 @@ public actor APIClient: APIClientProtocol {
     public init(
         baseURL: URL,
         tokenProvider: TokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = APIURLSessionConfiguration.sharedSession,
         logger: RequestLogging? = nil,
         observer: (any APIClientObserver)? = nil,
         maxRetries: Int = 3,
@@ -111,7 +111,7 @@ public actor APIClient: APIClientProtocol {
     public init(
         config: AppConfig,
         tokenProvider: TokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = APIURLSessionConfiguration.sharedSession,
         logger: RequestLogging? = nil,
         observer: (any APIClientObserver)? = nil,
         maxRetries: Int = 3,
