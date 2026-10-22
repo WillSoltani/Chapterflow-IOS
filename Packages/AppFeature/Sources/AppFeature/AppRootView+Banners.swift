@@ -73,9 +73,9 @@ struct OfflineSessionBanner: View {
     var body: some View {
         HStack(spacing: .cfSpacing8) {
             Image(systemName: "wifi.slash")
-                .font(.cfCaption.weight(.semibold))
+                .font(.cf(.caption))
                 .accessibilityHidden(true)
-            Text(OfflineSessionContent.message).font(.cfFootnote)
+            Text(OfflineSessionContent.message).font(.cf(.footnote))
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, .cfSpacing16)

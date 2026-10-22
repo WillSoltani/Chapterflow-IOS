@@ -41,6 +41,11 @@ struct AmplifyFailureClassificationTests {
             expectedCode: "offline"
         ),
         Shape(
+            name: "service wrapping service(…, AWSCognitoAuthError.network) → offline (nested cause)",
+            error: .service("outer", "retry", AuthError.service("inner", "retry", AWSCognitoAuthError.network)),
+            expectedCode: "offline"
+        ),
+        Shape(
             name: "sessionExpired → reauthRequired",
             error: amplifySessionExpiredError(),
             expectedCode: "reauth_required"

@@ -97,6 +97,27 @@ struct SessionRestoreRetryRenderTests {
         #expect(!branch.contains("ProgressView()"), "a bare spinner cannot be the whole .unknown branch")
     }
 
+    @Test("the launch gate DRAWS the retry view for a session in the retry state, and the spinner only while restoring")
+    func launchGateDrawsTheLiveRestorationStatus() async throws {
+        let retrying = SessionManager(authService: AuthService(
+            config: makeStackConfig(host: "auth.chapterflow.test").value,
+            tokenStore: InMemoryTokenStore(),
+            sessionClient: OfflineCognitoSessionClient(localUser: nil)
+        ))
+        await retrying.restoreSession()
+        try #require(retrying.restorationStatus == .retryAvailable)
+
+        let drawnRetry = drawnViewTypeNames(SessionLaunchGateView(session: retrying))
+        #expect(drawn(drawnRetry, SessionRestoreRetryView.self), "the retry state must draw Try Again: \(drawnRetry)")
+        #expect(!drawn(drawnRetry, ProgressView<EmptyView, EmptyView>.self), "a retry-state gate must not draw the bare spinner")
+
+        // The other branch, for contrast: a session nothing has restored yet.
+        let idle = SessionManager(tokenStore: InMemoryTokenStore())
+        let drawnIdle = drawnViewTypeNames(SessionLaunchGateView(session: idle))
+        #expect(drawn(drawnIdle, ProgressView<EmptyView, EmptyView>.self))
+        #expect(!drawn(drawnIdle, SessionRestoreRetryView.self))
+    }
+
     private func assertRenders(_ view: some View) {
         let size = CGSize(width: 320, height: 568)
         let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))

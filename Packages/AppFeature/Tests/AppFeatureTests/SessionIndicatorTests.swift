@@ -89,6 +89,38 @@ struct SessionIndicatorTests {
         )
     }
 
+    @Test("the overlay DRAWS the offline banner for a local-evidence session, the reconnecting pill for an outage, and nothing once verified")
+    func overlayDrawsTheResolvedIndicator() async throws {
+        let mirror = makeStackTokens(subject: subject, marker: "mirror")
+        let cognito = OfflineCognitoSessionClient(
+            localUser: CognitoUserSnapshot(userId: subject, username: "reader", email: nil)
+        )
+        let offline = SessionManager(authService: AuthService(
+            config: makeStackConfig(host: "auth.chapterflow.test").value,
+            tokenStore: InMemoryTokenStore(tokens: mirror),
+            sessionClient: cognito
+        ))
+        await offline.restoreSession()
+        try #require(SessionStatusIndicator(session: offline) == .offline)
+
+        let drawnOffline = drawnViewTypeNames(SessionStatusOverlay(session: offline))
+        #expect(drawn(drawnOffline, OfflineSessionBanner.self), "an offline session must see the offline banner: \(drawnOffline)")
+        #expect(!drawn(drawnOffline, ReconnectingBanner.self), "never the Reconnecting… pill")
+
+        let verified = SessionManager(tokenStore: InMemoryTokenStore())
+        try verified.establishSessionForTesting(identity: try makeStackIdentity(subject), tokens: mirror)
+        let drawnVerified = drawnViewTypeNames(SessionStatusOverlay(session: verified))
+        #expect(!drawn(drawnVerified, OfflineSessionBanner.self), "a verified session draws no indicator")
+        #expect(!drawn(drawnVerified, ReconnectingBanner.self))
+        #expect(drawn(drawnVerified, EmptyView.self))
+
+        await verified.reportSessionError(.verifierUnavailable)
+        try #require(verified.authState == .reconnecting)
+        let drawnOutage = drawnViewTypeNames(SessionStatusOverlay(session: verified))
+        #expect(drawn(drawnOutage, ReconnectingBanner.self), "a verifier outage draws the reconnecting pill")
+        #expect(!drawn(drawnOutage, OfflineSessionBanner.self))
+    }
+
     @Test("the shell overlay mounts the session indicator, not the reconnecting pill alone")
     func shellMountsTheIndicator() throws {
         let source = try appRootViewSourceWithoutComments()

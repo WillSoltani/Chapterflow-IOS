@@ -4,6 +4,7 @@ import Foundation
 import Networking
 import os
 import Persistence
+import SwiftUI
 import Testing
 @testable import AppFeature
 
@@ -291,4 +292,32 @@ func stackEventually(_ condition: @MainActor () -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(5))
     }
     return condition()
+}
+
+// MARK: - What a container draws
+
+/// The view types `view`'s `body` actually produces for its current state,
+/// found by reflecting the evaluated body (through `Group`, `ModifiedContent`
+/// and the `_ConditionalContent` branch a `switch` takes). A test can then pin
+/// what a container DRAWS, not only what its resolver returns: a body that
+/// resolves `.offline` and then draws `EmptyView()` fails it.
+@MainActor
+func drawnViewTypeNames(_ view: some View) -> [String] {
+    var names: [String] = []
+    collectTypeNames(view.body, into: &names, depth: 0)
+    return names
+}
+
+private func collectTypeNames(_ value: Any, into names: inout [String], depth: Int) {
+    names.append(String(describing: type(of: value)))
+    guard depth < 32 else { return }
+    for child in Mirror(reflecting: value).children {
+        collectTypeNames(child.value, into: &names, depth: depth + 1)
+    }
+}
+
+/// Whether `names` holds a value of exactly `type` (generic arguments ignored).
+func drawn(_ names: [String], _ type: Any.Type) -> Bool {
+    let base = String(describing: type).split(separator: "<").first.map(String.init) ?? ""
+    return names.contains { $0 == base || $0.hasPrefix(base + "<") }
 }

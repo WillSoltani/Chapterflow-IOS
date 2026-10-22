@@ -70,14 +70,16 @@ struct StaggeredRefreshTests {
         await client.suspendRefreshes()
 
         let first = Task { try await session.refresh(replacing: tokenT.idToken) }
-        await client.waitForRefreshCallCount(1)
+        // Bounded waits: a regression that answers without a refresh must fail
+        // here, never park the lane (a qualification lane must be unable to hang).
+        await client.waitForRefreshCallCount(1, within: .seconds(10))
         await waitForRefreshWaiters(1, on: session)
         let second = Task { try await session.refresh(replacing: tokenT.idToken) }
         await waitForRefreshWaiters(2, on: session)
 
         await client.releaseRefresh(with: .success(.init(isSignedIn: true, tokens: tokenTPrime)))
-        #expect(try await first.value == tokenTPrime.idToken)
-        #expect(try await second.value == tokenTPrime.idToken)
+        #expect(try await valueWithin(first, "the first stale-token refresh").get() == tokenTPrime.idToken)
+        #expect(try await valueWithin(second, "the joining stale-token refresh").get() == tokenTPrime.idToken)
         #expect(await client.refreshCallCount == 1)
     }
 
@@ -94,6 +96,45 @@ struct StaggeredRefreshTests {
         }
         #expect(await client.refreshCallCount == 0)
         #expect(try store.load() == tokenT)
+    }
+
+    @Test("account B is never handed account A's newer mirror token, and Cognito is not called")
+    func otherAccountNeverReceivesANewerMirrorToken() async throws {
+        // The mirror holds a NEWER token for A than the one the request sent, so
+        // only the account check stands between B's request and A's token.
+        let newerA = makeSessionTokens(subject: subjectA, expiresIn: 3_600, marker: "newer-a")
+        let staleA = makeIDToken(subject: subjectA, expiresIn: 3_600, clockOffset: -600)
+        let harness = try await makeSignedInSession(mirror: newerA)
+
+        await #expect(throws: AppError.self) {
+            _ = try await harness.session.refresh(forAccountID: subjectB, replacing: staleA)
+        }
+        #expect(await harness.client.refreshCallCount == 0)
+        #expect(try harness.store.load() == newerA)
+        // The same request for A is answered from the mirror, so the account check
+        // (not an empty mirror) is what refused B.
+        #expect(try await harness.session.refresh(forAccountID: subjectA, replacing: staleA) == newerA.idToken)
+        #expect(await harness.client.refreshCallCount == 0)
+    }
+
+    @Test("an expired mirror token is never the replay token, however much newer it is")
+    func expiredMirrorTokenIsNotTheReplayToken() async throws {
+        // Issued after the rejected token (so it is newer) but already expired.
+        let expiredMirror = StoredTokens(
+            idToken: makeIDToken(subject: subjectA, expiresIn: 600, clockOffset: -3_600),
+            accessToken: "access-expired",
+            refreshToken: "refresh-expired",
+            expiresAt: Date().addingTimeInterval(-3_000)
+        )
+        let rejected = makeIDToken(subject: subjectA, expiresIn: 3_600, clockOffset: -7_200)
+        let refreshed = makeSessionTokens(subject: subjectA, expiresIn: 3_600, marker: "refreshed")
+        let harness = try await makeSignedInSession(mirror: expiredMirror)
+        await harness.client.setSession(.init(isSignedIn: true, tokens: refreshed))
+
+        let replay = try await harness.session.refresh(replacing: rejected)
+
+        #expect(replay == refreshed.idToken, "an expired token would fail the replay a second time")
+        #expect(await harness.client.refreshCallCount == 1)
     }
 
     @Test("a mirror token issued BEFORE the rejected one is never preferred over a refresh")

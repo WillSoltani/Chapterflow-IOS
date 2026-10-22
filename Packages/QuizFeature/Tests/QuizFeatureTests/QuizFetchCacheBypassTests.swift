@@ -92,6 +92,79 @@ struct QuizFetchCacheBypassTests {
         )
         #expect(reopened.session?.status == .passed)
     }
+
+    /// The deployed stale-attempt refusal: `BookApiError(409, "quiz_session_stale",
+    /// "This quiz session is out of date. Refresh and try again.")`
+    /// (`app/app/api/book/_lib/quiz-submit-service.ts:439-445`), in the
+    /// `withBookApiErrors` envelope (`lib/api/error-envelope.ts:43-67`).
+    private static let staleEnvelope = #"{"error":{"code":"quiz_session_stale","message":"This quiz session is out of date. Refresh and try again.","requestId":"req-409"}}"#
+
+    /// A ready attempt `attempt` of the same chapter, with no server result yet.
+    private static func readyBody(attempt: Int) -> String {
+        """
+        {"quiz":{"chapterId":"ch-cb-1","chapterNumber":1,"title":"Chapter 1","passingScorePercent":80,"status":"ready",
+          "attemptNumber":\(attempt),"nextAttemptNumber":\(attempt),"attemptsCount":\(attempt - 1),"failureStreak":0,"cooldownSeconds":0,
+          "nextAttemptAvailableAt":"2026-01-01T00:01:00.000Z","highestScorePercent":50,"unlockedNextChapter":false,
+          "latestAttemptAt":"2026-01-01T00:00:00.000Z",
+          "questions":[{"questionId":"q1","prompt":"First?","choices":[{"choiceId":"c1a","text":"A"},{"choiceId":"c1b","text":"B"}]},
+           {"questionId":"q2","prompt":"Second?","choices":[{"choiceId":"c2a","text":"A"},{"choiceId":"c2b","text":"B"}]}],
+          "result":null,"history":[]},
+         "progress":{"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[]}}
+        """
+    }
+
+    @Test("the stale-submit refresh GET inside max-age=10 reaches the transport, and only the transport's session is adopted")
+    func staleRefreshReachesTheTransport() async throws {
+        let origin = try await QuizRouteOrigin.start(replies: [
+            .init(status: 200, body: Self.readyBody(attempt: 2)),
+            .init(status: 409, body: Self.staleEnvelope),
+            .init(status: 200, body: Self.readyBody(attempt: 3)),
+        ])
+        defer { origin.stop() }
+        let base = try #require(URL(string: "http://127.0.0.1:\(origin.port)/app/api"))
+        let client = APIClient(
+            baseURL: base,
+            tokenProvider: QuizBearer(),
+            session: Self.cachingSession(),
+            maxRetries: 0,
+            retryBaseDelay: .zero
+        )
+        let container = try PersistenceController(storage: .inMemory).container
+        let repository = LiveQuizRepository(
+            client: client,
+            container: container,
+            reachability: ReachabilityService(),
+            accountID: "account-a",
+            connectivityCheck: { true }
+        )
+
+        // The quiz GET's 200 lands in the session's URLCache under `max-age=10`.
+        let opened = try await repository.getQuiz(bookId: "b-cache", n: 1, tone: nil)
+        let session = opened.quiz
+        try #require(session.attemptNumber == 2)
+
+        let outcome = try await repository.submitAttempt(
+            bookId: "b-cache",
+            n: 1,
+            session: session,
+            responses: [
+                QuizAnswerSubmission(questionId: "q1", selectedChoiceId: "c1a"),
+                QuizAnswerSubmission(questionId: "q2", selectedChoiceId: "c2b"),
+            ]
+        )
+
+        #expect(origin.requestLines == [
+            "GET /app/api/book/books/b-cache/chapters/1/quiz",
+            "POST /app/api/book/me/quiz/b-cache/1/submit",
+            "GET /app/api/book/books/b-cache/chapters/1/quiz",
+        ], "the stale refresh must reach the transport, not URLCache")
+        guard case .refreshedAfterStale(let loaded) = outcome else {
+            Issue.record("expected the stale refresh, got \(outcome)")
+            return
+        }
+        #expect(loaded.response.quiz.attemptNumber == 3,
+                "only the transport's answer may be adopted as the server's session")
+    }
 }
 
 // MARK: - Doubles
@@ -104,26 +177,39 @@ private struct QuizBearer: TokenProviding {
 }
 
 /// A minimal HTTP/1.1 origin on 127.0.0.1 that answers each request with the
-/// next scripted body under the deployed quiz route's `Cache-Control`.
+/// next scripted reply under the deployed quiz route's `Cache-Control`, reading
+/// each request's whole body first (a POST's `Content-Length`).
 private final class QuizRouteOrigin: @unchecked Sendable {
+    struct Reply: Sendable {
+        let status: Int
+        let body: String
+    }
+
     private let listener: NWListener
     private let queue = DispatchQueue(label: "chapterflow.tests.quiz-route-origin")
     private let lock = NSLock()
-    private let bodies: [String]
+    private let replies: [Reply]
     private var served = 0
+    private var lines: [String] = []
     private(set) var port: UInt16 = 0
 
     var requestCount: Int { lock.withLock { served } }
+    /// `METHOD /path` of every request answered, in order (query dropped).
+    var requestLines: [String] { lock.withLock { lines } }
 
-    private init(listener: NWListener, bodies: [String]) {
+    private init(listener: NWListener, replies: [Reply]) {
         self.listener = listener
-        self.bodies = bodies
+        self.replies = replies
     }
 
     static func start(bodies: [String]) async throws -> QuizRouteOrigin {
+        try await start(replies: bodies.map { Reply(status: 200, body: $0) })
+    }
+
+    static func start(replies: [Reply]) async throws -> QuizRouteOrigin {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        let origin = QuizRouteOrigin(listener: try NWListener(using: parameters), bodies: bodies)
+        let origin = QuizRouteOrigin(listener: try NWListener(using: parameters), replies: replies)
         origin.listener.newConnectionHandler = { [origin] connection in origin.serve(connection) }
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
             let resumed = QuizOriginOnce()
@@ -149,34 +235,53 @@ private final class QuizRouteOrigin: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        receiveHead(connection, buffer: Data())
+        receiveRequest(connection, buffer: Data())
     }
 
-    private func receiveHead(_ connection: NWConnection, buffer: Data) {
+    private func receiveRequest(_ connection: NWConnection, buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, isComplete, error in
             var buffer = buffer
             if let data { buffer.append(data) }
-            if buffer.range(of: Data("\r\n\r\n".utf8)) != nil {
-                respond(connection)
+            if let head = Self.completeRequestHead(in: buffer) {
+                respond(connection, requestLine: head)
             } else if isComplete || error != nil {
                 connection.cancel()
             } else {
-                receiveHead(connection, buffer: buffer)
+                receiveRequest(connection, buffer: buffer)
             }
         }
     }
 
-    private func respond(_ connection: NWConnection) {
+    /// The request line once the head and its `Content-Length` body are all in.
+    private static func completeRequestHead(in buffer: Data) -> String? {
+        guard let end = buffer.range(of: Data("\r\n\r\n".utf8)),
+              let head = String(data: buffer[..<end.lowerBound], encoding: .utf8) else { return nil }
+        let headerLines = head.components(separatedBy: "\r\n")
+        let length = headerLines.dropFirst()
+            .first { $0.lowercased().hasPrefix("content-length:") }
+            .flatMap { Int($0.split(separator: ":", maxSplits: 1)[1].trimmingCharacters(in: .whitespaces)) } ?? 0
+        guard buffer.count - end.upperBound >= length else { return nil }
+        return headerLines.first
+    }
+
+    private func respond(_ connection: NWConnection, requestLine: String) {
+        let parts = requestLine.split(separator: " ")
+        let line = parts.count >= 2
+            ? "\(parts[0]) \(parts[1].split(separator: "?", maxSplits: 1)[0])"
+            : requestLine
         let index = lock.withLock { () -> Int in
             served += 1
+            lines.append(line)
             return served - 1
         }
-        let body = Data(bodies[min(index, bodies.count - 1)].utf8)
+        let reply = replies[min(index, replies.count - 1)]
+        let body = Data(reply.body.utf8)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "GMT")
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        let head = "HTTP/1.1 200 OK\r\n"
+        let reason = reply.status == 200 ? "OK" : "Conflict"
+        let head = "HTTP/1.1 \(reply.status) \(reason)\r\n"
             + "Content-Type: application/json\r\n"
             + "Cache-Control: private, max-age=10, stale-while-revalidate=30\r\n"
             + "Date: \(formatter.string(from: Date()))\r\n"

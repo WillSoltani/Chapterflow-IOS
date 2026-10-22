@@ -24,12 +24,11 @@ struct SignOutCachePurgeTests {
         source: .cognitoUserPool
     )!
 
-    private static let tokens = StoredTokens(
-        idToken: "test.header.payload",
-        accessToken: "test-access",
-        refreshToken: "test-refresh",
-        expiresAt: .distantFuture
-    )
+    /// A mirror whose id token names A (`sub`, `iat`, `exp`): the live wiring's
+    /// scope activation sends real requests through `validToken`, which signs out
+    /// a session whose token it cannot tie to the identity. An opaque token here
+    /// made that spontaneous sign-out race the test's own.
+    private static let tokens = makeStackTokens(subject: "purge-subject-a", marker: "purge-a")
 
     private static func memoryCache() -> URLCache {
         URLCache(memoryCapacity: 4_000_000, diskCapacity: 0)
@@ -110,15 +109,50 @@ struct SignOutCachePurgeTests {
             signOutPurgeSource: session,
             responseCaches: [apiCache]
         )
-        // A same-account round trip through `.reconnecting` ends nothing.
+        // A same-account round trip through `.reconnecting` ends nothing. The
+        // purge observes each state on its own main-actor turn, so give it one
+        // while the session is `.reconnecting`.
         await session.reportSessionError(.verifierUnavailable)
         #expect(session.authState == .reconnecting)
+        try await Task.sleep(for: .milliseconds(50))
         session.markReconnected()
         #expect(session.authState == .signedIn(Self.identityA))
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(apiCache.cachedResponse(for: chapterForA) != nil)
         #expect(composition.responseCachePurge?.purgeCount == 0)
+    }
+
+    @Test("a verified identity that changes from A to B without a sign-out purges A's responses")
+    func verifiedSubjectChangePurges() async throws {
+        let session = try Self.signedInSession()
+        let apiCache = Self.memoryCache()
+        let composition = LiveAPIClientComposition(
+            config: makeTestValidatedConfig().value,
+            tokenProvider: session,
+            reporter: NoopCrashReporter(),
+            initialSessionState: .signedIn,
+            signOutPurgeSource: session,
+            responseCaches: [apiCache]
+        )
+        let chapterForA = try Self.seed(
+            apiCache,
+            url: "https://app.chapterflow.test/app/api/book/books/shared-book/chapters/3",
+            cacheControl: "private, max-age=300, stale-while-revalidate=600"
+        )
+        #expect(await stackEventually { apiCache.cachedResponse(for: chapterForA) != nil })
+
+        let identityB = try #require(SessionIdentity(
+            subject: "purge-subject-b", username: "reader-b", email: nil, source: .cognitoUserPool
+        ))
+        try session.establishSessionForTesting(
+            identity: identityB,
+            tokens: makeStackTokens(subject: "purge-subject-b", marker: "purge-b")
+        )
+
+        #expect(await stackEventually { apiCache.cachedResponse(for: chapterForA) == nil },
+                "A's private chapter must not survive a switch to B")
+        #expect(composition.responseCachePurge?.purgeCount == 1)
     }
 
     @Test("the live app wiring purges URLCache.shared when the session signs out")
@@ -143,6 +177,9 @@ struct SignOutCachePurgeTests {
             cacheControl: "private, max-age=300, stale-while-revalidate=600"
         )
         #expect(await stackEventually { URLCache.shared.cachedResponse(for: residue) != nil }, "the seed must be readable")
+        // Only the sign-out below may end the session; anything earlier would
+        // purge before the residue existed and prove nothing.
+        try #require(session.authState == .signedIn(Self.identityA), "the session must still be A's when it signs out")
 
         await model.signOut()
         #expect(session.authState == .signedOut)

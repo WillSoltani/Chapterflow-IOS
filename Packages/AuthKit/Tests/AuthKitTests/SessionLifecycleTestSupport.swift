@@ -361,6 +361,21 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
         }
     }
 
+    /// The bounded form: suspends until `count` refreshes have started, or gives
+    /// up after `timeout` and records the failure, so a regression that never
+    /// refreshes fails the test instead of parking the run.
+    func waitForRefreshCallCount(_ count: Int, within timeout: Duration) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while refreshCallCount < count {
+            guard clock.now < deadline else {
+                Issue.record("Timed out after \(timeout) waiting for \(count) refresh call(s); saw \(refreshCallCount)")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     func releaseRefresh(with result: Result<CognitoSessionSnapshot, Error>) {
         shouldSuspendRefresh = false
         let continuations = refreshContinuations
