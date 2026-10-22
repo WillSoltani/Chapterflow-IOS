@@ -300,18 +300,10 @@ extension AppRootView {
                 #endif
             }
         case .settings:
-            NavigationStack {
-                GuestTabEmptyView(
-                    systemImage: "gearshape",
-                    title: "Settings",
-                    description: "Create a free account to access settings.",
-                    onCreateAccount: requireAuthClosure
-                )
-                .navigationTitle("Settings")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.large)
-                #endif
-            }
+            // A reduced Settings, not a sign-up wall (CL-171, OD-18): legal,
+            // About, the device's appearance and one create-account row. No
+            // account-scoped object is built for it.
+            GuestSettingsView(onCreateAccount: requireAuthClosure)
         }
     }
 }

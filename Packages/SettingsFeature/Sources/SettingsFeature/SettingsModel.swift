@@ -15,7 +15,8 @@ import Persistence
 ///   `SettingsModel+AnalyticsConsent.swift`).
 /// - Surface the user's email from the stored id_token JWT.
 /// - Report download usage through the account-scoped download provider.
-/// - Trigger data export and present a share sheet.
+/// - Write the data export to an account-owned file and share it
+///   (`SettingsModel+Export.swift`).
 /// - Run the account lifecycle: deactivation (reversible, erases nothing) and
 ///   deletion (server first, then a complete local purge). Both live in
 ///   `SettingsModel+AccountDeletion.swift`.
@@ -79,10 +80,20 @@ public final class SettingsModel {
     public private(set) var isLoading = false
     public internal(set) var error: AppError?
 
-    // MARK: - Export
+    // MARK: - Export (CR2-…-12, `SettingsModel+Export.swift`)
 
-    public private(set) var exportData: Data?
-    public var showShareSheet = false
+    /// The export written to disk and ready to share, or `nil`. Set only once
+    /// the bytes are in the file; cleared, and the file removed, when the share
+    /// sheet closes.
+    public internal(set) var exportFile: SettingsExportFile?
+
+    /// Why the last export could not be shared, rendered in the Data section.
+    public internal(set) var exportFailure: SettingsExportFailure?
+
+    /// The `accounts` root an export file is written under
+    /// (`<root>/<storage namespace>/Export`). `nil` resolves the production
+    /// root; tests pass a temporary one.
+    @ObservationIgnored let exportAccountsRoot: URL?
 
     // MARK: - Danger zone
 
@@ -182,7 +193,8 @@ public final class SettingsModel {
         accountWorkQuiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing(),
         purgeDebtStore: any AccountPurgeDebtStoring = NoopAccountPurgeDebtStore(),
         onAccountDeleted: (() async -> Void)? = nil,
-        aiProcessingConsent: AIProcessingConsent = AIProcessingConsent()
+        aiProcessingConsent: AIProcessingConsent = AIProcessingConsent(),
+        exportAccountsRoot: URL? = nil
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -205,7 +217,12 @@ public final class SettingsModel {
         self.analyticsParticipationConfirmed = privacyService.isAnalyticsGranted
         self.aiProcessingConsent = aiProcessingConsent
         self.aiProcessingConsentGranted = aiProcessingConsent.isGranted(forAccount: accountContext.storageNamespace)
+        self.exportAccountsRoot = exportAccountsRoot
         Self.purgeLegacyAppLockPreference()
+        // An export a closed share sheet did not get to remove (the process
+        // ended first) goes at the next launch: the composition root builds
+        // this model once per signed-in session scope.
+        SettingsExportStore.removeLeftovers(accountsRoot: exportAccountsRoot)
     }
 
     // MARK: - Lifecycle
@@ -325,40 +342,6 @@ public final class SettingsModel {
         guard let ticket = try? workPermit.begin() else { return }
         try? workPermit.commit(ticket) { downloadsInventory = .unread }
         await loadDownloads(ticket: ticket)
-    }
-
-    // MARK: - Export
-
-    /// Fetches the data export and triggers the share sheet.
-    public func requestExport() async {
-        guard !isDangerousOperationInProgress else { return }
-        guard let ticket = try? workPermit.begin() else { return }
-        try? workPermit.commit(ticket) {
-            isDangerousOperationInProgress = true
-            error = nil
-        }
-        defer {
-            try? workPermit.commit(ticket) {
-                isDangerousOperationInProgress = false
-            }
-        }
-        do {
-            let data = try await repository.exportData()
-            try workPermit.commit(ticket) {
-                exportData = data
-                showShareSheet = true
-            }
-        } catch is CancellationError {
-            return
-        } catch let appErr as AppError {
-            try? workPermit.commit(ticket) {
-                error = appErr
-            }
-        } catch {
-            try? workPermit.commit(ticket) {
-                self.error = .offline
-            }
-        }
     }
 
     // MARK: - Sign out

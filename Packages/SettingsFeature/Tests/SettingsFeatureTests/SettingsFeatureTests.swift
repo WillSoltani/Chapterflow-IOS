@@ -279,21 +279,27 @@ struct SettingsModelTests {
         #expect(model.error == nil)
     }
 
+    // CR2-…-12 re-expressed these two for the file-based export: the bytes are
+    // read back from the shared file (exactly as received), "share sheet shown"
+    // is a file to share, and the error is the export failure Settings renders.
     @Test("requestExport populates exportData on success")
     @MainActor
     func requestExportPopulatesData() async throws {
         let expectedData = Data("my data".utf8)
         let prefs = AppPreferences(defaults: UserDefaults(suiteName: "test.settings.export"))
         let repo = FakeSettingsRepository(exportData: expectedData)
+        let root = FileManager.default.temporaryDirectory.appending(path: "settings-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
         let model = SettingsModel(
             repository: repo,
             preferences: prefs,
             onSignOut: {},
-            accountContext: try makeSettingsAccountContext()
+            accountContext: try makeSettingsAccountContext(),
+            exportAccountsRoot: root
         )
         await model.requestExport()
-        #expect(model.exportData == expectedData)
-        #expect(model.showShareSheet)
+        #expect(try Data(contentsOf: try #require(model.exportFile).url) == expectedData)
+        #expect(model.exportFile != nil)
     }
 
     @Test("requestExport sets error on failure")
@@ -301,15 +307,18 @@ struct SettingsModelTests {
     func requestExportSetsErrorOnFailure() async throws {
         let prefs = AppPreferences(defaults: UserDefaults(suiteName: "test.settings.exportfail"))
         let repo = FakeSettingsRepository(shouldFail: true)
+        let root = FileManager.default.temporaryDirectory.appending(path: "settings-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
         let model = SettingsModel(
             repository: repo,
             preferences: prefs,
             onSignOut: {},
-            accountContext: try makeSettingsAccountContext()
+            accountContext: try makeSettingsAccountContext(),
+            exportAccountsRoot: root
         )
         await model.requestExport()
-        #expect(model.exportData == nil)
-        #expect(model.error != nil)
+        #expect(model.exportFile == nil)
+        #expect(model.exportFailure != nil)
     }
 
     @Test("confirmDelete calls repository and signs out")

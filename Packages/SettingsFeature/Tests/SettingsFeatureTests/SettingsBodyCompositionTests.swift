@@ -91,6 +91,43 @@ struct SettingsBodyCompositionTests {
         )
         #expect(row.contains("ChapterFlow account"), "the copy must say the choice applies to the account")
     }
+
+    /// CL-170 / OD-18, red-team L: signed-in Settings mounts a Support section
+    /// and an Accessibility section.
+    @Test("the Settings form mounts the Support and Accessibility sections")
+    func bodyMountsSupportAndAccessibility() throws {
+        let body = try settingsFormBody()
+        #expect(body.contains("support" + "Section"), "SettingsView.body no longer mounts the Support section")
+        #expect(
+            body.contains("accessibility" + "Section"),
+            "SettingsView.body no longer mounts the Accessibility section"
+        )
+    }
+
+    /// OD-18 / CL-171, invariant 35: the signed-in form shows the one Appearance
+    /// control, the same section guest Settings shows.
+    @Test("the Settings form mounts the Appearance section")
+    func bodyMountsTheAppearanceSection() throws {
+        let body = try settingsFormBody()
+        #expect(body.contains("appearance" + "Section"), "SettingsView.body no longer mounts the Appearance section")
+        let section = try declarationBody(
+            named: "var appearance" + "Section",
+            in: try settingsSource("SettingsView+AppearanceSection.swift")
+        )
+        #expect(section.contains("SettingsAppearance" + "Section()"))
+    }
+
+    /// CR2-…-12, red-team P: an export failure is rendered in Settings, in the
+    /// Data section where the export was asked for.
+    @Test("an export failure is rendered in the Data section")
+    func anExportFailureIsRendered() throws {
+        let section = try declarationBody(
+            named: "var data" + "Section",
+            in: try settingsSource("SettingsView.swift")
+        )
+        #expect(section.contains("model.export" + "Failure"), "the Data section does not read the export failure")
+        #expect(section.contains("exportFailure" + "Row("), "the Data section does not draw the export failure")
+    }
 }
 
 // MARK: - Helpers

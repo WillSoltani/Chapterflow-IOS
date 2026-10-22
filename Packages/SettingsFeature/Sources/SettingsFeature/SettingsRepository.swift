@@ -241,6 +241,8 @@ public final class FakeSettingsRepository: SettingsRepository, @unchecked Sendab
     /// The specific failure to throw. When `nil` and `shouldFail` is set, the
     /// fake throws ``AppError/offline`` as it always has.
     public var failure: AppError?
+    /// What the export throws, when set: any error, `AppError` or not.
+    public var exportError: (any Error)?
     /// What the fake's settings document says about the analytics opt-in.
     public var stubbedAnalyticsParticipation: AnalyticsParticipationRecord = .absent
     /// What the fake's PATCH echoes. `nil` (the default) is a confirming server:
@@ -283,6 +285,7 @@ public final class FakeSettingsRepository: SettingsRepository, @unchecked Sendab
     }
 
     public func exportData() async throws -> Data {
+        if let exportError { throw exportError }
         if shouldFail { throw AppError.offline }
         return stubbedExportData
     }

@@ -375,7 +375,7 @@ public struct ConfiguredAppRootView: View {
                 ProtectedDataWaitingView(supportCode: failure.supportCode.rawValue)
 
             case .ready(let validated, let model):
-                AppRootView(model: model).analyticsConsentPrompt(model)
+                AppRootView(model: model).analyticsConsentPrompt(model).appAppearance()
                     .environment(\.appConfig, validated.value)
 
             case .invalidConfiguration(let diagnostic):

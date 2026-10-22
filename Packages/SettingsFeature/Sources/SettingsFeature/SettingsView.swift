@@ -110,20 +110,6 @@ public struct SettingsView: View {
     /// Called to sign the user out (routes through `AppModel.signOut`).
     let onSignOut: (() async -> Void)?
 
-    // MARK: What's New (P10.9)
-
-    /// Drives the always-available "What's New" entry in the About section.
-    @State private var whatsNewModel = WhatsNewModel()
-    @State private var showWhatsNew = false
-
-    // MARK: App version
-
-    private var appVersion: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
-        return "\(ver) (\(build))"
-    }
-
     // MARK: - Init
 
     /// The production initializer: the plan state is explicit, so no default can
@@ -176,6 +162,7 @@ public struct SettingsView: View {
             Form {
                 accountSection
                 subscriptionSection
+                appearanceSection
                 readingSection
                 if pushStatus != nil {
                     pushSection
@@ -184,7 +171,9 @@ public struct SettingsView: View {
                 capturesSection
                 syncSection
                 privacyLegalSection
+                accessibilitySection
                 dataSection
+                supportSection
                 aboutSection
                 dangerZoneSection
                 signOutSection
@@ -195,20 +184,19 @@ public struct SettingsView: View {
             #endif
         }
         .task { await settingsModel?.load() }
-        .sheet(isPresented: $showWhatsNew) {
-            if let release = whatsNewModel.displayRelease {
-                WhatsNewView(release: release)
-            }
-        }
         #if os(iOS)
-        .sheet(isPresented: Binding(
-            get: { settingsModel?.showShareSheet ?? false },
-            set: { settingsModel?.showShareSheet = $0 }
-        )) {
-            if let data = settingsModel?.exportData {
-                ShareSheet(items: [data])
+        // The export is shared as its file, typed JSON (CR2-…-12). Closing the
+        // sheet, however it closes, removes the file.
+        .sheet(
+            item: Binding(
+                get: { settingsModel?.exportFile },
+                set: { if $0 == nil { settingsModel?.exportShareDidClose() } }
+            ),
+            onDismiss: { settingsModel?.exportShareDidClose() },
+            content: { file in
+                ShareSheet(items: [ExportShareItem(file: file)])
             }
-        }
+        )
         #endif
         .sheet(isPresented: Binding(
             get: { settingsModel?.showDeleteConfirm ?? false },
@@ -394,37 +382,29 @@ public struct SettingsView: View {
                 }
                 .disabled(model.isDangerousOperationInProgress)
                 .accessibilityLabel("Export my ChapterFlow data")
-                .accessibilityHint("Downloads a JSON file with all your account data")
+                .accessibilityHint("Prepares a JSON file with your account data to share or save")
+
+                if let failure = model.exportFailure {
+                    exportFailureRow(failure)
+                }
             }
         }
     }
 
+    /// Why the last export could not be shared, in the Data section where it
+    /// was asked for.
+    private func exportFailureRow(_ failure: SettingsExportFailure) -> some View {
+        Label(failure.message, systemImage: "exclamationmark.triangle")
+            .font(.cfFootnote)
+            .foregroundStyle(Color.cfSecondaryLabel)
+            .accessibilityLabel(failure.message)
+    }
+
     // MARK: - About section
 
+    /// Version and What's New; the same section guests see.
     private var aboutSection: some View {
-        Section("About") {
-            LabeledContent("Version", value: appVersion)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("App version: \(appVersion)")
-
-            if whatsNewModel.displayRelease != nil {
-                Button {
-                    showWhatsNew = true
-                } label: {
-                    HStack {
-                        Label("What's New", systemImage: "sparkles")
-                            .foregroundStyle(Color.cfLabel)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.cfCaption)
-                            .foregroundStyle(Color.cfTertiaryLabel)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("What's New")
-                .accessibilityHint("Shows the latest features in this release")
-            }
-        }
+        SettingsAboutSection()
     }
 
     // MARK: - Danger zone section

@@ -16,29 +16,7 @@ extension SettingsView {
             aiProcessingConsentRow
             blockedPeopleRow
 
-            Link(destination: LegalURL.privacy) {
-                Label("Privacy Policy", systemImage: "lock.shield")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Privacy Policy in browser")
-
-            Link(destination: LegalURL.terms) {
-                Label("Terms of Service", systemImage: "doc.text")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Terms of Service in browser")
-
-            Link(destination: LegalURL.refund) {
-                Label("Refund Policy", systemImage: "arrow.uturn.backward.circle")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Refund Policy in browser")
-
-            Link(destination: LegalURL.dataRights) {
-                Label("Data Rights", systemImage: "person.badge.shield.checkmark")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Data Rights page in browser")
+            LegalLinkRows()
 
             if Self.offersPrivacySettings(hasHandler: onShowPrivacySettings != nil) {
                 Button {
@@ -203,5 +181,37 @@ extension SettingsView {
             .accessibilityLabel("Blocked People")
             .accessibilityHint("See who you've blocked and unblock them")
         }
+    }
+}
+
+// MARK: - Legal links
+
+/// The four legal pages, from the same ``LegalURL`` constants, for signed-in
+/// Settings and guest Settings alike (OD-21: no second set of URLs).
+struct LegalLinkRows: View {
+    var body: some View {
+        Link(destination: LegalURL.privacy) {
+            Label("Privacy Policy", systemImage: "lock.shield")
+                .foregroundStyle(Color.cfLabel)
+        }
+        .accessibilityLabel("Open Privacy Policy in browser")
+
+        Link(destination: LegalURL.terms) {
+            Label("Terms of Service", systemImage: "doc.text")
+                .foregroundStyle(Color.cfLabel)
+        }
+        .accessibilityLabel("Open Terms of Service in browser")
+
+        Link(destination: LegalURL.refund) {
+            Label("Refund Policy", systemImage: "arrow.uturn.backward.circle")
+                .foregroundStyle(Color.cfLabel)
+        }
+        .accessibilityLabel("Open Refund Policy in browser")
+
+        Link(destination: LegalURL.dataRights) {
+            Label("Data Rights", systemImage: "person.badge.shield.checkmark")
+                .foregroundStyle(Color.cfLabel)
+        }
+        .accessibilityLabel("Open Data Rights page in browser")
     }
 }

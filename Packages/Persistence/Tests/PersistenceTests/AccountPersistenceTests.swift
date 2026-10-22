@@ -191,7 +191,7 @@ struct AccountPrefixedKeyValueTests {
         let accountB = AppPreferences(defaults: defaults, keyPrefix: "account-b.")
         #expect(accountB.readingTone == .direct)
         #expect(accountB.depthVariant == .medium)
-        #expect(accountB.themeMode == .system)
+        #expect(accountB.themeMode == .dark) // device-level (OD-18): every account sees the device's appearance
         #expect(accountB.readerTheme == .system)
         #expect(accountB.readerFontScale == 1)
         #expect(accountB.readerLineSpacing == 6)

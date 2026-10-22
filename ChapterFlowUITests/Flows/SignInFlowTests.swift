@@ -244,6 +244,130 @@ final class GuestBrowsingFlowTests: CFUITestCase {
             "Guest Library must show catalog content from the stub server"
         )
     }
+
+    /// CL-171 / OD-18, red-team K: a guest's Settings tab is a reduced Settings
+    /// (legal, About, one create-account row), not a sign-up wall, and shows no
+    /// account section.
+    func testGuestSettingsShowsLegalAndAbout() {
+        openGuestSettings()
+
+        XCTAssertFalse(
+            app.staticTexts["Create a free account to access settings."].exists,
+            "Guest Settings must not be the sign-up wall"
+        )
+        XCTAssertTrue(
+            app.buttons["guest-settings-create-account"].waitForExistence(timeout: 10),
+            "Guest Settings must offer one way to create an account"
+        )
+        for label in [
+            "Open Privacy Policy in browser",
+            "Open Terms of Service in browser",
+            "Open Refund Policy in browser",
+            "Open Data Rights page in browser"
+        ] {
+            XCTAssertTrue(revealGuestSettingsElement(label), "Guest Settings must link \(label)")
+        }
+        XCTAssertTrue(
+            revealGuestSettingsElement("App version", prefixMatch: true),
+            "Guest Settings must show the app version in About"
+        )
+        for accountOnly in [
+            "Sign out of ChapterFlow",
+            "Export my ChapterFlow data",
+            "Delete account permanently",
+            "settings-analytics-consent"
+        ] {
+            XCTAssertFalse(
+                app.descendants(matching: .any)[accountOnly].exists,
+                "Guest Settings must not show the account-only control \(accountOnly)"
+            )
+        }
+    }
+
+    /// OD-18, red-team Z: a guest sets the app appearance from Settings with no
+    /// account; the device-level choice is restored to System before the test
+    /// ends so it cannot leak into a later journey on the same install.
+    func testGuestSettingsShowsLegalAboutAndAppearance() {
+        openGuestSettings()
+
+        let picker = app.segmentedControls["settings.appearance"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "Guest Settings must show the Appearance control")
+        let dark = picker.buttons["Dark"]
+        let system = picker.buttons["System"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 5))
+        XCTAssertTrue(system.waitForSelection(timeout: 5), "A fresh device follows the system appearance")
+
+        dark.tap()
+        XCTAssertTrue(
+            dark.waitForSelection(timeout: 5),
+            "Choosing Dark must take effect for a guest with no account"
+        )
+        XCTAssertTrue(
+            app.navigationBars["Settings"].exists,
+            "Changing the appearance must not leave Settings or rebuild the shell"
+        )
+
+        system.tap()
+        XCTAssertTrue(system.waitForSelection(timeout: 5), "The device appearance must be restored to System")
+
+        XCTAssertTrue(
+            revealGuestSettingsElement("Open Privacy Policy in browser"),
+            "Guest Settings must keep its legal rows"
+        )
+        XCTAssertTrue(
+            revealGuestSettingsElement("App version", prefixMatch: true),
+            "Guest Settings must keep About"
+        )
+    }
+
+    // MARK: - Guest Settings helpers
+
+    private func openGuestSettings() {
+        let browseButton = app.buttons["Continue browsing without creating an account"]
+        XCTAssertTrue(
+            browseButton.waitForExistence(timeout: 10),
+            "Signed-out launch must expose the guest browsing action"
+        )
+        browseButton.tap()
+        XCTAssertTrue(
+            app.tabBars.firstMatch.waitForExistence(timeout: 20),
+            "Guest entry must reach the tab shell"
+        )
+        let settingsTab = app.tabBars.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] 'settings'")
+        ).firstMatch
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 5), "Guest Settings tab must be reachable")
+        // The guest account affordance occupies the upper part of the iOS 26
+        // tab-bar hit region; select the exposed lower portion of the tab.
+        settingsTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssertTrue(
+            app.navigationBars["Settings"].waitForExistence(timeout: 20),
+            "Guest Settings must render"
+        )
+    }
+
+    /// Scrolls the Settings form until an element labelled `label` exists.
+    private func revealGuestSettingsElement(_ label: String, prefixMatch: Bool = false) -> Bool {
+        let predicate = prefixMatch
+            ? NSPredicate(format: "label BEGINSWITH %@", label)
+            : NSPredicate(format: "label == %@", label)
+        let element = app.descendants(matching: .any).matching(predicate).firstMatch
+        for _ in 0..<6 {
+            if element.waitForExistence(timeout: 2) { return true }
+            app.swipeUp()
+        }
+        return element.exists
+    }
+}
+
+private extension XCUIElement {
+    /// Waits for a segment to report itself selected (gated on the element, not
+    /// on an instantaneous sample).
+    func waitForSelection(timeout: TimeInterval) -> Bool {
+        let selected = NSPredicate(format: "isSelected == true")
+        let expectation = XCTNSPredicateExpectation(predicate: selected, object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
 }
 
 /// WP-NAV-01A proves real URL delivery through one continuous, hermetic app

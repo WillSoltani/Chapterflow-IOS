@@ -193,8 +193,9 @@ struct AppGroupSurfaceGuardTests {
         "Packages/AppFeature/Sources/AppFeature/AppConfigService.swift": .excluded(.deviceLevelSettings),
         // The last version the review prompt ran for.
         "Packages/AppFeature/Sources/AppFeature/ReviewPromptWiring.swift": .excluded(.deviceLevelSettings),
-        // The last version What's New was shown for.
+        // The last version What's New was shown for; the app appearance (OD-18).
         "Packages/SettingsFeature/Sources/SettingsFeature/WhatsNew/WhatsNewStore.swift": .excluded(.deviceLevelSettings),
+        "Packages/AppFeature/Sources/AppFeature/AppRootView+Appearance.swift": .excluded(.deviceLevelSettings), // OD-18
 
         // — A defaulted store argument or a render seam; the session passes
         //   its own store (see `defaultedStoreOnly`)
