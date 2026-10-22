@@ -88,4 +88,33 @@ struct ClockSkewTests {
         #expect(try store.load() == minted)
         #expect(await client.signOutCallCount == 0)
     }
+
+    /// Red-team O6: the offline mirror-token fallback judges expiry on
+    /// Cognito's clock. With the device two hours AHEAD, a token Cognito says
+    /// has 120 s left looks two hours expired on the raw device clock; when the
+    /// refresh fails offline, `validToken()` must still return that unexpired
+    /// mirror token and keep the session signed in, never throw `.offline`.
+    @Test("offline refresh under a +2 h device clock returns the mirror token Cognito still considers valid")
+    func offlineRefreshUnderSkewReturnsUnexpiredMirrorToken() async throws {
+        let minted = makeSessionTokens(subject: subjectA, expiresIn: 120, marker: "skew-offline", clockOffset: -7_200)
+        #expect(minted.isExpired(), "precondition: the raw device clock already calls this token expired")
+        let store = InMemoryTokenStore()
+        let client = ScriptedCognitoSessionClient(
+            session: .init(isSignedIn: true, tokens: minted),
+            user: .init(userId: subjectA, username: "reader", email: nil)
+        )
+        let session = SessionManager(authService: AuthService(
+            config: makeAuthConfig(), tokenStore: store, sessionClient: client
+        ))
+        try await session.signIn(username: "reader@example.com", password: "password")
+        await client.failRefreshes(with: amplifyOfflineTokensError())
+        let refreshesBefore = await client.refreshCallCount
+
+        let token = try await session.validToken()
+
+        #expect(token == minted.idToken)
+        #expect(await client.refreshCallCount > refreshesBefore, "the offline refresh path was exercised")
+        #expect(session.authState == .signedIn(try makeIdentity(subjectA)))
+        #expect(await client.signOutCallCount == 0)
+    }
 }

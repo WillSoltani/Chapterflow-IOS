@@ -52,6 +52,28 @@ struct APISessionCacheIsolationTests {
         #expect(APIURLSessionConfiguration.sharedSession.configuration.urlCache == nil)
     }
 
+    @Test("an APIClient built without a session uses the no-cache API session, never URLSession.shared")
+    func defaultClientSessionHasNoCache() async throws {
+        let base = try #require(URL(string: "https://api.chapterflow.test/app/api"))
+        let byURL = APIClient(baseURL: base, tokenProvider: FakeTokenProvider(token: "t"))
+        let byConfig = APIClient(
+            config: AppConfig(
+                apiBaseURL: "https://api.chapterflow.test/app/api",
+                cognitoRegion: "us-east-1",
+                cognitoUserPoolID: "us-east-1_ChapterFlowTests",
+                cognitoClientID: "chapterflowtestsclient12345",
+                cognitoDomain: "auth.chapterflow.test"
+            ),
+            tokenProvider: FakeTokenProvider(token: "t")
+        )
+        for client in [byURL, byConfig] {
+            let session = await client.session
+            #expect(session === APIURLSessionConfiguration.sharedSession)
+            #expect(session !== URLSession.shared)
+            #expect(session.configuration.urlCache == nil)
+        }
+    }
+
     @Test("cookie handling is the shared session's (cf_device keeps riding the API session)")
     func cookieHandlingIsUnchanged() {
         let configuration = APIURLSessionConfiguration.make()
