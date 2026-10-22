@@ -57,11 +57,11 @@ The label (owned by **P10.7**) must match the manifest above. Actual flows:
 |---|---|---|---|---|
 | Email address | AWS Cognito / REST API (account) | yes | App Functionality | no |
 | Name / display name | REST API (profile) | yes | App Functionality | no |
-| User ID (Cognito subject) | REST API; Sentry (crash correlation) | yes | App Functionality | no |
+| User ID (Cognito subject) | REST API only (never sent to Sentry) | yes | App Functionality | no |
 | Purchase history (sub status) | REST API (StoreKit → backend) | yes | App Functionality | no |
 | Other user content (notebook, highlights, "Ask", social) | REST API | yes | App Functionality | no |
 | Product interaction (funnel events, no PII) | REST API analytics beacon | yes | Analytics, App Functionality | no |
-| Crash / performance / other diagnostics | Sentry | yes | App Functionality | no |
+| Crash / performance / other diagnostics | Sentry | no | App Functionality | no |
 
 **No tracking anywhere:** there is no `AdSupport`/IDFA, no
 `AppTrackingTransparency` prompt, and no data shared for cross-app/cross-site
@@ -69,9 +69,16 @@ tracking. `NSPrivacyTracking = false` and `NSPrivacyTrackingDomains` is empty in
 every manifest (source scan for `ASIdentifierManager` / `ATTrackingManager` /
 `advertisingIdentifier`: **0 hits**).
 
-Diagnostics are marked **linked** because `SentryCrashReporter.setUser(id:)`
-attaches the account user ID to reports (`Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift:28`),
-even though `sendDefaultPii = false` and PII is scrubbed.
+Diagnostics are marked **not linked** (OD-15, CL-142): no production code
+attaches an account or user identifier to crash reports. The `CrashReporter`
+protocol has no user-identity method (`setUser(id:)` was removed from it, from
+`NoopCrashReporter` and from `SentryCrashReporter`), `sendDefaultPii = false`,
+and PII is scrubbed before send. Pinned by `CrashIdentityTests`
+(`noProductionSourceAttachesAnAccountToCrashReports`, a scan of
+`Packages/*/Sources` and `ChapterFlow` for `setUser(`, `Sentry.User` and
+`User(userId:)`) and `PrivacyManifestAuditTests.diagnosticsAreDeclaredNotLinked`
+(the three diagnostic types in `ChapterFlow/PrivacyInfo.xcprivacy` declare
+`NSPrivacyCollectedDataTypeLinked = false`).
 
 ---
 

@@ -36,10 +36,11 @@ public struct CrashBreadcrumb: Sendable {
 /// Nothing outside CoreKit imports the concrete vendor SDK (Sentry). Callers
 /// depend only on this protocol; obtain an instance via
 /// ``CrashReporterFactory/make(dsn:environment:)``.
+///
+/// Crash reports are NOT linked to the account (OD-15, CL-142): the interface
+/// has no way to attach a user or account identifier, and the privacy
+/// manifest declares crash, performance and other diagnostic data not linked.
 public protocol CrashReporter: Sendable {
-    /// Configures the reporter for a signed-in user. Pass the Cognito `sub`
-    /// (never email, name, or any other PII).
-    func setUser(id: String?)
     /// Records a breadcrumb for the trail-of-events leading to a crash.
     func addBreadcrumb(_ breadcrumb: CrashBreadcrumb)
     /// Captures a non-fatal error for diagnostic review.
@@ -53,7 +54,6 @@ public protocol CrashReporter: Sendable {
 /// A no-op ``CrashReporter`` for empty DSN, tests, and previews.
 public struct NoopCrashReporter: CrashReporter {
     public init() {}
-    public func setUser(id: String?) {}
     public func addBreadcrumb(_ breadcrumb: CrashBreadcrumb) {}
     public func captureError(_ error: any Error, context: [String: String]) {}
     public func captureMessage(_ message: String, level: CrashBreadcrumb.Level) {}

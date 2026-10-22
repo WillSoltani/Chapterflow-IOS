@@ -371,7 +371,6 @@ private final class CountingCrashReporter: CrashReporter, @unchecked Sendable {
         breadcrumbs.indices.contains(index) ? breadcrumbs[index] : nil
     }
 
-    func setUser(id: String?) {}
     func addBreadcrumb(_ breadcrumb: CrashBreadcrumb) { breadcrumbs.append(breadcrumb) }
     func captureError(_ error: any Error, context: [String: String]) {}
     func captureMessage(_ message: String, level: CrashBreadcrumb.Level) {}

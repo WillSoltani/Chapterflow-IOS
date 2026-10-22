@@ -89,17 +89,14 @@ struct CrashReporterFactoryTests {
     func emptyDSNProducesNoop() {
         let reporter = CrashReporterFactory.make(dsn: "")
         // NoopCrashReporter: all calls are silent, nothing throws or crashes.
-        reporter.setUser(id: "user-123")
         reporter.addBreadcrumb(CrashBreadcrumb(category: "test", message: "hello"))
         reporter.captureError(AppError.offline, context: ["key": "value"])
         reporter.captureMessage("test message", level: .info)
-        reporter.setUser(id: nil)
     }
 
     @Test("NoopCrashReporter conforms to CrashReporter and does nothing")
     func noopCompiles() {
         let reporter: any CrashReporter = NoopCrashReporter()
-        reporter.setUser(id: "abc")
         reporter.addBreadcrumb(CrashBreadcrumb(category: "nav", message: "pushed"))
         reporter.captureError(AppError.notFound, context: [:])
         reporter.captureMessage("noop", level: .debug)
@@ -266,7 +263,6 @@ private final class SpyCrashReporter: CrashReporter, @unchecked Sendable {
         self.onBreadcrumb = onBreadcrumb
     }
 
-    func setUser(id: String?) {}
     func addBreadcrumb(_ breadcrumb: CrashBreadcrumb) { onBreadcrumb(breadcrumb) }
     func captureError(_ error: any Error, context: [String: String]) {}
     func captureMessage(_ message: String, level: CrashBreadcrumb.Level) {}

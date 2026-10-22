@@ -12,13 +12,15 @@
 
 	  Collected data below reflects the ACTUAL first-party data flows:
 	    • Account (email, name) → AWS Cognito / the ChapterFlow REST API.
-	    • User ID (Cognito subject) → the API and, for crash correlation, Sentry.
+	    • User ID (Cognito subject) → the API only. It is never sent to Sentry:
+	      the crash reporter has no way to attach a user or account identifier.
 	    • Purchase history (subscription status) → the API (StoreKit → backend).
 	    • Other user content (notebook entries, highlights, "Ask the Book"
 	      questions, social posts) → the API.
 	    • Product interaction (funnel events, no PII) → the API analytics beacon.
-	    • Crash / performance / other diagnostic data → Sentry (sendDefaultPii
-	      is off; email and Bearer tokens are scrubbed before send).
+	    • Crash / performance / other diagnostic data → Sentry, NOT linked to
+	      the account (no user ID is attached; sendDefaultPii is off; email and
+	      Bearer tokens are scrubbed before send).
 	  Everything is used only for App Functionality / Analytics and is NOT used
 	  for tracking. Sentry and Amplify ship their own privacy manifests, which
 	  Apple aggregates with this one.
@@ -106,7 +108,7 @@
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeCrashData</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<true/>
+			<false/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>
@@ -118,7 +120,7 @@
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypePerformanceData</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<true/>
+			<false/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>
@@ -130,7 +132,7 @@
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<true/>
+			<false/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>

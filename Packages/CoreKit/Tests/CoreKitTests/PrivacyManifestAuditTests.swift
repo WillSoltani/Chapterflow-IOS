@@ -99,6 +99,41 @@ struct PrivacyManifestAuditTests {
         }
     }
 
+    /// CL-142 / OD-15: crash reports carry no account identifier (no
+    /// `setUser`; `CrashIdentityTests` pins that), so the three diagnostic
+    /// types are declared NOT linked. The set of collected types is unchanged.
+    @Test("crash, performance and other diagnostics are declared not linked")
+    func diagnosticsAreDeclaredNotLinked() throws {
+        try withKnownIssueIfNoRepo {
+            let dict = try load("ChapterFlow/PrivacyInfo.xcprivacy")
+            let types = try #require(dict["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+            let diagnostics = [
+                "NSPrivacyCollectedDataTypeCrashData",
+                "NSPrivacyCollectedDataTypePerformanceData",
+                "NSPrivacyCollectedDataTypeOtherDiagnosticData"
+            ]
+            for name in diagnostics {
+                let entry = try #require(
+                    types.first { $0["NSPrivacyCollectedDataType"] as? String == name },
+                    "\(name) is no longer declared"
+                )
+                let linked = try #require(
+                    entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, "\(name) has no Linked value"
+                )
+                #expect(linked == false, "\(name) is declared linked to the account")
+            }
+            // The header comment states the same thing the values do.
+            let root = try #require(Self.repoRoot())
+            let source = try String(
+                contentsOf: root.appendingPathComponent("ChapterFlow/PrivacyInfo.xcprivacy"), encoding: .utf8
+            )
+            #expect(
+                !source.contains("for crash correlation, Sentry"),
+                "the header still says the user id goes to Sentry"
+            )
+        }
+    }
+
     /// Runs `body`; if the repo root can't be found (isolated checkout), records a
     /// known issue instead of failing so the package still builds standalone.
     private func withKnownIssueIfNoRepo(_ body: () throws -> Void) throws {
