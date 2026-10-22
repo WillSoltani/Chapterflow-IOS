@@ -137,6 +137,15 @@ private final class ThrottleOnceURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Polls `condition` on real time for up to 10 s (bounded: a regression fails, never hangs).
+private func realTimeEventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+    for _ in 0..<2_000 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return await condition()
+}
+
 @Suite("Throttled write in the outbox", .serialized, .timeLimit(.minutes(1)))
 struct ThrottledOutboxRetryTests {
     @Test("a write meeting 503 throttled with Retry-After: 1 is retried by the outbox after exactly 1 s, under the same idempotency key")
@@ -157,10 +166,21 @@ struct ThrottledOutboxRetryTests {
             retryBaseDelay: .milliseconds(300)
         )
         let engine = SyncEngine(apiClient: client, container: container, clock: clock)
-
-        await driveToCompletion(clock: clock) {
+        let drained = BudgetCompletionFlag()
+        let drain = Task {
             await engine.drainAndWait(userId: "account-a")
+            await drained.markDone()
         }
+
+        // The request rides a real URLSession, so the clock moves only once the
+        // first answer is in and the outbox is waiting (the row's deadline plus
+        // its retry wait); `driveToCompletion` could outrun the transport.
+        #expect(await realTimeEventually { ThrottleOnceURLProtocol.requestTimes.count == 1 && clock.sleeperCount == 2 })
+        #expect(clock.earliestDeadline == BudgetInstant(offset: .seconds(1)), "the outbox waits the server's Retry-After: 1")
+        if let retryAt = clock.earliestDeadline { clock.advance(to: retryAt) }
+        #expect(await realTimeEventually { await drained.isDone })
+        drain.cancel()
+        await drain.value
 
         #expect(ThrottleOnceURLProtocol.requestTimes == [.zero, .seconds(1)],
                 "one request per outbox attempt, the second exactly the server's Retry-After later")
