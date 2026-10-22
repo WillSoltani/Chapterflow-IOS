@@ -65,13 +65,39 @@ struct SettingsBodyCompositionTests {
         #expect(body.contains("account" + "Section"))
         #expect(body.contains("danger" + "ZoneSection"))
     }
+
+    /// CR2-…-09 / OD-15, red-team A: the signed-in Privacy section carries the one
+    /// analytics toggle, and the toggle is bound to this account's consent — its
+    /// displayed value is the server-confirmed one, and flipping it runs the
+    /// consent loop, never a bare local write.
+    @Test("the Privacy section mounts the analytics toggle, bound to the account's consent")
+    func settingsPrivacySectionBindsTheAnalyticsToggle() throws {
+        let file = try settingsSource("SettingsView+PrivacySafetySection.swift")
+        let section = try declarationBody(named: "var privacyLegal" + "Section", in: file)
+        #expect(
+            section.contains("analyticsConsent" + "Row"),
+            "the Privacy section no longer mounts the analytics consent row"
+        )
+
+        let row = try declarationBody(named: "var analyticsConsent" + "Row", in: file)
+        #expect(row.contains("Toggle" + "("), "the analytics consent row has no toggle")
+        #expect(
+            row.contains("analyticsParticipation" + "Confirmed"),
+            "the toggle must display the server-confirmed value, never the target"
+        )
+        #expect(
+            row.contains("setAnalytics" + "Consent("),
+            "flipping the toggle must run the consent loop"
+        )
+        #expect(row.contains("ChapterFlow account"), "the copy must say the choice applies to the account")
+    }
 }
 
 // MARK: - Helpers
 
 private struct MissingSourceRegion: Error, CustomStringConvertible {
     let what: String
-    var description: String { "SettingsView.swift: could not find \(what)" }
+    var description: String { "SettingsFeature source: could not find \(what)" }
 }
 
 /// The body of `SettingsView`, from its declaration to the navigation title
@@ -95,4 +121,42 @@ private func settingsFormBody() throws -> String {
         throw MissingSourceRegion(what: "the end of the form")
     }
     return String(source[start..<end])
+}
+
+/// One SettingsFeature source file, with comment lines stripped.
+func settingsSource(_ name: String) throws -> String {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()   // SettingsFeatureTests
+        .deletingLastPathComponent()   // Tests
+        .deletingLastPathComponent()   // SettingsFeature (package root)
+        .appending(path: "Sources/SettingsFeature/\(name)")
+    return try String(contentsOf: url, encoding: .utf8)
+        .components(separatedBy: .newlines)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.hasPrefix("//") }
+        .joined(separator: "\n")
+}
+
+/// The braced body of the first declaration whose text starts with `named`,
+/// matched brace for brace so a nested block cannot end it early.
+func declarationBody(named: String, in source: String) throws -> String {
+    guard let start = source.range(of: named) else {
+        throw MissingSourceRegion(what: "the declaration `\(named)`")
+    }
+    guard let open = source[start.upperBound...].firstIndex(of: "{") else {
+        throw MissingSourceRegion(what: "the body of `\(named)`")
+    }
+    var depth = 0
+    var index = open
+    while index < source.endIndex {
+        switch source[index] {
+        case "{": depth += 1
+        case "}":
+            depth -= 1
+            if depth == 0 { return String(source[open...index]) }
+        default: break
+        }
+        index = source.index(after: index)
+    }
+    throw MissingSourceRegion(what: "the end of `\(named)`")
 }

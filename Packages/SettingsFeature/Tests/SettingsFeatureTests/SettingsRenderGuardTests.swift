@@ -10,6 +10,9 @@
 import SwiftUI
 import Testing
 @testable import SettingsFeature
+import AuthKit
+import CoreKit
+import Persistence
 
 // MARK: - Shared render-guard harness
 
@@ -73,6 +76,80 @@ struct SettingsRenderGuardTests {
             !SettingsView.offersBlockedPeople(hasHandler: false),
             "Settings would show a Blocked People row that goes nowhere"
         )
+    }
+
+    /// NEW finding (W4-SETTINGS-ANALYTICS), red-team T: the Privacy Settings row
+    /// rendered unconditionally and called an `onShowPrivacySettings` no
+    /// production host passes, so tapping it did nothing. It now follows the
+    /// blocked-people rule: offered exactly when a route is wired.
+    @Test("the Privacy Settings row is offered only when the host wired a route")
+    func privacySettingsRowIsOfferedOnlyWhenWired() throws {
+        let section = try declarationBody(
+            named: "var privacyLegal" + "Section",
+            in: try settingsSource("SettingsView+PrivacySafetySection.swift")
+        )
+        #expect(
+            section.contains("if Self.offersPrivacy" + "Settings(hasHandler: onShowPrivacySettings != nil)"),
+            "the Privacy Settings row must be guarded by its wiring"
+        )
+        #expect(SettingsView.offersPrivacySettings(hasHandler: true))
+        #expect(
+            !SettingsView.offersPrivacySettings(hasHandler: false),
+            "Settings would show a Privacy Settings row that goes nowhere"
+        )
+    }
+
+    /// Invariant 2: the toggle speaks the confirmed value, or that a change is
+    /// being saved — never the value a change in flight is aiming at.
+    @Test("the analytics toggle's spoken value is the confirmed one, or Saving while in flight")
+    func analyticsToggleNeverSpeaksTheTarget() {
+        #expect(SettingsView.analyticsConsentAccessibilityValue(confirmed: false, pending: true) == "Saving")
+        #expect(SettingsView.analyticsConsentAccessibilityValue(confirmed: true, pending: true) == "Saving")
+        #expect(SettingsView.analyticsConsentAccessibilityValue(confirmed: true, pending: false) == "On")
+        #expect(SettingsView.analyticsConsentAccessibilityValue(confirmed: false, pending: false) == "Off")
+    }
+
+    /// Invariant 4: a failed opt-out is never worded as success, and says the
+    /// device stopped while the account did not change.
+    @Test("an unsaved opt-out says the device stopped and the account was not updated")
+    func unsavedOptOutIsNeverSuccess() {
+        let optOut = SettingsView.analyticsConsentIssueMessage(.optOutNotSaved)
+        #expect(optOut.contains("stopped collecting"))
+        #expect(optOut.contains("wasn't updated"))
+        let optIn = SettingsView.analyticsConsentIssueMessage(.optInNotConfirmed)
+        #expect(optIn.contains("still off"))
+    }
+
+    @Test("SettingsView renders the signed-in Privacy section with the consent loop in every state")
+    func analyticsConsentMatrix() throws {
+        let identity = try #require(SessionIdentity(
+            subject: "render-consent", username: "r", email: nil, source: .hermeticUITest
+        ))
+        guard case let .valid(config) = AppConfig(
+            apiBaseURL: "https://api.chapterflow.test",
+            cognitoRegion: "us-east-1",
+            cognitoUserPoolID: "us-east-1_ChapterFlowTests",
+            cognitoClientID: "ChapterFlowRenderConsent1234567890",
+            cognitoDomain: "chapterflow-tests.auth.us-east-1.amazoncognito.com"
+        ).validate() else {
+            Issue.record("static test configuration must validate")
+            return
+        }
+        let suite = "test.render.consent.\(UUID().uuidString)"
+        let model = SettingsModel(
+            repository: FakeSettingsRepository(),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: suite)),
+            onSignOut: {},
+            accountContext: AccountContext(identity: identity, config: config)
+        )
+        model.analyticsConsentPendingTarget = true
+        model.analyticsConsentIssue = .optOutNotSaved
+        assertMatrix("Settings (analytics consent)") {
+            NavigationStack {
+                SettingsView(isPro: false, settingsModel: model)
+            }
+        }
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
     }
 
     @Test("SettingsView renders with the blocked-people route wired")

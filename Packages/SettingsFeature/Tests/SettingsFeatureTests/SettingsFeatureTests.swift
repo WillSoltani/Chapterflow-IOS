@@ -110,25 +110,25 @@ struct FakeSettingsRepositoryTests {
                 audioSpeed: 1.5
             )
         )
-        let settings = try await repo.getReadingSettings()
+        let settings = try await repo.getAccountSettings().reading
         #expect(settings?.defaultDepth == "hard")
         #expect(settings?.readingTone == "competitive")
         #expect(settings?.fontScale == 1.2)
         #expect(settings?.audioSpeed == 1.5)
     }
 
+    /// Re-expressed for the changed API (W1-BE-PROFILE-PREFS consumer, invariant
+    /// 30): the repository's reading-settings PATCH had no production caller and
+    /// is gone — reading settings are written through the durable journal
+    /// (`SettingsModelReadingSettingsJournalTests` pins depth and tone there). The
+    /// repository's one settings write is now the analytics opt-in, recorded and
+    /// echoed by the fake.
     @Test("records patched settings")
     func recordsPatchedSettings() async throws {
         let repo = FakeSettingsRepository()
-        let patch = UserReadingSettings(
-            defaultDepth: "easy",
-            readingTone: "gentle",
-            fontScale: 0.9,
-            audioSpeed: 1.0
-        )
-        try await repo.patchReadingSettings(patch)
-        #expect(repo.patchedSettings?.defaultDepth == "easy")
-        #expect(repo.patchedSettings?.readingTone == "gentle")
+        let echo = try await repo.patchAnalyticsParticipation(true)
+        #expect(repo.patchedAnalyticsParticipation == [true])
+        #expect(echo == .recorded(true))
     }
 
     @Test("returns stubbed export data")
@@ -157,11 +157,10 @@ struct FakeSettingsRepositoryTests {
     func throwsWhenShouldFail() async {
         let repo = FakeSettingsRepository(shouldFail: true)
         await #expect(throws: (any Error).self) {
-            try await repo.getReadingSettings()
+            try await repo.getAccountSettings()
         }
         await #expect(throws: (any Error).self) {
-            let patch = UserReadingSettings()
-            try await repo.patchReadingSettings(patch)
+            try await repo.patchAnalyticsParticipation(false)
         }
         await #expect(throws: (any Error).self) {
             try await repo.exportData()
@@ -460,8 +459,9 @@ struct SettingsModelReadingSettingsJournalTests {
         #expect(recorded.settings.readingTone == "competitive")
         #expect(recorded.settings.fontScale == 1.25)
         #expect(recorded.settings.audioSpeed == 1.5)
-        // The failing repository PATCH was never the durability path.
-        #expect(repo.patchedSettings == nil)
+        // The failing repository PATCH was never the durability path: the
+        // repository recorded no settings write at all.
+        #expect(repo.patchedAnalyticsParticipation.isEmpty)
     }
 
     @Test("the live journal appends a fresh-UUID retryable row per write and triggers a drain")
