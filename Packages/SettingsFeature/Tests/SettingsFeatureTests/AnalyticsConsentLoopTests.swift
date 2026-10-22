@@ -174,8 +174,10 @@ actor GatedSettingsClient: APIClientProtocol {
 }
 
 /// Waits (bounded) until `condition` holds. Never hangs: a condition that never
-/// comes true returns `false` after `attempts` polls.
-func eventually(attempts: Int = 200, _ condition: @Sendable () async -> Bool) async -> Bool {
+/// comes true returns `false` after `attempts` polls (30 s). The bound is wide
+/// because the package's render guards hold the main actor for seconds under
+/// `--parallel`; a passing run returns as soon as the condition holds.
+func eventually(attempts: Int = 3_000, _ condition: @Sendable () async -> Bool) async -> Bool {
     for _ in 0..<attempts {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
