@@ -248,7 +248,8 @@ extension AppError {
     public static let serviceBusyCode = "throttled"
 
     /// `true` for a 503 `throttled`: the service is busy. Reads retry after its
-    /// `Retry-After`; writes are never replayed by the client.
+    /// `Retry-After`; writes are never replayed by the client, and the parsed,
+    /// clamped wait reaches whoever retries them through ``ServiceBusyRetryAfter``.
     public var isServiceBusy: Bool {
         if case .server(Self.serviceBusyCode, _, _, nil) = self { return true }
         return false

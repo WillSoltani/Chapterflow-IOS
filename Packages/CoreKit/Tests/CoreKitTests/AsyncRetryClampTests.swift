@@ -45,8 +45,99 @@ private actor FailThenSucceed {
     }
 }
 
+/// Plays one scripted step per call: optionally records a 503 `throttled`
+/// `Retry-After` the way `APIClient` does, then throws or succeeds.
+private actor ScriptedAttempts {
+    enum Step: Sendable {
+        case fail(AppError, recordedRetryAfter: TimeInterval?)
+        case succeed
+    }
+
+    private var steps: [Step]
+    private(set) var calls = 0
+
+    init(_ steps: [Step]) { self.steps = steps }
+
+    func call() throws -> Int {
+        calls += 1
+        let step: Step = steps.isEmpty ? .succeed : steps.removeFirst()
+        switch step {
+        case .fail(let error, let retryAfter):
+            if let retryAfter { ServiceBusyRetryAfter.record(retryAfterSeconds: retryAfter) }
+            throw error
+        case .succeed:
+            return calls
+        }
+    }
+}
+
+/// The deployed 503 `throttled` (`_lib/http.ts:284-297`), as `ErrorMapper` maps it.
+private let throttled = AppError.server(
+    code: AppError.serviceBusyCode,
+    message: "The service is temporarily busy. Please retry.",
+    requestId: "req-503"
+)
+
 @Suite("Retry-After clamp")
 struct AsyncRetryClampTests {
+    @Test("a service-busy failure waits exactly the Retry-After its attempt recorded (1 s), not the backoff")
+    func serviceBusyHonoursRecordedRetryAfter() async throws {
+        let clock = RecordingClock()
+        let source = ScriptedAttempts([.fail(throttled, recordedRetryAfter: 1)])
+
+        let calls = try await withAsyncRetry(maxAttempts: 2, initialDelay: .milliseconds(300), clock: clock) {
+            try await source.call()
+        }
+
+        #expect(calls == 2)
+        #expect(clock.recordedSleeps == [.seconds(1)])
+    }
+
+    @Test("a service-busy Retry-After of 86400 waits exactly C")
+    func serviceBusyRetryAfterIsClamped() async throws {
+        let clock = RecordingClock()
+        let source = ScriptedAttempts([.fail(throttled, recordedRetryAfter: 86_400)])
+
+        _ = try await withAsyncRetry(maxAttempts: 2, initialDelay: .milliseconds(300), clock: clock) {
+            try await source.call()
+        }
+
+        #expect(clock.recordedSleeps == [RetryAfterPolicy.ceiling])
+    }
+
+    @Test("only the failing attempt's own hint counts: a hint never leaks into a later attempt or another error")
+    func serviceBusyHintIsPerAttempt() async throws {
+        let clock = RecordingClock()
+        let source = ScriptedAttempts([
+            .fail(throttled, recordedRetryAfter: 1),
+            .fail(throttled, recordedRetryAfter: nil),
+            .fail(.offline, recordedRetryAfter: 5),
+            .succeed,
+        ])
+
+        _ = try await withAsyncRetry(maxAttempts: 4, initialDelay: .milliseconds(300), clock: clock) {
+            try await source.call()
+        }
+
+        // 1 s from attempt 1's header; attempt 2 recorded none (backoff 600 ms);
+        // attempt 3 is not a service-busy failure (backoff 1.2 s).
+        #expect(clock.recordedSleeps == [.seconds(1), .milliseconds(600), .milliseconds(1_200)])
+    }
+
+    @Test("recording outside a retry scope is a no-op, and capture returns what its operation recorded")
+    func captureReturnsTheRecordedWait() async {
+        ServiceBusyRetryAfter.record(retryAfterSeconds: 1)
+        let (result, wait) = await ServiceBusyRetryAfter.capture { () throws -> Int in
+            ServiceBusyRetryAfter.record(retryAfterSeconds: 2)
+            throw throttled
+        }
+        #expect(wait == .seconds(2))
+        #expect(throws: AppError.self) { try result.get() }
+
+        let (_, none) = await ServiceBusyRetryAfter.capture { 1 }
+        #expect(none == nil)
+    }
+
     @Test("rateLimited with retryAfter 86400 sleeps exactly C on the injected clock")
     func hostileRetryAfterSleepsTheCeiling() async throws {
         let clock = RecordingClock()

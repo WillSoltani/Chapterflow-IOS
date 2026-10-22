@@ -120,16 +120,18 @@ extension APIClient {
     /// `RetryAfterPolicy.ceiling` (CLAMP, Invariant 20), within the same retry
     /// count and overall deadline as the verifier backoff; without a usable
     /// header it backs off exponentially. A write is never replayed: the
-    /// throttle may have struck after the write applied. `nil` = no retry.
+    /// throttle may have struck after the write applied, so its wait travels
+    /// with the failure to whoever retries it (`ServiceBusyRetryAfter`, read by
+    /// `withAsyncRetry` in the outbox). `nil` = no retry.
     func serviceBusyRetryState(
         after failure: APIClientRecoverableFailure,
         endpoint: Endpoint,
         failedAttempt: APIClientFailedHTTPAttempt,
         currentState: APIClientRetryState
     ) async throws -> APIClientRetryState? {
-        guard failure.error.isServiceBusy,
-              failure.response.statusCode == 503,
-              endpoint.method == .get,
+        guard failure.error.isServiceBusy, failure.response.statusCode == 503 else { return nil }
+        ServiceBusyRetryAfter.record(retryAfterSeconds: Self.retryAfter(from: failure.response))
+        guard endpoint.method == .get,
               !currentState.deadlineReached,
               currentState.backoffAttempt < maximumTransientRetryCount(
                   for: endpoint,

@@ -80,8 +80,12 @@ extension NetworkingTests {
         let clock = FakeClock()
         let (client, _) = TestFactory.client(maxRetries: 3, clock: clock)
 
+        let (result, retryDelay) = await ServiceBusyRetryAfter.capture { () async throws -> BooksResponse in
+            try await client.send(Endpoint(method: method, path: "/me/notebook", requiresAuth: true))
+        }
+        #expect(retryDelay == .seconds(1), "the failure carries the server's Retry-After: 1 to whoever retries it")
         do {
-            let _: BooksResponse = try await client.send(Endpoint(method: method, path: "/me/notebook", requiresAuth: true))
+            _ = try result.get()
             Issue.record("expected the throttled failure")
         } catch let error as AppError {
             #expect(error.isServiceBusy)
@@ -128,6 +132,32 @@ extension NetworkingTests {
         #expect(clock.recordedSleeps == [RetryAfterPolicy.ceiling])
         #expect(RetryAfterPolicy.ceiling == .seconds(60))
         #expect(StubURLProtocol.requestCount == 2)
+    }
+
+    @Test("a throttled write's Retry-After: 86400 reaches its retrier clamped to C; a missing header carries none")
+    func throttledWriteRetryDelayIsClamped() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in DeployedThrottle.stub(retryAfter: "86400") }
+        let (client, _) = TestFactory.client(maxRetries: 3, clock: FakeClock())
+
+        let (_, hostile) = await ServiceBusyRetryAfter.capture { () async throws -> BooksResponse in
+            try await client.send(Endpoint(method: .post, path: "/me/notebook", requiresAuth: true))
+        }
+        #expect(hostile == RetryAfterPolicy.ceiling)
+
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in
+            .init(
+                statusCode: 503,
+                body: TestFactory.errorEnvelope(code: "throttled", message: DeployedThrottle.message, requestId: "req-503"),
+                headers: ["Content-Type": "application/json"]
+            )
+        }
+        let (_, missing) = await ServiceBusyRetryAfter.capture { () async throws -> BooksResponse in
+            try await client.send(Endpoint(method: .post, path: "/me/notebook", requiresAuth: true))
+        }
+        #expect(missing == nil)
+        #expect(StubURLProtocol.requestCount == 1)
     }
 
     @Test(

@@ -79,3 +79,92 @@ struct SnapshotDeadlineTests {
         #expect(clock.sleeperCount == 0, "the deadline sleeper was cancelled with the race")
     }
 }
+
+// W4-SESSION-NETWORK red-team P, the outbox half (THROTTLE, Invariant 19: "the
+// outbox honours it"). The deployed 503 `throttled` (`~/cf-wt/backend-ref` @
+// ef6f6a7ee, `app/app/api/book/_lib/http.ts:284-297`):
+//   const res = bookErr(req, 503, "throttled", "The service is temporarily busy. Please retry.", undefined, requestId);
+//   res.headers.set("Retry-After", String(throttle.retryAfterSeconds));
+// with `retryAfterSeconds: 1` (`_lib/aws-retryable-error-core.ts:45, :54, :64`).
+// The real `APIClient` never replays the write; the outbox's own retry waits the
+// server's 1 s, not its 500 ms backoff.
+
+private struct ThrottleTokenProvider: TokenProviding {
+    func validToken() async throws -> String? { "token-account-a" }
+    func refresh() async throws {}
+    func stepUp() async throws {}
+    func reportSessionError(_ error: AppError) async {}
+}
+
+/// Answers the first request with the deployed 503 `throttled` and every later
+/// one with a 200, recording the injected clock's time of each request.
+private final class ThrottleOnceURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var clock: BudgetManualClock?
+    nonisolated(unsafe) private static var times: [Duration] = []
+    nonisolated(unsafe) private static var keys: [String?] = []
+
+    static func reset(clock: BudgetManualClock) {
+        lock.withLock { self.clock = clock; times = []; keys = [] }
+    }
+
+    static var requestTimes: [Duration] { lock.withLock { times } }
+    static var idempotencyKeys: [String?] { lock.withLock { keys } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let index: Int = Self.lock.withLock {
+            Self.times.append(Self.clock?.now.offset ?? .zero)
+            Self.keys.append(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            return Self.times.count - 1
+        }
+        let throttled = index == 0
+        let body = throttled
+            ? #"{"error":{"code":"throttled","message":"The service is temporarily busy. Please retry.","requestId":"req-503"}}"#
+            : "{}"
+        var headers = ["Content-Type": "application/json"]
+        if throttled { headers["Retry-After"] = "1" }
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: throttled ? 503 : 200, httpVersion: "HTTP/1.1", headerFields: headers
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+@Suite("Throttled write in the outbox", .serialized, .timeLimit(.minutes(1)))
+struct ThrottledOutboxRetryTests {
+    @Test("a write meeting 503 throttled with Retry-After: 1 is retried by the outbox after exactly 1 s, under the same idempotency key")
+    @MainActor
+    func outboxWaitsTheServersRetryAfter() async throws {
+        let (container, context) = try makeBudgetContext()
+        insertBudgetCursor(id: "throttled-row", bookID: "book-1", createdAt: Date(timeIntervalSince1970: 1_000), in: context)
+        try context.save()
+        let clock = BudgetManualClock()
+        ThrottleOnceURLProtocol.reset(clock: clock)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ThrottleOnceURLProtocol.self]
+        let client = APIClient(
+            baseURL: try #require(URL(string: "https://api.chapterflow.test/app/api")),
+            tokenProvider: ThrottleTokenProvider(),
+            session: URLSession(configuration: configuration),
+            maxRetries: 3,
+            retryBaseDelay: .milliseconds(300)
+        )
+        let engine = SyncEngine(apiClient: client, container: container, clock: clock)
+
+        await driveToCompletion(clock: clock) {
+            await engine.drainAndWait(userId: "account-a")
+        }
+
+        #expect(ThrottleOnceURLProtocol.requestTimes == [.zero, .seconds(1)],
+                "one request per outbox attempt, the second exactly the server's Retry-After later")
+        #expect(ThrottleOnceURLProtocol.idempotencyKeys == ["throttled-row", "throttled-row"])
+        #expect(fetchBudgetRow("throttled-row", from: context) == nil, "applied and removed")
+    }
+}
