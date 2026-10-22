@@ -107,7 +107,7 @@ extension SettingsView {
             """)
         case .optOutNotSaved:
             return String(localized: """
-            This device stopped collecting usage analytics, but your ChapterFlow account setting             wasn't updated.
+            This device stopped collecting usage analytics, but your ChapterFlow account setting wasn't updated.
             """)
         }
     }
