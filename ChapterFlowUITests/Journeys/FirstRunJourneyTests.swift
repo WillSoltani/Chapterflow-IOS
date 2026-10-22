@@ -128,6 +128,29 @@ final class FirstRunJourneyTests: JourneyTestCase {
             Self.declaredTapBudget,
             "first run to shelf must cost at most N = \(Self.declaredTapBudget) taps; spent \(taps)"
         )
+
+        // ── After the shelf: the one analytics prompt (OD-15) ────────────────
+        // Onboarding completed in THIS session and the account has no analytics
+        // decision (fresh install; the hermetic settings stub carries no
+        // `privacy.analyticsParticipation`), so the prompt appears once, after
+        // the shelf. It is outside the onboarding-to-shelf budget above, which is
+        // asserted first and unchanged. "Not Now" records the answer and sends
+        // nothing.
+        let consentPrompt = app.descendants(matching: .any)["analytics-consent-prompt"]
+        XCTAssertTrue(
+            robot.waitUntil("the analytics consent prompt after onboarding", timeout: 30) {
+                consentPrompt.exists
+            },
+            "the one post-onboarding analytics prompt must appear after the shelf "
+                + "(on a reused install an earlier run's answer suppresses it: uninstall first)"
+        )
+        robot.tap(app.buttons["analytics-consent-not-now"], "the analytics prompt's Not Now")
+        XCTAssertTrue(
+            robot.waitUntil("the analytics consent prompt to close", timeout: 15) {
+                !consentPrompt.exists
+            },
+            "Not Now must close the prompt"
+        )
     }
 
     /// Interrupting the flow mid-way resumes it, rather than restarting it.

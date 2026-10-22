@@ -65,9 +65,14 @@ struct AccountAnalyticsGraphSeamTests {
     /// reaches the graph's live analytics facade. Dropping that hand-off makes
     /// `SettingsModel` fall back to its no-op default and the granted event is
     /// never collected.
+    ///
+    /// OD-15 (W4-SETTINGS-ANALYTICS): an opt-in is granted only once the server
+    /// echoes `settings.privacy.analyticsParticipation == true`, so the graph is
+    /// built over a URL session whose server confirms the PATCH. Every assertion
+    /// below is the one this test always made.
     @Test("the Settings consent toggle reaches the live analytics facade")
     func settingsToggleReachesFacade() async throws {
-        let graph = try await makeProductionGraph()
+        let graph = try await makeSeamProductionGraph(session: ConsentEchoServer.session(), bearerIdToken: true)
         // The exact production seam: the initializer that must forward
         // `graph.privacyService` into `SettingsModel`.
         let owner = SessionFeatureModels(
@@ -164,7 +169,10 @@ struct DurableSafetyGraphSeamTests {
 // MARK: - Shared production graph
 
 @MainActor
-private func makeSeamProductionGraph() async throws -> SessionPrivateGraph {
+private func makeSeamProductionGraph(
+    session urlSession: URLSession = URLSession(configuration: .ephemeral),
+    bearerIdToken: Bool = false
+) async throws -> SessionPrivateGraph {
     let config = makeTestValidatedConfig()
     // Unique subject → unique storageNamespace → fresh durable analytics
     // disk queue and consent store on every run (no cross-run contamination).
@@ -177,7 +185,10 @@ private func makeSeamProductionGraph() async throws -> SessionPrivateGraph {
     ))
     let session = SessionManager(
         tokenStore: InMemoryTokenStore(tokens: StoredTokens(
-            idToken: "id-\(subject)",
+            // The live stack sends the id token as the bearer only when its `sub`
+            // is the scope's account; a test that needs a request to leave asks
+            // for an unsigned JWT that says so.
+            idToken: bearerIdToken ? unsignedBearer(subject: subject) : "id-\(subject)",
             accessToken: "access-\(subject)",
             refreshToken: "refresh-\(subject)",
             expiresAt: Date().addingTimeInterval(3_600)
@@ -189,7 +200,7 @@ private func makeSeamProductionGraph() async throws -> SessionPrivateGraph {
         config: config,
         apiClientFactory: LiveAPIClientFactory(
             config: config.value,
-            session: URLSession(configuration: .ephemeral),
+            session: urlSession,
             observer: NoopAPIClientObserver()
         ),
         session: session,
@@ -203,4 +214,79 @@ private func makeSeamProductionGraph() async throws -> SessionPrivateGraph {
     let context = AccountContext(identity: identity, config: config)
     let scope = try await factory.make(context: context)
     return try #require(scope.graph)
+}
+
+/// An unsigned JWT whose `sub` is `subject` (the `SocialSurfacesCompositionTests` pattern).
+private func unsignedBearer(subject: String) -> String {
+    func encoded(_ json: String) -> String {
+        Data(json.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+    return encoded(#"{"alg":"none","typ":"JWT"}"#) + "."
+        + encoded(#"{"sub":"\#(subject)","name":"Reader"}"#) + ".unsigned"
+}
+
+// MARK: - A server that confirms the analytics opt-in
+
+/// Answers `PATCH /book/me/settings` the way the deployed route does
+/// (`me/settings/route.ts:171-174`: the merged document comes back), echoing the
+/// `privacy.analyticsParticipation` it was sent. Every other request is a 404
+/// envelope, so nothing else in the graph can appear to succeed through it.
+private final class ConsentEchoServer: URLProtocol, @unchecked Sendable {
+    // `@unchecked`: instances are created and driven by the URL loading system
+    // and hold no state of their own.
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ConsentEchoServer.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let (status, body) = Self.answer(method: request.httpMethod ?? "GET", path: url.path, body: Self.body(of: request))
+        if let response = HTTPURLResponse(
+            url: url, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        ) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        }
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func answer(method: String, path: String, body: Data?) -> (Int, Data) {
+        let notFound = (404, Data(#"{"error":{"code":"not_found","message":"Not found.","requestId":"seam"}}"#.utf8))
+        guard method == "PATCH", path.hasSuffix("/book/me/settings"),
+              let object = body.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+              let settings = object["settings"] as? [String: Any],
+              let privacy = settings["privacy"] as? [String: Any],
+              let participates = privacy["analyticsParticipation"] as? Bool
+        else { return notFound }
+        let echo = #"{"settings":{"privacy":{"analyticsParticipation":\#(participates)}},"updatedAt":"2026-10-22T00:00:00.000Z"}"#
+        return (200, Data(echo.utf8))
+    }
+
+    /// The request body, which URLSession may hand over as a stream.
+    private static func body(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            guard read > 0 else { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
 }
