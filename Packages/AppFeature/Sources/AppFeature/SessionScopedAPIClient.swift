@@ -28,10 +28,33 @@ struct AccountBoundSessionTokenProvider: TokenProviding {
         try await authorizeCompletion(ticket)
     }
 
+    /// Forwarded, not defaulted (STAGGER, W4-SESSION-NETWORK Invariant 13): the
+    /// protocol default refreshes unconditionally, so a provider that left this
+    /// out would turn every staggered `401` for one token into its own Cognito
+    /// refresh. Bound to this scope's account like every other operation.
+    @discardableResult
+    func refresh(replacing rejectedToken: String) async throws -> String {
+        let ticket = try await authorizeStart()
+        let token = try await session.refresh(forAccountID: context.accountID, replacing: rejectedToken)
+        try await authorizeCompletion(ticket)
+        return token
+    }
+
     func stepUp() async throws {
         let ticket = try await authorizeStart()
         try await session.stepUp(forAccountID: context.accountID)
         try await authorizeCompletion(ticket)
+    }
+
+    /// Forwarded, not defaulted (RECONNECT, Invariant 18): the protocol default
+    /// is a no-op, which left "Reconnecting…" up until a refresh happened to
+    /// succeed. Delivered only while this scope is live and its account is
+    /// current; `SessionManager` then applies it only for the account the
+    /// accepted token names, so a late success for A never changes B.
+    func authenticatedRequestSucceeded(with token: String) async {
+        guard let ticket = try? await authorizeStart() else { return }
+        await session.authenticatedRequestSucceeded(with: token)
+        _ = try? await authorizeCompletion(ticket)
     }
 
     func reportSessionError(_ error: AppError) async {

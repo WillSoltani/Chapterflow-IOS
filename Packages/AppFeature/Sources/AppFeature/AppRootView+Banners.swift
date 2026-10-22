@@ -1,5 +1,102 @@
-import SwiftUI
+import AuthKit
 import DesignSystem
+import SwiftUI
+
+// MARK: - Session status indicator
+
+/// The one non-blocking shell indicator for the signed-in session's health
+/// (W4-SESSION-NETWORK Invariants 4 and 18). At most one shows at a time.
+enum SessionStatusIndicator: Equatable {
+    /// The session was restored from local evidence while ChapterFlow could
+    /// not be reached, and nothing has verified it yet. Says "offline", never
+    /// "Reconnecting…".
+    case offline
+    /// The server's sign-in verifier was unavailable (503
+    /// `verifier_unavailable`); clears on the next authenticated success.
+    case reconnecting
+
+    /// A local-evidence session always reads as offline, even while a verifier
+    /// outage is also recorded; a verified session shows nothing.
+    static func resolve(authState: AuthState, isRestoredFromLocalEvidence: Bool) -> SessionStatusIndicator? {
+        switch authState {
+        case .signedIn, .reauthRequired, .reconnecting:
+            if isRestoredFromLocalEvidence { return .offline }
+            return authState == .reconnecting ? .reconnecting : nil
+        case .unknown, .signedOut:
+            return nil
+        }
+    }
+
+    @MainActor
+    init?(session: SessionManager) {
+        guard let indicator = Self.resolve(
+            authState: session.authState,
+            isRestoredFromLocalEvidence: session.isRestoredFromLocalEvidence
+        ) else { return nil }
+        self = indicator
+    }
+}
+
+/// Mounts whichever ``SessionStatusIndicator`` applies over the tab shell.
+struct SessionStatusOverlay: View {
+    let session: SessionManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let indicator = SessionStatusIndicator(session: session)
+        Group {
+            switch indicator {
+            case .offline?:
+                OfflineSessionBanner()
+            case .reconnecting?:
+                ReconnectingBanner()
+            case nil:
+                EmptyView()
+            }
+        }
+        .animation(reduceMotion ? nil : .spring, value: indicator)
+    }
+}
+
+// MARK: - Offline banner
+
+/// The copy of the local-evidence indicator. It claims only what is true
+/// offline: the books shown are the ones saved on this device.
+enum OfflineSessionContent {
+    static let message: LocalizedStringResource = "You're offline. Showing saved books."
+}
+
+/// A floating pill shown while the session rests on local evidence.
+struct OfflineSessionBanner: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: "wifi.slash")
+                .font(.cfCaption.weight(.semibold))
+                .accessibilityHidden(true)
+            Text(OfflineSessionContent.message).font(.cfFootnote)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, .cfSpacing16)
+        .padding(.vertical, .cfSpacing8)
+        .background(bannerBackground, in: Capsule())
+        .padding(.top, .cfSpacing8)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(OfflineSessionContent.message))
+    }
+
+    private var bannerBackground: some ShapeStyle {
+        reduceTransparency
+            ? AnyShapeStyle(Color.cfSecondaryBackground)
+            : AnyShapeStyle(.regularMaterial)
+    }
+}
+
+#Preview("Offline banner") {
+    OfflineSessionBanner()
+}
 
 // MARK: - Reconnecting banner
 
