@@ -266,7 +266,7 @@ struct PairDetailProfileEntryTests {
     private func pair(_ status: PairStatus, partnerId: String = "u-inviter") -> ReadingPair {
         ReadingPair(
             partnerId: partnerId, partnerDisplayName: "Ada", partnerAvatarUrl: nil,
-            partnerAvatarEmoji: nil, partnerCurrentStreak: nil, status: status, pairedAt: nil
+            partnerCurrentStreak: nil, status: status, pairedAt: nil
         )
     }
 

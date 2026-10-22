@@ -254,7 +254,6 @@ public struct PairDetailView: View {
         VStack(spacing: .cfSpacing12) {
             AvatarView(
                 avatarUrl: currentPair.partnerAvatarUrl,
-                avatarEmoji: currentPair.partnerAvatarEmoji,
                 initials: currentPair.initials,
                 equippedFrame: nil,
                 size: 84

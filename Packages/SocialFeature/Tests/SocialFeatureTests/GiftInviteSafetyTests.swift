@@ -46,7 +46,6 @@ struct AcceptedPartnerSafetyTests {
             partnerId: "partner-anon",
             partnerDisplayName: nil,
             partnerAvatarUrl: nil,
-            partnerAvatarEmoji: nil,
             partnerCurrentStreak: 0,
             status: .active,
             pairedAt: nil

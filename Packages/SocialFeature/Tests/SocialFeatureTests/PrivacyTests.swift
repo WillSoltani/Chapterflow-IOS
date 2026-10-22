@@ -15,21 +15,13 @@ struct PrivacySettingsTests {
         let settings = PrivacySettings.default
         #expect(!settings.showStreak)
         #expect(!settings.showBooksFinished)
-        #expect(!settings.showProgress)
-        #expect(settings.useDisplayName)       // display name = privacy-respecting
-        #expect(!settings.leaderboardOptIn)
-        #expect(!settings.discoverabilityOptIn)
     }
 
     @Test("PrivacySettings encodes and decodes round-trip")
     func codableRoundTrip() throws {
         let original = PrivacySettings(
             showStreak: true,
-            showBooksFinished: false,
-            showProgress: true,
-            useDisplayName: true,
-            leaderboardOptIn: false,
-            discoverabilityOptIn: true
+            showBooksFinished: false
         )
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(PrivacySettings.self, from: data)
@@ -59,7 +51,6 @@ struct PublicProfileVisibilityTests {
             userId: "u1",
             displayName: "Test Partner",
             avatarUrl: nil,
-            avatarEmoji: nil,
             tier: .analyst,
             currentStreak: streak,
             booksFinished: books,

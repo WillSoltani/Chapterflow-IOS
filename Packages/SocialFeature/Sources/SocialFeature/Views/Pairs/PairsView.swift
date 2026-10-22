@@ -255,7 +255,6 @@ public struct PairsView: View {
             HStack(spacing: .cfSpacing12) {
                 AvatarView(
                     avatarUrl: pair.partnerAvatarUrl,
-                    avatarEmoji: pair.partnerAvatarEmoji,
                     initials: pair.initials,
                     equippedFrame: nil,
                     size: 44

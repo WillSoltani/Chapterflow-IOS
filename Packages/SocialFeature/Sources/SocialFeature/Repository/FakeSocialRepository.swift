@@ -162,7 +162,6 @@ public actor FakeSocialRepository: SocialRepository {
             userId: profile.userId,
             displayName: displayName,
             avatarUrl: profile.avatarUrl,
-            avatarEmoji: profile.avatarEmoji,
             equippedFrame: profile.equippedFrame,
             equippedTheme: profile.equippedTheme,
             joinedAt: profile.joinedAt

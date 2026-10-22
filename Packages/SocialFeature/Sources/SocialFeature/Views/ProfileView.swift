@@ -165,7 +165,6 @@ public struct ProfileView: View {
         VStack(spacing: .cfSpacing12) {
             AvatarView(
                 avatarUrl: profile.avatarUrl,
-                avatarEmoji: profile.avatarEmoji,
                 initials: profile.initials,
                 equippedFrame: profile.equippedFrame,
                 size: 84

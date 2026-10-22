@@ -143,7 +143,6 @@ private func profileWithCosmetics(_ base: PublicProfile) -> PublicProfile {
         userId: base.userId,
         displayName: base.displayName,
         avatarUrl: "https://example.invalid/avatar.png",
-        avatarEmoji: "🦊",
         tier: base.tier,
         currentStreak: base.currentStreak,
         booksFinished: base.booksFinished,
@@ -179,15 +178,14 @@ struct PublicProfileRenderGuardTests {
 
         let shown = PublicProfile(
             userId: hidden.userId, displayName: hidden.displayName, avatarUrl: nil,
-            avatarEmoji: nil, tier: hidden.tier, currentStreak: 5, booksFinished: 2,
+            tier: hidden.tier, currentStreak: 5, booksFinished: 2,
             equippedFrame: nil, equippedTheme: nil, badgeCount: 3, joinedAt: nil
         )
         #expect(
             PublicProfileView.figures(for: shown, honoring: nil).map(\.value) == ["5", "2", "3"]
         )
         let ownerHidesBoth = PrivacySettings(
-            showStreak: false, showBooksFinished: false, showProgress: false,
-            useDisplayName: true, leaderboardOptIn: false, discoverabilityOptIn: false
+            showStreak: false, showBooksFinished: false
         )
         #expect(
             PublicProfileView.figures(for: shown, honoring: ownerHidesBoth).map(\.label) == ["Badges"]

@@ -9,8 +9,6 @@ public struct OwnProfile: Codable, Sendable, Equatable {
     public let userId: String
     public let displayName: String?
     public let avatarUrl: String?
-    /// An emoji chosen as the user's avatar (e.g. "📚"). Takes precedence over initials.
-    public let avatarEmoji: String?
     public let equippedFrame: CosmeticItem?
     public let equippedTheme: CosmeticItem?
     /// ISO-8601 timestamp when the account was created.
@@ -20,7 +18,6 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         userId: String,
         displayName: String?,
         avatarUrl: String?,
-        avatarEmoji: String?,
         equippedFrame: CosmeticItem? = nil,
         equippedTheme: CosmeticItem? = nil,
         joinedAt: String? = nil
@@ -28,13 +25,13 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         self.userId = userId
         self.displayName = displayName
         self.avatarUrl = avatarUrl
-        self.avatarEmoji = avatarEmoji
         self.equippedFrame = equippedFrame
         self.equippedTheme = equippedTheme
         self.joinedAt = joinedAt
     }
 
-    /// Two-letter initials derived from the display name, used as the avatar fallback.
+    /// Two-letter initials derived from the display name: the avatar (OD-30).
+    /// `"?"` is the one neutral placeholder when there is no name.
     public var initials: String {
         guard let name = displayName, !name.isEmpty else { return "?" }
         let parts = name.split(separator: " ").prefix(2)
@@ -43,10 +40,11 @@ public struct OwnProfile: Codable, Sendable, Equatable {
 
     // MARK: - Wire-shape tolerance (contract reconciliation)
     // Only `userId` is required. Stat keys in a body are ignored: a figure is
-    // stated only from its own route, never from this one.
+    // stated only from its own route, never from this one. The emoji-avatar key
+    // the deployed body may carry is ignored too: OD-30 draws initials.
 
     private enum WireKeys: String, CodingKey {
-        case userId, displayName, avatarUrl, avatarEmoji
+        case userId, displayName, avatarUrl
         case equippedFrame, equippedTheme, joinedAt
     }
 
@@ -55,7 +53,6 @@ public struct OwnProfile: Codable, Sendable, Equatable {
         userId = try c.decodeRequiredFirst(String.self, keys: [.userId])
         displayName = c.decodeFirst(String.self, keys: [.displayName])
         avatarUrl = c.decodeFirst(String.self, keys: [.avatarUrl])
-        avatarEmoji = c.decodeFirst(String.self, keys: [.avatarEmoji])
         equippedFrame = c.decodeFirst(CosmeticItem.self, keys: [.equippedFrame])
         equippedTheme = c.decodeFirst(CosmeticItem.self, keys: [.equippedTheme])
         joinedAt = c.decodeFirst(String.self, keys: [.joinedAt])
@@ -85,7 +82,7 @@ public struct OwnProfileResponse: Codable, Sendable {
 
     private enum WireKeys: String, CodingKey { case profile, identity }
     private enum IdentityK: String, CodingKey { case sub, displayName }
-    private enum SettingsK: String, CodingKey { case displayName, avatarEmoji, avatarUrl }
+    private enum SettingsK: String, CodingKey { case displayName, avatarUrl }
 
     public init(from decoder: any Decoder) throws {
         let root = try decoder.container(keyedBy: WireKeys.self)
@@ -107,9 +104,6 @@ public struct OwnProfileResponse: Codable, Sendable {
             displayName: settingsName ?? identityName,
             avatarUrl: settings.flatMap {
                 ((try? $0.decodeIfPresent(String.self, forKey: .avatarUrl)) ?? nil)
-            },
-            avatarEmoji: settings.flatMap {
-                ((try? $0.decodeIfPresent(String.self, forKey: .avatarEmoji)) ?? nil)
             }
         )
     }
@@ -187,7 +181,7 @@ struct OwnProfilePatchResponse: Decodable, Sendable {
 ///
 /// `privacy` is an allowed settings key (`me/settings/route.ts:23-38`) and the
 /// route deep-merges it (`mergeSettings`, `:64-79`), so the reader's other
-/// privacy settings are untouched. The top-level `displayName`, `avatarEmoji`
+/// privacy settings are untouched. The top-level `displayName`, emoji avatar
 /// and `privacySettings` this type used to send are rejected by that route as
 /// unknown keys (`:110-120`); no other key is ever sent (CL-005 iOS half,
 /// invariants 22-23).
