@@ -65,3 +65,16 @@ extension View {
         modifier(AppAppearanceModifier(store: store))
     }
 }
+
+// MARK: - Export leftovers, once per launch (CR2-…-12, invariant 23)
+
+extension View {
+    /// Starts the once-per-launch sweep of data-export files any account left
+    /// behind when the process ended before a share sheet closed. Mounted once,
+    /// on the ready root in `ConfiguredAppRootView`, so it runs at every launch
+    /// that reaches the app, whichever account (or none) is signed in. The sweep
+    /// runs off the main actor and keeps any file this launch writes.
+    func exportLeftoverSweep(_ sweep: SettingsExportLaunchSweep = .shared) -> some View {
+        task { sweep.startOnce() }
+    }
+}

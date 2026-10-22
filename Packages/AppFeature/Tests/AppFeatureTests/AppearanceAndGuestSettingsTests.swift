@@ -1,3 +1,4 @@
+import AuthKit
 import Foundation
 import Observation
 import SwiftUI
@@ -178,6 +179,63 @@ struct AppearanceAndGuestSettingsTests {
 
         // The steps are the reader panel's own, so a choice here shows selected there.
         #expect(ReaderLineSpacingChoice.allCases.map(\.rawValue) == LineSpacingOption.allCases.map(\.value))
+    }
+
+    // MARK: Export leftovers (CR2-…-12, invariant 23)
+
+    @Test("the ready root starts the once-per-launch export sweep, whoever is signed in")
+    func readyRootStartsTheExportLeftoverSweep() throws {
+        let lines = try appFeatureSource("ConfiguredAppRootView.swift")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("//") }
+        let readyCase = try #require(lines.firstIndex { $0.hasPrefix("case .ready(") })
+        let mount = lines[readyCase + 1]
+        #expect(mount.hasPrefix("AppRootView(model: model)"))
+        // On the root itself, not inside a signed-in branch: it runs for a
+        // guest, a signed-out launch and every account alike.
+        #expect(mount.contains(".exportLeftover" + "Sweep()"), "the ready root no longer sweeps leftover exports")
+
+        let modifier = try appFeatureSource("AppRootView+Appearance.swift")
+        let body = try sourceDeclarationBody(named: "func exportLeftoverSweep(", in: modifier)
+        #expect(body.contains("sweep.startOnce()"))
+        #expect(modifier.contains("_ sweep: SettingsExportLaunchSweep = .shared"))
+    }
+
+    @Test("ending the session scope releases its Settings model, which removes an unclosed export")
+    func sessionScopeEndReleasesTheSettingsModel() async throws {
+        let identity = try #require(SessionIdentity(
+            subject: "export-scope-account",
+            username: "Reader",
+            email: nil,
+            source: .cognitoUserPool
+        ))
+        let session = SessionManager(
+            tokenStore: InMemoryTokenStore(tokens: StoredTokens(
+                idToken: "id-export",
+                accessToken: "access-export",
+                refreshToken: "refresh-export",
+                expiresAt: Date().addingTimeInterval(3_600)
+            )),
+            refresher: StubTokenRefresher(),
+            hermeticIdentity: identity,
+            hermeticSignOut: { true }
+        )
+        let model = makeTestAppModel(
+            session: session,
+            scopeBuilder: { SessionScope(context: $0) },
+            sessionFeatureModelsBuilder: { scope, model in makeTestSessionFeatureModels(scope: scope, model: model) }
+        )
+        await model.reconcileCurrentSession()
+        weak let settings = model.activeSessionFeatureModels?.settings
+        #expect(settings != nil)
+
+        await model.signOut()
+
+        // `SettingsModel.deinit` is what removes the export
+        // (`SettingsExportLifecycleTests.exportIsRemovedWhenTheSessionScopeEnds`);
+        // this pins that the scope's end actually reaches it.
+        #expect(settings == nil, "the ended scope's Settings model is still alive, so its export stays on disk")
     }
 
     // MARK: - Source helpers

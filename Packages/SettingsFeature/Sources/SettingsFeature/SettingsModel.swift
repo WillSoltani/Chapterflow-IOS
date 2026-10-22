@@ -84,7 +84,7 @@ public final class SettingsModel {
 
     /// The export written to disk and ready to share, or `nil`. Set only once
     /// the bytes are in the file; cleared, and the file removed, when the share
-    /// sheet closes.
+    /// sheet closes (or when this model is released with its session scope).
     public internal(set) var exportFile: SettingsExportFile?
 
     /// Why the last export could not be shared, rendered in the Data section.
@@ -94,6 +94,10 @@ public final class SettingsModel {
     /// (`<root>/<storage namespace>/Export`). `nil` resolves the production
     /// root; tests pass a temporary one.
     @ObservationIgnored let exportAccountsRoot: URL?
+
+    /// The export file this model wrote and has not removed yet; removed when
+    /// the model goes away with its session scope.
+    @ObservationIgnored let exportCustody = SettingsExportCustody()
 
     // MARK: - Danger zone
 
@@ -219,13 +223,18 @@ public final class SettingsModel {
         self.aiProcessingConsentGranted = aiProcessingConsent.isGranted(forAccount: accountContext.storageNamespace)
         self.exportAccountsRoot = exportAccountsRoot
         Self.purgeLegacyAppLockPreference()
-        // An export a closed share sheet did not get to remove (the process
-        // ended first) goes when this account's next session starts: the
-        // composition root builds this model once per signed-in session scope.
-        SettingsExportStore.removeLeftovers(
-            accountsRoot: exportAccountsRoot,
-            namespace: accountContext.storageNamespace
-        )
+        // An export a closed share sheet did not get to remove goes when this
+        // model is released (below), and one the process did not live to remove
+        // goes at the next launch (`SettingsExportLaunchSweep`, off the main
+        // actor). Building the model reads no directory.
+    }
+
+    /// The session scope that owns this model ended (the composition root
+    /// builds one per signed-in scope and releases it at teardown): an export
+    /// this account wrote and nobody closed is removed now, not left on disk
+    /// until a later launch.
+    deinit {
+        exportCustody.removeHeld()
     }
 
     // MARK: - Lifecycle

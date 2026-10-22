@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UniformTypeIdentifiers
 import CoreKit
 
@@ -12,9 +13,12 @@ import CoreKit
 //
 // The export is the account's personal data. It is written with complete file
 // protection under this account's own directory, never to a shared temporary
-// path, and removed when the share sheet closes (or, if the process ends first,
-// when this account's next session starts). Neither its bytes nor its path is
-// logged.
+// path, and removed when the share sheet closes. If that never happens, it goes
+// when this account's session scope ends (the model that wrote it is released,
+// `SettingsModel.deinit`), and a file the process did not live to remove goes
+// at the next launch, whichever account (or none) is signed in then
+// (`SettingsExportLaunchSweep`, started once from the ready root). Neither its
+// bytes nor its path is logged.
 
 /// An export written to disk and ready to share.
 public struct SettingsExportFile: Identifiable, Equatable, Sendable {
@@ -162,17 +166,127 @@ enum SettingsExportStore {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Removes the export files left in this account's export directory.
-    /// Touches nothing but `<root>/<namespace>/Export/chapterflow-export-*.json`,
-    /// and reads one directory: it runs on the main actor when a session starts.
-    static func removeLeftovers(accountsRoot: URL?, namespace: String) {
-        guard let root = accountsRoot ?? productionAccountsRoot(),
-              let directory = directory(accountsRoot: root, namespace: namespace),
-              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        else { return }
-        for file in files where file.lastPathComponent.hasPrefix(filenamePrefix) && file.pathExtension == "json" {
-            remove(file)
+    /// Removes the export files any account left behind: every
+    /// `<root>/<namespace>/Export/chapterflow-export-*.json` last written before
+    /// `cutoff`. A file this launch wrote (on or after `cutoff`) is kept, so the
+    /// sweep never pulls a file out from under an open share sheet. A file whose
+    /// date cannot be read is of unknown age and is removed: it is personal data
+    /// nobody is known to be sharing. Touches nothing else, and does file I/O
+    /// across every account directory, so it never runs on the main actor
+    /// (`SettingsExportLaunchSweep`). Returns how many files it removed.
+    @discardableResult
+    static func removeLeftovers(accountsRoot: URL?, writtenBefore cutoff: Date) -> Int {
+        guard let root = accountsRoot ?? productionAccountsRoot() else { return 0 }
+        let manager = FileManager.default
+        guard let accounts = try? manager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil,
+            options: .skipsHiddenFiles
+        ) else { return 0 }
+        var removed = 0
+        for account in accounts {
+            guard let directory = directory(accountsRoot: root, namespace: account.lastPathComponent),
+                  let files = try? manager.contentsOfDirectory(
+                      at: directory,
+                      includingPropertiesForKeys: [.contentModificationDateKey],
+                      options: .skipsHiddenFiles
+                  ) else { continue }
+            for file in files where file.lastPathComponent.hasPrefix(filenamePrefix) && file.pathExtension == "json" {
+                let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                if let written, written >= cutoff { continue }
+                if (try? manager.removeItem(at: file)) != nil { removed += 1 }
+            }
         }
+        return removed
+    }
+}
+
+// MARK: - Export custody
+
+/// The export file a `SettingsModel` wrote and has not removed yet. Held outside
+/// the main actor so the model's `deinit` (its session scope ending) can remove
+/// it.
+final class SettingsExportCustody: Sendable {
+    private let held = OSAllocatedUnfairLock<URL?>(initialState: nil)
+
+    /// Takes custody of `url`. A different file still held (an earlier day's
+    /// export nobody closed) is removed: it is no longer offered.
+    func hold(_ url: URL) {
+        let previous = held.withLock { held -> URL? in
+            defer { held = url }
+            return held == url ? nil : held
+        }
+        if let previous { SettingsExportStore.remove(previous) }
+    }
+
+    /// Gives `url` up: its share sheet closed and the caller removes it.
+    func release(_ url: URL) {
+        held.withLock { held in
+            if held == url { held = nil }
+        }
+    }
+
+    /// Removes the held file, if any. Called when the owning model goes away.
+    func removeHeld() {
+        if let url = held.withLock({ held -> URL? in defer { held = nil }; return held }) {
+            SettingsExportStore.remove(url)
+        }
+    }
+
+    var heldURL: URL? { held.withLock { $0 } }
+}
+
+// MARK: - Next-launch sweep
+
+/// Removes, once per launch and off the main actor, the export files any
+/// account left behind when the process ended before a share sheet closed.
+///
+/// The ready root starts ``shared`` (`exportLeftoverSweep()` in AppFeature), so
+/// it runs at every launch that reaches the app, whichever account (or none) is
+/// signed in: ordinary sign-out keeps account namespaces on disk, so a sweep
+/// tied to one account's next session could leave a file indefinitely.
+public final class SettingsExportLaunchSweep: Sendable {
+
+    /// The process's sweep, over the production accounts root.
+    public static let shared = SettingsExportLaunchSweep()
+
+    private let accountsRoot: URL?
+    private let started = OSAllocatedUnfairLock(initialState: false)
+
+    init(accountsRoot: URL? = nil) {
+        self.accountsRoot = accountsRoot
+    }
+
+    /// Starts the sweep the first time it is called and returns its task; every
+    /// later call in this process returns `nil` and sweeps nothing. Files
+    /// written from now on are this launch's and are kept.
+    @discardableResult
+    public func startOnce() -> Task<Int, Never>? {
+        start(cutoff: Date(), onMainThread: nil)
+    }
+
+    /// `onMainThread` reports, from inside the sweep, whether it ran on the main
+    /// thread (tests pin that it never does).
+    func start(cutoff: Date, onMainThread: (@Sendable (Bool) -> Void)?) -> Task<Int, Never>? {
+        let first = started.withLock { started -> Bool in
+            defer { started = true }
+            return !started
+        }
+        guard first else { return nil }
+        let root = accountsRoot
+        return Task.detached(priority: .utility) {
+            Self.sweep(accountsRoot: root, cutoff: cutoff, onMainThread: onMainThread)
+        }
+    }
+
+    /// The sweep's synchronous body, run inside the detached task.
+    private static func sweep(
+        accountsRoot: URL?,
+        cutoff: Date,
+        onMainThread: (@Sendable (Bool) -> Void)?
+    ) -> Int {
+        onMainThread?(Thread.isMainThread)
+        return SettingsExportStore.removeLeftovers(accountsRoot: accountsRoot, writtenBefore: cutoff)
     }
 }
 
@@ -205,6 +319,7 @@ extension SettingsModel {
             }.value
             do {
                 try workPermit.commit(ticket) {
+                    exportCustody.hold(url)
                     exportFile = SettingsExportFile(url: url)
                 }
             } catch {
@@ -224,6 +339,7 @@ extension SettingsModel {
     public func exportShareDidClose() {
         guard let file = exportFile else { return }
         exportFile = nil
+        exportCustody.release(file.url)
         SettingsExportStore.remove(file.url)
     }
 }

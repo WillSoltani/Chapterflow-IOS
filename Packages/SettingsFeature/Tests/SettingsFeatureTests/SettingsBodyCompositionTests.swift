@@ -1,4 +1,6 @@
 import Foundation
+import os
+import Persistence
 import Testing
 @testable import SettingsFeature
 
@@ -196,4 +198,110 @@ func declarationBody(named: String, in source: String) throws -> String {
         index = source.index(after: index)
     }
     throw MissingSourceRegion(what: "the end of `\(named)`")
+}
+
+// MARK: - Export file lifecycle (CR2-…-12, invariant 23)
+
+/// The export file is personal data: it goes when the share sheet closes
+/// (`SettingsSurfaceTests.exportFileIsRemovedAfterSharing`), when the session
+/// scope that wrote it ends, and, if the process ended first, at the next
+/// launch whichever account (or none) is signed in. Every test uses its own
+/// temporary accounts root, never the host's production one.
+@MainActor
+@Suite("Settings — export file lifecycle")
+struct SettingsExportLifecycleTests {
+
+    private func temporaryRoot() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "settings-export-life-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    private func makeExportModel(_ root: URL) throws -> SettingsModel {
+        SettingsModel(
+            repository: FakeSettingsRepository(),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: "test.settings.export.\(UUID().uuidString)")),
+            onSignOut: {},
+            accountContext: try makeDeletionAccountContext(accountID: "settings-export-life-account"),
+            exportAccountsRoot: root
+        )
+    }
+
+    /// Writes `<root>/<namespace>/<directory>/<name>` last modified at `written`.
+    private func plantExport(
+        _ root: URL,
+        namespace: String,
+        directory: String = SettingsExportStore.directoryName,
+        name: String = "chapterflow-export-2026-01-01.json",
+        written: Date
+    ) throws -> URL {
+        let folder = root.appending(path: namespace, directoryHint: .isDirectory)
+            .appending(path: directory, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: name, directoryHint: .notDirectory)
+        try Data("{}".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: url.path)
+        return url
+    }
+
+    @Test("leftover exports go at the next launch, for every account, with nobody signed in")
+    func leftoverExportsGoAtTheNextLaunchWhoeverIsSignedIn() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let launch = Date()
+        let earlier = launch.addingTimeInterval(-3_600)
+        // Two accounts' leftovers from an earlier launch. Neither account is
+        // signed in: no SettingsModel is built in this test.
+        let accountA = try plantExport(root, namespace: "account-a", written: earlier)
+        let accountB = try plantExport(root, namespace: "account-b", name: "chapterflow-export-2026-01-02.json", written: earlier)
+        // What the sweep must never touch: another file in an Export directory,
+        // an export-named file outside one, and a file this launch wrote.
+        let notes = try plantExport(root, namespace: "account-a", name: "notes.json", written: earlier)
+        let elsewhere = try plantExport(root, namespace: "account-a", directory: "Downloads", written: earlier)
+        let current = try plantExport(root, namespace: "account-b", name: "chapterflow-export-2026-10-22.json", written: launch.addingTimeInterval(1))
+
+        let sweep = SettingsExportLaunchSweep(accountsRoot: root)
+        let removed = await sweep.start(cutoff: launch, onMainThread: nil)?.value
+
+        #expect(removed == 2)
+        #expect(!FileManager.default.fileExists(atPath: accountA.path), "account A's leftover survived the launch")
+        #expect(!FileManager.default.fileExists(atPath: accountB.path), "account B's leftover survived the launch")
+        #expect(FileManager.default.fileExists(atPath: notes.path))
+        #expect(FileManager.default.fileExists(atPath: elsewhere.path))
+        #expect(FileManager.default.fileExists(atPath: current.path), "the sweep removed a file this launch wrote")
+    }
+
+    @Test("the launch sweep runs once per launch, off the main actor")
+    func launchSweepRunsOncePerLaunchOffTheMainActor() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try plantExport(root, namespace: "account-a", written: Date().addingTimeInterval(-3_600))
+        let sweep = SettingsExportLaunchSweep(accountsRoot: root)
+        let ranOnMain = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+
+        let task = sweep.start(cutoff: Date(), onMainThread: { onMain in ranOnMain.withLock { $0 = onMain } })
+        #expect(task != nil, "the first call did not start the sweep")
+        _ = await task?.value
+        #expect(ranOnMain.withLock { $0 } == false, "the sweep did its file I/O on the main thread")
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+
+        // Once per launch: a later call (the ready root appearing again) sweeps nothing.
+        let second = try plantExport(root, namespace: "account-a", written: Date().addingTimeInterval(-3_600))
+        #expect(sweep.startOnce() == nil)
+        #expect(FileManager.default.fileExists(atPath: second.path))
+    }
+
+    @Test("an export nobody closed is removed when its session scope releases the model")
+    func exportIsRemovedWhenTheSessionScopeEnds() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var model: SettingsModel? = try makeExportModel(root)
+        await model?.requestExport()
+        let url = try #require(model?.exportFile).url
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        weak let released = model
+
+        model = nil
+
+        #expect(released == nil, "the test still holds the model")
+        #expect(!FileManager.default.fileExists(atPath: url.path), "the scope ended and the export stayed on disk")
+    }
 }
