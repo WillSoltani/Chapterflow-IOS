@@ -5,8 +5,10 @@ import Persistence
 
 /// A sheet for configuring per-book reading preferences.
 ///
-/// Controls: depth variant, tone, learning mode, and audio narration default.
-/// Changes persist locally on every selection; the server sync fires on dismiss.
+/// Controls: depth variant and tone, the two the reader applies. Every
+/// selection is saved at once, on this device only (OD-10), and the sheet
+/// says so. The learning-mode and audio-default controls are gone: nothing in
+/// the reader acted on either (CL-053).
 ///
 /// When `model.recommendedVariant` is non-nil (set by P6.4), a highlighted
 /// "Recommended for you" banner appears above the depth picker.
@@ -24,9 +26,8 @@ public struct BookPreferencesSheet: View {
                 recommendedSection
                 depthSection
                 toneSection
-                learningModeSection
-                audioSection
                 resetSection
+                deviceLocalSection
             }
             #if os(iOS)
             .listStyle(.insetGrouped)
@@ -38,7 +39,6 @@ public struct BookPreferencesSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        model.syncToServer()
                         dismiss()
                     }
                     .font(.cfHeadline)
@@ -173,67 +173,6 @@ public struct BookPreferencesSheet: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    // MARK: - Learning mode
-
-    private var learningModeSection: some View {
-        Section {
-            ForEach(LearningMode.allCases, id: \.rawValue) { mode in
-                learningModeRow(mode)
-            }
-        } header: {
-            sectionHeader("Learning Mode", systemImage: "brain.head.profile")
-        } footer: {
-            Text("Sets the default entry point when you open a chapter.")
-                .font(.cfCaption2)
-        }
-    }
-
-    private func learningModeRow(_ mode: LearningMode) -> some View {
-        let isSelected = model.learningMode == mode
-        return Button {
-            model.learningMode = mode
-        } label: {
-            HStack(spacing: .cfSpacing12) {
-                Image(systemName: mode.systemImage)
-                    .foregroundStyle(isSelected ? Color.cfAccent : Color.cfSecondaryLabel)
-                    .frame(width: 24)
-                Text(mode.displayName)
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfLabel)
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Color.cfAccent)
-                        .font(.cfSubheadline)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(mode.displayName)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    // MARK: - Audio narration
-
-    private var audioSection: some View {
-        Section {
-            Toggle(isOn: Binding(
-                get: { model.audioNarrationEnabled },
-                set: { model.audioNarrationEnabled = $0 }
-            )) {
-                Label("Start with Audio", systemImage: "headphones")
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .tint(Color.cfAccent)
-        } header: {
-            sectionHeader("Audio Narration", systemImage: "speaker.wave.2")
-        } footer: {
-            Text("When enabled, the audio player opens automatically with each chapter.")
-                .font(.cfCaption2)
-        }
-    }
-
     // MARK: - Reset
 
     private var resetSection: some View {
@@ -257,6 +196,18 @@ public struct BookPreferencesSheet: View {
                 Text("Using global defaults from Settings.")
                     .font(.cfCaption2)
             }
+        }
+    }
+
+    // MARK: - Where these live
+
+    /// Says where the choices are kept, so the sheet implies no sync (CL-113).
+    private var deviceLocalSection: some View {
+        Section {
+            EmptyView()
+        } footer: {
+            Text("These preferences are saved on this device only. They apply when you open this book here.")
+                .font(.cfCaption2)
         }
     }
 
@@ -302,9 +253,7 @@ private extension VariantKey {
     let store = KeyValueStore(defaults: storeDefaults)
     let saved = BookReadingPreferences(
         variantKeyRaw: "challenging",
-        toneKeyRaw: "competitive",
-        learningMode: "listening",
-        audioNarrationEnabled: true
+        toneKeyRaw: "competitive"
     )
     try? store.set(saved, forKey: BookReadingPreferences.storageKey(for: "b-deep-work"))
     let model = BookPreferencesModel(

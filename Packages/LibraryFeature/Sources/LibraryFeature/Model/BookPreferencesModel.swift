@@ -5,13 +5,14 @@ import Persistence
 
 /// Observable model for per-book reading preferences.
 ///
-/// Owns the user's depth variant, tone, learning mode, and audio preference
-/// for a single book. Per-book settings take priority over global `AppPreferences`;
-/// when no per-book override exists, the global default is shown as a starting point.
+/// Owns the user's depth variant and tone for a single book. Per-book settings
+/// take priority over global `AppPreferences`; when no per-book override exists,
+/// the global default is shown as a starting point.
 ///
-/// Persistence layers:
-/// - Local: ``KeyValueStore`` via ``BookReadingPreferences`` (immediate, every change).
-/// - Server: ``BookPreferencesRepository`` (best-effort, fired on ``syncToServer()``).
+/// Saved on this device only (OD-10): every change writes this book's
+/// ``BookReadingPreferences`` record in the ``KeyValueStore`` and nothing else.
+/// The record's learning-mode and audio fields are no longer offered (CL-053:
+/// nothing in the reader consumed them); a save keeps whatever is stored there.
 @Observable
 @MainActor
 public final class BookPreferencesModel {
@@ -33,16 +34,6 @@ public final class BookPreferencesModel {
         didSet { persistLocally() }
     }
 
-    /// Preferred learning mode for this book.
-    public var learningMode: LearningMode {
-        didSet { persistLocally() }
-    }
-
-    /// Whether audio narration is the default entry point for this book.
-    public var audioNarrationEnabled: Bool {
-        didSet { persistLocally() }
-    }
-
     // MARK: - Override state
 
     /// `true` when a per-book override is stored; `false` when falling back to global defaults.
@@ -55,16 +46,10 @@ public final class BookPreferencesModel {
     /// `GET /book/me/books/{bookId}/depth-recommendation`.
     public var recommendedVariant: VariantKey?
 
-    // MARK: - Server sync state
-
-    public private(set) var isSyncing: Bool = false
-    public private(set) var syncError: String?
-
     // MARK: - Dependencies
 
     @ObservationIgnored private let store: KeyValueStore
     @ObservationIgnored private let preferences: AppPreferences
-    @ObservationIgnored private let repository: (any BookPreferencesRepository)?
     /// Suppresses `persistLocally()` during a reset to avoid immediately re-writing defaults.
     @ObservationIgnored private var isResetting = false
 
@@ -74,14 +59,12 @@ public final class BookPreferencesModel {
         bookId: String,
         variantFamily: VariantFamily,
         store: KeyValueStore = KeyValueStore(),
-        preferences: AppPreferences,
-        repository: (any BookPreferencesRepository)? = nil
+        preferences: AppPreferences
     ) {
         self.bookId = bookId
         self.variantFamily = variantFamily
         self.store = store
         self.preferences = preferences
-        self.repository = repository
 
         let saved = store.value(
             BookReadingPreferences.self,
@@ -90,14 +73,10 @@ public final class BookPreferencesModel {
         if let saved {
             self.selectedVariant = VariantKey(rawValue: saved.variantKeyRaw)
             self.selectedTone = ToneKey(rawValue: saved.toneKeyRaw)
-            self.learningMode = LearningMode(rawValue: saved.learningMode) ?? .reading
-            self.audioNarrationEnabled = saved.audioNarrationEnabled
             self.hasPerBookOverride = true
         } else {
             self.selectedVariant = VariantKey(rawValue: preferences.depthVariant.rawValue)
             self.selectedTone = ToneKey(rawValue: preferences.readingTone.rawValue)
-            self.learningMode = .reading
-            self.audioNarrationEnabled = false
             self.hasPerBookOverride = false
         }
     }
@@ -111,25 +90,6 @@ public final class BookPreferencesModel {
 
     // MARK: - Actions
 
-    /// Fires a best-effort server sync for `preferredVariant`.
-    /// Call on sheet dismiss after all selections are made.
-    public func syncToServer() {
-        guard let repository else { return }
-        isSyncing = true
-        syncError = nil
-        let bId = bookId
-        let variantKey = selectedVariant.rawValue
-        let repo = repository
-        Task { [weak self] in
-            defer { Task { @MainActor in self?.isSyncing = false } }
-            do {
-                try await repo.patchBookPreferredVariant(bookId: bId, variantKey: variantKey)
-            } catch {
-                await MainActor.run { self?.syncError = error.localizedDescription }
-            }
-        }
-    }
-
     /// Removes the per-book override and resets to global `AppPreferences` defaults.
     public func resetToGlobalDefaults() {
         isResetting = true
@@ -138,8 +98,6 @@ public final class BookPreferencesModel {
         hasPerBookOverride = false
         selectedVariant = VariantKey(rawValue: preferences.depthVariant.rawValue)
         selectedTone = ToneKey(rawValue: preferences.readingTone.rawValue)
-        learningMode = .reading
-        audioNarrationEnabled = false
     }
 
     // MARK: - Display helpers
@@ -188,15 +146,16 @@ public final class BookPreferencesModel {
 
     // MARK: - Private
 
+    /// Read-modify-write: this sheet owns depth and tone only, so every other
+    /// stored field of the book's record survives a change (invariant 28).
     private func persistLocally() {
         guard !isResetting else { return }
-        let prefs = BookReadingPreferences(
-            variantKeyRaw: selectedVariant.rawValue,
-            toneKeyRaw: selectedTone.rawValue,
-            learningMode: learningMode.rawValue,
-            audioNarrationEnabled: audioNarrationEnabled
-        )
-        try? store.set(prefs, forKey: BookReadingPreferences.storageKey(for: bookId))
+        let key = BookReadingPreferences.storageKey(for: bookId)
+        var prefs = store.value(BookReadingPreferences.self, forKey: key)
+            ?? BookReadingPreferences(variantKeyRaw: selectedVariant.rawValue, toneKeyRaw: selectedTone.rawValue)
+        prefs.variantKeyRaw = selectedVariant.rawValue
+        prefs.toneKeyRaw = selectedTone.rawValue
+        try? store.set(prefs, forKey: key)
         hasPerBookOverride = true
     }
 }

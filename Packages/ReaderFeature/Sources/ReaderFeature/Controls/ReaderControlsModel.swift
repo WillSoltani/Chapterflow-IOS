@@ -517,14 +517,20 @@ public final class ReaderControlsModel {
         pendingScrollAnchor = max(0, min(topIndex, newBlocks.count - 1))
     }
 
+    /// Read-modify-write of this book's record: the reader owns depth and tone
+    /// only, so every other stored field (the learning mode and audio default
+    /// Book Detail's sheet once wrote) survives a reader save (CL-053).
     private func persistPreferences() {
         guard let ticket = try? workPermit.begin() else { return }
-        let prefs = BookReadingPreferences(
-            variantKeyRaw: selectedVariant.rawValue,
-            toneKeyRaw: selectedTone.rawValue
-        )
+        let key = BookReadingPreferences.storageKey(for: bookId)
+        let variant = selectedVariant.rawValue
+        let tone = selectedTone.rawValue
         try? workPermit.commit(ticket) {
-            try store.set(prefs, forKey: BookReadingPreferences.storageKey(for: bookId))
+            var prefs = store.value(BookReadingPreferences.self, forKey: key)
+                ?? BookReadingPreferences(variantKeyRaw: variant, toneKeyRaw: tone)
+            prefs.variantKeyRaw = variant
+            prefs.toneKeyRaw = tone
+            try store.set(prefs, forKey: key)
         }
     }
 }
