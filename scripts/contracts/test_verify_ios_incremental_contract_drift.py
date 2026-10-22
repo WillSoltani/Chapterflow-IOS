@@ -330,12 +330,14 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
     def test_non_contract_analytics_log_change_passes(self) -> None:
         path = "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsClient.swift"
 
+        # Re-anchored by W4-SETTINGS-ANALYTICS (CL-067): the batch flush log
+        # line is gone; the per-event delivery log line is the non-contract target.
         def mutate(candidate) -> None:
             self.replace_once(
                 candidate,
                 path,
-                'log.error("track flush retained \\(batch.count) event(s)")',
-                'log.error("track delivery retained \\(batch.count) event(s)")',
+                'log.error("analytics delivery retained the queue")',
+                'log.error("analytics delivery held the queue")',
             )
 
         self.assert_sources_accepted(mutate)
@@ -1919,14 +1921,17 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
         self.assert_sources_rejected(mutate, "request semantics.*syncPendingUploads")
 
     def test_analytics_encoder_strategy_change_fails(self) -> None:
-        path = "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsClient.swift"
+        # Re-anchored by W4-SETTINGS-ANALYTICS (CL-067): the analytics body is
+        # no longer a JSONEncoder batch in AnalyticsClient.swift; its date
+        # encoding is the beacon's occurredAt in AnalyticsWireMapping.swift.
+        path = "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsWireMapping.swift"
 
         def mutate(candidate) -> None:
             self.replace_once(
                 candidate,
                 path,
-                "e.dateEncodingStrategy = .iso8601",
-                "e.dateEncodingStrategy = .secondsSince1970",
+                'object["occurredAt"] = record.timestamp.formatted(.iso8601)',
+                'object["occurredAt"] = String(record.timestamp.timeIntervalSince1970)',
             )
 
         self.assert_sources_rejected(mutate, "request semantics.*Analytics")
