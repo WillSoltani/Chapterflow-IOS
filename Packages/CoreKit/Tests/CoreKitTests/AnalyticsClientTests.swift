@@ -208,6 +208,35 @@ struct AnalyticsClientTests {
         #expect(await client.bufferedCount == 0)
     }
 
+    /// Opting out does not invalidate the session's work permit, so the only
+    /// thing that stops a flush already past its snapshot is the consent
+    /// re-check before each request in `deliver` (its doc comment claims it).
+    @Test("an opt-out during a flush stops it before the next request")
+    func anOptOutMidFlushStopsTheNextSend() async {
+        let transport = BlockingFirstAnalyticsTransport()
+        let client = DefaultAnalyticsClient(
+            transport: transport,
+            consent: .granted,
+            batchSize: 100,
+            now: fixedNow
+        )
+
+        await client.record(.appOpen)
+        await client.record(.signIn(method: "cognito"))
+        let flush = Task { await client.flush() }
+        // The flush has taken its two-event snapshot and is inside the first send.
+        await transport.waitUntilFirstSendStarts()
+
+        await client.setConsent(.denied)
+        await transport.releaseFirstSend()
+        await flush.value
+
+        #expect(await transport.batchSizes == [1], "the queued second event was sent after the opt-out")
+        await client.flush()
+        #expect(await transport.batchSizes == [1], "a later flush sent an event queued before the opt-out")
+        #expect(await client.bufferedCount == 0)
+    }
+
     @Test("NoopAnalyticsClient does nothing and never throws")
     func noop() async {
         let client = NoopAnalyticsClient()
@@ -307,5 +336,55 @@ struct AnalyticsEventTests {
         #expect(json?["events"] == nil)
         #expect(json?["event"] as? String == "share")
         #expect(json?["cardType"] as? String == "badge")
+    }
+}
+
+// MARK: - Recorded consent (OD-15's one prompt)
+
+@Suite("UserDefaultsAnalyticsConsentStore recorded decision")
+struct UserDefaultsAnalyticsConsentStoreTests {
+    private let account = "account-v1-" + String(repeating: "c", count: 64)
+    private let key = "com.chapterflow.privacy.analyticsConsent."
+
+    @Test("nothing stored reads as never asked, and still collects nothing")
+    func nothingStoredIsNeverAsked() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordedConsent-\(UUID().uuidString)"))
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        #expect(store.recordedConsent(forAccount: account) == nil)
+        #expect(store.consent(forAccount: account) == .denied)
+    }
+
+    /// Unknown is not "never asked": a value this build cannot read is still a
+    /// decision the account recorded, so the one-time prompt must not ask
+    /// again, and it collects nothing.
+    @Test("an unreadable stored value is a recorded denial, not never asked", arguments: Unreadable.allCases)
+    func anUnreadableValueIsARecordedDenial(_ stored: Unreadable) throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordedConsent-\(UUID().uuidString)"))
+        defaults.set(stored.value, forKey: key + account)
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        #expect(store.recordedConsent(forAccount: account) == .denied, "\(stored)")
+        #expect(store.consent(forAccount: account) == .denied, "\(stored)")
+    }
+
+    /// Values a later or corrupted build could leave under the key.
+    enum Unreadable: CaseIterable, Sendable {
+        case unknownRawValue, number, flag, bytes
+
+        var value: Any {
+            switch self {
+            case .unknownRawValue: "withdrawn-v2"
+            case .number: 1
+            case .flag: true
+            case .bytes: Data([0x01])
+            }
+        }
+    }
+
+    @Test("a stored decision reads back verbatim", arguments: [AnalyticsConsent.granted, .denied])
+    func aStoredDecisionReadsBack(_ consent: AnalyticsConsent) throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordedConsent-\(UUID().uuidString)"))
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        store.setConsent(consent, forAccount: account)
+        #expect(store.recordedConsent(forAccount: account) == consent)
     }
 }

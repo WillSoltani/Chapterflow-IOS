@@ -253,4 +253,37 @@ struct RemoteKillSwitchesTests {
                 "Profile draws Reading Partners regardless of the social switch")
         #expect(profile.components(separatedBy: "readingPartnersRow").count == 3, "a second partners entry entered Profile")
     }
+
+    /// Book Detail's toolbar Ask is a SwiftUI toolbar no host test renders, so
+    /// the pure `offersAsk` predicate alone proves nothing about the button:
+    /// this pins that the one toolbar entry draws only through it, with the
+    /// flags read from the environment the ready root injects.
+    @Test("Book Detail's Ask toolbar button draws only through the ai_tutor predicate")
+    func bookDetailAskButtonReadsTheSwitch() throws {
+        let library = Self.appFeatureSources
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "LibraryFeature/Sources/LibraryFeature")
+        let detail = try Self.source("Views/BookDetailView.swift", in: library)
+        #expect(detail.contains("@Environment(\\.featureFlags) private var featureFlags"),
+                "Book Detail does not read the served switches")
+
+        let start = try #require(detail.range(of: "private var askToolbarButton: some ToolbarContent {"),
+                                 "no Ask toolbar entry in Book Detail")
+        let end = try #require(detail.range(of: "private func presentAskSheet(", range: start.upperBound..<detail.endIndex),
+                               "no Ask presenter after the toolbar entry")
+        let toolbar = detail[start.upperBound..<end.lowerBound]
+        let condition = try #require(
+            toolbar.components(separatedBy: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("if ") },
+            "the Ask toolbar button is drawn unconditionally"
+        )
+        #expect(condition.trimmingCharacters(in: .whitespaces)
+                == "if Self.offersAsk(hasRepository: aiRepository != nil, flags: featureFlags) {",
+                "the Ask toolbar button ignores the ai_tutor switch: \(condition)")
+        let gate = try #require(toolbar.range(of: condition))
+        let item = try #require(toolbar.range(of: "ToolbarItem("), "the Ask toolbar entry draws no item")
+        #expect(item.lowerBound > gate.upperBound, "a toolbar item is drawn before the ai_tutor gate")
+        // The gated button is the only way Book Detail presents Ask.
+        #expect(detail.components(separatedBy: "presentAskSheet(").count == 3,
+                "a second, ungated Ask entry entered Book Detail")
+    }
 }
