@@ -313,12 +313,15 @@ struct SettingsSurfaceTests {
         #expect(!FileManager.default.fileExists(atPath: url.path), "a closed share sheet leaves no export behind")
 
         // A file a closed sheet never got to remove (the process ended first)
-        // goes when the next session's model is built.
+        // goes when this account's next session builds its model. Another
+        // account's session leaves it alone.
         let second = try makeExportModel(FakeSettingsRepository(), root: root)
         await second.requestExport()
         let leftover = try #require(second.exportFile).url
         _ = try makeExportModel(FakeSettingsRepository(), root: root, accountID: "another-account")
-        #expect(!FileManager.default.fileExists(atPath: leftover.path), "the next launch sweeps a leftover export")
+        #expect(FileManager.default.fileExists(atPath: leftover.path), "another account's session swept this account")
+        _ = try makeExportModel(FakeSettingsRepository(), root: root)
+        #expect(!FileManager.default.fileExists(atPath: leftover.path), "the next session sweeps a leftover export")
     }
 
     @Test("the share sheet is handed the export file, typed JSON, never raw bytes")

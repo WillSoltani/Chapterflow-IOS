@@ -220,9 +220,12 @@ public final class SettingsModel {
         self.exportAccountsRoot = exportAccountsRoot
         Self.purgeLegacyAppLockPreference()
         // An export a closed share sheet did not get to remove (the process
-        // ended first) goes at the next launch: the composition root builds
-        // this model once per signed-in session scope.
-        SettingsExportStore.removeLeftovers(accountsRoot: exportAccountsRoot)
+        // ended first) goes when this account's next session starts: the
+        // composition root builds this model once per signed-in session scope.
+        SettingsExportStore.removeLeftovers(
+            accountsRoot: exportAccountsRoot,
+            namespace: accountContext.storageNamespace
+        )
     }
 
     // MARK: - Lifecycle

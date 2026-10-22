@@ -13,7 +13,8 @@ import CoreKit
 // The export is the account's personal data. It is written with complete file
 // protection under this account's own directory, never to a shared temporary
 // path, and removed when the share sheet closes (or, if the process ends first,
-// at the next signed-in launch). Neither its bytes nor its path is logged.
+// when this account's next session starts). Neither its bytes nor its path is
+// logged.
 
 /// An export written to disk and ready to share.
 public struct SettingsExportFile: Identifiable, Equatable, Sendable {
@@ -161,22 +162,16 @@ enum SettingsExportStore {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Removes every export file left under any account's export directory.
-    /// Touches nothing but `<root>/<namespace>/Export/chapterflow-export-*.json`.
-    static func removeLeftovers(accountsRoot: URL?) {
-        guard let root = accountsRoot ?? productionAccountsRoot() else { return }
-        let manager = FileManager.default
-        guard let accounts = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else {
-            return
-        }
-        for account in accounts {
-            let directory = account.appending(path: directoryName, directoryHint: .isDirectory)
-            guard let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
-                continue
-            }
-            for file in files where file.lastPathComponent.hasPrefix(filenamePrefix) && file.pathExtension == "json" {
-                remove(file)
-            }
+    /// Removes the export files left in this account's export directory.
+    /// Touches nothing but `<root>/<namespace>/Export/chapterflow-export-*.json`,
+    /// and reads one directory: it runs on the main actor when a session starts.
+    static func removeLeftovers(accountsRoot: URL?, namespace: String) {
+        guard let root = accountsRoot ?? productionAccountsRoot(),
+              let directory = directory(accountsRoot: root, namespace: namespace),
+              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return }
+        for file in files where file.lastPathComponent.hasPrefix(filenamePrefix) && file.pathExtension == "json" {
+            remove(file)
         }
     }
 }
