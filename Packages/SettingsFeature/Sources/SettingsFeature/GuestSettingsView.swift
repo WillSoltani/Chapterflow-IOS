@@ -88,7 +88,7 @@ struct SettingsAboutSection: View {
                             .foregroundStyle(Color.cfLabel)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.cfCaption)
+                            .font(.cf(.caption))
                             .foregroundStyle(Color.cfTertiaryLabel)
                     }
                 }

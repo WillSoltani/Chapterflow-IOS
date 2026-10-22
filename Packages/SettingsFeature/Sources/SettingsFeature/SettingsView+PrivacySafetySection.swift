@@ -27,7 +27,7 @@ extension SettingsView {
                             .foregroundStyle(Color.cfLabel)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.cfCaption)
+                            .font(.cf(.caption))
                             .foregroundStyle(Color.cfTertiaryLabel)
                     }
                 }
@@ -70,7 +70,7 @@ extension SettingsView {
                 .accessibilityHint("Applies to your ChapterFlow account, including the web app")
 
                 Text("Applies to your ChapterFlow account, including the web app. Off unless you turn it on.")
-                    .font(.cfCaption)
+                    .font(.cf(.caption))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -78,7 +78,7 @@ extension SettingsView {
                     HStack(spacing: .cfSpacing8) {
                         ProgressView()
                         Text("Saving to your account…")
-                            .font(.cfCaption)
+                            .font(.cf(.caption))
                             .foregroundStyle(Color.cfSecondaryLabel)
                     }
                     .accessibilityElement(children: .combine)
@@ -115,13 +115,13 @@ extension SettingsView {
     private func analyticsConsentIssueRow(_ issue: AnalyticsConsentIssue, model: SettingsModel) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing4) {
             Text(Self.analyticsConsentIssueMessage(issue))
-                .font(.cfCaption)
+                .font(.cf(.caption))
                 .foregroundStyle(Color.cfStateWarning)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Try Again") {
                 Task { await model.retryAnalyticsConsent() }
             }
-            .font(.cfCaption)
+            .font(.cf(.caption))
             .accessibilityIdentifier("settings-analytics-consent-retry")
             .accessibilityHint("Sends your analytics choice to your ChapterFlow account again")
         }
@@ -145,7 +145,7 @@ extension SettingsView {
                 .accessibilityHint("Ask the Book will ask for your consent again before your next question")
             } else if model.aiProcessingConsentWithdrawn {
                 Text("AI processing consent withdrawn. Ask the Book will ask again before your next question.")
-                    .font(.cfCaption)
+                    .font(.cf(.caption))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -171,7 +171,7 @@ extension SettingsView {
                         .foregroundStyle(Color.cfLabel)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.cfCaption)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.cfTertiaryLabel)
                 }
                 .frame(minHeight: 44)
