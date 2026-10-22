@@ -1,5 +1,57 @@
 import Foundation
 
+// MARK: - Durable records
+
+/// One collected signal exactly as it was recorded: its surface name, the
+/// declared field values and the moment it happened.
+///
+/// This is the queue's storage record, never a request body. It is sent only
+/// after ``AnalyticsWireMapping`` turns it into a deployed-valid request
+/// (CL-067). The stored keys (`name`, `properties`, `timestamp`) are the ones
+/// the base build wrote, so records queued before this build still load and
+/// go through the same mapping, or are discarded and counted when they no
+/// longer map (invariant 10).
+struct AnalyticsSignalRecord: Codable, Sendable, Equatable {
+    let name: String
+    let properties: [String: String]
+    let timestamp: Date
+}
+
+/// Durable queue identity kept separate from the wire contract.
+struct QueuedAnalyticsEvent: Codable, Sendable, Equatable {
+    let id: UUID
+    let signal: AnalyticsSignalRecord
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, properties, timestamp
+    }
+
+    init(id: UUID = UUID(), signal: AnalyticsSignalRecord) {
+        self.id = id
+        self.signal = signal
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        signal = try AnalyticsSignalRecord(
+            name: container.decode(String.self, forKey: .name),
+            properties: container.decode([String: String].self, forKey: .properties),
+            timestamp: container.decode(Date.self, forKey: .timestamp)
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(signal.name, forKey: .name)
+        try container.encode(signal.properties, forKey: .properties)
+        try container.encode(signal.timestamp, forKey: .timestamp)
+    }
+}
+
+// MARK: - Queue
+
 /// A crash-safe, disk-backed FIFO queue for ``QueuedAnalyticsEvent`` values.
 ///
 /// Events are persisted atomically (via `Data.write(to:options:.atomic)`) so
@@ -35,8 +87,8 @@ actor DiskQueue {
     /// Appends `events` to the queue and returns the new total count.
     /// Drops the oldest events if the count would exceed `maxSize`.
     @discardableResult
-    func enqueue(_ events: [AnalyticsWireEvent]) throws -> Int {
-        try enqueueQueued(events.map { QueuedAnalyticsEvent(event: $0) })
+    func enqueue(_ events: [AnalyticsSignalRecord]) throws -> Int {
+        try enqueueQueued(events.map { QueuedAnalyticsEvent(signal: $0) })
     }
 
     private func enqueueQueued(_ events: [QueuedAnalyticsEvent]) throws -> Int {
@@ -71,7 +123,9 @@ actor DiskQueue {
         }
     }
 
-    /// Removes only entries whose queue-local identities were delivered.
+    /// Removes only entries whose queue-local identities were resolved: sent
+    /// with a 2xx (delivered or declined), dropped after a non-retryable 4xx,
+    /// or discarded as unmappable. Never called for a retained event.
     /// A blocked send may allow max-size rollover to evict part of its original
     /// snapshot; identity reconciliation preserves every newly enqueued tail.
     func removeDelivered(
@@ -92,12 +146,12 @@ actor DiskQueue {
 
     /// Removes and returns all queued events atomically.
     /// Returns an empty array if the queue is empty or the file cannot be read.
-    func dequeueAll() -> [AnalyticsWireEvent] {
+    func dequeueAll() -> [AnalyticsSignalRecord] {
         let events = load()
         if !events.isEmpty {
             try? save([])
         }
-        return events.map(\.event)
+        return events.map(\.signal)
     }
 
     /// Discards all queued events.

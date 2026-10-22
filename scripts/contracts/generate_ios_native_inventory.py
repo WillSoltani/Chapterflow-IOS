@@ -78,11 +78,25 @@ GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
 # followUpDays}; {action, followThroughReflection?, outcome?}) under the same
 # symbols and path expressions; W8-CONTRACT-REPIN carries the bodies.
 #
+# 82 -> 81 operations, 92 -> 91 producers, matrix rows unchanged at 29
+# (W4-SETTINGS-ANALYTICS stage 1, CL-067): DefaultAnalyticsClient.Path.track
+# (POST /book/me/analytics/track) was deleted with its record
+# analytics-track.post:defaultanalyticsclient-path-track. The deployed track
+# route accepts only seven reader-funnel events (track/route.ts:21-29), none of
+# which any native signal is, and it rejected the native batch with 400; every
+# signal now goes to the beacon route, one object per event, through
+# AnalyticsWireMapping. The track operation had no other producer and no matrix
+# row. The beacon producer keeps its symbol and path expression; its one send
+# moved from deliverBeacon to sendMapped, and the transport now reads the
+# response (`let (data, response) = try await session.data(for: request)`) so it
+# can throw on every non-2xx. The beacon body ({type, event, occurredAt,
+# <declared fields>}) is not part of the record; W8-CONTRACT-REPIN carries it.
+#
 # .github/workflows/pr-v2.yml pins the same census against the COMMITTED
 # manifest, which is deliberately still at 83/92 (see regenerationDebt in the
 # ledger); those two sites move when the regenerated manifest lands, not before.
-EXPECTED_OPERATION_COUNT = 82
-EXPECTED_PRODUCER_COUNT = 92
+EXPECTED_OPERATION_COUNT = 81
+EXPECTED_PRODUCER_COUNT = 91
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(
@@ -159,14 +173,8 @@ ANALYTICS_SOURCE_PATH = (
 )
 
 ANALYTICS_PRODUCER_BINDINGS = {
-    "track": {
-        "functionSymbol": "flush",
-        "sendCount": 2,
-        "sendBraceDepth": 3,
-        "sendScopePrefix": "do",
-    },
     "beacon": {
-        "functionSymbol": "deliverBeacon",
+        "functionSymbol": "sendMapped",
         "sendCount": 1,
         "sendBraceDepth": 2,
         "sendScopePrefix": "do",
@@ -431,8 +439,8 @@ def discover_producers(sources: Mapping[str, bytes]) -> set[tuple[str, str, str]
         raise InventoryError(f"analytics producer source is missing: {ANALYTICS_SOURCE_PATH}")
     analytics_source = analytics_raw.decode("utf-8")
     analytics_paths = _analytics_path_declarations(analytics_source)
-    if sorted(analytics_paths) != ["beacon", "track"]:
-        raise InventoryError("analytics path producer discovery must find exactly track and beacon")
+    if sorted(analytics_paths) != sorted(ANALYTICS_PRODUCER_BINDINGS):
+        raise InventoryError("analytics path producer discovery must find exactly beacon")
     for symbol in analytics_paths:
         discovered.add(
             (
@@ -1040,7 +1048,7 @@ def _validate_analytics_transport_dataflow(
     send_position = _single_live_statement_position(
         region,
         re.compile(
-            r"^\s*_\s*=\s*try\s+await\s+session\.data\s*\(\s*for:\s*request\s*\)\s*$",
+            r"^\s*let\s*\(\s*data\s*,\s*response\s*\)\s*=\s*try\s+await\s+session\.data\s*\(\s*for:\s*request\s*\)\s*$",
             re.MULTILINE,
         ),
         "analytics URLSession send",

@@ -7,18 +7,28 @@ import Foundation
 /// is missing from the inventory (or vice versa), the test fails — the
 /// falsifiable version of the privacy-manifest reconciliation obligation.
 public enum AnalyticsCollectionSurface {
-    /// One collected signal: its stable wire name and the field keys it carries.
+    /// One collected signal: its stable name and the field keys it carries.
     public struct Signal: Sendable, Equatable {
         public let name: String
         /// The consent class gate applied to this signal.
         public let consentClass: ConsentClass
         /// The field keys collected with the signal, sorted for stable compare.
         public let fields: [String]
+        /// The deployed beacon category an optional-analytics signal is sent
+        /// under (CL-067); `nil` for a required diagnostic, which never goes
+        /// through the analytics facade.
+        public let beaconType: AnalyticsBeaconType?
 
-        public init(name: String, consentClass: ConsentClass, fields: [String]) {
+        public init(
+            name: String,
+            consentClass: ConsentClass,
+            fields: [String],
+            beaconType: AnalyticsBeaconType? = nil
+        ) {
             self.name = name
             self.consentClass = consentClass
             self.fields = fields.sorted()
+            self.beaconType = beaconType
         }
     }
 
@@ -31,12 +41,18 @@ public enum AnalyticsCollectionSurface {
     /// for `.custom(name:)`/`beacon(...)` literals and fails unless the emitted
     /// name set equals this registry exactly (CF-054, mechanical not by prose).
     public static let customAndBeaconSignals: [Signal] = [
-        Signal(name: "metrickit_crash", consentClass: .optionalAnalytics, fields: ["count"]),
-        Signal(name: "metrickit_hang", consentClass: .optionalAnalytics, fields: ["count"]),
-        Signal(name: "metrickit_cpu_exception", consentClass: .optionalAnalytics, fields: ["count"]),
-        Signal(name: "metrickit_disk_write_exception", consentClass: .optionalAnalytics, fields: ["count"]),
-        Signal(name: "quiz_passed", consentClass: .optionalAnalytics, fields: ["bookId", "chapter", "score"]),
-        Signal(name: "app_background", consentClass: .optionalAnalytics, fields: [])
+        Signal(name: "metrickit_crash", consentClass: .optionalAnalytics, fields: ["count"],
+               beaconType: .performance),
+        Signal(name: "metrickit_hang", consentClass: .optionalAnalytics, fields: ["count"],
+               beaconType: .performance),
+        Signal(name: "metrickit_cpu_exception", consentClass: .optionalAnalytics, fields: ["count"],
+               beaconType: .performance),
+        Signal(name: "metrickit_disk_write_exception", consentClass: .optionalAnalytics, fields: ["count"],
+               beaconType: .performance),
+        Signal(name: "quiz_passed", consentClass: .optionalAnalytics, fields: ["bookId", "chapter", "score"],
+               beaconType: .sessionContext),
+        Signal(name: "app_background", consentClass: .optionalAnalytics, fields: [],
+               beaconType: .sessionContext)
     ]
 
     /// Optional-analytics emitters that flow through the consent-gated analytics
@@ -47,7 +63,8 @@ public enum AnalyticsCollectionSurface {
             Signal(
                 name: event.name,
                 consentClass: .optionalAnalytics,
-                fields: Array(event.properties.keys)
+                fields: Array(event.properties.keys),
+                beaconType: event.beaconType
             )
         }
         return funnel + customAndBeaconSignals

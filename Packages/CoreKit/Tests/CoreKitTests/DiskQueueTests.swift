@@ -15,8 +15,8 @@ struct DiskQueueTests {
         return (DiskQueue(fileURL: url, maxSize: maxSize), url)
     }
 
-    private func makeEvent(name: String = "test_event") -> AnalyticsWireEvent {
-        AnalyticsWireEvent(name: name, properties: [:], timestamp: Date(timeIntervalSince1970: 0))
+    private func makeEvent(name: String = "test_event") -> AnalyticsSignalRecord {
+        AnalyticsSignalRecord(name: name, properties: [:], timestamp: Date(timeIntervalSince1970: 0))
     }
 
     // MARK: - Tests
@@ -99,7 +99,7 @@ struct DiskQueueTests {
     func codableRoundTrip() async throws {
         let (queue, _) = makeQueue()
         let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
-        let event = AnalyticsWireEvent(
+        let event = AnalyticsSignalRecord(
             name: "chapter_opened",
             properties: ["bookId": "b1", "chapter": "3"],
             timestamp: fixedDate
@@ -159,8 +159,9 @@ struct DiskBackedAnalyticsClientTests {
         )
         // Flush on "launch" drains events from disk.
         await client2.flush()
-        #expect(await spy.count == 1)
-        #expect(await spy.lastBatchEventCount() == 2)
+        // CL-067: both durable events leave, one single-object request each.
+        #expect(await spy.count == 2)
+        #expect(await spy.eventNames == ["app_open", "sign_in"])
     }
 
     @Test("opt-out clears disk queue")
@@ -214,7 +215,7 @@ struct DiskBackedAnalyticsClientTests {
         await resumedClient.flush()
 
         #expect(await resumedClient.diskQueueCount() == 0)
-        #expect(await resumedTransport.lastBatchEventCount() == 1)
+        #expect(await resumedTransport.eventNames == ["app_open"])
     }
 
     @Test("events are re-queued to disk on send failure")
@@ -267,7 +268,10 @@ struct DiskBackedAnalyticsClientTests {
         await firstFlush.value
         await overlappingFlush.value
 
-        #expect(await transport.batchSizes == [2, 1])
+        // CL-067: the in-flight snapshot [1, 2] is delivered one event per
+        // request, then the overlapping flush delivers the rollover tail [3].
+        #expect(await transport.batchSizes == [1, 1, 1])
+        #expect(await transport.eventNames == ["app_open", "sign_in", "book_started"])
         #expect(await diskQueue.isEmpty)
     }
 
@@ -309,7 +313,7 @@ struct DiskBackedAnalyticsClientTests {
         )
         #expect(await relaunchedA.diskQueueCount() == 1)
         await relaunchedA.flush()
-        #expect(await transportA.lastBatchEventCount() == 1)
+        #expect(await transportA.eventNames == ["app_open"])
     }
 
     @Test("legacy unowned queue is preserved and never attributed to an account")
@@ -359,14 +363,18 @@ struct DiskBackedAnalyticsClientTests {
 
 private actor BlockingDiskAnalyticsTransport: AnalyticsTransport {
     private(set) var batchSizes: [Int] = []
+    private(set) var eventNames: [String] = []
     private var firstSendStarted = false
     private var startWaiters: [CheckedContinuation<Void, Never>] = []
     private var releaseWaiter: CheckedContinuation<Void, Never>?
     private var isReleased = false
 
     func send(path: String, payload: Data) async throws {
+        // Events carried by this request: one single-object event (CL-067),
+        // or the length of a retired `events` batch array.
         let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
-        batchSizes.append((object?["events"] as? [Any])?.count ?? 0)
+        batchSizes.append((object?["events"] as? [Any])?.count ?? (object?["event"] is String ? 1 : 0))
+        eventNames.append(object?["event"] as? String ?? "")
         guard batchSizes.count == 1 else { return }
 
         firstSendStarted = true
