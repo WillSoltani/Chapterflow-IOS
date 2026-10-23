@@ -1,6 +1,7 @@
+import CoreKit
 import Foundation
 import os
-import Persistence
+@testable import Persistence
 import Testing
 @testable import SettingsFeature
 
@@ -117,6 +118,21 @@ struct SettingsBodyCompositionTests {
             in: try settingsSource("SettingsView+AppearanceSection.swift")
         )
         #expect(section.contains("SettingsAppearance" + "Section()"))
+    }
+
+    /// The playbook's §4 Settings row says signed-in Settings ships its
+    /// sections in this order. The form's top-level section lines, read in
+    /// order, are exactly that list: a swapped, added or dropped section fails.
+    @Test("the Settings form mounts its sections in the documented order")
+    func bodyMountsTheSectionsInTheDocumentedOrder() throws {
+        let mounted = try settingsFormBody()
+            .components(separatedBy: .newlines)
+            .filter { $0.wholeMatch(of: /[a-z][A-Za-z]*Section/) != nil }
+        let documented = [
+            "account", "subscription", "appearance", "reading", "push", "downloads", "captures", "sync",
+            "privacyLegal", "accessibility", "data", "support", "about", "dangerZone", "signOut"
+        ].map { $0 + "Section" }
+        #expect(mounted == documented, "SettingsView.body no longer mounts the sections in the documented order")
     }
 
     /// CR2-…-12, red-team P: an export failure is rendered in Settings, in the
@@ -304,4 +320,126 @@ struct SettingsExportLifecycleTests {
         #expect(released == nil, "the test still holds the model")
         #expect(!FileManager.default.fileExists(atPath: url.path), "the scope ended and the export stayed on disk")
     }
+
+    /// The production entry point: `startOnce()` cuts off at the moment it is
+    /// called, so an earlier launch's file goes and a file written after it stays.
+    @Test("startOnce sweeps what was written before it was called and keeps what came after")
+    func startOnceSweepsEarlierFilesAndKeepsLaterOnes() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let leftover = try plantExport(root, namespace: "account-a", written: Date().addingTimeInterval(-3_600))
+        let later = try plantExport(
+            root,
+            namespace: "account-b",
+            name: "chapterflow-export-2026-10-23.json",
+            written: Date().addingTimeInterval(3_600)
+        )
+        let sweep = SettingsExportLaunchSweep(accountsRoot: root)
+
+        let task = try #require(sweep.startOnce(), "the first startOnce() did not start the sweep")
+        let removed = await task.value
+
+        #expect(removed == 1)
+        #expect(!FileManager.default.fileExists(atPath: leftover.path), "startOnce() left an earlier launch's export")
+        #expect(FileManager.default.fileExists(atPath: later.path), "startOnce() removed a file written after it")
+    }
+
+    /// A file whose age cannot be read is personal data nobody is known to be
+    /// sharing: the sweep removes it. A file that carries the export prefix but
+    /// is not `.json` is not an export: the sweep keeps it.
+    @Test("the sweep removes a file of unreadable age and keeps an export-named file that is not JSON")
+    func sweepRemovesUnknownAgeAndKeepsNonJSON() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cutoff = Date()
+        // Written after the cutoff, so only an unreadable age can make it go.
+        let unknownAge = try plantExport(root, namespace: "account-a", written: cutoff.addingTimeInterval(3_600))
+        let notJSON = try plantExport(
+            root,
+            namespace: "account-a",
+            name: "chapterflow-export-2026-01-01.txt",
+            written: cutoff.addingTimeInterval(-3_600)
+        )
+
+        let removed = SettingsExportStore.removeLeftovers(accountsRoot: root, writtenBefore: cutoff) { file in
+            file.lastPathComponent == unknownAge.lastPathComponent ? nil : SettingsExportStore.lastWritten(file)
+        }
+
+        #expect(removed == 1)
+        #expect(!FileManager.default.fileExists(atPath: unknownAge.path), "the sweep kept an export of unknown age")
+        #expect(FileManager.default.fileExists(atPath: notJSON.path), "the sweep removed a file that is not a JSON export")
+    }
+
+    /// Without an injected root the sweep and the writer use the root every
+    /// account-owned store lives under, the same one Persistence opens.
+    @Test("the production export root is the Persistence accounts root")
+    func productionRootIsThePersistenceAccountsRoot() throws {
+        let exportRoot = try #require(SettingsExportStore.productionAccountsRoot())
+        let persistenceRoot = try DefaultAccountPersistenceLoader.productionAccountsRoot()
+        #expect(exportRoot.standardizedFileURL.path == persistenceRoot.standardizedFileURL.path)
+    }
+
+    /// An export nobody closed is no longer offered once a different one is
+    /// held, so taking custody of the new file removes the earlier one.
+    @Test("holding a new export removes the earlier unclosed one, and holding the same one keeps it")
+    func holdingANewExportRemovesTheEarlierOne() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let earlier = try plantExport(root, namespace: "account-a", written: Date())
+        let newer = try plantExport(root, namespace: "account-a", name: "chapterflow-export-2026-01-02.json", written: Date())
+        let custody = SettingsExportCustody()
+
+        custody.hold(earlier)
+        custody.hold(earlier)
+        #expect(FileManager.default.fileExists(atPath: earlier.path), "holding the same file again removed it")
+
+        custody.hold(newer)
+
+        #expect(!FileManager.default.fileExists(atPath: earlier.path), "the earlier unclosed export stayed on disk")
+        #expect(FileManager.default.fileExists(atPath: newer.path))
+        #expect(custody.heldURL == newer)
+    }
+
+    /// The session ends while the export is fetched and written: nobody will
+    /// share the file, so it is removed at once and never offered.
+    @Test("an export written after its session ended is removed and never offered")
+    func exportWrittenAfterTheSessionEndedIsRemoved() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let permit = SessionWorkPermit()
+        let context = try makeDeletionAccountContext(accountID: "settings-export-life-account")
+        let model = SettingsModel(
+            repository: SessionEndingExportRepository(permit: permit),
+            preferences: AppPreferences(defaults: UserDefaults(suiteName: "test.settings.export.\(UUID().uuidString)")),
+            onSignOut: {},
+            accountContext: context,
+            workPermit: permit,
+            exportAccountsRoot: root
+        )
+
+        await model.requestExport()
+
+        let directory = try #require(SettingsExportStore.directory(accountsRoot: root, namespace: context.storageNamespace))
+        let left = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        withExtendedLifetime(model) {
+            #expect(model.exportFile == nil, "an export was offered after its session ended")
+            #expect(model.exportCustody.heldURL == nil)
+            #expect(left.isEmpty, "the export written after the session ended stayed on disk: \(left)")
+        }
+    }
+}
+
+/// Ends the session (invalidates its work permit) while the export is in
+/// flight, then returns the bytes, so the model writes a file nobody will share.
+private struct SessionEndingExportRepository: SettingsRepository {
+    let permit: SessionWorkPermit
+
+    func exportData() async throws -> Data {
+        permit.invalidate()
+        return Data("{}".utf8)
+    }
+
+    func deactivateAccount() async throws {}
+
+    func deleteAccount() async throws {}
 }

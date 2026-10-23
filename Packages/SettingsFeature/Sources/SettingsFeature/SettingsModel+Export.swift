@@ -174,8 +174,13 @@ enum SettingsExportStore {
     /// nobody is known to be sharing. Touches nothing else, and does file I/O
     /// across every account directory, so it never runs on the main actor
     /// (`SettingsExportLaunchSweep`). Returns how many files it removed.
+    /// `lastWritten` reads a file's age (tests stand in an unreadable one).
     @discardableResult
-    static func removeLeftovers(accountsRoot: URL?, writtenBefore cutoff: Date) -> Int {
+    static func removeLeftovers(
+        accountsRoot: URL?,
+        writtenBefore cutoff: Date,
+        lastWritten: (URL) -> Date? = SettingsExportStore.lastWritten
+    ) -> Int {
         guard let root = accountsRoot ?? productionAccountsRoot() else { return 0 }
         let manager = FileManager.default
         guard let accounts = try? manager.contentsOfDirectory(
@@ -192,12 +197,16 @@ enum SettingsExportStore {
                       options: .skipsHiddenFiles
                   ) else { continue }
             for file in files where file.lastPathComponent.hasPrefix(filenamePrefix) && file.pathExtension == "json" {
-                let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                if let written, written >= cutoff { continue }
+                if let written = lastWritten(file), written >= cutoff { continue }
                 if (try? manager.removeItem(at: file)) != nil { removed += 1 }
             }
         }
         return removed
+    }
+
+    /// When `file` was last written, or `nil` when that cannot be read.
+    static func lastWritten(_ file: URL) -> Date? {
+        (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 }
 

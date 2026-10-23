@@ -152,6 +152,13 @@ struct AppearanceAndGuestSettingsTests {
                        "signOutSection", "SettingsModel"] {
             #expect(!body.contains(needle), "guest Settings shows \(needle)")
         }
+        // The playbook's §4 Settings row: guest Settings ships a create-account
+        // row, Appearance, Privacy & Legal and About, in that order.
+        let documented = ["guest-settings-create-account", "SettingsAppearanceSection()",
+                          "Section(\"Privacy & Legal\")", "SettingsAboutSection()"]
+        let positions = documented.compactMap { body.range(of: $0)?.lowerBound }
+        #expect(positions.count == documented.count)
+        #expect(positions == positions.sorted(), "guest Settings no longer ships its sections in the documented order")
         // The legal rows use the same constants signed-in Settings uses.
         let privacy = try settingsFeatureSource("SettingsView+PrivacySafetySection.swift")
         let legal = try sourceDeclarationBody(named: "struct LegalLinkRows", in: privacy)
@@ -199,6 +206,8 @@ struct AppearanceAndGuestSettingsTests {
         let modifier = try appFeatureSource("AppRootView+Appearance.swift")
         let body = try sourceDeclarationBody(named: "func exportLeftoverSweep(", in: modifier)
         #expect(body.contains("sweep.startOnce()"))
+        // The whole body, so a branch that never reaches the call cannot hide it.
+        #expect(body == "{\ntask { sweep.startOnce() }\n}", "the sweep modifier no longer just starts the sweep")
         #expect(modifier.contains("_ sweep: SettingsExportLaunchSweep = .shared"))
     }
 
