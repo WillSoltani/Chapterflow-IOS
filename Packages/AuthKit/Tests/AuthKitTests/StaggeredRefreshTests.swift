@@ -83,6 +83,40 @@ struct StaggeredRefreshTests {
         #expect(await client.refreshCallCount == 1)
     }
 
+    @Test("a stale-token refresh joins a running flight even when the mirror already holds a newer token")
+    func staleTokenRefreshJoinsRunningFlightOverNewerMirror() async throws {
+        // The mirror holds T′, issued after T. A request that sent T′ was
+        // rejected, so a flight is replacing T′. A request that sent T arrives
+        // during that flight: T′ is the token the server just refused, so the
+        // waiter must join the flight and replay with its answer T″, never
+        // take T′ from the mirror ahead of the flight.
+        let tokenT = makeIDToken(subject: subjectA, expiresIn: 3_600, clockOffset: -600)
+        let tokenTPrime = makeSessionTokens(subject: subjectA, expiresIn: 3_600, marker: "t-prime")
+        let tokenTDoublePrime = makeSessionTokens(subject: subjectA, expiresIn: 3_500, marker: "t-double-prime")
+        #expect(Set([tokenT, tokenTPrime.idToken, tokenTDoublePrime.idToken]).count == 3)
+        let harness = try await makeSignedInSession(mirror: tokenTPrime)
+        let session = harness.session
+        let client = harness.client
+        let store = harness.store
+        await client.suspendRefreshes()
+
+        let rejectedNewest = Task { try await session.refresh(replacing: tokenTPrime.idToken) }
+        await client.waitForRefreshCallCount(1, within: .seconds(10))
+        await waitForRefreshWaiters(1, on: session)
+        let rejectedOlder = Task { try await session.refresh(replacing: tokenT) }
+        await waitForRefreshWaiters(2, on: session)
+        #expect(session.refreshWaiterCount == 2, "the older-token waiter joined the running flight")
+
+        await client.releaseRefresh(with: .success(.init(isSignedIn: true, tokens: tokenTDoublePrime)))
+        #expect(try await valueWithin(rejectedNewest, "the newest-token refresh").get() == tokenTDoublePrime.idToken)
+        #expect(
+            try await valueWithin(rejectedOlder, "the older-token refresh").get() == tokenTDoublePrime.idToken,
+            "the joining waiter replays with the flight's answer, not the rejected mirror token"
+        )
+        #expect(await client.refreshCallCount == 1)
+        #expect(try store.load() == tokenTDoublePrime)
+    }
+
     @Test("another account's stale-token refresh is refused without a Cognito call")
     func otherAccountIsRefused() async throws {
         let tokenT = makeSessionTokens(subject: subjectA, expiresIn: 3_000, marker: "t")

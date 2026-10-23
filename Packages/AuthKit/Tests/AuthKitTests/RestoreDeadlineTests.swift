@@ -108,6 +108,46 @@ struct RestoreDeadlineTests {
     }
 
     @Test(
+        "a late transient result after the deadline changes nothing, even when local evidence has become usable since",
+        .timeLimit(.minutes(1))
+    )
+    func lateTransientResultIgnoresEvidenceThatAppearedAfterTheDeadline() async throws {
+        // At the deadline Amplify's local store cannot answer, so restoration
+        // settles in the retry state. Before the original fetch finally fails on
+        // the network, the local store answers again for the mirror's subject.
+        // The late transient result must not re-resolve the settled restoration
+        // (it would sign in from local evidence here): only Try again re-runs it.
+        let mirror = makeSessionTokens(subject: subjectA, expiresIn: -600, marker: "mirror")
+        let harness = await makeHeldRestoration(mirror: mirror)
+        let session = harness.session
+        let client = harness.client
+        let store = harness.store
+        let clock = harness.clock
+        await client.failCurrentUser(with: amplifyOfflineTokensError())
+
+        let restore = Task { await session.restoreSession() }
+        await client.waitForFetchCallCount(1)
+        await clock.waitForSleepers(1)
+        clock.advance(by: SessionManager.restoreDeadline)
+        await waitUntil("the deadline resolves restoration") { session.restorationStatus != .restoring }
+        #expect(session.restorationStatus == .retryAvailable)
+        let lookupsAtDeadline = await client.currentUserCallCount
+        #expect(lookupsAtDeadline == 1, "the deadline consulted local evidence once")
+
+        await client.failCurrentUser(with: nil)
+        await client.releaseFetch(at: 0, with: .failure(amplifyOfflineTokensError()))
+        await restore.value
+
+        #expect(session.restorationStatus == .retryAvailable, "only Try again re-runs a settled restoration")
+        #expect(session.currentIdentity == nil)
+        #expect(session.authState == .unknown)
+        #expect(!session.isRestoredFromLocalEvidence)
+        #expect(await client.currentUserCallCount == lookupsAtDeadline, "the late result consulted no evidence")
+        #expect(await client.signOutCallCount == 0)
+        #expect(try store.load() == mirror)
+    }
+
+    @Test(
         "with a same-subject mirror the deadline restores from local evidence, and a late verified session upgrades it",
         .timeLimit(.minutes(1))
     )
