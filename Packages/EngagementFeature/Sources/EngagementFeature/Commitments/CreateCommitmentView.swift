@@ -144,7 +144,7 @@ public struct CreateCommitmentView: View {
                         .font(.cfHeadline)
                         .foregroundStyle(Color.cfLabel)
                 }
-                Text("Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through.")
+                Text("Planning when, where and how you'll act makes it easier to follow through.")
                     .font(.cfFootnote)
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
