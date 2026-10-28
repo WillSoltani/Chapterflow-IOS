@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -235,6 +236,78 @@ class LiveSmokeScriptTests(unittest.TestCase):
                 self.assertNotIn(value, result.stdout)
         for fragment in ("example.com", "XXXX", "your-domain", "chapterflow.example"):
             self.assertNotIn(fragment, result.stdout)
+
+    def failing_keys(self, output: str) -> list[str]:
+        """The "<KEY>: <category>" lines the refusal printed, in order."""
+        self.assertIn("REFUSED before any build; failing keys:", output)
+        listing = output.split("failing keys:", 1)[1]
+        return [line.strip() for line in listing.splitlines() if line.startswith("  ")]
+
+    def test_each_refusal_category_names_the_key_and_never_the_value(self) -> None:
+        # The script header and docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md say a
+        # read key that is missing, empty, an unexpanded build-setting reference
+        # or a template/placeholder value is refused before any build. One
+        # synthetic configuration per key and category: exit 2, no xcodebuild or
+        # xcrun call, exactly that key and category named, and no value printed.
+        required = ("API_BASE_URL", "COGNITO_REGION", "COGNITO_USER_POOL_ID",
+                    "COGNITO_CLIENT_ID", "COGNITO_DOMAIN")
+        optional = ("SK_MONTHLY_PRODUCT_ID", "SK_ANNUAL_PRODUCT_ID",
+                    "SK_ANNUAL_UPFRONT_PRODUCT_ID", "SENTRY_DSN")
+        valid_lines = VALID_CONFIG.splitlines()
+
+        def with_key(key: str, value: str | None) -> str:
+            """VALID_CONFIG with KEY's line replaced (or removed when value is None)."""
+            lines = [line for line in valid_lines if not line.startswith(f"{key} ")]
+            if value is not None:
+                lines.append(f"{key} = {value}".rstrip())
+            return "\n".join(lines) + "\n"
+
+        cases: list[tuple[str, str, str | None, str]] = []
+        for key in required:
+            cases.append((key, "missing", None, "missing"))
+            cases.append((key, "empty", "", "empty"))
+            cases.append((key, "unexpanded $()", f"$(CF_SMOKE_{key})", "unexpanded build-setting reference"))
+            cases.append((key, "unexpanded ${}", f"${{CF_SMOKE_{key}}}", "unexpanded build-setting reference"))
+        # The production URL written with a host reference left unresolved.
+        cases.append(("API_BASE_URL", "unexpanded host", "https:/$()/$(CF_SMOKE_HOST)/app/api",
+                      "unexpanded build-setting reference"))
+        # Optional keys are checked when they carry a value.
+        for key in optional:
+            cases.append((key, "unexpanded $()", f"$(CF_SMOKE_{key})", "unexpanded build-setting reference"))
+            cases.append((key, "template", "com.example.cfsmoke.product", "template value"))
+            cases.append((key, "placeholder", "XXXXXXXXXXXX", "placeholder value"))
+
+        for key, label, value, category in cases:
+            with self.subTest(key=key, case=label):
+                # A case that leaked into a build must not fail the cases after it.
+                for leftover in self.harness.state.iterdir():
+                    if leftover.name not in ("summary.json", "tests.json"):
+                        leftover.unlink()
+                for run_directory in self.harness.scratch.iterdir():
+                    shutil.rmtree(run_directory)
+                result = self.harness.run(self.harness.config(with_key(key, value)))
+                self.assertRefusedBeforeBuild(result)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(self.failing_keys(result.stdout), [f"{key}: {category}"], result.stdout)
+                if value:
+                    self.assertNotIn(value, result.stdout)
+                    self.assertNotIn(value.replace("$()", ""), result.stdout)
+                for secret in SECRET_VALUES:
+                    self.assertNotIn(secret, result.stdout)
+
+        # Controls: an optional key that is empty or absent is not a refusal,
+        # so the run reaches xcodebuild.
+        without_optional = "\n".join(
+            line for line in valid_lines if not line.startswith(optional)
+        ) + "\n"
+        for label, text in (("optional keys empty", VALID_CONFIG.replace(
+                "SK_MONTHLY_PRODUCT_ID = com.chapterflow.pro.monthly", "SK_MONTHLY_PRODUCT_ID =")),
+                ("optional keys absent", without_optional)):
+            with self.subTest(control=label):
+                self.harness.xcodebuild_record.unlink(missing_ok=True)
+                result = self.harness.run(self.harness.config(text))
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertTrue(self.harness.xcodebuild_record.exists(), result.stdout)
 
     def test_api_base_url_other_than_app_api_is_refused_before_build(self) -> None:
         refused = {
