@@ -9,6 +9,14 @@ import DesignSystem
 /// bookmark and the context-menu save call `onSave` (``bookmarkAction``) and
 /// never open the book. Pass `nil` for `onSave` to hide the bookmark affordance.
 ///
+/// Open and save are SIBLING controls, laid out in reading order: the open
+/// element (cover, title, author, progress or category) first, then the save
+/// control. A save `Button` nested inside the open `Button`'s label was not its
+/// own element in that order, so VoiceOver met it out of order. The open
+/// element also carries a named accessibility action (``saveActionTitle``)
+/// that calls the same `onSave`, so a VoiceOver user can save from the card
+/// without leaving it (NL-codex-reconcile-10).
+///
 /// The card's context menu is the only one its rows carry: a second
 /// `.contextMenu` on a `List` row replaces this one (measured on the Library
 /// catalog, where it offered a "Start Reading" that only opened Book Detail).
@@ -23,6 +31,9 @@ public struct BookCardView: View {
     let isSaved: Bool
     let onSave: (() -> Void)?
     let onTap: (() -> Void)?
+    /// The save control's label and the open element's named action, decided
+    /// once from the inputs (``saveActionTitle(isSaved:offersSave:)``).
+    let saveActionTitle: LocalizedStringResource?
 
     public init(
         book: BookCatalogItem,
@@ -36,55 +47,75 @@ public struct BookCardView: View {
         self.isSaved = isSaved
         self.onSave = onSave
         self.onTap = onTap
+        self.saveActionTitle = Self.saveActionTitle(isSaved: isSaved, offersSave: onSave != nil)
     }
 
     public var body: some View {
-        Button(action: openBook) {
-            HStack(spacing: .cfSpacing12) {
-                BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
+        HStack(spacing: 0) {
+            Button(action: openBook) {
+                HStack(spacing: .cfSpacing12) {
+                    BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
 
-                VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text(book.title)
-                        .font(.cfHeadline)
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(2)
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        Text(book.title)
+                            .font(.cfHeadline)
+                            .foregroundStyle(Color.cfLabel)
+                            .lineLimit(2)
 
-                    Text(book.author)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .lineLimit(1)
+                        Text(book.author)
+                            .font(.cfSubheadline)
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .lineLimit(1)
 
-                    if let p = progress {
-                        progressRow(p)
-                    } else {
-                        categoryRow
+                        if let p = progress {
+                            progressRow(p)
+                        } else {
+                            categoryRow
+                        }
                     }
+
+                    Spacer(minLength: 0)
                 }
-
-                Spacer(minLength: 0)
-
-                if let bookmarkAction {
-                    Button(action: bookmarkAction) {
-                        Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                            .foregroundStyle(isSaved ? Color.cfAccent : Color.cfTertiaryLabel)
-                            .font(.body)
+                // The gap before the bookmark belongs to the open control, as it
+                // did when the bookmark sat inside it: a tap just left of the
+                // bookmark still opens the book.
+                .padding(.trailing, bookmarkAction == nil ? CGFloat.zero : CGFloat.cfSpacing12)
+                .padding(.vertical, .cfSpacing8)
+                // The whole card opens the book, including the `Spacer` between
+                // the text and the bookmark. A `.plain` button hit-tests only
+                // what its label draws, and a `.contentShape` applied OUTSIDE
+                // the button does not widen that: at 440 pt (iPhone 17 Pro Max)
+                // and on every iPad the middle of the card is that empty run, so
+                // a tap there did nothing while the cover and the title still
+                // opened the book.
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityActions {
+                if let saveActionTitle, let bookmarkAction {
+                    Button {
+                        bookmarkAction()
+                    } label: {
+                        Text(saveActionTitle)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isSaved ? "Remove from saved" : "Save book")
                 }
             }
-            .padding(.vertical, .cfSpacing8)
-            // The whole card opens the book, including the `Spacer` between the
-            // text and the bookmark. A `.plain` button hit-tests only what its
-            // label draws, and a `.contentShape` applied OUTSIDE the button does
-            // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
-            // the middle of the card is that empty run, so a tap there did
-            // nothing while the cover and the title still opened the book.
-            // The nested bookmark stays its own, deeper hit target.
-            .contentShape(Rectangle())
+
+            // The save control is the open control's sibling, after it in
+            // reading order. Its hit region is still the glyph's (sizing it
+            // to 44 pt is CL-133, W7-A11Y-DESIGN), and its identifier is still
+            // the symbol's, `bookmark`, which the UI tests query.
+            if let bookmarkAction, let saveActionTitle {
+                Button(action: bookmarkAction) {
+                    Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(isSaved ? Color.cfAccent : Color.cfTertiaryLabel)
+                        .font(.body)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(saveActionTitle))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
         .contextMenu {
             contextMenuItems
         } preview: {
@@ -115,6 +146,15 @@ public struct BookCardView: View {
     /// absent rather than inert.
     var bookmarkAction: (() -> Void)? {
         onSave
+    }
+
+    /// What the save control is called, and the name of the open element's
+    /// Save action: "Save book" or "Remove from saved", following `isSaved`.
+    /// `nil` when the presenting screen offered no save, so there is neither a
+    /// control nor an action rather than one that does nothing.
+    static func saveActionTitle(isSaved: Bool, offersSave: Bool) -> LocalizedStringResource? {
+        guard offersSave else { return nil }
+        return isSaved ? "Remove from saved" : "Save book"
     }
 
     // MARK: - Subviews
