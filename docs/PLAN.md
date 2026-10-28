@@ -1735,6 +1735,16 @@ triggers a widget timeline reload.
 > `WidgetSnapshotOwnership` in the widget extension). A widget reload is no longer requested on every
 > change: only `publishImmediately` (the background deadline) asks for one, at most once per 2 s window,
 > and the sign-out and deletion boundaries reload separately. There is no watch app.
+>
+> **No producer writes the continue-reading card at this base.** The only publisher,
+> `EngagementRepository.publishSharedState` (ENGAGE-02), marks `.continueReading` unknown on every
+> publish (`EngagementRepository.swift:481`), because the deployed dashboard aggregate names no continue
+> book, title or cover. The writer therefore drops the continue identity on every flush. Every reader of
+> the card takes its no-card branch in production: the Continue Reading widget draws "Account data is
+> unavailable here." (whose tap opens the library), the Continue Reading quick action opens the library,
+> the reading Live Activity never takes a book name from the snapshot (the reader's own manifest names
+> it, or nothing does), and no widget cover is staged. Those owned-card paths are proved only by tests
+> until a producer exists; the producer is the EngagementFeature owner's handoff.
 
 #### P8.1 — Home-screen widgets `[Track G]` · target: Widgets (WidgetKit)
 ```
@@ -1751,12 +1761,14 @@ updates state, and tapping deep-links to the right screen.
 ```
 
 > **As built (W4-WIDGETS-INTENTS):** the four widgets draw the reader's values only from a snapshot owned
-> by the signed-in account; any other snapshot (none, another account's, malformed, or written before the
+> by the signed-in account (Streak, Progress Ring and Next Review; Continue Reading has no card to draw
+> yet, see the P8 note above); any other snapshot (none, another account's, malformed, or written before the
 > owner stamp existed) draws "Account data is unavailable here." and no number, and an unknown field
 > renders as absent, never 0. The accent follows light and dark mode (it mirrors DesignSystem's accent),
 > all text uses Dynamic Type styles, and `scripts/design-lint.sh` scans `ChapterflowWidgets`. The widget
-> buttons do not run an App Intent: Continue Reading opens the book through the same owned deep link as
-> the card, and the Next Review card leaves the whole tap to `chapterflow://review`. On-device rendering
+> buttons do not run an App Intent: Continue Reading's button is built from the same owned deep link as
+> the card (drawn only for an owned, known card, so not in production today), and the Next Review card
+> leaves the whole tap to `chapterflow://review`. On-device rendering
 > (home and Lock Screen, AX sizes) is a W9 device check, not something a lane here proves.
 
 #### P8.2 — Live Activities & Dynamic Island `[Track G]` · target: LiveActivity (ActivityKit)
@@ -1775,7 +1787,9 @@ updates live and ends cleanly; audio controls in the Island work.
 > and `StreakExpandedView` (CL-166). There are no audio controls in the Island or on the Lock Screen: the
 > pause and resume intents stay declared only so a cached Activity fails closed, and nothing renders them.
 > An audio session's expanded view shows a Playing or Paused caption instead. The in-app Live Activity code reads the
-> App Group snapshot only through the owned read (`SharedStateReader.loadOwned()`).
+> App Group snapshot only through the owned read (`SharedStateReader.loadOwned()`). Because no producer
+> writes a continue card (see the P8 note above), the snapshot never names the activity's book today; the
+> reader's own manifest names it, or no name is claimed.
 
 #### P8.3 — App Intents & Siri Shortcuts `[Track G]` · package: AppFeature/AIFeature
 ```
@@ -1836,7 +1850,10 @@ toggles behavior.
 > is no Ask item and no dynamic item. A tap reaches the app through its scene
 > (`QuickActionSceneDelegate`, warm and cold), because a SwiftUI scene app never receives it through
 > `AppDelegate`. Continue Reading opens the continue book's chapter only when the App Group snapshot
-> belongs to the signed-in account, and the reader's own library otherwise; Reviews opens reviews.
+> belongs to the account whose session scope is active and names a book and a chapter, and the reader's
+> own library otherwise; Reviews opens reviews. In production today Continue Reading always opens the
+> library: no producer writes a continue card (see the P8 note above), and a cold-launch tap is consumed
+> before the session scope is active, so it could not prove the owner even if a card existed.
 > **No Focus filter ships** (CL-106): the app stored the Focus flag but nothing read it, so the filter
 > claimed a social suppression the app never performed, and it was removed rather than left claiming.
 > The leftover `AppModel.isReadingFocusActive` flag and the unmounted `ReadingFocusOverlayView` are

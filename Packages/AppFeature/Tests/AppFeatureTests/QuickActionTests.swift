@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 @testable import AppFeature
+import AuthKit
 import Persistence
 import CoreKit
 
@@ -107,6 +108,43 @@ struct AppModelQuickActionTests {
         #expect(model.pendingHandoffFlow == nil)
         #expect(model.pendingNavigationRequest == .library(scope: .personal))
         #expect(model.showAuthGate)
+    }
+
+    /// The cold-launch state: `startRootServices()` consumes the tap before the
+    /// session scope is active, while the restored identity already names the
+    /// snapshot's owner. Ownership is compared with the ACTIVE scope's account,
+    /// so no book is opened: the tap opens the reader's own library. This is the
+    /// only test in which the scope guard alone decides the route.
+    @Test("Continue Reading with an identity but no active scope opens no book")
+    func continueReadingBeforeTheScopeIsActiveOpensNoBook() throws {
+        let (model, session) = makeSignedOutRouteModel()
+        let identity = try #require(SessionIdentity(
+            subject: "qa-owner",
+            username: "Quick Action Tester",
+            email: nil,
+            source: .hermeticUITest
+        ))
+        try session.establishHermeticSession(
+            identity: identity,
+            tokens: StoredTokens(
+                idToken: "id-qa-owner",
+                accessToken: "access-qa-owner",
+                refreshToken: "refresh-qa-owner",
+                expiresAt: Date().addingTimeInterval(3_600)
+            )
+        )
+        try #require(session.currentIdentity?.subject == "qa-owner")
+        try #require(!model.hasActiveMatchingSessionScope)
+        let snapshot = QuickActionSnapshot(state: .owned, activeSubject: "qa-owner")
+        defer { snapshot.remove() }
+        let bridge = QuickActionBridge()
+        bridge.deliver(shortcutType: QuickActionBridge.ShortcutType.continueReading)
+
+        model.consumeQuickAction(from: bridge, snapshot: snapshot.reader)
+
+        #expect(bridge.pendingShortcutType == nil)
+        #expect(model.pendingHandoffFlow == nil)
+        #expect(model.pendingNavigationRequest == .library(scope: .personal))
     }
 
     // MARK: Every declared item (red-team R)
