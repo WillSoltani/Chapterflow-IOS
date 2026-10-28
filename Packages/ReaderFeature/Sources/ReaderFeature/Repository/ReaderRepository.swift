@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import Models
 import Networking
@@ -223,7 +224,12 @@ extension ReaderRepository {
 /// completedChapters, bestScoreByChapter, … }] }` (`me/progress/route.ts:40-53`).
 ///
 /// `BookProgress` defaults a missing gate to chapter 1. A refresh must not adopt
-/// that guess (unknown is not empty), so a row without its numbers fails the read.
+/// that guess (unknown is not empty), so a row without its numbers is malformed:
+/// the route always emits them (`_lib/progress-repo.ts:257-259` defaults them
+/// server-side). `books` decodes lossily (RF2): a malformed or `null` element is
+/// dropped and logged by `decodeLossy`, and every other row survives. A requested
+/// book whose own row is present but malformed fails the read, because `nil`
+/// means "no row".
 struct ReaderProgressRows: Decodable, Sendable {
     struct Row: Decodable, Sendable {
         let bookId: String
@@ -243,5 +249,33 @@ struct ReaderProgressRows: Decodable, Sendable {
         }
     }
 
+    /// Names only the `bookId` of an element, so a present-but-malformed row is known.
+    private struct ListedBook: Decodable, Sendable {
+        let bookId: String
+    }
+
+    private enum Keys: String, CodingKey {
+        case books
+    }
+
     let books: [Row]
+    /// Every `bookId` the body lists, including rows that failed to decode.
+    private let listedBookIds: Set<String>
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        books = try container.decodeLossy(Row.self, forKey: .books)
+        listedBookIds = Set(try container.decodeLossy(ListedBook.self, forKey: .books).map(\.bookId))
+    }
+
+    /// This book's progress; `nil` when the body has no row for it. Throws
+    /// `AppError.decoding` when its row is listed but malformed.
+    func progress(for bookId: String) throws -> BookProgress? {
+        if let row = books.first(where: { $0.bookId == bookId }) { return row.progress }
+        guard listedBookIds.contains(bookId) else { return nil }
+        throw AppError.decoding(DecodingError.dataCorrupted(DecodingError.Context(
+            codingPath: [Keys.books],
+            debugDescription: "progress.get row for the requested book is malformed"
+        )))
+    }
 }

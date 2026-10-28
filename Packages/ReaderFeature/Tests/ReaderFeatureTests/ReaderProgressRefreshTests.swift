@@ -78,4 +78,37 @@ struct ReaderProgressRefreshTests {
             _ = try await Self.repository(client).fetchBookProgress(bookId: "atomic-habits")
         }
     }
+
+    // V3-09 (W4-CI-LANES): `books[]` decodes lossily. A malformed sibling row no
+    // longer takes this book's row down with it; the requested book's own
+    // malformed row still fails the read (nil would claim "no row").
+
+    @Test("fetchBookProgress returns b1 when a sibling row (b2) is malformed or null")
+    @MainActor
+    func fetchBookProgressSurvivesAMalformedSiblingRow() async throws {
+        let client = MockAPIClient()
+        await client.setStub(.success(Data(ReaderProgressRowsEvolutionTests.corruptBody.utf8)), for: "/book/me/progress")
+        let progress = try #require(try await Self.repository(client).fetchBookProgress(bookId: "b1"))
+        #expect(progress.currentChapterNumber == 2)
+        #expect(progress.unlockedThroughChapterNumber == 2)
+        #expect(progress.completedChapters == [1])
+    }
+
+    @Test("fetchBookProgress fails for the requested book's own malformed row, never nil")
+    @MainActor
+    func fetchBookProgressFailsForItsOwnMalformedRow() async {
+        let client = MockAPIClient()
+        await client.setStub(.success(Data(ReaderProgressRowsEvolutionTests.corruptBody.utf8)), for: "/book/me/progress")
+        await #expect(throws: (any Error).self) {
+            _ = try await Self.repository(client).fetchBookProgress(bookId: "b2")
+        }
+    }
+
+    @Test("fetchBookProgress is nil for a book with no row beside a malformed one")
+    @MainActor
+    func fetchBookProgressAbsentBesideMalformedIsUnknown() async throws {
+        let client = MockAPIClient()
+        await client.setStub(.success(Data(ReaderProgressRowsEvolutionTests.corruptBody.utf8)), for: "/book/me/progress")
+        #expect(try await Self.repository(client).fetchBookProgress(bookId: "b3") == nil)
+    }
 }
