@@ -304,6 +304,6 @@ enum PaywallFooterLinks {
 /// never sends the user to the web to manage, cancel, renew or pay (OD-11).
 enum PaywallAlreadyProCopy {
     static func nonAppleSource(_ sourceDisplayName: String) -> String {
-        "Your Pro access comes from your \(sourceDisplayName)."
+        String(localized: "Your Pro access comes from your \(sourceDisplayName).")
     }
 }

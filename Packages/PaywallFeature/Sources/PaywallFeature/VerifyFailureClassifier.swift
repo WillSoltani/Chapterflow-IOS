@@ -22,15 +22,15 @@ public enum PermanentRejectionReason: String, Codable, Sendable, Equatable, Case
     public var userFacingSummary: String {
         switch self {
         case .familySharingUnsupported:
-            return "Family Sharing isn't supported for ChapterFlow Pro."
+            return String(localized: "Family Sharing isn't supported for ChapterFlow Pro.")
         case .linkedToAnotherAccount:
-            return "This App Store purchase is linked to a different ChapterFlow account."
+            return String(localized: "This App Store purchase is linked to a different ChapterFlow account.")
         case .accountLinkUnavailable:
-            return "This App Store purchase couldn't be linked to your account."
+            return String(localized: "This App Store purchase couldn't be linked to your account.")
         case .purchaseNotSupported:
-            return "This App Store purchase isn't supported by ChapterFlow."
+            return String(localized: "This App Store purchase isn't supported by ChapterFlow.")
         case .invalidTransaction:
-            return "This App Store purchase couldn't be validated."
+            return String(localized: "This App Store purchase couldn't be validated.")
         }
     }
 }

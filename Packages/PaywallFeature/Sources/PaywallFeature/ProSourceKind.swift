@@ -39,13 +39,13 @@ enum ProSourceKind: Equatable {
     /// Subscription screen. Neutral for ``unknown``.
     var displayName: String {
         switch self {
-        case .apple:       return "Apple subscription"
-        case .stripe:      return "web subscription"
-        case .license:     return "license"
-        case .gift:        return "gift"
-        case .flowPoints:  return "Flow Points"
-        case .admin:       return "admin grant"
-        case .unknown:     return "ChapterFlow account"
+        case .apple:       return String(localized: "Apple subscription")
+        case .stripe:      return String(localized: "web subscription")
+        case .license:     return String(localized: "license")
+        case .gift:        return String(localized: "gift")
+        case .flowPoints:  return String(localized: "Flow Points")
+        case .admin:       return String(localized: "admin grant")
+        case .unknown:     return String(localized: "ChapterFlow account")
         }
     }
 }
