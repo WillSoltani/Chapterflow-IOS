@@ -449,6 +449,11 @@ jobs:
     if: ${{ needs.plan.outputs.run_package_tests == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
+    # CL-178 / OD-28: code coverage is reported, never gated. It is on for the
+    # nightly schedule and for full/benchmark dispatches; pull requests, pushes
+    # and the merge queue run the plain lane.
+    env:
+      PACKAGE_COVERAGE: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'full' || inputs.mode == 'benchmark'))) && 'true' || 'false' }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -484,13 +489,60 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/ci/run_package_shard.py \
-            --packages-json "$PACKAGES_JSON" \
-            --scratch-path "$RUNNER_TEMP/spm-${SHARD}" \
-            --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}" \
-            --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
-            --shard "$SHARD" \
+          args=(
+            --packages-json "$PACKAGES_JSON"
+            --scratch-path "$RUNNER_TEMP/spm-${SHARD}"
+            --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}"
+            --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json"
+            --shard "$SHARD"
             --budget-seconds 2700
+          )
+          if [[ "$PACKAGE_COVERAGE" == true ]]; then
+            args+=(--enable-code-coverage --coverage-dir "$RUNNER_TEMP/package-coverage-${SHARD}")
+          fi
+          python3 scripts/ci/run_package_shard.py "${args[@]}"
+
+      # Every package in scripts/ci/package-graph.json gets a row; a package
+      # outside this shard reads "not measured: not in this shard". A missing or
+      # empty codecov JSON fails this step, never the package step.
+      - name: Write package coverage report
+        id: coverage-report
+        if: ${{ always() && env.PACKAGE_COVERAGE == 'true' && (steps.packages.outcome == 'success' || steps.packages.outcome == 'failure') }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/package-coverage-report-${SHARD}.md"
+          status=0
+          python3 scripts/ci/coverage_report.py \
+            --metrics "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
+            --coverage-dir "$RUNNER_TEMP/package-coverage-${SHARD}" \
+            --markdown-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.md" \
+            --json-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.json" || status=$?
+          if [[ -s "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The upload below runs only after this step succeeds, so it can never
+          # upload an empty or missing report.
+          for output in "$report" "$RUNNER_TEMP/package-coverage-report-${SHARD}.json"; do
+            if [[ ! -s "$output" ]]; then
+              echo "::error::coverage report output missing or empty: $output"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Upload package coverage report
+        if: ${{ always() && steps.coverage-report.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-coverage-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.md
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Measure source cache
         id: cache-size
@@ -584,6 +636,9 @@ jobs:
             ${{ runner.temp }}/package-logs-${{ matrix.shard }}
             ${{ runner.temp }}/package-metrics-${{ matrix.shard }}.json
             ${{ runner.temp }}/package-diagnostic-${{ matrix.shard }}.txt
+            ${{ runner.temp }}/package-coverage-${{ matrix.shard }}
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.md
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 5
 

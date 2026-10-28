@@ -334,8 +334,13 @@ AuthKit at 241.1s (p90 280.6s), already includes its Amplify/AWS graph build.
 At the committed durations the bounds are 723.3s for AuthKit, 619.2s for
 SettingsFeature and the 600s floor for the other 17 packages. A package the
 durations file does not name has no bound, and the shard refuses to start
-(exit 2). The multiplier leaves room for the coverage overhead a later change
-may add; whether it suffices is measured when coverage lands, not claimed here.
+(exit 2). The same bound covers a package's coverage run (§11): measured
+locally on cold scratch paths, `--enable-code-coverage` took Networking from
+33s to 33s (build 31.0s to 31.2s) and SyncEngine from 41s to 43s (build 35.0s
+to 36.6s), about +0% and +5%, plus about 2s per package for
+`swift test --show-codecov-path`. Only those two packages were measured, and not
+on GitHub; at the committed multiplier a package's coverage run would have to
+take more than three times its p50 (and more than the 600s floor) to time out.
 
 `swift test` starts in its own session. When a bound expires, the runner sends
 SIGTERM to the package's whole process group, then SIGKILL after a 10-second
@@ -581,6 +586,51 @@ Manual full/benchmark/clean and scheduled contexts are named
 `CI Full / Required`, not the future PR-required context. Manual affected mode
 uses `CI Advisory / Required` and therefore cannot substitute for a protected
 full or release gate.
+
+### 11.1 Package code coverage (informational, OD-28)
+
+The package job (`package-tests` in `pr-v2.yml`) sets `PACKAGE_COVERAGE` to
+`true` on the nightly schedule and on `full` and `benchmark` dispatches only.
+Pull requests, pushes to `main`, the merge queue and `affected`/`clean`
+dispatches run the plain lane, so no PR pays the coverage overhead (§6.1 records
+the measured overhead).
+
+With coverage on, `scripts/ci/run_package_shard.py` passes
+`--enable-code-coverage` to every `swift test`, then runs
+`swift test --show-codecov-path` for the same package and scratch path and copies
+that codecov JSON to `$RUNNER_TEMP/package-coverage-<shard>/<package>.codecov.json`.
+Collection never changes a package's result or the runner's exit code. The step
+**Write package coverage report** then runs `scripts/ci/coverage_report.py` over
+the shard's metrics and those copies. It writes one report per shard, markdown
+and JSON. The markdown goes into the step summary, and both files are uploaded
+as the `package-coverage-<shard>-<run id>-<attempt>` artifact (kept 14 days).
+
+Each shard's report has exactly one row for every package in
+`scripts/ci/package-graph.json` (19). A package in the shard has a measured line
+percentage: the executable lines of its own `Packages/<package>/Sources/` files
+that its own test run covered (its tests, dependencies compiled into the run and
+generated runners are excluded). Otherwise its row reads `not measured: <reason>`:
+`not in this shard (<shard>)`, `package timed out`, or `package tests failed; no
+codecov JSON was exported`. We chose per-shard reports over an aggregating job,
+so no new job or artifact download exists. A full picture is the shard reports
+read together: each package is measured in exactly one of them. The script can
+also merge several shards' metrics into one report (`--metrics` repeats), but no
+workflow step does that yet.
+
+The 7 app and extension targets in `xcodebuild -list` and `SharedExtensionKit`
+get no rows. App/UI coverage is not enabled in any lane
+(`ChapterFlow.xctestplan` keeps `codeCoverage: false`), and each report says so.
+
+Coverage is never a gate. The report has no threshold or baseline file, and no
+step compares a percentage. The report step fails only on a coverage-generation
+error: a package that ran to completion with a missing, empty or unusable
+codecov JSON, or a shard that ran without coverage. That failure fails the
+package job (the `required` aggregate then fails the run, as it does for any
+failed package job on those runs), but it never changes a package's test result.
+The report job is not a separate required check: no job was added to the
+`required` aggregator's `needs`. `scripts/tests/test_ci_coverage.py` pins the
+workflow wiring, the row-per-package rule and the absence of any coverage gate.
+None of this has run on GitHub yet (OD-02); it was run locally (W4-CI-LANES).
 
 ## 12. GitHub repository feature review
 

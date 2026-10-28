@@ -27,6 +27,19 @@ recorded ``timed_out`` with ``timeout_reason: shard_budget_exhausted`` and
 Test and demo override: setting ``CF_SHARD_PACKAGE_BOUND_SECONDS`` to a positive
 finite number of seconds replaces every package's bound (the budget clamp still
 applies). CI never sets it.
+
+Coverage (CL-178, informational only, OD-28): ``--enable-code-coverage`` passes
+the flag to every ``swift test`` and requires ``--coverage-dir``. After each
+package that ran to completion (passed or failed), the runner asks
+``swift test --show-codecov-path`` for the same package and scratch path, under
+CODECOV_PATH_BOUND_SECONDS, and copies that codecov JSON to
+``<coverage-dir>/<package>.codecov.json``. What it found, or why it found
+nothing, is recorded per package under ``coverage`` in the metrics file.
+Coverage collection never changes a package's status or the runner's exit code;
+``scripts/ci/coverage_report.py`` turns the copies into the report and fails its
+own step on a missing or empty codecov JSON. The package bound covers the
+coverage build too: MULTIPLIER was chosen with that overhead in mind, and the
+measured overhead is recorded in docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md.
 """
 
 from __future__ import annotations
@@ -37,6 +50,7 @@ import math
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -58,6 +72,9 @@ FLOOR_SECONDS = 600.0
 # Time between SIGTERM and SIGKILL to the package's process group.
 KILL_GRACE_SECONDS = 10.0
 BOUND_OVERRIDE_ENV = "CF_SHARD_PACKAGE_BOUND_SECONDS"
+# `swift test --show-codecov-path` only prints a path (it builds nothing); this
+# bounds it so a stuck query cannot hold the shard.
+CODECOV_PATH_BOUND_SECONDS = 120.0
 STATUSES = ("passed", "failed", "timed_out")
 
 # The package process running now, so a cancelled runner takes its group along.
@@ -257,6 +274,81 @@ def unstarted_result(package: str, log_path: Path) -> dict[str, object]:
     )
 
 
+def _codecov_record(
+    codecov_json: str | None,
+    reported_path: str | None,
+    error: str | None,
+) -> dict[str, object]:
+    return {"codecov_json": codecov_json, "reported_path": reported_path, "error": error}
+
+
+def collect_codecov(
+    root: Path,
+    package: str,
+    scratch: Path,
+    coverage_dir: Path,
+    bound_seconds: float,
+) -> dict[str, object]:
+    """Copy the package's codecov JSON out of the shared scratch path.
+
+    Never raises and never changes the package result: what went wrong is
+    recorded as ``error`` for coverage_report.py to report.
+    """
+
+    command = [
+        "swift",
+        "test",
+        "--package-path",
+        str(root / "Packages" / package),
+        "--scratch-path",
+        str(scratch),
+        "--enable-code-coverage",
+        "--show-codecov-path",
+    ]
+    if bound_seconds <= 0:
+        return _codecov_record(None, None, "no time left in the shard budget to collect it")
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=os.environ.copy(),
+            start_new_session=True,
+        )
+    except OSError as error:
+        return _codecov_record(None, None, f"swift --show-codecov-path could not start: {error}")
+    try:
+        output, _ = process.communicate(timeout=bound_seconds)
+    except subprocess.TimeoutExpired:
+        _signal_group(process.pid, signal.SIGKILL)
+        process.communicate()
+        return _codecov_record(
+            None, None, f"swift --show-codecov-path exceeded its {bound_seconds:.1f}s bound"
+        )
+    _signal_group(process.pid, signal.SIGKILL)
+    if process.returncode != 0:
+        return _codecov_record(
+            None, None, f"swift --show-codecov-path exited {process.returncode}"
+        )
+    candidates = [line.strip() for line in output.splitlines() if line.strip().endswith(".json")]
+    if not candidates:
+        return _codecov_record(None, None, "swift --show-codecov-path printed no JSON path")
+    reported = candidates[-1]
+    source = Path(reported)
+    if not source.is_file():
+        return _codecov_record(None, reported, f"codecov JSON missing at {reported}")
+    if source.stat().st_size == 0:
+        return _codecov_record(None, reported, f"codecov JSON empty at {reported}")
+    destination = coverage_dir / f"{package}.codecov.json"
+    try:
+        shutil.copyfile(source, destination)
+    except OSError as error:
+        return _codecov_record(None, reported, f"codecov JSON could not be copied: {error}")
+    return _codecov_record(str(destination), reported, None)
+
+
 def run_package(
     root: Path,
     package: str,
@@ -264,6 +356,7 @@ def run_package(
     log_path: Path,
     bound_seconds: float,
     timeout_reason: str = "package_bound",
+    coverage: bool = False,
 ) -> dict[str, object]:
     command = [
         "swift",
@@ -274,6 +367,8 @@ def run_package(
         str(scratch),
         "--parallel",
     ]
+    if coverage:
+        command.append("--enable-code-coverage")
     started = time.monotonic()
     deadline = started + bound_seconds
     captured: list[str] = []
@@ -394,6 +489,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--metrics-output", required=True)
     parser.add_argument("--shard", required=True)
     parser.add_argument(
+        "--enable-code-coverage",
+        action="store_true",
+        help=(
+            "pass --enable-code-coverage to every swift test and copy each package's "
+            "codecov JSON into --coverage-dir (informational; never changes a result)"
+        ),
+    )
+    parser.add_argument(
+        "--coverage-dir",
+        default=None,
+        help="where each package's codecov JSON is copied as <package>.codecov.json",
+    )
+    parser.add_argument(
         "--budget-seconds",
         type=float,
         default=None,
@@ -429,6 +537,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if arguments.budget_seconds is None
             else _positive_seconds(arguments.budget_seconds, "--budget-seconds")
         )
+        coverage = bool(arguments.enable_code_coverage)
+        if coverage and not arguments.coverage_dir:
+            raise ci_plan.PlanError("--enable-code-coverage requires --coverage-dir")
+        if arguments.coverage_dir and not coverage:
+            raise ci_plan.PlanError("--coverage-dir requires --enable-code-coverage")
     except ci_plan.PlanError as error:
         print(f"package shard error: {error}", file=sys.stderr)
         return 2
@@ -439,6 +552,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     scratch.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
     metrics.parent.mkdir(parents=True, exist_ok=True)
+    coverage_dir = Path(arguments.coverage_dir) if coverage else None
+    if coverage_dir is not None:
+        coverage_dir.mkdir(parents=True, exist_ok=True)
 
     install_signal_handlers()
     shard_started = time.monotonic()
@@ -450,11 +566,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         if budget is not None:
             remaining = round(budget - (time.monotonic() - shard_started), 1)
             if remaining <= 0:
-                results.append(unstarted_result(package, log_path))
+                result = unstarted_result(package, log_path)
+                if coverage_dir is not None:
+                    result["coverage"] = _codecov_record(None, None, None)
+                results.append(result)
                 continue
             if remaining < bound:
                 bound, reason = remaining, "shard_budget"
-        results.append(run_package(root, package, scratch, log_path, bound, reason))
+        result = run_package(root, package, scratch, log_path, bound, reason, coverage)
+        if coverage_dir is not None:
+            if result["status"] == "timed_out":
+                # Nothing was exported; the report says the package timed out.
+                result["coverage"] = _codecov_record(None, None, None)
+            else:
+                collect_bound = CODECOV_PATH_BOUND_SECONDS
+                if budget is not None:
+                    collect_bound = min(
+                        collect_bound, round(budget - (time.monotonic() - shard_started), 1)
+                    )
+                result["coverage"] = collect_codecov(
+                    root, package, scratch, coverage_dir, collect_bound
+                )
+        results.append(result)
 
     timed_out = [str(r["package"]) for r in results if r["status"] == "timed_out"]
     failed = [str(r["package"]) for r in results if r["status"] == "failed"]
@@ -466,6 +599,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "results": results,
         "failed_packages": failed,
         "timed_out_packages": timed_out,
+        "coverage": {
+            "enabled": coverage,
+            "dir": str(coverage_dir) if coverage_dir is not None else None,
+        },
         "bound_policy": {
             "multiplier": MULTIPLIER,
             "floor_seconds": FLOOR_SECONDS,
