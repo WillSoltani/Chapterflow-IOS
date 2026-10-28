@@ -15,8 +15,10 @@ things:
 - nothing fails on a coverage value: no threshold option, no baseline file, no
   workflow line shaped like a coverage comparison, only the four known steps in
   any workflow name code coverage, the two coverage run steps have exactly the
-  exit-status sources listed in COVERAGE_STEP_EXIT_SOURCES, and the committed
-  report step exits 0 across a sweep of values from 0% to 100%.
+  exit-status sources listed in COVERAGE_STEP_EXIT_SOURCES, the committed
+  report step exits 0 across a sweep of values from 0% to 100%, the shard
+  runner's exit code and statuses do not move with the codecov percentage, and
+  no coverage baseline or threshold file exists in the working tree.
 
 The runner tests use a fake `swift` first on `PATH`; no Swift build runs here.
 """
@@ -304,16 +306,32 @@ case " $args " in
   *" --enable-code-coverage "*)
     if [[ " $FAKE_SWIFT_NO_CODECOV " != *" $package "* ]]; then
       mkdir -p "$(dirname "$codecov")"
-      printf '{"type":"llvm.coverage.json.export","data":[{"files":[]}]}' > "$codecov"
+      if [[ -n "${FAKE_SWIFT_CODECOV_PERCENT-}" ]]; then
+        p="$FAKE_SWIFT_CODECOV_PERCENT"
+        printf '{"type":"llvm.coverage.json.export","data":[{"files":[{"filename":"A.swift","summary":{"lines":{"count":100,"covered":%s,"percent":%s}}}],"totals":{"lines":{"count":100,"covered":%s,"percent":%s},"functions":{"count":10,"covered":0,"percent":%s},"regions":{"count":10,"covered":0,"percent":%s}}}]}' "$p" "$p" "$p" "$p" "$p" "$p" > "$codecov"
+      else
+        printf '{"type":"llvm.coverage.json.export","data":[{"files":[]}]}' > "$codecov"
+      fi
     fi
     ;;
 esac
+if [[ " $FAKE_SWIFT_FAIL " == *" $package "* ]]; then
+  echo "Test run with 3 tests in 1 suite failed after 0.1 seconds with 1 issue"
+  exit 1
+fi
 echo "Test run with 3 tests passed"
 exit 0
 """
 
 
-def run_runner(directory: Path, packages: list[str], extra: list[str], no_codecov: list[str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_runner(
+    directory: Path,
+    packages: list[str],
+    extra: list[str],
+    no_codecov: list[str] | None = None,
+    codecov_percent: int | None = None,
+    failing: list[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     bin_dir = directory / "bin"
     state = directory / "state"
     bin_dir.mkdir(exist_ok=True)
@@ -325,6 +343,10 @@ def run_runner(directory: Path, packages: list[str], extra: list[str], no_codeco
     environment["PATH"] = f"{bin_dir}{os.pathsep}{environment.get('PATH', '')}"
     environment["FAKE_SWIFT_STATE_DIR"] = str(state)
     environment["FAKE_SWIFT_NO_CODECOV"] = " ".join(no_codecov or [])
+    environment["FAKE_SWIFT_FAIL"] = " ".join(failing or [])
+    environment.pop("FAKE_SWIFT_CODECOV_PERCENT", None)
+    if codecov_percent is not None:
+        environment["FAKE_SWIFT_CODECOV_PERCENT"] = str(codecov_percent)
     environment.pop("GITHUB_STEP_SUMMARY", None)
     environment.pop("CF_SHARD_PACKAGE_BOUND_SECONDS", None)
     return subprocess.run(
@@ -752,13 +774,78 @@ class CoverageLaneTests(unittest.TestCase):
                 self.assertIn(f"| Networking | {float(networking):.1f}% |", written)
                 self.assertIn(f"| Models | {float(models):.1f}% |", written)
 
-        # No baseline or threshold file exists for coverage (OD-28: not a ratchet).
-        tracked = subprocess.run(
-            ["git", "ls-files"], cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True
-        ).stdout.splitlines()
+    def test_the_runner_exit_and_statuses_do_not_move_with_coverage(self) -> None:
+        # Invariant 9 for the shard runner: the same packages give the same exit
+        # code, statuses and coverage records whatever percentage the codecov
+        # JSON carries (file, totals, functions and regions all set to it).
+        for failing, expected_rc in (([], 0), (["Models"], 1)):
+            for percent in (0, 10, 59, 60, 99, 100):
+                with self.subTest(failing=failing, percent=percent), tempfile.TemporaryDirectory() as raw:
+                    directory = Path(raw)
+                    coverage_dir = directory / "coverage"
+                    completed = run_runner(
+                        directory,
+                        ["Networking", "Models"],
+                        ["--enable-code-coverage", "--coverage-dir", str(coverage_dir)],
+                        codecov_percent=percent,
+                        failing=failing,
+                    )
+                    self.assertEqual(completed.returncode, expected_rc, completed.stderr)
+                    metrics = json.loads((directory / "metrics.json").read_text(encoding="utf-8"))
+                    results = {result["package"]: result for result in metrics["results"]}
+                    self.assertEqual(results["Networking"]["status"], "passed")
+                    self.assertEqual(
+                        results["Models"]["status"], "failed" if failing else "passed"
+                    )
+                    self.assertEqual(metrics["failed_packages"], failing)
+                    for package in ("Networking", "Models"):
+                        self.assertIsNone(results[package]["coverage"]["error"])
+                        # The planted value reached the runner untouched.
+                        copied = json.loads(
+                            (coverage_dir / f"{package}.codecov.json").read_text(encoding="utf-8")
+                        )
+                        self.assertEqual(copied["data"][0]["totals"]["lines"]["percent"], percent)
+                    self.assertNotIn("coverage", completed.stderr.lower())
+
+        # The runner reads no coverage value: its only JSON parses are the
+        # --packages-json argument and package-durations.json, and its source
+        # names no percentage, totals, threshold or baseline.
+        source = RUNNER.read_text(encoding="utf-8")
         self.assertEqual(
-            [path for path in tracked if re.search(r"(?i)coverage.*(baseline|threshold)|(baseline|threshold).*coverage", path)],
+            re.findall(r"json\.loads?\([^\n]*", source),
+            ["json.loads(raw)", 'json.loads(path.read_text(encoding="utf-8"))'],
+        )
+        self.assertNotRegex(
+            source,
+            r"(?i)\b(\w*percent\w*|totals|covered|ratio|threshold|baseline|fail[-_]under|"
+            r"min(imum)?[-_ ]?coverage)\b",
+        )
+
+    def test_no_coverage_baseline_or_threshold_file_exists(self) -> None:
+        # OD-28: coverage is not a ratchet, so no baseline, threshold, floor or
+        # ratchet file for it exists anywhere in the working tree (tracked or
+        # untracked and not ignored). Under scripts/, .github/ and the repository
+        # root, the only coverage-named files are the report and its tests.
+        listed = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True,
+        ).stdout.splitlines()
+        present = [path for path in listed if (ROOT / path).exists()]
+        gate_words = r"(baseline|threshold|floor|ratchet|minimum|fail[-_]?under)"
+        self.assertEqual(
+            [
+                path for path in present
+                if re.search(rf"(?i)(cover|codecov).*{gate_words}|{gate_words}.*(cover|codecov)", path)
+            ],
             [],
+        )
+        ci_paths = [
+            path for path in present
+            if path.startswith(("scripts/", ".github/")) or "/" not in path
+        ]
+        self.assertEqual(
+            sorted(path for path in ci_paths if re.search(r"(?i)cover|codecov", path)),
+            ["scripts/ci/coverage_report.py", "scripts/tests/test_ci_coverage.py"],
         )
 
 

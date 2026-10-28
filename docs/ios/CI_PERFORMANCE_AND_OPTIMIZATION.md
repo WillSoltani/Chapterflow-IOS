@@ -640,8 +640,16 @@ comparison (a threshold or baseline word, `percent <`, `< N %`, or a shell
 in any workflow whose text names code coverage are the shard, report, report
 upload and diagnostics upload steps of `package-tests`; the two run steps among
 them have exactly the listed exit-status sources (the report step's are
-`coverage_report.py`'s rc and the empty-output check); and the committed report
-step exits 0 across a sweep from 0% to 100% on two packages.
+`coverage_report.py`'s rc and the empty-output check); the committed report
+step exits 0 across a sweep from 0% to 100% on two packages;
+`run_package_shard.py` gives the same exit code, package statuses and coverage
+records whether the codecov JSON says 0%, 10%, 59%, 60%, 99% or 100% (with every package
+passing, and with one failing), and its source parses no JSON but its
+`--packages-json` argument and `package-durations.json` and names no percentage,
+totals, threshold or baseline; and no file in the working tree (tracked, or
+untracked and not ignored) is named for a coverage baseline, threshold, floor or
+ratchet, while under `scripts/`, `.github/` and the repository root the only
+coverage-named files are `coverage_report.py` and its test.
 None of this has run on GitHub yet (OD-02); it was run locally (W4-CI-LANES).
 
 ### 11.2 Real-API live smoke (manual dispatch only, NL-runtime-probe-05)
@@ -672,7 +680,9 @@ smoke, locally or in that job. In order, it:
 1. refuses, before it creates or builds anything (exit 2), a file whose
    API or Cognito keys are missing, empty, unexpanded, a template value
    (`example.com`, `your-domain`, ...) or an X-filled placeholder (`XXXX`),
-   following `ConfigurationValueInspection.swift`, and any `API_BASE_URL` that is
+   or whose optional `SK_*` or `SENTRY_DSN` keys carry such a value (empty or
+   absent optional keys are accepted), following
+   `ConfigurationValueInspection.swift`, and any `API_BASE_URL` that is
    not exactly `https://app.chapterflow.ca/app/api` after resolving `$()`
    (the origin alone, a trailing slash, another host or path, or `http`). It
    prints the failing key names only, never a value, and never prints the file;
@@ -692,8 +702,10 @@ smoke, locally or in that job. In order, it:
 
 The whole run is bounded by `CF_LIVE_SMOKE_BOUND_SECONDS` (default 3000); when the
 bound fires the xcodebuild process group is killed and the script exits 3.
-`scripts/tests/test_ci_live_smoke.py` pins the refusals, the counts rule, the
-cleanup (on failure and on SIGTERM) and the bound with a fake toolchain.
+`scripts/tests/test_ci_live_smoke.py` pins the refusals (each key with each
+category it can fail on: exit 2, no `xcodebuild` or `xcrun` call, only that key
+and category printed, no value), the counts rule, the cleanup (on failure and on
+SIGTERM) and the bound with a fake toolchain.
 
 The guest launch sends only unauthenticated GETs (listed with their route files
 in the W4-CI-LANES report). The smoke has not been run against production: the
