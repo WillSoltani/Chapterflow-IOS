@@ -15,10 +15,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -26,6 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/ci/run_package_shard.py"
+WORKFLOW_PATH = ROOT / ".github/workflows/pr-v2.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 import plan as ci_plan  # noqa: E402
@@ -55,6 +58,15 @@ exit 0
 RUNNER_WALL_CLOCK_SECONDS = 90
 # The documented test/demo override of every package's bound (see the runner's docstring).
 BOUND_OVERRIDE_ENV = "CF_SHARD_PACKAGE_BOUND_SECONDS"
+# Invariant 4 (docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md §6): the package job's
+# shard budget, and the minutes of the 60-minute job it leaves for the other steps.
+SHARD_BUDGET_SECONDS = 2700
+JOB_TIMEOUT_MINUTES = 60
+OTHER_STEPS_SECONDS = 15 * 60
+# Records the runner's argv, one argument per line, instead of running packages.
+FAKE_PYTHON = """#!/bin/bash
+printf '%s\\n' "$@" > "$FAKE_PYTHON_ARGV"
+"""
 
 
 class ShardRun:
@@ -374,6 +386,83 @@ class ShardRunnerBoundTests(unittest.TestCase):
                 self.assertIn(BOUND_OVERRIDE_ENV, completed.stderr)
                 self.assertEqual(self.shard.recorded("Networking", "leader"), [])
                 self.assertFalse(self.shard.metrics_path.exists())
+
+
+
+def package_job() -> str:
+    text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    marker = "\n  package-tests:\n"
+    if text.count(marker) != 1:
+        raise AssertionError("job 'package-tests' missing or duplicated")
+    body = text.split(marker, 1)[1]
+    following = re.search(r"\n  [a-z][a-z0-9-]*:\n", body)
+    return body[: following.start()] if following else body
+
+
+class ShardBudgetWiringTests(unittest.TestCase):
+    """Invariant 4 (CL-154): the package job's shard step always passes the budget.
+
+    The job's 60-minute timeout is below the sum of the largest shard's bounds,
+    so the remaining-budget clamp is what makes a per-package bound fire before
+    GitHub cancels the job. Without `--budget-seconds` the runner has no clamp.
+    """
+
+    def run_shard_step(self, coverage: bool) -> list[str]:
+        job = package_job()
+        marker = "      - name: Run requested package shard\n"
+        self.assertEqual(job.count(marker), 1)
+        step = job.split(marker, 1)[1].split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            fake = bin_dir / "python3"
+            fake.write_text(FAKE_PYTHON, encoding="utf-8")
+            fake.chmod(0o755)
+            argv_path = temp / "argv.txt"
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "PATH": f"{bin_dir}{os.pathsep}{environment.get('PATH', '')}",
+                    "FAKE_PYTHON_ARGV": str(argv_path),
+                    "PACKAGES_JSON": '["Networking"]',
+                    "SHARD": "s1",
+                    "RUNNER_TEMP": str(temp),
+                    "PACKAGE_COVERAGE": "true" if coverage else "false",
+                }
+            )
+            completed = subprocess.run(
+                ["bash", "-c", script],
+                cwd=ROOT,
+                env=environment,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stdout)
+            return argv_path.read_text(encoding="utf-8").splitlines()
+
+    def test_the_package_job_always_passes_the_shard_budget_to_the_runner(self) -> None:
+        job = package_job()
+        header = job.split("\n    steps:\n", 1)[0]
+        self.assertRegex(header, rf"(?m)^    timeout-minutes: {JOB_TIMEOUT_MINUTES}$")
+        self.assertLessEqual(SHARD_BUDGET_SECONDS + OTHER_STEPS_SECONDS, JOB_TIMEOUT_MINUTES * 60)
+        for coverage in (False, True):
+            with self.subTest(coverage=coverage):
+                argv = self.run_shard_step(coverage)
+                self.assertEqual(argv[0], "scripts/ci/run_package_shard.py")
+                self.assertEqual(argv.count("--budget-seconds"), 1, argv)
+                budget = argv[argv.index("--budget-seconds") + 1]
+                self.assertEqual(budget, str(SHARD_BUDGET_SECONDS))
+                self.assertEqual("--enable-code-coverage" in argv, coverage)
+        # The value the runner receives is the one it enforces.
+        self.assertEqual(
+            run_package_shard._positive_seconds(str(SHARD_BUDGET_SECONDS), "--budget-seconds"),
+            float(SHARD_BUDGET_SECONDS),
+        )
 
 
 if __name__ == "__main__":

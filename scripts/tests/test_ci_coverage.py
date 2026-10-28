@@ -13,7 +13,10 @@ things:
   <reason>", and fails (the report step, not the package step) when a package
   that passed has a missing or empty codecov JSON;
 - nothing fails on a coverage value: no threshold option, no baseline file, no
-  workflow step comparing a percentage, and a 0% package exits 0.
+  workflow line shaped like a coverage comparison, only the four known steps in
+  any workflow name code coverage, the two coverage run steps have exactly the
+  exit-status sources listed in COVERAGE_STEP_EXIT_SOURCES, and the committed
+  report step exits 0 across a sweep of values from 0% to 100%.
 
 The runner tests use a fake `swift` first on `PATH`; no Swift build runs here.
 """
@@ -47,11 +50,53 @@ COVERAGE_CONDITION = (
     "&& (inputs.mode == 'full' || inputs.mode == 'benchmark'))) && 'true' || 'false' }}"
 )
 # A comparison of a coverage value with a number, a threshold option or a
-# baseline: what a gate on coverage would have to contain.
+# baseline: what a gate on coverage would have to contain. It includes shell
+# numeric tests (`-lt`, `(( x < n ))`, `[[ x < n ]]`) on a coverage-named value.
+COVERAGE_NAME = r"(cover\w*|pct|percent\w*|ratio)"
 GATE_PATTERN = re.compile(
     r"(?i)(fail[-_]under|threshold|min(imum)?[-_ ]?coverage|coverage[-_ ]?baseline|"
-    r"line_percent|percent\s*[<>]=?|[<>]=?\s*\d+(\.\d+)?\s*%)"
+    r"line_percent|percent\s*[<>]=?|[<>]=?\s*\d+(\.\d+)?\s*%|"
+    rf"\b{COVERAGE_NAME}\b\W{{0,3}}\s*(-(lt|le|gt|ge)\b|[<>]=?)|"
+    rf"(-(lt|le|gt|ge)\b|[<>]=?)\s*\W{{0,3}}{COVERAGE_NAME}\b)"
 )
+# Text that names code coverage material. Every workflow step that contains it
+# must be one of COVERAGE_STEPS (contract "coverage" counts and the word
+# "discover" do not match).
+CODE_COVERAGE_TOKEN = re.compile(
+    r"(?i)codecov|xccov|llvm-cov|code[-_ ]?coverage|enableCodeCoverage|"
+    r"package[-_]coverage|coverage[-_](dir|report)"
+)
+COVERAGE_STEPS = {
+    ("pr-v2.yml", "Run requested package shard"),
+    ("pr-v2.yml", "Write package coverage report"),
+    ("pr-v2.yml", "Upload package coverage report"),
+    ("pr-v2.yml", "Upload package logs on failure"),
+}
+# Any shell construct that can decide a step's exit status.
+EXIT_CONTROL = re.compile(
+    r"\b(if|elif|exit|return|test|false|while|until|case|set|python3?|jq|awk|bc|perl|node|ruby)\b|"
+    r"\(\(|\[\[|\|\||&&|\bstatus=|-(lt|le|gt|ge|eq|ne)\b"
+)
+# The complete list of exit-status sources in the two coverage run steps. The
+# report step's status comes from coverage_report.py's rc and the empty-output
+# check only; the shard step's from the runner.
+COVERAGE_STEP_EXIT_SOURCES = {
+    "Run requested package shard": [
+        "set -euo pipefail",
+        'if [[ "$PACKAGE_COVERAGE" == true ]]; then',
+        'python3 scripts/ci/run_package_shard.py "${args[@]}"',
+    ],
+    "Write package coverage report": [
+        "set -euo pipefail",
+        "status=0",
+        "python3 scripts/ci/coverage_report.py \\",
+        '--json-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.json" || status=$?',
+        'if [[ -s "$report" ]]; then',
+        'if [[ ! -s "$output" ]]; then',
+        "status=1",
+        'exit "$status"',
+    ],
+}
 
 
 def workflow_text() -> str:
@@ -77,6 +122,57 @@ def step_block(job: str, step_name: str) -> str:
 
 def step_names(job: str) -> list[str]:
     return re.findall(r"(?m)^      - name: (.+)$", job)
+
+
+def workflow_steps(text: str) -> list[tuple[str, str]]:
+    """Every step of a workflow as (name, text), in order, for any indentation."""
+
+    lines = text.splitlines()
+    steps: list[tuple[str, str]] = []
+    index = 0
+    while index < len(lines):
+        header = re.match(r"^(\s*)steps:\s*$", lines[index])
+        index += 1
+        if not header:
+            continue
+        current: list[str] | None = None
+        item_indent: int | None = None
+        while index < len(lines):
+            line = lines[index]
+            if line.strip() and len(line) - len(line.lstrip()) <= len(header.group(1)):
+                break
+            item = re.match(r"^(\s*)- ", line)
+            if item and (item_indent is None or len(item.group(1)) == item_indent):
+                item_indent = len(item.group(1))
+                if current is not None:
+                    steps.append(_named_step(current))
+                current = [line]
+            elif current is not None:
+                current.append(line)
+            index += 1
+        if current is not None:
+            steps.append(_named_step(current))
+    return steps
+
+
+def _named_step(lines: list[str]) -> tuple[str, str]:
+    body = "\n".join(lines)
+    name = re.search(r"(?m)^\s*-?\s*name:\s*(.+?)\s*$", body)
+    return (name.group(1) if name else "<unnamed>", body)
+
+
+def run_script(step: str) -> str:
+    return textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+
+def exit_sources(script: str) -> list[str]:
+    """The non-comment lines of a run script that can decide its exit status."""
+
+    return [
+        line.strip()
+        for line in script.splitlines()
+        if line.strip() and not line.strip().startswith("#") and EXIT_CONTROL.search(line)
+    ]
 
 
 def evaluate_coverage_condition(event: str, mode: str) -> bool:
@@ -586,7 +682,7 @@ class CoverageLaneTests(unittest.TestCase):
             source, r"(?i)(percent|covered|ratio)\w*\s*[<>]=?\s*[0-9]|[0-9]\s*[<>]=?\s*\w*(percent|ratio)"
         )
 
-        # No workflow step compares a coverage value, and nothing is allowed to fail softly.
+        # No workflow line has the shape of a coverage gate, and nothing is allowed to fail softly.
         for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
             for number, line in enumerate(workflow.read_text(encoding="utf-8").splitlines(), 1):
                 with self.subTest(workflow=workflow.name, line=number):
@@ -594,6 +690,67 @@ class CoverageLaneTests(unittest.TestCase):
         job = job_block("package-tests")
         for name in ("Write package coverage report", "Upload package coverage report"):
             self.assertNotIn("continue-on-error", step_block(job, name))
+
+    def test_only_the_known_steps_touch_coverage_and_their_exit_sources_are_pinned(self) -> None:
+        # Exhaustive over the workflows: a step that names code coverage is one of
+        # COVERAGE_STEPS, so no other step can read a coverage value.
+        touching: set[tuple[str, str]] = set()
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for name, body in workflow_steps(workflow.read_text(encoding="utf-8")):
+                if CODE_COVERAGE_TOKEN.search(body):
+                    touching.add((workflow.name, name))
+        self.assertEqual(touching, COVERAGE_STEPS)
+
+        # In the two run steps, every line that can decide the exit status is
+        # listed: the report step fails only through coverage_report.py's rc or
+        # a missing output, and the shard step only through the runner. A shell
+        # test, arithmetic, inline interpreter or extra `status=` is a new
+        # source, so this fails on it whatever the comparison looks like.
+        job = job_block("package-tests")
+        for name, expected in COVERAGE_STEP_EXIT_SOURCES.items():
+            with self.subTest(step=name):
+                self.assertEqual(exit_sources(run_script(step_block(job, name))), expected)
+        for name in ("Upload package coverage report", "Upload package logs on failure"):
+            with self.subTest(step=name):
+                self.assertNotIn("        run:", step_block(job, name))
+
+    def test_the_report_step_exits_zero_for_every_coverage_value(self) -> None:
+        # Behaviour of the committed step script across a sweep of values, two
+        # packages at once: the exit status never moves with a percentage.
+        script = run_script(step_block(job_block("package-tests"), "Write package coverage report"))
+        for networking, models in ((0, 0), (1, 59), (59, 60), (60, 99), (100, 100), (100, 0)):
+            with self.subTest(networking=networking, models=models), tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                (temp / "package-metrics-s1.json").write_text(
+                    json.dumps(metrics_payload("s1", {"Networking": "passed", "Models": "passed"})),
+                    encoding="utf-8",
+                )
+                coverage = temp / "package-coverage-s1"
+                coverage.mkdir()
+                for package, covered in (("Networking", networking), ("Models", models)):
+                    (coverage / f"{package}.codecov.json").write_text(
+                        json.dumps(codecov_payload([(sources(package, "A.swift"), 100, covered)])),
+                        encoding="utf-8",
+                    )
+                summary = temp / "summary.md"
+                environment = os.environ.copy()
+                environment.update(
+                    {"RUNNER_TEMP": str(temp), "SHARD": "s1", "GITHUB_STEP_SUMMARY": str(summary)}
+                )
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=ROOT,
+                    env=environment,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    timeout=120,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                written = summary.read_text(encoding="utf-8")
+                self.assertIn(f"| Networking | {float(networking):.1f}% |", written)
+                self.assertIn(f"| Models | {float(models):.1f}% |", written)
 
         # No baseline or threshold file exists for coverage (OD-28: not a ratchet).
         tracked = subprocess.run(

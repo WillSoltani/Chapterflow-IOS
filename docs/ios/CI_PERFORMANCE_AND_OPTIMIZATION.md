@@ -374,6 +374,10 @@ before a package runs). The budget clamp still applies. CI never sets it.
 `scripts/tests/test_ci_package_shard.py` pins the group kill (including a group
 that ignores SIGTERM), the continue path, the budget clamp, the durations
 lookup, the cancelled-runner cleanup and the override validation.
+`ShardBudgetWiringTests` in the same file runs the committed shard step with a
+fake `python3` and pins that it passes `--budget-seconds 2700` exactly once,
+with coverage on and off, and that 2700s plus 15 minutes fits the job's
+60-minute timeout.
 
 ## 7. Cache design and security model
 
@@ -621,15 +625,23 @@ The 7 app and extension targets in `xcodebuild -list` and `SharedExtensionKit`
 get no rows. App/UI coverage is not enabled in any lane
 (`ChapterFlow.xctestplan` keeps `codeCoverage: false`), and each report says so.
 
-Coverage is never a gate. The report has no threshold or baseline file, and no
-step compares a percentage. The report step fails only on a coverage-generation
-error: a package that ran to completion with a missing, empty or unusable
+Coverage is never a gate. The report has no threshold or baseline file. The
+report step fails only on a coverage-generation error: a package that ran to completion with a missing, empty or unusable
 codecov JSON, or a shard that ran without coverage. That failure fails the
 package job (the `required` aggregate then fails the run, as it does for any
 failed package job on those runs), but it never changes a package's test result.
 The report job is not a separate required check: no job was added to the
 `required` aggregator's `needs`. `scripts/tests/test_ci_coverage.py` pins the
-workflow wiring, the row-per-package rule and the absence of any coverage gate.
+workflow wiring and the row-per-package rule. For the absence of a gate it
+checks, and no more than, this: `coverage_report.py` has no threshold option
+and exits 0 at any percentage; no workflow line has the shape of a coverage
+comparison (a threshold or baseline word, `percent <`, `< N %`, or a shell
+`-lt`/`-le`/`-gt`/`-ge`/`<`/`>` test on a coverage-named value); the only steps
+in any workflow whose text names code coverage are the shard, report, report
+upload and diagnostics upload steps of `package-tests`; the two run steps among
+them have exactly the listed exit-status sources (the report step's are
+`coverage_report.py`'s rc and the empty-output check); and the committed report
+step exits 0 across a sweep from 0% to 100% on two packages.
 None of this has run on GitHub yet (OD-02); it was run locally (W4-CI-LANES).
 
 ### 11.2 Real-API live smoke (manual dispatch only, NL-runtime-probe-05)
