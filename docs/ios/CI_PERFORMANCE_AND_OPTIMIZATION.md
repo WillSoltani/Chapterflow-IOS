@@ -366,8 +366,9 @@ finishing in 12:38 and 8:40 including setup.
 For tests and local demos only, `CF_SHARD_PACKAGE_BOUND_SECONDS=<seconds>`
 replaces every package's bound (a positive finite number; anything else exits 2
 before a package runs). The budget clamp still applies. CI never sets it.
-`scripts/tests/test_ci_package_shard.py` pins the kill, the continue path, the
-budget clamp, the durations lookup and the override validation.
+`scripts/tests/test_ci_package_shard.py` pins the group kill (including a group
+that ignores SIGTERM), the continue path, the budget clamp, the durations
+lookup, the cancelled-runner cleanup and the override validation.
 
 ## 7. Cache design and security model
 

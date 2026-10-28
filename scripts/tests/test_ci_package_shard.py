@@ -36,6 +36,9 @@ FAKE_SWIFT = """#!/bin/bash
 # Fake `swift test --package-path <root>/Packages/<name> ...` for the shard runner tests.
 package="$(basename "$3")"
 printf '%s %s\\n' "$$" "$(ps -o pgid= -p $$ | tr -d ' ')" > "$FAKE_SWIFT_STATE_DIR/$package.leader"
+case " $FAKE_SWIFT_IGNORE_TERM " in
+  *" $package "*) trap '' TERM ;;
+esac
 case " $FAKE_SWIFT_HANG " in
   *" $package "*)
     echo "fake swift: $package building"
@@ -77,11 +80,13 @@ class ShardRun:
         hang: list[str],
         bound_override: str | None = "2",
         extra_arguments: list[str] | None = None,
+        ignore_term: list[str] | None = None,
     ) -> subprocess.Popen[str]:
         env = os.environ.copy()
         env["PATH"] = f"{self.bin}{os.pathsep}{env.get('PATH', '')}"
         env["FAKE_SWIFT_STATE_DIR"] = str(self.state)
         env["FAKE_SWIFT_HANG"] = " ".join(hang)
+        env["FAKE_SWIFT_IGNORE_TERM"] = " ".join(ignore_term or [])
         env["GITHUB_STEP_SUMMARY"] = str(self.summary_path)
         env.pop(BOUND_OVERRIDE_ENV, None)
         if bound_override is not None:
@@ -317,6 +322,23 @@ class ShardRunnerBoundTests(unittest.TestCase):
         self.assertFalse(results["Models"]["started"])
         self.assertEqual(self.shard.recorded("Models", "leader"), [])
         self.assertEqual(self.shard.metrics()["executed_packages"], ["Networking", "Models"])
+        self.assertEqual(self.shard.survivors(["Networking"]), [])
+
+    def test_a_group_that_ignores_sigterm_is_killed_after_the_grace(self) -> None:
+        completed = self.shard.start(
+            ["Networking"], hang=["Networking"], ignore_term=["Networking"]
+        )
+        try:
+            _, stderr = completed.communicate(timeout=RUNNER_WALL_CLOCK_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.fail("the runner did not return: SIGKILL never followed SIGTERM")
+        self.assertEqual(completed.returncode, 1, stderr)
+        result = self.results_by_package()["Networking"]
+        self.assertEqual(result["status"], "timed_out")
+        # SIGTERM was ignored, so the group died only on the SIGKILL after the grace.
+        self.assertGreaterEqual(
+            float(result["duration_seconds"]), 2.0 + run_package_shard.KILL_GRACE_SECONDS - 0.5
+        )
         self.assertEqual(self.shard.survivors(["Networking"]), [])
 
     def test_a_terminated_runner_takes_the_running_package_group_with_it(self) -> None:
