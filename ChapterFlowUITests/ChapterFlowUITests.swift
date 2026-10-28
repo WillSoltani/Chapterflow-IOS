@@ -259,6 +259,18 @@ class CFUITestCase: XCTestCase {
     /// nothing that ran before this existed launches differently.
     var extraLaunchArguments: [String] { [] }
 
+    /// What `setUp`'s launch path did to the real app, in order, as
+    /// ``HermeticLaunchEvent`` values (V2-19). Read by
+    /// ``HermeticLaunchWiringTests``; nothing else depends on it.
+    private(set) var hermeticLaunchEvents: [String] = []
+
+    /// Test seam for ``HermeticLaunchAdoptedInstanceWiringTests`` only (V2-19):
+    /// `true` makes the guard's first check report the invalid-configuration
+    /// root, so the real terminate-and-relaunch path runs against the real
+    /// app. The second check always reads the real screen. `false` for every
+    /// other test case.
+    class var simulatesAdoptedInstanceAtLaunch: Bool { false }
+
     /// ## Why the fixture hooks are the `async` ones
     ///
     /// `XCTestCase.setUp()` and `tearDown()` come from Objective-C XCTest and
@@ -319,13 +331,33 @@ class CFUITestCase: XCTestCase {
     /// so the second launch is this test's own. Nothing is waited on longer and
     /// nothing is retried on any other symptom: a second adopted instance fails
     /// the test with that cause instead of timing out on an unrelated wait.
+    ///
+    /// Every call the guard makes on the real app is appended to
+    /// ``hermeticLaunchEvents``, so ``HermeticLaunchWiringTests`` can pin that
+    /// `setUp` launches through this method: a `setUp` that calls
+    /// `app.launch()` directly leaves the record empty and fails those tests.
     private func launchHermeticInstance(file: StaticString = #filePath, line: UInt = #line) {
         let invalidRoot = app.descendants(matching: .any)["invalid-development-configuration"]
+        var checks = 0
+        let simulatesAdoptedInstance = Self.simulatesAdoptedInstanceAtLaunch
         let guardrail = HermeticLaunchGuard(
             requestedInvalidConfiguration: app.launchEnvironment[TestEnv.invalidConfiguration] == "1",
-            launch: { [app] in app?.launch() },
-            terminate: { [app] in app?.terminate() },
-            showsInvalidConfiguration: { invalidRoot.exists }
+            launch: {
+                self.hermeticLaunchEvents.append(HermeticLaunchEvent.launch)
+                self.app.launch()
+            },
+            terminate: {
+                self.hermeticLaunchEvents.append(HermeticLaunchEvent.terminate)
+                self.app.terminate()
+            },
+            showsInvalidConfiguration: {
+                checks += 1
+                let shows = (simulatesAdoptedInstance && checks == 1) || invalidRoot.exists
+                self.hermeticLaunchEvents.append(
+                    shows ? HermeticLaunchEvent.checkInvalid : HermeticLaunchEvent.checkValid
+                )
+                return shows
+            }
         )
         let failure = guardrail.launchHermeticInstance { note in
             XCTContext.runActivity(named: note) { _ in }
@@ -378,6 +410,14 @@ class CFUITestCase: XCTestCase {
 }
 
 // MARK: - V2-19 launch guard
+
+/// The entries of ``CFUITestCase/hermeticLaunchEvents``.
+enum HermeticLaunchEvent {
+    static let launch = "launch"
+    static let terminate = "terminate"
+    static let checkValid = "check: hermetic"
+    static let checkInvalid = "check: invalid-configuration root"
+}
 
 /// The decision ``CFUITestCase/launchHermeticInstance(file:line:)`` makes,
 /// separated from `XCUIApplication` so ``HermeticLaunchGuardTests`` can pin it
@@ -473,5 +513,49 @@ final class HermeticLaunchGuardTests: XCTestCase {
         XCTAssertEqual(outcome.events, ["launch"])
         XCTAssertNil(outcome.failure)
         XCTAssertEqual(outcome.notes, [])
+    }
+}
+
+/// Pins the wiring the struct tests above cannot see (V2-19): `CFUITestCase.setUp`
+/// launches through ``HermeticLaunchGuard`` on the real app. If `setUp` called
+/// `app.launch()` directly, ``CFUITestCase/hermeticLaunchEvents`` would be empty
+/// and this test fails, whether or not the adoption race happens in that run.
+final class HermeticLaunchWiringTests: CFUITestCase {
+    func testSetUpLaunchesTheRealAppThroughTheHermeticLaunchGuard() {
+        let ownInstance = [HermeticLaunchEvent.launch, HermeticLaunchEvent.checkValid]
+        // The adoption race is timing-dependent; when it does fire for this
+        // test, the guard's one relaunch is the only other accepted record.
+        let adoptedThenOwn = [
+            HermeticLaunchEvent.launch, HermeticLaunchEvent.checkInvalid,
+            HermeticLaunchEvent.terminate, HermeticLaunchEvent.launch, HermeticLaunchEvent.checkValid,
+        ]
+        XCTAssertTrue(
+            hermeticLaunchEvents == ownInstance || hermeticLaunchEvents == adoptedThenOwn,
+            "setUp did not launch through HermeticLaunchGuard: \(hermeticLaunchEvents)"
+        )
+        XCTAssertEqual(app.state, .runningForeground)
+        assertShellLoaded()
+        XCTAssertFalse(app.descendants(matching: .any)["invalid-development-configuration"].exists)
+    }
+}
+
+/// Drives the guard's relaunch path against the real app (V2-19): the first
+/// check is forced to see an adopted instance, so `setUp` must terminate it and
+/// launch again, and the instance left under test must be the hermetic one: it
+/// reaches the tab shell, which the invalid-configuration root never draws.
+final class HermeticLaunchAdoptedInstanceWiringTests: CFUITestCase {
+    override class var simulatesAdoptedInstanceAtLaunch: Bool { true }
+
+    func testAnAdoptedFirstInstanceIsTerminatedAndTheRelaunchIsTheTestsOwn() {
+        XCTAssertEqual(
+            hermeticLaunchEvents,
+            [
+                HermeticLaunchEvent.launch, HermeticLaunchEvent.checkInvalid,
+                HermeticLaunchEvent.terminate, HermeticLaunchEvent.launch, HermeticLaunchEvent.checkValid,
+            ]
+        )
+        XCTAssertEqual(app.state, .runningForeground)
+        assertShellLoaded()
+        XCTAssertFalse(app.descendants(matching: .any)["invalid-development-configuration"].exists)
     }
 }
