@@ -40,9 +40,9 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// The App Group snapshot the home-screen widgets read: the `shared.*`
     /// `UserDefaults` values ``SharedStateWriter`` publishes — streak, due
     /// reviews, daily goal and the book, chapter and progress of the
-    /// continue-reading card — and the `AppGroupContinueRecord` row in
-    /// `AppGroupSnapshot.store`. Unnamespaced, so the `account.<namespace>.`
-    /// sweep never touched it.
+    /// continue-reading card, with its owner stamp and staged cover — and any
+    /// legacy `AppGroupSnapshot.store` file an earlier build left. Unnamespaced,
+    /// so the `account.<namespace>.` sweep never touched it.
     case appGroupWidgetSnapshot
     /// What an external surface staged for this account in the App Group: the
     /// Share/Action extension outbox — saved text, links and Ask queries — and

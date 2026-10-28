@@ -31,7 +31,7 @@ struct ProgressProvider: TimelineProvider {
 // MARK: - Small View
 
 struct ProgressSmallView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     private var minutesLabel: String {
         let remaining = max(0, snapshot.dailyGoalMinutes - snapshot.goalProgressMinutes)
@@ -75,7 +75,7 @@ struct ProgressSmallView: View {
 // MARK: - Lock Screen Views
 
 struct ProgressAccessoryCircularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     var body: some View {
         ZStack {
@@ -88,7 +88,7 @@ struct ProgressAccessoryCircularView: View {
 }
 
 struct ProgressAccessoryRectangularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     var body: some View {
         HStack(spacing: .wS8) {
@@ -110,7 +110,7 @@ struct ProgressAccessoryRectangularView: View {
 }
 
 struct ProgressAccessoryInlineView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     var body: some View {
         Label(
@@ -142,21 +142,23 @@ struct ProgressRingEntryView: View {
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        if !entry.snapshot.isAccountDataAvailable {
-            WidgetAccountDataUnavailableView()
-        } else {
+        // Not this account's, or today's minutes unmeasured: unknown is drawn
+        // as unavailable, never as an empty ring or "0 min".
+        if let goal = entry.snapshot.confirmedGoal {
             switch family {
             case .systemSmall:
-                ProgressSmallView(snapshot: entry.snapshot)
+                ProgressSmallView(snapshot: goal)
             case .accessoryCircular:
-                ProgressAccessoryCircularView(snapshot: entry.snapshot)
+                ProgressAccessoryCircularView(snapshot: goal)
             case .accessoryRectangular:
-                ProgressAccessoryRectangularView(snapshot: entry.snapshot)
+                ProgressAccessoryRectangularView(snapshot: goal)
             case .accessoryInline:
-                ProgressAccessoryInlineView(snapshot: entry.snapshot)
+                ProgressAccessoryInlineView(snapshot: goal)
             default:
-                ProgressSmallView(snapshot: entry.snapshot)
+                ProgressSmallView(snapshot: goal)
             }
+        } else {
+            WidgetAccountDataUnavailableView()
         }
     }
 }

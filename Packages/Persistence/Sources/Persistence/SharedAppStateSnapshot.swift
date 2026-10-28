@@ -1,6 +1,69 @@
 import CryptoKit
 import Foundation
 
+// MARK: - App Group keys
+
+/// Shared key namespace used by both ``SharedStateWriter`` and ``SharedStateReader``.
+///
+/// Declared here, beside the key layout that writes them (``SharedAppStateSnapshot/write(to:)``).
+public enum SharedStateKeys {
+    public static let streakDays          = "shared.streakDays"
+    public static let longestStreak       = "shared.longestStreak"
+    public static let streakShieldsHeld   = "shared.streakShieldsHeld"
+    public static let streakAtRisk        = "shared.streakAtRisk"
+    public static let dueReviewCount      = "shared.dueReviewCount"
+    public static let dailyGoalMinutes    = "shared.dailyGoalMinutes"
+    public static let goalProgressMinutes = "shared.goalProgressMinutes"
+    public static let continueBookId          = "shared.continueBookId"
+    public static let continueBookTitle       = "shared.continueBookTitle"
+    public static let continueBookCoverEmoji  = "shared.continueBookCoverEmoji"
+    public static let continueBookCoverColor  = "shared.continueBookCoverColor"
+    public static let continueBookArtworkFingerprint = "shared.continueBookArtworkFingerprint"
+    public static let continueChapterNumber   = "shared.continueChapterNumber"
+    public static let continueProgress        = "shared.continueProgress"
+    public static let lastUpdated             = "shared.lastUpdated"
+    /// Commits the continue-reading card. Written last, so a reader that
+    /// arrives mid-write finds it disagreeing with the fields around it — see
+    /// ``SharedAppStateSnapshot/continueIdentityStamp``.
+    public static let continueIdentityStamp   = "shared.continueIdentityStamp"
+    /// The fields the last publish could not vouch for — see ``SharedAppStateUnknownField``.
+    public static let unknownFields           = "shared.unknownFields"
+    /// The ``AccountFingerprint`` of the account whose session wrote the
+    /// snapshot (WP-ID-01B). Removed FIRST and written LAST by every flush —
+    /// see ``SharedStateWriter`` — and read through ``SharedSnapshotOwnership``.
+    public static let ownerStamp              = "shared.ownerStamp"
+
+    /// Every key ``SharedStateWriter`` can write.
+    ///
+    /// An account erasure removes this list, so it has to BE the list: a
+    /// `shared.` key declared above and left out here would survive a deletion
+    /// that told the user the device was cleared, and the widget that reads it
+    /// would go on rendering the deleted account's data.
+    /// `AppGroupSurfaceGuardTests` fails when the two disagree.
+    public static let all: [String] = [
+        streakDays,
+        longestStreak,
+        streakShieldsHeld,
+        streakAtRisk,
+        dueReviewCount,
+        dailyGoalMinutes,
+        goalProgressMinutes,
+        continueBookId,
+        continueBookTitle,
+        continueBookCoverEmoji,
+        continueBookCoverColor,
+        continueChapterNumber,
+        continueProgress,
+        continueBookArtworkFingerprint,
+        lastUpdated,
+        continueIdentityStamp,
+        unknownFields,
+        ownerStamp,
+    ]
+}
+
+// MARK: - SharedAppStateSnapshot
+
 /// A compact, Codable snapshot of the user's current reading state.
 ///
 /// Written by the main app (via ``SharedStateWriter``) and read by widget/extension
@@ -235,8 +298,8 @@ public enum SharedAppStateUnknownField: String, Codable, Sendable, CaseIterable 
     case dueReviewCount
     /// `shared.goalProgressMinutes` absent: today's minutes not measured.
     case goalProgressMinutes
-    /// Every `shared.continue*` key and the identity stamp absent, and no
-    /// SwiftData continue row. Distinct from "no book", which carries no marker.
+    /// Every `shared.continue*` key and the identity stamp absent. Distinct
+    /// from "no book", which carries no marker.
     case continueReading
 }
 

@@ -220,7 +220,9 @@ struct ContinueReadingWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: ContinueProvider()) { entry in
-            if entry.snapshot.isAccountDataAvailable {
+            // An unknown card is not "no book": it is unavailable, not the
+            // empty state that says nothing is in progress.
+            if entry.snapshot.isAccountDataAvailable, entry.snapshot.isContinueReadingKnown {
                 ContinueMediumView(snapshot: entry.snapshot)
             } else {
                 WidgetAccountDataUnavailableView()

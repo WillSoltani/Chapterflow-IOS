@@ -485,28 +485,28 @@ struct WidgetArtworkPolicyTests {
         #expect(WidgetArtworkStore.byteCapacity == Self.geometryCeiling)
     }
 
-    @Test("the widget quarantine is still in place")
-    func quarantineIsNotLifted() throws {
-        let widget = try AppGroupSurfaceGuardTests.source(
-            at: "ChapterflowWidgets/WidgetDataReader.swift"
-        )
-        // WP-ID-01A owns this, and WP-COVER-02 does not lift it: `load()` — the
-        // only entry point a timeline provider calls — still answers with the
-        // ownerless state rather than with account data.
-        #expect(widget.contains("static func load() -> WidgetSnapshot {"))
-        let body = try #require(widget.components(separatedBy: "static func load() -> WidgetSnapshot {")
-            .dropFirst().first?.components(separatedBy: "\n    }").first)
-        #expect(body.contains(".ownerlessQuarantined"))
-        #expect(!body.contains("readStagedCard"))
+    /// Replaces `quarantineIsNotLifted` (CL-043: `load()` answered `.ownerlessQuarantined` for everyone).
+    /// `load()` reaches the card through the owner rule, before the reads and after; every answer is the
+    /// quarantine or the card it read (WP-ID-01B).
+    @Test("the widget loads the owned card, and the quarantine is its only fallback")
+    func loadReachesTheOwnedReadPath() throws {
+        let widget = try AppGroupSurfaceGuardTests.source(at: "ChapterflowWidgets/WidgetDataReader.swift")
+        func body(_ signature: String) -> String {
+            widget.components(separatedBy: signature).dropFirst().first?.components(separatedBy: "\n    }").first ?? ""
+        }
+        let load = body("static func load() -> WidgetSnapshot {"), card = body("static func readStagedCard(")
+        #expect(load.contains("readStagedCard()") && !load.contains(".ownerlessQuarantined"))
+        #expect(card.components(separatedBy: "WidgetSnapshotOwnership.verdict(in: defaults)").count == 3)
+        #expect(card.contains("case .owned(let owner) = WidgetSnapshotOwnership.verdict(in: defaults)"))
+        #expect(card.contains("== .owned(account: owner)"))
+        let answers = card.components(separatedBy: "return ").dropFirst().map { $0.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces) }
+        #expect(answers.count >= 2 && Set(answers).isSubset(of: [".ownerlessQuarantined }", ".ownerlessQuarantined", "snapshot"]))
     }
 
     // MARK: - What ships
     //
-    // WP-COVER-02's `stagingIsDeferredAndDisclosed` lived here and pinned that
-    // NOTHING staged a cover. WP-COVER-03 supplied the producer, so it was
-    // flipped into `WidgetCoverProducerWiringTests`, beside the behaviour it
-    // guards; the half that is still about this policy — who may NAME a staged
-    // asset — stayed, below.
+    // `stagingIsDeferredAndDisclosed` moved to `WidgetCoverProducerWiringTests`
+    // (WP-COVER-03); who may NAME a staged asset stayed, below.
 
     // MARK: - Only the writer names an asset
 

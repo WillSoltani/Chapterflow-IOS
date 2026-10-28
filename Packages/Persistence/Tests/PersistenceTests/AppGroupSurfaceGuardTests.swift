@@ -83,8 +83,6 @@ struct AppGroupSurfaceGuardTests {
         // — Widget-facing account content
         "Packages/Persistence/Sources/Persistence/SharedStateWriter.swift":
             .erasedBy(.appGroupWidgetSnapshot),
-        "Packages/Persistence/Sources/Persistence/AppGroupSnapshotContainer.swift":
-            .erasedBy(.appGroupWidgetSnapshot),
         // The staged cover asset (WP-COVER-02). Part of the widget snapshot,
         // not a store of its own: a snapshot cleared of everything but its
         // artwork is not cleared.
@@ -92,6 +90,8 @@ struct AppGroupSurfaceGuardTests {
             .erasedBy(.appGroupWidgetSnapshot),
         "Packages/Persistence/Sources/Persistence/SharedStateReader.swift": .readsOnly,
         "ChapterflowWidgets/WidgetDataReader.swift": .readsOnly,
+        // The widget's owner rule (WP-ID-01B): reads the stamp and the identity.
+        "SharedExtensionKit/WidgetSnapshotOwnership.swift": .readsOnly,
 
         // — Staged by extensions and external surfaces
         "Packages/Persistence/Sources/Persistence/ExtensionOutbox.swift":
@@ -244,8 +244,6 @@ struct AppGroupSurfaceGuardTests {
     /// the life of the process — along with the account's surfaces. A path now
     /// has to say which it is.
     static let containerCallSites: [String: [(String, PathDisposition)]] = [
-        "Packages/Persistence/Sources/Persistence/AppGroupSnapshotContainer.swift":
-            [(AppGroupContainerPaths.widgetSnapshotStore, .removed)],
         "Packages/Persistence/Sources/Persistence/SwiftDataStack.swift":
             [(AppGroupContainerPaths.sharedMainStore, .excluded(.appGroupSharedAppStore))],
         "Packages/Persistence/Sources/Persistence/StoreRecoveryManager.swift":
@@ -549,9 +547,10 @@ struct AppGroupSurfaceGuardTests {
 
     @Test("every shared-state key the writer declares is a key the erasure removes")
     func everySharedStateKeyIsErased() throws {
-        let text = try Self.source(
-            at: "Packages/Persistence/Sources/Persistence/SharedStateWriter.swift"
-        )
+        // Every Persistence source, not one file: a key declared anywhere in the package counts.
+        let sources = try Self.filesContaining(["\"shared."]).filter { $0.hasPrefix("Packages/Persistence/Sources/") }
+        #expect(sources.contains("Packages/Persistence/Sources/Persistence/SharedAppStateSnapshot.swift"))
+        let text = try sources.map { try Self.source(at: $0) }.joined(separator: "\n")
         let pattern = try NSRegularExpression(pattern: "\"shared\\.[A-Za-z]+\"")
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         let declared = Set(pattern.matches(in: text, range: range).compactMap { match -> String? in
@@ -567,7 +566,8 @@ struct AppGroupSurfaceGuardTests {
 
     @Test("the widget reads no App Group key the erasure leaves behind")
     func widgetReadsOnlyErasedKeys() throws {
-        let text = try Self.source(at: "ChapterflowWidgets/WidgetDataReader.swift")
+        let text = try ["ChapterflowWidgets/WidgetDataReader.swift", "SharedExtensionKit/WidgetSnapshotOwnership.swift"]
+            .map { try Self.source(at: $0) }.joined(separator: "\n")
         let pattern = try NSRegularExpression(pattern: "\"[a-z][A-Za-z]*\\.[A-Za-z.]+\"")
         var read: Set<String> = []
         for line in text.components(separatedBy: .newlines) {
@@ -586,6 +586,7 @@ struct AppGroupSurfaceGuardTests {
         }
 
         #expect(read.contains(SharedStateKeys.continueBookTitle))
+        #expect(read.contains(SharedStateKeys.ownerStamp))
         let erased = Set(
             SharedStateKeys.all
                 + AppGroupAccountKeys.extensionStaging

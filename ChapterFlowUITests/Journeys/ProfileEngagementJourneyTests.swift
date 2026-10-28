@@ -68,6 +68,42 @@ final class ProfileEngagementJourneyTests: JourneyTestCase {
             self.app.navigationBars["Today's Goal"].exists
         }
     }
+
+    // MARK: - A goal change does not hold the app idle
+
+    /// W4-WIDGETS-INTENTS (the ENGAGE-02 handoff, invariant 14). A goal change
+    /// used to end in `WidgetCenter.reloadAllTimelines()`, and on the simulator a
+    /// reload holds XCUI's app-idle wait for about 60 s. The snapshot writer now
+    /// requests no reload for a goal change, so the journey's next steps — the
+    /// screen stating the new goal, and the way back to the profile — complete
+    /// inside a bound far below that stall.
+    func testGoalChangeDoesNotHoldTheAppIdle() {
+        let steps = ProfileEngagementSteps(app: app, robot: robot)
+        steps.openProfile()
+        steps.openDailyGoal()
+        let adjust = steps.labelled("Adjust your daily reading goal, currently 10 minutes")
+        robot.reveal(adjust, "the Adjust Daily Goal button")
+        robot.tap(adjust, "the Adjust Daily Goal button")
+        let wheel = app.pickerWheels.firstMatch
+        robot.waitUntil("the goal picker") { wheel.exists }
+        wheel.adjust(toPickerWheelValue: "20 min")
+        robot.tap(app.buttons["Save"], "the goal picker's Save button")
+
+        let changed = Date()
+        let bound: TimeInterval = 20
+        robot.waitUntil("the screen to state the new goal", timeout: bound) {
+            steps.labelled("Adjust your daily reading goal, currently 20 minutes").exists
+        }
+        robot.tap(app.navigationBars["Today's Goal"].buttons.firstMatch, "the back button", timeout: bound)
+        robot.waitUntil("the profile to come back", timeout: bound) {
+            self.app.navigationBars["Profile"].exists
+        }
+        let elapsed = Date().timeIntervalSince(changed)
+        XCTAssertLessThan(
+            elapsed, bound,
+            "The steps after a goal change took \(Int(elapsed))s; a widget reload holds the app about 60 s"
+        )
+    }
 }
 
 /// CR1-ungated-branch-review-07 (target G): the social profile fails to load

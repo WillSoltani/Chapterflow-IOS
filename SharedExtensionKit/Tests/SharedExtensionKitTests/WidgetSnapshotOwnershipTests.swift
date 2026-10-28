@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+@testable import SharedExtensionKit
+
+/// WP-ID-01B (CL-043, CL-007): the owner rule the home-screen widgets read the
+/// App Group through, executed from the file the widget target compiles.
+///
+/// Every test writes a REAL, uniquely named `UserDefaults` suite the way the
+/// app writes it: the producing account's fingerprint under `shared.ownerStamp`
+/// and the signed-in account's under `capture.accountFingerprint`.
+@Suite("Widget snapshot ownership")
+struct WidgetSnapshotOwnershipTests {
+
+    /// Two fingerprints of the shape `AccountFingerprint.of` produces.
+    static let accountA = String(repeating: "a1", count: 32)
+    static let accountB = String(repeating: "b2", count: 32)
+
+    private struct AppGroupSuite {
+        let name = "test.sharedkit.ownership.\(UUID().uuidString)"
+        var defaults: UserDefaults { UserDefaults(suiteName: name)! }
+
+        /// A snapshot `owner` wrote, read while `signedIn` is published.
+        func seed(owner: String?, signedIn: String?, due: Int? = 4, unknown: [String]? = nil) {
+            let suite = defaults
+            if let owner { suite.set(owner, forKey: WidgetSnapshotOwnership.ownerStampKey) }
+            if let signedIn { suite.set(signedIn, forKey: WidgetSnapshotOwnership.publishedIdentityKey) }
+            if let due { suite.set(due, forKey: "shared.dueReviewCount") }
+            suite.set(11, forKey: "shared.goalProgressMinutes")
+            suite.set(unknown, forKey: WidgetSnapshotOwnership.unknownFieldsKey)
+        }
+
+        func tearDown() { UserDefaults().removePersistentDomain(forName: name) }
+    }
+
+    // MARK: - B. The stamp must name the published account
+
+    @Test("a stamp for another account renders unavailable")
+    func stampForAnotherAccountRendersUnavailable() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: Self.accountA, signedIn: Self.accountB)
+        #expect(WidgetSnapshotOwnership.verdict(in: suite.defaults) == .unavailable(.anotherAccountsSnapshot))
+    }
+
+    @Test("nobody signed in renders unavailable, though the snapshot is retained")
+    func signedOutRendersUnavailable() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: Self.accountA, signedIn: nil)
+        #expect(WidgetSnapshotOwnership.verdict(in: suite.defaults) == .unavailable(.noPublishedIdentity))
+        // The same account signing back in makes it drawable again.
+        suite.defaults.set(Self.accountA, forKey: WidgetSnapshotOwnership.publishedIdentityKey)
+        #expect(WidgetSnapshotOwnership.verdict(in: suite.defaults) == .owned(account: Self.accountA))
+    }
+
+    // MARK: - C. Legacy, malformed, unreadable
+
+    @Test("an unstamped legacy snapshot stays quarantined")
+    func unstampedLegacySnapshotStaysQuarantined() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: nil, signedIn: Self.accountA)
+        #expect(WidgetSnapshotOwnership.verdict(in: suite.defaults) == .unavailable(.noOwnerStamp))
+    }
+
+    @Test(
+        "a malformed stamp or identity renders unavailable",
+        arguments: [
+            String(repeating: "A1", count: 32),          // uppercase
+            String(repeating: "a", count: 63),           // short
+            String(repeating: "٣", count: 64),           // non-ASCII digits
+            "account-a",                                 // a subject, not a fingerprint
+        ]
+    )
+    func malformedValuesRenderUnavailable(_ value: String) {
+        let stamp = AppGroupSuite()
+        defer { stamp.tearDown() }
+        stamp.seed(owner: value, signedIn: value)
+        #expect(WidgetSnapshotOwnership.verdict(in: stamp.defaults) == .unavailable(.malformedOwnerStamp))
+
+        let identity = AppGroupSuite()
+        defer { identity.tearDown() }
+        identity.seed(owner: Self.accountA, signedIn: value)
+        #expect(WidgetSnapshotOwnership.verdict(in: identity.defaults) == .unavailable(.malformedPublishedIdentity))
+    }
+
+    @Test("a value that is not a string is malformed, and an unreadable suite is unavailable")
+    func nonStringAndUnreadableAreUnavailable() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: nil, signedIn: Self.accountA)
+        suite.defaults.set(42, forKey: WidgetSnapshotOwnership.ownerStampKey)
+        #expect(WidgetSnapshotOwnership.verdict(in: suite.defaults) == .unavailable(.malformedOwnerStamp))
+        #expect(WidgetSnapshotOwnership.verdict(in: nil) == .unavailable(.suiteUnreadable))
+    }
+
+    // MARK: - D. The account's own snapshot is drawn
+
+    @Test("a matching stamp renders the account's own values")
+    func matchingStampRendersTheAccountsOwnValues() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: Self.accountA, signedIn: Self.accountA, due: 4)
+        #expect(WidgetSnapshotOwnership.verdict(in: suite.defaults) == .owned(account: Self.accountA))
+        #expect(WidgetSnapshotOwnership.confirmedCount(
+            forKey: "shared.dueReviewCount", field: .dueReviewCount, in: suite.defaults
+        ) == 4)
+        #expect(WidgetSnapshotOwnership.confirmedCount(
+            forKey: "shared.goalProgressMinutes", field: .goalProgressMinutes, in: suite.defaults
+        ) == 11)
+        #expect(WidgetSnapshotOwnership.unknownFields(in: suite.defaults).isEmpty)
+    }
+
+    /// The widget's `load()` is the only thing a timeline provider calls, and the
+    /// widget target cannot run under `swift test`. So its route to the rule
+    /// above is pinned from its source: `load()` reads the card, and the card
+    /// read asks this rule before reading the fields and again after.
+    @Test("the widget's load goes through this rule")
+    func widgetLoadGoesThroughThisRule() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let reader = try String(
+            contentsOf: root.appendingPathComponent("ChapterflowWidgets/WidgetDataReader.swift"),
+            encoding: .utf8
+        )
+        let load = try #require(reader.components(separatedBy: "static func load() -> WidgetSnapshot {")
+            .dropFirst().first?.components(separatedBy: "\n    }").first)
+        #expect(load.contains("readStagedCard()"))
+        #expect(!load.contains("ownerlessQuarantined"))
+        #expect(reader.components(separatedBy: "WidgetSnapshotOwnership.verdict(in: defaults)").count == 3)
+    }
+
+    // MARK: - K. Unknown is not zero
+
+    @Test("an unknown due count is not rendered as zero")
+    func unknownDueCountIsNotRenderedAsZero() {
+        let marked = AppGroupSuite()
+        defer { marked.tearDown() }
+        marked.seed(owner: Self.accountA, signedIn: Self.accountA, due: 0, unknown: ["dueReviewCount"])
+        #expect(WidgetSnapshotOwnership.confirmedCount(
+            forKey: "shared.dueReviewCount", field: .dueReviewCount, in: marked.defaults
+        ) == nil)
+
+        // The writer removes an unknown count's key: absence is not zero either.
+        let absent = AppGroupSuite()
+        defer { absent.tearDown() }
+        absent.seed(owner: Self.accountA, signedIn: Self.accountA, due: nil)
+        #expect(WidgetSnapshotOwnership.confirmedCount(
+            forKey: "shared.dueReviewCount", field: .dueReviewCount, in: absent.defaults
+        ) == nil)
+
+        // And a confirmed zero IS zero.
+        let zero = AppGroupSuite()
+        defer { zero.tearDown() }
+        zero.seed(owner: Self.accountA, signedIn: Self.accountA, due: 0)
+        #expect(WidgetSnapshotOwnership.confirmedCount(
+            forKey: "shared.dueReviewCount", field: .dueReviewCount, in: zero.defaults
+        ) == 0)
+    }
+
+    @Test("an unreadable unknown-field marker leaves every field unknown")
+    func unreadableMarkerLeavesEveryFieldUnknown() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: Self.accountA, signedIn: Self.accountA)
+        suite.defaults.set("garbage", forKey: WidgetSnapshotOwnership.unknownFieldsKey)
+        #expect(WidgetSnapshotOwnership.unknownFields(in: suite.defaults)
+            == Set(WidgetSnapshotOwnership.UnknownField.allCases))
+        // A name a newer writer added widens nothing it can claim.
+        suite.defaults.set(["continueReading", "somethingNewer"], forKey: WidgetSnapshotOwnership.unknownFieldsKey)
+        #expect(WidgetSnapshotOwnership.unknownFields(in: suite.defaults) == [.continueReading])
+        #expect(WidgetSnapshotOwnership.UnknownField.allCases.map(\.rawValue).sorted()
+            == ["continueReading", "dueReviewCount", "goalProgressMinutes"])
+    }
+}

@@ -31,17 +31,21 @@ enum LiveActivityInstaller {
         ReadingActivitySurface.shared.install(
             presenter: ReadingSessionActivityManager.shared,
             bookIdentity: { bookId in publishedBookIdentity(for: bookId) },
-            streakAtRisk: { SharedStateReader().load().streakAtRisk }
+            // Owned only (WP-ID-01B): another account's, or nobody's, streak
+            // makes no at-risk claim.
+            streakAtRisk: { SharedStateReader().loadOwned()?.streakAtRisk ?? false }
         )
         StreakActivitySurface.shared.install(presenter: StreakAtRiskActivityManager.shared)
     }
 
     /// Names a book from the account's own published continue-reading card.
     ///
-    /// This is the App Group snapshot the widgets already render, which means
-    /// two things that matter here: it is this account's own state, and an
-    /// account deletion erases and SEALS it (`SharedStateWriter.eraseSharedState`),
-    /// so a deleted account cannot be named through this path afterwards.
+    /// This is the App Group snapshot the widgets render, read through the same
+    /// owner rule (`SharedStateReader.loadOwned()`, WP-ID-01B): it answers only
+    /// when the snapshot's owner stamp names the account signed in now, so a
+    /// signed-out account's book — or the previous account's, after a switch —
+    /// is never named here. An account deletion also erases and SEALS it
+    /// (`SharedStateWriter.eraseSharedState`).
     ///
     /// It answers for one book — the one the reader was last continuing. Any
     /// other book is `nil` here and is named by the reader's own manifest
@@ -53,8 +57,8 @@ enum LiveActivityInstaller {
     private nonisolated static func publishedBookIdentity(
         for bookId: String
     ) -> ReadingActivityBookIdentity? {
-        let snapshot = SharedStateReader().load()
-        guard snapshot.continueBookId == bookId,
+        guard let snapshot = SharedStateReader().loadOwned(),
+              snapshot.continueBookId == bookId,
               let title = snapshot.continueBookTitle,
               !title.isEmpty else { return nil }
         return ReadingActivityBookIdentity(

@@ -1,12 +1,21 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// SharedExtensionKit is the source the Share and Action extension TARGETS
-// compile directly. The extensions link no SPM product — an app extension in
-// this project reaches the App Group and nothing else (RF4) — so the files
-// listed below stay exactly where the Xcode targets, the CI planner and the
-// App Group surface guard expect them, and this manifest wraps that same
-// directory rather than moving anything into `Packages/`.
+// SharedExtensionKit is the source the app-extension TARGETS compile directly:
+// the Share and Action extensions, and — for one file — the widget extension.
+// The extensions link no SPM product — an app extension in this project
+// reaches the App Group and nothing else (RF4) — so the files listed below
+// stay exactly where the Xcode targets, the CI planner and the App Group
+// surface guard expect them, and this manifest wraps that same directory
+// rather than moving anything into `Packages/`.
+//
+// Which target ships which file:
+// - ExtensionOutboxWriter, ExtensionPayloadResolver, ExtensionTokenCheck: the
+//   Share and Action extensions (scripts/add_share_action_extensions.rb,
+//   scripts/add_extension_payload_resolver.rb).
+// - WidgetSnapshotOwnership: the ChapterflowWidgets extension only — the owner
+//   rule its timelines read the App Group through (WP-ID-01B,
+//   scripts/add_w4_widget_files.rb).
 //
 // The package exists for one reason: the writer the extensions actually ship
 // has to be executable by a test. `commitToOutbox` decides whether a reader is
@@ -32,12 +41,14 @@ let package = Package(
             exclude: ["Tests"],
             // Named one by one, not globbed: this directory is a target
             // membership list in the Xcode project too, and the two must be the
-            // same set. A file added here without being added to both extension
-            // targets would be tested and never shipped.
+            // same set. A file added here without being added to the extension
+            // target that ships it (the list above) would be tested and never
+            // shipped.
             sources: [
                 "ExtensionOutboxWriter.swift",
                 "ExtensionPayloadResolver.swift",
                 "ExtensionTokenCheck.swift",
+                "WidgetSnapshotOwnership.swift",
             ]
         ),
         .testTarget(

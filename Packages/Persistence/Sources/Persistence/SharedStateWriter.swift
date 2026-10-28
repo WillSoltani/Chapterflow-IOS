@@ -1,63 +1,4 @@
 import Foundation
-import SwiftData
-
-#if canImport(WidgetKit)
-import WidgetKit
-#endif
-
-// MARK: - UserDefaults keys
-
-/// Shared key namespace used by both ``SharedStateWriter`` and ``SharedStateReader``.
-public enum SharedStateKeys {
-    public static let streakDays          = "shared.streakDays"
-    public static let longestStreak       = "shared.longestStreak"
-    public static let streakShieldsHeld   = "shared.streakShieldsHeld"
-    public static let streakAtRisk        = "shared.streakAtRisk"
-    public static let dueReviewCount      = "shared.dueReviewCount"
-    public static let dailyGoalMinutes    = "shared.dailyGoalMinutes"
-    public static let goalProgressMinutes = "shared.goalProgressMinutes"
-    public static let continueBookId          = "shared.continueBookId"
-    public static let continueBookTitle       = "shared.continueBookTitle"
-    public static let continueBookCoverEmoji  = "shared.continueBookCoverEmoji"
-    public static let continueBookCoverColor  = "shared.continueBookCoverColor"
-    public static let continueBookArtworkFingerprint = "shared.continueBookArtworkFingerprint"
-    public static let continueChapterNumber   = "shared.continueChapterNumber"
-    public static let continueProgress        = "shared.continueProgress"
-    public static let lastUpdated             = "shared.lastUpdated"
-    /// Commits the continue-reading card. Written last, so a reader that
-    /// arrives mid-write finds it disagreeing with the fields around it — see
-    /// ``SharedAppStateSnapshot/continueIdentityStamp``.
-    public static let continueIdentityStamp   = "shared.continueIdentityStamp"
-    /// The fields the last publish could not vouch for — see ``SharedAppStateUnknownField``.
-    public static let unknownFields           = "shared.unknownFields"
-
-    /// Every key ``SharedStateWriter`` can write.
-    ///
-    /// An account erasure removes this list, so it has to BE the list: a
-    /// `shared.` key declared above and left out here would survive a deletion
-    /// that told the user the device was cleared, and the widget that reads it
-    /// would go on rendering the deleted account's data.
-    /// `AppGroupSurfaceGuardTests` fails when the two disagree.
-    public static let all: [String] = [
-        streakDays,
-        longestStreak,
-        streakShieldsHeld,
-        streakAtRisk,
-        dueReviewCount,
-        dailyGoalMinutes,
-        goalProgressMinutes,
-        continueBookId,
-        continueBookTitle,
-        continueBookCoverEmoji,
-        continueBookCoverColor,
-        continueChapterNumber,
-        continueProgress,
-        continueBookArtworkFingerprint,
-        lastUpdated,
-        continueIdentityStamp,
-        unknownFields,
-    ]
-}
 
 // MARK: - SharedStateWriter
 
@@ -65,28 +6,39 @@ public enum SharedStateKeys {
 /// Activities, and the watch app can read current state offline.
 ///
 /// ### Storage
-/// Every flush writes to two backing stores:
-/// 1. **App-Group `UserDefaults`** — fast, synchronous key/value for every primitive field.
-/// 2. **App-Group SwiftData snapshot store** — one ``AppGroupContinueRecord`` row
-///    for the richer continue-reading context (accessible to widget extensions).
+/// Every flush writes App-Group `UserDefaults` keys (``SharedStateKeys``) and,
+/// when there is real artwork, the one staged cover file (``WidgetArtworkStore``).
+/// There is no SwiftData store: the `AppGroupSnapshot.store` an earlier build
+/// declared was never opened by any production caller (CL-101), and
+/// ``AppGroupAccountPurge`` still removes the file, by name, wherever an older
+/// install left one.
 ///
-/// ### Debouncing
-/// ``publish(_:)`` coalesces rapid changes (e.g. streak + goal updating in the same
-/// call-site) into a single disk write and a single `WidgetCenter.reloadAllTimelines()`
-/// call. The default debounce window is 0.5 seconds. ``publishImmediately(_:)``
-/// bypasses it for app-background or scene-resign-active deadlines.
+/// ### Owner (WP-ID-01B)
+/// The production writer learns its account from the published capture
+/// identity when a publish or goal update is enqueued, re-checks it when the
+/// write lands, and drops the write when the identity is gone or changed. Every
+/// flush removes ``SharedStateKeys/ownerStamp`` FIRST and writes it LAST, so a
+/// flush that stops anywhere leaves no stamp or its own complete write.
+///
+/// A snapshot with no stamp (written before it existed) stays quarantined, and
+/// the first owned flush overwrites it. That drops nothing a reader made: the
+/// snapshot is a cache of server-confirmed state, never user work.
+///
+/// ### Debouncing and widget reloads
+/// ``publish(_:seal:)`` coalesces rapid changes into a single disk write after
+/// the debounce window (default 0.5 s). ``publishImmediately(_:seal:)``
+/// bypasses it for app-background deadlines.
+///
+/// Only that background publish asks WidgetKit to reload, at most once per
+/// rationing window (default 2 s; later flushes in the window do not ask). A
+/// debounced (foreground) publish and a goal update request no reload: on the
+/// simulator a reload holds XCUI app-idle for about 60 s (ENGAGE-02). The
+/// account-boundary reloads (sign-out, deletion) are not this writer's.
 ///
 /// ### RF4 compliance
 /// This actor runs **only** in the main app process and is the sole producer of the
-/// App Group snapshot. Extensions read via ``SharedStateReader`` or the SwiftData
-/// ``AppGroupSnapshotContainer`` — they never open the main `ChapterFlow.store`.
-///
-/// ### Configuration
-/// Call ``configure(snapshotContainer:)`` once at app startup:
-/// ```swift
-/// let container = try AppGroupSnapshotContainer.make()
-/// await SharedStateWriter.shared.configure(snapshotContainer: container)
-/// ```
+/// App Group snapshot. Extensions read the App Group keys; they never open the
+/// main `ChapterFlow.store`.
 public actor SharedStateWriter {
 
     // MARK: Shared instance
@@ -96,13 +48,16 @@ public actor SharedStateWriter {
     // MARK: State
 
     private let defaults: UserDefaults
-    private var snapshotContainer: ModelContainer?
+    private let ownerBinding: SharedStateOwnerBinding
     private var artworkStore: WidgetArtworkStore?
     private var coverProducer: (any WidgetCoverProducing)?
     /// Which session attached ``coverProducer``, so that session — and only
     /// that session — can take it away again. See ``configure(coverProducer:owner:)``.
     private var coverProducerOwner: UUID?
     private let debounceInterval: TimeInterval
+    /// Where a granted reload goes; `nil` is the live WidgetKit refresh.
+    private let widgetSurfaces: (any WidgetSurfaceRefreshing)?
+    private var reloadRation: WidgetReloadRation
 
     /// How long a publish will wait for a cover before publishing without one.
     ///
@@ -123,6 +78,11 @@ public actor SharedStateWriter {
     private var pendingSnapshot: SharedAppStateSnapshot = SharedAppStateSnapshot()
     /// What ``pendingSnapshot`` commits under, checked at FLUSH time; `nil` = unscoped.
     private var pendingSeal: (any SharedStateWriteSeal)?
+    /// Whose ``pendingSnapshot`` is; `nil` = nothing is pending.
+    private var pendingOwner: WriteOwner?
+    /// Whether ``pendingSnapshot`` came from a background publish, the only
+    /// kind that asks for a widget reload.
+    private var pendingRequestsReload = false
     private var debounceTask: Task<Void, Never>?
 
     /// The flush currently running or queued, so the next one waits for it.
@@ -154,27 +114,49 @@ public actor SharedStateWriter {
     ///     — is the same honest state from the other end: nothing to stage, so
     ///     no fingerprint is published and the widget draws its generated
     ///     cover.
+    ///   - ownerBinding: `nil` — the default — is the published capture
+    ///     identity for the App Group writer and `.unowned` for any other suite.
+    ///   - widgetSurfaces: Where a granted reload goes; `nil` is WidgetKit.
     public init(
         suiteName: String? = nil,
         debounceInterval: TimeInterval = 0.5,
         artworkStore: WidgetArtworkStore? = nil,
-        coverProducer: (any WidgetCoverProducing)? = nil
+        coverProducer: (any WidgetCoverProducing)? = nil,
+        ownerBinding: SharedStateOwnerBinding? = nil,
+        widgetSurfaces: (any WidgetSurfaceRefreshing)? = nil,
+        reloadWindow: Duration = .seconds(2)
     ) {
-        self.defaults = UserDefaults(suiteName: suiteName ?? AppGroup.identifier) ?? .standard
+        self.init(
+            defaults: UserDefaults(suiteName: suiteName ?? AppGroup.identifier) ?? .standard,
+            ownerBinding: ownerBinding ?? (suiteName == nil ? .publishedCaptureIdentity : .unowned),
+            debounceInterval: debounceInterval,
+            artworkStore: artworkStore,
+            coverProducer: coverProducer,
+            widgetSurfaces: widgetSurfaces,
+            reloadWindow: reloadWindow
+        )
+    }
+
+    /// Internal so a test can hand in a suite that records every write.
+    init(
+        defaults: UserDefaults,
+        ownerBinding: SharedStateOwnerBinding,
+        debounceInterval: TimeInterval,
+        artworkStore: WidgetArtworkStore?,
+        coverProducer: (any WidgetCoverProducing)?,
+        widgetSurfaces: (any WidgetSurfaceRefreshing)?,
+        reloadWindow: Duration
+    ) {
+        self.defaults = defaults
+        self.ownerBinding = ownerBinding
         self.debounceInterval = debounceInterval
         self.artworkStore = artworkStore
         self.coverProducer = coverProducer
+        self.widgetSurfaces = widgetSurfaces
+        self.reloadRation = WidgetReloadRation(window: reloadWindow)
     }
 
     // MARK: - Configuration
-
-    /// Attaches the App Group snapshot `ModelContainer`.
-    ///
-    /// Call once at app startup before the first `publish` call.
-    /// Passing `nil` disables SwiftData writes (UserDefaults still updates).
-    public func configure(snapshotContainer: ModelContainer?) {
-        self.snapshotContainer = snapshotContainer
-    }
 
     /// Attaches the staged-artwork slot the widgets read.
     ///
@@ -236,11 +218,17 @@ public actor SharedStateWriter {
     ///
     /// Rapid successive calls within ``debounceInterval`` are coalesced into a
     /// single flush. With a `seal`, the flush writes only if that session is
-    /// still open WHEN IT WRITES (``SharedStateWriteSeal``).
+    /// still open WHEN IT WRITES (``SharedStateWriteSeal``). It writes for the
+    /// account published NOW, and only if that account is still the published
+    /// one when it writes; with nobody published it is dropped at once. A
+    /// debounced publish requests no widget reload.
     public func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)? = nil) {
         guard !isSealed else { return }
+        guard let owner = currentOwner() else { return dropPending() }
         pendingSnapshot = snapshot
         pendingSeal = seal
+        pendingOwner = owner
+        pendingRequestsReload = false
         scheduleDebouncedFlush()
     }
 
@@ -248,36 +236,50 @@ public actor SharedStateWriter {
     /// NOTHING else, immediately. It never flushes ``pendingSnapshot``, which is
     /// the all-defaults snapshot on a fresh launch and can be the previous
     /// account's after a sign-out; a publish still waiting on its debounce is
-    /// updated in place instead. `lastUpdated` stays: a goal is not a snapshot.
+    /// updated in place instead, when it is the same account's. `lastUpdated`
+    /// stays: a goal is not a snapshot.
+    ///
+    /// It lands only under an owner stamp that already names the account
+    /// published now — never under another account's stamp, never over an
+    /// unstamped snapshot, and it never stamps: re-stamping would claim the
+    /// fields around the goal for an account that did not write them. A goal
+    /// change is made in the foreground, so it requests no widget reload.
     public func updateGoalState(
         goalMinutes: Int,
         progressMinutes: Int?,
         seal: (any SharedStateWriteSeal)? = nil
     ) async {
-        guard !isSealed else { return }
+        guard !isSealed, let owner = currentOwner() else { return }
         let snapped = DailyGoalStore.tiers.min(by: { abs($0 - goalMinutes) < abs($1 - goalMinutes) })
             ?? DailyGoalStore.defaultGoalMinutes
         let progress = progressMinutes.map { max(0, $0) }
-        pendingSnapshot.dailyGoalMinutes = snapped
-        if let progress {
-            pendingSnapshot.goalProgressMinutes = progress
-            pendingSnapshot.unknownFields.remove(.goalProgressMinutes)
+        if pendingOwner == owner {
+            pendingSnapshot.dailyGoalMinutes = snapped
+            if let progress {
+                pendingSnapshot.goalProgressMinutes = progress
+                pendingSnapshot.unknownFields.remove(.goalProgressMinutes)
+            }
         }
-        await enqueue { await $0.performGoalWrite(goal: snapped, progress: progress, seal: seal) }
+        await enqueue { await $0.performGoalWrite(goal: snapped, progress: progress, seal: seal, owner: owner) }
     }
 
     /// Bypasses the debounce and writes immediately.
     ///
     /// Use for app-resign-active or background-task deadlines where you must
     /// persist before the process is suspended. With a `seal`, the write
-    /// commits under it or not at all, as in ``publish(_:seal:)``.
+    /// commits under it or not at all, as in ``publish(_:seal:)``, and for the
+    /// published account only. This is the publish that brings the widget
+    /// reload, rationed to one per window.
     public func publishImmediately(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)? = nil) async {
         guard !isSealed else { return }
+        guard let owner = currentOwner() else { return dropPending() }
         pendingSnapshot = snapshot
         pendingSeal = seal
+        pendingOwner = owner
+        pendingRequestsReload = true
         debounceTask?.cancel()
         debounceTask = nil
-        await flush()
+        await enqueue { await $0.performFlush() }
     }
 
     // MARK: - Account erasure
@@ -301,15 +303,11 @@ public actor SharedStateWriter {
     /// Returns whether a RE-READ found the values gone, not whether the removal
     /// loop ran.
     public func eraseSharedState() -> Bool {
-        debounceTask?.cancel()
-        debounceTask = nil
-        pendingSnapshot = SharedAppStateSnapshot()
-        pendingSeal = nil
+        dropPending()
         isSealed = true
         for key in SharedStateKeys.all {
             defaults.removeObject(forKey: key)
         }
-        let recordsCleared = eraseContinueRecords()
         // The cover art too. It is a picture of what this account was reading;
         // a store with no artwork slot attached staged none through this
         // instance, and the DIRECTORY is removed by ``AppGroupAccountPurge``,
@@ -318,7 +316,7 @@ public actor SharedStateWriter {
         let keysCleared = SharedStateKeys.all.allSatisfy {
             defaults.object(forKey: $0) == nil
         }
-        return keysCleared && recordsCleared && artworkCleared
+        return keysCleared && artworkCleared
     }
 
     /// Lets this writer publish again, for a session that is not the erased
@@ -327,29 +325,37 @@ public actor SharedStateWriter {
         isSealed = false
     }
 
-    /// Deletes the continue-reading rows this writer wrote, and re-reads.
-    ///
-    /// A writer with no configured container wrote no rows through this
-    /// instance; the store FILE is removed by ``AppGroupAccountPurge``, which
-    /// does not need the container to be configured to reach it.
-    private func eraseContinueRecords() -> Bool {
-        guard let container = snapshotContainer else { return true }
-        let context = ModelContext(container)
-        context.autosaveEnabled = false
-        guard let existing = try? context.fetch(
-            FetchDescriptor<AppGroupContinueRecord>()
-        ) else {
-            return false
+    // MARK: - Private
+
+    /// Whose write this is: an account, or nobody's (an unowned writer).
+    enum WriteOwner: Equatable, Sendable {
+        case account(String)
+        case unowned
+
+        var stamp: String? {
+            if case .account(let fingerprint) = self { return fingerprint }
+            return nil
         }
-        for record in existing {
-            context.delete(record)
-        }
-        guard (try? context.save()) != nil else { return false }
-        let remaining = try? context.fetch(FetchDescriptor<AppGroupContinueRecord>())
-        return remaining?.isEmpty ?? false
     }
 
-    // MARK: - Private
+    /// The owner of a write enqueued now; `nil` (nobody published) refuses it.
+    private func currentOwner() -> WriteOwner? {
+        switch ownerBinding {
+        case .unowned:
+            return .unowned
+        case .publishedCaptureIdentity:
+            return SharedSnapshotOwnership.publishedIdentity(in: defaults).map(WriteOwner.account)
+        }
+    }
+
+    private func dropPending() {
+        debounceTask?.cancel()
+        debounceTask = nil
+        pendingSnapshot = SharedAppStateSnapshot()
+        pendingSeal = nil
+        pendingOwner = nil
+        pendingRequestsReload = false
+    }
 
     private func scheduleDebouncedFlush() {
         debounceTask?.cancel()
@@ -357,21 +363,15 @@ public actor SharedStateWriter {
             guard let self else { return }
             try? await Task.sleep(for: .seconds(debounceInterval))
             guard !Task.isCancelled else { return }
-            await flush()
+            await enqueue { await $0.performFlush() }
         }
     }
 
-    /// Runs `performFlush()` after every flush already queued, and returns once
-    /// this one has been written.
+    /// Runs `work` after every write already queued, and returns once it ran.
     ///
     /// A caller that awaits this — `publishImmediately(_:)` on a background
     /// deadline, `updateGoalState` — is told the App Group holds its values, or
-    /// newer ones, not that a write was scheduled.
-    private func flush() async {
-        await enqueue { await $0.performFlush() }
-    }
-
-    /// Runs `work` after every write already queued, and returns once it ran.
+    /// newer ones, or that they were refused, not that a write was scheduled.
     private func enqueue(_ work: @escaping @Sendable (SharedStateWriter) async -> Void) async {
         let previous = flushChain
         let task = Task { [weak self] in
@@ -383,14 +383,18 @@ public actor SharedStateWriter {
         await task.value
     }
 
-    private func performGoalWrite(goal: Int, progress: Int?, seal: (any SharedStateWriteSeal)?) {
-        guard !isSealed else { return }
-        let wrote = commitSharedStateWrite(under: seal) {
+    private func performGoalWrite(goal: Int, progress: Int?, seal: (any SharedStateWriteSeal)?, owner: WriteOwner) {
+        guard !isSealed, currentOwner() == owner else { return }
+        // Only over this account's own committed snapshot: no stamp, another
+        // account's stamp, or a value that is not a stamp refuses it. (An
+        // unowned writer lands only where there is no stamp at all.)
+        let stored = defaults.object(forKey: SharedStateKeys.ownerStamp)
+        guard owner.stamp.map({ stored as? String == $0 }) ?? (stored == nil) else { return }
+        _ = commitSharedStateWrite(under: seal) {
             defaults.set(goal, forKey: SharedStateKeys.dailyGoalMinutes)
             guard let progress else { return }
             SharedAppStateSnapshot.writeMeasuredGoalProgress(progress, to: defaults)
         }
-        if wrote { triggerWidgetReload() }
     }
 
     private func performFlush() async {
@@ -400,6 +404,10 @@ public actor SharedStateWriter {
         guard !isSealed else { return }
         var snapshot = pendingSnapshot
         let seal = pendingSeal
+        let requestsReload = pendingRequestsReload
+        // Signed out, or a different account signed in, since this was
+        // enqueued: the outgoing account's values never land (WP-ID-01B).
+        guard let owner = pendingOwner, currentOwner() == owner else { return dropPending() }
         guard seal?.isOpen() ?? true else { return }   // its session is over
         // An unknown card is no card plus its marker, and stages no cover.
         if snapshot.unknownFields.contains(.continueReading) { snapshot.dropContinueIdentity() }
@@ -417,29 +425,50 @@ public actor SharedStateWriter {
         // the slot when there was something to replace it with; this empties it
         // when there was not.
         //
-        // The ordering — stage, prune, then the keys, with the stamp LAST — is
+        // The ordering — stage, prune, then the keys, with the stamps LAST — is
         // what the artwork-policy suite drives.
         //
-        // And the seal again, because producing a cover is the one place this
-        // flush gave up the actor: an erasure that landed during it has already
-        // swept the group, so anything staged just now is a deleted account's
-        // book and goes with it.
+        // And the seal and the owner again, because producing a cover is the
+        // one place this flush gave up the actor: an erasure that landed during
+        // it has already swept the group, and a sign-out has already cleared
+        // the identity, so anything staged just now goes with it.
         guard !isSealed else {
+            artworkStore?.reclaim()
+            return
+        }
+        guard currentOwner() == owner else {
             artworkStore?.reclaim()
             return
         }
         // The permit check and the write are ONE step: a session that ended
         // while this flush waited writes nothing (W0-ENGAGE02, invariant 7).
         let committed = commitSharedStateWrite(under: seal) {
+            // FIRST: from here until the last line no reader can pair a stamp
+            // with these fields — the previous owner's stamp is gone, and this
+            // owner's is not yet there.
+            defaults.removeObject(forKey: SharedStateKeys.ownerStamp)
             artworkStore?.retain(snapshot.continueArtworkIdentity)
             writeToUserDefaults(snapshot)
-            writeToSwiftData(snapshot)
+            // LAST: every key above is this flush's now.
+            defaults.set(owner.stamp, forKey: SharedStateKeys.ownerStamp)
         }
         guard committed else {
             artworkStore?.reclaim()
             return
         }
-        triggerWidgetReload()
+        if requestsReload { await requestWidgetReload() }
+    }
+
+    private func writeToUserDefaults(_ snapshot: SharedAppStateSnapshot) {
+        snapshot.write(to: defaults)
+    }
+
+    private func requestWidgetReload() async {
+        guard reloadRation.grant(at: .now) else { return }
+        let surfaces = widgetSurfaces
+        await MainActor.run {
+            (surfaces ?? LiveWidgetSurfaceRefresh()).reloadWidgetSurfaces()
+        }
     }
 
     // MARK: - Staging (WP-COVER-03)
@@ -487,59 +516,24 @@ public actor SharedStateWriter {
             await producer.stagedCover(for: bookId, byteBudget: budget)
         }
     }
+}
 
-    // MARK: - UserDefaults write
+// MARK: - Reload rationing (ENGAGE-02 handoff)
 
-    private func writeToUserDefaults(_ snapshot: SharedAppStateSnapshot) {
-        snapshot.write(to: defaults)
+/// Grants at most one widget reload per `window`: the first request of a
+/// window is granted, and every later one inside it is refused.
+struct WidgetReloadRation: Sendable {
+    let window: Duration
+    private var lastGranted: ContinuousClock.Instant?
+
+    init(window: Duration) {
+        self.window = window
     }
 
-    // MARK: - SwiftData write
-
-    private func writeToSwiftData(_ snapshot: SharedAppStateSnapshot) {
-        guard let container = snapshotContainer else { return }
-        let context = ModelContext(container)
-        context.autosaveEnabled = false
-
-        let existing = (try? context.fetch(FetchDescriptor<AppGroupContinueRecord>())) ?? []
-
-        if let bookId = snapshot.continueBookId,
-           let title = snapshot.continueBookTitle,
-           let chapter = snapshot.continueChapterNumber {
-            let progress = snapshot.continueProgress ?? 0.0
-            if let record = existing.first {
-                record.bookId = bookId
-                record.bookTitle = title
-                record.coverEmoji = snapshot.continueBookCoverEmoji
-                record.coverColor = snapshot.continueBookCoverColor
-                record.chapterNumber = chapter
-                record.progress = progress
-                record.updatedAt = snapshot.lastUpdated
-                for extra in existing.dropFirst() { context.delete(extra) }
-            } else {
-                context.insert(AppGroupContinueRecord(
-                    bookId: bookId,
-                    bookTitle: title,
-                    coverEmoji: snapshot.continueBookCoverEmoji,
-                    coverColor: snapshot.continueBookCoverColor,
-                    chapterNumber: chapter,
-                    progress: progress,
-                    updatedAt: snapshot.lastUpdated
-                ))
-            }
-        } else {
-            for record in existing { context.delete(record) }
-        }
-
-        try? context.save()
-    }
-
-    // MARK: - Widget reload
-
-    private func triggerWidgetReload() {
-        #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
-        #endif
+    mutating func grant(at now: ContinuousClock.Instant) -> Bool {
+        if let lastGranted, now < lastGranted.advanced(by: window) { return false }
+        lastGranted = now
+        return true
     }
 }
 

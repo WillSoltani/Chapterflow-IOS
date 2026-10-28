@@ -31,7 +31,7 @@ struct ReviewProvider: TimelineProvider {
 // MARK: - Small View
 
 struct ReviewSmallView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     /// A `LocalizedStringKey`: the previous `String` reached `Text` verbatim,
     /// so this widget's headline was never in the extension's catalog.
@@ -95,7 +95,7 @@ struct ReviewSmallView: View {
 // MARK: - Lock Screen Views
 
 struct ReviewAccessoryCircularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     var body: some View {
         ZStack {
@@ -113,7 +113,7 @@ struct ReviewAccessoryCircularView: View {
 }
 
 struct ReviewAccessoryRectangularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     var body: some View {
         HStack(spacing: .wS4) {
@@ -133,7 +133,7 @@ struct ReviewAccessoryRectangularView: View {
 }
 
 struct ReviewAccessoryInlineView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     var body: some View {
         let count = snapshot.dueReviewCount
@@ -167,21 +167,23 @@ struct NextReviewEntryView: View {
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        if !entry.snapshot.isAccountDataAvailable {
-            WidgetAccountDataUnavailableView()
-        } else {
+        // Not this account's, or a due count the server did not confirm:
+        // unknown is drawn as unavailable, never as "0 due" or "All caught up".
+        if let reviews = entry.snapshot.confirmedReviews {
             switch family {
             case .systemSmall:
-                ReviewSmallView(snapshot: entry.snapshot)
+                ReviewSmallView(snapshot: reviews)
             case .accessoryCircular:
-                ReviewAccessoryCircularView(snapshot: entry.snapshot)
+                ReviewAccessoryCircularView(snapshot: reviews)
             case .accessoryRectangular:
-                ReviewAccessoryRectangularView(snapshot: entry.snapshot)
+                ReviewAccessoryRectangularView(snapshot: reviews)
             case .accessoryInline:
-                ReviewAccessoryInlineView(snapshot: entry.snapshot)
+                ReviewAccessoryInlineView(snapshot: reviews)
             default:
-                ReviewSmallView(snapshot: entry.snapshot)
+                ReviewSmallView(snapshot: reviews)
             }
+        } else {
+            WidgetAccountDataUnavailableView()
         }
     }
 }

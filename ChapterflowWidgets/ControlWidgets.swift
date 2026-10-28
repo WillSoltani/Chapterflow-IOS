@@ -31,6 +31,9 @@ extension StartReadingControl {
     }
 }
 
+/// A control value the App Group cannot vouch for (WP-ID-01B).
+struct ControlValueUnavailable: Error {}
+
 // MARK: - StartReviewControl
 
 /// iOS 18 Control for "Review Now" — shows the count of due cards and launches
@@ -57,8 +60,11 @@ extension StartReviewControl {
     struct Provider: ControlValueProvider {
         var previewValue: Int { 7 }
 
+        /// Throws rather than answer a count the snapshot cannot vouch for:
+        /// unknown, or not the signed-in account's, is never `0`.
         func currentValue() async throws -> Int {
-            WidgetSnapshot.load().dueReviewCount
+            guard let due = WidgetSnapshot.load().dueReviewCount else { throw ControlValueUnavailable() }
+            return due
         }
     }
 }
