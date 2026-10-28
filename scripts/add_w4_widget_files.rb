@@ -13,6 +13,9 @@
 # - SharedExtensionKit/WidgetSnapshotOwnership.swift: the WP-ID-01B owner rule
 #   the widget timelines read the App Group through. Compiled by the widget
 #   target ONLY: the Share and Action extensions do not read the snapshot.
+# - ChapterflowWidgets/WidgetDesignTokens.swift (stage 3, CL-102): the widget
+#   target's one token-definition site (adaptive accent, flame, radii, spacing,
+#   text-style fonts), the single file scripts/design-lint.sh exempts there.
 #
 # Guardrails:
 # - Uses ONLY the xcodeproj gem; never edits project.pbxproj by hand.
@@ -39,6 +42,12 @@ WIDGET_FILES = [
     group: 'SharedExtensionKit',
     name: 'WidgetSnapshotOwnership.swift',
     sibling: 'ExtensionTokenCheck.swift',
+    targets: %w[ChapterflowWidgets],
+  },
+  {
+    group: 'ChapterflowWidgets',
+    name: 'WidgetDesignTokens.swift',
+    sibling: 'WidgetDataReader.swift',
     targets: %w[ChapterflowWidgets],
   },
 ].freeze

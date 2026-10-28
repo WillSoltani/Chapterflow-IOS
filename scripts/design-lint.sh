@@ -2,7 +2,8 @@
 #
 # design-lint.sh — token-hygiene burn-down ratchet (WP-DS-00 deliverable 8).
 #
-# Greps the FEATURE packages and app sources (NOT DesignSystem itself, NOT test
+# Greps the FEATURE packages, the app sources and the widget target (NOT
+# DesignSystem itself, NOT the widget's one token-definition file, NOT test
 # code) for raw design literals that should instead flow through DesignSystem
 # tokens, and compares the counts to a committed baseline. The baseline is the
 # current count; the ratchet fails (exit 1) only when a count INCREASES, so
@@ -50,7 +51,8 @@ pattern_regex() {
   esac
 }
 
-# Search roots: every feature package except DesignSystem, plus the app host.
+# Search roots: every feature package except DesignSystem, plus the app host
+# and the widget/Live Activity target (W4-WIDGETS-INTENTS, CL-102).
 scan_roots() {
   local d name
   for d in Packages/*/; do
@@ -59,7 +61,19 @@ scan_roots() {
     printf '%s\n' "$d"
   done
   printf '%s\n' "ChapterFlow"
+  printf '%s\n' "ChapterflowWidgets"
 }
+
+# The widget target cannot link DesignSystem (RF4), so it mirrors the tokens it
+# needs in ONE file. That file is exempt the way DesignSystem is, and it is the
+# only exemption: exactly one path, matched at the start of grep's output line.
+WIDGET_TOKEN_FILE="ChapterflowWidgets/WidgetDesignTokens.swift"
+if [ ! -f "$WIDGET_TOKEN_FILE" ]; then
+  # A renamed token file would otherwise put its literals into the counts, or a
+  # renamed target would drop the widget root silently. Fail loudly instead.
+  echo "design-lint: exempt token file $WIDGET_TOKEN_FILE is missing" >&2
+  exit 2
+fi
 
 count_pattern() {
   local regex="$1"
@@ -68,6 +82,7 @@ count_pattern() {
     | grep -v '/\.build/' \
     | grep -v '/Tests/' \
     | grep -v '/Test/' \
+    | grep -v "^${WIDGET_TOKEN_FILE//./\\.}:" \
     | wc -l | tr -d ' '
 }
 

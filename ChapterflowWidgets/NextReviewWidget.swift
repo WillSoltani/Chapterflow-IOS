@@ -45,7 +45,7 @@ struct ReviewSmallView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Image(systemName: "brain.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(Color.cfWidgetAccent)
                 Spacer()
                 if snapshot.dueReviewCount > 0 {
@@ -61,7 +61,7 @@ struct ReviewSmallView: View {
             Spacer()
 
             Text("\(snapshot.dueReviewCount)")
-                .font(.system(size: 38, weight: .bold, design: .rounded))
+                .font(.widgetHeroNumeral)
                 .foregroundStyle(snapshot.dueReviewCount > 0 ? Color.primary : Color.secondary)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
@@ -102,9 +102,9 @@ struct ReviewAccessoryCircularView: View {
             AccessoryWidgetBackground()
             VStack(spacing: 1) {
                 Image(systemName: "brain.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                 Text("\(snapshot.dueReviewCount)")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.widgetNumeral(.subheadline))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
             }
@@ -122,10 +122,14 @@ struct ReviewAccessoryRectangularView: View {
                 .foregroundStyle(Color.cfWidgetAccent)
             if snapshot.dueReviewCount == 0 {
                 Text("All reviews done")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             } else {
                 Text("^[\(snapshot.dueReviewCount) card](inflect: true) due")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             }
             Spacer()
         }

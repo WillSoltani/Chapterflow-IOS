@@ -59,8 +59,13 @@ struct BookCoverView: View {
             // this IS the answer, not a wait for one.
             RoundedRectangle(cornerRadius: size * 0.14)
                 .fill(bgColor)
+            // A text style, shrunk to the cover's emoji box: the glyph keeps
+            // its proportion to the cover at every Dynamic Type size.
             Text(emoji ?? "📖")
-                .font(.system(size: size * 0.52))
+                .font(.largeTitle)
+                .minimumScaleFactor(0.1)
+                .lineLimit(1)
+                .frame(width: size * 0.6, height: size * 0.6)
             if let image = stagedImage {
                 image
                     .resizable()
@@ -144,7 +149,7 @@ struct ContinueMediumView: View {
                     .tracking(0.3)
 
                 Text(snapshot.continueBookTitle ?? "")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,10 +168,10 @@ struct ContinueMediumView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: WidgetRadius.track)
                                         .fill(Color.cfWidgetAccent.opacity(0.15))
                                         .frame(height: 4)
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: WidgetRadius.track)
                                         .fill(Color.cfWidgetAccent)
                                         .frame(width: geo.size.width * progress, height: 4)
                                 }

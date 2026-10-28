@@ -370,7 +370,9 @@ struct WidgetAccountDataUnavailableView: View {
                 Label("Open ChapterFlow", systemImage: "book.closed")
             case .accessoryRectangular:
                 Label("Account data unavailable", systemImage: "book.closed")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             default:
                 VStack(spacing: .wS8) {
                     Image(systemName: "book.closed.fill")
@@ -391,14 +393,11 @@ struct WidgetAccountDataUnavailableView: View {
     }
 }
 
-// MARK: - Widget design tokens (mirrors DesignSystem values)
+// MARK: - Colour from a published hex string
+// The design tokens (accent, flame, radii, spacing, type) live in
+// WidgetDesignTokens.swift, the target's one token-definition site.
 
 extension Color {
-    /// Brand accent — matches `Color.cfAccent` in DesignSystem.
-    static let cfWidgetAccent = Color(red: 0.18, green: 0.40, blue: 0.82)
-    /// Flame orange for streak indicators.
-    static let cfWidgetFlame  = Color(red: 1.0, green: 0.45, blue: 0.15)
-
     /// Initialises a `Color` from a hex string like "#3A86FF" or "3A86FF".
     /// Returns `nil` when the string is not a valid 6-digit hex.
     init?(hexString: String?) {
@@ -414,11 +413,4 @@ extension Color {
             blue:  Double(value         & 0xFF) / 255
         )
     }
-}
-
-extension CGFloat {
-    static let wS4:  CGFloat = 4
-    static let wS8:  CGFloat = 8
-    static let wS12: CGFloat = 12
-    static let wS16: CGFloat = 16
 }

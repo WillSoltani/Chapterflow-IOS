@@ -121,7 +121,7 @@ private struct ControlTile: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16)
+                RoundedRectangle(cornerRadius: WidgetRadius.tile)
                     .fill(isOn ? Color.cfWidgetAccent : Color(.systemFill))
                     .frame(width: 56, height: 56)
                 Image(systemName: systemImage)

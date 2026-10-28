@@ -45,7 +45,7 @@ struct ProgressSmallView: View {
                 WidgetProgressRing(progress: snapshot.goalFraction, lineWidth: 8)
                 VStack(spacing: 2) {
                     Text("\(snapshot.goalProgressMinutes)")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .font(.widgetNumeral(.title3))
                         .foregroundStyle(.primary)
                         .minimumScaleFactor(0.7)
                         .lineLimit(1)
