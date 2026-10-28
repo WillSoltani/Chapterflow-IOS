@@ -54,6 +54,14 @@ GENERATED_SUFFIXES = (
 )
 
 
+# Ratchet files whose counts may go down deliberately but never up (V0-07). The
+# baselines are every top-level scripts/*baseline*.txt; the accessibility
+# inventory has the same "<key> <count>" shape.
+RATCHET_BASELINE_PATTERN = "scripts/*baseline*.txt"
+RATCHET_INVENTORIES = ("scripts/accessibility-custom-actions-inventory.txt",)
+RATCHET_COUNT = re.compile(r"^(?:0|[1-9][0-9]*)$")
+
+
 class CheckFailure(RuntimeError):
     """One or more repository safety checks failed."""
 
@@ -295,6 +303,122 @@ def read_diff(root: Path, merge_base: str, head: str) -> str:
     return result.stdout
 
 
+def _git_show(root: Path, revision: str, path: str) -> str | None:
+    """The file's content at a revision, or None when the revision lacks it."""
+    exists = subprocess.run(
+        ["git", "cat-file", "-e", f"{revision}:{path}"],
+        cwd=root,
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if exists.returncode != 0:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"{revision}:{path}"],
+        cwd=root,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        raise CheckFailure(
+            result.stderr.decode("utf-8", errors="replace").strip()
+            or f"cannot read {path} at {revision}"
+        )
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def ratchet_paths(root: Path, revision: str) -> list[str]:
+    """Every ratchet file tracked at a revision: the baselines and the inventory."""
+    result = subprocess.run(
+        ["git", "ls-tree", "--name-only", "-z", revision, "scripts/"],
+        cwd=root,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        raise CheckFailure(
+            result.stderr.decode("utf-8", errors="replace").strip()
+            or f"cannot list scripts/ at {revision}"
+        )
+    names = [
+        name
+        for name in result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+        if name
+    ]
+    return sorted(
+        name
+        for name in names
+        if PurePosixPath(name).match(RATCHET_BASELINE_PATTERN)
+        or name in RATCHET_INVENTORIES
+    )
+
+
+def parse_ratchet_counts(path: str, content: str) -> dict[str, int]:
+    """Map each ratchet key to its count.
+
+    A line is `<count>` (a single-integer baseline, key "") or `<key...> <count>`
+    (`<name> <count>` baselines, `<path> <mechanism> <count>` inventory lines).
+    Blank lines and `#` comments are ignored. A line in neither shape, or a key
+    that appears twice, is a failure: an unreadable ratchet is never "no rise".
+    """
+    counts: dict[str, int] = {}
+    failures: list[str] = []
+    for line_number, raw in enumerate(content.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        tokens = line.split()
+        if not RATCHET_COUNT.fullmatch(tokens[-1]):
+            failures.append(f"{path}:{line_number}: not a ratchet count line: {line!r}")
+            continue
+        key = " ".join(tokens[:-1])
+        if key in counts:
+            failures.append(f"{path}:{line_number}: duplicate ratchet key {key or '(count)'!r}")
+            continue
+        counts[key] = int(tokens[-1])
+    if failures:
+        raise CheckFailure("\n".join(failures))
+    return counts
+
+
+def check_ratchet_baselines(root: Path, merge_base: str, head: str) -> list[str]:
+    """Fail when any ratchet count at head is higher than at the merge base.
+
+    A key absent at the merge base counts as a rise from 0. A ratchet file
+    removed at head fails (it would stop the ratchet). A ratchet file absent at
+    the merge base is a new ratchet: its counts become the ceiling once merged
+    and are not compared here. Nothing is edited.
+    """
+    failures: list[str] = []
+    paths = sorted(set(ratchet_paths(root, merge_base)) | set(ratchet_paths(root, head)))
+    for path in paths:
+        base_content = _git_show(root, merge_base, path)
+        head_content = _git_show(root, head, path)
+        if base_content is None:
+            continue
+        if head_content is None:
+            failures.append(f"{path}: ratchet file removed (it existed at the merge base)")
+            continue
+        try:
+            base_counts = parse_ratchet_counts(f"{path}@merge-base", base_content)
+            head_counts = parse_ratchet_counts(path, head_content)
+        except CheckFailure as error:
+            failures.extend(str(error).splitlines())
+            continue
+        for key, count in sorted(head_counts.items()):
+            before = base_counts.get(key, 0)
+            if count > before:
+                label = key or "count"
+                origin = "" if key in base_counts else " (new key, a rise from 0)"
+                failures.append(
+                    f"{path}: ratchet rose: {label} {before} -> {count}{origin}"
+                )
+    return failures
+
+
 def run_checks(root: Path, paths: Sequence[str], merge_base: str, head: str) -> None:
     if not re.fullmatch(r"[0-9a-fA-F]{40}", merge_base):
         raise CheckFailure("valid merge-base unavailable for repository checks")
@@ -312,6 +436,7 @@ def run_checks(root: Path, paths: Sequence[str], merge_base: str, head: str) -> 
             )
         )
     failures.extend(check_added_secrets(read_diff(root, merge_base, head)))
+    failures.extend(check_ratchet_baselines(root, merge_base, head))
     if failures:
         raise CheckFailure("\n".join(failures))
 
@@ -337,7 +462,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print(
         "repository checks passed: git diff, conflict markers, added-secret patterns, "
-        "generated artifacts, Markdown fences, and local links"
+        "generated artifacts, Markdown fences, local links, and ratchet baselines "
+        "(no count rose against the merge base)"
     )
     return 0
 
