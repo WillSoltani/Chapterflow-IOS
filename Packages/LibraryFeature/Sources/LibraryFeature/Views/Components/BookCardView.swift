@@ -11,7 +11,7 @@ import DesignSystem
 ///
 /// Open and save are SIBLING controls, in reading order: the open element
 /// (cover, title, author, progress or category) first, then the save control,
-/// drawn over the trailing place the row keeps for it. A save `Button` nested
+/// stacked over the trailing place the row keeps for it. A save `Button` nested
 /// inside the open `Button`'s label was not its own element in that order, so
 /// VoiceOver met it out of order. The open element also carries a named
 /// accessibility action (``saveActionTitle``) that calls the same `onSave`, so
@@ -52,66 +52,70 @@ public struct BookCardView: View {
     }
 
     public var body: some View {
-        Button(action: openBook) {
-            HStack(spacing: .cfSpacing12) {
-                BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
+        ZStack(alignment: .trailing) {
+            Button(action: openBook) {
+                HStack(spacing: .cfSpacing12) {
+                    BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
 
-                VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text(book.title)
-                        .font(.cfHeadline)
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(2)
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        Text(book.title)
+                            .font(.cfHeadline)
+                            .foregroundStyle(Color.cfLabel)
+                            .lineLimit(2)
 
-                    Text(book.author)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .lineLimit(1)
+                        Text(book.author)
+                            .font(.cfSubheadline)
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .lineLimit(1)
 
-                    if let p = progress {
-                        progressRow(p)
-                    } else {
-                        categoryRow
+                        if let p = progress {
+                            progressRow(p)
+                        } else {
+                            categoryRow
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    // Holds the bookmark's place in the row, so the layout is the
+                    // one it was when the bookmark sat here, and the card's frame
+                    // still contains the bookmark stacked on top of it.
+                    // Hidden views draw nothing and are not accessibility elements.
+                    if bookmarkAction != nil {
+                        bookmarkGlyph.hidden()
                     }
                 }
-
-                Spacer(minLength: 0)
-
-                // Holds the bookmark's place in the row, so the layout is the
-                // one it was when the bookmark sat here, and the card's frame
-                // still contains the bookmark the overlay draws on top of it.
-                // Hidden views draw nothing and are not accessibility elements.
-                if bookmarkAction != nil {
-                    bookmarkGlyph.hidden()
+                .padding(.vertical, .cfSpacing8)
+                // The whole card opens the book, including the `Spacer` between the
+                // text and the bookmark. A `.plain` button hit-tests only what its
+                // label draws, and a `.contentShape` applied OUTSIDE the button does
+                // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
+                // the middle of the card is that empty run, so a tap there did
+                // nothing while the cover and the title still opened the book.
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityActions {
+                if let saveActionTitle, let bookmarkAction {
+                    Button {
+                        bookmarkAction()
+                    } label: {
+                        Text(saveActionTitle)
+                    }
                 }
             }
-            .padding(.vertical, .cfSpacing8)
-            // The whole card opens the book, including the `Spacer` between the
-            // text and the bookmark. A `.plain` button hit-tests only what its
-            // label draws, and a `.contentShape` applied OUTSIDE the button does
-            // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
-            // the middle of the card is that empty run, so a tap there did
-            // nothing while the cover and the title still opened the book.
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityActions {
-            if let saveActionTitle, let bookmarkAction {
-                Button {
-                    bookmarkAction()
-                } label: {
-                    Text(saveActionTitle)
-                }
-            }
-        }
-        // The save control is the open control's sibling, not part of its
-        // label: drawn over the place the row keeps for it, so a tap on the
-        // glyph saves and a tap anywhere else on the card opens the book, and
-        // VoiceOver meets it after the card's title, author and progress. Its
-        // hit region is still the glyph's (sizing it to 44 pt is CL-133,
-        // W7-A11Y-DESIGN), and its identifier is still the symbol's,
-        // `bookmark`, which the UI tests query.
-        .overlay(alignment: .trailing) {
+
+            // The save control is the open control's sibling, never part of its
+            // label: stacked over the place the row keeps for it, so a tap on
+            // the glyph saves and a tap anywhere else on the card opens the
+            // book, and VoiceOver meets it after the card's title, author and
+            // progress. The stack, not the open Button, is the row's root:
+            // with the save control in the open Button's `.overlay`, a tap on
+            // it opened Book Detail on iPad Pro 13-inch (M5)
+            // (IPadContextJourneyTests). Its hit region is still the glyph's (sizing it to 44 pt is
+            // CL-133, W7-A11Y-DESIGN), and its identifier is still the
+            // symbol's, `bookmark`, which the UI tests query.
             if let bookmarkAction, let saveActionTitle {
                 Button(action: bookmarkAction) {
                     bookmarkGlyph
