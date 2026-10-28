@@ -104,6 +104,16 @@ struct BookCardAccessibilityTests {
             saveChain.contains { $0.hasPrefix(".accessibilityLabel") && $0.contains("saveActionTitle") },
             "the save control's label is not the card's save decision"
         )
+        // Stacked over the open control in a List row, a `.plain` save button
+        // lost the tap to the open control on iPad Pro 13-inch (M5)
+        // (IPadContextJourneyTests.testTappingACatalogCardOpensBookDetail,
+        // "Book Detail to stay closed"); `.borderless` keeps the tap its own.
+        // That journey is the behavioural pin; this keeps the style from
+        // drifting back between UI-lane runs.
+        #expect(
+            saveChain.contains(".buttonStyle(.borderless)"),
+            "the save control is not .borderless; as .plain over the open control its tap opened Book Detail"
+        )
     }
 }
 

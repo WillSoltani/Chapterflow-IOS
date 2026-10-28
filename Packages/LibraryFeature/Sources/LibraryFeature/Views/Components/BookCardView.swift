@@ -110,17 +110,19 @@ public struct BookCardView: View {
             // label: stacked over the place the row keeps for it, so a tap on
             // the glyph saves and a tap anywhere else on the card opens the
             // book, and VoiceOver meets it after the card's title, author and
-            // progress. The stack, not the open Button, is the row's root:
-            // with the save control in the open Button's `.overlay`, a tap on
-            // it opened Book Detail on iPad Pro 13-inch (M5)
-            // (IPadContextJourneyTests). Its hit region is still the glyph's (sizing it to 44 pt is
-            // CL-133, W7-A11Y-DESIGN), and its identifier is still the
-            // symbol's, `bookmark`, which the UI tests query.
+            // progress. It is `.borderless`, not `.plain`: as a `.plain` button
+            // stacked over the open control in a List row, a tap on the glyph
+            // opened Book Detail on iPad Pro 13-inch (M5)
+            // (IPadContextJourneyTests.testTappingACatalogCardOpensBookDetail).
+            // Its label is the glyph, so its hit region is still the glyph's
+            // (sizing it to 44 pt is CL-133, W7-A11Y-DESIGN), and its colour is
+            // its own foreground style, not the tint. Its identifier is still
+            // the symbol's, `bookmark`, which the UI tests query.
             if let bookmarkAction, let saveActionTitle {
                 Button(action: bookmarkAction) {
                     bookmarkGlyph
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .accessibilityLabel(Text(saveActionTitle))
             }
         }
