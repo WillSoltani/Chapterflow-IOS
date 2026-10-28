@@ -81,10 +81,15 @@
 		<string>com.chapterflow.ios.reading</string>
 	</array>
 	<!--
-	  UIApplicationShortcutItems — static Home-screen quick actions (P8.6).
-	  Taps are routed via QuickActionBridge → AppModel.consumeQuickAction().
-	  A dynamic "Continue Reading" entry (with current book title) is set by
-	  IntentDonationManager.update() after each session to supplement these.
+	  UIApplicationShortcutItems — the static Home-screen quick actions (P8.6).
+	  These two are the whole list: the app creates no dynamic item.
+	  A tap reaches the app through its scene (QuickActionSceneDelegate, warm
+	  and cold) and is routed by AppModel.consumeQuickAction():
+	  - Continue Reading opens the continue book's chapter only when the App
+	    Group snapshot belongs to the signed-in account; otherwise the
+	    reader's own library.
+	  - Reviews opens reviews.
+	  QuickActionTests reads this array and fails on an item with no route.
 	-->
 	<key>UIApplicationShortcutItems</key>
 	<array>
@@ -103,14 +108,6 @@
 			<string>Reviews</string>
 			<key>UIApplicationShortcutItemIconSymbolName</key>
 			<string>star.fill</string>
-		</dict>
-		<dict>
-			<key>UIApplicationShortcutItemType</key>
-			<string>com.chapterflow.ios.ask</string>
-			<key>UIApplicationShortcutItemTitle</key>
-			<string>Ask the Book</string>
-			<key>UIApplicationShortcutItemIconSymbolName</key>
-			<string>sparkles</string>
 		</dict>
 	</array>
 </dict>

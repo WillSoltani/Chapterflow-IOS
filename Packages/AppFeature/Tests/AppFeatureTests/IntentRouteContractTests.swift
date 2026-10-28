@@ -250,8 +250,6 @@ struct IntentMetadataAuditTests {
         "StartDailyReadingIntent",
         "StartAudioNarrationIntent",
         "StartReviewIntent",
-        "LogDailyReadingIntent",
-        "ReadingFocusFilter",
     ]
 
     /// Intents whose whole purpose is to open a screen, and which therefore have
@@ -320,8 +318,6 @@ struct IntentMetadataAuditTests {
             String(localized: StartDailyReadingIntent.title),
             String(localized: StartAudioNarrationIntent.title),
             String(localized: StartReviewIntent.title),
-            String(localized: LogDailyReadingIntent.title),
-            String(localized: ReadingFocusFilter.title),
         ]
         #expect(titles.count == Self.audited.count)
         for title in titles {
@@ -339,7 +335,7 @@ struct IntentMetadataAuditTests {
             #expect(body.contains("shortTitle:"), "\(name) has no short title")
             #expect(body.contains("systemImageName:"), "\(name) has no icon")
         }
-        #expect(ChapterFlowShortcuts.appShortcuts.count == Self.donated.count)
+        #expect(declarations.count == Self.donated.count)
     }
 
     @Test("an intent with parameters declares a parameter summary")
@@ -353,9 +349,11 @@ struct IntentMetadataAuditTests {
                 "\(name) shows parameters in the Shortcuts editor with nothing to label them"
             )
         }
-        // LogDailyReadingIntent + ReadingFocusFilter are the parameterised two;
-        // a third arriving without a summary fails the loop above.
-        #expect(checked == 2)
+        // No shipped intent takes a parameter since the two that did (the Siri
+        // reading-time logger and the Reading Focus filter) were deleted. One
+        // arriving without a summary fails the loop; with one, it fails here,
+        // so its summary is reviewed rather than slipping in.
+        #expect(checked == 0)
     }
 }
 
@@ -395,29 +393,54 @@ struct IntentSurfaceGuardTests {
         }
     }
 
-    /// Acceptance 4. WP-ACCOUNT-02 classified the Focus key as a device-level
-    /// exclusion an account purge deliberately leaves behind. That stays true
-    /// only while this intent writes that key and nothing else.
-    @Test("the Focus filter writes exactly one device-level key")
-    func focusFilterWritesOnlyTheDeviceKey() throws {
+    /// Acceptance 4, after CL-106: with the Focus filter gone, no intent may
+    /// reach the App Group at all (a purge would not know what it wrote).
+    @Test("no intent writes App Group state")
+    func noIntentWritesTheAppGroup() throws {
         let sources = try IntentSources.intentSources()
-        let focus = try #require(sources["ReadingFocusFilter"])
-        let code = IntentSources.code(of: focus)
-        let writes = code
-            .components(separatedBy: .newlines)
-            .filter { $0.contains("forKey:") }
-        #expect(writes.count == 1)
-        #expect(writes.allSatisfy { $0.contains("FocusFilterKeys.isReadingFocusActive") })
-        #expect(!AccountErasureExclusion.allCases.isEmpty)
-        #expect(AccountErasureExclusion.allCases.contains(.deviceLevelSettings))
-
-        // Nothing else in the package may reach for the App Group from an intent.
-        for (name, source) in sources where name != "ReadingFocusFilter" {
-            #expect(
-                !IntentSources.code(of: source).contains("AppGroup.identifier"),
-                "\(name) writes App Group state an account purge does not know about"
-            )
+        #expect(!sources.isEmpty)
+        for (name, source) in sources {
+            let code = IntentSources.code(of: source)
+            #expect(!code.contains("AppGroup.identifier"), "\(name) reaches the App Group")
+            #expect(!code.contains("forKey:"), "\(name) writes a defaults key")
         }
+        #expect(AccountErasureExclusion.allCases.contains(.deviceLevelSettings))
+    }
+}
+
+// MARK: - CL-106 — the Reading Focus claims only what the app performs
+
+@Suite("CL-106 — Reading Focus claims")
+struct ReadingFocusClaimTests {
+
+    /// The base filter's copy. The app performs none of it, so none ships, and
+    /// no Focus filter ships (one in Settings → Focus that does nothing is a claim).
+    static let claims = ["suppresses social features", "suppress social features", "only reading content"]
+
+    /// Scans every `.swift` file under `ChapterFlow`, `ChapterflowWidgets`,
+    /// `SharedExtensionKit` and each `Packages/*/Sources`, skipping `.build` and
+    /// `Tests`. Comments count for the copy (a doc is a claim too); only code
+    /// counts for a `SetFocusFilterIntent`. A root that yields no file fails.
+    @Test("no shipped source claims a Focus behaviour or declares a Focus filter")
+    func readingFocusClaimsOnlyPerformedBehaviour() throws {
+        let root = IntentSources.repositoryRoot()
+        let packages = try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Packages").path)
+            .filter { !$0.hasPrefix(".") }.map { "Packages/\($0)/Sources" }
+        #expect(packages.count >= 19)
+        var violations: [String] = []
+        for scanned in ["ChapterFlow", "ChapterflowWidgets", "SharedExtensionKit"] + packages {
+            let files = try IntentSources.swiftFiles(under: root.appending(path: scanned))
+            #expect(!files.isEmpty, "\(scanned) yielded no Swift file: the scan certified nothing there")
+            for file in files {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                let name = "\(scanned)/\(file.lastPathComponent)"
+                violations += Self.claims.filter { text.lowercased().contains($0) }.map { "\(name): \($0)" }
+                if IntentSources.code(of: text).contains("SetFocusFilterIntent") {
+                    violations.append("\(name): declares a Focus filter")
+                }
+            }
+        }
+        #expect(violations.isEmpty, "\(violations)")
     }
 }
 
@@ -431,6 +454,21 @@ struct IntentSurfaceGuardTests {
 /// file is scoped to what ``sourcesRoot()`` walks; intents declared in the
 /// widget, Live Activity or extension targets are not read and not covered.
 private enum IntentSources {
+
+    /// `Sources/AppFeature` → `Sources` → `AppFeature` → `Packages` → the repository.
+    static func repositoryRoot() -> URL {
+        (0..<4).reduce(sourcesRoot()) { url, _ in url.deletingLastPathComponent() }
+    }
+
+    /// Product `.swift` files under `directory`, never `.build` or `Tests`.
+    static func swiftFiles(under directory: URL) throws -> [URL] {
+        guard let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else {
+            throw IntentSourceError.unreadable(directory.path)
+        }
+        return walker.compactMap { $0 as? URL }.filter {
+            $0.pathExtension == "swift" && !$0.path.contains("/.build/") && !$0.path.contains("/Tests/")
+        }
+    }
 
     static func sourcesRoot() -> URL {
         URL(fileURLWithPath: #filePath)
@@ -468,9 +506,10 @@ private enum IntentSources {
         Set(try intentSources().keys)
     }
 
-    /// The `AppShortcut` blocks in the provider, keyed by the intent they donate.
+    /// The `AppShortcut` blocks in the shipping provider, which lives in the app
+    /// target (CR1-release-binary-hygiene-02), keyed by the intent they donate.
     static func shortcutDeclarations() throws -> [String: String] {
-        let file = sourcesRoot().appending(path: "Intents/ChapterFlowShortcutsProvider.swift")
+        let file = repositoryRoot().appending(path: "ChapterFlow/AppShortcuts/ChapterFlowAppShortcuts.swift")
         let text = try String(contentsOf: file, encoding: .utf8)
         var result: [String: String] = [:]
         for block in text.components(separatedBy: "AppShortcut(").dropFirst() {

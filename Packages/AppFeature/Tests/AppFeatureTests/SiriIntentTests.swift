@@ -1,3 +1,4 @@
+import AppIntents
 import Testing
 import Foundation
 @testable import AppFeature
@@ -114,78 +115,71 @@ struct IntentActionStoreRoutingTests {
     }
 }
 
-// MARK: - LogDailyReadingIntent tests
+// MARK: - Donated App Shortcuts
 
-@Suite("LogDailyReadingIntent")
-struct LogDailyReadingIntentTests {
+/// CR2-unaudited-surfaces-and-residual-contract-14. The Siri "log reading time"
+/// intent was discoverable and did nothing (its title said so), so it is deleted
+/// rather than hidden: the app is unreleased and no donation of it exists.
+/// `IntentMetadataAuditTests.everyDeclaredIntentIsAudited` fails if it returns;
+/// `scripts/verify-app-intents-metadata.sh` fails if the built metadata lists it.
+/// The legacy minutes key it once wrote is still preserved, never credited, by
+/// `consumePendingReadingMinutes` (pinned below).
+///
+/// CR1-release-binary-hygiene-02. The shipping provider is in the APP target
+/// (`ChapterFlow/AppShortcuts/ChapterFlowAppShortcuts.swift`), which this package
+/// cannot compile, so its three shortcuts are pinned on its source here and on
+/// the BUILT metadata by `scripts/verify-app-intents-metadata.sh`.
+@Suite("Donated App Shortcuts")
+struct DonatedAppShortcutTests {
 
-    @Test("cached legacy invocation emits no ownerless reading write")
-    func cachedInvocationIsFailClosed() async throws {
-        let suiteName = "test.intent.log.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(25, forKey: IntentKeys.pendingReadingMinutes)
+    static let appProvider = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()   // Packages/AppFeature/Tests
+        .deletingLastPathComponent().deletingLastPathComponent()   // Packages
+        .deletingLastPathComponent()                               // the repository
+        .appending(path: "ChapterFlow/AppShortcuts/ChapterFlowAppShortcuts.swift")
 
-        _ = try await LogDailyReadingIntent().perform()
-
-        #expect(defaults.integer(forKey: IntentKeys.pendingReadingMinutes) == 25)
+    @Test("exactly the three navigating shortcuts are donated, from the app target")
+    func onlyTheNavigatingShortcutsAreDonated() throws {
+        let source = try String(contentsOf: Self.appProvider, encoding: .utf8)
+        let blocks = source.components(separatedBy: "AppShortcut(").dropFirst()
+        #expect(blocks.count == 3)
+        let intents = Set(blocks.compactMap { block -> String? in
+            guard let range = block.range(of: "intent: "),
+                  let open = block[range.upperBound...].firstIndex(of: "(") else { return nil }
+            return String(block[range.upperBound..<open])
+        })
+        #expect(intents == ["StartDailyReadingIntent", "StartReviewIntent", "StartAudioNarrationIntent"])
+        #expect(!source.contains("LogDailyReadingIntent"))
     }
 
-    @Test("ownerless logging shortcut is no longer donated")
-    func loggingShortcutIsNotRegistered() {
-        #expect(ChapterFlowShortcuts.appShortcuts.count == 3)
+    /// `IntentDonationManager.update()` reaches the provider only through its
+    /// mangled runtime name. The lookup must find a provider that exists and
+    /// refuse a type that is not one; the built metadata check
+    /// (`verify-app-intents-metadata.sh`) proves the name is the shipping one's.
+    @Test("the donation manager finds a registered provider by its mangled name")
+    func donationManagerReachesTheShippingProvider() throws {
+        let source = try String(contentsOf: Self.appProvider, encoding: .utf8)
+        #expect(source.contains("struct ChapterFlowAppShortcuts: AppShortcutsProvider {"))
+        #expect(IntentDonationManager.shippingProviderMangledName.hasPrefix("11ChapterFlow"))
+        let probe = try #require(_mangledTypeName(ProbeAppShortcuts.self))
+        #expect(IntentDonationManager.shippingProvider(mangledName: probe) != nil)
+        let notAProvider = try #require(_mangledTypeName(DonatedAppShortcutTests.self))
+        #expect(IntentDonationManager.shippingProvider(mangledName: notAProvider) == nil)
+        // No app target in this process: the shipping name resolves to nothing,
+        // and `update()` then does nothing rather than trap.
+        #expect(IntentDonationManager.shippingProvider() == nil)
     }
+}
 
-    /// Acceptance 5. The honest subset of "log my reading time" is the empty
-    /// one: reading time is owned by `ReadingSessionController` and confirmed by
-    /// the server, and an inline intent has neither. So it must not route, must
-    /// not write, and must not leave a claim behind for someone else to import.
-    ///
-    /// Both halves are asserted where a dishonest version would actually land.
-    /// The first draft of this test watched a throwaway
-    /// `UserDefaults(suiteName: UUID())` — a mailbox `LogDailyReadingIntent`
-    /// never opens, because it would reach for `AppGroup.identifier` — and
-    /// watched a fresh `IntentActionStore` the intent likewise never sees. It
-    /// passed with the intent writing `minutesRead` straight into the REAL App
-    /// Group under the very key acceptance 5 forbids. "Writes nothing" has to be
-    /// observed in the container the write would go to, seeded with a sentinel
-    /// so `unchanged` cannot be satisfied by `absent`; "routes nowhere" has to
-    /// be observed in the store `perform()` actually resolves.
-    ///
-    /// `IntentKeys.pendingReadingMinutes` is read by `AppModel+P89` and erased
-    /// by `AppGroupAccountErasure`, but no other test in this package writes it
-    /// to the shared container, so the sentinel is this test's alone. The value
-    /// present beforehand is restored, because it is a real reader's legacy
-    /// minutes awaiting WP-ID-01B.
-    @Test("the honest subset writes nothing and routes nowhere")
-    @MainActor
-    func loggingIntentPublishesNoRouteAndNoWrite() async throws {
-        let appGroup = try #require(UserDefaults(suiteName: AppGroup.identifier))
-        let key = IntentKeys.pendingReadingMinutes
-        let preexisting = appGroup.object(forKey: key)
-        defer {
-            if let preexisting {
-                appGroup.set(preexisting, forKey: key)
-            } else {
-                appGroup.removeObject(forKey: key)
-            }
-        }
-        let sentinel = 25
-        appGroup.set(sentinel, forKey: key)
-
-        let store = IntentActionStore()
-        try await IntentStoreScope.$override.withValue(store) {
-            _ = try await LogDailyReadingIntent().perform()
-        }
-
-        #expect(
-            appGroup.object(forKey: key) as? Int == sentinel,
-            "LogDailyReadingIntent wrote reading minutes no account owns"
+/// A provider of this test module's own, to prove the runtime lookup finds one.
+struct ProbeAppShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: StartReviewIntent(),
+            phrases: ["Probe reviews in \(.applicationName)"],
+            shortTitle: "Probe",
+            systemImageName: "star"
         )
-        #expect(store.pendingRoute == nil)
-        #expect(store.pendingAudioPlay == nil)
-        // It opens nothing, so there is no screen in which a claim could appear.
-        #expect(LogDailyReadingIntent.openAppWhenRun == false)
     }
 }
 

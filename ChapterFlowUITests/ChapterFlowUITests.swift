@@ -85,6 +85,27 @@ final class ShortcutInvocationUITests: CFUITestCase {
         assertTabSelected(AppTabTitle.library)
     }
 
+    /// W4-WIDGETS-INTENTS. The App Shortcut routes still land with the provider
+    /// shipped through `AppIntentsPackage` and the quick-action scene delegate
+    /// installed, and a route is replayed exactly once: a third activation, with
+    /// the intent sequence used up, leaves the reader where the last one put them.
+    func testAnExhaustedIntentSequenceReplaysNothingOnTheNextActivation() {
+        assertShellLoaded()
+        assertTabSelected(AppTabTitle.reviews)
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        assertTabSelected(AppTabTitle.library)
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        assertTabSelected(AppTabTitle.library)
+        XCTAssertFalse(
+            app.tabBars.buttons[AppTabTitle.reviews].isSelected,
+            "A consumed shortcut route was replayed on a later activation"
+        )
+    }
+
     /// Bounded, and it FAILS rather than hangs: `wait(for:timeout:)` records a
     /// failure when the predicate never becomes true.
     private func assertTabSelected(

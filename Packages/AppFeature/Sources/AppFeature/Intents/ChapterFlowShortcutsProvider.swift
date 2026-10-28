@@ -2,64 +2,48 @@ import AppIntents
 import SwiftUI
 import DesignSystem
 
-// MARK: - ChapterFlowShortcuts
-
-/// Registers ChapterFlow's Siri Shortcuts so they appear in the Shortcuts app
-/// and are surfaced as Siri suggestions on the lock screen and in Spotlight.
-///
-/// Phrases use `\(.applicationName)` so the system inserts the correct
-/// localised app name at runtime. Call ``IntentDonationManager/update()``
-/// whenever state changes that make a shortcut more relevant.
-struct ChapterFlowShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: StartDailyReadingIntent(),
-            phrases: [
-                "Open my library in \(.applicationName)",
-                "Browse my books in \(.applicationName)",
-            ],
-            shortTitle: "Open Library",
-            systemImageName: "book.fill"
-        )
-        AppShortcut(
-            intent: StartReviewIntent(),
-            phrases: [
-                "Review now with \(.applicationName)",
-                "Start my reviews in \(.applicationName)",
-                "Do my reviews in \(.applicationName)",
-            ],
-            shortTitle: "Review Now",
-            systemImageName: "star.fill"
-        )
-        AppShortcut(
-            intent: StartAudioNarrationIntent(),
-            phrases: [
-                "Browse audio in \(.applicationName)",
-                "Open audio books in \(.applicationName)",
-            ],
-            shortTitle: "Browse Audio",
-            systemImageName: "headphones"
-        )
-    }
-}
-
 // MARK: - IntentDonationManager
 
-/// Re-registers App Shortcuts with the system. Idempotent — safe to call on every launch.
+/// Re-registers ChapterFlow's App Shortcuts with the system. Idempotent — safe
+/// to call on every launch (`AppModel.startRootServices()` does).
 ///
-/// Calling this after state changes (new continue-reading record, new due reviews) lets
-/// Siri surface contextually relevant suggestions proactively.
+/// The shipping `AppShortcutsProvider` is `ChapterFlowAppShortcuts` in the app
+/// target (`ChapterFlow/AppShortcuts/ChapterFlowAppShortcuts.swift`): Xcode
+/// extracts App Shortcuts into the app's metadata only from there
+/// (CR1-release-binary-hygiene-02). This package cannot name a type of the
+/// module that links it, so it finds the provider by its mangled type name and
+/// does nothing when that name resolves to no provider (a host without the app
+/// target, such as `swift test`). `DonatedAppShortcutTests` pins the lookup
+/// against a provider of its own; `scripts/verify-app-intents-metadata.sh` fails
+/// unless the BUILT app's `autoShortcutProviderMangledName` equals this name.
 public enum IntentDonationManager {
+    /// `ChapterFlow.ChapterFlowAppShortcuts`, mangled (the runtime resolves only
+    /// the mangled form of a non-standard-library type).
+    static let shippingProviderMangledName = "11ChapterFlow0aB12AppShortcutsV"
+
     @MainActor
     public static func update() {
-        ChapterFlowShortcuts.updateAppShortcutParameters()
+        guard let provider = shippingProvider() else { return }
+        refreshParameters(of: provider)
+    }
+
+    /// The App Shortcuts provider with this mangled name in this process, if any.
+    static func shippingProvider(
+        mangledName: String = shippingProviderMangledName
+    ) -> (any AppShortcutsProvider.Type)? {
+        _typeByName(mangledName) as? any AppShortcutsProvider.Type
+    }
+
+    @MainActor
+    private static func refreshParameters<Provider: AppShortcutsProvider>(of provider: Provider.Type) {
+        Provider.updateAppShortcutParameters()
     }
 }
 
 // MARK: - Preview
 
-/// Design-review aid: shows the registered Siri shortcut tiles so we can verify
-/// icons, titles, and descriptions without launching the Shortcuts app.
+/// Design-review aid: shows the three App Shortcut tiles `ChapterFlowAppShortcuts`
+/// ships, so icons and titles can be checked without launching the Shortcuts app.
 private struct ShortcutsPreviewView: View {
     private struct ShortcutTile: Identifiable {
         let id = UUID()

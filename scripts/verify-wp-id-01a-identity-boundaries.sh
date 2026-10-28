@@ -168,11 +168,26 @@ reject_pattern \
   "$repo_root/ChapterflowWidgets/ControlWidgetIntents.swift" \
   "$repo_root/ChapterFlow/LiveActivities/AudioPlaybackIntents.swift"
 
+# W4-WIDGETS-INTENTS (CR2-...-14): the ownerless reading-minute intent was
+# deleted (it was discoverable and did nothing), so it is neither declared nor
+# used in any production root, and the shortcut provider persists nothing.
 reject_pattern \
-  "ownerless reading-minute intent is not donated or persisted" \
-  '(LogDailyReadingIntent\(\)|[.]set\()' \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/ChapterFlowShortcutsProvider.swift" \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/LogDailyReadingIntent.swift"
+  "ownerless reading-minute intent is not declared or donated anywhere" \
+  '((struct|class|enum)[[:space:]]+LogDailyReadingIntent\b|LogDailyReadingIntent\()' \
+  "${production_roots[@]}"
+
+reject_pattern \
+  "the App Shortcuts provider and its donation manager persist nothing" \
+  '[.]set\(' \
+  "$repo_root/ChapterFlow/AppShortcuts/ChapterFlowAppShortcuts.swift" \
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/ChapterFlowShortcutsProvider.swift"
+
+# W4-WIDGETS-INTENTS (CL-106): the app performs no Focus behaviour, so it ships
+# no Focus filter whose entry in Settings would claim one.
+reject_pattern \
+  "no production source declares a Focus filter" \
+  '[:,][[:space:]]*SetFocusFilterIntent\b' \
+  "${production_roots[@]}"
 
 require_pattern \
   "quarantined widgets show an explicit unavailable state" \

@@ -14,7 +14,11 @@ import LibraryFeature
 /// - Implement `UNUserNotificationCenterDelegate` to:
 ///     • Show alerts while the app is foregrounded.
 ///     • Route taps + inline actions to `PushRoutingBridge` → `AppModel`.
-/// - Handle Home-screen Quick Action taps via `QuickActionBridge`.
+/// - Name `QuickActionSceneDelegate` as the scene's delegate, which is where a
+///   SwiftUI scene app receives Home-screen quick actions (warm and cold). This
+///   class handles no quick action itself: a scene app is never sent
+///   `application(_:performActionFor:)` or `launchOptions[.shortcutItem]`, and
+///   a second path here could only double-route a tap.
 public final class AppDelegate: NSObject, UIApplicationDelegate, @unchecked Sendable {
 
     private let log = AppLog(category: .notifications)
@@ -29,25 +33,26 @@ public final class AppDelegate: NSObject, UIApplicationDelegate, @unchecked Send
         PushCategoryRegistrar.registerCategories()
         // Set this delegate as the UNUserNotificationCenter delegate.
         UNUserNotificationCenter.current().delegate = self
-        // Capture any quick action that launched the app cold.
-        if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
-            QuickActionBridge.shared.pendingShortcutType = item.type
-        }
         return true
     }
 
-    // MARK: - Quick Actions
+    // MARK: - Scene configuration (quick actions, CR1-release-binary-hygiene-04)
 
-    /// Called when the user selects a Home-screen quick action while the app is running.
-    /// Stores the shortcut type in `QuickActionBridge`; `AppModel` reads it on next
-    /// scene activation and routes to the correct tab via the `DeepLinkParser`.
+    /// Gives the connecting scene `QuickActionSceneDelegate`, which receives the
+    /// quick action that launched the app (its connection options) and every tap
+    /// while it runs. SwiftUI keeps hosting the window: the configuration names
+    /// no storyboard and the delegate creates no window.
     public func application(
         _ application: UIApplication,
-        performActionFor shortcutItem: UIApplicationShortcutItem,
-        completionHandler: @escaping (Bool) -> Void
-    ) {
-        QuickActionBridge.shared.pendingShortcutType = shortcutItem.type
-        completionHandler(true)
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(
+            name: nil,
+            sessionRole: connectingSceneSession.role
+        )
+        configuration.delegateClass = QuickActionSceneDelegate.self
+        return configuration
     }
 
     // MARK: - Background URLSession events (CL-023)

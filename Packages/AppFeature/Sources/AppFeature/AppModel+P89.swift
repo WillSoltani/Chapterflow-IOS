@@ -55,10 +55,10 @@ extension AppModel {
         )
     }
 
-    /// Detects accumulated reading minutes written by ``LogDailyReadingIntent``.
+    /// Detects legacy reading minutes left by the deleted Siri logging intent.
     ///
-    /// The pending minutes have no account owner. Preserve them without crediting
-    /// the current account until WP-ID-01B can attribute them safely.
+    /// No shipping producer writes them. The pending minutes have no account
+    /// owner, so they are preserved without crediting the current account.
     public func consumePendingReadingMinutes() {
         Self.preserveOwnerlessPendingReadingMinutes(
             in: UserDefaults(suiteName: AppGroup.identifier)

@@ -1,8 +1,10 @@
 /// Key namespace for App Intent ↔ AppModel communication via App Group UserDefaults.
 enum IntentKeys {
-    /// Accumulated offline reading minutes from ``LogDailyReadingIntent``.
-    /// This legacy key has no owner; WP-ID-01A preserves it without crediting
-    /// an account, and WP-ID-01B must add ownership before import.
+    /// Legacy offline reading minutes, written only by the deleted Siri
+    /// "log reading time" intent (removed with CR2-…-14: it was discoverable
+    /// and did nothing). No shipping producer writes this key. It has no owner;
+    /// WP-ID-01A preserves any stored value without crediting an account, and
+    /// the account purge removes it.
     static let pendingReadingMinutes = "appIntent.pendingReadingMinutes"
 
     /// Legacy ownerless audio command preserved for WP-ID-01B migration.

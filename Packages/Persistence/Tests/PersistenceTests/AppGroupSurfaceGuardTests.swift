@@ -137,8 +137,7 @@ struct AppGroupSurfaceGuardTests {
         // — Deliberately not erased
         "Packages/Persistence/Sources/Persistence/Keychain.swift":
             .excluded(.keychainSessionTokens),
-        "Packages/AppFeature/Sources/AppFeature/Intents/ReadingFocusFilterIntent.swift":
-            .excluded(.deviceLevelSettings),
+        // CL-106: no Focus filter writes the Focus key now; P86 only reads it and the owned snapshot.
         "Packages/AppFeature/Sources/AppFeature/AppModel+P86.swift": .readsOnly,
 
         // — Neither writer nor reader
