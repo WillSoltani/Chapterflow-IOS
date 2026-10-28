@@ -177,11 +177,11 @@ public struct CreateCommitmentView: View {
         case .saved:
             dismiss()
         case .notSavedOffline:
-            errorMessage = "Not saved — you're offline. Your draft is kept; try again when you're connected."
+            errorMessage = String(localized: "Not saved — you're offline. Your draft is kept; try again when you're connected.")
         case .refused(let refusal):
             errorMessage = refusal.message
         case .failed(let message):
-            errorMessage = "Not saved. \(message)"
+            errorMessage = String(localized: "Not saved. \(message)")
         }
     }
 }

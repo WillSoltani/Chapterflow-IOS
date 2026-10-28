@@ -70,19 +70,19 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
     public var message: String {
         switch self {
         case .purchased(_, let balance):
-            return "Purchased. Your balance is now \(balance) Insight Points."
+            return String(localized: "Purchased. Your balance is now \(balance) Insight Points.")
         case .purchasedDetailsUnavailable:
-            return "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else."
+            return String(localized: "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else.")
         case .alreadyOwned:
-            return "You already own this item."
+            return String(localized: "You already own this item.")
         case .tierRequired(let message):
-            return message ?? "Reach the required tier to buy this item."
+            return message ?? String(localized: "Reach the required tier to buy this item.")
         case .insufficientPoints:
-            return "You don't have enough Insight Points for this item yet."
+            return String(localized: "You don't have enough Insight Points for this item yet.")
         case .invalidItem:
-            return "This item isn't available anymore."
+            return String(localized: "This item isn't available anymore.")
         case .notConfirmed:
-            return "We couldn't confirm the purchase. Check your balance once you're back online before trying again."
+            return String(localized: "We couldn't confirm the purchase. Check your balance once you're back online before trying again.")
         case .failed(let message):
             return message
         }
@@ -107,6 +107,6 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
     }
 
     private static func failureText(_ error: AppError) -> String {
-        error.errorDescription ?? "Something went wrong. Please try again."
+        error.errorDescription ?? String(localized: "Something went wrong. Please try again.")
     }
 }

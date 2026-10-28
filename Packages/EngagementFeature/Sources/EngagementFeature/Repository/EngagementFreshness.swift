@@ -62,9 +62,11 @@ struct EngagementFreshnessNote: View {
 
     /// The line's words, or `nil` when there is nothing to say.
     nonisolated static func text(freshness: EngagementFreshness?, refreshFailed: Bool) -> String? {
-        let asOf = freshness.map { "As of \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))" }
+        let asOf = freshness.map {
+            String(localized: "As of \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
+        }
         if refreshFailed {
-            return asOf.map { "Couldn't refresh. \($0)" } ?? "Couldn't refresh."
+            return asOf.map { String(localized: "Couldn't refresh. \($0)") } ?? String(localized: "Couldn't refresh.")
         }
         guard let freshness, freshness.isFromCache else { return nil }
         return asOf
