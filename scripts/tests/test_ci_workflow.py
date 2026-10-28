@@ -751,5 +751,72 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertNotIn("NotificationService", script)
 
 
+    def test_release_job_runs_the_storekit_guard_in_both_modes(self) -> None:
+        # V2-20: scripts/storekit-config-guard.sh runs after the Release build,
+        # once with no arguments (the static check) and once on the built
+        # Release-iphoneos ChapterFlow.app (bundle mode).
+        job = job_block("release-build", "scheduled-guards")
+        static_name = "Check StoreKit configuration placement"
+        bundle_name = "Check the Release app bundle ships no StoreKit configuration"
+        build_index = job.index(
+            "      - name: Build Release for a generic iOS device without signing"
+        )
+        for name in (static_name, bundle_name):
+            self.assertLess(build_index, job.index(f"      - name: {name}\n"))
+        self.assertLess(
+            job.index(f"      - name: {static_name}\n"),
+            job.index(f"      - name: {bundle_name}\n"),
+        )
+
+        static = step_block(job, static_name)
+        self.assertNotRegex(static, r"(?m)^        if:")
+        self.assertNotIn("continue-on-error", static)
+        self.assertRegex(static, r"(?m)^          scripts/storekit-config-guard\.sh$")
+
+        bundle = step_block(job, bundle_name)
+        self.assertNotRegex(bundle, r"(?m)^        if:")
+        self.assertNotIn("continue-on-error", bundle)
+        self.assertIn(
+            "APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/"
+            "Release-iphoneos/ChapterFlow.app",
+            bundle,
+        )
+        self.assertRegex(
+            bundle, r'(?m)^          scripts/storekit-config-guard\.sh "\$APP_BUNDLE"$'
+        )
+
+        # The bundle step refuses an unbuilt (empty) bundle and passes a built one.
+        script = textwrap.dedent(bundle.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            empty = Path(directory) / "empty" / "ChapterFlow.app"
+            empty.mkdir(parents=True)
+            built = Path(directory) / "built" / "ChapterFlow.app"
+            built.mkdir(parents=True)
+            import plistlib
+
+            with (built / "Info.plist").open("wb") as stream:
+                plistlib.dump({"CFBundleExecutable": "ChapterFlow"}, stream, fmt=plistlib.FMT_BINARY)
+            (built / "ChapterFlow").write_bytes(b"synthetic executable")
+            for app, passes in ((empty, False), (built, True)):
+                with self.subTest(app=app.parent.name):
+                    environment = os.environ.copy()
+                    environment["APP_BUNDLE"] = str(app)
+                    result = subprocess.run(
+                        ["bash", "-c", script],
+                        cwd=ROOT,
+                        check=False,
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        env=environment,
+                        timeout=120,
+                    )
+                    self.assertEqual(result.returncode == 0, passes, result.stdout)
+
+        summary = step_block(job, "Summarize Release build")
+        self.assertIn("STOREKIT_STATIC_OUTCOME: ${{ steps.storekit-static.outcome }}", summary)
+        self.assertIn("STOREKIT_BUNDLE_OUTCOME: ${{ steps.storekit-bundle.outcome }}", summary)
+
+
 if __name__ == "__main__":
     unittest.main()

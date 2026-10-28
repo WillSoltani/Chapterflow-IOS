@@ -16,6 +16,7 @@ The scripts run with a PATH built here: every other tool they need before the
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -395,6 +396,127 @@ class ReleasePackageWarningLaneTests(unittest.TestCase):
         self.assertIn("not compiled with warnings visible", result.stdout)
         self.assertNotIn("IMPROVED", result.stdout)
         self.assertNotIn("measured Alpha", result.stdout)
+
+
+
+STOREKIT_GUARD = ROOT / "scripts/storekit-config-guard.sh"
+
+
+def make_bundle(
+    root: Path,
+    name: str = "ChapterFlow.app",
+    *,
+    info: dict[str, object] | None = None,
+    executable: str | None = "ChapterFlow",
+) -> Path:
+    """A synthetic built bundle: an Info.plist (binary, as Xcode writes it) and
+    the executable it names. `info=None` writes no Info.plist; `executable=None`
+    writes no executable file."""
+
+    bundle = root / name
+    bundle.mkdir(parents=True)
+    if info is not None:
+        with (bundle / "Info.plist").open("wb") as stream:
+            plistlib.dump(info, stream, fmt=plistlib.FMT_BINARY)
+    if executable is not None:
+        binary = bundle / executable
+        binary.write_bytes(b"\xcf\xfa\xed\xfe synthetic Mach-O")
+        binary.chmod(0o755)
+    return bundle
+
+
+class StoreKitBundleGuardTests(unittest.TestCase):
+    """Bundle mode of `scripts/storekit-config-guard.sh` certifies only a built
+    bundle (V2-20): a directory with an Info.plist and the executable its
+    CFBundleExecutable names. An empty directory or a bundle without its
+    executable is unknown, not clean, and the message names what is missing."""
+
+    def run_guard(self, *bundles: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [BASH, str(STOREKIT_GUARD), *map(str, bundles)],
+            cwd=ROOT,
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=120,
+        )
+
+    def test_an_empty_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "empty.app"
+            bundle.mkdir()
+            result = self.run_guard(bundle)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(f"{bundle}/Info.plist", result.stdout)
+            self.assertIn("missing Info.plist", result.stdout)
+            self.assertNotIn("✓", result.stdout)
+
+    def test_an_info_plist_without_its_executable_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(
+                Path(directory), info={"CFBundleExecutable": "ChapterFlow"}, executable=None
+            )
+            result = self.run_guard(bundle)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(f"missing executable {bundle}/ChapterFlow", result.stdout)
+            self.assertIn("CFBundleExecutable", result.stdout)
+            self.assertNotIn("✓", result.stdout)
+
+    def test_an_info_plist_that_names_no_executable_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(
+                Path(directory), info={"CFBundleIdentifier": "com.chapterflow.ios"}
+            )
+            result = self.run_guard(bundle)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Info.plist names no CFBundleExecutable", result.stdout)
+            self.assertNotIn("✓", result.stdout)
+
+    def test_an_empty_executable_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(
+                Path(directory), info={"CFBundleExecutable": "ChapterFlow"}, executable=None
+            )
+            (bundle / "ChapterFlow").write_bytes(b"")
+            result = self.run_guard(bundle)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(f"missing executable {bundle}/ChapterFlow", result.stdout)
+
+    def test_a_full_synthetic_bundle_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(Path(directory), info={"CFBundleExecutable": "ChapterFlow"})
+            extension = make_bundle(
+                bundle / "PlugIns",
+                "ChapterflowWidgets.appex",
+                info={"CFBundleExecutable": "ChapterflowWidgets"},
+                executable="ChapterflowWidgets",
+            )
+            self.assertTrue(extension.is_dir())
+            result = self.run_guard(bundle)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn(f"✓ no *.storekit in {bundle} (1 nested bundles scanned)", result.stdout)
+
+    def test_a_storekit_file_inside_a_full_bundle_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(Path(directory), info={"CFBundleExecutable": "ChapterFlow"})
+            planted = bundle / "PlugIns/ShareExtension.appex/ChapterFlow.storekit"
+            planted.parent.mkdir(parents=True)
+            planted.write_text("{}", encoding="utf-8")
+            result = self.run_guard(bundle)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("StoreKit configuration shipped inside", result.stdout)
+            self.assertIn(str(planted), result.stdout)
+
+    def test_every_bundle_is_checked_and_one_incomplete_bundle_fails_the_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            good = make_bundle(Path(directory) / "a", info={"CFBundleExecutable": "ChapterFlow"})
+            empty = Path(directory) / "b" / "empty.app"
+            empty.mkdir(parents=True)
+            result = self.run_guard(good, empty)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(f"✓ no *.storekit in {good}", result.stdout)
+            self.assertIn(f"{empty}/Info.plist", result.stdout)
 
 
 if __name__ == "__main__":

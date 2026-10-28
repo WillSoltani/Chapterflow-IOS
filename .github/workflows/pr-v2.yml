@@ -1053,6 +1053,26 @@ jobs:
           fi
           echo "All ${#bundles[@]} bundles carry en.lproj/Localizable.strings"
 
+      # V2-20: the StoreKit configuration is for manual local testing only. The
+      # static check pins the product ids and that no scheme, test plan or app
+      # folder carries a .storekit file; bundle mode refuses an unbuilt bundle
+      # (no Info.plist or no executable) and any .storekit inside the built app.
+      - name: Check StoreKit configuration placement
+        id: storekit-static
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/storekit-config-guard.sh
+
+      - name: Check the Release app bundle ships no StoreKit configuration
+        id: storekit-bundle
+        shell: bash
+        env:
+          APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos/ChapterFlow.app
+        run: |
+          set -euo pipefail
+          scripts/storekit-config-guard.sh "$APP_BUNDLE"
+
       - name: Summarize Release build
         if: ${{ always() }}
         env:
@@ -1060,6 +1080,8 @@ jobs:
           RELEASE_BUILD_OUTCOME: ${{ steps.release-build.outcome }}
           RELEASE_BUILD_SECONDS: ${{ steps.release-build.outputs.duration }}
           SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          STOREKIT_BUNDLE_OUTCOME: ${{ steps.storekit-bundle.outcome }}
+          STOREKIT_STATIC_OUTCOME: ${{ steps.storekit-static.outcome }}
           STRING_TABLES_OUTCOME: ${{ steps.string-tables.outcome }}
         shell: bash
         run: |
@@ -1080,10 +1102,19 @@ jobs:
             failure_category=string-tables
           elif [[ "$STRING_TABLES_OUTCOME" == cancelled ]]; then
             failure_category=string-tables-cancelled
+          elif [[ "$STOREKIT_STATIC_OUTCOME" == failure ]]; then
+            failure_category=storekit-static
+          elif [[ "$STOREKIT_STATIC_OUTCOME" == cancelled ]]; then
+            failure_category=storekit-static-cancelled
+          elif [[ "$STOREKIT_BUNDLE_OUTCOME" == failure ]]; then
+            failure_category=storekit-bundle
+          elif [[ "$STOREKIT_BUNDLE_OUTCOME" == cancelled ]]; then
+            failure_category=storekit-bundle-cancelled
           fi
-          printf 'failure_category=%s\ncheckout=%s\nsetup=%s\nrelease_build=%s\nstring_tables=%s\n' \
+          printf 'failure_category=%s\ncheckout=%s\nsetup=%s\nrelease_build=%s\nstring_tables=%s\nstorekit_static=%s\nstorekit_bundle=%s\n' \
             "$failure_category" "$CHECKOUT_OUTCOME" "$SETUP_OUTCOME" \
             "$RELEASE_BUILD_OUTCOME" "$STRING_TABLES_OUTCOME" \
+            "$STOREKIT_STATIC_OUTCOME" "$STOREKIT_BUNDLE_OUTCOME" \
             > "$RUNNER_TEMP/release-diagnostic.txt"
           {
             echo "### Release build"
@@ -1091,6 +1122,7 @@ jobs:
             echo "- Build duration: ${RELEASE_BUILD_SECONDS:-not-run}s"
             echo "- Release build: ${RELEASE_BUILD_OUTCOME}"
             echo "- English string tables (app + 4 extensions): ${STRING_TABLES_OUTCOME}"
+            echo "- StoreKit configuration guard (static / Release bundle): ${STOREKIT_STATIC_OUTCOME} / ${STOREKIT_BUNDLE_OUTCOME}"
             echo "- Failure category: ${failure_category}"
             echo "- Failure artifact on failure: release-build-${{ github.run_id }}-${{ github.run_attempt }}"
           } >> "$GITHUB_STEP_SUMMARY"
