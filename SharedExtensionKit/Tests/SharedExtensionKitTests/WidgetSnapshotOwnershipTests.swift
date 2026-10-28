@@ -159,6 +159,75 @@ struct WidgetSnapshotOwnershipTests {
         ) == 0)
     }
 
+    @Test("a negative stored count is stated as zero, never as a negative number")
+    func negativeCountIsClampedToZero() {
+        let suite = AppGroupSuite()
+        defer { suite.tearDown() }
+        suite.seed(owner: Self.accountA, signedIn: Self.accountA, due: -3)
+        #expect(WidgetSnapshotOwnership.confirmedCount(
+            forKey: "shared.dueReviewCount", field: .dueReviewCount, in: suite.defaults
+        ) == 0)
+    }
+
+    // MARK: - K. The widget target's own use of the unknown rule
+
+    // `ChapterflowWidgets` is not a package, so no test compiles
+    // `WidgetDataReader.swift`: the rule above is only as good as the widget's
+    // use of it. The two tests below pin that use from source, as
+    // `widgetLoadGoesThroughThisRule` pins `load()`. Each compares whole
+    // expressions after collapsing whitespace, so any change to what is read,
+    // or to what an unknown becomes, fails here rather than drawing a 0.
+
+    static func widgetSource(_ file: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("ChapterflowWidgets/\(file)"), encoding: .utf8)
+    }
+
+    /// The code between `start` and the first `end` after it, with every
+    /// whitespace run collapsed to one space and the ends trimmed.
+    static func code(in text: String, from start: String, to end: String) throws -> String {
+        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let from = try #require(flat.range(of: start), "\(start) is gone").upperBound
+        let upTo = try #require(flat[from...].range(of: end), "\(end) is gone").lowerBound
+        return flat[from..<upTo].trimmingCharacters(in: .whitespaces)
+    }
+
+    @Test("the widget reads both counts and the card marker through the unknown rule")
+    func widgetReadsEveryUnknowableValueThroughTheRule() throws {
+        let reader = try Self.widgetSource("WidgetDataReader.swift")
+        let card = try Self.code(in: reader, from: "static func readStagedCard(", to: "static let ownerlessQuarantined")
+        #expect(try Self.code(in: card, from: "dueReviewCount: ", to: ", dailyGoalMinutes:")
+            == "WidgetSnapshotOwnership.confirmedCount( forKey: Keys.dueReviewCount, field: .dueReviewCount, in: defaults )")
+        #expect(try Self.code(in: card, from: "goalProgressMinutes: ", to: ", lastUpdated:")
+            == "WidgetSnapshotOwnership.confirmedCount( forKey: Keys.goalProgressMinutes, field: .goalProgressMinutes, in: defaults )")
+        #expect(try Self.code(in: card, from: "isContinueReadingKnown: ", to: " ) // Rule 0 again")
+            == "!WidgetSnapshotOwnership.unknownFields(in: defaults) .contains(.continueReading)")
+        // And nothing else in the widget reads either count's key.
+        #expect(reader.components(separatedBy: "Keys.dueReviewCount").count == 2)
+        #expect(reader.components(separatedBy: "Keys.goalProgressMinutes").count == 2)
+    }
+
+    @Test("a widget states a count, a goal or a card only when it is known and the account's own")
+    func unknownNeverBecomesZeroOrNoBookInTheWidget() throws {
+        let reader = try Self.widgetSource("WidgetDataReader.swift")
+        #expect(try Self.code(in: reader, from: "var dueReviewCount: ", to: " var dailyGoalMinutes") == "Int?")
+        #expect(try Self.code(in: reader, from: "var goalProgressMinutes: ", to: " var lastUpdated") == "Int?")
+        #expect(try Self.code(in: reader, from: "var confirmedGoal: ConfirmedGoalProgress? {", to: " /// The due count")
+            == "guard isAccountDataAvailable, let goalProgressMinutes else { return nil } "
+            + "return ConfirmedGoalProgress( dailyGoalMinutes: dailyGoalMinutes, goalProgressMinutes: goalProgressMinutes ) }")
+        #expect(try Self.code(in: reader, from: "var confirmedReviews: ConfirmedReviewCount? {", to: " // MARK: - Factory")
+            == "guard isAccountDataAvailable, let dueReviewCount else { return nil } "
+            + "return ConfirmedReviewCount(dueReviewCount: dueReviewCount) }")
+        // The marker's one consumer: an unknown card is the unavailable view,
+        // not the empty state that says nothing is in progress.
+        let continueWidget = try Self.widgetSource("ContinueReadingWidget.swift")
+        #expect(try Self.code(in: continueWidget, from: "provider: ContinueProvider()) { entry in", to: " .configurationDisplayName")
+            .hasSuffix("if entry.snapshot.isAccountDataAvailable, entry.snapshot.isContinueReadingKnown { "
+                + "ContinueMediumView(snapshot: entry.snapshot) } else { WidgetAccountDataUnavailableView() } }"))
+    }
+
     @Test("an unreadable unknown-field marker leaves every field unknown")
     func unreadableMarkerLeavesEveryFieldUnknown() {
         let suite = AppGroupSuite()

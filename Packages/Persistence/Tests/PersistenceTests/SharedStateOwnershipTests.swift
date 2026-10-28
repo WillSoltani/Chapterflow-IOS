@@ -189,6 +189,31 @@ struct SharedStateOwnershipTests {
         #expect(artwork.artwork(for: staged) == nil)
     }
 
+    @Test("a publish queued before sign-out asks for no cover")
+    nonisolated func publishQueuedBeforeSignOutAsksForNoCover() async throws {
+        let group = OwnershipGroup()
+        defer { group.tearDown() }
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-own-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        group.signIn(Self.accountA)
+        let gate = GatedCoverProducer()
+        let writer = group.writer(artwork: WidgetArtworkStore(containerRoot: root), cover: gate)
+
+        // The first publish holds the chain inside its cover; the second queues behind it.
+        async let first: Void = writer.publishImmediately(Self.snapshotA)
+        for _ in 0..<500 where !gate.hasEntered { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(gate.hasEntered)
+        async let second: Void = writer.publishImmediately(Self.snapshotA)
+        try await Task.sleep(for: .milliseconds(200))
+        let askedBeforeSignOut = gate.callCount
+        group.signOut()
+        gate.release()
+        _ = await (first, second)
+        // The queued publish is the outgoing account's: no cover is produced for it.
+        #expect(gate.callCount == askedBeforeSignOut)
+    }
+
     @Test("an account switch drops the outgoing account's debounced publish")
     nonisolated func accountSwitchDropsTheOutgoingAccountsPendingPublish() async throws {
         let group = OwnershipGroup()
@@ -374,6 +399,29 @@ struct SharedStateOwnershipTests {
         #expect(spy.reloadCount == 0)
     }
 
+    // MARK: - The shipped writer's owner
+
+    /// `SharedStateWriter.shared` is built with no arguments, so the default
+    /// binding IS production's: an unowned default commits no stamp, and every
+    /// widget and Live Activity would show "unavailable" for every account.
+    /// Read by reflection, because the only way to watch the default act is to
+    /// write the real App Group suite, which a host test must not touch.
+    @Test("the shipped writer binds to the published identity, and a test suite's to nobody")
+    func shippedWriterBindsToThePublishedIdentity() throws {
+        func isPublished(_ writer: SharedStateWriter) throws -> Bool {
+            let child = Mirror(reflecting: writer).children.first { $0.label == "ownerBinding" }
+            let binding = try #require(child?.value as? SharedStateOwnerBinding)
+            if case .publishedCaptureIdentity = binding { return true }
+            return false
+        }
+        #expect(try isPublished(.shared))
+        #expect(try isPublished(SharedStateWriter()))
+        #expect(try !isPublished(SharedStateWriter(suiteName: "com.chapterflow.tests.unbound")))
+        #expect(try isPublished(SharedStateWriter(suiteName: "com.chapterflow.tests.unbound",
+                                                  ownerBinding: .publishedCaptureIdentity)))
+        #expect(try !isPublished(SharedStateWriter(ownerBinding: .unowned)))
+    }
+
     // MARK: - The order the app publishes the identity in
 
     /// A goal change cannot fall between scope activation and the identity
@@ -502,12 +550,14 @@ final class GatedCoverProducer: WidgetCoverProducing, @unchecked Sendable {
     private let lock = NSLock()
     private var entered = false
     private var released = false
+    private var calls = 0
 
     var hasEntered: Bool { lock.withLock { entered } }
+    var callCount: Int { lock.withLock { calls } }
     func release() { lock.withLock { released = true } }
 
     func stagedCover(for bookId: String, byteBudget: Int) async -> StagedWidgetCover? {
-        lock.withLock { entered = true }
+        lock.withLock { entered = true; calls += 1 }
         while !lock.withLock({ released }) {
             guard !Task.isCancelled else { return nil }
             try? await Task.sleep(for: .milliseconds(10))
