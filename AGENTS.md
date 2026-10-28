@@ -674,6 +674,15 @@ owner for routing to W7-CI-QUALITY). The three `scripts/contracts/test_*.py` ste
 (`scripts/refresh-fixtures.sh --check` and the Models, Networking and SocialFeature suites) keep the
 default condition and are skipped while a canary module fails.
 
+`.github/workflows/live-smoke.yml` (**Live Smoke — Manual**) runs on manual dispatch only. It is not a
+pull-request gate and not part of `CI — Required` (no job needs it), and GitHub has not run it (OD-02). It
+writes the OD-03 repository secrets (`API_BASE_URL`, `COGNITO_REGION`, `COGNITO_USER_POOL_ID`,
+`COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`, `SK_MONTHLY_PRODUCT_ID`, `SK_ANNUAL_PRODUCT_ID`) to a runner-temp
+xcconfig that it deletes, fails naming any missing secret, and runs `scripts/ci/live_smoke.sh`, the only
+way to run `ChapterFlowUITests/SmokeLaneTests` against the real API: it refuses template values and any
+`API_BASE_URL` other than `https://app.chapterflow.ca/app/api` before building, and fails unless both
+smoke tests executed and passed with 0 skipped (`docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md` §11.2).
+
 Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
 `scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,
 W7-CI-QUALITY), `l10n-pseudo-run.sh` (interactive) and `verify-wp-id-01a-identity-boundaries.sh`.

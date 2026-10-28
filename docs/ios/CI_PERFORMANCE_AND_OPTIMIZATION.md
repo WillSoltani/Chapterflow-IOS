@@ -632,6 +632,67 @@ The report job is not a separate required check: no job was added to the
 workflow wiring, the row-per-package rule and the absence of any coverage gate.
 None of this has run on GitHub yet (OD-02); it was run locally (W4-CI-LANES).
 
+### 11.2 Real-API live smoke (manual dispatch only, NL-runtime-probe-05)
+
+`.github/workflows/live-smoke.yml` (**Live Smoke — Manual**) runs only on
+`workflow_dispatch`. It is not a pull-request gate and not part of
+`CI — Required`: no job in any workflow needs it and `scripts/ci/required_gate.py`
+does not know it. It has `permissions: contents: read`, pinned action SHAs and
+`timeout-minutes: 60`, above the script's own 50-minute bound. GitHub has not run
+it (OD-02); it was checked locally with actionlint, zizmor and
+`scripts/tests/test_ci_workflow.py`.
+
+The job writes the OD-03 production values from these repository secrets into a
+runner-temp xcconfig (mode 600): `API_BASE_URL` (the plain URL
+`https://app.chapterflow.ca/app/api`; the job writes its `//` as `/$()/`),
+`COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`,
+`SK_MONTHLY_PRODUCT_ID` and `SK_ANNUAL_PRODUCT_ID`
+(`SK_ANNUAL_UPFRONT_PRODUCT_ID` is written empty, OD-05). The values are the
+owner's. If any of the seven is not set, the step fails with an error naming the
+missing secrets; it never skips. The file is deleted by an `if: always()` step.
+On failure or cancellation only the script's `summary.json` (counts, never a
+value) is uploaded; the configuration, the result bundle and the xcodebuild log
+are not.
+
+`scripts/ci/live_smoke.sh <production xcconfig>` is the only way to run the
+smoke, locally or in that job. In order, it:
+
+1. refuses, before it creates or builds anything (exit 2), a file whose
+   API or Cognito keys are missing, empty, unexpanded, a template value
+   (`example.com`, `your-domain`, ...) or an X-filled placeholder (`XXXX`),
+   following `ConfigurationValueInspection.swift`, and any `API_BASE_URL` that is
+   not exactly `https://app.chapterflow.ca/app/api` after resolving `$()`
+   (the origin alone, a trailing slash, another host or path, or `http`). It
+   prints the failing key names only, never a value, and never prints the file;
+2. cuts a throwaway detached worktree under the scratch root
+   (`CF_LIVE_SMOKE_SCRATCH`, default `~/cf-wt/_scratch/W4-CI-LANES/live-smoke`)
+   with its own DerivedData, copies the file in as `Secrets.xcconfig` with
+   `SENTRY_DSN` blanked (the smoke never contacts Sentry), and installs a trap
+   that deletes the copy, the worktree and the DerivedData on every exit path;
+3. uninstalls the app and runner from the simulator (a signed-out first launch),
+   then runs `xcodebuild test -only-testing:ChapterFlowUITests/SmokeLaneTests`
+   with `TEST_RUNNER_CF_REAL_API=1`, the form xcodebuild forwards to the UI-test
+   runner (a bare `CF_REAL_API=1` does not reach it, and both tests then skip);
+4. reads the counts with `xcrun xcresulttool get test-results summary` and
+   `... tests`, and passes (exit 0) only when both `SmokeLaneTests` tests
+   (`testRealAPIGuestShell`, `testRealCatalogLoads`) executed and passed with
+   0 failed, 0 skipped and xcodebuild exit 0. Anything else is exit 1.
+
+The whole run is bounded by `CF_LIVE_SMOKE_BOUND_SECONDS` (default 3000); when the
+bound fires the xcodebuild process group is killed and the script exits 3.
+`scripts/tests/test_ci_live_smoke.py` pins the refusals, the counts rule, the
+cleanup (on failure and on SIGTERM) and the bound with a fake toolchain.
+
+The guest launch sends only unauthenticated GETs (listed with their route files
+in the W4-CI-LANES report). The smoke has not been run against production: the
+owner configuration `~/cf-wt/secrets/Secrets.production.xcconfig` did not exist
+in wave 4. W8-TESTFLIGHT or W9-DEVICE-PASS runs it once the file exists:
+
+```sh
+~/cf-wt/machine-lock.sh xcui <package-id> 10800 -- ~/cf-wt/bound.sh 3600 \
+  scripts/ci/live_smoke.sh "$HOME/cf-wt/secrets/Secrets.production.xcconfig"
+```
+
 ## 12. GitHub repository feature review
 
 Read-only GitHub REST evidence on 2026-07-13 shows:

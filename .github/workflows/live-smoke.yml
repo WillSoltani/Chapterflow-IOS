@@ -1,0 +1,109 @@
+name: Live Smoke — Manual
+
+# Real-API smoke of the guest shell (NL-runtime-probe-05, OD-03): runs
+# `scripts/ci/live_smoke.sh`, the only way to run `ChapterFlowUITests/SmokeLaneTests`
+# against the deployed API, on manual dispatch only. It is not a pull-request
+# gate and not part of "CI — Required": no job in any workflow needs it, and
+# required_gate.py does not know it. It reads the OD-03 production values from
+# repository secrets into a runner-temp xcconfig that is deleted at the end of
+# the job, and it fails, naming the missing secrets, when any is not set.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-smoke
+  cancel-in-progress: false
+
+jobs:
+  live-smoke:
+    name: Live Smoke (real API, guest shell)
+    runs-on: macos-26
+    # Above live_smoke.sh's own whole-run bound (CF_LIVE_SMOKE_BOUND_SECONDS,
+    # 3000 s = 50 min), so the script's bound fires before GitHub cancels the job.
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout exact revision
+        id: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up exact iOS toolchain
+        id: setup
+        uses: ./.github/actions/setup-ios-ci
+
+      - name: Write the production configuration from repository secrets
+        id: config
+        shell: bash
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          COGNITO_REGION: ${{ secrets.COGNITO_REGION }}
+          COGNITO_USER_POOL_ID: ${{ secrets.COGNITO_USER_POOL_ID }}
+          COGNITO_CLIENT_ID: ${{ secrets.COGNITO_CLIENT_ID }}
+          COGNITO_DOMAIN: ${{ secrets.COGNITO_DOMAIN }}
+          SK_MONTHLY_PRODUCT_ID: ${{ secrets.SK_MONTHLY_PRODUCT_ID }}
+          SK_ANNUAL_PRODUCT_ID: ${{ secrets.SK_ANNUAL_PRODUCT_ID }}
+          LIVE_SMOKE_CONFIG: ${{ runner.temp }}/live-smoke-config/Secrets.production.xcconfig
+        run: |
+          set -euo pipefail
+          required=(API_BASE_URL COGNITO_REGION COGNITO_USER_POOL_ID COGNITO_CLIENT_ID COGNITO_DOMAIN SK_MONTHLY_PRODUCT_ID SK_ANNUAL_PRODUCT_ID)
+          missing=()
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::The live smoke needs these repository secrets, which are not set: ${missing[*]}"
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$(dirname "$LIVE_SMOKE_CONFIG")"
+          # xcconfig treats // as a comment: a URL's // is written as /$()/.
+          # shellcheck disable=SC2016 # a literal $(), not an expansion
+          escape='/$()/'
+          {
+            echo "// Written by live-smoke.yml from repository secrets; deleted at the end of the job."
+            for name in "${required[@]}"; do
+              value="${!name}"
+              printf '%s = %s\n' "$name" "${value//\/\//$escape}"
+            done
+            # OD-05: no annual-upfront product at launch.
+            echo "SK_ANNUAL_UPFRONT_PRODUCT_ID ="
+          } > "$LIVE_SMOKE_CONFIG"
+          echo "Wrote the configuration with ${#required[@]} keys (values not shown)"
+
+      - name: Run the live smoke
+        id: smoke
+        shell: bash
+        env:
+          CF_LIVE_SMOKE_SCRATCH: ${{ runner.temp }}/live-smoke
+          LIVE_SMOKE_CONFIG: ${{ runner.temp }}/live-smoke-config/Secrets.production.xcconfig
+        run: scripts/ci/live_smoke.sh "$LIVE_SMOKE_CONFIG"
+
+      - name: Delete the production configuration
+        id: delete-config
+        if: ${{ always() }}
+        shell: bash
+        env:
+          LIVE_SMOKE_CONFIG: ${{ runner.temp }}/live-smoke-config/Secrets.production.xcconfig
+        run: |
+          set -euo pipefail
+          rm -f "$LIVE_SMOKE_CONFIG"
+          test ! -e "$LIVE_SMOKE_CONFIG"
+          echo "Deleted the configuration"
+
+      - name: Upload the smoke summary
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          # Only the counts the script wrote. Never the configuration, the
+          # result bundle or the xcodebuild log.
+          name: live-smoke-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/live-smoke/*/summary.json
+          if-no-files-found: warn
+          retention-days: 14
