@@ -7,17 +7,20 @@ enum IntentKeys {
     /// the account purge removes it.
     static let pendingReadingMinutes = "appIntent.pendingReadingMinutes"
 
-    /// Legacy ownerless audio command preserved for WP-ID-01B migration.
-    /// Values: `"play"`, `"pause"`. This legacy ownerless command is preserved
-    /// without playback changes until WP-ID-01B adds ownership.
+    /// Legacy ownerless audio command. Values: `"play"`, `"pause"`. It is
+    /// preserved without playback changes. WP-ID-01B gave the widget snapshot
+    /// an owner, not this key, and no shipping producer writes it; whatever
+    /// registers an audio control must give it an owner first.
     static let audioControlCommand = "audioControlCommand"
 
     /// Pending navigation action written by P8.9 control intents.
     /// Values: `"startReading"`, `"startReview"`. This legacy ownerless action
-    /// is preserved without routing until WP-ID-01B adds ownership.
+    /// is preserved without routing. The controls stay unregistered and their
+    /// intents write nothing; WP-ID-01B did not give this key an owner.
     static let controlPendingAction = "controlIntent.pendingAction"
 
     /// Legacy ownerless audio-playing state. WP-ID-01A does not overwrite it
-    /// with account-private playback; WP-ID-01B must introduce ownership.
+    /// with account-private playback, and WP-ID-01B did not give it an owner;
+    /// an audio control must introduce ownership before it reads this.
     static let isAudioPlaying = "controlIntent.isAudioPlaying"
 }

@@ -2,8 +2,9 @@ import Foundation
 
 // MARK: - SharedStateWriter
 
-/// Publishes compact app-state snapshots to the App Group so widgets, Live
-/// Activities, and the watch app can read current state offline.
+/// Publishes compact app-state snapshots to the App Group so widgets and Live
+/// Activities can read current state offline. (There is no watch app; P8.7
+/// was a stretch prompt that never shipped.)
 ///
 /// ### Storage
 /// Every flush writes App-Group `UserDefaults` keys (``SharedStateKeys``) and,

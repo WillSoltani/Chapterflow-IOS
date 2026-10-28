@@ -16,7 +16,9 @@ import Testing
 ///   defines is a Dynamic Type text style (Invariant 21, red-team S);
 /// - the expanded Dynamic Island renders the reviewed `ReadingExpandedView` and
 ///   `StreakExpandedView`, and the W1 VoiceOver labels survive (Invariant 24,
-///   red-team U).
+///   red-team U);
+/// - no widget button runs a control intent that opens the app and routes
+///   nowhere: each one goes where its label says (stage 4).
 @Suite("Widget design token mirror")
 struct WidgetDesignTokenMirrorTests {
 
@@ -151,6 +153,40 @@ struct WidgetDesignTokenMirrorTests {
         let compact = Self.compacted(reading)
         #expect(compact.contains(".accessibilityElement(children:.ignore).accessibilityLabel(summary)"))
         #expect(compact.contains(".accessibilityLabel(glyphLabel)"))
+    }
+
+    // MARK: - A widget control goes where its label says
+
+    /// The Continue Reading and Next Review widgets drew a "Continue Reading" /
+    /// "Review Now" button that ran `StartReadingControlIntent` /
+    /// `StartReviewControlIntent`. Both intents only open the app and route
+    /// nowhere, so the button intercepted the tap that `.widgetURL` would have
+    /// sent to the book or to Reviews. A home-screen widget button may not run
+    /// either control intent; the medium card opens its book through a `Link`
+    /// to the same owned deep link, and the small review card leaves the whole
+    /// tap to its `chapterflow://review` URL.
+    @Test("no widget button runs a control intent that routes nowhere")
+    func widgetButtonsGoWhereTheirLabelsSay() throws {
+        let controlFiles: Set = ["ChapterflowWidgets/ControlWidgets.swift", "ChapterflowWidgets/ControlWidgetIntents.swift"]
+        var scanned = 0
+        for (path, text) in try Self.widgetSources() where !controlFiles.contains(path) {
+            scanned += 1
+            let code = Self.compacted(Self.strippingComments(text))
+            #expect(!code.contains("Button(intent:StartReadingControlIntent"), "\(path) runs the inert start-reading intent")
+            #expect(!code.contains("Button(intent:StartReviewControlIntent"), "\(path) runs the inert review intent")
+        }
+        #expect(scanned >= 9, "the widget scan read \(scanned) files; the target has more")
+
+        let continueCard = Self.compacted(Self.strippingComments(
+            try AppGroupSurfaceGuardTests.source(at: "ChapterflowWidgets/ContinueReadingWidget.swift")
+        ))
+        #expect(continueCard.contains("Link(destination:link)"), "the Continue Reading button does not open the book")
+        #expect(continueCard.contains(".widgetURL(deepLink)"))
+        // Not comment-stripped: the URL's own `//` would cut the line.
+        let reviewCard = Self.compacted(
+            try AppGroupSurfaceGuardTests.source(at: "ChapterflowWidgets/NextReviewWidget.swift")
+        )
+        #expect(reviewCard.contains(#".widgetURL(URL(string:"chapterflow://review"))"#))
     }
 
     // MARK: - Helpers

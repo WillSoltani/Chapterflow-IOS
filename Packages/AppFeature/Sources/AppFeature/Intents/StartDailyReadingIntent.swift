@@ -5,10 +5,11 @@ import CoreKit
 
 /// Opens ChapterFlow at the reader's own library index.
 ///
-/// Continue-reading snapshots in the App Group are ownerless legacy state. Until
-/// WP-ID-01B binds that state to an account, this intent deliberately opens the
-/// neutral library instead of replaying one account's book into another scope —
-/// which is why ``IntentRoute`` carries no identity at all.
+/// The intent deliberately opens the neutral library and never reads the App
+/// Group continue-reading snapshot, so it cannot replay one account's book into
+/// another scope — which is why ``IntentRoute`` carries no identity at all.
+/// (WP-ID-01B gave that snapshot an owner stamp; only the Continue Reading
+/// quick action reads it, through `SharedStateReader.loadOwned()`.)
 ///
 /// The phrase names *my* library, so the route is private authority: on a
 /// signed-out device it is preserved and replayed after sign-in rather than

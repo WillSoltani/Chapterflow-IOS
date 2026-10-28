@@ -145,7 +145,7 @@ this is a non-issue today; revisit if shared UI moves into an extension.
 | Target | Catalog | Notes |
 | --- | --- | --- |
 | `ChapterFlow` (app) | `ChapterFlow/Localizable.xcstrings` | Covers the app shell **and every linked package**. Compiles to `en.lproj/Localizable.strings` (1,153 keys when §7 measured the compile) and Foundation resolves through it — asserted by `R8`. The table *is* copied into the built `.app`: 1,237 keys in the Release device build W0-RECONCILE measured on 2026-09-27, and CI's Release Build job asserts it is present (§7; that step is wired and run locally, and its first GitHub run is W8's PR). |
-| `ChapterflowWidgets` | `ChapterflowWidgets/Localizable.xcstrings` | Widgets + Live Activities + Controls. |
+| `ChapterflowWidgets` | `ChapterflowWidgets/Localizable.xcstrings` | Widgets + Live Activities. The Control Center controls' strings are in it too, but the controls are declared, not registered (`ChapterflowWidgetsBundle`, P8.9), so no reader sees them. |
 | `NotificationContent` | `NotificationContent/Localizable.xcstrings` | Badge-celebration content extension. |
 | `ShareExtension` | `ShareExtension/Localizable.xcstrings` | Save-to-Notebook share sheet. |
 | `ActionExtension` | `ActionExtension/Localizable.xcstrings` | Ask-ChapterFlow action. |

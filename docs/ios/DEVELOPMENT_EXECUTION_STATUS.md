@@ -1106,6 +1106,16 @@ rather than claimed as XCUITest coverage. No signed-device two-account claim is 
 - Complete recovery/discard UX for retained pending work in coordination with `WP-SYNC-01`; do not
   introduce a second mutation journal in this package.
 
+> **Later status (W4-WIDGETS-INTENTS, wave 4; this list above is left as it was written).** Of the
+> App Group item, only the widget snapshot was bound. Every flush stamps it with the writing account's
+> capture fingerprint (`shared.ownerStamp`, removed first and written last). The widgets, the in-app Live
+> Activity code and the Continue Reading quick action show it only when the stamp equals the signed-in
+> account's published capture identity, and any other snapshot renders as unavailable. The legacy App
+> Intent and control keys (`audioControlCommand`, `controlIntent.pendingAction`,
+> `controlIntent.isAudioPlaying`, `appIntent.pendingReadingMinutes`) still have no owner. They stay
+> preserved and unread, and the account-deletion purge removes them. The Share/Action extension artifacts were
+> not part of that package. Signed physical-device widget evidence is still owed, as a W9 device check.
+
 This slice changes no backend source, endpoint contract, retry policy, mutation semantics,
 navigation architecture, release configuration, signing, App Store/TestFlight/deployment state, or
 frozen PR #117 state. The primary checkout and unrelated user work remain untouched. This local

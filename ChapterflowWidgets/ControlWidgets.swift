@@ -102,8 +102,9 @@ extension AudioPlaybackControl {
         var previewValue: Bool { false }
 
         func currentValue() async throws -> Bool {
-            // The legacy App Group playback bit is ownerless. Keep the control
-            // neutral until WP-ID-01B can bind external-process state.
+            // The legacy App Group playback bit is ownerless (WP-ID-01B
+            // stamped the widget snapshot, not this bit). Keep the control
+            // neutral; it is not registered in the bundle.
             false
         }
     }

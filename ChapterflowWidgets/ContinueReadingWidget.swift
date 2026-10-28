@@ -181,17 +181,20 @@ struct ContinueMediumView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                        // Interactive button: opens the app directly to the reader
-                        Button(intent: StartReadingControlIntent()) {
-                            Label("Continue Reading", systemImage: "play.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, .wS8)
-                                .padding(.vertical, 4)
-                                .background(Color.cfWidgetAccent, in: Capsule())
+                        // Opens this book's chapter: the same owned deep link
+                        // as the card. A control intent here would only open
+                        // the app and route nowhere, so no intent runs.
+                        if let link = deepLink {
+                            Link(destination: link) {
+                                Label("Continue Reading", systemImage: "play.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, .wS8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.cfWidgetAccent, in: Capsule())
+                            }
+                            .accessibilityLabel("Continue reading \(snapshot.continueBookTitle ?? "your book")")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Continue reading \(snapshot.continueBookTitle ?? "your book")")
                     }
                 }
             }

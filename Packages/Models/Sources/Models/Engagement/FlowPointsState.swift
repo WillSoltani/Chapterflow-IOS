@@ -1,16 +1,3 @@
-/// Current flow-points balance for the user.
-///
-/// Returned by `GET /book/me/flow-points`. P5.1 used only `balance` from
-/// the dashboard aggregate; P5.4 fetches this endpoint directly for the
-/// full ledger.
-public struct FlowPointsState: Codable, Sendable, Equatable {
-    public let balance: Int
-
-    public init(balance: Int) {
-        self.balance = balance
-    }
-}
-
 /// Top-level response wrapper for `GET /book/me/flow-points`.
 ///
 /// ## Deployed shape (authority: backend `ef6f6a7ee`)

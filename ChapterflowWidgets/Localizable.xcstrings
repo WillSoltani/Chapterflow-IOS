@@ -251,16 +251,6 @@
         }
       }
     },
-    "Left" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Left"
-          }
-        }
-      }
-    },
     "Listening" : {
       "localizations" : {
         "en" : {
@@ -327,16 +317,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open ChapterFlow"
-          }
-        }
-      }
-    },
-    "Open ChapterFlow and read to keep your streak." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open ChapterFlow and read to keep your streak."
           }
         }
       }
@@ -572,16 +552,6 @@
         }
       }
     },
-    "Start review session — %lld cards due" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start review session — %lld cards due"
-          }
-        }
-      }
-    },
     "Start your streak today" : {
       "localizations" : {
         "en" : {
@@ -598,16 +568,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Streak saved!"
-          }
-        }
-      }
-    },
-    "Streak saved! Great job today." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Streak saved! Great job today."
           }
         }
       }

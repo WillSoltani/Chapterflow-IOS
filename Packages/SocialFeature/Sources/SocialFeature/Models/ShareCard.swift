@@ -83,17 +83,6 @@ public enum ShareEventDestination: String, Sendable, Equatable, CaseIterable, Co
 
 // MARK: - Request / response
 
-/// POST body for `POST /book/me/share-events`.
-public struct ShareEventBody: Encodable, Sendable, Equatable {
-    public let cardType: String
-    public let destination: String
-
-    public init(cardType: ShareCardType, destination: ShareEventDestination) {
-        self.cardType = cardType.rawValue
-        self.destination = destination.rawValue
-    }
-}
-
 /// Minimal acknowledgement returned by `POST /book/me/share-events`.
 public struct ShareEventResponse: Codable, Sendable {
     public let success: Bool?

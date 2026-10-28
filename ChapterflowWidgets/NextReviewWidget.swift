@@ -73,17 +73,16 @@ struct ReviewSmallView: View {
 
             if snapshot.dueReviewCount > 0 {
                 Spacer(minLength: .wS8)
-                // Interactive button: opens the app directly to the review session
-                Button(intent: StartReviewControlIntent()) {
-                    Label("Review Now", systemImage: "arrow.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, .wS8)
-                        .padding(.vertical, 4)
-                        .background(Color.cfWidgetAccent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Start review session — \(snapshot.dueReviewCount) cards due")
+                // Not a button: a small widget has one tap target, and its
+                // `.widgetURL` opens Reviews. A control intent here would
+                // only open the app and route nowhere.
+                Label("Review Now", systemImage: "arrow.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, .wS8)
+                    .padding(.vertical, 4)
+                    .background(Color.cfWidgetAccent, in: Capsule())
+                    .accessibilityHidden(true)
             }
         }
         .padding(.wS16)
