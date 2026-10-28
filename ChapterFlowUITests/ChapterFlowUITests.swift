@@ -290,7 +290,49 @@ class CFUITestCase: XCTestCase {
             app.launchEnvironment[key] = value
         }
         app.launchArguments += extraLaunchArguments
-        app.launch()
+        launchHermeticInstance()
+    }
+
+    /// Launches the app and makes sure the instance under test is the one this
+    /// test launched with its hermetic environment (V2-19).
+    ///
+    /// ## Why the first launch could be someone else's process
+    ///
+    /// `xcodebuild` reinstalls the app right before the first test. When the
+    /// previous run left a Live Activity (a streak or reader journey starts
+    /// one, and `LiveActivityInstaller` only withdraws it on the *next*
+    /// launch), the reinstall dismisses it and `liveactivitiesd` opens the app
+    /// in the background, in the same few milliseconds as this test's launch
+    /// request. SpringBoard's "terminate for debugging launch request" runs
+    /// before that background process exists, so nothing is terminated, and
+    /// the activation then adopts the background process: the system launched
+    /// it, so it has none of the launch environment above. It resolves the
+    /// template `Secrets.xcconfig` and draws "ChapterFlow Needs Setup"
+    /// (`invalid-development-configuration`), and the test times out on the
+    /// tab shell (W4-CI-LANES reproduced it twice in a row with the app left
+    /// installed: `repro2-E1a`/`E1b`, simulator log in `repro2-E1a-simlog.txt`).
+    ///
+    /// The hermetic configuration is valid by construction, so that root can
+    /// only mean the instance was not launched by this test, unless the test
+    /// asked for it (`CF_INVALID_TEST_CONFIGURATION`). Then the instance is
+    /// terminated and launched once more; the one-shot system launch is spent,
+    /// so the second launch is this test's own. Nothing is waited on longer and
+    /// nothing is retried on any other symptom: a second adopted instance fails
+    /// the test with that cause instead of timing out on an unrelated wait.
+    private func launchHermeticInstance(file: StaticString = #filePath, line: UInt = #line) {
+        let invalidRoot = app.descendants(matching: .any)["invalid-development-configuration"]
+        let guardrail = HermeticLaunchGuard(
+            requestedInvalidConfiguration: app.launchEnvironment[TestEnv.invalidConfiguration] == "1",
+            launch: { [app] in app?.launch() },
+            terminate: { [app] in app?.terminate() },
+            showsInvalidConfiguration: { invalidRoot.exists }
+        )
+        let failure = guardrail.launchHermeticInstance { note in
+            XCTContext.runActivity(named: note) { _ in }
+        }
+        if let failure {
+            XCTFail(failure, file: file, line: line)
+        }
     }
 
     /// Optional-chained, and that is load-bearing rather than defensive habit.
@@ -332,5 +374,104 @@ class CFUITestCase: XCTestCase {
     /// Asserts the main tab bar is visible (confirms the app reached the shell).
     func assertShellLoaded(file: StaticString = #filePath, line: UInt = #line) {
         assertExists(app.tabBars.firstMatch, message: "Main tab bar should appear", file: file, line: line)
+    }
+}
+
+// MARK: - V2-19 launch guard
+
+/// The decision ``CFUITestCase/launchHermeticInstance(file:line:)`` makes,
+/// separated from `XCUIApplication` so ``HermeticLaunchGuardTests`` can pin it
+/// without a simulator. See that method for the cause it handles.
+@MainActor
+struct HermeticLaunchGuard {
+    let requestedInvalidConfiguration: Bool
+    let launch: () -> Void
+    let terminate: () -> Void
+    let showsInvalidConfiguration: () -> Bool
+
+    static let relaunchNote =
+        "V2-19: the launched instance shows the invalid-configuration root without the hermetic environment "
+        + "(a system-launched process was adopted); terminating it and launching this test's own instance"
+    static let adoptedTwiceFailure =
+        "V2-19: the app still runs without the hermetic launch environment after one relaunch "
+        + "(invalid-development-configuration is shown); the instance under test is not the one this test launched"
+
+    /// Returns `nil` when the instance under test is this test's own, or the
+    /// failure to report. Launches at most twice.
+    func launchHermeticInstance(record: (String) -> Void) -> String? {
+        launch()
+        guard !requestedInvalidConfiguration, showsInvalidConfiguration() else {
+            return nil
+        }
+        record(Self.relaunchNote)
+        terminate()
+        launch()
+        return showsInvalidConfiguration() ? Self.adoptedTwiceFailure : nil
+    }
+}
+
+/// Pins ``HermeticLaunchGuard`` without launching the app (V2-19).
+@MainActor
+final class HermeticLaunchGuardTests: XCTestCase {
+    private final class Probe {
+        var events: [String] = []
+        var invalidRootByLaunch: [Bool] = []
+        var launches = 0
+    }
+
+    private struct Outcome {
+        let events: [String]
+        let failure: String?
+        let notes: [String]
+    }
+
+    private func run(
+        invalidRootByLaunch: [Bool],
+        requestedInvalidConfiguration: Bool = false
+    ) -> Outcome {
+        let probe = Probe()
+        probe.invalidRootByLaunch = invalidRootByLaunch
+        let guardrail = HermeticLaunchGuard(
+            requestedInvalidConfiguration: requestedInvalidConfiguration,
+            launch: {
+                probe.launches += 1
+                probe.events.append("launch")
+            },
+            terminate: { probe.events.append("terminate") },
+            showsInvalidConfiguration: {
+                probe.events.append("check")
+                return probe.invalidRootByLaunch[probe.launches - 1]
+            }
+        )
+        var notes: [String] = []
+        let failure = guardrail.launchHermeticInstance { notes.append($0) }
+        return Outcome(events: probe.events, failure: failure, notes: notes)
+    }
+
+    func testTheTestsOwnInstanceIsKeptAsLaunched() {
+        let outcome = run(invalidRootByLaunch: [false])
+        XCTAssertEqual(outcome.events, ["launch", "check"])
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.notes, [])
+    }
+
+    func testAnAdoptedInstanceIsTerminatedAndRelaunchedOnce() {
+        let outcome = run(invalidRootByLaunch: [true, false])
+        XCTAssertEqual(outcome.events, ["launch", "check", "terminate", "launch", "check"])
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.notes, [HermeticLaunchGuard.relaunchNote])
+    }
+
+    func testASecondAdoptedInstanceFailsWithTheCauseAndIsNotRetriedAgain() {
+        let outcome = run(invalidRootByLaunch: [true, true, true])
+        XCTAssertEqual(outcome.events, ["launch", "check", "terminate", "launch", "check"])
+        XCTAssertEqual(outcome.failure, HermeticLaunchGuard.adoptedTwiceFailure)
+    }
+
+    func testARequestedInvalidConfigurationIsNeverRelaunched() {
+        let outcome = run(invalidRootByLaunch: [true], requestedInvalidConfiguration: true)
+        XCTAssertEqual(outcome.events, ["launch"])
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.notes, [])
     }
 }
