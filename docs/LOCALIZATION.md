@@ -395,6 +395,13 @@ there is no single string for the number to agree with. Fixing those is a
 > quoted in earlier revisions was measured on a product built from **unsealed**
 > catalogs and says nothing about this one.
 >
+> **The sweep has since been run (W4-DESIGN-COPY, 2026-10-28, revision `c152fef`).**
+> The record, the screenshots it is based on, a verdict for each manual box and the
+> plain-English strings it found are in `docs/LOCALIZATION-QA-CHECKLIST.md` ("Run
+> record"). That record also explains why `scripts/l10n-pseudo-run.sh` alone does not
+> produce a usable sweep at that revision. The Aug 13 screenshots under
+> `~/cf-wt/l10n-02-logs/pseudo/` predate the sealing fix and are not evidence.
+>
 > **What this box does not say.** It does not say the catalogs are complete.
 > They contain exactly what the compiler can extract, which is less than what the
 > app renders — see the `String`-parameter component layer in §2 and `R7` in §7A.

@@ -12,14 +12,16 @@ bundle check below runs in its Release Build job whenever the plan builds the ap
 with W0-RECONCILE, wired and run locally: Release Build's first GitHub run is W8's PR, Scheduled
 Guards' the first nightly or manual `full` run after W8.
 
-- [ ] **No missing keys / idempotent generator** — `scripts/l10n-verify.sh`
+- [x] **No missing keys / idempotent generator** — `scripts/l10n-verify.sh`
       re-extracts and asserts the committed catalogs are unchanged (every
       extractable literal is present) and that a second run produces a zero diff.
-      **Fails at this revision** (W0-RECONCILE, 2026-09-27): re-extraction changes
-      `ChapterFlow/Localizable.xcstrings` and `ChapterflowWidgets/Localizable.xcstrings`.
-      The same drift exists at `ea093c9`, before `origin/main` was merged. The catalogs
-      belong to W0-ENGAGE02 and are to be regenerated at integration; until then expect the
-      Scheduled Guards job to fail.
+      **Passes at `c152fef`** (W4-DESIGN-COPY, 2026-10-28): a full
+      `scripts/l10n-extract.sh` build changed no catalog, then
+      `SKIP_BUILD=1 scripts/l10n-verify.sh` printed "catalogs in sync", "no stale
+      entries" and "every catalog compiles", exit 0. The W0-RECONCILE failure
+      (2026-09-27, drift in the app and widget catalogs) no longer reproduces.
+      Only `scripts/l10n-verify.sh` itself enforces this; CI runs it in Scheduled
+      Guards only.
 - [x] **No stale entries** — same script asserts no `stale` string units.
 - [x] **No server/dynamic/demo leakage** — the extractor is literal-only
       (never a `String` variable), `#Preview`/gallery/debug/diagnostics strings
@@ -51,20 +53,97 @@ scripts/l10n-pseudo-run.sh en-XA    # accented, +40% length
 scripts/l10n-pseudo-run.sh ar-XB    # bidi, double-length, RTL
 ```
 
+> **The script does not produce a usable sweep at `c152fef`.** It passes
+> `-CF_STUB_SERVER 1` and `-CF_UITEST_BYPASS_AUTH 1` as launch *arguments*, but the
+> app reads both from the process *environment* (`CFAppLaunchSupport.swift`,
+> `AppModel.swift`), and it never sets `CF_HERMETIC_TEST_CONFIGURATION`. With the
+> example `Secrets.xcconfig` the app opens on the fail-closed "ChapterFlow Needs
+> Setup" root, in plain English. `-AppleLanguages (en-XA)` alone also leaves catalog
+> strings un-accented on iOS 26.5. The 2026-10-28 run used the script for the
+> build and install only, then relaunched the app by hand:
+>
+> ```sh
+> SIMCTL_CHILD_CF_STUB_SERVER=1 SIMCTL_CHILD_CF_HERMETIC_TEST_CONFIGURATION=1 \
+> SIMCTL_CHILD_CF_UITEST_BYPASS_AUTH=1 xcrun simctl launch --terminate-running-process \
+>   "$UDID" com.chapterflow.ios -AppleLanguages "(en-XA)" -AppleLocale en-XA \
+>   -NSAccentuateLocalizedStrings YES -NSDoubleLocalizedStrings YES
+> # ar-XB: -AppleLanguages "(ar-XB)" -AppleLocale ar-XB -NSForceRightToLeftWritingDirection YES
+> #        -AppleTextDirection YES -NSAccentuateLocalizedStrings YES -NSDoubleLocalizedStrings YES
+> ```
+>
+> Each `chapterflow://` link raises an "Open in ChapterFlow?" confirmation that has
+> to be accepted before the screenshot. The accent flag also accents format
+> specifiers, so a number drawn through a `%lld` key renders as `ÌÌd` (for example
+> the Home tiles and "1$ÌÌd of 2$ÌÌd" on Book Detail). That is the tool, not the app.
+
+### Run record — 2026-10-28, product revision `c152fef`
+
+Build: Debug, iPhone 17 Pro simulator (iOS 26.5), hermetic stub, by the
+W4-DESIGN-COPY stage-4 implementer. Screenshots: Home, Library, Book Detail
+(`chapterflow://book/b-atomic-habits`), Reviews, Paywall, Profile and Settings
+(reached by tapping its tab) in each pseudolanguage, plus Settings at
+`accessibility-extra-extra-extra-large` under en-XA. Every PNG was opened before its
+box was judged. They are evidence files kept outside the repository, under
+`~/cf-wt/_scratch/W4-DESIGN-COPY/stage4/pseudo/` (`c152fef-<locale>-<screen>.png`).
+Only the screens listed were walked. Sheets, alerts, the reader, quiz, onboarding,
+extensions and the rest of "Screens to cover" were not, so no box below covers them.
+
+**The Aug 13 set under `~/cf-wt/l10n-02-logs/pseudo/` is not evidence.** It was
+captured before the catalogs were sealed (`docs/LOCALIZATION.md` §7), so its plain
+English says nothing about this revision.
+
 For each screen confirm:
 
 - [ ] **No plain English.** Every visible label is accented/expanded. Plain
       English text = a hardcoded literal that escaped the catalog → fix the call
       site (or, if it's server/user data, that's expected — verify it is).
+      **Fails at `c152fef`.** Allowed server or user data: book titles, authors and
+      the "Productivity" category (catalog), the profile name "Journey Reader" (hermetic
+      account), and the three paywall benefit lines (the `benefits` array of the
+      entitlement response). App copy that is still plain English:
+      Home "Continue Reading" section header (`HomeView.swift:385`); Library "All" chip
+      (`LibraryView.swift:345`); Book Detail "Continue Reading" button
+      (`BookDetailView.swift:371`) and "Easy · Medium · Hard"
+      (`BookDetailView+Support.swift:194`); the Reviews load-failure copy "We couldn't
+      load your cards", "Your cards came back in a form we didn't understand." and
+      "Try Again" (`ReviewsHeroView.swift:221`, `ReviewsView.swift:289`); Profile "Streak",
+      "Books", "Points" and the tier badge "Reader" (`ProfileView.swift:228-230`,
+      `ProfileTier.displayLabel`); Paywall "ChapterFlow Pro" and "Read smarter. Learn more.
+      Own your knowledge." (`PaywallContext.swift:23`, `:35`), "Subscription products are
+      unavailable right now. Please try again later." (`StoreKitService+Contract.swift:94`)
+      and "Subscribe" (`PaywallView.swift:281`); Settings picker values "Medium", "Direct"
+      and "System" (`SettingsView.swift:270` and `:280` draw `rawValue.capitalized`;
+      `AppPreferences.swift:40`).
+      None of these files is one W4-DESIGN-COPY changes, so each is reported as a new
+      finding for its owner, not fixed here.
 - [ ] **No truncation / overflow.** Buttons, list rows, toolbar titles, tab bar
       items, badges, chart labels, and empty-states all fit or wrap. Watch
       fixed-width `HStack`s and `.frame(width:)`.
+      **Not met at `c152fef`.** Rows, section headers, buttons and the paywall legal
+      text wrap at the default size. With double-length strings the tab bar labels run
+      into each other in both locales, and the Library filter placeholder ends in an
+      ellipsis. Both are system controls drawing a doubled string.
 - [ ] **RTL mirrored (ar-XB).** Leading/trailing padding flips; chevrons/arrows
       point the other way; back-swipe and navigation feel native.
+      **Partly met at `c152fef`.** Alignment, tab order, toolbar placement, the Book
+      Detail back chevron and the paywall close button mirror. The custom disclosure
+      chevrons do not: they still point right on the Settings "Upgrade" row, the Book
+      Detail "Reading Preferences" row and every Profile row
+      (`Image(systemName: "chevron.right")`, for example
+      `SettingsView+SubscriptionSection.swift:250` and `BookDetailView.swift:458`;
+      `chevron.forward` mirrors). Back-swipe was not exercised.
 - [ ] **Numbers/dates/durations/prices** use the locale (digits, separators,
       order). Prices come from StoreKit `displayPrice`.
+      **Not evaluable from this run.** The accent flag mangles `%lld` (see above). No
+      price was on screen: the simulator has no StoreKit products, so the paywall shows
+      "Subscription products are unavailable". No date was on the walked screens.
 - [ ] **Dynamic Type.** Repeat a spot-check at the largest accessibility size
       (Settings ▸ Accessibility ▸ Display & Text Size, or the XXL previews).
+      **Spot-checked, not met.** At `accessibility-extra-extra-extra-large` under en-XA,
+      Settings rows and section headers wrap, and the large navigation title ends in an
+      ellipsis ("Sëttïñgş Së…"). In English at the same size, the search no-results
+      empty state keeps its "Clear Search" action but its title ends in an ellipsis
+      ("No results f…", `CFEmptyState`).
 
 ## Screens to cover
 
