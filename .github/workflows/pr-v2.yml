@@ -489,7 +489,8 @@ jobs:
             --scratch-path "$RUNNER_TEMP/spm-${SHARD}" \
             --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}" \
             --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
-            --shard "$SHARD"
+            --shard "$SHARD" \
+            --budget-seconds 2700
 
       - name: Measure source cache
         id: cache-size

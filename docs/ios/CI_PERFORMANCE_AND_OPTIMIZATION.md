@@ -321,6 +321,54 @@ The initial imbalance is accepted because separating AuthKit and SettingsFeature
 would duplicate their expensive dependency graph. Candidate cold and warm data
 must prove whether two shards remain the optimum.
 
+### 6.1 Per-package bound in the shard runner
+
+`scripts/ci/run_package_shard.py` gives every package it runs a finite
+wall-clock bound: `max(FLOOR_SECONDS, MULTIPLIER × base)`, where `base` is the
+package's `p50_seconds` in `scripts/ci/package-durations.json`, or
+`unmeasured_default_seconds` (60s) for the packages listed in
+`unmeasured_packages` (AppFeature, SyncEngine). `MULTIPLIER` is 3.0 and
+`FLOOR_SECONDS` is 600s, both named constants in the runner. The floor covers
+one package's cold build on the shared scratch path: the largest measured p50,
+AuthKit at 241.1s (p90 280.6s), already includes its Amplify/AWS graph build.
+At the committed durations the bounds are 723.3s for AuthKit, 619.2s for
+SettingsFeature and the 600s floor for the other 17 packages. A package the
+durations file does not name has no bound, and the shard refuses to start
+(exit 2). The multiplier leaves room for the coverage overhead a later change
+may add; whether it suffices is measured when coverage lands, not claimed here.
+
+`swift test` starts in its own session. When a bound expires, the runner sends
+SIGTERM to the package's whole process group, then SIGKILL after a 10-second
+grace (`KILL_GRACE_SECONDS`), so `swift-build` and `xctest` do not outlive it.
+The output is read on a separate thread, so a silent hung child cannot block the
+deadline. A runner stopped by SIGTERM, SIGINT or SIGHUP kills the running
+package's group before it exits; a SIGKILL of the runner itself cannot be
+handled. The metrics file and the step summary list every requested package
+with exactly one of `passed`, `failed` or `timed_out`, plus its bound, its
+duration and, for a timeout, `timeout_reason` (`package_bound`,
+`shard_budget` or `shard_budget_exhausted`). `executed_packages` still equals
+`requested_packages`, and the runner exits 1 when any package failed or timed
+out.
+
+The job's 60-minute `timeout-minutes` does not exceed the sum of the bounds of
+the largest planned shard (10,200s for the 17-package shard of a two-shard
+plan; 11,542.5s for a one-shard dispatch), so the runner enforces a
+remaining-budget clamp instead (Invariant 4 of the W4-CI-LANES brief). The
+package job passes `--budget-seconds 2700`: each package's bound is clamped to
+the time left of 45 minutes, and once it is spent every package not yet started
+is recorded `timed_out` with `timeout_reason: shard_budget_exhausted` and
+`started: false`. The remaining 15 minutes of the job are for the steps before
+and after the runner (checkout, toolchain setup, source-cache restore, cache
+measurement, summary and upload). That split has not been measured on GitHub
+with this runner (the branch has not run there); §8 recorded whole package jobs
+finishing in 12:38 and 8:40 including setup.
+
+For tests and local demos only, `CF_SHARD_PACKAGE_BOUND_SECONDS=<seconds>`
+replaces every package's bound (a positive finite number; anything else exits 2
+before a package runs). The budget clamp still applies. CI never sets it.
+`scripts/tests/test_ci_package_shard.py` pins the kill, the continue path, the
+budget clamp, the durations lookup and the override validation.
+
 ## 7. Cache design and security model
 
 ### 7.1 Dependency source cache
