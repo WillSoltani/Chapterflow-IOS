@@ -1070,6 +1070,16 @@
         }
       }
     },
+    "Achievement" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achievement"
+          }
+        }
+      }
+    },
     "Achievement Unlocked" : {
       "localizations" : {
         "en" : {
@@ -1464,6 +1474,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apply this chapter"
+          }
+        }
+      }
+    },
+    "As of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As of %@"
           }
         }
       }
@@ -3275,6 +3295,26 @@
         }
       }
     },
+    "Couldn't refresh." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh."
+          }
+        }
+      }
+    },
+    "Couldn't refresh. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh. %@"
+          }
+        }
+      }
+    },
     "Couldn't refresh. Showing books from the last update." : {
       "localizations" : {
         "en" : {
@@ -4590,6 +4630,16 @@
         }
       }
     },
+    "Event badge" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Event badge"
+          }
+        }
+      }
+    },
     "Event ended" : {
       "localizations" : {
         "en" : {
@@ -5566,6 +5616,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Journey Not Available"
+          }
+        }
+      }
+    },
+    "Journey badge" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Journey badge"
           }
         }
       }
@@ -6750,6 +6810,26 @@
         }
       }
     },
+    "Not saved — you're offline. Your draft is kept; try again when you're connected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved — you're offline. Your draft is kept; try again when you're connected."
+          }
+        }
+      }
+    },
+    "Not saved. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved. %@"
+          }
+        }
+      }
+    },
     "Note" : {
       "comment" : "Noun — a saved notebook note, not the verb 'to note'.",
       "localizations" : {
@@ -7671,6 +7751,16 @@
         }
       }
     },
+    "Planning when, where and how you'll act makes it easier to follow through." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planning when, where and how you'll act makes it easier to follow through."
+          }
+        }
+      }
+    },
     "Play" : {
       "localizations" : {
         "en" : {
@@ -7914,6 +8004,16 @@
         }
       }
     },
+    "Purchased. Your balance is now %lld Insight Points." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purchased. Your balance is now %lld Insight Points."
+          }
+        }
+      }
+    },
     "Push Notifications" : {
       "localizations" : {
         "en" : {
@@ -8082,6 +8182,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quiz streak threshold"
+          }
+        }
+      }
+    },
+    "Reach the required tier to buy this item." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reach the required tier to buy this item."
           }
         }
       }
@@ -8787,16 +8897,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Request reference: %@"
-          }
-        }
-      }
-    },
-    "Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through."
           }
         }
       }
@@ -9929,6 +10029,16 @@
         }
       }
     },
+    "Something went wrong. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something went wrong. Please try again."
+          }
+        }
+      }
+    },
     "Sooner" : {
       "comment" : "Review grade hint: this grade brings the card back sooner than Good. Never a number of days.",
       "localizations" : {
@@ -10926,6 +11036,16 @@
         }
       }
     },
+    "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else."
+          }
+        }
+      }
+    },
     "The system still governs the final display, capping prompts to three per year." : {
       "localizations" : {
         "en" : {
@@ -11199,6 +11319,16 @@
         }
       }
     },
+    "This item isn't available anymore." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item isn't available anymore."
+          }
+        }
+      }
+    },
     "This journey isn't offered any more." : {
       "localizations" : {
         "en" : {
@@ -11377,6 +11507,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today's reading: %1$lld of %2$lld minutes"
+          }
+        }
+      }
+    },
+    "Today's reading: %lld of %lld minutes. %lld percent complete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: %1$lld of %2$lld minutes. %3$lld percent complete."
+          }
+        }
+      }
+    },
+    "Today's reading: %lld of %lld minutes. %lld percent complete. Daily goal complete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: %1$lld of %2$lld minutes. %3$lld percent complete. Daily goal complete."
           }
         }
       }
@@ -11980,6 +12130,16 @@
         }
       }
     },
+    "We couldn't confirm the purchase. Check your balance once you're back online before trying again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm the purchase. Check your balance once you're back online before trying again."
+          }
+        }
+      }
+    },
     "We couldn't confirm whether cards are due. Pull to refresh to check." : {
       "localizations" : {
         "en" : {
@@ -12390,6 +12550,16 @@
         }
       }
     },
+    "You already own this item." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You already own this item."
+          }
+        }
+      }
+    },
     "You and %@ can now see each other's progress." : {
       "localizations" : {
         "en" : {
@@ -12447,6 +12617,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You can't view this profile"
+          }
+        }
+      }
+    },
+    "You don't have enough Insight Points for this item yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You don't have enough Insight Points for this item yet."
           }
         }
       }
