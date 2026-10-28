@@ -542,8 +542,8 @@ struct ReaderEndGutterTests {
         #expect(ReaderEndGutter.isLastRowOfTheReadingColumn(index: 23, blockCount: 25, reportsPosition: true) == false)
     }
 
-    /// A paginated page, a preview and `ReaderContentView` report no position and
-    /// must not grow a screen of blank space at the end of every page.
+    /// A paginated page and a preview build `ReaderBlockListView` with no position
+    /// report, and must not grow a screen of blank space at the end of every page.
     @Test("a list that reports no position gets no gutter on any row")
     func listsThatReportNoPositionGetNoGutter() {
         for index in 0..<4 {

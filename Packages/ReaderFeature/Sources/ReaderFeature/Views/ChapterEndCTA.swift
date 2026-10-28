@@ -102,9 +102,10 @@ public struct ChapterEndCTA: View {
                 )
             }
             if let onAsk {
-                // Book-level copy: the Ask request carries no chapter on this
-                // branch (W3 integration wiring adds it), so nothing here claims a
-                // chapter-focused answer.
+                // Book-level copy. The reader's Ask does carry the chapter
+                // (`ReadingFlowWiring.presentAsk` passes `chapterNumber`, INT-W3
+                // 0669f5c); "Ask the book" stays true either way and is pinned by
+                // `ReaderEndGutterTests.chapterEndAskCopyIsPinned`.
                 secondaryButton(
                     label: "Ask the book",
                     icon: "bubble.left.and.bubble.right",

@@ -1056,7 +1056,7 @@ Build the content rendering engine that turns a ResolvedChapter (from ChapterCon
 laid-out reading flow. Define a ReaderBlock model (an ordered enum: heading, paragraph, bullet,
 keyTakeaway, example{scenario,whatToDo,whyItMatters}, implementationPlanItem, recap, pullQuote, callout)
 and a ReaderContentBuilder that maps a resolved chapter into [ReaderBlock] in the correct reading order.
-Build ReaderContentView (a LazyVStack/scroll) that renders each block with the DesignSystem reading
+Build ReaderBlockListView (the reading column's block list) that renders each block with the DesignSystem reading
 typography and spacing. Pure rendering from sample/fixture data — no networking yet. Handle every
 optional block gracefully (absent sections simply omitted).
 Definition of Done: builds; given fixture chapters (EMH + PBC, with and without v21Extras), the view
@@ -1089,7 +1089,7 @@ reader's place; focus mode and the reading-mode toggle work; selections persist 
 #### P2.4d — Reading progress, position & session hook `[SEQUENTIAL: after P2.4c]` · package: ReaderFeature
 ```
 Wire the reader to live data + tracking:
-- Load the chapter (ReaderRepository.getChapter), resolve content, and drive ReaderContentView.
+- Load the chapter (ReaderRepository.getChapter), resolve content, and drive ReaderBlockListView.
 - A thin top progress bar + "% read / time left"; save and RESTORE exact reading position on reopen
   (anchor-based, surviving font/theme changes).
 - PATCH the cursor forward-only (never claim unlock) and post reading-session heartbeats every ~30s of
