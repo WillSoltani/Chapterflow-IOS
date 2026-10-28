@@ -189,6 +189,13 @@ struct EntitlementPlanEvolutionTests {
         let ent = try JSONDecoder.chapterFlow.decode(Entitlement.self, from: data)
         #expect(ent.plan == .unknown("ENTERPRISE"))
     }
+
+    @Test("V2-02: an unrecognised plan is .unknown carrying its value, never .free; FREE and PRO unchanged")
+    func anUnrecognisedPlanDecodesToUnknown() throws {
+        let plan = try JSONDecoder.chapterFlow.decode(Entitlement.Plan.self, from: json(#""ENTERPRISE""#))
+        #expect(plan == .unknown("ENTERPRISE") && plan != .free)
+        #expect(Entitlement.Plan(rawValue: "FREE") == .free && Entitlement.Plan(rawValue: "PRO") == .pro)
+    }
 }
 
 // MARK: - NotificationKind tolerance

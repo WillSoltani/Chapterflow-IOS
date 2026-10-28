@@ -50,13 +50,13 @@ struct SubscriptionManagementStateTests {
         #expect(!state.requiresBillingAttention)
     }
 
-    @Test("Unknown plan → .free state (tolerant decoding)")
-    func unknownPlanTreatedAsFree() {
+    @Test("Unknown plan → .unknown state, never .free (V2-02, OWNER_DECISIONS §H)")
+    func unknownPlanIsUnknownNotFree() {
         let state = SubscriptionManagementModel.computeState(
             entitlement: entitlement(plan: .unknown("ENTERPRISE")),
             skStatus: .notSubscribed
         )
-        #expect(state == .free)
+        #expect(state == .unknown)
     }
 
     // MARK: Apple — Active
