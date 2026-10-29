@@ -16,7 +16,9 @@ import DesignSystem
 /// VoiceOver met it out of order. The open element also carries a named
 /// accessibility action (``saveActionTitle``) that calls the same `onSave`, so
 /// a VoiceOver user can save from the card without leaving it
-/// (NL-codex-reconcile-10).
+/// (NL-codex-reconcile-10). The two sit in one accessibility container that
+/// the card's label announces, so the save control is still found, and
+/// reported, as the bookmark in that card.
 ///
 /// The card's context menu is the only one its rows carry: a second
 /// `.contextMenu` on a `List` row replaces this one (measured on the Library
@@ -141,6 +143,16 @@ public struct BookCardView: View {
             onSave()
             return true
         }
+        // The card is one accessibility CONTAINER announced by the card's own
+        // label, around the two sibling controls, which stay its two elements
+        // in reading order. Outermost, so the context menu, drag and drop sit
+        // on the stack exactly as they did. Without it the save control has no
+        // labelled ancestor once it stopped being nested in the open control,
+        // so the accessibility matrix keyed it by tree path instead of
+        // `id:bookmark in "<card label>"`, and its routed undersized-target rows
+        // (CL-133, `AccessibilityLedger.bookCardSaveControl`) read as stale.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityLabel)
     }
 
     // MARK: - Actions

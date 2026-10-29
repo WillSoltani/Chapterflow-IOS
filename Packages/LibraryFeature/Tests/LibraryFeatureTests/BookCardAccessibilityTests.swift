@@ -115,6 +115,45 @@ struct BookCardAccessibilityTests {
             "the save control is not .borderless; as .plain over the open control its tap opened Book Detail"
         )
     }
+
+    // MARK: - The card is a labelled container
+
+    @Test("the card's root stack is an accessibility container the card's label announces, around both controls")
+    func bookCardIsALabelledContainerAroundBothControls() throws {
+        // The split made the save control the open control's sibling, so it no
+        // longer had an ancestor that announced itself. The accessibility
+        // matrix names a control by its nearest labelled ancestor, and without
+        // one it keyed the save control by its tree path: the routed
+        // undersized-target rows `id:bookmark in "<card label>"`
+        // (`AccessibilityLedger.bookCardSaveControl`, CL-133) stopped matching
+        // and the same defect came back unrouted. A container labelled with the
+        // card's own label restores that key without nesting the controls.
+        let source = try BookCardSource.load()
+        let stacks = source.callExpressions(named: "ZStack")
+        #expect(stacks.count == 1, "expected the card's one root ZStack, found \(stacks.count)")
+        let root = try #require(stacks.first, "the card's root ZStack was not found")
+
+        let buttons = source.buttonExpressions()
+        let open = try #require(buttons.first { $0.text.hasPrefix("Button(action: openBook)") })
+        let save = try #require(buttons.first { $0.text.hasPrefix("Button(action: bookmarkAction)") })
+        #expect(root.range.contains(open.range.lowerBound), "the open control is not inside the card's root stack")
+        #expect(root.range.contains(save.range.lowerBound), "the save control is not inside the card's root stack")
+
+        let chain = source.modifierChain(after: root.range.upperBound)
+        let element = chain.firstIndex { $0.replacingOccurrences(of: " ", with: "") == ".accessibilityElement(children:.contain)" }
+        let label = chain.firstIndex { $0.replacingOccurrences(of: " ", with: "") == ".accessibilityLabel(accessibilityLabel)" }
+        #expect(element != nil, "the card's root stack is not an accessibility container (.accessibilityElement(children: .contain))")
+        #expect(label != nil, "the card's root stack does not carry the card's accessibility label")
+        if let element, let label {
+            #expect(element < label, "the label must name the container, so it comes after .accessibilityElement(children: .contain)")
+        }
+        // `.contain`, never `.combine` or `.ignore`: either would fold the two
+        // controls into one element and lose the save control and its order.
+        #expect(
+            !chain.contains { $0.contains(".combine") || $0.contains(".ignore") },
+            "the card's root stack merges its children; open and save must stay two elements"
+        )
+    }
 }
 
 // MARK: - Reading the decision off the card value
@@ -171,11 +210,17 @@ private struct BookCardSource {
     /// Every `Button(` / `Button {` call, with the range its arguments and
     /// trailing closures (including `label:`) cover.
     func buttonExpressions() -> [Expression] {
+        callExpressions(named: "Button")
+    }
+
+    /// Every `<name>(` / `<name> {` call, with the range its arguments and
+    /// trailing closures cover.
+    func callExpressions(named name: String) -> [Expression] {
         var result: [Expression] = []
         var index = 0
         while index < chars.count {
-            if isWord("Button", at: index) {
-                var cursor = skipSpace(from: index + 6)
+            if isWord(name, at: index) {
+                var cursor = skipSpace(from: index + name.count)
                 if cursor < chars.count, chars[cursor] == "(" || chars[cursor] == "{" {
                     cursor = endOfCall(from: cursor)
                     result.append(Expression(range: index..<cursor, text: String(chars[index..<cursor])))
