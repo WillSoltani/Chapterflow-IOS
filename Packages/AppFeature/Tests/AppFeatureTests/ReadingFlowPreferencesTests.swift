@@ -12,9 +12,8 @@ import Testing
 // the production composition (`ReadingFlowModel` + `ReadingFlowWiring`): the
 // button presents this book's `BookPreferencesSheet` model with the inputs Book
 // Detail gives it, and what the sheet saves is applied to the open chapter at the
-// same reading position once the sheet closes. Nothing here claims a sync: Book
-// Detail passes no preferences repository in production, and neither does the
-// reader (OD-10, device-local).
+// same reading position once the sheet closes. Nothing here claims a sync: the
+// per-book preferences are device-local and hold no sync path (OD-10, CL-113).
 
 @MainActor
 @Suite("Reading flow book preferences (CL-081)", .serialized)
@@ -98,10 +97,13 @@ struct ReadingFlowPreferencesTests {
         #expect(sheet.variantFamily == .emh)
 
         // The sheet saves on every selection; its Done claims no server sync.
+        // CL-113 removed the sync API, so the re-expressed check is that the
+        // sheet's model holds no sync dependency at all (OD-10, device-local).
         sheet.selectedVariant = .hard
         sheet.selectedTone = .competitive
-        sheet.syncToServer()
-        #expect(sheet.isSyncing == false, "the reader's preferences sheet claims a server sync")
+        let held = Mirror(reflecting: sheet).children.compactMap(\.label)
+        #expect(!held.contains { $0.localizedCaseInsensitiveContains("repository") || $0.localizedCaseInsensitiveContains("sync") },
+                "the reader's preferences sheet claims a server sync: \(held)")
 
         // Done or a swipe clears the sheet; the open chapter now reads what was saved.
         flow.sheet = nil

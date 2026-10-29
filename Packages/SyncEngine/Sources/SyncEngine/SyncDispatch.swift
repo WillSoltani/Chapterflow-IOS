@@ -11,7 +11,7 @@ enum MutationDispatchOutcome: Sendable, Equatable {
     case quarantined(MutationQuarantineReason)
 }
 
-enum MutationQuarantineReason: String, Sendable, Equatable {
+enum MutationQuarantineReason: String, Sendable, Equatable, CaseIterable {
     case unknownKind = "unknown_kind"
     case malformedPayload = "malformed_payload"
     case missingRequiredField = "missing_required_field"

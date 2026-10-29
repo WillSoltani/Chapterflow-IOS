@@ -87,7 +87,6 @@ struct DeployedProfileTests {
         #expect(profile.userId == "user-123")
         #expect(profile.displayName == "Reader Will")
         #expect(profile.avatarUrl == nil)
-        #expect(profile.avatarEmoji == nil)
 
         for (shape, body) in [("deployed", deployed), ("fresh account", fresh), ("with figures", withFigures)] {
             let decoded = try decode(OwnProfileResponse.self, body).profile
@@ -107,7 +106,6 @@ struct DeployedProfileTests {
         """#
         let response = try decode(OwnProfileResponse.self, payload)
         #expect(response.profile.displayName == "Reader Will")
-        #expect(response.profile.avatarEmoji == "📚")
     }
 
     @Test("the canonical {profile:{userId,…}} shape still decodes its identity, and no figure")
@@ -232,7 +230,6 @@ struct DeployedPublicProfileTests {
         #expect(profile.currentStreak == nil, "a hidden streak is unknown, never 0")
         #expect(profile.booksFinished == nil, "a hidden books figure is unknown, never 0")
         #expect(profile.avatarUrl == nil)
-        #expect(profile.avatarEmoji == nil)
         #expect(profile.equippedFrame == nil)
         #expect(profile.equippedTheme == nil)
     }

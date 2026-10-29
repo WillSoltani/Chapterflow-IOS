@@ -57,28 +57,6 @@ struct BookPreferencesModelTests {
         #expect(!model.hasPerBookOverride)
     }
 
-    @Test("defaults learningMode to .reading when no override")
-    func defaultsLearningModeToReading() {
-        let model = BookPreferencesModel(
-            bookId: "book-3",
-            variantFamily: .emh,
-            store: makeStore("bpm.default.mode"),
-            preferences: makePrefs("bpm.default.mode.prefs")
-        )
-        #expect(model.learningMode == .reading)
-    }
-
-    @Test("defaults audioNarrationEnabled to false when no override")
-    func defaultsAudioNarrationToFalse() {
-        let model = BookPreferencesModel(
-            bookId: "book-4",
-            variantFamily: .emh,
-            store: makeStore("bpm.default.audio"),
-            preferences: makePrefs("bpm.default.audio.prefs")
-        )
-        #expect(!model.audioNarrationEnabled)
-    }
-
     // MARK: - Restores from per-book override
 
     @Test("restores saved per-book variant from store")
@@ -108,44 +86,6 @@ struct BookPreferencesModelTests {
             preferences: makePrefs("bpm.restore.tone.prefs")
         )
         #expect(model.selectedTone == .competitive)
-    }
-
-    @Test("restores saved learningMode from store")
-    func restoresSavedLearningMode() throws {
-        let store = makeStore("bpm.restore.mode")
-        let saved = BookReadingPreferences(
-            variantKeyRaw: "medium",
-            toneKeyRaw: "direct",
-            learningMode: "listening",
-            audioNarrationEnabled: false
-        )
-        try store.set(saved, forKey: BookReadingPreferences.storageKey(for: "book-7"))
-        let model = BookPreferencesModel(
-            bookId: "book-7",
-            variantFamily: .emh,
-            store: store,
-            preferences: makePrefs("bpm.restore.mode.prefs")
-        )
-        #expect(model.learningMode == .listening)
-    }
-
-    @Test("restores saved audioNarrationEnabled from store")
-    func restoresSavedAudio() throws {
-        let store = makeStore("bpm.restore.audio")
-        let saved = BookReadingPreferences(
-            variantKeyRaw: "medium",
-            toneKeyRaw: "direct",
-            learningMode: "reading",
-            audioNarrationEnabled: true
-        )
-        try store.set(saved, forKey: BookReadingPreferences.storageKey(for: "book-8"))
-        let model = BookPreferencesModel(
-            bookId: "book-8",
-            variantFamily: .emh,
-            store: store,
-            preferences: makePrefs("bpm.restore.audio.prefs")
-        )
-        #expect(model.audioNarrationEnabled)
     }
 
     // MARK: - Local persistence on change
@@ -179,32 +119,31 @@ struct BookPreferencesModelTests {
         #expect(saved?.toneKeyRaw == "gentle")
     }
 
-    @Test("changing learningMode immediately writes to store")
-    func learningModeChangePersists() throws {
-        let store = makeStore("bpm.persist.mode")
+    /// Invariant 28: the sheet owns depth and tone only, so a change keeps the
+    /// learning mode and audio default an earlier build stored for this book.
+    @Test("a depth or tone change in the sheet keeps the stored learning mode and audio default")
+    func sheetDepthChangeKeepsStoredLearningModeAndAudio() throws {
+        let store = makeStore("bpm.persist.keeps")
+        let key = BookReadingPreferences.storageKey(for: "book-keeps")
+        try store.set(
+            BookReadingPreferences(
+                variantKeyRaw: "medium", toneKeyRaw: "direct", learningMode: "listening", audioNarrationEnabled: true
+            ),
+            forKey: key
+        )
         let model = BookPreferencesModel(
-            bookId: "book-11",
+            bookId: "book-keeps",
             variantFamily: .emh,
             store: store,
-            preferences: makePrefs("bpm.persist.mode.prefs")
+            preferences: makePrefs("bpm.persist.keeps.prefs")
         )
-        model.learningMode = .reviewing
-        let saved = store.value(BookReadingPreferences.self, forKey: BookReadingPreferences.storageKey(for: "book-11"))
-        #expect(saved?.learningMode == "reviewing")
-    }
-
-    @Test("changing audioNarrationEnabled immediately writes to store")
-    func audioChangePersists() throws {
-        let store = makeStore("bpm.persist.audio")
-        let model = BookPreferencesModel(
-            bookId: "book-12",
-            variantFamily: .emh,
-            store: store,
-            preferences: makePrefs("bpm.persist.audio.prefs")
-        )
-        model.audioNarrationEnabled = true
-        let saved = store.value(BookReadingPreferences.self, forKey: BookReadingPreferences.storageKey(for: "book-12"))
-        #expect(saved?.audioNarrationEnabled == true)
+        model.selectedVariant = .hard
+        model.selectedTone = .gentle
+        let saved = try #require(store.value(BookReadingPreferences.self, forKey: key))
+        #expect(saved.variantKeyRaw == "hard")
+        #expect(saved.toneKeyRaw == "gentle")
+        #expect(saved.learningMode == "listening", "a sheet save reset the stored learning mode")
+        #expect(saved.audioNarrationEnabled, "a sheet save reset the stored audio default")
     }
 
     // MARK: - Reset to global defaults
@@ -261,25 +200,6 @@ struct BookPreferencesModelTests {
         #expect(model.selectedTone == .gentle)
     }
 
-    @Test("resetToGlobalDefaults resets learningMode to .reading")
-    func resetRestoresLearningMode() throws {
-        let store = makeStore("bpm.reset.mode")
-        let saved = BookReadingPreferences(
-            variantKeyRaw: "medium",
-            toneKeyRaw: "direct",
-            learningMode: "listening"
-        )
-        try store.set(saved, forKey: BookReadingPreferences.storageKey(for: "book-reset4"))
-        let model = BookPreferencesModel(
-            bookId: "book-reset4",
-            variantFamily: .emh,
-            store: store,
-            preferences: makePrefs("bpm.reset.mode.prefs")
-        )
-        model.resetToGlobalDefaults()
-        #expect(model.learningMode == .reading)
-    }
-
     // MARK: - availableVariants
 
     @Test("availableVariants returns EMH keys for .emh family")
@@ -313,38 +233,6 @@ struct BookPreferencesModelTests {
             preferences: makePrefs("bpm.av.unknown.prefs")
         )
         #expect(model.availableVariants.isEmpty)
-    }
-
-    // MARK: - Server sync (FakeBookPreferencesRepository)
-
-    @Test("syncToServer calls patchBookPreferredVariant with correct variantKey")
-    func syncToServerCallsRepository() async {
-        let repo = FakeBookPreferencesRepository()
-        let model = BookPreferencesModel(
-            bookId: "book-sync",
-            variantFamily: .emh,
-            store: makeStore("bpm.sync"),
-            preferences: makePrefs("bpm.sync.prefs"),
-            repository: repo
-        )
-        model.selectedVariant = .hard
-        model.syncToServer()
-        await waitUntil { await repo.lastPatchedVariantKey != nil }
-        let lastPatched = await repo.lastPatchedVariantKey
-        #expect(lastPatched == "hard")
-    }
-
-    @Test("syncToServer is a no-op when no repository is injected")
-    func syncToServerNoOpWithoutRepo() {
-        let model = BookPreferencesModel(
-            bookId: "book-norepo",
-            variantFamily: .emh,
-            store: makeStore("bpm.norepo"),
-            preferences: makePrefs("bpm.norepo.prefs"),
-            repository: nil
-        )
-        model.syncToServer()
-        #expect(!model.isSyncing)
     }
 
     // MARK: - Display helpers
@@ -448,5 +336,109 @@ struct LearningModeTests {
             let decoded = try JSONDecoder().decode(LearningMode.self, from: data)
             #expect(decoded == mode)
         }
+    }
+}
+
+// MARK: - Per-book honesty (CL-053, CL-113, OD-10)
+
+/// Source guards for what the per-book sheet promises and where its choices go.
+/// They read the sources because the defects are promises and paths, not values.
+@Suite("Per-book preferences honesty")
+struct PerBookPreferencesHonestyTests {
+
+    /// `Packages/LibraryFeature`, from this file's path.
+    static let packageRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+
+    static func librarySource(_ relative: String) throws -> String {
+        try String(
+            contentsOf: packageRoot.appending(path: "Sources/LibraryFeature/\(relative)"),
+            encoding: .utf8
+        )
+    }
+
+    /// Every `.swift` file under `Packages/*/Sources`, keyed by its path below `Packages/`.
+    static func packageSources() -> [(path: String, source: String)] {
+        let packages = packageRoot.deletingLastPathComponent()
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)) ?? []
+        var files: [(path: String, source: String)] = []
+        for dir in dirs {
+            guard let walker = FileManager.default.enumerator(
+                at: dir.appending(path: "Sources"), includingPropertiesForKeys: nil
+            ) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                guard !url.path.contains("/.build/"), let source = try? String(contentsOf: url, encoding: .utf8) else {
+                    continue
+                }
+                files.append((String(url.path.dropFirst(packages.path.count + 1)), source))
+            }
+        }
+        return files
+    }
+
+    /// CL-053, invariant 27: "Start with Audio" and "Learning Mode" promised
+    /// reader behaviour nothing performs, so neither control nor its copy remains.
+    @Test("the per-book sheet promises nothing the reader ignores")
+    func bookPreferencesSheetPromisesNothingTheReaderIgnores() throws {
+        let sheet = try Self.librarySource("Views/BookPreferencesSheet.swift")
+        let model = try Self.librarySource("Model/BookPreferencesModel.swift")
+        #expect(sheet.contains("depthSection") && sheet.contains("toneSection"), "read the wrong sheet")
+        for needle in [
+            "Start with Audio", "Learning Mode", "opens automatically", "default entry point",
+            "learningModeSection", "audioSection", "model.learningMode", "model.audioNarrationEnabled",
+        ] {
+            #expect(!sheet.contains(needle), "the sheet still carries \(needle)")
+        }
+        for needle in ["public var learningMode", "public var audioNarrationEnabled"] {
+            #expect(!model.contains(needle), "the model still offers \(needle), which no reader consumes")
+        }
+    }
+
+    /// CL-113, invariant 29: the sheet says where its choices live.
+    @Test("the per-book sheet says its preferences are saved on this device")
+    func bookPreferencesSheetSaysDeviceLocal() throws {
+        let sheet = try Self.librarySource("Views/BookPreferencesSheet.swift")
+        let body = try #require(
+            sheet.range(of: "public var body: some View {").map { String(sheet[$0.lowerBound...]) },
+            "no body in the sheet"
+        )
+        let bodyEnd = body.range(of: "\n    }\n").map { String(body[..<$0.lowerBound]) } ?? body
+        #expect(bodyEnd.contains("deviceLocalSection"), "the sheet body does not mount the device-local note")
+        #expect(sheet.contains("These preferences are saved on this device"), "the device-local copy is gone")
+        #expect(!sheet.contains("syncToServer"), "the sheet still fires a server sync")
+        #expect(!sheet.contains("server sync"), "the sheet still describes a server sync")
+    }
+
+    /// CL-113, invariant 29: no per-book preference path reaches the network.
+    /// `Endpoint.swift` (Networking, sibling-owned) keeps declaring the factory,
+    /// and the three repository files are kept unused under the file ceiling
+    /// (option 2); nothing else may name them, and nothing constructs the live one.
+    @Test("per-book preferences make no network call")
+    func perBookPreferencesMakeNoNetworkCall() {
+        let files = Self.packageSources()
+        #expect(files.count > 200, "the source scan covered only \(files.count) files")
+        let declaresEndpoint = files.contains {
+            $0.path == "Networking/Sources/Networking/Endpoint.swift" && $0.source.contains("patchBookPreferredVariant")
+        }
+        #expect(declaresEndpoint, "the scan cannot see the endpoint declaration, so it would see no caller either")
+        let retained: Set<String> = [
+            "Networking/Sources/Networking/Endpoint.swift",
+            "LibraryFeature/Sources/LibraryFeature/Repository/BookPreferencesRepository.swift",
+            "LibraryFeature/Sources/LibraryFeature/Repository/LiveBookPreferencesRepository.swift",
+            "LibraryFeature/Sources/LibraryFeature/Repository/FakeBookPreferencesRepository.swift",
+        ]
+        var hits: [String] = []
+        for file in files {
+            if file.source.contains("LiveBookPreferencesRepository(") {
+                hits.append("\(file.path) constructs the live repository")
+            }
+            guard !retained.contains(file.path) else { continue }
+            for needle in ["BookPreferencesRepository", "patchBookPreferredVariant"] where file.source.contains(needle) {
+                hits.append("\(file.path) names \(needle)")
+            }
+        }
+        #expect(hits.isEmpty, "a per-book preference path can reach the network: \(hits)")
     }
 }

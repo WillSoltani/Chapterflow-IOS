@@ -4,19 +4,19 @@
 /// route, backend base e2326db, `app/app/api/book/users/[userId]/profile/route.ts`
 /// (`GET`, body `bookOk(buildPublicProfile(...))`), whose keys are fixed by
 /// `_lib/public-profile-core.ts` `PUBLIC_PROFILE_FIELDS`: `userId`, `displayName`,
-/// `avatarUrl`, `avatarEmoji`, `tier`, `currentStreak`, `booksFinished`,
+/// `avatarUrl`, the emoji avatar, `tier`, `currentStreak`, `booksFinished`,
 /// `equippedFrame`, `equippedTheme`, `badgeCount`, `joinedAt`. Every key is
 /// always sent; `userId`, `tier` and `badgeCount` are never `null`.
 /// `currentStreak` and `booksFinished` are `null` unless the owner's privacy
-/// toggle shows them (unknown, never 0). `avatarUrl`, `avatarEmoji`,
-/// `equippedFrame` and `equippedTheme` are always `null` in v1: they are decoded
-/// and never drawn (OD-30). The route is absent on the deployed server until W8
+/// toggle shows them (unknown, never 0). `avatarUrl`, `equippedFrame` and
+/// `equippedTheme` are always `null` in v1: they are decoded and never drawn.
+/// The emoji-avatar key is not modelled at all (OD-30): the decoder ignores
+/// it, and the avatar is the initials. The route is absent on the deployed server until W8
 /// (a 404, ``PublicProfileRefusal``). Pinned by `publicProfileDecodesW1Fixture`.
 public struct PublicProfile: Codable, Sendable, Equatable {
     public let userId: String
     public let displayName: String?
     public let avatarUrl: String?
-    public let avatarEmoji: String?
     public let tier: ProfileTier
     /// `nil` when the profile owner has hidden their streak (P7.8 privacy).
     public let currentStreak: Int?
@@ -31,7 +31,6 @@ public struct PublicProfile: Codable, Sendable, Equatable {
         userId: String,
         displayName: String?,
         avatarUrl: String?,
-        avatarEmoji: String?,
         tier: ProfileTier,
         currentStreak: Int?,
         booksFinished: Int?,
@@ -43,7 +42,6 @@ public struct PublicProfile: Codable, Sendable, Equatable {
         self.userId = userId
         self.displayName = displayName
         self.avatarUrl = avatarUrl
-        self.avatarEmoji = avatarEmoji
         self.tier = tier
         self.currentStreak = currentStreak
         self.booksFinished = booksFinished
@@ -53,7 +51,7 @@ public struct PublicProfile: Codable, Sendable, Equatable {
         self.joinedAt = joinedAt
     }
 
-    /// Two-letter initials for the avatar fallback.
+    /// Two-letter initials: the avatar (OD-30); `"?"` when there is no name.
     public var initials: String {
         guard let name = displayName, !name.isEmpty else { return "?" }
         let parts = name.split(separator: " ").prefix(2)

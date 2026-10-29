@@ -10,7 +10,7 @@ import DesignSystem
 ///
 /// It states only what `GET /book/users/{userId}/profile` sent: a figure the
 /// owner hid (`null`) is absent, never 0, and the avatar is initials only:
-/// `avatarUrl`, `avatarEmoji`, `equippedFrame` and `equippedTheme` are decoded
+/// `avatarUrl`, `equippedFrame` and `equippedTheme` are decoded
 /// and never drawn (OD-30; always `null` in v1). A 403 reads "You can't view
 /// this profile" and a 404 or 400 "Profile not available", never an empty
 /// profile.
@@ -318,7 +318,6 @@ struct PublicProfileCard: View {
         VStack(spacing: .cfSpacing12) {
             AvatarView(
                 avatarUrl: nil,
-                avatarEmoji: nil,
                 initials: profile.initials,
                 equippedFrame: nil,
                 size: 84
@@ -471,11 +470,7 @@ struct PartnerProfileEntry: View {
             repository: FakeSocialRepository.loaded,
             privacySettings: PrivacySettings(
                 showStreak: false,
-                showBooksFinished: false,
-                showProgress: false,
-                useDisplayName: true,
-                leaderboardOptIn: false,
-                discoverabilityOptIn: false
+                showBooksFinished: false
             )
         )
     }

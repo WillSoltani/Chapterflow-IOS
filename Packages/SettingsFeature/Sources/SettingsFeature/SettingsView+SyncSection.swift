@@ -67,8 +67,11 @@ extension SettingsView {
 
     /// Returns `Text`, not `String`: `Text(String)` renders verbatim, so the
     /// previous `String` form put this label on screen without ever passing
-    /// through a catalog. The server's own failure message stays `verbatim` —
-    /// it is data, and data must never be handed to a translator.
+    /// through a catalog.
+    ///
+    /// A failure shows its sentence, never the engine's code (CL-079): the code
+    /// in `lastError` is an internal `sync.failure.*` / `sync.quarantine.*`
+    /// value for logs. The sentence is already localized, so it is drawn as is.
     func syncPhaseLabel(_ status: SyncStatus) -> Text {
         switch status.phase {
         case .idle:
@@ -76,9 +79,20 @@ extension SettingsView {
         case .syncing:
             return Text("Syncing\u{2026}")
         case .error:
-            if let error = status.lastError { return Text(verbatim: error) }
-            return Text("Sync failed")
+            return Text(Self.syncFailureSentence(status))
         }
+    }
+
+    /// What the row says about a failed sync: the sentence for its code.
+    static func syncFailureSentence(_ status: SyncStatus) -> String {
+        SyncFailureCopy.sentence(for: status.lastError)
+    }
+
+    /// What VoiceOver says about a failed sync: the same sentence, never the code.
+    static func syncFailureAccessibilityText(_ status: SyncStatus, relative: String?) -> String {
+        let reason = syncFailureSentence(status)
+        guard let relative else { return String(localized: "Sync failed. \(reason)") }
+        return String(localized: "Sync failed. \(reason) Last synced \(relative).")
     }
 
     /// One complete sentence per state rather than a base clause with a second
@@ -95,9 +109,7 @@ extension SettingsView {
             guard let relative else { return Text("Syncing ^[\(pending) item](inflect: true)") }
             return Text("Syncing ^[\(pending) item](inflect: true). Last synced \(relative).")
         case .error:
-            let reason = status.lastError ?? String(localized: "unknown error")
-            guard let relative else { return Text("Sync failed: \(reason)") }
-            return Text("Sync failed: \(reason). Last synced \(relative).")
+            return Text(Self.syncFailureAccessibilityText(status, relative: relative))
         }
     }
 }
@@ -128,7 +140,7 @@ extension SettingsView {
     let status = SyncStatus()
     status.phase = .error
     status.pendingCount = 2
-    status.lastError = "Network timeout"
+    status.lastError = "sync.failure.offline"
     return NavigationStack {
         Form { SettingsView(syncStatus: status).syncSection }
     }

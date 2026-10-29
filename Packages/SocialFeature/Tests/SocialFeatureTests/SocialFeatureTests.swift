@@ -99,7 +99,7 @@ struct OwnProfileTests {
     func initialsFromTwoWords() {
         let profile = OwnProfile(
             userId: "u1", displayName: "Alice Reader",
-            avatarUrl: nil, avatarEmoji: nil
+            avatarUrl: nil
         )
         #expect(profile.initials == "AR")
     }
@@ -108,7 +108,7 @@ struct OwnProfileTests {
     func initialsFromSingleWord() {
         let profile = OwnProfile(
             userId: "u2", displayName: "Alice",
-            avatarUrl: nil, avatarEmoji: nil
+            avatarUrl: nil
         )
         #expect(profile.initials == "A")
     }
@@ -117,7 +117,7 @@ struct OwnProfileTests {
     func initialsNilDisplayName() {
         let profile = OwnProfile(
             userId: "u3", displayName: nil,
-            avatarUrl: nil, avatarEmoji: nil
+            avatarUrl: nil
         )
         #expect(profile.initials == "?")
     }
@@ -140,7 +140,6 @@ struct OwnProfileTests {
         let response = try JSONDecoder().decode(OwnProfileResponse.self, from: json)
         #expect(response.profile.userId == "user-123")
         #expect(response.profile.displayName == "Alice")
-        #expect(response.profile.avatarEmoji == "📚")
         // The tier and streak this body carries are not read: figures come
         // only from their own routes (DeployedShapeContractTests, target A).
     }

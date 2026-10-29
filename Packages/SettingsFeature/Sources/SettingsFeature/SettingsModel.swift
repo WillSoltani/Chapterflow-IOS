@@ -9,10 +9,14 @@ import Persistence
 /// Drives the Settings tab.
 ///
 /// Responsibilities:
-/// - Load and write-through reading preferences (server + `AppPreferences`).
+/// - Load reading preferences from `settings.reading` into `AppPreferences`
+///   (writes go through the durable reading-settings journal).
+/// - Run the account's analytics consent loop (OD-15,
+///   `SettingsModel+AnalyticsConsent.swift`).
 /// - Surface the user's email from the stored id_token JWT.
 /// - Report download usage through the account-scoped download provider.
-/// - Trigger data export and present a share sheet.
+/// - Write the data export to an account-owned file and share it
+///   (`SettingsModel+Export.swift`).
 /// - Run the account lifecycle: deactivation (reversible, erases nothing) and
 ///   deletion (server first, then a complete local purge). Both live in
 ///   `SettingsModel+AccountDeletion.swift`.
@@ -65,17 +69,35 @@ public final class SettingsModel {
     /// Authoritative, account-scoped analytics-consent service (CF-029). Owns the
     /// persisted consent decision (default OFF) for this account and, once the
     /// composition root wires `applyConsent`, configures the analytics facade.
-    @ObservationIgnored private let privacyService: PrivacySettingsService
+    @ObservationIgnored let privacyService: PrivacySettingsService
+
+    /// The OD-09 AI-processing consent Ask the Book checks before it sends
+    /// anything (V2-13 withdraws it from Settings).
+    @ObservationIgnored let aiProcessingConsent: AIProcessingConsent
 
     // MARK: - Async state
 
     public private(set) var isLoading = false
     public internal(set) var error: AppError?
 
-    // MARK: - Export
+    // MARK: - Export (CR2-…-12, `SettingsModel+Export.swift`)
 
-    public private(set) var exportData: Data?
-    public var showShareSheet = false
+    /// The export written to disk and ready to share, or `nil`. Set only once
+    /// the bytes are in the file; cleared, and the file removed, when the share
+    /// sheet closes (or when this model is released with its session scope).
+    public internal(set) var exportFile: SettingsExportFile?
+
+    /// Why the last export could not be shared, rendered in the Data section.
+    public internal(set) var exportFailure: SettingsExportFailure?
+
+    /// The `accounts` root an export file is written under
+    /// (`<root>/<storage namespace>/Export`). `nil` resolves the production
+    /// root; tests pass a temporary one.
+    @ObservationIgnored let exportAccountsRoot: URL?
+
+    /// The export file this model wrote and has not removed yet; removed when
+    /// the model goes away with its session scope.
+    @ObservationIgnored let exportCustody = SettingsExportCustody()
 
     // MARK: - Danger zone
 
@@ -128,26 +150,32 @@ public final class SettingsModel {
         defaults.removeObject(forKey: "appLockEnabled")
     }
 
-    // MARK: - Analytics consent (CF-029)
+    // MARK: - Analytics consent (CR2-…-09, OD-15)
+    //
+    // The loop itself lives in `SettingsModel+AnalyticsConsent.swift`; stored
+    // state has to live here.
 
-    /// Whether the account has opted in to optional analytics. Default OFF.
-    ///
-    /// Model API for a Privacy Settings consent toggle. The setter persists the
-    /// account-scoped decision immediately; the visible toggle and the live
-    /// composition-root wiring that connects this to the running analytics
-    /// client are tracked as WP findings (no new screen is built here).
-    public var analyticsConsentEnabled: Bool {
-        get { privacyService.isAnalyticsGranted }
-        set {
-            let consent: AnalyticsConsent = newValue ? .granted : .denied
-            Task { [privacyService] in await privacyService.setAnalyticsConsent(consent) }
-        }
-    }
+    /// The account's opt-in as the server last confirmed it (an echoed PATCH or a
+    /// load). Starts from this account's recorded decision, which is only ever
+    /// `granted` after a server confirmation. The Settings toggle shows this
+    /// value, never the one a change in flight is aiming at.
+    public internal(set) var analyticsParticipationConfirmed: Bool
 
-    /// Awaitable form of the consent setter for deterministic call sites/tests.
-    public func setAnalyticsConsent(_ enabled: Bool) async {
-        await privacyService.setAnalyticsConsent(enabled ? .granted : .denied)
-    }
+    /// The value a consent change in flight is trying to reach, or `nil`.
+    public internal(set) var analyticsConsentPendingTarget: Bool?
+
+    /// Why the last consent change did not reach the account, if it did not.
+    public internal(set) var analyticsConsentIssue: AnalyticsConsentIssue?
+
+    // MARK: - AI processing consent (V2-13)
+
+    /// Whether this account has agreed to the current AI-processing disclosure,
+    /// read from the store (at init, on every load and after a withdrawal).
+    public internal(set) var aiProcessingConsentGranted: Bool
+
+    /// Set once a withdrawal was read back as not granted, so Settings can say
+    /// what happens next.
+    public internal(set) var aiProcessingConsentWithdrawn = false
 
     // MARK: - Debounce
 
@@ -168,7 +196,9 @@ public final class SettingsModel {
         lifecycleNoticeStore: any AccountLifecycleNoticeStoring = NoopAccountLifecycleNoticeStore(),
         accountWorkQuiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing(),
         purgeDebtStore: any AccountPurgeDebtStoring = NoopAccountPurgeDebtStore(),
-        onAccountDeleted: (() async -> Void)? = nil
+        onAccountDeleted: (() async -> Void)? = nil,
+        aiProcessingConsent: AIProcessingConsent = AIProcessingConsent(),
+        exportAccountsRoot: URL? = nil
     ) {
         self.repository = repository
         self.preferences = preferences
@@ -185,15 +215,35 @@ public final class SettingsModel {
         // Default to an account-scoped service that persists the consent decision
         // for this account (default OFF). Wiring `applyConsent` into the live
         // analytics facade is owned by the composition root (see WP finding).
-        self.privacyService = privacyService
+        let privacyService = privacyService
             ?? PrivacySettingsService(namespace: accountContext.storageNamespace)
+        self.privacyService = privacyService
+        self.analyticsParticipationConfirmed = privacyService.isAnalyticsGranted
+        self.aiProcessingConsent = aiProcessingConsent
+        self.aiProcessingConsentGranted = aiProcessingConsent.isGranted(forAccount: accountContext.storageNamespace)
+        self.exportAccountsRoot = exportAccountsRoot
         Self.purgeLegacyAppLockPreference()
+        // An export a closed share sheet did not get to remove goes when this
+        // model is released (below), and one the process did not live to remove
+        // goes at the next launch (`SettingsExportLaunchSweep`, off the main
+        // actor). Building the model reads no directory.
+    }
+
+    /// The session scope that owns this model ended (the composition root
+    /// builds one per signed-in scope and releases it at teardown): an export
+    /// this account wrote and nobody closed is removed now, not left on disk
+    /// until a later launch.
+    deinit {
+        exportCustody.removeHeld()
     }
 
     // MARK: - Lifecycle
 
-    /// Loads server reading settings and syncs them into `AppPreferences`.
-    /// Also refreshes the downloads inventory.
+    /// Loads the account's settings document: the reading preferences under
+    /// `settings.reading` go into `AppPreferences`, and the server's analytics
+    /// opt-in replaces the recorded decision (invariant 5). A failed read
+    /// changes neither. Also refreshes the downloads inventory and the
+    /// AI-processing consent state.
     public func load() async {
         guard let ticket = try? workPermit.begin() else { return }
         try? workPermit.commit(ticket) {
@@ -205,32 +255,43 @@ public final class SettingsModel {
                 isLoading = false
             }
         }
-        await loadReadingSettings(ticket: ticket)
+        try? workPermit.commit(ticket) {
+            aiProcessingConsentGranted = aiProcessingConsent.isGranted(forAccount: accountContext.storageNamespace)
+        }
+        await loadAccountSettings(ticket: ticket)
         await loadDownloads(ticket: ticket)
     }
 
-    private func loadReadingSettings(ticket: UInt64) async {
+    private func loadAccountSettings(ticket: UInt64) async {
+        let snapshot: AccountSettingsSnapshot
         do {
-            guard let remote = try await repository.getReadingSettings() else { return }
-            try workPermit.commit(ticket) {
-                // Sync remote values into local preferences (server is authoritative on first load).
-                if let raw = remote.defaultDepth, let v = DepthVariant(rawValue: raw) {
-                    preferences.depthVariant = v
-                }
-                if let raw = remote.readingTone, let t = ReadingTone(rawValue: raw) {
-                    preferences.readingTone = t
-                }
-                if let scale = remote.fontScale {
-                    preferences.readerFontScale = max(0.8, min(1.8, scale))
-                }
-                if let speed = remote.audioSpeed {
-                    preferences.audioSpeed = max(0.5, min(3.0, speed))
-                }
-            }
-        } catch is CancellationError {
-            return
+            snapshot = try await repository.getAccountSettings()
         } catch {
-            // Non-fatal: local prefs remain valid if the server call fails.
+            // Non-fatal, and it changes nothing: local prefs and the recorded
+            // consent decision stay exactly as they were (cancellation included).
+            return
+        }
+        applyReadingSettings(snapshot.reading, ticket: ticket)
+        await reconcileAnalyticsParticipation(snapshot.analyticsParticipation, ticket: ticket)
+    }
+
+    /// Only a value the server holds under `settings.reading` replaces a local
+    /// preference; a key it does not hold leaves the preference unchanged.
+    private func applyReadingSettings(_ reading: UserReadingSettings?, ticket: UInt64) {
+        guard let remote = reading else { return }
+        try? workPermit.commit(ticket) {
+            if let raw = remote.defaultDepth, let v = DepthVariant(rawValue: raw) {
+                preferences.depthVariant = v
+            }
+            if let raw = remote.readingTone, let t = ReadingTone(rawValue: raw) {
+                preferences.readingTone = t
+            }
+            if let scale = remote.fontScale {
+                preferences.readerFontScale = max(0.8, min(1.8, scale))
+            }
+            if let speed = remote.audioSpeed {
+                preferences.audioSpeed = max(0.5, min(3.0, speed))
+            }
         }
     }
 
@@ -293,40 +354,6 @@ public final class SettingsModel {
         guard let ticket = try? workPermit.begin() else { return }
         try? workPermit.commit(ticket) { downloadsInventory = .unread }
         await loadDownloads(ticket: ticket)
-    }
-
-    // MARK: - Export
-
-    /// Fetches the data export and triggers the share sheet.
-    public func requestExport() async {
-        guard !isDangerousOperationInProgress else { return }
-        guard let ticket = try? workPermit.begin() else { return }
-        try? workPermit.commit(ticket) {
-            isDangerousOperationInProgress = true
-            error = nil
-        }
-        defer {
-            try? workPermit.commit(ticket) {
-                isDangerousOperationInProgress = false
-            }
-        }
-        do {
-            let data = try await repository.exportData()
-            try workPermit.commit(ticket) {
-                exportData = data
-                showShareSheet = true
-            }
-        } catch is CancellationError {
-            return
-        } catch let appErr as AppError {
-            try? workPermit.commit(ticket) {
-                error = appErr
-            }
-        } catch {
-            try? workPermit.commit(ticket) {
-                self.error = .offline
-            }
-        }
     }
 
     // MARK: - Sign out

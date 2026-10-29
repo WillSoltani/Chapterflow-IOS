@@ -73,7 +73,6 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
     public let partnerId: String
     public let partnerDisplayName: String?
     public let partnerAvatarUrl: String?
-    public let partnerAvatarEmoji: String?
     /// `partner.currentStreak`; `nil` when the body carried no partner summary,
     /// the partner hid it, or the V1-02 server could not read it. The deployed
     /// server (`ef6f6a7ee`) sends 0 when it could not read the streak, so this
@@ -98,7 +97,6 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
         partnerId: String,
         partnerDisplayName: String?,
         partnerAvatarUrl: String?,
-        partnerAvatarEmoji: String?,
         partnerCurrentStreak: Int?,
         partnerBooksInProgress: Int? = nil,
         partnerLastActiveDate: String? = nil,
@@ -109,7 +107,6 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
         self.partnerId = partnerId
         self.partnerDisplayName = partnerDisplayName
         self.partnerAvatarUrl = partnerAvatarUrl
-        self.partnerAvatarEmoji = partnerAvatarEmoji
         self.partnerCurrentStreak = partnerCurrentStreak
         self.partnerBooksInProgress = partnerBooksInProgress
         self.partnerLastActiveDate = partnerLastActiveDate
@@ -118,7 +115,7 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
         self.partnerVisibility = partnerVisibility
     }
 
-    /// Two-letter initials for the avatar fallback.
+    /// Two-letter initials: the partner's avatar (OD-30); `"?"` when there is no name.
     public var initials: String {
         guard let name = partnerDisplayName, !name.isEmpty else { return "?" }
         let parts = name.split(separator: " ").prefix(2)
@@ -131,7 +128,6 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
             partnerId: partnerId,
             partnerDisplayName: summary.displayName ?? partnerDisplayName,
             partnerAvatarUrl: partnerAvatarUrl,
-            partnerAvatarEmoji: partnerAvatarEmoji,
             partnerCurrentStreak: summary.currentStreak ?? partnerCurrentStreak,
             partnerBooksInProgress: summary.booksInProgress ?? partnerBooksInProgress,
             partnerLastActiveDate: summary.lastActiveDate ?? partnerLastActiveDate,
@@ -145,9 +141,10 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
     // Only `partnerId` is required. The deployed pair item carries no partner
     // figures (they arrive in the separate `partner` summary, merged by
     // `PairsListResponse`), so each figure stays unknown until one arrives.
+    // A partner emoji-avatar key in the body is ignored (OD-30: initials).
 
     private enum WireKeys: String, CodingKey {
-        case partnerId, partnerDisplayName, partnerAvatarUrl, partnerAvatarEmoji
+        case partnerId, partnerDisplayName, partnerAvatarUrl
         case partnerCurrentStreak, partnerBooksInProgress, partnerLastActiveDate
         case status, pairedAt, partnerVisibility
     }
@@ -157,7 +154,6 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
         partnerId = try c.decodeRequiredFirst(String.self, keys: [.partnerId])
         partnerDisplayName = c.decodeFirst(String.self, keys: [.partnerDisplayName])
         partnerAvatarUrl = c.decodeFirst(String.self, keys: [.partnerAvatarUrl])
-        partnerAvatarEmoji = c.decodeFirst(String.self, keys: [.partnerAvatarEmoji])
         partnerCurrentStreak = c.decodeFirst(Int.self, keys: [.partnerCurrentStreak])
         partnerBooksInProgress = c.decodeFirst(Int.self, keys: [.partnerBooksInProgress])
         partnerLastActiveDate = c.decodeFirst(String.self, keys: [.partnerLastActiveDate])
@@ -171,7 +167,6 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
         try c.encode(partnerId, forKey: .partnerId)
         try c.encodeIfPresent(partnerDisplayName, forKey: .partnerDisplayName)
         try c.encodeIfPresent(partnerAvatarUrl, forKey: .partnerAvatarUrl)
-        try c.encodeIfPresent(partnerAvatarEmoji, forKey: .partnerAvatarEmoji)
         try c.encodeIfPresent(partnerCurrentStreak, forKey: .partnerCurrentStreak)
         try c.encodeIfPresent(partnerBooksInProgress, forKey: .partnerBooksInProgress)
         try c.encodeIfPresent(partnerLastActiveDate, forKey: .partnerLastActiveDate)

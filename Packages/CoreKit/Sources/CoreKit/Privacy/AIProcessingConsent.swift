@@ -57,9 +57,18 @@ public struct AIProcessingConsent: Sendable, Equatable {
         defaults.set(Self.disclosureVersion, forKey: Self.key(forAccount: namespace))
     }
 
-    /// Withdraws the account's agreement; the next AI request asks again.
+    /// The value a withdrawal records: below every disclosure version, so it
+    /// never grants.
+    static let withdrawnVersion = 0
+
+    /// Withdraws the account's agreement; the next AI request asks again (V2-13).
+    ///
+    /// It clears the VALUE, never the key (OWNER_DECISIONS §L): the key stays
+    /// under the `account.<namespace>.` prefix the account-erasure sweep removes,
+    /// holding ``withdrawnVersion``, which ``isGranted(forAccount:)`` reads exactly
+    /// as it reads an account that never agreed.
     public func withdraw(forAccount namespace: String) {
         guard !namespace.isEmpty else { return }
-        defaults.removeObject(forKey: Self.key(forAccount: namespace))
+        defaults.set(Self.withdrawnVersion, forKey: Self.key(forAccount: namespace))
     }
 }

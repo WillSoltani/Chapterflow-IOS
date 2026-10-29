@@ -120,7 +120,7 @@ struct ReadingPairTests {
     func pairInitialsTwoWords() {
         let pair = ReadingPair(
             partnerId: "u1", partnerDisplayName: "Bob Smith",
-            partnerAvatarUrl: nil, partnerAvatarEmoji: nil,
+            partnerAvatarUrl: nil,
             partnerCurrentStreak: 0,
             status: .active, pairedAt: nil
         )
@@ -131,7 +131,7 @@ struct ReadingPairTests {
     func pairInitialsSingleWord() {
         let pair = ReadingPair(
             partnerId: "u2", partnerDisplayName: "Alice",
-            partnerAvatarUrl: nil, partnerAvatarEmoji: nil,
+            partnerAvatarUrl: nil,
             partnerCurrentStreak: 0,
             status: .active, pairedAt: nil
         )
@@ -142,7 +142,7 @@ struct ReadingPairTests {
     func pairInitialsNil() {
         let pair = ReadingPair(
             partnerId: "u3", partnerDisplayName: nil,
-            partnerAvatarUrl: nil, partnerAvatarEmoji: nil,
+            partnerAvatarUrl: nil,
             partnerCurrentStreak: 0,
             status: .active, pairedAt: nil
         )

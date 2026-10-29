@@ -106,11 +106,18 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         # and producers/relations each move by two; matrixRowCount holds at 29
         # (the commitments row keeps three operations, event-progress.post had
         # no row).
-        self.assertEqual(first["operationKeyCount"], 82)
-        self.assertEqual(first["producerVariantCount"], 92)
+        # 82/92 -> 81/91 (W4-SETTINGS-ANALYTICS stage 1, CL-067):
+        # DefaultAnalyticsClient.Path.track was deleted with its record
+        # analytics-track.post:defaultanalyticsclient-path-track (no native
+        # signal is one of the track route's seven reader-funnel events; every
+        # signal goes to the beacon). It was its operation's only producer and
+        # had no matrix row, so operations and producers/relations each move by
+        # one and matrixRowCount holds at 29.
+        self.assertEqual(first["operationKeyCount"], 81)
+        self.assertEqual(first["producerVariantCount"], 91)
         self.assertEqual(first["matrixRowCount"], 29)
-        self.assertEqual(first["relationalRecordCount"], 92)
-        self.assertEqual(len(first["records"]), 92)
+        self.assertEqual(first["relationalRecordCount"], 91)
+        self.assertEqual(len(first["records"]), 91)
         self.assertEqual(len(first["matrixRows"]), 29)
         self.assertEqual(
             {item["path"] for item in first["sourceInputs"]},
@@ -170,9 +177,8 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
             r"unclassified direct Endpoint producer: .*EngagementSnapshotSources\.swift",
         ):
             inventory.discover_producers(candidate)
-        # A mapping that drops the record no longer meets the census (92 since
-        # W2-SURFACES added shop-purchase.post and deleted getCommitment and
-        # postEventProgress).
+        # A mapping that drops the record no longer meets the census (91 since
+        # W4-SETTINGS-ANALYTICS deleted the analytics track producer).
         self.assert_mapping_rejected(
             lambda candidate: candidate["records"].remove(
                 next(
@@ -181,7 +187,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
                     if record["operationVariantId"] == "reviews.get:getreviewstats"
                 )
             ),
-            "must contain exactly 92 producer records",
+            "must contain exactly 91 producer records",
         )
 
     def test_duplicate_record_is_rejected(self) -> None:
@@ -203,28 +209,26 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         )
 
         def mutate(candidate) -> None:
-            track = next(record for record in candidate["records"] if record["operationId"] == "analytics-track.post")
+            # Re-anchored from the retired track record (W4-SETTINGS-ANALYTICS):
+            # the beacon and another single-producer POST swap relations.
+            other = next(record for record in candidate["records"] if record["operationId"] == "account-delete.post")
             beacon = next(record for record in candidate["records"] if record["operationId"] == "analytics-beacon.post")
-            before = {field: track[field] for field in relation_fields}
+            before = {field: other[field] for field in relation_fields}
             for field in relation_fields:
-                track[field] = beacon[field]
+                other[field] = beacon[field]
                 beacon[field] = before[field]
-            track["operationVariantId"] = f"{track['operationId']}:{track['stableVariantSuffix']}"
+            other["operationVariantId"] = f"{other['operationId']}:{other['stableVariantSuffix']}"
             beacon["operationVariantId"] = f"{beacon['operationId']}:{beacon['stableVariantSuffix']}"
 
         self.assert_mapping_rejected(mutate, "route.*source path")
 
     def test_count_preserving_analytics_symbol_reassignment_is_rejected(self) -> None:
-        relation_fields = ("producerSymbol", "stableVariantSuffix")
-
         def mutate(candidate) -> None:
-            track = next(record for record in candidate["records"] if record["operationId"] == "analytics-track.post")
+            # Re-anchored from the retired track record (W4-SETTINGS-ANALYTICS):
+            # the beacon record claims the deleted Path.track symbol.
             beacon = next(record for record in candidate["records"] if record["operationId"] == "analytics-beacon.post")
-            before = {field: track[field] for field in relation_fields}
-            for field in relation_fields:
-                track[field] = beacon[field]
-                beacon[field] = before[field]
-            track["operationVariantId"] = f"{track['operationId']}:{track['stableVariantSuffix']}"
+            beacon["producerSymbol"] = "DefaultAnalyticsClient.Path.track"
+            beacon["stableVariantSuffix"] = "defaultanalyticsclient-path-track"
             beacon["operationVariantId"] = f"{beacon['operationId']}:{beacon['stableVariantSuffix']}"
 
         self.assert_mapping_rejected(mutate, "analytics producer symbol.*source path expression")
@@ -264,10 +268,10 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = 'static let track = "/book/me/analytics/track"'
+            old = 'static let beacon = "/book/me/analytics/beacon"'
             new = (
-                'static let track = "/book/me/analytics/wrong" '
-                '// "/book/me/analytics/track"'
+                'static let beacon = "/book/me/analytics/wrong" '
+                '// "/book/me/analytics/beacon"'
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")
@@ -311,25 +315,25 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = "transport.send(path: Path.track"
-            self.assertEqual(source.count(old), 2)
+            old = "transport.send(path: Path.beacon"
+            self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(
                 old,
-                "transport.send(path: Path.beacon",
+                'transport.send(path: "/book/me/analytics/beacon"',
             ).encode("utf-8")
 
-        self.assert_sources_rejected(mutate, "Path.track must feed all flush transport sends")
+        self.assert_sources_rejected(mutate, "Path.beacon must feed all sendMapped transport sends")
 
     def test_analytics_method_witness_must_be_on_the_sent_request(self) -> None:
         path = inventory.ANALYTICS_SOURCE_PATH
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = "_ = try await session.data(for: request)"
+            old = "let (data, response) = try await session.data(for: request)"
             new = (
                 "var actualRequest = request\n"
                 '        actualRequest.httpMethod = "GET"\n'
-                "        _ = try await session.data(for: actualRequest)"
+                "        let (data, response) = try await session.data(for: actualRequest)"
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")
@@ -356,11 +360,11 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = "public func flush() async {\n        guard let ticket = try? workPermit.begin()"
+            old = "func sendMapped(_ body: Data) async -> SendOutcome {\n        do {"
             new = (
-                "public func flush() async {\n"
-                '        let Path = (track: "/book/wrong", beacon: "/book/wrong")\n'
-                "        guard let ticket = try? workPermit.begin()"
+                "func sendMapped(_ body: Data) async -> SendOutcome {\n"
+                '        let Path = (beacon: "/book/wrong", unused: 0)\n'
+                "        do {"
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")

@@ -206,7 +206,7 @@ extension LocalizationComponentGuardTests {
     ]
 
     /// String literals currently passed to a file-local
-    /// `func x(_ title: String) -> some View` — 18 sites in 7 files.
+    /// `func x(_ title: String) -> some View` — 16 sites in 7 files.
     ///
     /// One scope down from a shared component and the same defect: the helper's
     /// signature makes the literal verbatim. These are cheaper to fix (the
@@ -214,7 +214,7 @@ extension LocalizationComponentGuardTests {
     /// separately from the component register rather than merged into it.
     static let localViewHelperLiteralRegister: [String: Int] = [
         "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ComposeScenarioView.swift": 1,
-        "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookPreferencesSheet.swift": 4,
+        "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookPreferencesSheet.swift": 2,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ChapterRowView.swift": 2,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift": 2,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift": 3,

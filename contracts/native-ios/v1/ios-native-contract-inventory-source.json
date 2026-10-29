@@ -74,19 +74,6 @@
       "sourcePathExpression": "\"/book/me/analytics/beacon\""
     },
     {
-      "operationId": "analytics-track.post",
-      "method": "POST",
-      "routeTemplate": "/book/me/analytics/track",
-      "matrixRowId": null,
-      "operationVariantId": "analytics-track.post:defaultanalyticsclient-path-track",
-      "producerKind": "analytics_path",
-      "producerSymbol": "DefaultAnalyticsClient.Path.track",
-      "producerSourcePath": "Packages/CoreKit/Sources/CoreKit/Analytics/AnalyticsClient.swift",
-      "stableVariantSuffix": "defaultanalyticsclient-path-track",
-      "sourceMethodExpression": "request.httpMethod = \"POST\"",
-      "sourcePathExpression": "\"/book/me/analytics/track\""
-    },
-    {
       "operationId": "apple-verify.post",
       "method": "POST",
       "routeTemplate": "/book/me/billing/apple/verify",

@@ -9,7 +9,6 @@ extension OwnProfile {
         userId: "user-alice",
         displayName: "Alice Reader",
         avatarUrl: nil,
-        avatarEmoji: nil,
         equippedFrame: CosmeticItem(
             itemId: "frame-gold-wave",
             name: "Gold Wave",
@@ -29,7 +28,6 @@ extension OwnProfile {
         userId: "user-bob",
         displayName: "Bob",
         avatarUrl: nil,
-        avatarEmoji: "📚",
         joinedAt: "2024-06-01T00:00:00Z"
     )
 
@@ -37,7 +35,6 @@ extension OwnProfile {
         userId: "user-carol",
         displayName: "Carol Luminary",
         avatarUrl: nil,
-        avatarEmoji: "✨",
         equippedFrame: CosmeticItem(
             itemId: "frame-stellar",
             name: "Stellar",
@@ -69,7 +66,6 @@ extension PublicProfile {
             userId: userId,
             displayName: "Reading Partner",
             avatarUrl: nil,
-            avatarEmoji: "🎯",
             tier: .synthesizer,
             currentStreak: 9,
             booksFinished: 12,
@@ -136,7 +132,6 @@ extension ReadingPair {
         partnerId: "user-bob",
         partnerDisplayName: "Bob Smith",
         partnerAvatarUrl: nil,
-        partnerAvatarEmoji: "📚",
         partnerCurrentStreak: 7,
         partnerBooksInProgress: 2,
         partnerLastActiveDate: "2026-09-25",
@@ -148,7 +143,6 @@ extension ReadingPair {
         partnerId: "user-carol-pending",
         partnerDisplayName: "Carol",
         partnerAvatarUrl: nil,
-        partnerAvatarEmoji: "✨",
         partnerCurrentStreak: nil,
         status: .pending,
         pairedAt: nil
@@ -158,7 +152,6 @@ extension ReadingPair {
         partnerId: "user-dave-expired",
         partnerDisplayName: "Dave",
         partnerAvatarUrl: nil,
-        partnerAvatarEmoji: "📖",
         partnerCurrentStreak: nil,
         status: .expired,
         pairedAt: nil
@@ -169,7 +162,6 @@ extension ReadingPair {
             partnerId: partnerId,
             partnerDisplayName: displayName ?? "Partner \(partnerId.prefix(4).uppercased())",
             partnerAvatarUrl: nil,
-            partnerAvatarEmoji: "🤝",
             partnerCurrentStreak: 5,
             partnerBooksInProgress: 1,
             partnerLastActiveDate: "2026-09-24",

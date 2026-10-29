@@ -17,6 +17,7 @@ public struct ProfileView: View {
 
     @State private var model: ProfileModel
     @State private var editProfilePresented = false
+    @Environment(\.featureFlags) private var featureFlags
 
     private let repository: any SocialRepository
 
@@ -142,7 +143,10 @@ public struct ProfileView: View {
 
                 ProfileEngagementEntries(engagement: engagement, group: .dailyHabits)
 
-                readingPartnersRow
+                // The served `social` kill switch (OD-19) withdraws the entry only.
+                if featureFlags.isEnabled(.social) {
+                    readingPartnersRow
+                }
 
                 ProfileEngagementEntries(engagement: engagement, group: .surfaces)
 
@@ -165,7 +169,6 @@ public struct ProfileView: View {
         VStack(spacing: .cfSpacing12) {
             AvatarView(
                 avatarUrl: profile.avatarUrl,
-                avatarEmoji: profile.avatarEmoji,
                 initials: profile.initials,
                 equippedFrame: profile.equippedFrame,
                 size: 84

@@ -17,13 +17,24 @@ actor SpyTransport: AnalyticsTransport {
     var count: Int { sent.count }
     var isEmpty: Bool { sent.isEmpty }
 
-    /// Decodes the events array from the most recent `track` batch.
-    func lastBatchEventCount() -> Int? {
-        guard let data = sent.last?.payload,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let events = object["events"] as? [Any]
-        else { return nil }
-        return events.count
+    /// The signal name each request carried, in send order (CL-067: one
+    /// single-object request per event, its name under `event`; a request
+    /// without one appears as `""`).
+    var eventNames: [String] {
+        sent.map { request in
+            let object = try? JSONSerialization.jsonObject(with: request.payload) as? [String: Any]
+            return object?["event"] as? String ?? ""
+        }
+    }
+
+    /// Whether every request is one JSON object carrying exactly one event
+    /// (no `events` batch array).
+    var everyRequestCarriesOneEvent: Bool {
+        sent.allSatisfy { request in
+            guard let object = try? JSONSerialization.jsonObject(with: request.payload) as? [String: Any]
+            else { return false }
+            return object["events"] == nil && object["event"] is String
+        }
     }
 }
 
@@ -43,10 +54,16 @@ struct AnalyticsClientTests {
         #expect(await client.bufferedCount == 2)
 
         await client.record(.bookStarted(bookId: "b1"))  // hits batchSize → flush
-        #expect(await spy.count == 1)
+        // CL-067: the flush delivers the three buffered events as three
+        // single-object requests (the deployed routes accept no batch).
+        #expect(await spy.count == 3)
         #expect(await client.bufferedCount == 0)
-        #expect(await spy.lastBatchEventCount() == 3)
-        #expect(await spy.sent.last?.path == DefaultAnalyticsClient.Path.track)
+        #expect(await spy.eventNames == ["app_open", "sign_in", "book_started"])
+        #expect(await spy.everyRequestCarriesOneEvent)
+        // Every request goes to the route the mapping chose: the beacon. No
+        // native signal is a reader-funnel `track` event.
+        #expect(await spy.sent.allSatisfy { $0.path == DefaultAnalyticsClient.Path.beacon })
+        #expect(DefaultAnalyticsClient.Path.beacon == "/book/me/analytics/beacon")
     }
 
     @Test("explicit flush delivers a partial batch, and is a no-op when empty")
@@ -61,8 +78,9 @@ struct AnalyticsClientTests {
         await client.record(.paywallViewed(source: "home"))
         await client.record(.purchase(productId: "annual"))
         await client.flush()
-        #expect(await spy.count == 1)
-        #expect(await spy.lastBatchEventCount() == 2)
+        // The partial batch of two leaves as two single-event requests.
+        #expect(await spy.count == 2)
+        #expect(await spy.eventNames == ["paywall_viewed", "purchase"])
     }
 
     @Test("a failing transport never throws and retains the batch")
@@ -86,15 +104,19 @@ struct AnalyticsClientTests {
         let client = DefaultAnalyticsClient(transport: spy,
             consent: .granted, now: fixedNow)
 
+        // CL-067: the production beacon (AppRootView's `app_background`); an
+        // unregistered name has no deployed request and is never sent.
         await client.deliverBeacon(
-            name: "app_will_terminate",
-            properties: ["reason": "background"]
+            name: "app_background",
+            properties: [:]
         )
         #expect(await spy.count == 1)
         #expect(await spy.sent.last?.path == DefaultAnalyticsClient.Path.beacon)
         let payload = await spy.sent.last?.payload
         let object = try? JSONSerialization.jsonObject(with: payload!) as? [String: Any]
-        #expect(object?["name"] as? String == "app_will_terminate")
+        #expect(object?["event"] as? String == "app_background")
+        #expect(object?["type"] as? String == "session_context")
+        #expect(object?["name"] == nil)
         #expect(object?["id"] == nil)
     }
 
@@ -109,7 +131,7 @@ struct AnalyticsClientTests {
         #expect(await client.bufferedCount == 0)   // buffer cleared on opt-out
 
         await client.record(.signIn(method: "cognito"))
-        await client.deliverBeacon(name: "x", properties: [:])
+        await client.deliverBeacon(name: "app_background", properties: [:])
         await client.flush()
         #expect(await spy.isEmpty)              // nothing sent while opted out
     }
@@ -186,6 +208,35 @@ struct AnalyticsClientTests {
         #expect(await client.bufferedCount == 0)
     }
 
+    /// Opting out does not invalidate the session's work permit, so the only
+    /// thing that stops a flush already past its snapshot is the consent
+    /// re-check before each request in `deliver` (its doc comment claims it).
+    @Test("an opt-out during a flush stops it before the next request")
+    func anOptOutMidFlushStopsTheNextSend() async {
+        let transport = BlockingFirstAnalyticsTransport()
+        let client = DefaultAnalyticsClient(
+            transport: transport,
+            consent: .granted,
+            batchSize: 100,
+            now: fixedNow
+        )
+
+        await client.record(.appOpen)
+        await client.record(.signIn(method: "cognito"))
+        let flush = Task { await client.flush() }
+        // The flush has taken its two-event snapshot and is inside the first send.
+        await transport.waitUntilFirstSendStarts()
+
+        await client.setConsent(.denied)
+        await transport.releaseFirstSend()
+        await flush.value
+
+        #expect(await transport.batchSizes == [1], "the queued second event was sent after the opt-out")
+        await client.flush()
+        #expect(await transport.batchSizes == [1], "a later flush sent an event queued before the opt-out")
+        #expect(await client.bufferedCount == 0)
+    }
+
     @Test("NoopAnalyticsClient does nothing and never throws")
     func noop() async {
         let client = NoopAnalyticsClient()
@@ -203,8 +254,10 @@ private actor BlockingFirstAnalyticsTransport: AnalyticsTransport {
     private var isFirstSendReleased = false
 
     func send(path: String, payload: Data) async throws {
+        // Events carried by this request: one single-object event (CL-067),
+        // or the length of a retired `events` batch array.
         let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
-        let count = (object?["events"] as? [Any])?.count ?? 0
+        let count = (object?["events"] as? [Any])?.count ?? (object?["event"] is String ? 1 : 0)
         batchSizes.append(count)
 
         guard batchSizes.count == 1 else { return }
@@ -264,8 +317,10 @@ struct AnalyticsEventTests {
         #expect(await spy.count == 1)
         let data = await spy.sent.last?.payload
         let json = try? JSONSerialization.jsonObject(with: data!) as? [String: Any]
-        let events = json?["events"] as? [[String: Any]]
-        #expect(events?.first?["name"] as? String == "review_completed")
+        // CL-067: one object, the signal's name under `event`, its field beside it.
+        #expect(json?["events"] == nil)
+        #expect(json?["event"] as? String == "review_completed")
+        #expect(json?["reviewed"] as? String == "3")
     }
 
     @Test("share encodes through the client")
@@ -278,7 +333,58 @@ struct AnalyticsEventTests {
         #expect(await spy.count == 1)
         let data = await spy.sent.last?.payload
         let json = try? JSONSerialization.jsonObject(with: data!) as? [String: Any]
-        let events = json?["events"] as? [[String: Any]]
-        #expect(events?.first?["name"] as? String == "share")
+        #expect(json?["events"] == nil)
+        #expect(json?["event"] as? String == "share")
+        #expect(json?["cardType"] as? String == "badge")
+    }
+}
+
+// MARK: - Recorded consent (OD-15's one prompt)
+
+@Suite("UserDefaultsAnalyticsConsentStore recorded decision")
+struct UserDefaultsAnalyticsConsentStoreTests {
+    private let account = "account-v1-" + String(repeating: "c", count: 64)
+    private let key = "com.chapterflow.privacy.analyticsConsent."
+
+    @Test("nothing stored reads as never asked, and still collects nothing")
+    func nothingStoredIsNeverAsked() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordedConsent-\(UUID().uuidString)"))
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        #expect(store.recordedConsent(forAccount: account) == nil)
+        #expect(store.consent(forAccount: account) == .denied)
+    }
+
+    /// Unknown is not "never asked": a value this build cannot read is still a
+    /// decision the account recorded, so the one-time prompt must not ask
+    /// again, and it collects nothing.
+    @Test("an unreadable stored value is a recorded denial, not never asked", arguments: Unreadable.allCases)
+    func anUnreadableValueIsARecordedDenial(_ stored: Unreadable) throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordedConsent-\(UUID().uuidString)"))
+        defaults.set(stored.value, forKey: key + account)
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        #expect(store.recordedConsent(forAccount: account) == .denied, "\(stored)")
+        #expect(store.consent(forAccount: account) == .denied, "\(stored)")
+    }
+
+    /// Values a later or corrupted build could leave under the key.
+    enum Unreadable: CaseIterable, Sendable {
+        case unknownRawValue, number, flag, bytes
+
+        var value: Any {
+            switch self {
+            case .unknownRawValue: "withdrawn-v2"
+            case .number: 1
+            case .flag: true
+            case .bytes: Data([0x01])
+            }
+        }
+    }
+
+    @Test("a stored decision reads back verbatim", arguments: [AnalyticsConsent.granted, .denied])
+    func aStoredDecisionReadsBack(_ consent: AnalyticsConsent) throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordedConsent-\(UUID().uuidString)"))
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        store.setConsent(consent, forAccount: account)
+        #expect(store.recordedConsent(forAccount: account) == consent)
     }
 }

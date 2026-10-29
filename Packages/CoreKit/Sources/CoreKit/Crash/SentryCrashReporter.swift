@@ -27,15 +27,6 @@ final class SentryCrashReporter: CrashReporter, @unchecked Sendable {
         }
     }
 
-    func setUser(id: String?) {
-        if let id {
-            let user = Sentry.User(userId: id)
-            SentrySDK.setUser(user)
-        } else {
-            SentrySDK.setUser(nil)
-        }
-    }
-
     func addBreadcrumb(_ crumb: CrashBreadcrumb) {
         // CrashBreadcrumb.init already ran PIIScrubber at construction time.
         let b = Breadcrumb(level: crumb.level.sentryLevel, category: crumb.category)
