@@ -33,8 +33,13 @@ enum SyncFailureCopy {
     }
 
     static func knownSentence(for code: String) -> String? {
+        failureSentence(for: code) ?? quarantineSentence(for: code)
+    }
+
+    /// Failure codes (`MutationFailureCode`, listed in
+    /// ``SyncFailureVocabulary/failureCodes``).
+    private static func failureSentence(for code: String) -> String? {
         switch code {
-        // Failure codes (`MutationFailureCode`).
         case "sync.failure.authentication":
             return String(localized: "Sign in again to finish syncing. Your changes are still on this device.")
         case "sync.failure.verifier_unavailable":
@@ -55,7 +60,19 @@ enum SyncFailureCopy {
             return String(localized: "The server's reply couldn't be read.")
         case "sync.failure.unknown":
             return generic
-        // Quarantine reasons (`MutationQuarantineReason.safeCode`).
+        case "sync.failure.local_auth_unavailable":
+            return String(localized: "Saved changes are waiting until ChapterFlow can use the sign-in saved on this device.")
+        case "sync.failure.deadline_exceeded":
+            return String(localized: "This change took too long to send. It is still on this device.")
+        default:
+            return nil
+        }
+    }
+
+    /// Quarantine reasons (`MutationQuarantineReason.safeCode`, listed in
+    /// ``SyncFailureVocabulary/quarantineCodes``).
+    private static func quarantineSentence(for code: String) -> String? {
+        switch code {
         case "sync.quarantine.unknown_kind",
              "sync.quarantine.malformed_payload",
              "sync.quarantine.missing_required_field",

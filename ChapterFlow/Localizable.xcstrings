@@ -9734,6 +9734,16 @@
         }
       }
     },
+    "Saved changes are waiting until ChapterFlow can use the sign-in saved on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved changes are waiting until ChapterFlow can use the sign-in saved on this device."
+          }
+        }
+      }
+    },
     "Saved on this device · waiting to sync" : {
       "localizations" : {
         "en" : {
@@ -11824,6 +11834,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This book has custom settings. Resetting will apply your global defaults from Settings."
+          }
+        }
+      }
+    },
+    "This change took too long to send. It is still on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change took too long to send. It is still on this device."
           }
         }
       }
