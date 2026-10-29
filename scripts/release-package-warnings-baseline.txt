@@ -8,7 +8,7 @@ CoreKit 2
 DesignSystem 57
 EngagementFeature 331
 Fixtures 0
-LibraryFeature 68
+LibraryFeature 64
 Models 0
 Networking 0
 NotificationsFeature 23
@@ -17,7 +17,7 @@ PaywallFeature 57
 Persistence 0
 QuizFeature 39
 ReaderFeature 123
-SettingsFeature 35
+SettingsFeature 33
 SocialFeature 113
 SyncEngine 0
 SharedExtensionKit 0
