@@ -73,7 +73,9 @@ public actor LiveQuizRepository: QuizRepository {
                 tone: tone,
                 ticket: ticket
             )
-        } catch is CancellationError {
+        } catch where error.isCancellation {
+            // A cancelled fetch (`CancellationError` or URLSession's
+            // `URLError.cancelled`) is not a failure to cover with the cache.
             throw CancellationError()
         } catch {
             if let cached { return cached }
@@ -109,9 +111,10 @@ public actor LiveQuizRepository: QuizRepository {
         tone: ToneKey?,
         ticket: UInt64
     ) async throws -> LoadedQuiz {
-        // A plain send: a reopen inside the route's `max-age=10` can be answered
-        // by `URLCache` (disclosed gap, routed to W4-SESSION-NETWORK).
-        let envelope: QuizGetEnvelope = try await client.send(
+        // Bypasses `URLCache`: the route answers `private, max-age=10`
+        // (`quiz/route.ts:148`), and a cache-served body must never be counted
+        // as the server's confirmation (V3-07, `QuizFetchCacheBypassTests`).
+        let envelope: QuizGetEnvelope = try await client.sendBypassingCache(
             Endpoints.getQuiz(bookId: bookId, n: n, tone: tone?.rawValue)
         )
         let response = envelope.response
@@ -246,7 +249,7 @@ public actor LiveQuizRepository: QuizRepository {
             // request, so nothing is ever fetched or posted for a signed-out
             // account (the local commit below is guarded by the same ticket).
             try workPermit.validate(ticket)
-            let envelope: QuizGetEnvelope = try await client.send(
+            let envelope: QuizGetEnvelope = try await client.sendBypassingCache(
                 Endpoints.getQuiz(bookId: bookId, n: n, tone: session.tone?.rawValue)
             )
             let refreshed = envelope.response

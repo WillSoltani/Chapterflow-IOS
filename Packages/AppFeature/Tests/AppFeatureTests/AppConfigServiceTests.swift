@@ -100,3 +100,166 @@ struct AppConfigServiceTests {
         #expect(service2.appStoreURL == AppConfigService.fallbackAppStoreURL)
     }
 }
+
+// MARK: - Maintenance cache TTL (red-team S)
+
+/// A cached `maintenanceMode: true` blocks only while it is younger than
+/// `AppConfigService.maintenanceCacheTTL`, measured from the fetch that produced
+/// it (CR2-unaudited-surfaces-and-residual-contract-13, invariant 22). The body
+/// is the deployed `GET /book/config/ios` shape (`config/ios/config-core.ts:25-46`,
+/// built at `:166-181`; served `Cache-Control: public, max-age=300`,
+/// `config/ios/route.ts:40-45`).
+@Suite("AppConfigService — maintenance cache TTL")
+@MainActor
+struct AppConfigMaintenanceTTLTests {
+    private static let maintenanceConfig = IOSAppConfig(
+        minSupportedVersion: "1.0.0",
+        latestVersion: "1.2.0",
+        featureFlags: ["ask": true],
+        storeKitProductIds: ["com.chapterflow.pro.monthly"],
+        maintenanceMode: true,
+        messageOfTheDay: "Back at 10:00 UTC.",
+        appStoreURL: "https://apps.apple.com/app/chapterflow/id1234567890"
+    )
+    private static let fetchedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func makeStore() -> KeyValueStore {
+        KeyValueStore(defaults: UserDefaults(suiteName: "test.appconfig.ttl.\(UUID().uuidString)"))
+    }
+
+    private func client(_ config: IOSAppConfig? = nil) async -> MockAPIClient {
+        let client = MockAPIClient()
+        if let config {
+            try? await client.setStub(config, for: "/book/config/ios")
+        } else {
+            await client.setStub(.failure(.offline), for: "/book/config/ios")
+        }
+        return client
+    }
+
+    // The running version is the body's `latestVersion` (1.2.0), so no soft
+    // nudge competes with the maintenance gate under test.
+
+    /// Caches the deployed maintenance body through a real successful fetch at `fetchedAt`.
+    private func cacheMaintenance(in store: KeyValueStore) async {
+        let fetching = AppConfigService(
+            apiClient: await client(Self.maintenanceConfig),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt }
+        )
+        await fetching.refresh()
+        #expect(fetching.gateState == .maintenance(message: "Back at 10:00 UTC."))
+    }
+
+    @Test("the TTL is 15 minutes and never below the route's max-age=300")
+    func ttlConstant() {
+        #expect(AppConfigService.maintenanceCacheTTL == 15 * 60)
+        #expect(AppConfigService.maintenanceCacheTTL >= 300)
+    }
+
+    @Test("a cached maintenance entry older than the TTL does not block at init or after a failed refresh")
+    func staleCachedMaintenanceDoesNotBlock() async {
+        let store = makeStore()
+        await cacheMaintenance(in: store)
+
+        let offline = AppConfigService(
+            apiClient: await client(),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt.addingTimeInterval(AppConfigService.maintenanceCacheTTL + 1) }
+        )
+        #expect(offline.gateState == .none)
+        await offline.refresh()
+        #expect(offline.gateState == .none)
+        // OD-19: the config and its flags stay exposed exactly as cached.
+        #expect(offline.config == Self.maintenanceConfig)
+        #expect(offline.config?.featureFlags == ["ask": true])
+    }
+
+    @Test("a cached maintenance entry younger than the TTL blocks at init and after a failed refresh")
+    func freshCachedMaintenanceBlocks() async {
+        let store = makeStore()
+        await cacheMaintenance(in: store)
+
+        let offline = AppConfigService(
+            apiClient: await client(),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt.addingTimeInterval(AppConfigService.maintenanceCacheTTL - 1) }
+        )
+        #expect(offline.gateState == .maintenance(message: "Back at 10:00 UTC."))
+        await offline.refresh()
+        #expect(offline.gateState == .maintenance(message: "Back at 10:00 UTC."))
+    }
+
+    @Test("a legacy cache entry with no fetch time never blocks for maintenance")
+    func legacyEntryNeverBlocks() async throws {
+        let store = makeStore()
+        // The pre-package record: the config alone under the existing key.
+        try store.set(Self.maintenanceConfig, forKey: "appConfig.lastGood")
+
+        let offline = AppConfigService(
+            apiClient: await client(),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt }
+        )
+        #expect(offline.gateState == .none)
+        await offline.refresh()
+        #expect(offline.gateState == .none)
+        #expect(offline.config == Self.maintenanceConfig)
+    }
+
+    @Test("a fresh fetch that says maintenance always blocks, whatever the cache holds")
+    func freshMaintenanceFetchBlocks() async throws {
+        let store = makeStore()
+        try store.set(Self.maintenanceConfig, forKey: "appConfig.lastGood")
+        let online = AppConfigService(
+            apiClient: await client(Self.maintenanceConfig),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt.addingTimeInterval(86_400) }
+        )
+        #expect(online.gateState == .none, "the undated legacy entry does not block at init")
+        await online.refresh()
+        #expect(online.gateState == .maintenance(message: "Back at 10:00 UTC."))
+    }
+
+    @Test("a fetch time in the future (device clock moved back) is not a fresh maintenance record")
+    func futureFetchTimeDoesNotBlock() async {
+        let store = makeStore()
+        await cacheMaintenance(in: store)
+        let offline = AppConfigService(
+            apiClient: await client(),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt.addingTimeInterval(-3_600) }
+        )
+        #expect(offline.gateState == .none)
+    }
+
+    @Test("a stale cached maintenance entry still applies its hard gate (owner question 1 default)")
+    func staleMaintenanceKeepsTheHardGate() async {
+        let store = makeStore()
+        let hardAndMaintenance = IOSAppConfig(minSupportedVersion: "5.0.0", maintenanceMode: true)
+        let fetching = AppConfigService(
+            apiClient: await client(hardAndMaintenance),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt }
+        )
+        await fetching.refresh()
+        #expect(fetching.gateState == .maintenance(message: nil))
+
+        let offline = AppConfigService(
+            apiClient: await client(),
+            currentVersion: "1.2.0",
+            store: store,
+            now: { Self.fetchedAt.addingTimeInterval(86_400) }
+        )
+        #expect(offline.gateState == .hardGate(message: nil))
+        await offline.refresh()
+        #expect(offline.gateState == .hardGate(message: nil))
+    }
+}

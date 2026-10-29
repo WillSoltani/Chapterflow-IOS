@@ -205,7 +205,7 @@ public final class QuizModel {
                     restore(pending)
                 }
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             try? workPermit.commit(ticket) {
                 phase = .idle
                 restore(pending)
@@ -262,7 +262,7 @@ public final class QuizModel {
                 try self.workPermit.commit(ticket) {
                     self.draftState = .saved
                 }
-            } catch is CancellationError {
+            } catch where error.isCancellation {
                 return
             } catch {
                 guard let self, self.draftRevision == revision else { return }
@@ -337,7 +337,7 @@ public final class QuizModel {
                     applyRefreshedSession(loaded, submittedAttempt: session.attemptNumber)
                 }
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             try? workPermit.commit(ticket) { phase = .active }
         } catch let error as QuizDraftError {
             try? workPermit.commit(ticket) {

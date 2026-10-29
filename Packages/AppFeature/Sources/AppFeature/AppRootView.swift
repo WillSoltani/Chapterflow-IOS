@@ -231,8 +231,7 @@ public struct AppRootView: View {
             if model.isCoordinatingSignOut {
                 SessionTransitionProgressView(kind: .signingOut)
             } else {
-                ProgressView()
-                    .accessibilityLabel("Loading")
+                SessionLaunchGateView(session: model.session)
             }
 
         case .signedOut:
@@ -257,12 +256,7 @@ public struct AppRootView: View {
                             ReauthView(sessionManager: model.session)
                                 .interactiveDismissDisabled(true)
                         }
-                        .overlay(alignment: .top) {
-                            if model.session.authState == .reconnecting {
-                                ReconnectingBanner()
-                                    .animation(.spring, value: model.session.authState)
-                            }
-                        }
+                        .overlay(alignment: .top) { SessionStatusOverlay(session: model.session) }
                         #if os(iOS)
                         .fullScreenCover(
                             isPresented: Binding(

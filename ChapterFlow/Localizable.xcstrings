@@ -2096,6 +2096,16 @@
         }
       }
     },
+    "Can't reach ChapterFlow sign-in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't reach ChapterFlow sign-in."
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "en" : {
@@ -2527,6 +2537,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Check in after"
+          }
+        }
+      }
+    },
+    "Check your connection, then try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your connection, then try again."
           }
         }
       }
@@ -12368,6 +12388,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You're offline. Showing cached notifications."
+          }
+        }
+      }
+    },
+    "You're offline. Showing saved books." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're offline. Showing saved books."
           }
         }
       }

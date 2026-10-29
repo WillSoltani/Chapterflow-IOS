@@ -77,7 +77,11 @@ struct UserFacingErrorTests {
     @Test("values constructed without a refusal keep their pre-W2 categories")
     func unrefusedValuesUnchanged() throws {
         #expect(try mapped(.server(code: "paywall_book_limit", message: "m", requestId: nil)).category == .serviceUnavailable)
-        #expect(try mapped(.server(code: "already_owned", message: "m", requestId: nil, refusal: .badRequest)).category == .serviceUnavailable)
+        // V2-12 (OWNER_DECISIONS §I) flipped this one line: a 400 refusal now has the reviewed
+        // "Request not completed" category with no retry (RequestNotCompletedCategoryTests).
+        let badRequest = try mapped(.server(code: "already_owned", message: "m", requestId: nil, refusal: .badRequest))
+        #expect(badRequest.category == .requestNotCompleted)
+        #expect(badRequest.recovery == .none)
         #expect(try mapped(.forbidden).category == .permission)
     }
 

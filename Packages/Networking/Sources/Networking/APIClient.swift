@@ -43,15 +43,16 @@ public extension APIClientProtocol {
 ///
 /// Responsibilities:
 /// - Build a `URLRequest` from an ``Endpoint`` against `AppConfig.apiBaseURL`.
-/// - Inject `Authorization: Bearer <id_token>` (from ``TokenProviding``) when
-///   the endpoint requires auth.
+/// - Inject `Authorization: Bearer <id_token>` (from ``TokenProviding``) when the
+///   endpoint requires auth (`APIClient+AuthReplay.swift`: a non-`AppError` token
+///   failure is `.localAuthUnavailable`; a 2xx reports its token as accepted).
 /// - Decode a 2xx body **directly** into the requested `Decodable` (the success
 ///   envelope is the raw JSON object), or decode the error envelope on non-2xx
 ///   and throw a mapped `AppError`.
-/// - Resilience: safe GETs may perform one token refresh or step-up retry;
-///   writes never replay automatically, including after auth failures. Safe
-///   GETs may also use bounded backoff for `.verifierUnavailable` and transient
-///   `URLError`s; `Retry-After` is surfaced on `429`.
+/// - Resilience: any method gets one token-bound refresh and one replay after a
+///   curable `401`; only GETs step up, and writes never replay otherwise. Safe
+///   GETs may also use bounded backoff for `.verifierUnavailable`, transient
+///   `URLError`s and 503 `throttled` (clamped `Retry-After`); `429` surfaces it.
 /// - Observability: emits one typed, privacy-safe event for every actual network
 ///   attempt, after its outcome is known (never bodies, tokens, queries, or errors).
 ///
@@ -89,7 +90,7 @@ public actor APIClient: APIClientProtocol {
     public init(
         baseURL: URL,
         tokenProvider: TokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = APIURLSessionConfiguration.sharedSession,
         logger: RequestLogging? = nil,
         observer: (any APIClientObserver)? = nil,
         maxRetries: Int = 3,
@@ -110,7 +111,7 @@ public actor APIClient: APIClientProtocol {
     public init(
         config: AppConfig,
         tokenProvider: TokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = APIURLSessionConfiguration.sharedSession,
         logger: RequestLogging? = nil,
         observer: (any APIClientObserver)? = nil,
         maxRetries: Int = 3,
@@ -217,6 +218,7 @@ public actor APIClient: APIClientProtocol {
                 retryState.backoffAttempt = nextBackoffAttempt
             case let .response(data, http):
                 if policy.successStatusPolicy.accepts(http.statusCode) {
+                    await reportAuthenticatedSuccess(of: request, endpoint: endpoint, statusCode: http.statusCode)
                     return APIClientSuccessfulHTTPAttempt(
                         data: data,
                         response: http,
@@ -427,16 +429,13 @@ public actor APIClient: APIClientProtocol {
         currentState: APIClientRetryState
     ) async throws -> APIClientRetryState {
         let mappedError = ErrorMapper.map(response: response, data: data)
-        if case .unauthenticated = mappedError,
-           endpoint.requiresAuth,
-           endpoint.method == .get,
-           !currentState.didRefreshToken {
-            var nextState = currentState
-            nextState.didRefreshToken = true
-            try await prepareRetry(
-                .refreshToken,
-                failedAttempt: failedAttempt
-            )
+        let recovery = APIClientRecoverableFailure(error: mappedError, data: data, response: response)
+        if let nextState = try await authReplayState(after: recovery, endpoint: endpoint,
+                                                     failedAttempt: failedAttempt, currentState: currentState) {
+            return nextState
+        }
+        if let nextState = try await serviceBusyRetryState(after: recovery, endpoint: endpoint,
+                                                           failedAttempt: failedAttempt, currentState: currentState) {
             return nextState
         }
         if case .reauthRequired = mappedError,
@@ -474,18 +473,20 @@ public actor APIClient: APIClientProtocol {
         throw mappedError
     }
 
-    private func prepareRetry(
+    func prepareRetry(
         _ preparation: APIClientRetryPreparation,
         failedAttempt: APIClientFailedHTTPAttempt
     ) async throws {
         do {
             switch preparation {
-            case .refreshToken:
-                try await tokenProvider.refresh()
+            case let .refreshToken(rejectedToken):
+                try await refresh(afterRejectionOf: rejectedToken)
             case .stepUp:
                 try await tokenProvider.stepUp()
             case let .backoff(attempt):
                 try await backoff(attempt)
+            case let .wait(duration):
+                try await sleepFor(duration)
             }
             try Task.checkCancellation()
         } catch is CancellationError {
@@ -555,7 +556,7 @@ public actor APIClient: APIClientProtocol {
         }
 
         if endpoint.requiresAuth {
-            guard let token = try await tokenProvider.validToken() else {
+            guard let token = try await acquireToken() else {
                 throw AppError.unauthenticated
             }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -577,7 +578,7 @@ public actor APIClient: APIClientProtocol {
 
     // MARK: - Retry helpers
 
-    private func maximumTransientRetryCount(
+    func maximumTransientRetryCount(
         for endpoint: Endpoint,
         policy: EndpointReliabilityPolicy
     ) -> Int {

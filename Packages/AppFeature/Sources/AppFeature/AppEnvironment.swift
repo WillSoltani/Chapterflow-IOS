@@ -111,7 +111,8 @@ final class AppEnvironment {
             config: config,
             tokenProvider: session,
             reporter: reporter,
-            initialSessionState: Self.apiObservationSessionState(for: session.authState)
+            initialSessionState: Self.apiObservationSessionState(for: session.authState),
+            signOutPurgeSource: session
         )
         let client = observationComposition.client
         apiObservationHealthRecorder = observationComposition.healthRecorder

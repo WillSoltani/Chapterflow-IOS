@@ -113,6 +113,10 @@ struct VerifiedSession: Sendable, Equatable,
     CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let identity: SessionIdentity
     let tokens: StoredTokens
+    /// The clock skew measured from these tokens when Cognito just minted them
+    /// (sign-in, forced refresh); `nil` for a restored, possibly cached token,
+    /// which measures nothing (SKEW).
+    var measuredFreshness: TokenFreshness?
 
     var description: String { "VerifiedSession(redacted)" }
     var debugDescription: String { description }

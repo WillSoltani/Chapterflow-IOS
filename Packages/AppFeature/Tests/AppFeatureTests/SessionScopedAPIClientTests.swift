@@ -286,6 +286,55 @@ struct SessionScopedAPIClientTests {
         #expect(try await eventually { base.isTerminated })
     }
 
+    // MARK: - Token-bound refresh and the success signal (W4-SESSION-NETWORK)
+
+    @Test("the account-bound provider forwards the token-bound refresh: a rejected token the mirror already replaced costs no refresh, and another account's is refused")
+    func providerForwardsTokenBoundRefresh() async throws {
+        let identity = try makeIdentity(subject: "account-a")
+        let newer = makeStackTokens(subject: "account-a", issuedAgo: 60, marker: "newer")
+        let refresher = CountingStackRefresher(subject: "account-a")
+        let session = SessionManager(tokenStore: InMemoryTokenStore(tokens: newer), refresher: refresher, hermeticIdentity: identity)
+        let provider: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(identity: identity), session: session, permit: SessionWorkPermit()
+        )
+        let otherAccount: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(subject: "account-b"), session: session, permit: SessionWorkPermit()
+        )
+
+        let replay = try await provider.refresh(replacing: makeStackIDToken(subject: "account-a", issuedAgo: 600, marker: "old"))
+        await #expect(throws: AppError.self) {
+            _ = try await otherAccount.refresh(replacing: makeStackIDToken(subject: "account-b", marker: "b"))
+        }
+
+        #expect(replay == newer.idToken)
+        #expect(await refresher.callCount == 0, "the provider fell through to the unbound protocol default")
+    }
+
+    @Test("the account-bound provider forwards the authenticated-success signal for its own live scope only")
+    func providerForwardsSuccessSignalForItsAccount() async throws {
+        let identity = try makeIdentity(subject: "account-a")
+        let tokens = makeStackTokens(subject: "account-a", marker: "a")
+        let session = SessionManager(tokenStore: InMemoryTokenStore(tokens: tokens), hermeticIdentity: identity)
+        let deadPermit = SessionWorkPermit()
+        let stale: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(identity: identity), session: session, permit: deadPermit
+        )
+        let live: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(identity: identity), session: session, permit: SessionWorkPermit()
+        )
+        await session.reportSessionError(.verifierUnavailable, forAccountID: "account-a")
+        try #require(session.authState == .reconnecting)
+
+        await live.authenticatedRequestSucceeded(with: makeStackIDToken(subject: "account-b", marker: "b"))
+        #expect(session.authState == .reconnecting, "another account's token vouches for nothing")
+        deadPermit.invalidate()
+        await stale.authenticatedRequestSucceeded(with: tokens.idToken)
+        #expect(session.authState == .reconnecting, "an invalidated scope's late success changes nothing")
+
+        await live.authenticatedRequestSucceeded(with: tokens.idToken)
+        #expect(session.authState == .signedIn(identity), "the provider fell through to the no-op protocol default")
+    }
+
     private var streamEndpoint: Endpoint {
         Endpoint(method: .post, path: "/book/books/b-atomic-habits/ask", requiresAuth: true)
     }

@@ -14,7 +14,7 @@ public final class AuthService {
     let tokenStore: any TokenStoring
 
     private let config: AppConfig
-    private let sessionClient: any CognitoSessionClient
+    let sessionClient: any CognitoSessionClient
 
     public init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
         self.config = config
@@ -135,13 +135,20 @@ public final class AuthService {
         }
     }
 
-    func restoreSession() async throws -> VerifiedSession? {
+    /// Restores Amplify's session, judging a possibly cached token by the
+    /// `freshness` this run already measured (SKEW). A token that clock calls
+    /// expired is either really expired or the device clock runs ahead; only a
+    /// token Cognito mints now can tell, so restoration asks for one.
+    func restoreSession(freshness: TokenFreshness = TokenFreshness()) async throws -> VerifiedSession? {
         do {
             let snapshot = try await sessionClient.fetchSession(forceRefresh: false)
             guard snapshot.isSignedIn else { return nil }
-            return try await verify(snapshot)
+            if let tokens = snapshot.tokens, freshness.hasExpired(idToken: tokens.idToken) {
+                return try await requireVerifiedSession(forceRefresh: true)
+            }
+            return try await verify(snapshot, knownFreshness: freshness)
         } catch {
-            throw mapSessionError(error)
+            throw mapSessionError(error, path: .restore)
         }
     }
 
@@ -149,7 +156,7 @@ public final class AuthService {
         do {
             return try await requireVerifiedSession(forceRefresh: true)
         } catch {
-            throw mapSessionError(error)
+            throw mapSessionError(error, path: .refresh)
         }
     }
 
@@ -163,10 +170,23 @@ public final class AuthService {
         return try await verify(snapshot)
     }
 
-    private func verify(_ snapshot: CognitoSessionSnapshot) async throws -> VerifiedSession {
+    /// Verifies Amplify's session evidence. With no `knownFreshness` the token
+    /// is one Cognito just minted (sign-in, forced refresh), so its `iat`
+    /// measures the device clock's skew and the token is judged on Cognito's
+    /// clock (SKEW, Invariant 17); a restored, possibly cached token is judged
+    /// by the skew this run already measured, never by its own claims.
+    private func verify(
+        _ snapshot: CognitoSessionSnapshot,
+        knownFreshness: TokenFreshness? = nil
+    ) async throws -> VerifiedSession {
+        let receivedAt = Date()
         guard snapshot.isSignedIn, let tokens = snapshot.tokens,
-              let tokenExpiry = cognitoTokenExpiry(from: tokens.idToken),
-              tokenExpiry > Date(),
+              let tokenExpiry = cognitoTokenExpiry(from: tokens.idToken) else {
+            throw AppError.unauthenticated
+        }
+        let freshness = knownFreshness
+            ?? TokenFreshness(measuringFreshlyMinted: tokens.idToken, receivedAt: receivedAt)
+        guard tokenExpiry > freshness.serverNow(atDeviceTime: receivedAt),
               abs(tokenExpiry.timeIntervalSince(tokens.expiresAt)) < 1,
               let profile = UserProfile.from(idToken: tokens.idToken),
               let tokenIdentity = SessionIdentity(
@@ -188,19 +208,24 @@ public final class AuthService {
             throw AppError.unauthenticated
         }
 
-        return VerifiedSession(identity: identity, tokens: tokens)
+        return VerifiedSession(
+            identity: identity,
+            tokens: tokens,
+            measuredFreshness: knownFreshness == nil ? freshness : nil
+        )
     }
 }
 
+/// Sign-in's mapping (unchanged); restore and refresh pass their own path.
 private func mapSessionError(_ error: Error) -> Error {
-    if let appError = error as? AppError { return appError }
-    if let providerError = error as? AuthProviderError { return providerError }
-    if let authError = error as? AuthError { return mapAmplifyError(authError) }
-    if error is CancellationError { return CancellationError() }
-    return AppError.unauthenticated
+    mapSessionError(error, path: .signIn)
 }
 
 func mapAmplifyError(_ error: AuthError) -> AppError {
+    // Typed network branch (NETMAP): Amplify's offline shape is `.offline`,
+    // never the generic "couldn't complete sign-in" server error, so every
+    // screen's offline fallback and the outbox's retry path see it.
+    if AmplifyFailureShape.isNetworkUnavailable(error) { return .offline }
     switch error {
     case .notAuthorized:
         return .invalidInput("The email or password is incorrect.")

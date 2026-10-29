@@ -177,10 +177,12 @@ extension AppError {
         case accountDeleted = "account_deleted"
     }
 
-    /// The server's error envelope, when this value carries one.
+    /// The server's error envelope, when this value carries one. The
+    /// client-originated ``localAuthUnavailable`` value carries none.
     public var serverEnvelope: ServerEnvelope? {
         switch self {
         case .server(let code, let message, let requestId, _):
+            guard !isLocalAuthUnavailable else { return nil }
             return ServerEnvelope(code: code, message: message, requestId: requestId)
         case .rateLimited(_, let envelope, _), .invalidInput(_, let envelope):
             return envelope
@@ -207,6 +209,49 @@ extension AppError {
     /// `true` for a daily-cap 429.
     public var isDailyLimit: Bool {
         if case .rateLimited(_, _, .daily) = self { return true }
+        return false
+    }
+}
+
+// MARK: - Token acquisition the device could not complete (W4-SESSION-NETWORK DEGRADED)
+
+extension AppError {
+    /// The code of ``localAuthUnavailable`` (CL-010, Invariant 12).
+    public static let localAuthUnavailableCode = "local_auth_unavailable"
+
+    /// The sign-in saved on this device could not produce a token (a degraded or
+    /// unreadable local mirror, or any other non-`AppError` failure of token
+    /// acquisition). No request was sent, so the server said nothing.
+    ///
+    /// It is an additive `.server` value rather than a new case: the app has
+    /// exhaustive `AppError` switches in feature packages, and every one of them
+    /// already treats an unrefused `.server` as "not refused, may retry later".
+    /// It is not an authentication failure: nothing signs out, refreshes or
+    /// resets on it, and its description never says "You're signed out". The
+    /// outbox pauses on it without spending an attempt.
+    public static var localAuthUnavailable: AppError {
+        .server(
+            code: localAuthUnavailableCode,
+            message: "ChapterFlow can't use the sign-in saved on this device right now. Please try again.",
+            requestId: nil
+        )
+    }
+
+    /// `true` only for ``localAuthUnavailable`` (a server envelope always carries a request id).
+    public var isLocalAuthUnavailable: Bool {
+        if case .server(Self.localAuthUnavailableCode, _, nil, nil) = self { return true }
+        return false
+    }
+
+    /// The code of a deployed 503 `throttled` (`_lib/http.ts:284-297`): an AWS
+    /// throttle during the request. Retryable; whether a write was applied is unknown.
+    public static let serviceBusyCode = "throttled"
+
+    /// `true` for a 503 `throttled`: the service is busy. Reads retry after its
+    /// `Retry-After`; writes are never replayed by the client, and the parsed,
+    /// clamped wait reaches whoever retries them through ``ServiceBusyRetryAfter``.
+    public var isServiceBusy: Bool {
+        if case .server(Self.serviceBusyCode, _, _, nil) = self { return true }
         return false
     }
 }

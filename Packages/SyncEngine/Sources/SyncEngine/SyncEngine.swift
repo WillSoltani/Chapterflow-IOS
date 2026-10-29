@@ -16,9 +16,17 @@ enum MutationFailureCode: String, Sendable, Equatable {
     case notFound = "sync.failure.not_found"
     case server = "sync.failure.server"
     case responseDecoding = "sync.failure.response_decoding"
+    /// The sign-in saved on this device could not produce a token (DEGRADED).
+    case localAuthUnavailable = "sync.failure.local_auth_unavailable"
+    /// One row's dispatch outlived ``SyncEngine/snapshotDispatchDeadline`` (CLAMP).
+    case deadlineExceeded = "sync.failure.deadline_exceeded"
     case unknown = "sync.failure.unknown"
 
     init(error: Error) {
+        if error is SnapshotDispatchDeadlineExceeded {
+            self = .deadlineExceeded
+            return
+        }
         guard let appError = error as? AppError else {
             self = .unknown
             return
@@ -41,6 +49,8 @@ enum MutationFailureCode: String, Sendable, Equatable {
         case .server(_, _, _, .forbidden?):
             // A typed 403 (`chapter_locked`, …) was `.forbidden` before W2-AI-ASK.
             self = .forbidden
+        case .server where appError.isLocalAuthUnavailable:
+            self = .localAuthUnavailable
         case .server:
             self = .server
         case .decoding:
@@ -86,12 +96,17 @@ public actor SyncEngine {
 
     let apiClient: any APIClientProtocol
     let store: SyncStore
+    /// Every dispatch retry wait and the per-snapshot deadline run on this clock.
+    let clock: any Clock<Duration>
 
     // MARK: - State
 
     /// In-memory ownership of quiz session IDs within a single drain pass.
     /// The same row may retry; a distinct row with the same key is ambiguous.
     var activeQuizSessionOwners: [String: String] = [:]
+
+    /// The closed code of the pause that ended the current pass (auth or local auth).
+    var pauseCode: MutationFailureCode = .authentication
 
     /// The current drain task, if any.
     private var drainTask: Task<Void, Never>?
@@ -111,10 +126,15 @@ public actor SyncEngine {
 
     // MARK: - Init
 
-    public init(apiClient: any APIClientProtocol, container: ModelContainer) {
+    public init(
+        apiClient: any APIClientProtocol,
+        container: ModelContainer,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.apiClient = apiClient
         self.store = SyncStore(modelContainer: container)
         self.status = SyncStatus()
+        self.clock = clock
     }
 
     // MARK: - Lifecycle
@@ -415,13 +435,13 @@ public actor SyncEngine {
                 await updateStatus(phase: .syncing, pendingCount: remaining)
                 logger.info("SyncEngine: applied mutation")
             case .authPause:
-                // Pause the whole drain — re-auth is required before any retry.
+                // Pause the whole drain until the sign-in works again.
                 logger.warning("SyncEngine: auth failure during drain, pausing")
                 blockedStreams.insert(streamKey)
                 await updateStatus(
                     phase: .error,
                     pendingCount: remaining,
-                    error: MutationFailureCode.authentication.rawValue
+                    error: pauseCode.rawValue
                 )
                 break drainLoop
             case .retryable, .terminal, .quarantined:
@@ -450,14 +470,7 @@ public actor SyncEngine {
 
         do {
             try Task.checkCancellation()
-            let outcome = try await withAsyncRetry(
-                maxAttempts: 3,
-                initialDelay: .milliseconds(500),
-                multiplier: 2.0,
-                shouldRetry: { ($0 as? AppError)?.isRetryable ?? false }
-            ) { [self] in
-                try await self.dispatchMutation(snapshot)
-            }
+            let outcome = try await dispatchWithinDeadline(snapshot)
             try Task.checkCancellation()
             try await resolveDispatchOutcome(outcome, for: snapshot)
             try Task.checkCancellation()
@@ -468,8 +481,13 @@ public actor SyncEngine {
             }
         } catch is CancellationError {
             throw CancellationError()
-        } catch let error as AppError where error.isAuthenticationFailure {
-            await recordFailure(snapshot: snapshot, error: error)
+        } catch let error as AppError where error.isAuthenticationFailure || error.isLocalAuthUnavailable {
+            // A pause, not a failed attempt (WRITE401 Invariant 11, DEGRADED
+            // Invariant 12): the row keeps its attempt budget however many passes
+            // pause on it, and the drain still stops here.
+            pauseCode = MutationFailureCode(error: error)
+            logger.warning("SyncEngine: mutation paused: \(self.pauseCode.rawValue, privacy: .public)")
+            await recordPause(snapshot: snapshot, code: pauseCode)
             return .authPause
         } catch {
             let didQuarantine = await recordFailure(snapshot: snapshot, error: error)
