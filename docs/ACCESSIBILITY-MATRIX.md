@@ -427,7 +427,7 @@ the file they describe:
 
 <!-- BEGIN GENERATED: inventory yield by mechanism -->
 ```text
-accessibility_action rows=1 sites=2
+accessibility_action rows=2 sites=3
 context_menu rows=4 sites=4
 drag_and_drop rows=2 sites=3
 list_edit_action rows=0 sites=0
@@ -438,7 +438,7 @@ pull_to_refresh rows=16 sites=16
 raw_gesture rows=0 sites=0
 swipe_actions rows=2 sites=4
 uikit_interaction rows=0 sites=0
-TOTAL rows=25 sites=29
+TOTAL rows=26 sites=30
 ```
 <!-- END GENERATED -->
 
@@ -467,7 +467,7 @@ reader has to find them by hand.**
    shows up as drift and gets resolved by hand, so it costs attention rather
    than coverage.)
 3. **Scope — five packages are not scanned.** `SocialFeature` (whose `PairsView`
-   carries the app's only `.accessibilityActions` block, at
+   carries an `.accessibilityActions` block outside the scan, at
    `PairsView.swift:273`), `SettingsFeature`, `OnboardingFeature`,
    `PaywallFeature` and `NotificationsFeature`, because no surface in this
    matrix is theirs. A custom action added there is neither certified nor listed
@@ -483,8 +483,8 @@ What cannot go stale unnoticed is which file offers how many of which mechanism.
 
 ### The worklist, at the certified revision
 
-Twenty-five (file, mechanism) rows, twenty-nine sites — the two numbers the
-gate itself prints, and since it counts occurrences the twenty-nine is the
+Twenty-six (file, mechanism) rows, thirty sites — the two numbers the
+gate itself prints, and since it counts occurrences the thirty is the
 count it enforces, not a tally kept by hand alongside it. "Reaches a certified
 surface" is read from the composition, not measured, except where a routed
 ledger row proves the view was captured on that surface.
@@ -501,6 +501,7 @@ half.
 |---|---|---|---|
 | `LibraryFeature` — `BookCardView.swift:88` | `contextMenu` | Open Book, Save/Remove, **Share**, **Copy Title** | Yes — measured: the card's save control is routed on both Discover surfaces |
 | `LibraryFeature` — `BookCardView.swift:93-94` | `draggable`, `dropDestination` | drag the book URL out; drop a book URL to save | Yes, same card |
+| `LibraryFeature` — `BookCardView.swift:101` | `accessibilityActions` (×1, one named action) | **Save book** / **Remove from saved** on the card's open element — the named equivalent of the bookmark, calling the same `onSave`, offered only when the card has `onSave` (`saveActionTitle(isSaved:offersSave:)`). Added by W4-DESIGN-COPY (NL-codex-reconcile-10); `BookCardAccessibilityTests` pins the title, its absence without `onSave` and that the open element and the save control read the same decision, and nothing on any lane has driven it through VoiceOver | **Yes** — same card, on both certified Discover surfaces. Not hand-verified yet: the rotor check below is owed |
 | `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
 | `ReaderFeature` — `AnnotatedBlock.swift:59` | `contextMenu` | highlight, note, ask-about-selection on a reading block | **Possibly, on every paragraph**: `ReaderBlockListView.blockRow` wraps every non-empty block whenever `ReaderModel.annotationModel` exists (`ReaderModel.swift:468-484`, when an annotation repository is supplied). Whether the lane's composition supplies one is not established here — the highest-value hand check on this list |
 | `ReaderFeature` — `ReaderControlSurface.swift:130, :133` | `accessibilityAction(named:)` (×2) | **Enter / Exit focus mode** and **Show / Hide reader controls** on the reading column — the named equivalents of the coordinate tap (centre: immersion; side bands: the toolbar), calling the same `toggleFocusMode()` / `toggleToolbar()`; the column's value says the state ("Focus mode on", "Reader controls shown/hidden"). Added by W3-READER-LOOP (CL-058); `ReaderLoopSurfaceMountingTests` pins the names, the value and the methods, and nothing on any lane has driven them through VoiceOver | **Yes** — the reading column is on every reader surface the matrix certifies. Not hand-verified yet: the rotor check below is owed |
