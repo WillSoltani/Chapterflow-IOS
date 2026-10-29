@@ -817,6 +817,47 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertIn("STOREKIT_STATIC_OUTCOME: ${{ steps.storekit-static.outcome }}", summary)
         self.assertIn("STOREKIT_BUNDLE_OUTCOME: ${{ steps.storekit-bundle.outcome }}", summary)
 
+    def test_release_job_runs_the_app_intents_metadata_guard(self) -> None:
+        # W4-WIDGETS-INTENTS: scripts/verify-app-intents-metadata.sh runs on the
+        # Release-iphoneos products the build step wrote, after the StoreKit
+        # bundle guard, and fails on a products directory with no app in it.
+        job = job_block("release-build", "scheduled-guards")
+        name = "Check the Release App Intents metadata"
+        self.assertLess(
+            job.index("      - name: Check the Release app bundle ships no StoreKit configuration\n"),
+            job.index(f"      - name: {name}\n"),
+        )
+        step = step_block(job, name)
+        self.assertNotRegex(step, r"(?m)^        if:")
+        self.assertNotIn("continue-on-error", step)
+        self.assertIn(
+            "PRODUCTS_DIR: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos",
+            step,
+        )
+        self.assertRegex(
+            step, r'(?m)^          scripts/verify-app-intents-metadata\.sh "\$PRODUCTS_DIR"$'
+        )
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            environment = os.environ.copy()
+            environment["PRODUCTS_DIR"] = directory
+            result = subprocess.run(
+                ["bash", "-c", script],
+                cwd=ROOT,
+                check=False,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=environment,
+                timeout=120,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("nothing was checked", result.stdout)
+        summary = step_block(job, "Summarize Release build")
+        self.assertIn(
+            "APP_INTENTS_METADATA_OUTCOME: ${{ steps.app-intents-metadata.outcome }}", summary
+        )
+
 
 
 LIVE_SMOKE_WORKFLOW_PATH = ROOT / ".github/workflows/live-smoke.yml"
