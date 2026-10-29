@@ -395,7 +395,7 @@ there is no single string for the number to agree with. Fixing those is a
 > quoted in earlier revisions was measured on a product built from **unsealed**
 > catalogs and says nothing about this one.
 >
-> **The sweep has since been run (W4-DESIGN-COPY, 2026-10-28, revision `c152fef`).**
+> **The sweep has since been run (W4-DESIGN-COPY, 2026-10-29, revision `f82bc39`).**
 > The record, the screenshots it is based on, a verdict for each manual box and the
 > plain-English strings it found are in `docs/LOCALIZATION-QA-CHECKLIST.md` ("Run
 > record"). That record also explains why `scripts/l10n-pseudo-run.sh` alone does not
