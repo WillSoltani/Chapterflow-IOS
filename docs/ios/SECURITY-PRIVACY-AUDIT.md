@@ -39,9 +39,11 @@ is never hand-edited. The script is idempotent.
   required-reason category the app's own code touches.
   - `CA92.1` — the app reads/writes its own defaults (e.g. last-seen release for
     What's New, reader preferences).
-  - `1C8F.1` — the app **and** the widget/share/action extensions read/write the
-    shared `group.com.chapterflow` App-Group defaults (widget snapshot state,
-    extension outbox). Extensions declare only `1C8F.1`.
+  - `1C8F.1` — the app reads and writes the shared `group.com.chapterflow`
+    defaults. The widget extension only reads them: the widget snapshot,
+    owner-stamped with the writing account's capture fingerprint (an opaque
+    64-hex SHA-256 digest, never the account id). The share and action
+    extensions write their App-Group outbox. Extensions declare only `1C8F.1`.
 - **Not used** (verified by source scan — nothing to declare): file-timestamp
   APIs (only file **size** via `.fileSizeKey` / `attributesOfItem[.size]`, which
   is not a required-reason category), system-boot-time APIs, disk-space APIs,
