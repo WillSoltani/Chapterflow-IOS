@@ -51,6 +51,16 @@
         }
       }
     },
+    "%@ Contact support and we'll sort it out." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Contact support and we'll sort it out."
+          }
+        }
+      }
+    },
     "%@ by %@" : {
       "localizations" : {
         "en" : {
@@ -1190,6 +1200,16 @@
         }
       }
     },
+    "Achievement" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achievement"
+          }
+        }
+      }
+    },
     "Achievement Unlocked" : {
       "localizations" : {
         "en" : {
@@ -1654,6 +1674,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apply this chapter"
+          }
+        }
+      }
+    },
+    "As of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As of %@"
           }
         }
       }
@@ -2600,6 +2630,16 @@
         }
       }
     },
+    "ChapterFlow account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow account"
+          }
+        }
+      }
+    },
     "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted." : {
       "localizations" : {
         "en" : {
@@ -2747,6 +2787,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chapters completed by book chart. %@"
+          }
+        }
+      }
+    },
+    "Check Again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check Again"
           }
         }
       }
@@ -3088,6 +3138,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Confirmation phrase"
+          }
+        }
+      }
+    },
+    "Confirming your purchase" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirming your purchase"
           }
         }
       }
@@ -3501,6 +3561,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't read your downloads"
+          }
+        }
+      }
+    },
+    "Couldn't refresh." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh."
+          }
+        }
+      }
+    },
+    "Couldn't refresh. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh. %@"
           }
         }
       }
@@ -4840,6 +4920,16 @@
         }
       }
     },
+    "Event badge" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Event badge"
+          }
+        }
+      }
+    },
     "Event ended" : {
       "localizations" : {
         "en" : {
@@ -5001,6 +5091,16 @@
         }
       }
     },
+    "Family Sharing isn't supported for ChapterFlow Pro." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Family Sharing isn't supported for ChapterFlow Pro."
+          }
+        }
+      }
+    },
     "Files this capture into the account signed in now." : {
       "localizations" : {
         "en" : {
@@ -5067,6 +5167,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "First ^[%lld chapter](inflect: true) on this device"
+          }
+        }
+      }
+    },
+    "Flow Points" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flow Points"
           }
         }
       }
@@ -5846,6 +5956,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Journey Not Available"
+          }
+        }
+      }
+    },
+    "Journey badge" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Journey badge"
           }
         }
       }
@@ -6812,6 +6932,16 @@
         }
       }
     },
+    "No previous purchase was found for this Apple ID." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No previous purchase was found for this Apple ID."
+          }
+        }
+      }
+    },
     "No reading" : {
       "localizations" : {
         "en" : {
@@ -7060,6 +7190,26 @@
         }
       }
     },
+    "Not saved — you're offline. Your draft is kept; try again when you're connected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved — you're offline. Your draft is kept; try again when you're connected."
+          }
+        }
+      }
+    },
+    "Not saved. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved. %@"
+          }
+        }
+      }
+    },
     "Note" : {
       "comment" : "Noun — a saved notebook note, not the verb 'to note'.",
       "localizations" : {
@@ -7137,6 +7287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nothing is removed from this device until the server confirms the deletion."
+          }
+        }
+      }
+    },
+    "Nothing to restore" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing to restore"
           }
         }
       }
@@ -7991,6 +8151,16 @@
         }
       }
     },
+    "Planning when, where and how you'll act makes it easier to follow through." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planning when, where and how you'll act makes it easier to follow through."
+          }
+        }
+      }
+    },
     "Play" : {
       "localizations" : {
         "en" : {
@@ -8213,6 +8383,16 @@
         }
       }
     },
+    "Purchase found" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purchase found"
+          }
+        }
+      }
+    },
     "Purchase successful. You're now a Pro member." : {
       "localizations" : {
         "en" : {
@@ -8230,6 +8410,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Purchased"
+          }
+        }
+      }
+    },
+    "Purchased. Your balance is now %lld Insight Points." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purchased. Your balance is now %lld Insight Points."
           }
         }
       }
@@ -8402,6 +8592,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quiz streak threshold"
+          }
+        }
+      }
+    },
+    "Reach the required tier to buy this item." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reach the required tier to buy this item."
           }
         }
       }
@@ -9111,16 +9311,6 @@
         }
       }
     },
-    "Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through."
-          }
-        }
-      }
-    },
     "Reset Password" : {
       "localizations" : {
         "en" : {
@@ -9157,6 +9347,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Restore Purchases"
+          }
+        }
+      }
+    },
+    "Restore didn't finish" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore didn't finish"
           }
         }
       }
@@ -10319,6 +10519,16 @@
         }
       }
     },
+    "Something went wrong. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something went wrong. Please try again."
+          }
+        }
+      }
+    },
     "Sooner" : {
       "comment" : "Review grade hint: this grade brings the card back sooner than Good. Never a number of days.",
       "localizations" : {
@@ -11214,6 +11424,26 @@
         }
       }
     },
+    "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet."
+          }
+        }
+      }
+    },
+    "The App Store couldn't restore your purchases." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The App Store couldn't restore your purchases."
+          }
+        }
+      }
+    },
     "The Tiers" : {
       "localizations" : {
         "en" : {
@@ -11376,6 +11606,16 @@
         }
       }
     },
+    "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The shop accepted your purchase, but its reply couldn't be read. Check your balance before buying anything else."
+          }
+        }
+      }
+    },
     "The system still governs the final display, capping prompts to three per year." : {
       "localizations" : {
         "en" : {
@@ -11507,6 +11747,46 @@
         }
       }
     },
+    "This App Store purchase couldn't be linked to your account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This App Store purchase couldn't be linked to your account."
+          }
+        }
+      }
+    },
+    "This App Store purchase couldn't be validated." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This App Store purchase couldn't be validated."
+          }
+        }
+      }
+    },
+    "This App Store purchase is linked to a different ChapterFlow account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This App Store purchase is linked to a different ChapterFlow account."
+          }
+        }
+      }
+    },
+    "This App Store purchase isn't supported by ChapterFlow." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This App Store purchase isn't supported by ChapterFlow."
+          }
+        }
+      }
+    },
     "This Week" : {
       "localizations" : {
         "en" : {
@@ -11625,6 +11905,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This is how your name appears to reading partners."
+          }
+        }
+      }
+    },
+    "This item isn't available anymore." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item isn't available anymore."
           }
         }
       }
@@ -11807,6 +12097,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today's reading: %1$lld of %2$lld minutes"
+          }
+        }
+      }
+    },
+    "Today's reading: %lld of %lld minutes. %lld percent complete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: %1$lld of %2$lld minutes. %3$lld percent complete."
+          }
+        }
+      }
+    },
+    "Today's reading: %lld of %lld minutes. %lld percent complete. Daily goal complete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's reading: %1$lld of %2$lld minutes. %3$lld percent complete. Daily goal complete."
           }
         }
       }
@@ -12328,6 +12638,16 @@
         }
       }
     },
+    "Waiting for approval" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for approval"
+          }
+        }
+      }
+    },
     "Waiting for protected data" : {
       "localizations" : {
         "en" : {
@@ -12410,6 +12730,16 @@
         }
       }
     },
+    "We couldn't confirm the purchase. Check your balance once you're back online before trying again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm the purchase. Check your balance once you're back online before trying again."
+          }
+        }
+      }
+    },
     "We couldn't confirm whether cards are due. Pull to refresh to check." : {
       "localizations" : {
         "en" : {
@@ -12468,6 +12798,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "We couldn't load your subscription details. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "We found a previous purchase, but ChapterFlow couldn't confirm it yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We found a previous purchase, but ChapterFlow couldn't confirm it yet."
           }
         }
       }
@@ -12810,6 +13150,16 @@
         }
       }
     },
+    "You already own this item." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You already own this item."
+          }
+        }
+      }
+    },
     "You and %@ can now see each other's progress." : {
       "localizations" : {
         "en" : {
@@ -12867,6 +13217,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You can't view this profile"
+          }
+        }
+      }
+    },
+    "You don't have enough Insight Points for this item yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You don't have enough Insight Points for this item yet."
           }
         }
       }
@@ -13092,6 +13452,16 @@
         }
       }
     },
+    "Your Pro access comes from your %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Pro access comes from your %@."
+          }
+        }
+      }
+    },
     "Your Q&A history will appear here\nafter you ask a question about a book." : {
       "localizations" : {
         "en" : {
@@ -13276,6 +13646,16 @@
         }
       }
     },
+    "Your purchase needs help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your purchase needs help"
+          }
+        }
+      }
+    },
     "Your question" : {
       "comment" : "AI-processing disclosure list item: the reader's question is sent to the AI processor.",
       "localizations" : {
@@ -13367,6 +13747,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your reflection"
+          }
+        }
+      }
+    },
+    "Your request was sent for approval. Pro unlocks once it's approved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your request was sent for approval. Pro unlocks once it's approved."
           }
         }
       }
@@ -13636,6 +14026,16 @@
         }
       }
     },
+    "admin grant" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "admin grant"
+          }
+        }
+      }
+    },
     "books" : {
       "localizations" : {
         "en" : {
@@ -13756,6 +14156,16 @@
         }
       }
     },
+    "gift" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "gift"
+          }
+        }
+      }
+    },
     "iOS Permission" : {
       "localizations" : {
         "en" : {
@@ -13783,6 +14193,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "isPro"
+          }
+        }
+      }
+    },
+    "license" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "license"
           }
         }
       }
@@ -13865,6 +14285,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "shields held"
+          }
+        }
+      }
+    },
+    "web subscription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "web subscription"
           }
         }
       }

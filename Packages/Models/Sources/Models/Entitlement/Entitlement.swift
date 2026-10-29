@@ -7,11 +7,12 @@ public struct Entitlement: Codable, Sendable {
     /// The subscription tier.
     ///
     /// Server-evolution contract: unrecognised raw values decode to `.unknown(rawValue)`
-    /// instead of throwing. Views should treat `.unknown` the same as `.free`.
+    /// instead of throwing. Views show `.unknown` as an unconfirmed plan, never as
+    /// `.free`, and it never grants Pro (V2-02, OWNER_DECISIONS §H).
     public enum Plan: Sendable, Equatable, Hashable {
         case free
         case pro
-        /// A plan the client does not recognise. Treat as `.free`; never crash.
+        /// A plan the client does not recognise. Shown as unknown, never as Free; never crash.
         case unknown(String)
     }
 

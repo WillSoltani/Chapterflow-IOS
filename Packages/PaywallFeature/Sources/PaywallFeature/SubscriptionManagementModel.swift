@@ -53,7 +53,8 @@ public enum SubscriptionDetailState: Sendable, Equatable {
 
     // MARK: Unknown
     /// The server has not confirmed a plan: before the first answer, or after a
-    /// failed load with no honored cached answer (CL-049, invariant 6). Never
+    /// failed load with no honored cached answer (CL-049, invariant 6), or the
+    /// server named a plan this client does not recognise (V2-02). Never
     /// rendered as Free; the screen offers Retry and shows the load error.
     case unknown
 
@@ -339,7 +340,16 @@ public final class SubscriptionManagementModel {
         entitlement: Entitlement,
         skStatus: SubscriptionStatus
     ) -> SubscriptionDetailState {
-        guard entitlement.plan == .pro else { return .free }
+        switch entitlement.plan {
+        case .free:
+            return .free
+        case .unknown:
+            // V2-02 (OWNER_DECISIONS §H): a plan this client does not recognise is
+            // not confirmed. Never Free, and never Pro.
+            return .unknown
+        case .pro:
+            break
+        }
 
         let source = ProSourceKind(rawSource: entitlement.proSource)
         let periodEnd = parseDate(entitlement.currentPeriodEnd)

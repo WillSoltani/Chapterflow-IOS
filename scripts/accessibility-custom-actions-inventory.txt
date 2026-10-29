@@ -23,6 +23,7 @@ Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swi
 Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierView.swift pull_to_refresh 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift accessibility_action 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift context_menu 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift drag_and_drop 2
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift context_menu 1

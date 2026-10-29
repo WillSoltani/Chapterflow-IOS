@@ -45,7 +45,6 @@ enum AccessibilityLedger {
     static let routed: [AXRoutedDefect] = bookCardSaveControl
         + libraryFilterChips
         + bookDetailDownload
-        + bookCardFocusOrder
         + readerControlChips
 
     // MARK: - Packages/LibraryFeature — BookCardView's save control
@@ -122,36 +121,6 @@ enum AccessibilityLedger {
             """
         ),
     ]
-
-    // MARK: - Packages/LibraryFeature — reading order inside a book card
-
-    /// The save control is laid out at the card's top-right, above the title,
-    /// author and category, and is handed to VoiceOver last. So a VoiceOver user
-    /// swiping through the card is carried back UP the card to reach it.
-    ///
-    /// Recorded rather than judged: whether the fix is an explicit
-    /// `accessibilitySortPriority`, a different layout, or an accepted
-    /// convention is the owning package's call. What the matrix states is only
-    /// what it measured — the order VoiceOver uses is not the order the card is
-    /// read in.
-    private static let bookCardFocusOrder: [AXRoutedDefect] = [
-        ("Discover — Home", "Atomic Habits, by James Clear"),
-        ("Discover — Home", "Deep Work, by Cal Newport"),
-        ("Discover — Library catalog", "Atomic Habits, by James Clear"),
-        ("Discover — Library catalog", "Deep Work, by Cal Newport"),
-    ].map { surface, card in
-        AXRoutedDefect(
-            surface: surface,
-            rule: .focusOrderInversion,
-            element: "label:\(card)",
-            owner: "Packages/LibraryFeature — BookCardView layout order",
-            expectation: """
-            VoiceOver's order matches the card's reading order. The save control \
-            sits above the metadata it is announced after, at both the default \
-            type size and AX5.
-            """
-        )
-    }
 
     // MARK: - Packages/ReaderFeature — the reader's control surface
 

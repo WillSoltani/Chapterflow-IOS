@@ -451,14 +451,16 @@ struct BadgeNamingTests {
         #expect(known.name == "First Chapter")
         #expect(known.category == "Getting Started")
         #expect(known.isEarned)
-        let unknown = try #require(badges.first { $0.badgeId == "journey-habits" })
-        #expect(unknown.name == BadgeItem.genericName)
+        // A journey award the catalog does not know reads as a journey badge,
+        // never "Achievement" and never its raw id (V2-09).
+        let journey = try #require(badges.first { $0.badgeId == "journey-habits" })
+        #expect(journey.name == "Journey badge")
         #expect(badges.allSatisfy { $0.name != $0.badgeId })
 
         // The screen model sees the same names.
         let model = BadgesModel(repository: repo)
         await model.refresh()
-        #expect(model.displayedBadges.map(\.name).sorted() == [BadgeItem.genericName, "First Chapter"].sorted())
+        #expect(model.displayedBadges.map(\.name).sorted() == ["Journey badge", "First Chapter"].sorted())
     }
 
     @Test("a journey or event definition names its own badge")
@@ -470,6 +472,45 @@ struct BadgeNamingTests {
         let legacy = BadgeItem(badgeId: "mystery", name: "mystery", description: "",
                                category: "achievement", isEarned: true, earnedAt: nil, icon: nil)
         #expect(BadgeCatalog.named(legacy).name == BadgeItem.genericName)
+    }
+
+    /// V2-09. `GET /me/badges` returns every award, journey and event awards
+    /// included (`me/badges/route.ts:29-35`, `journey-repo.ts:218-225`), but
+    /// only `{badgeId, earnedAt, tier?}`, and no production read loads the
+    /// journey or event definitions that would name them. So a badge the catalog
+    /// does not know is labelled by its class: the backend content ids carry a
+    /// `journey-` (`content/journeys/journeys.json`, e.g. `journey-habit-builder`)
+    /// or `event-` (`content/events/events.json`, e.g. `event-spring-clarity-2026`)
+    /// prefix. Any other unnamed badge gets the generic label. Never the raw id,
+    /// and never a specific name the app has not been given.
+    @Test("an unnamed journey or event badge carries its class label; any other unnamed badge the generic one")
+    func unnamedBadgesCarryALocalizedClassLabel() {
+        func award(_ id: String, name: String = BadgeItem.genericName) -> BadgeItem {
+            BadgeItem(badgeId: id, name: name, description: "", category: "achievement",
+                      isEarned: true, earnedAt: nil, icon: nil)
+        }
+        let journey = BadgeCatalog.named(award("journey-habit-builder"))
+        let event = BadgeCatalog.named(award("event-spring-clarity-2026"))
+        let other = BadgeCatalog.named(award("mystery-award"))
+        #expect(journey.name == "Journey badge")
+        #expect(event.name == "Event badge")
+        #expect(other.name == "Achievement")
+        // Old cached rows that carried the raw id as their name get the same labels.
+        #expect(BadgeCatalog.named(award("journey-x", name: "journey-x")).name == "Journey badge")
+        #expect(BadgeCatalog.named(award("event-y", name: "event-y")).name == "Event badge")
+        // Only the content prefix counts: a bare word or an id that merely
+        // contains it is not a journey or event badge.
+        #expect(BadgeCatalog.named(award("journey")).name == "Achievement")
+        #expect(BadgeCatalog.named(award("my-journey-badge")).name == "Achievement")
+        // A name the app was given still wins over the class label, and the
+        // catalog still wins over everything.
+        #expect(BadgeCatalog.named(award("journey-habit-builder", name: "Habit Builder")).name == "Habit Builder")
+        #expect(BadgeCatalog.named(award("event-z"), definitionNames: ["event-z": "Spring Clarity"]).name
+            == "Spring Clarity")
+        #expect(BadgeCatalog.named(award("first-chapter")).name == "First Chapter")
+        for badge in [journey, event, other] {
+            #expect(badge.name != badge.badgeId)
+        }
     }
 
     @Test("a badges body with no awards key is a failure through the repository, not an empty list")

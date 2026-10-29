@@ -46,7 +46,8 @@ private struct EntitlementServiceTasks: Sendable {
 /// not "free": surfaces show "couldn't confirm your plan" with Retry for it.
 public enum EntitlementPlanAuthority: Sendable, Equatable {
     /// No honored server answer: before the first answer, after failed loads with
-    /// nothing cached, after the lease expired, or the session stopped.
+    /// nothing cached, after the lease expired, or the session stopped. Also an
+    /// honored answer whose plan this client does not recognise (V2-02).
     case unknown
     /// The server said FREE. `remainingFreeStarts` is the server's count.
     case free(remainingFreeStarts: Int)
@@ -520,15 +521,17 @@ public final class EntitlementService {
     }
 
     /// The plan authority for an honored server entitlement (`nil`: none honored).
-    /// A plan this client does not recognise is displayed as FREE, the documented
-    /// `Entitlement.Plan.unknown` contract (and never grants Pro).
+    /// A plan this client does not recognise is ``EntitlementPlanAuthority/unknown``,
+    /// never Free (V2-02, OWNER_DECISIONS §H), and never grants Pro.
     nonisolated static func planAuthority(for honored: Entitlement?) -> EntitlementPlanAuthority {
         guard let honored else { return .unknown }
         switch honored.plan {
         case .pro:
             return .pro(isActive: honored.proStatus == "active")
-        case .free, .unknown:
+        case .free:
             return .free(remainingFreeStarts: honored.remainingFreeStarts)
+        case .unknown:
+            return .unknown
         }
     }
 }

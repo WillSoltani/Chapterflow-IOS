@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import ReaderFeature
 
@@ -541,8 +542,8 @@ struct ReaderEndGutterTests {
         #expect(ReaderEndGutter.isLastRowOfTheReadingColumn(index: 23, blockCount: 25, reportsPosition: true) == false)
     }
 
-    /// A paginated page, a preview and `ReaderContentView` report no position and
-    /// must not grow a screen of blank space at the end of every page.
+    /// A paginated page and a preview build `ReaderBlockListView` with no position
+    /// report, and must not grow a screen of blank space at the end of every page.
     @Test("a list that reports no position gets no gutter on any row")
     func listsThatReportNoPositionGetNoGutter() {
         for index in 0..<4 {
@@ -559,5 +560,38 @@ struct ReaderEndGutterTests {
     @Test("an empty chapter has no last row to put a gutter under")
     func emptyChapterHasNoGutterRow() {
         #expect(ReaderEndGutter.isLastRowOfTheReadingColumn(index: 0, blockCount: 0, reportsPosition: true) == false)
+    }
+}
+
+// MARK: - The chapter-end Ask copy (V3-12)
+
+/// Render-guard pattern (`ReaderRenderGuardTests`): the panel renders off-screen
+/// and its Ask copy is read from the view tree it builds. The reader's Ask carries
+/// the chapter (INT-W3 `0669f5c`, `ReadingFlowWiring.presentAsk`); the panel keeps
+/// its book-level copy, and this pin makes any change to it deliberate.
+extension ReaderEndGutterTests {
+    @MainActor
+    @Test("the chapter-end Ask ships \"Ask the book\", spoken as \"Ask a question about this book\"")
+    func chapterEndAskCopyIsPinned() {
+        func panel(_ onAsk: (() -> Void)?) -> ChapterEndCTA {
+            ChapterEndCTA(chapterTitle: "Atomic Habits", onTakeQuiz: {}, onListen: {}, onAsk: onAsk, onReflect: {})
+        }
+        func strings(_ value: Any, _ depth: Int = 0) -> [String] {
+            if let text = value as? String { return [text] }
+            return depth < 64 ? Mirror(reflecting: value).children.flatMap { strings($0.value, depth + 1) } : []
+        }
+        for (scheme, type) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .accessibility5)] {
+            let renderer = ImageRenderer(content: panel({}).environment(\.colorScheme, scheme)
+                .environment(\.dynamicTypeSize, type).frame(width: 320, height: 568))
+#if canImport(AppKit)
+            #expect(renderer.nsImage != nil, "\(scheme) \(type)")
+#else
+            #expect(renderer.uiImage != nil, "\(scheme) \(type)")
+#endif
+        }
+        let withAsk = strings(panel({}).body), withoutAsk = strings(panel(nil).body)
+        #expect(withoutAsk.contains("Listen") && withoutAsk.contains("Reflect"), "walk misses the actions: \(withoutAsk)")
+        #expect(withAsk.contains("Ask the book") && withAsk.contains("Ask a question about this book"), "\(withAsk)")
+        #expect(!withoutAsk.contains("Ask the book"), "no Ask copy without an Ask action")
     }
 }

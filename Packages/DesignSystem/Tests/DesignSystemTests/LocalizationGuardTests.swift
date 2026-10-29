@@ -429,7 +429,6 @@ extension LocalizationGuardTests {
         // Interpolated accessibility labels: merging also changes the extracted
         // specifier shape, so these need the extraction build to land together
         // with the source change.
-        "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/Charts/WeeklyGoalChart.swift": 1,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView+Support.swift": 1,
         // Moved file with the product row when W2-PAYWALL split `PaywallView.swift`.

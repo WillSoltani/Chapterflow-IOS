@@ -9,6 +9,17 @@ import DesignSystem
 /// bookmark and the context-menu save call `onSave` (``bookmarkAction``) and
 /// never open the book. Pass `nil` for `onSave` to hide the bookmark affordance.
 ///
+/// Open and save are SIBLING controls, in reading order: the open element
+/// (cover, title, author, progress or category) first, then the save control,
+/// stacked over the trailing place the row keeps for it. A save `Button` nested
+/// inside the open `Button`'s label was not its own element in that order, so
+/// VoiceOver met it out of order. The open element also carries a named
+/// accessibility action (``saveActionTitle``) that calls the same `onSave`, so
+/// a VoiceOver user can save from the card without leaving it
+/// (NL-codex-reconcile-10). The two sit in one accessibility container that
+/// the card's label announces, so the save control is still found, and
+/// reported, as the bookmark in that card.
+///
 /// The card's context menu is the only one its rows carry: a second
 /// `.contextMenu` on a `List` row replaces this one (measured on the Library
 /// catalog, where it offered a "Start Reading" that only opened Book Detail).
@@ -23,6 +34,9 @@ public struct BookCardView: View {
     let isSaved: Bool
     let onSave: (() -> Void)?
     let onTap: (() -> Void)?
+    /// The save control's label and the open element's named action, decided
+    /// once from the inputs (``saveActionTitle(isSaved:offersSave:)``).
+    let saveActionTitle: LocalizedStringResource?
 
     public init(
         book: BookCatalogItem,
@@ -36,55 +50,84 @@ public struct BookCardView: View {
         self.isSaved = isSaved
         self.onSave = onSave
         self.onTap = onTap
+        self.saveActionTitle = Self.saveActionTitle(isSaved: isSaved, offersSave: onSave != nil)
     }
 
     public var body: some View {
-        Button(action: openBook) {
-            HStack(spacing: .cfSpacing12) {
-                BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
+        ZStack(alignment: .trailing) {
+            Button(action: openBook) {
+                HStack(spacing: .cfSpacing12) {
+                    BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 56)
 
-                VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text(book.title)
-                        .font(.cfHeadline)
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(2)
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        Text(book.title)
+                            .font(.cfHeadline)
+                            .foregroundStyle(Color.cfLabel)
+                            .lineLimit(2)
 
-                    Text(book.author)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                        .lineLimit(1)
+                        Text(book.author)
+                            .font(.cfSubheadline)
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                            .lineLimit(1)
 
-                    if let p = progress {
-                        progressRow(p)
-                    } else {
-                        categoryRow
+                        if let p = progress {
+                            progressRow(p)
+                        } else {
+                            categoryRow
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    // Holds the bookmark's place in the row, so the layout is the
+                    // one it was when the bookmark sat here, and the card's frame
+                    // still contains the bookmark stacked on top of it.
+                    // Hidden views draw nothing and are not accessibility elements.
+                    if bookmarkAction != nil {
+                        bookmarkGlyph.hidden()
                     }
                 }
-
-                Spacer(minLength: 0)
-
-                if let bookmarkAction {
-                    Button(action: bookmarkAction) {
-                        Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                            .foregroundStyle(isSaved ? Color.cfAccent : Color.cfTertiaryLabel)
-                            .font(.body)
+                .padding(.vertical, .cfSpacing8)
+                // The whole card opens the book, including the `Spacer` between the
+                // text and the bookmark. A `.plain` button hit-tests only what its
+                // label draws, and a `.contentShape` applied OUTSIDE the button does
+                // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
+                // the middle of the card is that empty run, so a tap there did
+                // nothing while the cover and the title still opened the book.
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityActions {
+                if let saveActionTitle, let bookmarkAction {
+                    Button {
+                        bookmarkAction()
+                    } label: {
+                        Text(saveActionTitle)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isSaved ? "Remove from saved" : "Save book")
                 }
             }
-            .padding(.vertical, .cfSpacing8)
-            // The whole card opens the book, including the `Spacer` between the
-            // text and the bookmark. A `.plain` button hit-tests only what its
-            // label draws, and a `.contentShape` applied OUTSIDE the button does
-            // not widen that: at 440 pt (iPhone 17 Pro Max) and on every iPad
-            // the middle of the card is that empty run, so a tap there did
-            // nothing while the cover and the title still opened the book.
-            // The nested bookmark stays its own, deeper hit target.
-            .contentShape(Rectangle())
+
+            // The save control is the open control's sibling, never part of its
+            // label: stacked over the place the row keeps for it, so a tap on
+            // the glyph saves and a tap anywhere else on the card opens the
+            // book, and VoiceOver meets it after the card's title, author and
+            // progress. It is `.borderless`, not `.plain`: as a `.plain` button
+            // stacked over the open control in a List row, a tap on the glyph
+            // opened Book Detail on iPad Pro 13-inch (M5)
+            // (IPadContextJourneyTests.testTappingACatalogCardOpensBookDetail).
+            // Its label is the glyph, so its hit region is still the glyph's
+            // (sizing it to 44 pt is CL-133, W7-A11Y-DESIGN), and its colour is
+            // its own foreground style, not the tint. Its identifier is still
+            // the symbol's, `bookmark`, which the UI tests query.
+            if let bookmarkAction, let saveActionTitle {
+                Button(action: bookmarkAction) {
+                    bookmarkGlyph
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(saveActionTitle))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
         .contextMenu {
             contextMenuItems
         } preview: {
@@ -100,6 +143,16 @@ public struct BookCardView: View {
             onSave()
             return true
         }
+        // The card is one accessibility CONTAINER announced by the card's own
+        // label, around the two sibling controls, which stay its two elements
+        // in reading order. Outermost, so the context menu, drag and drop sit
+        // on the stack exactly as they did. Without it the save control has no
+        // labelled ancestor once it stopped being nested in the open control,
+        // so the accessibility matrix keyed it by tree path instead of
+        // `id:bookmark in "<card label>"`, and its routed undersized-target rows
+        // (CL-133, `AccessibilityLedger.bookCardSaveControl`) read as stale.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityLabel)
     }
 
     // MARK: - Actions
@@ -117,7 +170,22 @@ public struct BookCardView: View {
         onSave
     }
 
+    /// What the save control is called, and the name of the open element's
+    /// Save action: "Save book" or "Remove from saved", following `isSaved`.
+    /// `nil` when the presenting screen offered no save, so there is neither a
+    /// control nor an action rather than one that does nothing.
+    static func saveActionTitle(isSaved: Bool, offersSave: Bool) -> LocalizedStringResource? {
+        guard offersSave else { return nil }
+        return isSaved ? "Remove from saved" : "Save book"
+    }
+
     // MARK: - Subviews
+
+    private var bookmarkGlyph: some View {
+        Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+            .foregroundStyle(isSaved ? Color.cfAccent : Color.cfTertiaryLabel)
+            .font(.body)
+    }
 
     /// What the progress row says. Over a known total: "x of y ch." and its
     /// ring, exactly as before. Over an unknown one (the deployed progress rows

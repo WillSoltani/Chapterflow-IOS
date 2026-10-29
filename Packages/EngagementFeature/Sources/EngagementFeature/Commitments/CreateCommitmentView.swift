@@ -144,7 +144,7 @@ public struct CreateCommitmentView: View {
                         .font(.cfHeadline)
                         .foregroundStyle(Color.cfLabel)
                 }
-                Text("Research shows specifying *when*, *where*, and *how* you'll act doubles follow-through.")
+                Text("Planning when, where and how you'll act makes it easier to follow through.")
                     .font(.cfFootnote)
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
@@ -177,11 +177,11 @@ public struct CreateCommitmentView: View {
         case .saved:
             dismiss()
         case .notSavedOffline:
-            errorMessage = "Not saved — you're offline. Your draft is kept; try again when you're connected."
+            errorMessage = String(localized: "Not saved — you're offline. Your draft is kept; try again when you're connected.")
         case .refused(let refusal):
             errorMessage = refusal.message
         case .failed(let message):
-            errorMessage = "Not saved. \(message)"
+            errorMessage = String(localized: "Not saved. \(message)")
         }
     }
 }

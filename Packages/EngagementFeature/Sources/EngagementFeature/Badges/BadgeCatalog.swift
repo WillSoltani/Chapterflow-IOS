@@ -17,8 +17,9 @@ import Models
 ///
 /// `GET /book/me/badges` sends only `{badgeId, earnedAt, tier?}` per award, so
 /// a name has to come from somewhere else: this catalog, or the journey/event
-/// definition that awarded the badge. A badge neither names gets
-/// ``BadgeItem/genericName``, never its raw `badgeId` (CR1-contract-decode-exhaustive-19).
+/// definition that awarded the badge. A badge neither names gets a localized
+/// class label (``unnamedLabel(for:)``), never its raw `badgeId`
+/// (CR1-contract-decode-exhaustive-19, V2-09).
 /// The catalog states no progress or target: the server sends none.
 public enum BadgeCatalog {
 
@@ -35,10 +36,10 @@ public enum BadgeCatalog {
     /// The catalog entry for `badgeId`, or `nil` for an id it does not know.
     public static func entry(for badgeId: String) -> Entry? { byId[badgeId] }
 
-    /// `badge` named for display: catalog entries win; otherwise the name the
-    /// body carried (for example a journey or event badge `{badgeId, name}`)
-    /// or a name from `definitionNames` (journey/event definitions loaded
-    /// elsewhere); otherwise ``BadgeItem/genericName``. Never the raw id.
+    /// `badge` named for display: catalog entries win; otherwise a name from
+    /// `definitionNames` (journey/event definitions loaded elsewhere) or the name
+    /// the body carried (for example a journey or event badge `{badgeId, name}`);
+    /// otherwise its localized class label, ``unnamedLabel(for:)``. Never the raw id.
     public static func named(_ badge: BadgeItem, definitionNames: [String: String] = [:]) -> BadgeItem {
         if let entry = byId[badge.badgeId] {
             return BadgeItem(
@@ -54,7 +55,7 @@ public enum BadgeCatalog {
         let carried = badge.name == badge.badgeId ? nil : badge.name
         let name = definitionNames[badge.badgeId]
             ?? carried.flatMap { $0 == BadgeItem.genericName ? nil : $0 }
-            ?? BadgeItem.genericName
+            ?? unnamedLabel(for: badge.badgeId)
         return BadgeItem(
             badgeId: badge.badgeId,
             name: name,
@@ -64,6 +65,18 @@ public enum BadgeCatalog {
             earnedAt: badge.earnedAt,
             icon: badge.icon
         )
+    }
+
+    /// The label for a badge nothing names (V2-09). `GET /me/badges` returns
+    /// journey and event awards too (`me/badges/route.ts:29-35`), and their ids
+    /// carry the backend content prefix (`content/journeys/journeys.json`
+    /// `journey-…`, `content/events/events.json` `event-…`), so the class is
+    /// known even when the name is not. Never a specific name the app was not
+    /// given; any other id gets the generic label.
+    static func unnamedLabel(for badgeId: String) -> String {
+        if badgeId.hasPrefix("journey-") { return String(localized: "Journey badge") }
+        if badgeId.hasPrefix("event-") { return String(localized: "Event badge") }
+        return String(localized: "Achievement")
     }
 
     /// The SF Symbol for a catalog badge, or `nil` when the id is not in it.

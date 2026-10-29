@@ -109,9 +109,9 @@ public struct PaywallNotice: Sendable, Equatable, Identifiable {
 
         public var title: String {
             switch self {
-            case .checkAgain: return "Check Again"
-            case .retryRestore: return "Try Again"
-            case .contactSupport: return "Contact Support"
+            case .checkAgain: return String(localized: "Check Again")
+            case .retryRestore: return String(localized: "Try Again")
+            case .contactSupport: return String(localized: "Contact Support")
             }
         }
     }
@@ -140,44 +140,44 @@ public struct PaywallNotice: Sendable, Equatable, Identifiable {
         case .pendingApproval:
             return PaywallNotice(
                 kind: kind, tone: .warning,
-                title: "Waiting for approval",
-                message: "Your request was sent for approval. Pro unlocks once it's approved.",
+                title: String(localized: "Waiting for approval"),
+                message: String(localized: "Your request was sent for approval. Pro unlocks once it's approved."),
                 action: nil
             )
         case .purchaseNotConfirmed:
             return PaywallNotice(
                 kind: kind, tone: .warning,
-                title: "Confirming your purchase",
-                message: "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet.",
+                title: String(localized: "Confirming your purchase"),
+                message: String(localized: "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet."),
                 action: .checkAgain
             )
         case .restoreNothingFound:
             return PaywallNotice(
                 kind: kind, tone: .warning,
-                title: "Nothing to restore",
-                message: "No previous purchase was found for this Apple ID.",
+                title: String(localized: "Nothing to restore"),
+                message: String(localized: "No previous purchase was found for this Apple ID."),
                 action: nil
             )
         case .restoreNotConfirmed:
             return PaywallNotice(
                 kind: kind, tone: .warning,
-                title: "Purchase found",
-                message: "We found a previous purchase, but ChapterFlow couldn't confirm it yet.",
+                title: String(localized: "Purchase found"),
+                message: String(localized: "We found a previous purchase, but ChapterFlow couldn't confirm it yet."),
                 action: .retryRestore
             )
         case .restoreFailed:
-            let suffix = detail.map { " \($0)" } ?? ""
+            let base = String(localized: "The App Store couldn't restore your purchases.")
             return PaywallNotice(
                 kind: kind, tone: .danger,
-                title: "Restore didn't finish",
-                message: "The App Store couldn't restore your purchases.\(suffix)",
+                title: String(localized: "Restore didn't finish"),
+                message: detail.map { "\(base) \($0)" } ?? base,
                 action: .retryRestore
             )
         case .needsHelp(let reason):
             return PaywallNotice(
                 kind: kind, tone: .danger,
-                title: "Your purchase needs help",
-                message: "\(reason.userFacingSummary) Contact support and we'll sort it out.",
+                title: String(localized: "Your purchase needs help"),
+                message: String(localized: "\(reason.userFacingSummary) Contact support and we'll sort it out."),
                 action: .contactSupport(ChapterFlowWebLinks.support)
             )
         }
