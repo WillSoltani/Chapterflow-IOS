@@ -449,6 +449,11 @@ jobs:
     if: ${{ needs.plan.outputs.run_package_tests == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
+    # CL-178 / OD-28: code coverage is reported, never gated. It is on for the
+    # nightly schedule and for full/benchmark dispatches; pull requests, pushes
+    # and the merge queue run the plain lane.
+    env:
+      PACKAGE_COVERAGE: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'full' || inputs.mode == 'benchmark'))) && 'true' || 'false' }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -484,12 +489,60 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/ci/run_package_shard.py \
-            --packages-json "$PACKAGES_JSON" \
-            --scratch-path "$RUNNER_TEMP/spm-${SHARD}" \
-            --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}" \
-            --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
+          args=(
+            --packages-json "$PACKAGES_JSON"
+            --scratch-path "$RUNNER_TEMP/spm-${SHARD}"
+            --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}"
+            --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json"
             --shard "$SHARD"
+            --budget-seconds 2700
+          )
+          if [[ "$PACKAGE_COVERAGE" == true ]]; then
+            args+=(--enable-code-coverage --coverage-dir "$RUNNER_TEMP/package-coverage-${SHARD}")
+          fi
+          python3 scripts/ci/run_package_shard.py "${args[@]}"
+
+      # Every package in scripts/ci/package-graph.json gets a row; a package
+      # outside this shard reads "not measured: not in this shard". A missing or
+      # empty codecov JSON fails this step, never the package step.
+      - name: Write package coverage report
+        id: coverage-report
+        if: ${{ always() && env.PACKAGE_COVERAGE == 'true' && (steps.packages.outcome == 'success' || steps.packages.outcome == 'failure') }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/package-coverage-report-${SHARD}.md"
+          status=0
+          python3 scripts/ci/coverage_report.py \
+            --metrics "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
+            --coverage-dir "$RUNNER_TEMP/package-coverage-${SHARD}" \
+            --markdown-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.md" \
+            --json-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.json" || status=$?
+          if [[ -s "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The upload below runs only after this step succeeds, so it can never
+          # upload an empty or missing report.
+          for output in "$report" "$RUNNER_TEMP/package-coverage-report-${SHARD}.json"; do
+            if [[ ! -s "$output" ]]; then
+              echo "::error::coverage report output missing or empty: $output"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Upload package coverage report
+        if: ${{ always() && steps.coverage-report.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-coverage-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.md
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Measure source cache
         id: cache-size
@@ -583,6 +636,9 @@ jobs:
             ${{ runner.temp }}/package-logs-${{ matrix.shard }}
             ${{ runner.temp }}/package-metrics-${{ matrix.shard }}.json
             ${{ runner.temp }}/package-diagnostic-${{ matrix.shard }}.txt
+            ${{ runner.temp }}/package-coverage-${{ matrix.shard }}
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.md
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 5
 
@@ -1052,6 +1108,26 @@ jobs:
           fi
           echo "All ${#bundles[@]} bundles carry en.lproj/Localizable.strings"
 
+      # V2-20: the StoreKit configuration is for manual local testing only. The
+      # static check pins the product ids and that no scheme, test plan or app
+      # folder carries a .storekit file; bundle mode refuses an unbuilt bundle
+      # (no Info.plist or no executable) and any .storekit inside the built app.
+      - name: Check StoreKit configuration placement
+        id: storekit-static
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/storekit-config-guard.sh
+
+      - name: Check the Release app bundle ships no StoreKit configuration
+        id: storekit-bundle
+        shell: bash
+        env:
+          APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos/ChapterFlow.app
+        run: |
+          set -euo pipefail
+          scripts/storekit-config-guard.sh "$APP_BUNDLE"
+
       - name: Summarize Release build
         if: ${{ always() }}
         env:
@@ -1059,6 +1135,8 @@ jobs:
           RELEASE_BUILD_OUTCOME: ${{ steps.release-build.outcome }}
           RELEASE_BUILD_SECONDS: ${{ steps.release-build.outputs.duration }}
           SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          STOREKIT_BUNDLE_OUTCOME: ${{ steps.storekit-bundle.outcome }}
+          STOREKIT_STATIC_OUTCOME: ${{ steps.storekit-static.outcome }}
           STRING_TABLES_OUTCOME: ${{ steps.string-tables.outcome }}
         shell: bash
         run: |
@@ -1079,10 +1157,19 @@ jobs:
             failure_category=string-tables
           elif [[ "$STRING_TABLES_OUTCOME" == cancelled ]]; then
             failure_category=string-tables-cancelled
+          elif [[ "$STOREKIT_STATIC_OUTCOME" == failure ]]; then
+            failure_category=storekit-static
+          elif [[ "$STOREKIT_STATIC_OUTCOME" == cancelled ]]; then
+            failure_category=storekit-static-cancelled
+          elif [[ "$STOREKIT_BUNDLE_OUTCOME" == failure ]]; then
+            failure_category=storekit-bundle
+          elif [[ "$STOREKIT_BUNDLE_OUTCOME" == cancelled ]]; then
+            failure_category=storekit-bundle-cancelled
           fi
-          printf 'failure_category=%s\ncheckout=%s\nsetup=%s\nrelease_build=%s\nstring_tables=%s\n' \
+          printf 'failure_category=%s\ncheckout=%s\nsetup=%s\nrelease_build=%s\nstring_tables=%s\nstorekit_static=%s\nstorekit_bundle=%s\n' \
             "$failure_category" "$CHECKOUT_OUTCOME" "$SETUP_OUTCOME" \
             "$RELEASE_BUILD_OUTCOME" "$STRING_TABLES_OUTCOME" \
+            "$STOREKIT_STATIC_OUTCOME" "$STOREKIT_BUNDLE_OUTCOME" \
             > "$RUNNER_TEMP/release-diagnostic.txt"
           {
             echo "### Release build"
@@ -1090,6 +1177,7 @@ jobs:
             echo "- Build duration: ${RELEASE_BUILD_SECONDS:-not-run}s"
             echo "- Release build: ${RELEASE_BUILD_OUTCOME}"
             echo "- English string tables (app + 4 extensions): ${STRING_TABLES_OUTCOME}"
+            echo "- StoreKit configuration guard (static / Release bundle): ${STOREKIT_STATIC_OUTCOME} / ${STOREKIT_BUNDLE_OUTCOME}"
             echo "- Failure category: ${failure_category}"
             echo "- Failure artifact on failure: release-build-${{ github.run_id }}-${{ github.run_attempt }}"
           } >> "$GITHUB_STEP_SUMMARY"

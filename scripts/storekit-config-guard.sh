@@ -24,12 +24,14 @@
 #     4. No shared scheme (*.xcscheme) and no *.xctestplan mentions a .storekit file,
 #        which is what keeps the "wired to no scheme" sentence above true.
 #   One or more paths to built bundles (*.app):
-#     each path must be an existing directory; the whole tree under it (its PlugIns,
-#     Extensions, Watch and any nested bundle included) must contain no *.storekit
-#     file. A missing path fails: an unbuilt bundle is unknown, not clean.
+#     each path must be a built bundle: a directory with an Info.plist and the
+#     non-empty executable its CFBundleExecutable names. The whole tree under it (its
+#     PlugIns, Extensions, Watch and any nested bundle included) must contain no
+#     *.storekit file. A missing path, an empty directory or a bundle without its
+#     executable fails, naming what is missing: an unbuilt bundle is unknown, not clean.
 #
-#   This script is not yet wired into CI (follow-up for W7-CI-QUALITY: run it with
-#   the Release build products after the Release build).
+#   Wired into CI: the Release Build job of .github/workflows/pr-v2.yml runs the
+#   no-argument check and then bundle mode on Release-iphoneos/ChapterFlow.app.
 #
 # Exit status: 0 = every check passed; 1 = a check failed; 2 = usage or a missing input.
 #
@@ -45,6 +47,30 @@ if [[ $# -gt 0 ]]; then
   for bundle in "$@"; do
     if [[ ! -d "$bundle" ]]; then
       echo "✗ bundle not found (unknown, not clean): $bundle" >&2
+      status=2
+      continue
+    fi
+    # A built bundle has an Info.plist and the executable it names; an empty or
+    # half-built directory is unknown, not clean (V2-20).
+    if [[ ! -f "$bundle/Info.plist" ]]; then
+      echo "✗ not a built bundle (unknown, not clean): missing Info.plist $bundle/Info.plist" >&2
+      status=2
+      continue
+    fi
+    executable="$(python3 -c 'import plistlib, sys
+try:
+    with open(sys.argv[1], "rb") as stream:
+        value = plistlib.load(stream).get("CFBundleExecutable")
+except Exception:
+    value = None
+print(value if isinstance(value, str) else "")' "$bundle/Info.plist")"
+    if [[ -z "$executable" || "$executable" == */* ]]; then
+      echo "✗ not a built bundle (unknown, not clean): Info.plist names no CFBundleExecutable in $bundle/Info.plist" >&2
+      status=2
+      continue
+    fi
+    if [[ ! -f "$bundle/$executable" || ! -s "$bundle/$executable" ]]; then
+      echo "✗ not a built bundle (unknown, not clean): missing executable $bundle/$executable (CFBundleExecutable in $bundle/Info.plist)" >&2
       status=2
       continue
     fi

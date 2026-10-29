@@ -615,9 +615,9 @@ runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
 | Plan | Every run, including docs-only plans; required | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`, `scripts/ci/check_repository.py`, `scripts/concurrency-ratchet.sh`, `scripts/design-lint.sh`, `scripts/accessibility-custom-actions.sh` |
 | Native Contract Semantics | The plan sets `run_contract_semantics`: every force-full plan (push to `main`, merge queue, schedule, `full`/`benchmark`/`clean` dispatch, the `ci-full` label, or a change that forces a full plan, such as an `AGENTS.md` edit), and any change to Swift source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or to the verifier or its policy file; required | `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`, whose output must be the exact pass line, then the pinned inventory counts (83 operations / 92 producers / 29 matrix rows / 92 relations) and the verifier's policy digest. **Fails at this revision; see below.** |
 | Lint | The plan sets `run_lint`: every force-full plan and any change to a `.swift` file; required | Pinned, checksum-verified SwiftLint `swiftlint lint --strict --no-cache` over the whole checkout |
-| Packages (sharded) | The plan selects package tests; required | `swift test` for each selected package under `Packages/` |
+| Packages (sharded) | The plan selects package tests; required | `scripts/ci/run_package_shard.py`: `swift test` for each selected package under `Packages/`, each under a per-package bound. On the nightly schedule and on `full`/`benchmark` dispatches only, `--enable-code-coverage` too, then `scripts/ci/coverage_report.py` writes an informational coverage report (step summary and artifact; one row per package, measured or `not measured: <reason>`; no threshold; that step fails only on a missing, empty or unusable codecov JSON) |
 | App & UI | The plan sets `run_app_build` or `run_ui_tests`; required | Debug app build and the selected XCUITests; with `run_app_build` also `scripts/verify-wp-dev-01-compile-boundaries.sh` and the `SharedExtensionKit` suite |
-| Release Build | The plan sets `run_app_build` (always on push, schedule, merge-queue and `full`/`benchmark`/`clean` runs); required | `xcodebuild build -configuration Release -destination 'generic/platform=iOS'` with signing off and the committed `Secrets.example.xcconfig` values (no secret), then a check that `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and in the `ChapterflowWidgets`, `NotificationContent`, `ShareExtension` and `ActionExtension` extensions (`NotificationService` has no catalog by design) |
+| Release Build | The plan sets `run_app_build` (always on push, schedule, merge-queue and `full`/`benchmark`/`clean` runs); required | `xcodebuild build -configuration Release -destination 'generic/platform=iOS'` with signing off and the committed `Secrets.example.xcconfig` values (no secret), then a check that `en.lproj/Localizable.strings` exists and is non-empty in `ChapterFlow.app` and in the `ChapterflowWidgets`, `NotificationContent`, `ShareExtension` and `ActionExtension` extensions (`NotificationService` has no catalog by design), then `scripts/storekit-config-guard.sh` with no arguments and on the built Release-iphoneos `ChapterFlow.app` (which must have its Info.plist and executable) |
 | Scheduled Guards | Nightly schedule and manual `full` dispatch only, never on a pull request; required on those runs | `scripts/perf-budget.sh`, `scripts/l10n-verify.sh` (which runs `scripts/l10n-extract.sh`), `scripts/xcui-concurrency-ratchet.sh`, `scripts/release-package-warnings.sh` |
 | CI / Required (job `required`) | Every run (`if: ${{ always() }}`), after every job above | `scripts/ci/required_gate.py`: re-plans from the event and fails unless every job the plan selected succeeded and every job it did not select was skipped. This is the one status check branch protection requires |
 
@@ -673,6 +673,15 @@ owner for routing to W7-CI-QUALITY). The three `scripts/contracts/test_*.py` ste
 `if: ${{ !cancelled() }}`, so each runs whatever the others did; the steps after them
 (`scripts/refresh-fixtures.sh --check` and the Models, Networking and SocialFeature suites) keep the
 default condition and are skipped while a canary module fails.
+
+`.github/workflows/live-smoke.yml` (**Live Smoke — Manual**) runs on manual dispatch only. It is not a
+pull-request gate and not part of `CI — Required` (no job needs it), and GitHub has not run it (OD-02). It
+writes the OD-03 repository secrets (`API_BASE_URL`, `COGNITO_REGION`, `COGNITO_USER_POOL_ID`,
+`COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`, `SK_MONTHLY_PRODUCT_ID`, `SK_ANNUAL_PRODUCT_ID`) to a runner-temp
+xcconfig that it deletes, fails naming any missing secret, and runs `scripts/ci/live_smoke.sh`, the only
+way to run `ChapterFlowUITests/SmokeLaneTests` against the real API: it refuses template values and any
+`API_BASE_URL` other than `https://app.chapterflow.ca/app/api` before building, and fails unless both
+smoke tests executed and passed with 0 skipped (`docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md` §11.2).
 
 Every other `scripts/*.sh` is manual-only and listed, with its reason and owner, in
 `scripts/ci/guard-inventory.json`: `ipad-ui-lane.sh` and `accessibility-matrix.sh` (CL-071,

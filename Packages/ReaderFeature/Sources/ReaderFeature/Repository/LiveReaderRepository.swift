@@ -563,7 +563,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         let ticket = try workPermit.begin()
         let rows: ReaderProgressRows = try await client.sendBypassingCache(Endpoints.getProgressOverview())
         try workPermit.validate(ticket)
-        return rows.books.first { $0.bookId == bookId }?.progress
+        return try rows.progress(for: bookId)
     }
 
     // MARK: - Position persistence

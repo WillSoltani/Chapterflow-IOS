@@ -288,7 +288,6 @@ struct DiagnosticEmissionInventoryTests {
     }
 }
 
-
 // MARK: - The census exclusion above is only valid while this holds
 
 extension DiagnosticEmissionInventoryTests {

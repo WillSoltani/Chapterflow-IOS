@@ -751,5 +751,200 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertNotIn("NotificationService", script)
 
 
+    def test_release_job_runs_the_storekit_guard_in_both_modes(self) -> None:
+        # V2-20: scripts/storekit-config-guard.sh runs after the Release build,
+        # once with no arguments (the static check) and once on the built
+        # Release-iphoneos ChapterFlow.app (bundle mode).
+        job = job_block("release-build", "scheduled-guards")
+        static_name = "Check StoreKit configuration placement"
+        bundle_name = "Check the Release app bundle ships no StoreKit configuration"
+        build_index = job.index(
+            "      - name: Build Release for a generic iOS device without signing"
+        )
+        for name in (static_name, bundle_name):
+            self.assertLess(build_index, job.index(f"      - name: {name}\n"))
+        self.assertLess(
+            job.index(f"      - name: {static_name}\n"),
+            job.index(f"      - name: {bundle_name}\n"),
+        )
+
+        static = step_block(job, static_name)
+        self.assertNotRegex(static, r"(?m)^        if:")
+        self.assertNotIn("continue-on-error", static)
+        self.assertRegex(static, r"(?m)^          scripts/storekit-config-guard\.sh$")
+
+        bundle = step_block(job, bundle_name)
+        self.assertNotRegex(bundle, r"(?m)^        if:")
+        self.assertNotIn("continue-on-error", bundle)
+        self.assertIn(
+            "APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/"
+            "Release-iphoneos/ChapterFlow.app",
+            bundle,
+        )
+        self.assertRegex(
+            bundle, r'(?m)^          scripts/storekit-config-guard\.sh "\$APP_BUNDLE"$'
+        )
+
+        # The bundle step refuses an unbuilt (empty) bundle and passes a built one.
+        script = textwrap.dedent(bundle.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            empty = Path(directory) / "empty" / "ChapterFlow.app"
+            empty.mkdir(parents=True)
+            built = Path(directory) / "built" / "ChapterFlow.app"
+            built.mkdir(parents=True)
+            import plistlib
+
+            with (built / "Info.plist").open("wb") as stream:
+                plistlib.dump({"CFBundleExecutable": "ChapterFlow"}, stream, fmt=plistlib.FMT_BINARY)
+            (built / "ChapterFlow").write_bytes(b"synthetic executable")
+            for app, passes in ((empty, False), (built, True)):
+                with self.subTest(app=app.parent.name):
+                    environment = os.environ.copy()
+                    environment["APP_BUNDLE"] = str(app)
+                    result = subprocess.run(
+                        ["bash", "-c", script],
+                        cwd=ROOT,
+                        check=False,
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        env=environment,
+                        timeout=120,
+                    )
+                    self.assertEqual(result.returncode == 0, passes, result.stdout)
+
+        summary = step_block(job, "Summarize Release build")
+        self.assertIn("STOREKIT_STATIC_OUTCOME: ${{ steps.storekit-static.outcome }}", summary)
+        self.assertIn("STOREKIT_BUNDLE_OUTCOME: ${{ steps.storekit-bundle.outcome }}", summary)
+
+
+
+LIVE_SMOKE_WORKFLOW_PATH = ROOT / ".github/workflows/live-smoke.yml"
+LIVE_SMOKE_SCRIPT_PATH = ROOT / "scripts/ci/live_smoke.sh"
+LIVE_SMOKE_SECRETS = (
+    "API_BASE_URL",
+    "COGNITO_REGION",
+    "COGNITO_USER_POOL_ID",
+    "COGNITO_CLIENT_ID",
+    "COGNITO_DOMAIN",
+    "SK_MONTHLY_PRODUCT_ID",
+    "SK_ANNUAL_PRODUCT_ID",
+)
+
+
+class LiveSmokeWorkflowTests(unittest.TestCase):
+    def test_live_smoke_workflow_is_dispatch_only_not_required_and_fails_without_secrets(self) -> None:
+        # NL-runtime-probe-05: the real-API smoke runs on manual dispatch only,
+        # is never part of "CI — Required", and fails (never skips) when a
+        # secret is missing.
+        import re
+
+        source = LIVE_SMOKE_WORKFLOW_PATH.read_text(encoding="utf-8")
+        trigger = source.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertEqual(
+            [line for line in trigger.splitlines() if line.strip() and not line.startswith("    ")],
+            ["  workflow_dispatch:"],
+        )
+        for event in ("pull_request", "push:", "merge_group", "schedule", "workflow_call", "workflow_run"):
+            self.assertNotIn(event, trigger)
+        permissions = source.split("\npermissions:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(permissions.strip(), "contents: read")
+        self.assertNotRegex(source, r"(?m)^\s+[a-z-]+: write$")
+        for line in source.splitlines():
+            if line.strip().startswith("uses:") or line.strip().startswith("- uses:"):
+                reference = line.split("uses:", 1)[1].split("#", 1)[0].strip()
+                if not reference.startswith("./"):
+                    self.assertRegex(reference, r"@[0-9a-f]{40}$", line)
+        self.assertNotIn("continue-on-error", source)
+
+        # The job's timeout is above the script's own whole-run bound.
+        bound = int(re.search(r"CF_LIVE_SMOKE_BOUND_SECONDS:-([0-9]+)", LIVE_SMOKE_SCRIPT_PATH.read_text(encoding="utf-8")).group(1))
+        timeouts = [int(value) for value in re.findall(r"(?m)^    timeout-minutes: ([0-9]+)$", source)]
+        self.assertEqual(len(timeouts), 1, timeouts)
+        self.assertGreater(timeouts[0] * 60, bound)
+
+        # Not a required check: nothing in CI — Required knows the job or the script.
+        required = workflow_text()
+        self.assertNotIn("live-smoke", required)
+        self.assertNotIn("live_smoke", required)
+        gate = (ROOT / "scripts/ci/required_gate.py").read_text(encoding="utf-8")
+        self.assertNotIn("live", gate.lower().replace("deliver", ""))
+        for other in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            if other != LIVE_SMOKE_WORKFLOW_PATH:
+                self.assertNotIn("live-smoke", other.read_text(encoding="utf-8"), other.name)
+
+        job = source.split("\njobs:\n", 1)[1]
+        steps = job.split("\n      - name: ")
+        def step(name: str) -> str:
+            matches = [block for block in steps if block.startswith(name + "\n")]
+            self.assertEqual(len(matches), 1, name)
+            return matches[0]
+
+        config_step = step("Write the production configuration from repository secrets")
+        self.assertNotRegex(config_step, r"(?m)^        if:")
+        for name in LIVE_SMOKE_SECRETS:
+            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", config_step)
+        smoke_step = step("Run the live smoke")
+        self.assertNotRegex(smoke_step, r"(?m)^        if:")
+        self.assertRegex(smoke_step, r'(?m)^        run: scripts/ci/live_smoke\.sh "\$LIVE_SMOKE_CONFIG"$')
+        delete_step = step("Delete the production configuration")
+        self.assertIn("if: ${{ always() }}", delete_step)
+        self.assertIn('rm -f "$LIVE_SMOKE_CONFIG"', delete_step)
+        upload_step = step("Upload the smoke summary")
+        self.assertIn("if: ${{ failure() || cancelled() }}", upload_step)
+        self.assertRegex(upload_step, r"(?m)^          path: \$\{\{ runner\.temp \}\}/live-smoke/\*/summary\.json$")
+        self.assertIn(
+            "${{ runner.temp }}/live-smoke-config/Secrets.production.xcconfig", config_step
+        )
+
+        # Run the configuration step as the runner would: every missing secret is
+        # named and the step fails; with all of them it writes the xcconfig.
+        script = textwrap.dedent(config_step.split("        run: |\n", 1)[1])
+        values = {
+            "API_BASE_URL": "https://app.chapterflow.ca/app/api",
+            "COGNITO_REGION": "us-east-1",
+            "COGNITO_USER_POOL_ID": "us-east-1_Ab12Cd34E",
+            "COGNITO_CLIENT_ID": "1a2b3c4d5e6f7g8h9i0j1k2l3m",
+            "COGNITO_DOMAIN": "auth.chapterflow.ca",
+            "SK_MONTHLY_PRODUCT_ID": "com.chapterflow.pro.monthly",
+            "SK_ANNUAL_PRODUCT_ID": "com.chapterflow.pro.annual",
+        }
+        self.assertEqual(sorted(values), sorted(LIVE_SMOKE_SECRETS))
+        cases = {"no secret": [], "one missing": [n for n in LIVE_SMOKE_SECRETS if n != "COGNITO_CLIENT_ID"], "all": list(LIVE_SMOKE_SECRETS)}
+        for label, present in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                config = Path(directory) / "live-smoke-config" / "Secrets.production.xcconfig"
+                environment = {key: value for key, value in os.environ.items() if key not in LIVE_SMOKE_SECRETS}
+                environment["LIVE_SMOKE_CONFIG"] = str(config)
+                for name in present:
+                    environment[name] = values[name]
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=ROOT, check=False, text=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, timeout=60,
+                )
+                missing = [name for name in LIVE_SMOKE_SECRETS if name not in present]
+                for value in values.values():
+                    if value not in ("us-east-1",):
+                        self.assertNotIn(value, result.stdout)
+                if missing:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("::error::", result.stdout)
+                    self.assertIn(" ".join(missing), result.stdout)
+                    self.assertFalse(config.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    written = config.read_text(encoding="utf-8")
+                    self.assertIn("API_BASE_URL = https:/$()/app.chapterflow.ca/app/api\n", written)
+                    self.assertIn("SK_ANNUAL_UPFRONT_PRODUCT_ID =\n", written)
+                    self.assertEqual(config.stat().st_mode & 0o077, 0)
+                    # What the job writes passes the script's own refusal check.
+                    check = subprocess.run(
+                        ["bash", "-c", 'sed -n "/^check_configuration() {/,/^}/p" "$0" > "$1.fn"; source "$1.fn"; REQUIRED_API_BASE_URL=https://app.chapterflow.ca/app/api check_configuration "$1"',
+                         str(LIVE_SMOKE_SCRIPT_PATH), str(config)],
+                        check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+                    )
+                    self.assertEqual(check.returncode, 0, check.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
