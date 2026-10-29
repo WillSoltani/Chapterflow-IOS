@@ -12,7 +12,9 @@ struct ChapterflowWidgetsBundle: WidgetBundle {
         // Live Activities (P8.2)
         ReadingSessionActivity()
         StreakAtRiskActivity()
-        // P8.9 controls remain unregistered until WP-ID-01B can bind their
-        // App Group commands and presentation state to a proven account.
+        // P8.9 controls remain unregistered: WP-ID-01B binds the widget
+        // snapshot to its account, but not the controls' App Group commands
+        // or playback state, so no control can yet prove which account it
+        // acts for.
     }
 }

@@ -6,12 +6,15 @@ targets. Test targets are out of scope, and are held out **explicitly** by
 `--exclude-dir=Tests` rather than by the shape of the roots; see *Counting
 method*. Produced by **WP-CONC-AUDIT-01**.
 
-- **Baseline (product source, non-comment):** `45`
-  (`9` × `nonisolated(unsafe)` + `36` × `@unchecked Sendable`). Lowered from `46`
-  at INT-W1, once W1-SOCIAL-CONTRACT deleted `NudgeRateLimiter`'s hatch.
+- **Baseline (product source, non-comment):** `42`
+  (`6` × `nonisolated(unsafe)` + `36` × `@unchecked Sendable`). Lowered from `46`
+  at INT-W1, once W1-SOCIAL-CONTRACT deleted `NudgeRateLimiter`'s hatch, and
+  from `45` by W4-WIDGETS-INTENTS (NL-runtime-probe-06), which removed the three
+  `#Preview`-fixture `nonisolated(unsafe)` lets in `ChapterflowWidgets` that
+  the compiler reported as unnecessary.
   Enforced by `scripts/concurrency-ratchet.sh` against
   `scripts/concurrency-hatches-baseline.txt`; the lane fails on any increase.
-  Of those, `39` are in `Packages/*/Sources` and `6` are in the Xcode targets
+  Of those, `39` are in `Packages/*/Sources` and `3` are in the Xcode targets
   the earlier ratchet did not look at.
 - **Also enforced, and NOT ratcheted:** zero `nonisolated(unsafe)` task
   storage. A ratchet on the total cannot pin that on its own — retiring some
@@ -22,13 +25,13 @@ method*. Produced by **WP-CONC-AUDIT-01**.
   `nonisolated(unsafe)` task-storage hatches by routing them through one shared
   holder.
 - Per AGENTS.md §9, a **KEEP** hatch should carry a `// concurrency-invariant:`
-  comment at its declaration. Measured, not assumed: **17** of the 45 carry that
-  literal annotation, **24** carry an equivalent prose rationale instead, and
-  **4** carry no comment at all (named in the close-out section below). Hatches
+  comment at its declaration. Measured, not assumed: **17** of the 42 carry that
+  literal annotation, **22** carry an equivalent prose rationale instead, and
+  **3** carry no comment at all (named in the close-out section below). Hatches
   in this audit's four write roots (`CoreKit`, `EngagementFeature`,
   `PaywallFeature`, `AuthKit`) had the annotation added or confirmed by this WP.
   Annotating the rest means editing a dozen other packages, which is outside
-  this WP's write scope; all 45 are inventoried here regardless.
+  this WP's write scope; all 42 are inventoried here regardless.
 
 ## Counting method
 
@@ -161,10 +164,10 @@ is (replacing them would remove behavior or is isolation-incompatible):
 
 ---
 
-## KEEP — inventory of remaining hatches (45)
+## KEEP — inventory of remaining hatches (42)
 
 `39` in `Packages/*/Sources` — 38 in the per-package tables below, plus the
-one added by the WP-PRIV-02 addendum at the end — and `6` in the Xcode targets,
+one added by the WP-PRIV-02 addendum at the end — and `3` in the Xcode targets,
 in their own section after them.
 
 Disposition `KEEP` = a legitimate, documented invariant. `✎` = invariant
@@ -253,9 +256,6 @@ this WP's close-out. None is a task-storage hatch.
 |---|---|---|
 | `ChapterFlow/TestSupport/CFStubURLProtocol.swift` (`CFStubURLProtocol`) | `URLProtocol` subclass — an ObjC class URLSession instantiates and calls back on its own threads, so it cannot be an actor. `#if DEBUG` only | KEEP — documented at the declaration: `lifecycle` and `delayedDelivery` are the only mutable state and every access holds `stateLock` |
 | `ChapterFlow/TestSupport/CFStubURLProtocol.swift` (`DelayedDeliveryOperation`) | Holds one scheduled stub delivery for the protocol above | KEEP — no mutable state at all: a `weak` owner plus two immutable `let`s |
-| `ChapterflowWidgets/ReadingSessionLiveActivity.swift` (`sampleReadingAttributes`) | `#if DEBUG` `#Preview` fixture | KEEP — immutable `let` of an explicitly `Sendable` value type, never written, never shipped in release |
-| `ChapterflowWidgets/ReadingSessionLiveActivity.swift` (`sampleAudioAttributes`) | `#if DEBUG` `#Preview` fixture | KEEP — as above |
-| `ChapterflowWidgets/StreakAtRiskLiveActivity.swift` (`sampleStreakAttributes`) | `#if DEBUG` `#Preview` fixture | KEEP — as above |
 | `NotificationService/NotificationServiceExtension.swift` (`NotificationServiceExtension`) | `UNNotificationServiceExtension` subclass — an ObjC entry point the system constructs and calls | KEEP — already carries a `// concurrency-invariant:` comment: `contentHandler`, `bestAttemptContent` and `gate` are touched only under `lock` (the fetch completes on a pool thread); `fetchTask` is touched only from `didReceive`/`serviceExtensionTimeWillExpire`, which the system calls on one queue |
 
 > `fetchTask` above is a task field inside an `@unchecked Sendable` class, not
@@ -297,7 +297,7 @@ That gap is named — with what it would take to close it — under *Known gap*
 below, and is not counted as delivered here.
 (Update 2026-09-27: W0-RECONCILE wired the lane into CI; see *Known gap* below.)
 
-- Counted set: `45` (measured, non-comment; `46` before INT-W1). Every one has a row in this file.
+- Counted set: `42` (measured, non-comment; `46` before INT-W1, `45` before W4-WIDGETS-INTENTS). Every one has a row in this file.
   Verify with `scripts/concurrency-ratchet.sh --print` and the tables above.
 - *Correction A:* the header claimed a baseline of `39` (`6` + `33`). The
   committed baseline had been `40` since WP-PRIV-02 and the split was `6` + `34`.
@@ -377,19 +377,20 @@ measured rather than assumed:
 | | Count |
 |---|---|
 | Literal `// concurrency-invariant:` at the declaration | 17 |
-| Equivalent prose rationale at the declaration | 24 |
-| **No comment at all** | **4** |
-| Row in this inventory | 45 / 45 |
+| Equivalent prose rationale at the declaration | 22 |
+| **No comment at all** | **3** |
+| Row in this inventory | 42 / 42 |
 
-The four with nothing, and the package that owns each:
+The three with nothing, and the package that owns each (a fourth,
+`sampleAudioAttributes` in `ChapterflowWidgets/ReadingSessionLiveActivity.swift`,
+is no longer a hatch: W4-WIDGETS-INTENTS removed its `nonisolated(unsafe)`):
 
 - `LibraryFeature/Artwork/BookArtworkLoader.swift` — `BookArtworkTransport`
 - `LibraryFeature/Artwork/BookArtworkLoader.swift` — `BookArtworkSessionDelegate`
 - `ChapterFlow/TestSupport/CFStubURLProtocol.swift` — `DelayedDeliveryOperation`
-- `ChapterflowWidgets/ReadingSessionLiveActivity.swift` — `sampleAudioAttributes`
 
 Each has a disposition row above. Annotating them in place means editing
-`LibraryFeature`, the app host and the widget target, none of which is a write
+`LibraryFeature` and the app host, neither of which is a write
 root for this package — so the gap is named here rather than papered over.
 
 ### Ratchet scope — two defects found and fixed after the close-out

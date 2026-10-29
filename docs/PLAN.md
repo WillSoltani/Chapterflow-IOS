@@ -65,11 +65,11 @@ These native capabilities are **designed into the roadmap** (not bolted on). The
 | **Real audio narration** | Background playback, lock-screen + Control Center controls, AirPlay, sleep timer, variable speed, offline audio. | 6 |
 | **Home-screen widgets** | Streak, "continue reading," progress ring, next-due review — glanceable without opening the app. | 8 |
 | **Live Activities + Dynamic Island** | Live reading-session timer; streak-at-risk countdown. | 8 |
-| **App Intents + Siri** | "Start my daily reading," "Review now," "Log a chapter" — voice + Shortcuts + Spotlight. | 8 |
+| **App Intents + Siri** | Three App Shortcuts — open my library, review now, browse audio — through Siri, Shortcuts and Spotlight. ("Log a chapter" was never built and its placeholder intent was removed; see P8.3.) | 8 |
 | **On-device intelligence** | Apple **Foundation Models** for offline summaries, smart highlight suggestions, and an offline fallback for "Ask the book." A genuine web-impossible feature. | 6 — **DEFERRED post-v1 (OD-09)** |
 | **Premium reading craft** | ProMotion 120Hz scrolling, native text selection → highlights, Dynamic Type, haptics, page-turn feel, true dark/sepia themes. | 2 |
 | **Native spaced repetition** | FSRS scheduling with **local notifications** for due cards — works even offline. | 5 |
-| **System integration** | Universal Links, Handoff (start on web, continue on phone), Spotlight indexing, Focus filters, Quick Actions. | 8 |
+| **System integration** | Universal Links, Handoff (start on web, continue on phone), Spotlight indexing, Quick Actions. (No Focus filter ships: see P8.6.) | 8 |
 | **Apple-native auth & pay** | Sign in with Apple; StoreKit 2 subscriptions with seamless restore. | 1, 4 |
 
 ---
@@ -678,6 +678,10 @@ Build CoreKit, the shared foundation used by all packages:
 Definition of Done: builds; tests cover AppError messages, analytics batching/non-throwing behavior,
 and feature-flag default fallback.
 ```
+
+> **As built (W4-WIDGETS-INTENTS, CL-166):** CoreKit's `Debouncer` was deleted with its tests: no
+> production code ever called it. Debouncing lives where it is used (for example `SharedStateWriter`'s
+> own 0.5 s publish window).
 
 #### P0.6 — Navigation & app shell `[PARALLEL: after P0.1, integrates P0.2/0.5]` · package: AppFeature
 ```
@@ -1722,6 +1726,26 @@ Definition of Done: builds; updating streak/continue/review in the app updates t
 triggers a widget timeline reload.
 ```
 
+> **As built (W4-WIDGETS-INTENTS, WP-ID-01B):** the snapshot is App Group `UserDefaults` keys plus one
+> staged cover file. There is no SwiftData store: the `AppGroupSnapshot.store` an earlier build declared
+> was never opened in production and was deleted (CL-101); the account purge still removes the file by
+> name. Every flush is stamped with the writing account's capture fingerprint (`shared.ownerStamp`,
+> removed first and written last), and a read shows values only when that stamp equals the signed-in
+> account's published capture identity (`SharedStateReader.loadOwned()` in the app,
+> `WidgetSnapshotOwnership` in the widget extension). A widget reload is no longer requested on every
+> change: only `publishImmediately` (the background deadline) asks for one, at most once per 2 s window,
+> and the sign-out and deletion boundaries reload separately. There is no watch app.
+>
+> **No producer writes the continue-reading card at this base.** The only publisher,
+> `EngagementRepository.publishSharedState` (ENGAGE-02), marks `.continueReading` unknown on every
+> publish (`EngagementRepository.swift:481`), because the deployed dashboard aggregate names no continue
+> book, title or cover. The writer therefore drops the continue identity on every flush. Every reader of
+> the card takes its no-card branch in production: the Continue Reading widget draws "Account data is
+> unavailable here." (whose tap opens the library), the Continue Reading quick action opens the library,
+> the reading Live Activity never takes a book name from the snapshot (the reader's own manifest names
+> it, or nothing does), and no widget cover is staged. Those owned-card paths are proved only by tests
+> until a producer exists; the producer is the EngagementFeature owner's handoff.
+
 #### P8.1 — Home-screen widgets `[Track G]` · target: Widgets (WidgetKit)
 ```
 Build a WidgetKit extension with several widgets reading the App Group SharedState (no network):
@@ -1736,6 +1760,17 @@ Definition of Done: builds; widgets render real shared data on the home + lock s
 updates state, and tapping deep-links to the right screen.
 ```
 
+> **As built (W4-WIDGETS-INTENTS):** the four widgets draw the reader's values only from a snapshot owned
+> by the signed-in account (Streak, Progress Ring and Next Review; Continue Reading has no card to draw
+> yet, see the P8 note above); any other snapshot (none, another account's, malformed, or written before the
+> owner stamp existed) draws "Account data is unavailable here." and no number, and an unknown field
+> renders as absent, never 0. The accent follows light and dark mode (it mirrors DesignSystem's accent),
+> all text uses Dynamic Type styles, and `scripts/design-lint.sh` scans `ChapterflowWidgets`. The widget
+> buttons do not run an App Intent: Continue Reading's button is built from the same owned deep link as
+> the card (drawn only for an owned, known card, so not in production today), and the Next Review card
+> leaves the whole tap to `chapterflow://review`. On-device rendering
+> (home and Lock Screen, AX sizes) is a W9 device check, not something a lane here proves.
+
 #### P8.2 — Live Activities & Dynamic Island `[Track G]` · target: LiveActivity (ActivityKit)
 ```
 Build Live Activities with ActivityKit:
@@ -1747,6 +1782,14 @@ Update via push-less local activity updates (and optionally APNs for the at-risk
 Definition of Done: builds; starting a reading/audio session shows a Live Activity + Dynamic Island that
 updates live and ends cleanly; audio controls in the Island work.
 ```
+
+> **As built (W4-WIDGETS-INTENTS):** the expanded Dynamic Island renders the reviewed `ReadingExpandedView`
+> and `StreakExpandedView` (CL-166). There are no audio controls in the Island or on the Lock Screen: the
+> pause and resume intents stay declared only so a cached Activity fails closed, and nothing renders them.
+> An audio session's expanded view shows a Playing or Paused caption instead. The in-app Live Activity code reads the
+> App Group snapshot only through the owned read (`SharedStateReader.loadOwned()`). Because no producer
+> writes a continue card (see the P8 note above), the snapshot never names the activity's book today; the
+> reader's own manifest names it, or no name is claimed.
 
 #### P8.3 — App Intents & Siri Shortcuts `[Track G]` · package: AppFeature/AIFeature
 ```
@@ -1760,6 +1803,17 @@ Shortcuts app. Where possible, run inline (no app launch) for quick actions.
 Definition of Done: builds; each intent appears in Shortcuts and runs via Siri; "Start my daily reading"
 opens the right chapter; intents are donated for prediction.
 ```
+
+> **As built (W4-WIDGETS-INTENTS):** the App Shortcuts provider is `ChapterFlowAppShortcuts` in the app
+> target (`ChapterFlow/AppShortcuts/`), because Xcode extracts a provider into the app's
+> `Metadata.appintents` only from the app target; while it lived in AppFeature the built app listed no
+> shortcut at all. It ships three: "Open my library" (`StartDailyReadingIntent`, which opens the library,
+> not a chapter), "Review now" (`StartReviewIntent`) and "Browse audio" (`StartAudioNarrationIntent`,
+> which opens the library to choose a book to listen to; it starts no narration). "Log today's reading" was never built: its placeholder
+> (`LogDailyReadingIntent`, titled "Reading time logging unavailable") was deleted. The widget-only
+> control intents are `isDiscoverable = false`. `scripts/verify-app-intents-metadata.sh` reads a built
+> products directory and fails unless the app lists exactly three App Shortcuts and nothing inert is
+> discoverable. Whether Siri recognises the phrases is a W9 device check.
 
 #### P8.4 — Spotlight indexing `[Track G]` · package: LibraryFeature/CoreKit
 ```
@@ -1792,6 +1846,19 @@ Definition of Done: builds; quick actions deep-link correctly; context menus + d
 toggles behavior.
 ```
 
+> **As built (W4-WIDGETS-INTENTS):** two static quick actions ship, Continue Reading and Reviews; there
+> is no Ask item and no dynamic item. A tap reaches the app through its scene
+> (`QuickActionSceneDelegate`, warm and cold), because a SwiftUI scene app never receives it through
+> `AppDelegate`. Continue Reading opens the continue book's chapter only when the App Group snapshot
+> belongs to the account whose session scope is active and names a book and a chapter, and the reader's
+> own library otherwise; Reviews opens reviews. In production today Continue Reading always opens the
+> library: no producer writes a continue card (see the P8 note above), and a cold-launch tap is consumed
+> before the session scope is active, so it could not prove the owner even if a card existed.
+> **No Focus filter ships** (CL-106): the app stored the Focus flag but nothing read it, so the filter
+> claimed a social suppression the app never performed, and it was removed rather than left claiming.
+> The leftover `AppModel.isReadingFocusActive` flag and the unmounted `ReadingFocusOverlayView` are
+> listed for W6-RELEASE-HYGIENE.
+
 #### P8.7 — Apple Watch companion `[Track G — STRETCH]` · target: WatchApp (watchOS)
 ```
 Build a watchOS companion: a streak-ring complication + glance, today's due-reviews count with a quick
@@ -1818,6 +1885,12 @@ widgets interactive where useful (e.g. mark a review done, start audio) via AppI
 Definition of Done: builds; the controls appear in the Control Center gallery and run their intents; the
 Action button can be bound to "Start reading"; interactive widget buttons perform their action without launching the app.
 ```
+
+> **As built:** not shipped. The three controls are declared in `ChapterflowWidgets/ControlWidgets.swift`
+> but are not registered in `ChapterflowWidgetsBundle`, so none appears in the Control Center gallery or
+> on the Action button. They stay held until a control can prove which account it acts for. Their intents
+> route nowhere and are hidden from Shortcuts (`isDiscoverable = false`, CL-104), and no home-screen
+> widget button runs them.
 
 #### P8.10 — Share & action extensions `[Track G — optional]` · target: ShareExtension
 ```

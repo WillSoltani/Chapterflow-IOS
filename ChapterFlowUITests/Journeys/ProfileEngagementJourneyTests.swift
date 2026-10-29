@@ -68,6 +68,51 @@ final class ProfileEngagementJourneyTests: JourneyTestCase {
             self.app.navigationBars["Today's Goal"].exists
         }
     }
+
+    // MARK: - A goal change does not hold the app idle
+
+    /// W4-WIDGETS-INTENTS (the ENGAGE-02 handoff, invariant 14). A SMOKE BOUND,
+    /// not the pin for reload rationing. A goal change used to end in
+    /// `WidgetCenter.reloadAllTimelines()`, and preamble §9 records a reload once
+    /// holding XCUI's app-idle wait for about 60 s on the simulator. This journey
+    /// only bounds the steps after a goal change (the screen stating the new
+    /// goal, and the way back to the profile) at 20 s.
+    ///
+    /// It does NOT tell a rationed writer from an unrationed one: the wave-4 red
+    /// team restored a reload on every flush and on the goal write, and this
+    /// journey still passed in about 12 s (iPhone 17 Pro, iOS 26.5, hermetic
+    /// launch), so the stall does not reproduce here. The pin for rationing is
+    /// the Persistence suite `SharedStateWriterReloadTests`
+    /// (`foregroundGoalChangeRequestsNoReload`,
+    /// `burstOfPublishesRequestsAtMostOneReload`), which fails when the reload is
+    /// restored.
+    func testGoalChangeDoesNotHoldTheAppIdle() {
+        let steps = ProfileEngagementSteps(app: app, robot: robot)
+        steps.openProfile()
+        steps.openDailyGoal()
+        let adjust = steps.labelled("Adjust your daily reading goal, currently 10 minutes")
+        robot.reveal(adjust, "the Adjust Daily Goal button")
+        robot.tap(adjust, "the Adjust Daily Goal button")
+        let wheel = app.pickerWheels.firstMatch
+        robot.waitUntil("the goal picker") { wheel.exists }
+        wheel.adjust(toPickerWheelValue: "20 min")
+        robot.tap(app.buttons["Save"], "the goal picker's Save button")
+
+        let changed = Date()
+        let bound: TimeInterval = 20
+        robot.waitUntil("the screen to state the new goal", timeout: bound) {
+            steps.labelled("Adjust your daily reading goal, currently 20 minutes").exists
+        }
+        robot.tap(app.navigationBars["Today's Goal"].buttons.firstMatch, "the back button", timeout: bound)
+        robot.waitUntil("the profile to come back", timeout: bound) {
+            self.app.navigationBars["Profile"].exists
+        }
+        let elapsed = Date().timeIntervalSince(changed)
+        XCTAssertLessThan(
+            elapsed, bound,
+            "The steps after a goal change took \(Int(elapsed)) s, over the \(Int(bound)) s smoke bound"
+        )
+    }
 }
 
 /// CR1-ungated-branch-review-07 (target G): the social profile fails to load

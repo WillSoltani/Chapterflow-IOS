@@ -18,9 +18,9 @@ import Testing
 // | 3 | Spotlight item                | onContinueUserActivity(CSSearchableItemActionType) → id URL → handle(url:)               | same typed pipeline as #1                                                        | same as #1                                             |
 // | 4 | Push-notification tap         | PushRoutingBridge.onNotificationTapped → handle(url:)                                    | same typed pipeline as #1                                                        | same as #1                                             |
 // | 5 | Handoff (iOS→iOS + web cont.) | onContinueUserActivity(HandoffActivityType.reading) → handleHandoff → pendingHandoffFlow  | ReadingFlow(bookId, chapter, variant)                                           | takePresentableHandoffFlow (queue + replay-once) ★FIX  |
-// | 6 | Quick actions                 | QuickActionBridge → consumeQuickAction() on the activation seam                          | continue→.library (neutral, WP-ID-01B); reviews→.review; ask→.engagement          | consume-and-clear of pendingShortcutType on scenePhase .active + startRootServices ★FIX |
+// | 6 | Quick actions                 | QuickActionSceneDelegate → QuickActionBridge → consumeQuickAction() on the activation seam | continue→owned chapter, else .library(.personal) (WP-ID-01B); reviews→.review   | consume-and-clear of pendingShortcutType on scenePhase .active + startRootServices ★FIX |
 // | 7 | App Intents (openApp)         | IntentActionStore.pendingRoute / pendingAudioPlay → handle(intentRoute:) → AppRouter | StartReview→.review; StartDaily/Audio→.library(scope:.personal); audio=AudioPlayRequest | consumePendingIntentRoute on startRootServices (cold: .onChange never delivers a pre-render value) ★FIX + store cleared before dispatch (AppRootView.onChange) + pending-request replay |
-// | 7b| App Intents (inline)          | LogDailyReading (reading-minutes, already live) + ReadingFocusFilter → App Group defaults | reading-minutes / focus flag (not a navigation)                                 | consumePendingReadingMinutes (live) + consumeFocusFilter on scenePhase .active + startRootServices ★FIX |
+// | 7b| Legacy App Group flags        | none ship: the Siri reading-time logger and the Reading Focus filter were deleted          | legacy reading-minutes / focus flag (not a navigation)                          | consumePendingReadingMinutes (preserve-and-log) + consumeFocusFilter (mirror) on scenePhase .active + startRootServices ★FIX |
 // | 8 | journey(id) / event(id) link  | AppRouter.handle default → safe tab fallback (.home)                                     | NO current-catalog destination — JourneyDetailView is UNMOUNTED (no by-id route)  | tab select only — see note below                       |
 // | 9 | Unknown / malformed URL       | DeepLink(url:) == nil, or DeepLink.unknown → AppRouter.handle `break`                    | none — no-op                                                                     | safe degrade: no crash, no wrong screen                |
 //
@@ -147,6 +147,9 @@ struct UnknownDestinationTests {
 // focus-filter test below drives the real cold-launch seam
 // (`startRootServices()`) and fails at HEAD because the seam never called
 // `consumeFocusFilter()`.
+//
+// Since CL-106 no ChapterFlow Focus filter writes the flag; the tests below
+// seed it directly and pin only that the seam still mirrors it.
 //
 // `.serialized`: these tests read/write the shared App Group defaults suite
 // (`AppGroup.identifier`) — no other suite touches the focus key, so serializing

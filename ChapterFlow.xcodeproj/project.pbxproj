@@ -46,6 +46,7 @@
 		88DB86419B435DAB60B555F1 /* AccessibilityRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B3848D5840DCF91C13E378B /* AccessibilityRules.swift */; };
 		8AB972D70AF3F6E524667A5B /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E9800A4BEA2EA1A39922A3A3 /* WidgetKit.framework */; };
 		8B9C50D81A4553FA9A52CB5B /* ExtensionOutboxWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016E977DC8E592B02DF6568A /* ExtensionOutboxWriter.swift */; };
+		8D450E97896EECEEECC5C9AE /* WidgetDesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875E68272A464DD7504955B8 /* WidgetDesignTokens.swift */; };
 		8F0023C8CA200898EC24D2B8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01BF66985E4B1ED2CC4984CF /* Foundation.framework */; };
 		98AECF0B4841871979E1D0BE /* BadgeCelebrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A18BD4A98A6DFECCF5AC3CC /* BadgeCelebrationView.swift */; };
 		9A19D515D62F4B1DE549DA94 /* AccessibilityRuleSelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91EE33FCCBAB9A1108920284 /* AccessibilityRuleSelfTests.swift */; };
@@ -61,6 +62,7 @@
 		AFA0E2C970BC6887892A157A /* RichNotificationCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8EE91B935F78B8ABFC1C1B6A /* RichNotificationCore */; };
 		B0FCB71165CAF34395B941BF /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ABE2E83E08961F8564C1D840 /* PrivacyInfo.xcprivacy */; };
 		B2062F9FDA19502F53667C79 /* JourneyRobot+IPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72886D2AF6CF24F42E1152EF /* JourneyRobot+IPad.swift */; };
+		B70436E87123597F390D5B85 /* WidgetSnapshotOwnership.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D31F8809BC1FB8FE66E1C85 /* WidgetSnapshotOwnership.swift */; };
 		BB3658E7AA5FE592823E62D4 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01BF66985E4B1ED2CC4984CF /* Foundation.framework */; };
 		BB55A3BC5FD538904A5971D2 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 18FF57D0D7433275E7686E57 /* Localizable.xcstrings */; };
 		BC0CAF40DD7BB43985064406 /* ExtensionPayloadResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEFD0D8257C34C8B82948AA /* ExtensionPayloadResolver.swift */; };
@@ -207,6 +209,7 @@
 		50201F458B59EA20905B6310 /* JourneyRobot+Reader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "JourneyRobot+Reader.swift"; sourceTree = "<group>"; };
 		52EFD099E026B2AE09252632 /* ChapterFlowUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChapterFlowUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		54770C84DA5B73718457D6D2 /* AudioListenJourneyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioListenJourneyTests.swift; sourceTree = "<group>"; };
+		5D31F8809BC1FB8FE66E1C85 /* WidgetSnapshotOwnership.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotOwnership.swift; sourceTree = "<group>"; };
 		62337D48E2C6D11D9DD20D70 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = SDKROOT; };
 		6B34E064E0875E6F8255A32B /* ShareView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareView.swift; sourceTree = "<group>"; };
 		6B3BA729B61E00BBCA98E5D2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -221,6 +224,7 @@
 		8368556C61BC1596C7EFF331 /* AccessibilityMatrixTestCase.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccessibilityMatrixTestCase.swift; sourceTree = "<group>"; };
 		839682D8B19640C9DB1C505E /* ActionExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ActionExtension.entitlements; sourceTree = "<group>"; };
 		86526C10B376721C9BB3C055 /* ExtensionTokenCheck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExtensionTokenCheck.swift; sourceTree = "<group>"; };
+		875E68272A464DD7504955B8 /* WidgetDesignTokens.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetDesignTokens.swift; sourceTree = "<group>"; };
 		8BA9CA550E375E3A7D380397 /* ChapterFlowUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChapterFlowUITests.swift; sourceTree = "<group>"; };
 		8EA7DDEFAE3D456CE7B77F71 /* ChapterflowWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ChapterflowWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		90ACB13AF7E994C17C5ECEFB /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -349,6 +353,7 @@
 				86526C10B376721C9BB3C055 /* ExtensionTokenCheck.swift */,
 				016E977DC8E592B02DF6568A /* ExtensionOutboxWriter.swift */,
 				3EEFD0D8257C34C8B82948AA /* ExtensionPayloadResolver.swift */,
+				5D31F8809BC1FB8FE66E1C85 /* WidgetSnapshotOwnership.swift */,
 			);
 			name = SharedExtensionKit;
 			path = SharedExtensionKit;
@@ -524,6 +529,7 @@
 				F8A897D0478E40E975C85C69 /* ControlWidgets.swift */,
 				D508754251CADA755D8511E4 /* PrivacyInfo.xcprivacy */,
 				DD1A92E410D3B0C50678EB25 /* Localizable.xcstrings */,
+				875E68272A464DD7504955B8 /* WidgetDesignTokens.swift */,
 			);
 			path = ChapterflowWidgets;
 			sourceTree = "<group>";
@@ -834,6 +840,8 @@
 				346509D5276568F14B96672B /* StreakAtRiskLiveActivity.swift in Sources */,
 				BE9698F7FE270865500EFA3B /* ControlWidgetIntents.swift in Sources */,
 				2BD5E37F2BBBA9704C85C1F5 /* ControlWidgets.swift in Sources */,
+				B70436E87123597F390D5B85 /* WidgetSnapshotOwnership.swift in Sources */,
+				8D450E97896EECEEECC5C9AE /* WidgetDesignTokens.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -36,7 +36,7 @@ struct StreakSmallView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
                 Image(systemName: snapshot.streakAtRisk ? "flame" : "flame.fill")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(snapshot.streakAtRisk ? Color.cfWidgetFlame.opacity(0.5) : Color.cfWidgetFlame)
                 Spacer()
                 if snapshot.streakShieldsHeld > 0 {
@@ -50,7 +50,7 @@ struct StreakSmallView: View {
             Spacer()
 
             Text("\(snapshot.streakDays)")
-                .font(.system(size: 42, weight: .bold, design: .rounded))
+                .font(.widgetHeroNumeral)
                 .foregroundStyle(.primary)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
@@ -82,13 +82,13 @@ struct StreakMediumView: View {
             // Left column: flame + streak count
             VStack(alignment: .leading, spacing: .wS4) {
                 Image(systemName: snapshot.streakAtRisk ? "flame" : "flame.fill")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(snapshot.streakAtRisk ? Color.cfWidgetFlame.opacity(0.5) : Color.cfWidgetFlame)
 
                 Spacer()
 
                 Text("\(snapshot.streakDays)")
-                    .font(.system(size: 48, weight: .bold, design: .rounded))
+                    .font(.widgetHeroNumeral)
                     .foregroundStyle(.primary)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
@@ -148,9 +148,9 @@ struct StreakAccessoryCircularView: View {
             AccessoryWidgetBackground()
             VStack(spacing: 1) {
                 Image(systemName: snapshot.streakAtRisk ? "flame" : "flame.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                 Text("\(snapshot.streakDays)")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.widgetNumeral(.subheadline))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
             }
@@ -164,9 +164,9 @@ struct StreakAccessoryRectangularView: View {
     var body: some View {
         HStack(spacing: .wS4) {
             Image(systemName: snapshot.streakAtRisk ? "flame" : "flame.fill")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
             Text("^[\(snapshot.streakDays) day](inflect: true) streak")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .minimumScaleFactor(0.7)
                 .lineLimit(1)
             Spacer()

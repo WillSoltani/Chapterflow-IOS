@@ -59,8 +59,13 @@ struct BookCoverView: View {
             // this IS the answer, not a wait for one.
             RoundedRectangle(cornerRadius: size * 0.14)
                 .fill(bgColor)
+            // A text style, shrunk to the cover's emoji box: the glyph keeps
+            // its proportion to the cover at every Dynamic Type size.
             Text(emoji ?? "📖")
-                .font(.system(size: size * 0.52))
+                .font(.largeTitle)
+                .minimumScaleFactor(0.1)
+                .lineLimit(1)
+                .frame(width: size * 0.6, height: size * 0.6)
             if let image = stagedImage {
                 image
                     .resizable()
@@ -144,7 +149,7 @@ struct ContinueMediumView: View {
                     .tracking(0.3)
 
                 Text(snapshot.continueBookTitle ?? "")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,10 +168,10 @@ struct ContinueMediumView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: WidgetRadius.track)
                                         .fill(Color.cfWidgetAccent.opacity(0.15))
                                         .frame(height: 4)
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: WidgetRadius.track)
                                         .fill(Color.cfWidgetAccent)
                                         .frame(width: geo.size.width * progress, height: 4)
                                 }
@@ -176,17 +181,20 @@ struct ContinueMediumView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                        // Interactive button: opens the app directly to the reader
-                        Button(intent: StartReadingControlIntent()) {
-                            Label("Continue Reading", systemImage: "play.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, .wS8)
-                                .padding(.vertical, 4)
-                                .background(Color.cfWidgetAccent, in: Capsule())
+                        // Opens this book's chapter: the same owned deep link
+                        // as the card. A control intent here would only open
+                        // the app and route nowhere, so no intent runs.
+                        if let link = deepLink {
+                            Link(destination: link) {
+                                Label("Continue Reading", systemImage: "play.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, .wS8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.cfWidgetAccent, in: Capsule())
+                            }
+                            .accessibilityLabel("Continue reading \(snapshot.continueBookTitle ?? "your book")")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Continue reading \(snapshot.continueBookTitle ?? "your book")")
                     }
                 }
             }
@@ -220,7 +228,9 @@ struct ContinueReadingWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: ContinueProvider()) { entry in
-            if entry.snapshot.isAccountDataAvailable {
+            // An unknown card is not "no book": it is unavailable, not the
+            // empty state that says nothing is in progress.
+            if entry.snapshot.isAccountDataAvailable, entry.snapshot.isContinueReadingKnown {
                 ContinueMediumView(snapshot: entry.snapshot)
             } else {
                 WidgetAccountDataUnavailableView()

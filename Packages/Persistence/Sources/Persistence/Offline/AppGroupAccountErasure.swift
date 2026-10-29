@@ -81,20 +81,24 @@ public enum AppGroupAccountKeys {
 /// The files this app puts in the App Group container.
 ///
 /// One name per `containerURL(forSecurityApplicationGroupIdentifier:)` call
-/// site in the app: ``AppGroupSnapshotContainer`` (the widget's continue-reading
-/// store), ``PersistenceController`` opened with `StorageMode.appGroup` (the
-/// app-level shared store), and ``FileStore/appGroup(subdirectory:)`` (the
-/// shared download tree). `AppGroupSurfaceGuardTests` fails if a fourth call
-/// site lands without an entry here.
+/// site in the app — ``PersistenceController`` opened with `StorageMode.appGroup`
+/// (the app-level shared store), ``FileStore/appGroup(subdirectory:)`` (the
+/// shared download tree) and ``WidgetArtworkStore`` — plus the legacy widget
+/// store an earlier build declared, which no call site opens any more.
+/// `AppGroupSurfaceGuardTests` fails if a new call site lands without an entry
+/// here.
 ///
 /// Naming a path is not a promise to remove it. Two of the three are removed
 /// by ``AppGroupAccountPurge``; the app-level store is named so the enumeration
 /// can say what it is and why an account's deletion leaves it standing — see
 /// ``AccountErasureExclusion/appGroupSharedAppStore``.
 public enum AppGroupContainerPaths {
-    /// ``AppGroupSnapshotContainer/storeFileName`` — the `AppGroupContinueRecord`
-    /// row that names the book, chapter and progress a widget shows.
-    public static let widgetSnapshotStore = AppGroupSnapshotContainer.storeFileName
+    /// The legacy App Group SwiftData snapshot store (CL-101). An earlier build
+    /// declared it for a continue-reading row; no production code ever opened
+    /// it, and the type is gone. An install that did create one may still hold
+    /// a book, chapter and progress in it, so the purge removes the file — and
+    /// its `-wal` and `-shm` — by this literal name.
+    public static let widgetSnapshotStore = "AppGroupSnapshot.store"
 
     /// The store a `PersistenceController(storage: .appGroup)` opens — the
     /// app's own, not an account's, and NOT removed by the purge.

@@ -18,27 +18,27 @@ struct StreakAtRiskLockScreenView: View {
             // Flame icon
             ZStack {
                 Circle()
-                    .fill(Color(red: 1.0, green: 0.45, blue: 0.15).opacity(0.12))
+                    .fill(Color.cfWidgetFlame.opacity(0.12))
                     .frame(width: 52, height: 52)
                 Image(systemName: "flame.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.15))
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(Color.cfWidgetFlame)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 if context.state.isStreakSaved {
                     Label("Streak saved! 🎉", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                 } else {
                     Text("Keep your streak alive!")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
 
                     HStack(spacing: 4) {
                         Text("\(context.attributes.streakDays)")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.15))
+                            .font(.widgetNumeral(.footnote))
+                            .foregroundStyle(Color.cfWidgetFlame)
                         Text(context.attributes.streakDays == 1 ? "day streak" : "days streak")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -59,13 +59,15 @@ struct StreakAtRiskLockScreenView: View {
 
             if !context.state.isStreakSaved {
                 Text(timerDate, style: .timer)
-                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                    .font(.widgetTimer(.callout))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.trailing)
             }
         }
         .padding(16)
-        .activityBackgroundTint(Color(red: 1.0, green: 0.45, blue: 0.15).opacity(0.06))
+        .activityBackgroundTint(Color.cfWidgetFlame.opacity(0.06))
     }
 
     private var timerDate: Date { context.state.midnightDeadline }
@@ -80,10 +82,12 @@ struct StreakCompactLeadingView: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: "flame.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.15))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.cfWidgetFlame)
             Text("\(context.attributes.streakDays)")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(.widgetNumeral(.caption))
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
         }
         .padding(.leading, 4)
     }
@@ -102,7 +106,9 @@ struct StreakCompactTrailingView: View {
                 .padding(.trailing, 4)
         } else {
             Text(context.state.midnightDeadline, style: .timer)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.widgetTimer(.caption2))
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
                 .foregroundStyle(.orange)
                 .padding(.trailing, 4)
         }
@@ -116,13 +122,16 @@ struct StreakMinimalView: View {
 
     var body: some View {
         Image(systemName: "flame.fill")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.15))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.cfWidgetFlame)
     }
 }
 
 // MARK: - Dynamic Island: Expanded
 
+/// The expanded Dynamic Island layout: `StreakAtRiskActivity` renders it as the
+/// expanded presentation's one region (CL-166), so the reviewed layout is the
+/// one a reader sees.
 struct StreakExpandedView: View {
     let context: ActivityViewContext<StreakAtRiskAttributes>
 
@@ -134,7 +143,7 @@ struct StreakExpandedView: View {
                     .foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Streak saved!")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                     Text("\(context.attributes.streakDays) days and counting")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -146,10 +155,12 @@ struct StreakExpandedView: View {
                 // Leading: flame + streak count
                 VStack(spacing: 2) {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.15))
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(Color.cfWidgetFlame)
                     Text("\(context.attributes.streakDays)")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.widgetNumeral(.title3))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
                         .foregroundStyle(.primary)
                 }
                 .frame(maxWidth: .infinity)
@@ -157,7 +168,7 @@ struct StreakExpandedView: View {
                 // Center: label
                 VStack(spacing: 2) {
                     Text("Keep your streak!")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                     Text("Resets at midnight")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -170,8 +181,10 @@ struct StreakExpandedView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Text(context.state.midnightDeadline, style: .timer)
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .font(.widgetTimer(.subheadline))
                         .foregroundStyle(.orange)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -188,38 +201,10 @@ struct StreakAtRiskActivity: Widget {
             StreakAtRiskLockScreenView(context: context)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    VStack(spacing: 2) {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.15))
-                        Text("\(context.attributes.streakDays)")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                    }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if !context.state.isStreakSaved {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("Left")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text(context.state.midnightDeadline, style: .timer)
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.orange)
-                        }
-                    } else {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.title3)
-                            .foregroundStyle(.green)
-                    }
-                }
+                // The reviewed expanded layout (CL-166): one full-width row
+                // below the camera — flame and count, the prompt, time left.
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(context.state.isStreakSaved
-                         ? "Streak saved! Great job today."
-                         : "Open ChapterFlow and read to keep your streak.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    StreakExpandedView(context: context)
                 }
             } compactLeading: {
                 StreakCompactLeadingView(context: context)
@@ -237,7 +222,7 @@ struct StreakAtRiskActivity: Widget {
 
 #if DEBUG
 
-private nonisolated(unsafe) let sampleStreakAttributes = StreakAtRiskAttributes(streakDays: 12)
+private let sampleStreakAttributes = StreakAtRiskAttributes(streakDays: 12)
 
 private func midnight() -> Date {
     Calendar.current.startOfDay(for: Date()).addingTimeInterval(86_400)

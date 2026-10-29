@@ -14,8 +14,9 @@ extension AppModel {
     /// Detects the pending navigation action written by P8.9 control intents
     /// (``StartReadingControlIntent``, ``StartReviewControlIntent``) via App Group UserDefaults.
     ///
-    /// Legacy actions have no account owner. Preserve them without navigation
-    /// until WP-ID-01B can attribute them safely.
+    /// Legacy actions have no account owner. Preserve them without navigation:
+    /// WP-ID-01B stamped the widget snapshot, not these keys, so nothing can
+    /// attribute them yet.
     public func consumeControlIntentAction() {
         Self.preserveOwnerlessControlIntentAction(
             in: UserDefaults(suiteName: AppGroup.identifier)
@@ -34,7 +35,8 @@ extension AppModel {
     /// Preserves the legacy ownerless App Group playback state.
     ///
     /// Publishing account-private playback into an ownerless key could overwrite
-    /// another account's state. WP-ID-01B must introduce ownership first.
+    /// another account's state. WP-ID-01B did not give this key an owner, so it stays
+    /// preserved and unread.
     public func publishAudioPlayingState(_ isPlaying: Bool) {
         Self.preserveOwnerlessAudioPlayingState(
             isPlaying,
@@ -55,10 +57,10 @@ extension AppModel {
         )
     }
 
-    /// Detects accumulated reading minutes written by ``LogDailyReadingIntent``.
+    /// Detects legacy reading minutes left by the deleted Siri logging intent.
     ///
-    /// The pending minutes have no account owner. Preserve them without crediting
-    /// the current account until WP-ID-01B can attribute them safely.
+    /// No shipping producer writes them. The pending minutes have no account
+    /// owner, so they are preserved without crediting the current account.
     public func consumePendingReadingMinutes() {
         Self.preserveOwnerlessPendingReadingMinutes(
             in: UserDefaults(suiteName: AppGroup.identifier)

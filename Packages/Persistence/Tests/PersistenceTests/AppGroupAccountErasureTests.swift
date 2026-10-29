@@ -243,28 +243,52 @@ struct AppGroupAccountErasureTests {
         #expect(group.suite.data(forKey: ExtensionOutbox.outboxKey) == Data("{".utf8))
     }
 
-    @Test("the widget's continue-reading row is deleted, not only its keys")
-    func continueRecordRowsAreDeleted() async throws {
+    /// CL-101 deleted the App Group SwiftData snapshot store, and with it the
+    /// writer's row deletion this suite used to drive. An install from a build
+    /// that DID create one can still hold a book, chapter and progress in it,
+    /// so the purge removes the store and its sidecars by their literal name.
+    @Test("a legacy App Group snapshot store left by an earlier build is purged")
+    func legacySnapshotStoreFilesArePurged() async throws {
         let group = try HermeticAppGroup()
         defer { group.tearDown() }
-        let container = try AppGroupSnapshotContainer.make(inMemory: true)
-        await group.writer.configure(snapshotContainer: container)
-        await group.writer.publishImmediately(SharedAppStateSnapshot(
-            continueBookId: "b1",
-            continueBookTitle: "Book One",
-            continueChapterNumber: 4,
-            continueProgress: 0.25
-        ))
-        #expect(try container.mainContext.fetchCount(
-            FetchDescriptor<AppGroupContinueRecord>()
-        ) == 1)
+        #expect(AppGroupContainerPaths.widgetSnapshotStore == "AppGroupSnapshot.store")
+        let files = AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.widgetSnapshotStore)
+        #expect(files == ["AppGroupSnapshot.store", "AppGroupSnapshot.store-wal", "AppGroupSnapshot.store-shm"])
+        for name in files { try Data("legacy rows".utf8).write(to: group.url(name)) }
 
         let outcome = await group.purge.purge(accountFingerprint: erasedAccountFingerprint)
 
-        #expect(outcome.isComplete)
-        #expect(try container.mainContext.fetchCount(
-            FetchDescriptor<AppGroupContinueRecord>()
-        ) == 0)
+        #expect(outcome.erased.contains(.appGroupWidgetSnapshot))
+        for name in files { #expect(!group.exists(name), "\(name) survived the purge") }
+    }
+
+    /// WP-ID-01B: the owner stamp names the account, so it goes with it — and
+    /// the widgets are told to re-render only once it is gone.
+    @Test("the purge removes the owner stamp before the widget reload")
+    func purgeRemovesTheOwnerStamp() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let identity = SharedCaptureIdentityStore(suiteName: group.suiteName)
+        #expect(identity.publish(accountSubject: erasedAccountSubject))
+        let writer = SharedStateWriter(
+            suiteName: group.suiteName, debounceInterval: 0, ownerBinding: .publishedCaptureIdentity
+        )
+        await writer.publishImmediately(SharedAppStateSnapshot(streakDays: 8, dueReviewCount: 2))
+        #expect(group.suite.string(forKey: SharedStateKeys.ownerStamp) == erasedAccountFingerprint)
+        #expect(group.reader.loadOwned()?.streakDays == 8)
+
+        var stampAtReload: Any? = "not reloaded"
+        group.widgets.onReload = { stampAtReload = group.suite.object(forKey: SharedStateKeys.ownerStamp) }
+        let purge = AppGroupAccountPurge(
+            sharedState: writer, staging: group.suite, containerRoot: group.containerRoot, widgets: group.widgets
+        )
+        let outcome = await purge.purge(accountFingerprint: erasedAccountFingerprint)
+
+        #expect(outcome.erased.contains(.appGroupWidgetSnapshot))
+        #expect(group.suite.object(forKey: SharedStateKeys.ownerStamp) == nil)
+        #expect(stampAtReload == nil)
+        #expect(group.widgets.reloadCount == 1)
+        #expect(group.reader.ownership() == .unavailable(.noOwnerStamp))
     }
 
     /// What placeholder bytes could never have shown. The App Group holds the

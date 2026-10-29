@@ -2951,16 +2951,6 @@
         }
       }
     },
-    "Coming Soon" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Coming Soon"
-          }
-        }
-      }
-    },
     "Commitment" : {
       "comment" : "Section header: an if-then plan the reader commits to for this chapter.",
       "localizations" : {
@@ -5031,16 +5021,6 @@
         }
       }
     },
-    "Filters ChapterFlow to show only reading content and suppresses social features while this Focus is active." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Filters ChapterFlow to show only reading content and suppresses social features while this Focus is active."
-          }
-        }
-      }
-    },
     "Finish Chapter %lld quiz to unlock" : {
       "localizations" : {
         "en" : {
@@ -5535,16 +5515,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "How did it go?"
-          }
-        }
-      }
-    },
-    "How many minutes did you read?" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "How many minutes did you read?"
           }
         }
       }
@@ -6496,16 +6466,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Minutes are counted by UTC day, which isn't your date right now."
-          }
-        }
-      }
-    },
-    "Minutes read" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Minutes read"
           }
         }
       }
@@ -8537,16 +8497,6 @@
         }
       }
     },
-    "Reading Focus" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading Focus"
-          }
-        }
-      }
-    },
     "Reading Focus Active" : {
       "localizations" : {
         "en" : {
@@ -8663,36 +8613,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading streak"
-          }
-        }
-      }
-    },
-    "Reading time can’t be logged from Siri yet." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading time can’t be logged from Siri yet."
-          }
-        }
-      }
-    },
-    "Reading time logging from Siri is temporarily unavailable." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading time logging from Siri is temporarily unavailable."
-          }
-        }
-      }
-    },
-    "Reading time logging unavailable" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading time logging unavailable"
           }
         }
       }
@@ -10924,16 +10844,6 @@
         }
       }
     },
-    "Suppress Social Features" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Suppress Social Features"
-          }
-        }
-      }
-    },
     "Switch depth anytime while reading without losing your place." : {
       "localizations" : {
         "en" : {
@@ -11381,16 +11291,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The quiz changed on the server. Review it before submitting again."
-          }
-        }
-      }
-    },
-    "The reader for this book is on its way." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The reader for this book is on its way."
           }
         }
       }

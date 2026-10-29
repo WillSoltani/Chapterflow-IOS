@@ -4,7 +4,11 @@ import SwiftUI
 import WidgetKit
 
 // MARK: - Shared state keys
-// Must stay in sync with SharedStateKeys in Persistence/SharedStateWriter.swift
+// Must stay in sync with SharedStateKeys in Persistence/SharedAppStateSnapshot.swift.
+// The owner stamp, the unknown-field marker and the published identity are
+// spelled once on this side, in SharedExtensionKit/WidgetSnapshotOwnership.swift
+// (the owner rule this target compiles); `AppGroupSurfaceGuardTests` pins both
+// files against Persistence.
 
 private enum Keys {
     static let streakDays          = "shared.streakDays"
@@ -23,6 +27,8 @@ private enum Keys {
     static let continueProgress        = "shared.continueProgress"
     static let lastUpdated             = "shared.lastUpdated"
     static let continueIdentityStamp   = "shared.continueIdentityStamp"
+    static let ownerStamp              = WidgetSnapshotOwnership.ownerStampKey
+    static let unknownFields           = WidgetSnapshotOwnership.unknownFieldsKey
 }
 
 private let appGroupID = "group.com.chapterflow"
@@ -156,44 +162,64 @@ struct WidgetSnapshot: Sendable {
     /// `nil` whenever the app had no cached cover to stage for this book
     /// (WP-COVER-03 — see ``WidgetStagedArtwork``).
     var continueArtwork: Data? = nil
-    var dueReviewCount: Int
+    /// The due-card total the server confirmed; `nil` when the publish could
+    /// not vouch for it. Unknown is not zero: no view draws a number for `nil`.
+    var dueReviewCount: Int?
     var dailyGoalMinutes: Int
-    var goalProgressMinutes: Int
+    /// Today's measured minutes; `nil` when they are unknown — never `0`.
+    var goalProgressMinutes: Int?
     var lastUpdated: Date
     var isAccountDataAvailable: Bool = true
-
-    var goalFraction: Double {
-        guard dailyGoalMinutes > 0 else { return 0 }
-        return min(1.0, Double(goalProgressMinutes) / Double(dailyGoalMinutes))
-    }
+    /// `false` when the publish marked the continue-reading card unknown.
+    /// Unknown is not "no book": the widget shows its unavailable state, not
+    /// the empty one that tells the reader they have nothing in progress.
+    var isContinueReadingKnown: Bool = true
 
     var hasContinueReading: Bool { continueBookId != nil }
-    var isDailyGoalMet: Bool { goalFraction >= 1.0 }
+
+    /// The goal values a widget may state, or `nil` when it may state none.
+    var confirmedGoal: ConfirmedGoalProgress? {
+        guard isAccountDataAvailable, let goalProgressMinutes else { return nil }
+        return ConfirmedGoalProgress(
+            dailyGoalMinutes: dailyGoalMinutes,
+            goalProgressMinutes: goalProgressMinutes
+        )
+    }
+
+    /// The due count a widget may state, or `nil` when it may state none.
+    var confirmedReviews: ConfirmedReviewCount? {
+        guard isAccountDataAvailable, let dueReviewCount else { return nil }
+        return ConfirmedReviewCount(dueReviewCount: dueReviewCount)
+    }
 
     // MARK: - Factory
 
+    /// What every timeline provider draws: the App Group snapshot, read
+    /// through the owner rule (WP-ID-01B) and the card rules below.
     static func load() -> WidgetSnapshot {
-        // Legacy App Group values have no provable account owner. Preserve them
-        // untouched for WP-ID-01B, but never display or deep-link them under the
-        // account that happens to be active when WidgetKit asks for a timeline.
-        .ownerlessQuarantined
+        readStagedCard()
     }
 
     /// The card the App Group actually holds, read under the rules that make it
     /// safe to draw.
     ///
-    /// NOT reachable from ``load()``: WP-ID-01A quarantined these values
-    /// because nothing proves which account wrote them, and WP-COVER-02 does
-    /// not lift that. It exists, and is tested, so the artwork policy is
-    /// already true at the seam on the day WP-ID-01B gives the values an owner
-    /// — rather than being written then, against a widget nobody can test.
+    /// Rule 0 comes first (WP-ID-01B): the snapshot is drawn only when its
+    /// owner stamp names the account published as signed in on this device
+    /// (``WidgetSnapshotOwnership``). A legacy snapshot with no stamp, another
+    /// account's stamp, nobody signed in, a malformed value or an unreadable
+    /// suite is ``ownerlessQuarantined`` — the only fallback. The owner is
+    /// checked again after the fields are read, so a flush for a different
+    /// account that starts mid-read (it removes the stamp first) quarantines
+    /// the read instead of mixing two accounts.
     ///
-    /// Two rules, both refusals — see the bodies below.
+    /// Then two card rules, both refusals — see the bodies below.
     static func readStagedCard(
         defaults: UserDefaults? = UserDefaults(suiteName: appGroupID),
         containerRoot: URL? = WidgetStagedArtwork.containerRoot
     ) -> WidgetSnapshot {
-        guard let defaults else { return .ownerlessQuarantined }
+        guard let defaults,
+              case .owned(let owner) = WidgetSnapshotOwnership.verdict(in: defaults)
+        else { return .ownerlessQuarantined }
         let bookId = defaults.string(forKey: Keys.continueBookId)
         let title = defaults.string(forKey: Keys.continueBookTitle)
         let emoji = defaults.string(forKey: Keys.continueBookCoverEmoji)
@@ -235,7 +261,7 @@ struct WidgetSnapshot: Sendable {
               )
             : nil
 
-        return WidgetSnapshot(
+        let snapshot = WidgetSnapshot(
             streakDays: max(0, defaults.integer(forKey: Keys.streakDays)),
             longestStreak: max(0, defaults.integer(forKey: Keys.longestStreak)),
             streakShieldsHeld: max(0, defaults.integer(forKey: Keys.streakShieldsHeld)),
@@ -247,13 +273,24 @@ struct WidgetSnapshot: Sendable {
             continueChapterNumber: committed ? chapter : nil,
             continueProgress: committed ? progress.map { max(0, min(1, $0)) } : nil,
             continueArtwork: artwork,
-            dueReviewCount: max(0, defaults.integer(forKey: Keys.dueReviewCount)),
+            dueReviewCount: WidgetSnapshotOwnership.confirmedCount(
+                forKey: Keys.dueReviewCount, field: .dueReviewCount, in: defaults
+            ),
             dailyGoalMinutes: (defaults.object(forKey: Keys.dailyGoalMinutes) as? Int)
                 .map { goalTiers.contains($0) ? $0 : defaultGoalMinutes } ?? defaultGoalMinutes,
-            goalProgressMinutes: max(0, defaults.integer(forKey: Keys.goalProgressMinutes)),
+            goalProgressMinutes: WidgetSnapshotOwnership.confirmedCount(
+                forKey: Keys.goalProgressMinutes, field: .goalProgressMinutes, in: defaults
+            ),
             lastUpdated: (defaults.object(forKey: Keys.lastUpdated) as? Double)
-                .map { Date(timeIntervalSince1970: $0) } ?? .distantPast
+                .map { Date(timeIntervalSince1970: $0) } ?? .distantPast,
+            isContinueReadingKnown: !WidgetSnapshotOwnership.unknownFields(in: defaults)
+                .contains(.continueReading)
         )
+        // Rule 0 again, after the reads: the same owner, still signed in.
+        guard WidgetSnapshotOwnership.verdict(in: defaults) == .owned(account: owner) else {
+            return .ownerlessQuarantined
+        }
+        return snapshot
     }
 
     static let ownerlessQuarantined = WidgetSnapshot(
@@ -267,9 +304,9 @@ struct WidgetSnapshot: Sendable {
         continueBookCoverColor: nil,
         continueChapterNumber: nil,
         continueProgress: nil,
-        dueReviewCount: 0,
+        dueReviewCount: nil,
         dailyGoalMinutes: defaultGoalMinutes,
-        goalProgressMinutes: 0,
+        goalProgressMinutes: nil,
         lastUpdated: .distantPast,
         isAccountDataAvailable: false
     )
@@ -292,8 +329,32 @@ struct WidgetSnapshot: Sendable {
     )
 }
 
-/// Fail-closed presentation used while App Group snapshots are ownerless.
-/// It never turns quarantine defaults into claims about the current account.
+/// The goal values a widget may state: an owned snapshot whose minutes for
+/// today were measured. The goal-ring views take this, so they cannot be
+/// handed an unknown progress to draw as an empty ring.
+struct ConfirmedGoalProgress: Sendable {
+    let dailyGoalMinutes: Int
+    let goalProgressMinutes: Int
+
+    var goalFraction: Double {
+        guard dailyGoalMinutes > 0 else { return 0 }
+        return min(1.0, Double(goalProgressMinutes) / Double(dailyGoalMinutes))
+    }
+
+    var isDailyGoalMet: Bool { goalFraction >= 1.0 }
+}
+
+/// The due count a widget may state: an owned snapshot whose total the server
+/// confirmed. The review views take this, so they cannot draw "0 due" for an
+/// unknown count.
+struct ConfirmedReviewCount: Sendable {
+    let dueReviewCount: Int
+}
+
+/// Fail-closed presentation for a snapshot this widget may not draw: not the
+/// signed-in account's own (WP-ID-01B), or — for the widget whose subject it
+/// is — a value the publish could not vouch for. It never turns quarantine
+/// defaults into claims about the current account.
 struct WidgetAccountDataUnavailableView: View {
     @Environment(\.widgetFamily) private var family
 
@@ -309,7 +370,9 @@ struct WidgetAccountDataUnavailableView: View {
                 Label("Open ChapterFlow", systemImage: "book.closed")
             case .accessoryRectangular:
                 Label("Account data unavailable", systemImage: "book.closed")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             default:
                 VStack(spacing: .wS8) {
                     Image(systemName: "book.closed.fill")
@@ -330,14 +393,11 @@ struct WidgetAccountDataUnavailableView: View {
     }
 }
 
-// MARK: - Widget design tokens (mirrors DesignSystem values)
+// MARK: - Colour from a published hex string
+// The design tokens (accent, flame, radii, spacing, type) live in
+// WidgetDesignTokens.swift, the target's one token-definition site.
 
 extension Color {
-    /// Brand accent — matches `Color.cfAccent` in DesignSystem.
-    static let cfWidgetAccent = Color(red: 0.18, green: 0.40, blue: 0.82)
-    /// Flame orange for streak indicators.
-    static let cfWidgetFlame  = Color(red: 1.0, green: 0.45, blue: 0.15)
-
     /// Initialises a `Color` from a hex string like "#3A86FF" or "3A86FF".
     /// Returns `nil` when the string is not a valid 6-digit hex.
     init?(hexString: String?) {
@@ -353,11 +413,4 @@ extension Color {
             blue:  Double(value         & 0xFF) / 255
         )
     }
-}
-
-extension CGFloat {
-    static let wS4:  CGFloat = 4
-    static let wS8:  CGFloat = 8
-    static let wS12: CGFloat = 12
-    static let wS16: CGFloat = 16
 }

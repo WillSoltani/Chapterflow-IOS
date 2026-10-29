@@ -88,15 +88,21 @@ require_pattern \
   'hasActiveMatchingSessionScope' \
   "$repo_root/Packages/AppFeature/Sources/AppFeature/AppRootView.swift"
 
+# Re-anchored by W4-WIDGETS-INTENTS (disclosed): the paywall factories moved
+# from AppModel.swift into SessionCoordinator.swift, so this clause had been
+# failing on a stale anchor since before wave 4. This require searches
+# SessionCoordinator.swift only; the reject below searches both AppModel.swift
+# and SessionCoordinator.swift.
 require_pattern \
   "paywall factories use the session graph API client" \
   'apiClient:[[:space:]]*graph[.]apiClient' \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/AppModel.swift"
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/SessionCoordinator.swift"
 
 reject_pattern \
   "paywall factories never use a process-mutable API client" \
   'apiClient:[[:space:]]*apiClient' \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/AppModel.swift"
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/AppModel.swift" \
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/SessionCoordinator.swift"
 
 reject_pattern \
   "ownerless App Group commands and minutes are never deleted" \
@@ -122,10 +128,34 @@ reject_pattern \
   "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/StartAudioNarrationIntent.swift" \
   "$repo_root/Packages/AppFeature/Sources/AppFeature/AppModel+P86.swift"
 
+# WP-ID-01B (W4-WIDGETS-INTENTS): the snapshot carries an owner stamp, and a
+# widget draws it only when the stamp names the account signed in now. The
+# quarantine stays the only fallback.
 require_pattern \
-  "runtime widget snapshots fail closed without reading ownerless private values" \
-  '[.]ownerlessQuarantined' \
+  "runtime widget snapshots are read only through the owner rule" \
+  'WidgetSnapshotOwnership[.]verdict\(in: defaults\)' \
   "$repo_root/ChapterflowWidgets/WidgetDataReader.swift"
+
+require_pattern \
+  "runtime widget snapshots fail closed to the ownerless quarantine" \
+  'return [.]ownerlessQuarantined' \
+  "$repo_root/ChapterflowWidgets/WidgetDataReader.swift"
+
+# Every production source outside Persistence reads the snapshot through the
+# owned load; Persistence's own unchecked load() stays inside the package.
+production_roots=("$repo_root/ChapterFlow" "$repo_root/ChapterflowWidgets")
+for sources in "$repo_root"/Packages/*/Sources; do
+  [[ "$sources" == "$repo_root/Packages/Persistence/Sources" ]] || production_roots+=("$sources")
+done
+reject_pattern \
+  "no production reader outside Persistence loads the snapshot without the owner rule" \
+  'SharedStateReader\([^)]*\)[.]load\(\)' \
+  "${production_roots[@]}"
+
+require_pattern \
+  "the in-app Live Activity reads only the owned snapshot" \
+  'SharedStateReader\(\)[.]loadOwned\(\)' \
+  "$repo_root/ChapterFlow/LiveActivities/LiveActivityInstaller.swift"
 
 reject_pattern \
   "ownerless Control Widgets are not registered before account binding" \
@@ -138,11 +168,26 @@ reject_pattern \
   "$repo_root/ChapterflowWidgets/ControlWidgetIntents.swift" \
   "$repo_root/ChapterFlow/LiveActivities/AudioPlaybackIntents.swift"
 
+# W4-WIDGETS-INTENTS (CR2-...-14): the ownerless reading-minute intent was
+# deleted (it was discoverable and did nothing), so it is neither declared nor
+# used in any production root, and the shortcut provider persists nothing.
 reject_pattern \
-  "ownerless reading-minute intent is not donated or persisted" \
-  '(LogDailyReadingIntent\(\)|[.]set\()' \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/ChapterFlowShortcutsProvider.swift" \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/LogDailyReadingIntent.swift"
+  "ownerless reading-minute intent is not declared or donated anywhere" \
+  '((struct|class|enum)[[:space:]]+LogDailyReadingIntent\b|LogDailyReadingIntent\()' \
+  "${production_roots[@]}"
+
+reject_pattern \
+  "the App Shortcuts provider and its donation manager persist nothing" \
+  '[.]set\(' \
+  "$repo_root/ChapterFlow/AppShortcuts/ChapterFlowAppShortcuts.swift" \
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/Intents/ChapterFlowShortcutsProvider.swift"
+
+# W4-WIDGETS-INTENTS (CL-106): the app performs no Focus behaviour, so it ships
+# no Focus filter whose entry in Settings would claim one.
+reject_pattern \
+  "no production source declares a Focus filter" \
+  '[:,][[:space:]]*SetFocusFilterIntent\b' \
+  "${production_roots[@]}"
 
 require_pattern \
   "quarantined widgets show an explicit unavailable state" \
@@ -157,15 +202,25 @@ require_pattern \
   'audioPlayerModel[.]pauseForSessionBoundary\(\)' \
   "$repo_root/Packages/AppFeature/Sources/AppFeature/SessionScope.swift"
 
+# Re-anchored by W4-WIDGETS-INTENTS: the account-boundary reloads live in
+# SessionCoordinator.clearAccountPresentationState() (they left AppModel.swift
+# before wave 4, so these two clauses had been failing on a stale anchor).
 require_pattern \
   "account boundaries invalidate cached WidgetKit timelines" \
   'reloadAllTimelines\(\)' \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/AppModel.swift"
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/SessionCoordinator.swift"
 
 require_pattern \
   "account boundaries invalidate cached Control Widget values" \
   'reloadAllControls\(\)' \
-  "$repo_root/Packages/AppFeature/Sources/AppFeature/AppModel.swift"
+  "$repo_root/Packages/AppFeature/Sources/AppFeature/SessionCoordinator.swift"
+
+# ENGAGE-02 handoff: a snapshot flush reloads only through the rationed seam,
+# never WidgetKit directly (a reload holds XCUI app-idle for about 60 s).
+reject_pattern \
+  "the snapshot writer never reloads WidgetKit directly" \
+  'reloadAllTimelines' \
+  "$repo_root/Packages/Persistence/Sources/Persistence/SharedStateWriter.swift"
 
 require_pattern \
   "irreversible scope teardown cancels account-owned review notifications" \

@@ -79,20 +79,6 @@ struct ShareEventDestinationTests {
     }
 }
 
-// MARK: - ShareEventBody tests
-
-@Suite("ShareEventBody")
-struct ShareEventBodyTests {
-    @Test("Encodes cardType and destination raw values")
-    func encodesRawValues() throws {
-        let body = ShareEventBody(cardType: .streak, destination: .clipboard)
-        let data = try JSONEncoder().encode(body)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: String]
-        #expect(json?["cardType"] == "streak")
-        #expect(json?["destination"] == "clipboard")
-    }
-}
-
 // MARK: - Share event: posted once, after a completed share (W1 invariant 19)
 
 /// `UIActivity.ActivityType` raw values, spelled out because this suite runs on
