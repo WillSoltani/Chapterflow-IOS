@@ -15,8 +15,8 @@
       "owner": "CL-174 (W7-A11Y-DESIGN)"
     },
     "scripts/verify-wp-id-01a-identity-boundaries.sh": {
-      "reason": "Fails at the W0-RECONCILE head on three require clauses (paywall factories use the session graph API client; account boundaries invalidate cached WidgetKit timelines; account boundaries invalidate cached Control Widget values) and needs rg; wiring it as a required step would fail every pull request until those clauses are updated.",
-      "owner": "W4-WIDGETS-INTENTS (updates the stale clauses; W4-SESSION-NETWORK and W5-SIGNIN-ACCOUNT run it)"
+      "reason": "Needs rg (ripgrep), which the hosted macOS runner does not provide to this workflow (contract-drift.yml installs it for its own job only); every clause passes at the W4-WIDGETS-INTENTS head (29 PASS, 0 ERROR at b8ffe41), so wiring it is a CI change: add a ripgrep install step and run it as a required step.",
+      "owner": "W7-CI-QUALITY (wires it; W5-SIGNIN-ACCOUNT runs it locally until then)"
     }
   },
   "invoked_by_wired_script": {
