@@ -54,11 +54,12 @@ GENERATED_SUFFIXES = (
 )
 
 
-# Ratchet files whose counts may go down deliberately but never up (V0-07). The
-# baselines are every top-level scripts/*baseline*.txt; the accessibility
-# inventory has the same "<key> <count>" shape.
+# Ratchet files whose counts may go down deliberately but never up (V0-07): every
+# top-level scripts/*baseline*.txt. scripts/accessibility-custom-actions-inventory.txt
+# is deliberately outside this rule (owner ruling M19): it is a two-way sync list,
+# where a new row is a site the app gained, and scripts/accessibility-custom-actions.sh
+# with test_ci_accessibility_lane already force each new site into the matrix worklist.
 RATCHET_BASELINE_PATTERN = "scripts/*baseline*.txt"
-RATCHET_INVENTORIES = ("scripts/accessibility-custom-actions-inventory.txt",)
 RATCHET_COUNT = re.compile(r"^(?:0|[1-9][0-9]*)$")
 
 
@@ -352,7 +353,6 @@ def ratchet_paths(root: Path, revision: str) -> list[str]:
         name
         for name in names
         if PurePosixPath(name).match(RATCHET_BASELINE_PATTERN)
-        or name in RATCHET_INVENTORIES
     )
 
 
@@ -360,8 +360,7 @@ def parse_ratchet_counts(path: str, content: str) -> dict[str, int]:
     """Map each ratchet key to its count.
 
     A line is `<count>` (a single-integer baseline, key "") or `<key...> <count>`
-    (`<name> <count>` baselines, `<path> <mechanism> <count>` inventory lines).
-    Blank lines and `#` comments are ignored. A line in neither shape, or a key
+    (`<name> <count>` baselines). Blank lines and `#` comments are ignored. A line in neither shape, or a key
     that appears twice, is a failure: an unreadable ratchet is never "no rise".
     """
     counts: dict[str, int] = {}

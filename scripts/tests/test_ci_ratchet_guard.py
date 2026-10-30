@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""No ratchet baseline or the accessibility inventory may go up against the merge base (V0-07).
+"""No ratchet baseline may go up against the merge base (V0-07).
 
 Each test builds a throwaway git repository holding copies of the real ratchet
 file shapes, commits a base and a head, and runs the repository check the
 `repository` job runs (`check_repository.run_checks` over the real merge-base
 diff), so the guard is exercised exactly as CI calls it.
+
+The accessibility custom-action inventory is a two-way sync list, outside the
+never-rise rule by the owner's ruling (M19). The fixture keeps a copy so the
+tests can prove a rise in it passes while a baseline rise beside it still fails.
 """
 
 from __future__ import annotations
@@ -124,17 +128,15 @@ class RatchetRiseGuardTests(unittest.TestCase):
             ],
         )
 
-    def test_a_raised_inventory_count_fails(self) -> None:
+    def test_a_raised_inventory_count_or_new_inventory_row_passes(self) -> None:
         path = "scripts/accessibility-custom-actions-inventory.txt"
         self.repo.replace(path, "context_menu 1", "context_menu 2")
-        failures = self.repo.check(self.repo.commit("raise"))
-        self.assertEqual(
-            failures,
-            [
-                f"{path}: ratchet rose: Packages/AIFeature/Sources/AIFeature/Views/Components/"
-                "AskMessageView.swift context_menu 1 -> 2"
-            ],
+        self.repo.write(
+            path,
+            (self.repo.root / path).read_text(encoding="utf-8")
+            + "Packages/ReaderFeature/Sources/ReaderFeature/New.swift pull_to_refresh 1\n",
         )
+        self.assertEqual(self.repo.check(self.repo.commit("sync the inventory")), [])
 
     def test_a_new_key_or_package_line_counts_as_a_rise_from_zero(self) -> None:
         self.repo.replace(
@@ -142,6 +144,9 @@ class RatchetRiseGuardTests(unittest.TestCase):
         )
         self.repo.replace(
             "scripts/design-lint-baseline.txt", "color_literal 0\n", "color_literal 0\nnew_pattern 0\n"
+        )
+        self.repo.replace(
+            "scripts/design-lint-baseline.txt", "color_literal 0\n", "color_literal 0\nraw_shadow 2\n"
         )
         path = "scripts/accessibility-custom-actions-inventory.txt"
         self.repo.write(
@@ -153,8 +158,8 @@ class RatchetRiseGuardTests(unittest.TestCase):
         self.assertEqual(
             failures,
             [
-                f"{path}: ratchet rose: Packages/ReaderFeature/Sources/ReaderFeature/New.swift "
-                "pull_to_refresh 0 -> 1 (new key, a rise from 0)",
+                "scripts/design-lint-baseline.txt: ratchet rose: raw_shadow 0 -> 2 "
+                "(new key, a rise from 0)",
                 "scripts/release-package-warnings-baseline.txt: ratchet rose: SyncEngine 0 -> 3 "
                 "(new key, a rise from 0)",
             ],
@@ -212,10 +217,11 @@ class RatchetRiseGuardTests(unittest.TestCase):
             if "/" not in path[len("scripts/"):]
             and Path(path).name.endswith(".txt")
             and "baseline" in Path(path).name
-        ) + ["scripts/accessibility-custom-actions-inventory.txt"]
+        )
         found = check_repository.ratchet_paths(ROOT, "HEAD")
-        self.assertEqual(found, sorted(expected))
-        self.assertGreaterEqual(len(found), 5)
+        self.assertEqual(found, expected)
+        self.assertNotIn("scripts/accessibility-custom-actions-inventory.txt", found)
+        self.assertGreaterEqual(len(found), 4)
         for path in found:
             content = (ROOT / path).read_text(encoding="utf-8")
             self.assertTrue(check_repository.parse_ratchet_counts(path, content), path)
