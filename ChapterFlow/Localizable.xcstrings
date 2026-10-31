@@ -11586,6 +11586,16 @@
         }
       }
     },
+    "The server is still working on a change. It is still on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server is still working on a change. It is still on this device."
+          }
+        }
+      }
+    },
     "The server refused a change for this account." : {
       "localizations" : {
         "en" : {
@@ -12281,6 +12291,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try loading your plan again"
+          }
+        }
+      }
+    },
+    "Try sending ^[%lld item](inflect: true) again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try sending ^[%lld item](inflect: true) again"
           }
         }
       }
@@ -13996,12 +14016,22 @@
         }
       }
     },
-    "^[%lld item](inflect: true) failed to sync" : {
+    "^[%lld item](inflect: true) can't be sent and will stay on this device." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "^[%lld item](inflect: true) failed to sync"
+            "value" : "^[%lld item](inflect: true) can't be sent and will stay on this device."
+          }
+        }
+      }
+    },
+    "^[%lld item](inflect: true) could not be sent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld item](inflect: true) could not be sent"
           }
         }
       }
