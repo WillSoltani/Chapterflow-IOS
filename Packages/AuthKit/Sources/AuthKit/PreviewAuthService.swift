@@ -17,10 +17,22 @@ func previewAuthService() -> AuthService {
 }
 
 @MainActor
-func previewAuthFlowModel() -> AuthFlowModel {
+func previewAuthFlowModel(pendingUsername: String? = nil) -> AuthFlowModel {
     let service = previewAuthService()
     return AuthFlowModel(
         authService: service,
-        sessionManager: SessionManager(authService: service)
+        sessionManager: SessionManager(authService: service),
+        pendingVerificationStore: PreviewPendingVerificationStore(username: pendingUsername)
     )
+}
+
+/// Answers with a fixed username and writes nothing, so a preview never touches
+/// the device's real pending verification.
+@MainActor
+private struct PreviewPendingVerificationStore: PendingVerificationStoring {
+    let username: String?
+
+    func load() -> String? { username }
+    func save(username: String) {}
+    func clear() {}
 }

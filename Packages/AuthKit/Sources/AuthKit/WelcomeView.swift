@@ -25,6 +25,29 @@ public struct WelcomeView: View {
         .padding(.horizontal, 24)
     }
 
+    /// The way back to the code screen for a person who signed up and never
+    /// entered their code. They would otherwise be locked out of a new account.
+    private var pendingVerificationEntry: some View {
+        VStack(spacing: 4) {
+            CFTextButton(String(localized: "Verify your email")) {
+                model.openPendingVerification()
+            }
+            .disabled(model.isLoading)
+            .accessibilityValue(model.pendingUsername)
+
+            Text(model.pendingUsername)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            Button("Dismiss") { model.dismissPendingVerification() }
+                .font(.footnote.weight(.semibold))
+                .disabled(model.isLoading)
+                .accessibilityLabel("Dismiss the email verification reminder")
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             Spacer()
@@ -65,6 +88,10 @@ public struct WelcomeView: View {
 
             // Sign-in actions
             VStack(spacing: 14) {
+                if model.hasPendingVerification {
+                    pendingVerificationEntry
+                }
+
                 CFPrimaryButton("Create an account") {
                     model.navigate(to: .signUp)
                 }
@@ -103,5 +130,9 @@ public struct WelcomeView: View {
 
 #Preview("Welcome") {
     WelcomeView(model: previewAuthFlowModel())
+}
+
+#Preview("Welcome, verification pending") {
+    WelcomeView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
 }
 #endif // os(iOS)

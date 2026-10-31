@@ -37,6 +37,45 @@ final class SignInFlowTests: CFUITestCase {
         XCTAssertFalse(appleButton.exists, "Unavailable Apple sign-in must not expose a false-success control")
     }
 
+    /// VERIFY (CL-030): a person who signed up and relaunched gets back to the
+    /// code screen from Welcome, with Resend on offer, and a dismissed entry
+    /// stays gone across a relaunch.
+    func testWelcomeVerifyEntryOpensTheCodeScreenAndDismissIsDurable() throws {
+        app.terminate()
+
+        let seeded = XCUIApplication()
+        seeded.launchEnvironment[TestEnv.stubServer] = "1"
+        seeded.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        seeded.launchEnvironment["CF_UITEST_PENDING_VERIFICATION"] = "reader@example.com"
+        seeded.launch()
+
+        let entry = seeded.buttons["Verify your email"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "A pending verification must offer the Verify entry")
+        entry.tap()
+
+        XCTAssertTrue(seeded.staticTexts["Check Your Email"].waitForExistence(timeout: 5))
+        let address = seeded.staticTexts.matching(NSPredicate(format: "label CONTAINS 'reader@example.com'")).firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 3), "The code screen must name the pending address")
+        let resend = seeded.buttons["Resend code"]
+        XCTAssertTrue(resend.waitForExistence(timeout: 3))
+        XCTAssertTrue(resend.isEnabled, "Resend must be available on the way back to the code screen")
+
+        seeded.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "Back must not lose the pending verification")
+        seeded.buttons["Dismiss the email verification reminder"].tap()
+        XCTAssertTrue(seeded.buttons["Create an account"].waitForExistence(timeout: 5))
+        XCTAssertFalse(entry.exists, "A dismissed verification must leave Welcome")
+        seeded.terminate()
+
+        let relaunched = XCUIApplication()
+        relaunched.launchEnvironment[TestEnv.stubServer] = "1"
+        relaunched.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        relaunched.launch()
+        defer { relaunched.terminate() }
+        XCTAssertTrue(relaunched.buttons["Create an account"].waitForExistence(timeout: 10))
+        XCTAssertFalse(relaunched.buttons["Verify your email"].exists, "A dismissed verification must stay gone")
+    }
+
     /// Navigate to the log-in form and verify the field layout.
     func testLogInFormHasExpectedFields() throws {
         app.terminate()

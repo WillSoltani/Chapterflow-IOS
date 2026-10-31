@@ -36,6 +36,22 @@ public final class AppModel {
             && environment["CF_HERMETIC_TEST_CONFIGURATION"] == "1"
             && environment["CF_UITEST_BYPASS_AUTH"] != "1"
     }
+
+    private static let pendingVerificationUITestKey = "CF_UITEST_PENDING_VERIFICATION"
+
+    /// Leaves the pending verification a person who signed up and relaunched
+    /// would hold, so a hermetic journey can reach Welcome's Verify entry. Cognito
+    /// is never contacted there, so no real sign-up can get it to that state.
+    static func seedPendingVerificationForUITest(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        store: any PendingVerificationStoring = UserDefaultsPendingVerificationStore()
+    ) {
+        guard let username = environment[pendingVerificationUITestKey], !username.isEmpty,
+              environment["CF_STUB_SERVER"] == "1",
+              environment["CF_HERMETIC_TEST_CONFIGURATION"] == "1",
+              environment["CF_UITEST_BYPASS_AUTH"] != "1" else { return }
+        store.save(username: username)
+    }
     #endif
 
     // MARK: - Stable collaborators
@@ -151,6 +167,7 @@ public final class AppModel {
 
         #if DEBUG
         applyLaunchArguments()
+        Self.seedPendingVerificationForUITest()
         #endif
         sessionCoordinator.bind(appModel: self)
     }
