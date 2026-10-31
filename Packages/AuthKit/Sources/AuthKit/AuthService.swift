@@ -217,7 +217,7 @@ func mapAmplifyError(_ error: AuthError) -> AppError {
     if AmplifyFailureShape.isNetworkUnavailable(error) { return .offline }
     switch error {
     case .notAuthorized:
-        return .invalidInput("The email or password is incorrect.")
+        return .invalidInput(String(localized: "The email or password is incorrect."))
     case .sessionExpired:
         return .reauthRequired
     case .signedOut:
@@ -225,17 +225,17 @@ func mapAmplifyError(_ error: AuthError) -> AppError {
     case .service:
         return AmplifyFailureShape.cognitoCause(of: error).flatMap(mapCognitoError) ?? .authServiceFailure
     case .validation:
-        return .invalidInput("Check your sign-in details and try again.")
+        return .invalidInput(String(localized: "Check your sign-in details and try again."))
     case .configuration:
         return .server(
             code: "amplify_config",
-            message: "Sign-in is temporarily unavailable.",
+            message: String(localized: "Sign-in is temporarily unavailable."),
             requestId: nil
         )
     default:
         return .server(
             code: "auth_error",
-            message: "We couldn't complete sign-in. Please try again.",
+            message: String(localized: "We couldn't complete sign-in. Please try again."),
             requestId: nil
         )
     }
@@ -266,7 +266,7 @@ private func mapCognitoError(_ error: AWSCognitoAuthError) -> AppError? {
     case .passwordResetRequired:
         return .invalidInput(String(localized: "Your password must be reset before signing in."))
     case .invalidParameter:
-        return .invalidInput("Check your sign-in details and try again.")
+        return .invalidInput(String(localized: "Check your sign-in details and try again."))
     default:
         return nil
     }

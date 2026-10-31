@@ -64,7 +64,7 @@ extension AppError {
     static var userNotConfirmed: AppError {
         .server(
             code: userNotConfirmedCode,
-            message: "Please verify your email before signing in.",
+            message: String(localized: "Please verify your email before signing in."),
             requestId: nil
         )
     }
@@ -75,7 +75,7 @@ extension AppError {
     static var authServiceFailure: AppError {
         .server(
             code: "auth_service",
-            message: "We couldn't complete sign-in. Please try again.",
+            message: String(localized: "We couldn't complete sign-in. Please try again."),
             requestId: nil
         )
     }

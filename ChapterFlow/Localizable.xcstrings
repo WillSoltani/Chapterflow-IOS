@@ -1452,6 +1452,16 @@
         }
       }
     },
+    "An account with this email already exists." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An account with this email already exists."
+          }
+        }
+      }
+    },
     "An if-then plan for this chapter, with a check-in after 3 or 7 days." : {
       "localizations" : {
         "en" : {
@@ -2731,16 +2741,6 @@
         }
       }
     },
-    "ChapterFlow is Locked" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ChapterFlow is Locked"
-          }
-        }
-      }
-    },
     "ChapterFlow is waiting for iOS to make your protected local data available. Startup will continue automatically." : {
       "localizations" : {
         "en" : {
@@ -2847,6 +2847,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Check your email for the 6-digit code."
+          }
+        }
+      }
+    },
+    "Check your sign-in details and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your sign-in details and try again."
           }
         }
       }
@@ -2987,6 +2997,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Code of Conduct"
+          }
+        }
+      }
+    },
+    "Code resent to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code resent to %@."
           }
         }
       }
@@ -4307,6 +4327,16 @@
         }
       }
     },
+    "Dismiss the email verification reminder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the email verification reminder"
+          }
+        }
+      }
+    },
     "Dismiss this report update" : {
       "localizations" : {
         "en" : {
@@ -4835,6 +4865,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter focus mode"
+          }
+        }
+      }
+    },
+    "Enter the 6-digit code we emailed to\n**%@**" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the 6-digit code we emailed to\n**%@**"
           }
         }
       }
@@ -8191,6 +8231,16 @@
         }
       }
     },
+    "Please verify your email before signing in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please verify your email before signing in."
+          }
+        }
+      }
+    },
     "Popular" : {
       "localizations" : {
         "en" : {
@@ -10398,6 +10448,16 @@
         }
       }
     },
+    "Sign-in is temporarily unavailable." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in is temporarily unavailable."
+          }
+        }
+      }
+    },
     "Skip back 15 seconds" : {
       "localizations" : {
         "en" : {
@@ -11434,6 +11494,16 @@
         }
       }
     },
+    "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols."
+          }
+        }
+      }
+    },
     "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet." : {
       "localizations" : {
         "en" : {
@@ -11491,6 +11561,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The email includes this app's version and build, and nothing about your account."
+          }
+        }
+      }
+    },
+    "The email or password is incorrect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The email or password is incorrect."
           }
         }
       }
@@ -11642,6 +11722,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The time you pick becomes your reading-reminder setting."
+          }
+        }
+      }
+    },
+    "The verification code has expired. Please request a new one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The verification code has expired. Please request a new one."
+          }
+        }
+      }
+    },
+    "The verification code is incorrect. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The verification code is incorrect. Please try again."
           }
         }
       }
@@ -11855,6 +11955,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chapter has no examples to reflect on."
+          }
+        }
+      }
+    },
+    "This code can't be used. Your email may already be verified. Try logging in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This code can't be used. Your email may already be verified. Try logging in."
           }
         }
       }
@@ -12386,26 +12496,6 @@
         }
       }
     },
-    "Unlock" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock"
-          }
-        }
-      }
-    },
-    "Unlock app with Face ID or Touch ID" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock app with Face ID or Touch ID"
-          }
-        }
-      }
-    },
     "Unlock to Continue" : {
       "localizations" : {
         "en" : {
@@ -12572,6 +12662,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verify Email"
+          }
+        }
+      }
+    },
+    "Verify your email" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify your email"
           }
         }
       }
@@ -12750,6 +12850,16 @@
         }
       }
     },
+    "We couldn't complete sign-in. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't complete sign-in. Please try again."
+          }
+        }
+      }
+    },
     "We couldn't confirm the purchase. Check your balance once you're back online before trying again." : {
       "localizations" : {
         "en" : {
@@ -12791,6 +12901,16 @@
         }
       }
     },
+    "We couldn't find an account with this email." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't find an account with this email."
+          }
+        }
+      }
+    },
     "We couldn't load more cards. Try again in a moment." : {
       "localizations" : {
         "en" : {
@@ -12822,22 +12942,22 @@
         }
       }
     },
+    "We couldn't send the code. Check the email address and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't send the code. Check the email address and try again."
+          }
+        }
+      }
+    },
     "We found a previous purchase, but ChapterFlow couldn't confirm it yet." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "We found a previous purchase, but ChapterFlow couldn't confirm it yet."
-          }
-        }
-      }
-    },
-    "We sent a 6-digit code to\n**%@**" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "We sent a 6-digit code to\n**%@**"
           }
         }
       }
@@ -13552,6 +13672,16 @@
         }
       }
     },
+    "Your email is verified. Log in to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your email is verified. Log in to continue."
+          }
+        }
+      }
+    },
     "Your grace period has ended and billing is still failing. Update your payment method immediately to restore full Pro access." : {
       "comment" : "Subscription screen: App Store billing still failing after the grace period ended.",
       "localizations" : {
@@ -13610,6 +13740,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your other due cards will be ready once your grades sync. Try again in a moment."
+          }
+        }
+      }
+    },
+    "Your password must be reset before signing in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password must be reset before signing in."
           }
         }
       }

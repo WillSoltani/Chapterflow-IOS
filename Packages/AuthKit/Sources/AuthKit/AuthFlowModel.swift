@@ -215,8 +215,10 @@ public final class AuthFlowModel {
             return
         }
         // Cognito has spent the code: from here the only way forward is signing
-        // in, so nothing below may leave the reader on the code screen.
-        clearPendingVerification()
+        // in, so nothing below may leave the reader on the code screen. The
+        // record goes now; the name stays on screen while the sign-in runs.
+        pendingVerificationStore.clear()
+        defer { clearPendingVerification() }
         guard let password = heldPassword(for: username) else {
             routeToLogIn(verifiedEmail: username)
             return
@@ -234,11 +236,12 @@ public final class AuthFlowModel {
     }
 
     func _resendCode() async {
+        guard hasPendingVerification else { return }
         isLoading = true
         defer { isLoading = false }
         do {
             try await authService.resendCode(username: pendingUsername)
-            showToast("Code resent to \(pendingUsername).", isError: false)
+            showToast(String(localized: "Code resent to \(pendingUsername)."), isError: false)
         } catch {
             showToast(userMessage(for: error), isError: true)
         }
