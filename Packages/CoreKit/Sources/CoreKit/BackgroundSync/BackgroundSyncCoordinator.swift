@@ -1,6 +1,134 @@
+import Foundation
+
+// MARK: - Work gate (CL-077)
+
+/// The device conditions that decide whether proactive background work may run.
+public struct BackgroundWorkConditions: Sendable, Equatable {
+    public var isLowPowerModeEnabled: Bool
+    /// The user turned Background App Refresh off for this app.
+    public var isBackgroundRefreshDenied: Bool
+
+    public init(isLowPowerModeEnabled: Bool, isBackgroundRefreshDenied: Bool) {
+        self.isLowPowerModeEnabled = isLowPowerModeEnabled
+        self.isBackgroundRefreshDenied = isBackgroundRefreshDenied
+    }
+
+    /// Whether work nobody asked for right now may run.
+    public var permitsProactiveWork: Bool {
+        !isLowPowerModeEnabled && !isBackgroundRefreshDenied
+    }
+}
+
+/// The refresh and processing work, each coalesced to one running task, and the
+/// gate between them. Platform-neutral so the gate is exercised by `swift test`
+/// on macOS; ``BackgroundSyncCoordinator`` adds `BGTaskScheduler` on iOS.
+///
+/// **Foreground refresh is never gated.** It carries the user's own queued
+/// writes, and the user is looking at the app: Low Power Mode and Background App
+/// Refresh govern background work, not this. Only proactive work stays gated.
+@MainActor
+public final class BackgroundWorkLanes {
+    private let conditions: @MainActor () -> BackgroundWorkConditions
+    private let onRefreshWork: @Sendable () async -> Void
+    private let onProcessingWork: @Sendable () async -> Void
+
+    private var refreshHandle: Task<Void, Never>?
+    private var processingHandle: Task<Void, Never>?
+    private var refreshOperationID: UUID?
+    private var processingOperationID: UUID?
+
+    public init(
+        conditions: @escaping @MainActor () -> BackgroundWorkConditions,
+        onRefreshWork: @escaping @Sendable () async -> Void,
+        onProcessingWork: @escaping @Sendable () async -> Void
+    ) {
+        self.conditions = conditions
+        self.onRefreshWork = onRefreshWork
+        self.onProcessingWork = onProcessingWork
+    }
+
+    /// Whether proactive work may run under the current conditions.
+    public var permitsProactiveWork: Bool { conditions().permitsProactiveWork }
+
+    /// Runs the refresh work for a foreground activation, whatever the device
+    /// conditions. Replaces any refresh already running.
+    @discardableResult
+    public func startForegroundRefresh() -> Task<Void, Never> {
+        startRefresh {}
+    }
+
+    /// Runs the refresh work, replacing any refresh already running. `completion`
+    /// runs once the work returns, cancelled or not.
+    @discardableResult
+    public func startRefresh(completion: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        refreshHandle?.cancel()
+        let work = onRefreshWork
+        let operationID = UUID()
+        refreshOperationID = operationID
+        let handle = Task { [weak self] in
+            await work()
+            await completion()
+            self?.finishRefresh(operationID: operationID)
+        }
+        refreshHandle = handle
+        return handle
+    }
+
+    /// Runs the processing work unless the gate refuses it.
+    ///
+    /// - Returns: the running task, or `nil` when the conditions refuse it.
+    @discardableResult
+    public func startProcessing(completion: @escaping @Sendable () async -> Void = {}) -> Task<Void, Never>? {
+        guard permitsProactiveWork else { return nil }
+        processingHandle?.cancel()
+        let work = onProcessingWork
+        let operationID = UUID()
+        processingOperationID = operationID
+        let handle = Task { [weak self] in
+            await work()
+            await completion()
+            self?.finishProcessing(operationID: operationID)
+        }
+        processingHandle = handle
+        return handle
+    }
+
+    /// Cancels and joins every retained task. Both handles are detached before
+    /// suspension so a re-entrant call cannot mistake old work for new.
+    public func cancelActiveWork() async {
+        let refresh = refreshHandle
+        let processing = processingHandle
+        refreshHandle = nil
+        processingHandle = nil
+        refreshOperationID = nil
+        processingOperationID = nil
+
+        refresh?.cancel()
+        processing?.cancel()
+        await refresh?.value
+        await processing?.value
+    }
+
+    /// How many tasks are retained. Teardown evidence for tests.
+    public var activeWorkCount: Int {
+        (refreshHandle == nil ? 0 : 1) + (processingHandle == nil ? 0 : 1)
+    }
+
+    private func finishRefresh(operationID: UUID) {
+        guard refreshOperationID == operationID else { return }
+        refreshOperationID = nil
+        refreshHandle = nil
+    }
+
+    private func finishProcessing(operationID: UUID) {
+        guard processingOperationID == operationID else { return }
+        processingOperationID = nil
+        processingHandle = nil
+    }
+}
+
 #if os(iOS)
 import BackgroundTasks
-import Foundation
 import UIKit
 import os
 
@@ -38,9 +166,11 @@ private final class ProcessingTaskBox: @unchecked Sendable {
 /// 3. Call ``scheduleBackgroundTasks()`` each time the scene enters `.background`.
 /// 4. Call ``triggerForegroundSync()`` each time the scene becomes `.active`.
 ///
-/// **Work gating:**
-/// All work is suppressed when Low Power Mode is active or the user has disabled
-/// Background App Refresh for this app.
+/// **Work gating (``BackgroundWorkLanes``):**
+/// A foreground activation always runs the refresh work, so the user's queued
+/// writes drain in Low Power Mode and with Background App Refresh off. Background
+/// deliveries, and proactive processing above all, are suppressed under either
+/// condition.
 @MainActor
 public final class BackgroundSyncCoordinator {
 
@@ -60,19 +190,9 @@ public final class BackgroundSyncCoordinator {
 
     // MARK: - Dependencies (closure-injected)
 
-    /// Work performed during a BGAppRefresh cycle: drain outbox + refresh entitlement.
-    private let onAppRefreshWork: @Sendable () async -> Void
-
-    /// Work performed during a BGProcessing cycle: resume interrupted downloads and
-    /// prefetch next chapters. Only called when Wi-Fi is available (checked internally).
-    private let onProcessingWork: @Sendable () async -> Void
-
-    // MARK: - Coalescing handles
-
-    private var appRefreshHandle: Task<Void, Never>?
-    private var processingHandle: Task<Void, Never>?
-    private var appRefreshOperationID: UUID?
-    private var processingOperationID: UUID?
+    /// The refresh work (drain outbox + refresh entitlement) and the processing
+    /// work (resume interrupted downloads, prefetch next chapters), with the gate.
+    private let lanes: BackgroundWorkLanes
 
     // MARK: - Logger
 
@@ -84,8 +204,16 @@ public final class BackgroundSyncCoordinator {
         onAppRefreshWork: @escaping @Sendable () async -> Void,
         onProcessingWork: @escaping @Sendable () async -> Void
     ) {
-        self.onAppRefreshWork = onAppRefreshWork
-        self.onProcessingWork = onProcessingWork
+        lanes = BackgroundWorkLanes(
+            conditions: {
+                BackgroundWorkConditions(
+                    isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                    isBackgroundRefreshDenied: UIApplication.shared.backgroundRefreshStatus == .denied
+                )
+            },
+            onRefreshWork: onAppRefreshWork,
+            onProcessingWork: onProcessingWork
+        )
     }
 
     // MARK: - Registration
@@ -174,49 +302,18 @@ public final class BackgroundSyncCoordinator {
     ///
     /// Call when `scenePhase` transitions to `.active`. Coalesces with any in-flight
     /// BG-refresh work: if a BGAppRefresh cycle is already running it is cancelled
-    /// and a fresh pass starts.
+    /// and a fresh pass starts. Never gated: see ``BackgroundWorkLanes``.
     public func triggerForegroundSync() {
-        guard isWorkPermitted else {
-            logger.debug("BackgroundSync: skipping foreground sync (LPM or BG refresh denied)")
-            return
-        }
-        let work = onAppRefreshWork
-        appRefreshHandle?.cancel()
-        let operationID = UUID()
-        appRefreshOperationID = operationID
-        appRefreshHandle = Task { [weak self] in
-            self?.logger.info("BackgroundSync: foreground sync started")
-            await work()
-            self?.finishAppRefresh(operationID: operationID)
-        }
+        logger.info("BackgroundSync: foreground sync started")
+        lanes.startForegroundRefresh()
     }
 
     /// Cancels and joins every retained background-work task.
     ///
-    /// This is the account-lifetime teardown boundary. Both handles are detached
-    /// before suspension so a re-entrant call cannot mistake old work for a new
-    /// account's task, and repeated calls are harmless.
+    /// This is the account-lifetime teardown boundary, and repeated calls are
+    /// harmless.
     public func cancelActiveWork() async {
-        let appRefresh = appRefreshHandle
-        let processing = processingHandle
-        appRefreshHandle = nil
-        processingHandle = nil
-        appRefreshOperationID = nil
-        processingOperationID = nil
-
-        appRefresh?.cancel()
-        processing?.cancel()
-        await appRefresh?.value
-        await processing?.value
-    }
-
-    // MARK: - Work-permission gate
-
-    /// `false` when Low Power Mode is active or the user has disabled Background App
-    /// Refresh for this app. Both conditions warrant skipping all proactive network work.
-    private var isWorkPermitted: Bool {
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
-        return UIApplication.shared.backgroundRefreshStatus != .denied
+        await lanes.cancelActiveWork()
     }
 
     // MARK: - BGAppRefresh handler
@@ -225,23 +322,15 @@ public final class BackgroundSyncCoordinator {
         // Re-schedule immediately so the chain stays alive regardless of outcome.
         scheduleAppRefresh()
 
-        guard isWorkPermitted else {
+        guard lanes.permitsProactiveWork else {
             logger.info("BackgroundSync: skipping BGAppRefresh (not permitted)")
             task.setTaskCompleted(success: true)
             return
         }
 
-        appRefreshHandle?.cancel()
-        let work = onAppRefreshWork
-        let operationID = UUID()
-        appRefreshOperationID = operationID
-        let handle = Task { [weak self] in
-            self?.logger.info("BackgroundSync: BGAppRefresh started")
-            await work()
-            task.setTaskCompleted(success: true)
-            self?.finishAppRefresh(operationID: operationID)
-        }
-        appRefreshHandle = handle
+        let box = AppRefreshTaskBox(task)
+        logger.info("BackgroundSync: BGAppRefresh started")
+        let handle = lanes.startRefresh { box.task.setTaskCompleted(success: true) }
         task.expirationHandler = {
             handle.cancel()
             task.setTaskCompleted(success: false)
@@ -255,23 +344,13 @@ public final class BackgroundSyncCoordinator {
         // Re-schedule immediately.
         scheduleProcessing()
 
-        guard isWorkPermitted else {
+        let box = ProcessingTaskBox(task)
+        guard let handle = lanes.startProcessing(completion: { box.task.setTaskCompleted(success: true) }) else {
             logger.info("BackgroundSync: skipping BGProcessing (not permitted)")
             task.setTaskCompleted(success: true)
             return
         }
-
-        processingHandle?.cancel()
-        let work = onProcessingWork
-        let operationID = UUID()
-        processingOperationID = operationID
-        let handle = Task { [weak self] in
-            self?.logger.info("BackgroundSync: BGProcessing started")
-            await work()
-            task.setTaskCompleted(success: true)
-            self?.finishProcessing(operationID: operationID)
-        }
-        processingHandle = handle
+        logger.info("BackgroundSync: BGProcessing started")
         task.expirationHandler = {
             handle.cancel()
             task.setTaskCompleted(success: false)
@@ -279,44 +358,14 @@ public final class BackgroundSyncCoordinator {
         await handle.value
     }
 
-    private func finishAppRefresh(operationID: UUID) {
-        guard appRefreshOperationID == operationID else { return }
-        appRefreshOperationID = nil
-        appRefreshHandle = nil
-    }
-
-    private func finishProcessing(operationID: UUID) {
-        guard processingOperationID == operationID else { return }
-        processingOperationID = nil
-        processingHandle = nil
-    }
-
     #if DEBUG
     /// Starts both work classes without BGTaskScheduler so cancellation is deterministic in tests.
     func startActiveWorkForTesting() {
-        appRefreshHandle?.cancel()
-        processingHandle?.cancel()
-
-        let refreshID = UUID()
-        appRefreshOperationID = refreshID
-        let refreshWork = onAppRefreshWork
-        appRefreshHandle = Task { [weak self] in
-            await refreshWork()
-            self?.finishAppRefresh(operationID: refreshID)
-        }
-
-        let processingID = UUID()
-        processingOperationID = processingID
-        let processingWork = onProcessingWork
-        processingHandle = Task { [weak self] in
-            await processingWork()
-            self?.finishProcessing(operationID: processingID)
-        }
+        lanes.startRefresh {}
+        lanes.startProcessing()
     }
 
-    var activeWorkCountForTesting: Int {
-        (appRefreshHandle == nil ? 0 : 1) + (processingHandle == nil ? 0 : 1)
-    }
+    var activeWorkCountForTesting: Int { lanes.activeWorkCount }
     #endif
 }
 #endif
