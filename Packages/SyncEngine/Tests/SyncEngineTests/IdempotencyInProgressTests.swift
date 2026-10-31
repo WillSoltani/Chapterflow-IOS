@@ -85,11 +85,15 @@ struct IdempotencyInProgressTests {
             _ = await eventually {
                 await MainActor.run {
                     let reader = ModelContext(container)
+                    // The ledger first: the outcome and the row's removal land in
+                    // one save, so an outcome read here with the row still there
+                    // afterwards was staged while the row was owed.
+                    let outcome = MutationOutcomeLedger.record(for: subject, in: reader)
                     let row = try? reader.fetch(FetchDescriptor<PendingMutation>()).first
                     peakAttempts.observe(
                         attempts: row?.attemptCount ?? 0,
                         status: row?.status,
-                        outcome: row == nil ? nil : MutationOutcomeLedger.record(for: subject, in: reader)
+                        outcome: row == nil ? nil : outcome
                     )
                     return row == nil
                 }

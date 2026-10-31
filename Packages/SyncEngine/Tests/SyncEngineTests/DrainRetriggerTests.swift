@@ -93,6 +93,7 @@ struct DrainRetriggerTests {
         // The gap between a pass's last attempt and the next pass's first.
         let waits = stride(from: 3, to: times.count, by: 3).map { times[$0] - times[$0 - 1] }
         #expect(waits == [.seconds(30), .seconds(60), .seconds(120), .seconds(240)])
+        await engine.waitForCurrentDrain()
         #expect(engine.status.phase == .idle)
     }
 

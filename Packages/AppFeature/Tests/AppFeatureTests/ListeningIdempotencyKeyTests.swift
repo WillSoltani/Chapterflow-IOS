@@ -60,8 +60,11 @@ struct ListeningIdempotencyKeyTests {
         let sent = await client.recordedEndpoints.filter { $0.path == Self.path }
         #expect(sent.count == 2)
         #expect(sent.map(\.idempotencyKey) == [key, key])
-        let rows = try ModelContext(container).fetch(FetchDescriptor<PendingMutation>())
-        #expect(rows.isEmpty, "the replay was accepted")
+        let reader = ModelContext(container)
+        let rows = try reader.fetch(FetchDescriptor<PendingMutation>())
+        let left = rows.map { "\($0.statusRaw) \($0.lastError ?? "no error")" }
+        let phase = await MainActor.run { "\(engine.status.phase) \(engine.status.lastError ?? "no code")" }
+        #expect(left.isEmpty, "the replay was accepted; the engine read: \(phase)")
         #expect(key.count <= 256)
         #expect(key.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil)
     }
