@@ -27,7 +27,27 @@ struct CognitoUserSnapshot: Sendable, Equatable,
 enum CognitoSignInOutcome: Sendable, Equatable {
     case signedIn
     case resetPassword
+    /// The account exists but its email was never confirmed. Amplify usually
+    /// RETURNS this step instead of throwing: `UserPoolSignInHelper.validateError`
+    /// turns `UserNotConfirmedException` into `nextStep: .confirmSignUp`
+    /// (amplify-swift 2.58.4, `UserPoolSignInHelper.swift:62-65`).
+    case confirmSignUp
     case additionalStepRequired
+
+    init(_ result: AuthSignInResult) {
+        if result.isSignedIn {
+            self = .signedIn
+            return
+        }
+        switch result.nextStep {
+        case .resetPassword:
+            self = .resetPassword
+        case .confirmSignUp:
+            self = .confirmSignUp
+        default:
+            self = .additionalStepRequired
+        }
+    }
 }
 
 enum CognitoSignOutOutcome: Sendable, Equatable {
@@ -35,20 +55,25 @@ enum CognitoSignOutOutcome: Sendable, Equatable {
     case failedLocally
 }
 
-/// Narrow seam around the Amplify operations that establish session truth.
+/// Narrow seam around every Amplify Auth operation AuthKit performs: the ones
+/// that establish session truth, and the sign-up and password-reset requests
+/// that share their error mapping.
 protocol CognitoSessionClient: Sendable {
     func signIn(username: String, password: String) async throws -> CognitoSignInOutcome
     func fetchSession(forceRefresh: Bool) async throws -> CognitoSessionSnapshot
     func currentUser() async throws -> CognitoUserSnapshot
     func signOut() async -> CognitoSignOutOutcome
+
+    func signUp(username: String, password: String, email: String, name: String?) async throws -> SignUpStep
+    func confirmSignUp(username: String, code: String) async throws
+    func resendCode(username: String) async throws
+    func resetPassword(username: String) async throws
+    func confirmResetPassword(username: String, newPassword: String, code: String) async throws
 }
 
 struct AmplifyCognitoSessionClient: CognitoSessionClient, Sendable {
     func signIn(username: String, password: String) async throws -> CognitoSignInOutcome {
-        let result = try await Amplify.Auth.signIn(username: username, password: password)
-        if result.isSignedIn { return .signedIn }
-        if case .resetPassword = result.nextStep { return .resetPassword }
-        return .additionalStepRequired
+        CognitoSignInOutcome(try await Amplify.Auth.signIn(username: username, password: password))
     }
 
     func fetchSession(forceRefresh: Bool) async throws -> CognitoSessionSnapshot {
@@ -86,6 +111,32 @@ struct AmplifyCognitoSessionClient: CognitoSessionClient, Sendable {
             return .failedLocally
         }
         return .signedOutLocally
+    }
+
+    func signUp(username: String, password: String, email: String, name: String?) async throws -> SignUpStep {
+        var attributes = [AuthUserAttribute(.email, value: email)]
+        if let name, !name.isEmpty {
+            attributes.append(AuthUserAttribute(.name, value: name))
+        }
+        let options = AuthSignUpRequest.Options(userAttributes: attributes)
+        let result = try await Amplify.Auth.signUp(username: username, password: password, options: options)
+        return result.isSignUpComplete ? .done : .confirmationRequired
+    }
+
+    func confirmSignUp(username: String, code: String) async throws {
+        _ = try await Amplify.Auth.confirmSignUp(for: username, confirmationCode: code)
+    }
+
+    func resendCode(username: String) async throws {
+        _ = try await Amplify.Auth.resendSignUpCode(for: username)
+    }
+
+    func resetPassword(username: String) async throws {
+        _ = try await Amplify.Auth.resetPassword(for: username)
+    }
+
+    func confirmResetPassword(username: String, newPassword: String, code: String) async throws {
+        try await Amplify.Auth.confirmResetPassword(for: username, with: newPassword, confirmationCode: code)
     }
 }
 
