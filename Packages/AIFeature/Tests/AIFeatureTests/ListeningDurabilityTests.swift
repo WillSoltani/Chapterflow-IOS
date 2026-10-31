@@ -446,9 +446,9 @@ private actor OfflinePostRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
-        attempts.append(increment)
+        attempts.append(increment.increment)
         throw URLError(.notConnectedToInternet)
     }
 
@@ -495,7 +495,7 @@ private actor RefusingPostRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
         hasStarted = true
         if !isReleased {

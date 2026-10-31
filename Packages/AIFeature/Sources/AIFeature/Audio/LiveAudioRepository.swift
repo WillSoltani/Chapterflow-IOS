@@ -53,7 +53,7 @@ public actor LiveAudioRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
         let endpoint = try Endpoints.postAudioSessionEvent(
             event: event,
@@ -64,7 +64,9 @@ public actor LiveAudioRepository: AudioRepository {
             occurredAt: increment.occurredAt
         )
         // Best-effort: ignore the response body (server returns a session record)
-        let _: SessionEventResponse = try await client.send(endpoint)
+        let _: SessionEventResponse = try await client.send(
+            endpoint, idempotencyKey: increment.idempotencyKey
+        )
     }
 
     /// The SYNC-03 outbox row for one unaccepted listening increment.
@@ -96,8 +98,9 @@ public actor LiveAudioRepository: AudioRepository {
         // background flush, a teardown that runs twice) must not add a second
         // additive increment. `sessionId` is what makes it an identity rather
         // than a collision — `post.token` restarts at 1 per accrual.
-        let mutationId = "audio-session:\(bookId):\(chapterNumber):"
-            + "\(sessionId):\(post.token)"
+        let mutationId = ListeningSessionKey.mutationId(
+            bookId: bookId, chapterNumber: chapterNumber, sessionId: sessionId, token: post.token
+        )
         do {
             let ctx = ModelContext(container)
             var existing = FetchDescriptor<PendingMutation>(

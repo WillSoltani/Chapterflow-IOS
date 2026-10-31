@@ -2,6 +2,58 @@ import Foundation
 import Models
 import Networking
 
+/// The one identity of one measured listening interval (CL-072).
+///
+/// The same string is the `Idempotency-Key` of the direct post and the
+/// `mutationId` of the interval's outbox row, which `SyncDispatch` sends as the key
+/// when it replays the row, so a server that dedupes on the key sees one interval
+/// however many paths offered it.
+///
+/// The accrual token restarts at 1 for every accrual, and a book's id alone says
+/// nothing about the sitting, so `sessionId` is the player's own identity
+/// (`AudioPlayerModel.listeningIdentity`): never the optional wire `sessionId`,
+/// which is re-minted per `play()`, and never a shared literal.
+///
+/// The backend refuses a key with whitespace or a control character, or over 512
+/// UTF-8 bytes (`app/app/api/book/_lib/idempotency-core.ts:46-74`), with 400
+/// `invalid_idempotency_key`. A catalog `bookId` (at most 120 characters on the
+/// route) leaves the whole key under 256 characters, and whitespace or control
+/// characters are percent-encoded out of it.
+public enum ListeningSessionKey {
+    public static func mutationId(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        token: UInt64
+    ) -> String {
+        "audio-session:\(keySafe(bookId)):\(chapterNumber):\(keySafe(sessionId)):\(token)"
+    }
+
+    private static let unsafeCharacters = CharacterSet.whitespacesAndNewlines
+        .union(.controlCharacters)
+        .union(.illegalCharacters)
+
+    private static func keySafe(_ component: String) -> String {
+        component.addingPercentEncoding(withAllowedCharacters: unsafeCharacters.inverted) ?? component
+    }
+}
+
+/// One measured span as the direct post sends it: the increment, and the
+/// interval's identity (``ListeningSessionKey``) verbatim, so this post and the
+/// interval's outbox row are one delivery to a server that dedupes.
+public struct KeyedListeningIncrement: Sendable, Equatable {
+    public let increment: ReadingSessionIncrement
+    public let idempotencyKey: String
+
+    public init(_ increment: ReadingSessionIncrement, idempotencyKey: String) {
+        self.increment = increment
+        self.idempotencyKey = idempotencyKey
+    }
+
+    public var deltaMs: Int { increment.deltaMs }
+    public var occurredAt: Date? { increment.occurredAt }
+}
+
 /// Data access contract for the P6.2 audio narration feature.
 ///
 /// Concrete implementations:
@@ -44,7 +96,7 @@ public protocol AudioRepository: Sendable {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws
 
     /// Makes one measured listening increment the server has not accepted
@@ -57,8 +109,9 @@ public protocol AudioRepository: Sendable {
     /// dispatch, still carrying the instant the interval ended so it lands on the
     /// day it was listened to.
     ///
-    /// The row identity is `audio-session:<bookId>:<chapterNumber>:<sessionId>:<token>`
-    /// over a unique column, so re-offering the same interval is a no-op rather
+    /// The row identity is ``ListeningSessionKey``,
+    /// `audio-session:<bookId>:<chapterNumber>:<sessionId>:<token>`, over a unique
+    /// column, so re-offering the same interval is a no-op rather
     /// than a second additive increment — the deployed route reads no
     /// `Idempotency-Key` and adds every delivery it receives
     /// (`app/app/api/book/_lib/book-metrics-repo.ts:111`).

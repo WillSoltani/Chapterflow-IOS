@@ -158,7 +158,7 @@ extension AudioPlayerModel {
     /// - Returns: `nil` when there is nothing to answer for, or when no chapter
     ///   is loaded — the audio row is keyed by book + chapter number, and a row
     ///   with invented ids is worse than a retained bank.
-    private func claimListeningHandOff() -> ListeningTimeHandOff? {
+    private func claimListeningHandOff(firstOffer: ListeningFirstOffer? = nil) -> ListeningTimeHandOff? {
         guard let plan else { return nil }
         let claimed = listeningAccrual.claimAllForHandOff(at: listeningClock())
         guard !claimed.isEmpty else { return nil }
@@ -167,7 +167,8 @@ extension AudioPlayerModel {
             bookId: plan.bookId,
             chapterNumber: plan.chapterNumber,
             sessionId: listeningIdentity,
-            claimed: claimed
+            claimed: claimed,
+            firstOffer: firstOffer
         )
     }
 
@@ -186,8 +187,11 @@ extension AudioPlayerModel {
     /// Measurement itself is untouched — the accrual keeps its anchor, so
     /// background playback goes on being credited. Anything the outbox refuses
     /// comes back to the bank rather than being reported recorded.
-    func persistUnpostedListening() async {
-        guard let handOff = claimListeningHandOff() else { return }
+    ///
+    /// - Parameter firstOffer: the post that just failed, whose interval keeps the
+    ///   identity it went out under even if the chapter has moved on since.
+    func persistUnpostedListening(firstOffer: ListeningFirstOffer? = nil) async {
+        guard let handOff = claimListeningHandOff(firstOffer: firstOffer) else { return }
         let unrecorded = await handOff.persistClaimed()
         for post in unrecorded { listeningAccrual.returnUnrecorded(post) }
     }
@@ -230,6 +234,9 @@ extension AudioPlayerModel {
         let taskID = UUID()
         let bookId = plan?.bookId
         let chapterNumber = plan?.chapterNumber
+        let identity = ListeningIntervalIdentity(
+            bookId: bookId, chapterNumber: chapterNumber, sessionId: listeningIdentity, token: post.token
+        )
         sessionEventTasks[taskID] = Task { @MainActor [weak self, player, sessionId] in
             let accepted = await player.postListeningSession(
                 event: event,
@@ -242,7 +249,8 @@ extension AudioPlayerModel {
                 // (``ReadingSessionContract/maxBankedMs``) — so the window in
                 // which that is wrong is not small. The reading side passes
                 // `post.increment` for exactly this reason.
-                increment: post.increment
+                increment: post.increment,
+                identity: identity
             )
             guard let self else { return }
             if accepted {
@@ -274,8 +282,14 @@ extension AudioPlayerModel {
                 // from the 30 s heartbeat to the SYNC-03 drain — the same
                 // durable path reading time already uses — and the row carries
                 // the instant the interval ENDED, so a drain the next morning
-                // still credits the day it was listened to.
-                await self.persistUnpostedListening()
+                // still credits the day it was listened to. The row carries the
+                // key this post went out under, whatever is playing by now.
+                let offered = bookId.flatMap { bookId in
+                    chapterNumber.map {
+                        ListeningFirstOffer(token: post.token, bookId: bookId, chapterNumber: $0)
+                    }
+                }
+                await self.persistUnpostedListening(firstOffer: offered)
             }
             self.sessionEventTasks.removeValue(forKey: taskID)
         }
@@ -295,6 +309,37 @@ extension AudioPlayerModel {
             sessionEventTasks.removeValue(forKey: taskID)
         }
     }
+}
+
+// MARK: - One identity per interval (CL-072)
+
+/// What names one interval on the wire, captured when the interval is offered.
+///
+/// `bookId`/`chapterNumber` are the model's plan at that moment. They are `nil`
+/// only when the model has no plan yet, and then the player's own context names
+/// the interval, as it does the post.
+public struct ListeningIntervalIdentity: Sendable, Equatable {
+    let bookId: String?
+    let chapterNumber: Int?
+    let sessionId: String
+    let token: UInt64
+
+    func key(playing context: (bookId: String, chapterNumber: Int)) -> String {
+        ListeningSessionKey.mutationId(
+            bookId: bookId ?? context.bookId,
+            chapterNumber: chapterNumber ?? context.chapterNumber,
+            sessionId: sessionId,
+            token: token
+        )
+    }
+}
+
+/// The book and chapter an interval's failed post named, so the outbox row keeps
+/// the post's key when the plan has moved on by the time the failure lands.
+struct ListeningFirstOffer: Sendable, Equatable {
+    let token: UInt64
+    let bookId: String
+    let chapterNumber: Int
 }
 
 // MARK: - ListeningTimeHandOff
@@ -336,6 +381,8 @@ struct ListeningTimeHandOff: Sendable {
     /// Intervals already removed from the accrual. Usually one; more only when a
     /// sitting banked past the deployed 1 h per-post ceiling.
     let claimed: [ReadingSessionAccrual.PendingPost]
+    /// The interval that already went out under a key naming another chapter.
+    var firstOffer: ListeningFirstOffer?
 
     /// Whether there is anything to answer for.
     var isEmpty: Bool { claimed.isEmpty }
@@ -348,9 +395,10 @@ struct ListeningTimeHandOff: Sendable {
     func persistClaimed() async -> [ReadingSessionAccrual.PendingPost] {
         var unrecorded: [ReadingSessionAccrual.PendingPost] = []
         for post in claimed {
+            let offered = firstOffer?.token == post.token ? firstOffer : nil
             let durable = await repository.enqueueUnpostedListeningSession(
-                bookId: bookId,
-                chapterNumber: chapterNumber,
+                bookId: offered?.bookId ?? bookId,
+                chapterNumber: offered?.chapterNumber ?? chapterNumber,
                 sessionId: sessionId,
                 post: post
             )
