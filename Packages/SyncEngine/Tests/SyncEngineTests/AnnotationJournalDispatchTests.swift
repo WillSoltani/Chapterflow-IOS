@@ -189,6 +189,9 @@ struct AnnotationJournalDispatchTests {
         insertNotebookCreate(syncState: .pendingDelete, in: context)
         try context.save()
         let client = AnnotationRecordingClient(
+            // The pass now reaches the delete it journals (CL-076), so the row
+            // under test is kept by refusing that DELETE.
+            deleteError: .forbidden,
             responseJSON: "{\"entry\":{\"id\":\"highlight:entry-created\"}}"
         )
         let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
@@ -211,6 +214,25 @@ struct AnnotationJournalDispatchTests {
             "annotation-create:annotation-create",
             from: verificationContext
         ) == nil)
+    }
+
+    @Test("the delete a create's reconciliation journals goes out in the same pass, after the create")
+    @MainActor
+    func reconciledDeleteDrainsInTheSamePass() async throws {
+        let context = try resetAnnotationJournal()
+        insertNotebookCreate(syncState: .pendingDelete, in: context)
+        try context.save()
+        let client = AnnotationRecordingClient(
+            responseJSON: "{\"entry\":{\"id\":\"highlight:entry-create\"},\"ok\":true}"
+        )
+        let engine = SyncEngine(apiClient: client, container: annotationJournalContainer)
+
+        await engine.drainAndWait(userId: "account-a")
+
+        #expect(await client.endpoints.map(\.method) == [.post, .delete])
+        let verificationContext = ModelContext(annotationJournalContainer)
+        #expect(fetchAnnotation("annotation-create", from: verificationContext) == nil)
+        #expect(engine.status.phase == .idle)
     }
 
     @Test("network, auth, and server delete failures retain tombstone and mutation")

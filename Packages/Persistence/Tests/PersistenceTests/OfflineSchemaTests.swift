@@ -445,7 +445,7 @@ struct OfflineSchemaTests {
                 var answers: [String: String]
             }
             let original = Payload(sessionId: "s-1", answers: ["q-1": "c-1a", "q-2": "c-2b"])
-            let mutation = try PendingMutation.make(userId: "u", kind: .quizSubmit, payload: original)
+            let mutation = try PendingMutation.make(userId: "u", kind: .reviewGrade, payload: original)
             let decoded = try mutation.decodePayload(as: Payload.self)
             #expect(decoded == original)
         }

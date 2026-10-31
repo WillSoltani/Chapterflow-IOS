@@ -35,7 +35,8 @@ public enum SyncFailureVocabulary {
         MutationFailureCode.responseDecoding,
         MutationFailureCode.unknown,
         MutationFailureCode.localAuthUnavailable,
-        MutationFailureCode.deadlineExceeded
+        MutationFailureCode.deadlineExceeded,
+        MutationFailureCode.idempotencyInProgress
     ].map(\.rawValue)
 
     /// The `sync.quarantine.*` codes, one per quarantine reason.
