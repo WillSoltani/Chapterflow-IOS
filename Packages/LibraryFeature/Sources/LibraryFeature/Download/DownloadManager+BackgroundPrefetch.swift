@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import Persistence
 import os
@@ -48,30 +49,48 @@ extension DownloadManager {
 
         logger.info("BGSync: prefetching next chapters for \(inProgress.count) book(s)")
 
+        // A refused chapter is skipped for this pass: never retried here, never
+        // compensated for by a request that would start the book (invariant 41).
+        var refused = 0
         for entry in inProgress {
             if Task.isCancelled || !acceptsNewWork { break }
-            await prefetchNextChapter(
+            let wasRefused = await prefetchNextChapter(
                 bookId: entry.bookId,
                 currentChapterId: entry.currentChapterId,
                 userId: userId,
                 bg: bg
             )
+            if wasRefused { refused += 1 }
         }
+        if refused > 0 {
+            logger.info("BGSync: prefetch skipped \(refused) refused chapter(s)")
+        }
+    }
+
+    /// The refusal `error` stands for, logging a 400 once with no identifier: it
+    /// is a client defect (invariant 42), not something the reader can fix.
+    func readOnlyRefusal(_ error: any Error) -> DownloadRefusal? {
+        let refusal = DownloadRefusal(readOnlyReadError: error)
+        if refusal == .requestRejected {
+            logger.error("Download: 1 read-only read rejected as invalid input")
+        }
+        return refusal
     }
 
     // MARK: - Private helpers
 
+    /// - Returns: `true` when the server refused the read-only read.
     private func prefetchNextChapter(
         bookId: String,
         currentChapterId: String,
         userId: String,
         bg: BackgroundStore
-    ) async {
-        guard acceptsNewWork, !Task.isCancelled else { return }
+    ) async -> Bool {
+        guard acceptsNewWork, !Task.isCancelled else { return false }
         // Need the manifest to map chapterId → number and find the next one.
         guard let manifest = try? await bg.cachedManifest(bookId: bookId, userId: userId),
               let currentIndex = manifest.chapters.firstIndex(where: { $0.chapterId == currentChapterId }),
-              currentIndex + 1 < manifest.chapters.count else { return }
+              currentIndex + 1 < manifest.chapters.count else { return false }
 
         let nextChapter = manifest.chapters[currentIndex + 1]
 
@@ -80,7 +99,7 @@ extension DownloadManager {
             bookId: bookId,
             chapterNumber: nextChapter.number,
             userId: userId
-        )) == true { return }
+        )) == true { return false }
 
         do {
             try await downloadChapter(
@@ -90,8 +109,75 @@ extension DownloadManager {
                 bg: bg
             )
             logger.info("BGSync: prefetched ch\(nextChapter.number) of \(bookId)")
+        } catch is DownloadRefusal {
+            // Counted by the caller's one count-only line.
+            return true
         } catch {
             logger.warning("BGSync: prefetch failed for \(bookId) ch\(nextChapter.number): \(error)")
+        }
+        return false
+    }
+}
+
+// MARK: - Refusals of the read-only read (H5, invariants 41-42)
+
+/// Why the server refused a download's read-only chapter or quiz GET
+/// (`prefetch=1`; backend `f6c776d` `_lib/ensure-book-started-core.ts:96-120`).
+///
+/// Each ends that download with what the reader can do, never as offline and
+/// never retried by the app: the BG prefetch skips the chapter, and a run fails
+/// once with this message. Nothing compensates by starting the book.
+public enum DownloadRefusal: LocalizedError, Sendable, Equatable {
+    /// 403 `book_not_started`: the account has no progress row for the book.
+    case bookNotStarted
+    /// 403 `book_not_unlocked`: a Free account that has not unlocked the book.
+    case bookNotUnlocked
+    /// 403 `chapter_locked`: past the account's unlocked chapter.
+    case chapterLocked
+    /// 400 `invalid_input` / `invalid_chapter`: the request itself was wrong, a
+    /// client defect. Generic copy; the server's wording is not shown.
+    case requestRejected
+
+    /// The refusal `error` stands for, or `nil` when it is not one.
+    ///
+    /// `book_not_unlocked` is not an `AppError.ForbiddenReason`, and
+    /// `ErrorEnvelope` (outside this package's roots) maps it to a bare
+    /// `.forbidden`. On these two GETs a bare `.forbidden` has no other source
+    /// (backend `f6c776d`): `forbidden_origin` is checked for unsafe methods only
+    /// (`_lib/http.ts:72-74`); `pro_required` is the audio route's; the admin
+    /// `forbidden` (`_lib/admin-auth.ts:12`) is not on these routes; `blocked`
+    /// maps to `.server`; and the origin-verify 403 (`middleware.ts:110-114`)
+    /// answers only a request that bypassed CloudFront, which the app never
+    /// sends. `account_deleted` and `email_verification_required` keep their own
+    /// handling, so they are not refusals here.
+    init?(readOnlyReadError error: any Error) {
+        guard let appError = error as? AppError else { return nil }
+        switch appError.forbiddenReason {
+        case .bookNotStarted?:
+            self = .bookNotStarted
+        case .chapterLocked?:
+            self = .chapterLocked
+        case .emailVerificationRequired?, .accountDeleted?:
+            return nil
+        case nil:
+            switch appError {
+            case .forbidden: self = .bookNotUnlocked
+            case .invalidInput: self = .requestRejected
+            default: return nil
+            }
+        }
+    }
+
+    public var errorDescription: String? {
+        switch self {
+        case .bookNotStarted:
+            return "Start reading this book first, then download it for offline reading."
+        case .bookNotUnlocked:
+            return "Unlock this book to download it for offline reading."
+        case .chapterLocked:
+            return "This chapter is locked, so it can't be downloaded yet."
+        case .requestRejected:
+            return "This book couldn't be downloaded."
         }
     }
 }

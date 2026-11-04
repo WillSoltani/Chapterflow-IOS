@@ -172,8 +172,8 @@ extension DownloadManager {
     /// served from the URL cache for 5 min (`private, max-age=300`) — and the
     /// reader fetched that chapter, with its pre-quiz report, moments ago. The
     /// chapter route answers for a chapter with no quiz. Like every download
-    /// request these start the book server-side (`ensureUserBookStarted`),
-    /// which a book with stored chapters already is. `nil` when neither
+    /// request these are the read-only mode (`prefetch=1`), so they start
+    /// nothing server-side; a refusal reads as no answer. `nil` when neither
     /// answered: the run keeps what it knows rather than failing a download
     /// that is intact.
     private func refreshUnlockedReport(bookId: String, chapterNumber: Int) async -> Int? {
@@ -328,13 +328,13 @@ extension DownloadManager {
     /// Fetches one chapter and its quiz into the store and returns the
     /// server's latest `unlockedThroughChapterNumber` report from them.
     ///
-    /// The ONE place a chapter is requested for offline use. W4 adopts the
-    /// side-effect-free `?prefetch=1` here (in `Endpoints.getChapterForDownload`
-    /// and `getQuizForDownload`) and maps the chapter route's typed 403s
-    /// (`book_not_started`, `book_not_unlocked`) in this method's catch — the
-    /// boundary logic above decides from the reported number, never from the
-    /// error, so neither change reaches it. iOS keeps no 403 code today
-    /// (`ErrorEnvelope`: every 403 is `.forbidden`).
+    /// The ONE place a chapter is requested for offline use, in the routes'
+    /// read-only mode (`prefetch=1`, set by `Endpoints.getChapterForDownload`
+    /// and `getQuizForDownload`; H5). A refusal of that mode — `book_not_started`,
+    /// `book_not_unlocked`, `chapter_locked` — ends this chapter as a
+    /// ``DownloadRefusal`` naming what the reader can do, sent once and never
+    /// compensated for by a request that would start the book. The boundary
+    /// logic above decides from the reported number, never from the error.
     ///
     /// `fromRun` is false for the background prefetch, which has no run to
     /// check the transfer policy and the boundary for it: it is refused here
@@ -356,9 +356,14 @@ extension DownloadManager {
             )
             guard boundary.allows(chapterNumber) else { throw DownloadError.notUnlocked }
         }
-        let response: ChapterResponse = try await apiClient.send(
-            Endpoints.getChapterForDownload(bookId: bookId, chapterNumber: chapterNumber)
-        )
+        let response: ChapterResponse
+        do {
+            response = try await apiClient.send(
+                Endpoints.getChapterForDownload(bookId: bookId, chapterNumber: chapterNumber)
+            )
+        } catch {
+            throw readOnlyRefusal(error) ?? error
+        }
         try Task.checkCancellation()
         try await bg.upsertChapter(response.chapter, userId: userId, bookId: bookId)
         // `BookProgress` decodes an absent value as 1. That default confirms
@@ -379,7 +384,10 @@ extension DownloadManager {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            // Quiz may not exist for every chapter — log and continue
+            // A refusal is the server's word about this chapter, not "no quiz".
+            if let refusal = readOnlyRefusal(error) { throw refusal }
+            // A chapter with no quiz (404 `content_not_found`) is stored without
+            // one. A transient failure is tolerated the same way, as before H5.
             logger.info("No quiz for chapter \(chapterNumber) of \(bookId): \(error)")
         }
         return reported
