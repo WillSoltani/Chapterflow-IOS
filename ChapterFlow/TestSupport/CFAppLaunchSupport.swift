@@ -32,6 +32,7 @@ enum CFAppLaunchSupport {
     private static let waitForProtectedDataKey = "CF_BOOTSTRAP_WAIT_PROTECTED_DATA"
     private static let failStorageOnceKey = "CF_BOOTSTRAP_FAIL_STORAGE_ONCE"
     private static let failSessionKey = "CF_BOOTSTRAP_FAIL_SESSION"
+    private static let damagedStoreKey = "CF_BOOTSTRAP_DAMAGED_STORE"
     private static let resetAccountStateKey = "CF_UITEST_RESET_ACCOUNT_STATE"
     private static let firstRunKey = "CF_UITEST_FIRST_RUN"
 
@@ -218,6 +219,9 @@ enum CFAppLaunchSupport {
             mode = .failStorageOnce
         } else if env[failSessionKey] == "1" {
             mode = .failSessionConfiguration
+        } else if env[damagedStoreKey] == "1" {
+            // Storage keeps failing, Try Again included, until the consented reset.
+            mode = .damagedStoreUntilReset
         } else {
             mode = .live
         }

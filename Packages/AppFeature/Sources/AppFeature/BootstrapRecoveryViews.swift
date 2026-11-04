@@ -87,6 +87,8 @@ struct BootstrapFailureView: View {
     let kind: Kind
     let supportCode: String
     let onRetry: () -> Void
+    /// Offered only for a store that will not open or migrate (CL-063).
+    var resetFlow: StoreResetFlow?
 
     var body: some View {
         ZStack {
@@ -112,6 +114,12 @@ struct BootstrapFailureView: View {
                         Text("No local data was reset or deleted.")
                             .font(.cfBody)
                             .foregroundStyle(Color.cfSecondaryLabel)
+
+                        if resetFlow != nil {
+                            Text("If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted.")
+                                .font(.cfBody)
+                                .foregroundStyle(Color.cfSecondaryLabel)
+                        }
                     }
 
                     Button("Try Again", action: onRetry)
@@ -119,6 +127,10 @@ struct BootstrapFailureView: View {
                         .controlSize(.large)
                         .accessibilityHint("Retries ChapterFlow startup")
                         .accessibilityIdentifier("bootstrap-retry")
+
+                    if let resetFlow {
+                        StoreResetControls(flow: resetFlow)
+                    }
 
                     Text("Support code: \(supportCode)")
                         .font(.cfFootnote.monospaced())

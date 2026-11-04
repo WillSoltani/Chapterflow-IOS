@@ -10,6 +10,10 @@ public enum AppBootstrapDebugMode: Sendable {
     case waitForProtectedData
     case failStorageOnce
     case failSessionConfiguration
+    /// A real on-disk store whose file is not a database: every open and every
+    /// Try Again fails until the person confirms the consented reset, which
+    /// runs the production salvage and reset (CL-063 XCUI journey).
+    case damagedStoreUntilReset
 }
 
 public extension AppBootstrapCoordinator {
@@ -20,13 +24,21 @@ public extension AppBootstrapCoordinator {
     ) {
         let hermeticLoader = DefaultAppPersistenceLoader.hermeticTestStorage()
         let loader: any AppPersistenceLoading
+        var storeResetter: (any AppStoreResetting)?
         let graphFactory: any AppGraphFactory
         let protectedDataAvailability: any ProtectedDataAvailabilityProviding
+        let accountStoreRecovery = AccountStoreRecovery.live()
 
         switch debugMode {
         case .live:
             loader = hermeticLoader
-            graphFactory = LiveAppGraphFactory()
+            graphFactory = LiveAppGraphFactory(accountStoreRecovery: accountStoreRecovery)
+            protectedDataAvailability = DebugAvailableProtectedDataProvider()
+        case .damagedStoreUntilReset:
+            let damaged = DefaultAppPersistenceLoader.hermeticDamagedStoreTestStorage()
+            loader = damaged
+            storeResetter = damaged
+            graphFactory = LiveAppGraphFactory(accountStoreRecovery: accountStoreRecovery)
             protectedDataAvailability = DebugAvailableProtectedDataProvider()
         case .suspendStorage:
             loader = DebugSuspendingPersistenceLoader()
@@ -52,7 +64,9 @@ public extension AppBootstrapCoordinator {
             diagnostics: NoopAppConfigurationDiagnosticsRecorder(),
             persistenceLoader: loader,
             graphFactory: graphFactory,
-            protectedDataAvailability: protectedDataAvailability
+            protectedDataAvailability: protectedDataAvailability,
+            storeResetter: storeResetter,
+            accountStoreRecovery: accountStoreRecovery
         )
     }
 }

@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import XCTest
 
 // MARK: - Environment keys
@@ -21,6 +22,9 @@ enum TestEnv {
     static let failBootstrapStorageOnce = "CF_BOOTSTRAP_FAIL_STORAGE_ONCE"
     /// Fails required session setup after storage succeeds.
     static let failBootstrapSession = "CF_BOOTSTRAP_FAIL_SESSION"
+    /// A real on-disk store that is not a database: storage fails, Try Again
+    /// included, until the consented reset runs (CL-063).
+    static let damagedBootstrapStore = "CF_BOOTSTRAP_DAMAGED_STORE"
     /// Set to "1" to enable the optional smoke lane (hits real prod API, non-blocking).
     static let realAPI     = "CF_REAL_API"
     /// Set to "1", with the hermetic bypass, to delete the account's durable
@@ -578,5 +582,44 @@ final class HermeticLaunchAdoptedInstanceWiringTests: CFUITestCase {
         XCTAssertEqual(app.state, .runningForeground)
         assertShellLoaded()
         XCTAssertFalse(app.descendants(matching: .any)["invalid-development-configuration"].exists)
+    }
+}
+
+/// CL-063: a store that will not open offers a consented reset. Try Again alone
+/// never gets past the failure; the reset shows what it keeps before deleting,
+/// and confirming it reaches the shell through the production salvage and reset.
+final class BootstrapStoreResetUITests: CFUITestCase {
+    override var extraLaunchEnvironment: [String: String] {
+        [TestEnv.damagedBootstrapStore: "1"]
+    }
+
+    func testStoreFailureOffersConsentedResetAndReachesTheShell() {
+        let failure = app.descendants(matching: .any)["bootstrap-storage-unavailable"]
+        assertExists(failure, message: "A store that will not open should reach the storage failure surface")
+        XCTAssertTrue(app.staticTexts["Support code: CF-BOOT-STORAGE-STORE-001"].exists)
+
+        // Try Again alone re-runs the same failing open.
+        let retry = app.buttons["bootstrap-retry"]
+        assertExists(retry)
+        retry.tap()
+        assertExists(failure, message: "Try Again alone must not get past a damaged store")
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+
+        let reset = app.buttons["store-reset"]
+        assertExists(reset, message: "A damaged store should offer the consented reset")
+        reset.tap()
+
+        let confirmation = app.alerts["Reset Library on This Device?"]
+        assertExists(confirmation, message: "The reset must ask before deleting anything")
+        XCTAssertTrue(
+            confirmation.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS %@", "can't read every unsent change")
+            ).firstMatch.exists,
+            "An unreadable store must say plainly that unsent changes may be lost"
+        )
+        confirmation.buttons["Reset"].tap()
+
+        assertShellLoaded()
+        XCTAssertFalse(failure.exists)
     }
 }
