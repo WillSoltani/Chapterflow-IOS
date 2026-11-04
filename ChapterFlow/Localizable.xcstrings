@@ -12057,6 +12057,16 @@
         }
       }
     },
+    "This account was deleted, so you've been signed out. Its data on this device hasn't been removed yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account was deleted, so you've been signed out. Its data on this device hasn't been removed yet."
+          }
+        }
+      }
+    },
     "This achievement is a secret." : {
       "localizations" : {
         "en" : {
