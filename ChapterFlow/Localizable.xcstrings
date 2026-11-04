@@ -8156,16 +8156,6 @@
         }
       }
     },
-    "Password" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Password"
-          }
-        }
-      }
-    },
     "Password strength: %@" : {
       "localizations" : {
         "en" : {
@@ -13960,6 +13950,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your other due cards will be ready once your grades sync. Try again in a moment."
+          }
+        }
+      }
+    },
+    "Your password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password"
           }
         }
       }

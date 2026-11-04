@@ -28,14 +28,17 @@ public struct StepUpReauthenticationForm: View {
             case .password(let email):
                 Text("Enter the password for \(email) to continue.")
                     .font(.cf(.subhead))
-                SecureField("Password", text: $password)
+                // "Your password", not "Password": the bare key is LogInView's,
+                // which still reaches a `String` and is recorded as uncatalogued
+                // (`LocalizationComponentGuardTests.droppedButStillRenderedRegister`).
+                SecureField("Your password", text: $password)
                     #if os(iOS)
                     .textContentType(.password)
                     #endif
                     .submitLabel(.continue)
                     .onSubmit(confirmPassword)
                     .disabled(isVerifying)
-                    .accessibilityLabel("Password")
+                    .accessibilityLabel("Your password")
                     .accessibilityIdentifier("stepUp.password")
                 Button(action: confirmPassword) {
                     Text("Continue").frame(maxWidth: .infinity, minHeight: Space.xxxl)
