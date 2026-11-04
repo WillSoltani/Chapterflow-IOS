@@ -177,11 +177,11 @@ private struct SyncHeldWritesRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: .cfSpacing2) {
                 Text(content.title)
-                    .font(.cfSubheadline)
+                    .font(.cf(.subhead))
                     .foregroundStyle(Color.cfLabel)
                 if let detail = content.detail {
                     Text(detail)
-                        .font(.cfCaption)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.cfTertiaryLabel)
                 }
             }
@@ -195,7 +195,7 @@ private struct SyncHeldWritesRow: View {
                         isRetrying = false
                     }
                 }
-                .font(.cfSubheadline)
+                .font(.cf(.subhead))
                 .buttonStyle(.borderless)
                 .disabled(!content.isRetryEnabled || isRetrying)
                 .accessibilityLabel(label)
