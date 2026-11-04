@@ -47,6 +47,10 @@ public struct StreakState: Codable, Sendable {
     // `lastActiveDate` (not `lastActivityDate`), and a numeric
     // `consistencyScore` where the canonical shape has a `consistencyLast30`
     // day array (type-mismatched alternates simply stay nil — never throw).
+    // The three counts are load-bearing (CR2-persistence-schema-and-data-actors-05):
+    // the deployed route always sends them (`me/streak/route.ts:29-34` @ ef6f6a7ee,
+    // from `getOrCreateStreak`), so a body without them is not a streak of 0 days
+    // and 0 shields. It fails to decode, and the screen shows its error state.
 
     private enum WireKeys: String, CodingKey {
         case currentStreak, longestStreak
@@ -57,9 +61,9 @@ public struct StreakState: Codable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
-        currentStreak = c.decodeFirst(Int.self, keys: [.currentStreak]) ?? 0
-        longestStreak = c.decodeFirst(Int.self, keys: [.longestStreak]) ?? 0
-        streakShieldsHeld = c.decodeFirst(Int.self, keys: [.streakShieldsHeld, .shieldsHeld]) ?? 0
+        currentStreak = try c.decodeRequiredFirst(Int.self, keys: [.currentStreak])
+        longestStreak = try c.decodeRequiredFirst(Int.self, keys: [.longestStreak])
+        streakShieldsHeld = try c.decodeRequiredFirst(Int.self, keys: [.streakShieldsHeld, .shieldsHeld])
         lastActivityDate = c.decodeFirst(String.self, keys: [.lastActivityDate, .lastActiveDate])
         streakHistory = try? c.decodeLossy(StreakDay.self, forKey: .streakHistory)
         consistencyLast30 = try? c.decodeLossy(StreakDay.self, forKey: .consistencyLast30)

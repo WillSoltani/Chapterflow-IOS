@@ -69,6 +69,55 @@ struct ReadingDayDecodeTests {
     }
 }
 
+/// The deployed streak body (`me/streak/route.ts:29-43` @ ef6f6a7ee), flat, with
+/// one field replaced by `field`.
+private func streakBody(replacing key: String? = nil, with field: String = "") -> String {
+    var fields = [
+        "currentStreak": #""currentStreak":4"#,
+        "longestStreak": #""longestStreak":9"#,
+        "shieldsHeld": #""shieldsHeld":2"#,
+    ]
+    if let key { fields[key] = field }
+    return "{" + [fields["currentStreak"]!, fields["longestStreak"]!, #""lastActiveDate":"2026-07-10""#,
+                  fields["shieldsHeld"]!, #""consistencyScore":47,"nextMilestone":null,"milestonesReached":[3]"#]
+        .filter { !$0.isEmpty }.joined(separator: ",") + "}"
+}
+
+/// The deployed quiz submit envelope (`me/quiz/[bookId]/[chapterNumber]/submit/route.ts:268-287`,
+/// `_lib/quiz-session.ts:440-455` @ ef6f6a7ee), with `cooldown` and `unlock` spliced in.
+private func quizEnvelope(cooldown: String = #""cooldownSeconds":0"#, unlock: String = #""unlockedNextChapter":true"#) -> String {
+    """
+    {"quiz":{"chapterId":"ch01","chapterNumber":1,"title":"T","passingScorePercent":80,"status":"passed",    "attemptNumber":1,"nextAttemptNumber":null,"attemptsCount":1,"failureStreak":0,\(cooldown),    "nextAttemptAvailableAt":null,"highestScorePercent":100,\(unlock),"questions":[],    "result":{"attemptNumber":1,"scorePercent":100,"correctAnswers":2,"totalQuestions":2,"passed":true},"history":[]}}
+    """
+}
+
+/// The canonical flat attempt the client's own encoder writes, with one field replaced.
+private func flatAttempt(replacing key: String? = nil, with field: String = "") -> String {
+    let keys = ["passed", "scorePercent", "correctCount", "totalQuestions", "cooldownSeconds", "unlockedNextChapter"]
+    let values = [#""passed":true"#, #""scorePercent":100"#, #""correctCount":2"#, #""totalQuestions":2"#,
+                  #""cooldownSeconds":0"#, #""unlockedNextChapter":true"#]
+    let fields = zip(keys, values).map { $0 == key ? field : $1 }.filter { !$0.isEmpty }
+    return "{" + (fields + [#""questionResults":[]"#]).joined(separator: ",") + "}"
+}
+
+private func streakRow(_ field: String, wire: String, read: @escaping @Sendable (StreakState) -> Int) -> LoadBearingRow {
+    LoadBearingRow(
+        field: "StreakState.\(field)",
+        missing: streakBody(replacing: wire),
+        mistyped: streakBody(replacing: wire, with: "\"\(wire)\":\"4\""),
+        read: { json in (try? decode(StreakResponse.self, json)).map { String(read($0.streak)) } }
+    )
+}
+
+private func flatQuizRow(_ key: String, mistyped: String) -> LoadBearingRow {
+    LoadBearingRow(
+        field: "QuizAttemptResult.\(key) (flat)",
+        missing: flatAttempt(replacing: key),
+        mistyped: flatAttempt(replacing: key, with: mistyped),
+        read: { json in (try? decode(QuizAttemptResult.self, json)).map { String(describing: $0) } }
+    )
+}
+
 /// One classified load-bearing field this package changed: a deployed-shape body
 /// with the field removed, and one with it mistyped.
 struct LoadBearingRow: Sendable, CustomTestStringConvertible {
@@ -110,7 +159,49 @@ struct LoadBearingDecodeTests {
                 (try? decode(ProgressOverviewResponse.self, json)).map { String($0.progress.count) }
             }
         ),
+        streakRow("currentStreak", wire: "currentStreak") { $0.currentStreak },
+        streakRow("longestStreak", wire: "longestStreak") { $0.longestStreak },
+        streakRow("streakShieldsHeld", wire: "shieldsHeld") { $0.streakShieldsHeld },
+        LoadBearingRow(
+            field: "QuizAttemptResult.cooldownSeconds (envelope)",
+            missing: quizEnvelope(cooldown: #""unrelated":1"#),
+            mistyped: quizEnvelope(cooldown: #""cooldownSeconds":"0""#),
+            read: { json in (try? decode(QuizAttemptResult.self, json)).map { String($0.cooldownSeconds) } }
+        ),
+        LoadBearingRow(
+            field: "QuizAttemptResult.unlockedNextChapter (envelope)",
+            missing: quizEnvelope(unlock: #""unrelated":1"#),
+            mistyped: quizEnvelope(unlock: #""unlockedNextChapter":"yes""#),
+            read: { json in (try? decode(QuizAttemptResult.self, json)).map { String($0.unlockedNextChapter) } }
+        ),
+        flatQuizRow("passed", mistyped: #""passed":"true""#),
+        flatQuizRow("scorePercent", mistyped: #""scorePercent":"100""#),
+        flatQuizRow("correctCount", mistyped: #""correctCount":"2""#),
+        flatQuizRow("totalQuestions", mistyped: #""totalQuestions":"2""#),
+        flatQuizRow("cooldownSeconds", mistyped: #""cooldownSeconds":"0""#),
+        flatQuizRow("unlockedNextChapter", mistyped: #""unlockedNextChapter":"yes""#),
     ]
+
+    /// The bodies the rows cut from decode whole, so a row that fails does so
+    /// because of its one field, never because the body was broken already.
+    @Test("each row's complete deployed or canonical body decodes with the measured values")
+    func completeBodiesDecode() throws {
+        let streak = try decode(StreakResponse.self, streakBody()).streak
+        #expect((streak.currentStreak, streak.longestStreak, streak.streakShieldsHeld) == (4, 9, 2))
+        let envelope = try decode(QuizAttemptResult.self, quizEnvelope())
+        #expect(envelope.cooldownSeconds == 0)
+        #expect(envelope.unlockedNextChapter)
+        #expect(envelope.passed)
+        let flat = try decode(QuizAttemptResult.self, flatAttempt())
+        #expect((flat.passed, flat.scorePercent, flat.correctCount, flat.totalQuestions) == (true, 100, 2, 2))
+        #expect(flat.cooldownSeconds == 0)
+        #expect(flat.unlockedNextChapter)
+        // The client's own cache round-trips: it always writes every field.
+        let cached = try JSONEncoder().encode(flat)
+        #expect(try JSONDecoder.chapterFlow.decode(QuizAttemptResult.self, from: cached).scorePercent == 100)
+        let cachedStreak = try JSONEncoder().encode(StreakResponse(streak: streak))
+        #expect(try JSONDecoder.chapterFlow.decode(StreakResponse.self, from: cachedStreak).streak.longestStreak == 9)
+    }
 
     @Test("a missing or mistyped load-bearing field fails the decode or reads as unknown, never 0, [] or \"\"", arguments: rows)
     func missingOrMistypedFieldIsNeverAPlausibleValue(row: LoadBearingRow) {
