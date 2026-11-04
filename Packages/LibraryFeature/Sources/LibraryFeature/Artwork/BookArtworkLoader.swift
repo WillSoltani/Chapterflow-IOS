@@ -57,6 +57,25 @@ actor BookArtworkLoader: BookArtworkLoading {
     static let diskCapacity = 128 * 1_024 * 1_024
     static let maximumEncodedResponseSize = 8 * 1_024 * 1_024
 
+    /// The directory, under Caches, that holds the cover cache's disk store
+    /// (CL-176). Named, rather than `URLCache`'s anonymous default, so account
+    /// erasure can say what it is and ``eraseCachedArtwork()`` can empty it.
+    static let diskCacheDirectoryName = "com.chapterflow.book-artwork"
+
+    /// Where the production cover cache keeps its disk store.
+    static var diskCacheDirectory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return caches.appendingPathComponent(diskCacheDirectoryName, isDirectory: true)
+    }
+
+    /// The cover cache: up to ``memoryCapacity`` in memory and
+    /// ``diskCapacity`` on disk, in `directory`. The one way this file builds a
+    /// `URLCache`, so no cover is ever stored in an unnamed location.
+    static func makeCache(directory: URL = diskCacheDirectory) -> URLCache {
+        URLCache(memoryCapacity: memoryCapacity, diskCapacity: diskCapacity, directory: directory)
+    }
+
     /// Ceiling on decoded thumbnails held in memory.
     ///
     /// Derived from the shelf geometry this package renders — see
@@ -127,14 +146,14 @@ actor BookArtworkLoader: BookArtworkLoading {
     private var inFlight: [BookArtworkURL: InFlight] = [:]
     private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
     private var releaseObservers: [any NSObjectProtocol] = []
+    /// Bumped by ``eraseCachedArtwork()``: a fetch that began before an erase
+    /// never stores its bytes after it.
+    private var eraseGeneration = 0
     private var releaseCenter: NotificationCenter?
 
     init(configuration: URLSessionConfiguration? = nil) {
         let resolvedConfiguration = configuration ?? Self.makeConfiguration()
-        let resolvedCache = resolvedConfiguration.urlCache ?? URLCache(
-            memoryCapacity: Self.memoryCapacity,
-            diskCapacity: Self.diskCapacity
-        )
+        let resolvedCache = resolvedConfiguration.urlCache ?? Self.makeCache()
         resolvedConfiguration.urlCache = resolvedCache
         cache = resolvedCache
         transport = BookArtworkTransport(
@@ -171,6 +190,7 @@ actor BookArtworkLoader: BookArtworkLoading {
             cache.removeCachedResponse(for: request)
         }
 
+        let generation = eraseGeneration
         let flight: InFlight
         if let existing = inFlight[artworkURL] {
             flight = existing
@@ -188,6 +208,8 @@ actor BookArtworkLoader: BookArtworkLoading {
                 inFlight[artworkURL] = nil
             }
             try Task.checkCancellation()
+            // An erase ran while this fetch was out: nothing it fetched is kept.
+            guard generation == eraseGeneration else { return nil }
 
             guard let image = Self.downsample(payload.data, to: pixelSize) else {
                 return nil
@@ -264,6 +286,47 @@ actor BookArtworkLoader: BookArtworkLoading {
         decoded.removeAll()
     }
 
+    // MARK: - Erase (CL-176)
+
+    /// Erases every cover this loader has cached: each stored response and its
+    /// body on disk, the decoded thumbnails, and any fetch still out, which
+    /// then stores nothing.
+    ///
+    /// Afterwards no cached response remains, and the only files left under
+    /// ``diskCacheDirectory`` are `URLCache`'s own SQLite index (`Cache.db`,
+    /// `-wal`, `-shm`) holding no response row. Those stay because this live
+    /// `URLCache` keeps its connection open, and unlinking a database under a
+    /// live connection is the corruption path (see
+    /// `AccountErasureExclusion.appGroupSharedAppStore`).
+    ///
+    /// For the account erasure's `AccountLocalStore` entry, a later-wave
+    /// follow-up (the enumeration lives in `AccountErasure.swift`).
+    func eraseCachedArtwork() async {
+        eraseGeneration += 1
+        for flight in inFlight.values { flight.task.cancel() }
+        inFlight.removeAll()
+        decoded.removeAll()
+        // `URLCache` applies a removal asynchronously, and a write still
+        // pending when it lands survives it: measured on macOS, one
+        // `removeAllCachedResponses()` straight after a store left every
+        // response readable. A second pass once those writes have landed
+        // removes them. URLCache gives no completion signal, so this is the
+        // bounded wait, not a proof (see `BookArtworkCacheLocationTests`).
+        cache.removeAllCachedResponses()
+        await Self.settle(for: .milliseconds(100))
+        cache.removeAllCachedResponses()
+    }
+
+    /// Waits `duration` whatever the caller's cancellation: an erasure that
+    /// was asked for finishes.
+    private static func settle(for duration: Duration) async {
+        let (seconds, attoseconds) = duration.components
+        let interval = Double(seconds) + Double(attoseconds) / 1e18
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().asyncAfter(deadline: .now() + interval) { continuation.resume() }
+        }
+    }
+
     /// Starts releasing the decoded store when the system reports memory
     /// pressure, and when the app goes to the background.
     /// Idempotent: a second call keeps the first registration.
@@ -301,13 +364,11 @@ actor BookArtworkLoader: BookArtworkLoading {
 
     static func makeConfiguration(
         cache: URLCache? = nil,
+        directory: URL = diskCacheDirectory,
         protocolClasses: [AnyClass]? = nil
     ) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
-        configuration.urlCache = cache ?? URLCache(
-            memoryCapacity: memoryCapacity,
-            diskCapacity: diskCapacity
-        )
+        configuration.urlCache = cache ?? makeCache(directory: directory)
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
