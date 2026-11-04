@@ -106,6 +106,31 @@ struct UnsyncedRetentionWiperSeamTests {
         #expect(makeWelcomeModel(harness.session).unsyncedRetainedWriteCount == nil, "shown once")
     }
 
+    @Test("a confirmed deactivation whose local sign-out fails still wipes only the account's cache and warns once")
+    func deactivationWithFailedLocalSignOutWipesTheAccountStore() async throws {
+        let subject = "wiper-deactivated-a"
+        let shared = try makeTestPersistenceResources()
+        let harness = try makeHarness(subject: subject, launchStore: shared, localSignOutFails: true)
+        await harness.model.reconcileCurrentSession()
+        let scope = try #require(harness.model.activeSessionScope)
+        let account = try #require(scope.graph?.persistence).controller.mainContext
+        try seed(account, subject: subject, cached: true, pending: true)
+        try seed(shared.controller.mainContext, subject: subject, cached: true, pending: false)
+
+        // What the Settings flow runs once the server confirmed deactivation.
+        await harness.model.signOutAfterAccountDeactivation()
+
+        #expect(harness.session.authState == .signedOut, "ended whatever the local sign-out returned")
+        #expect(harness.model.activeSessionScope == nil)
+        #expect(try cachedCount(account, subject: subject) == 0, "the account's rebuildable cache is gone")
+        #expect(try pendingCount(account, subject: subject) == 1, "the account comes back, so its write is kept")
+        #expect(try cachedCount(shared.controller.mainContext, subject: subject) == 1,
+                "no store but the deactivated account's own is wiped")
+        let welcome = makeWelcomeModel(harness.session)
+        #expect(welcome.unsyncedRetainedWriteCount == 1, "the count equals the rows kept")
+        #expect(makeWelcomeModel(harness.session).unsyncedRetainedWriteCount == nil, "shown once")
+    }
+
     @Test("a sign-out with no activated scope runs no wiper and records no warning")
     func signOutWithNoActivatedScopeRunsNoWiper() async throws {
         let subject = "wiper-failure-a"
@@ -156,13 +181,15 @@ struct UnsyncedRetentionWiperSeamTests {
         subject: String,
         launchStore: AppPersistenceResources,
         scopeFails: Bool = false,
-        scopeSuspends: Bool = false
+        scopeSuspends: Bool = false,
+        localSignOutFails: Bool = false
     ) throws -> Harness {
         let identity = try makeStackIdentity(subject)
         let session = SessionManager(
             tokenStore: InMemoryTokenStore(tokens: makeStackTokens(subject: subject, marker: "a")),
             hermeticIdentity: identity
         )
+        if localSignOutFails { session.hermeticSignOut = { false } }
         session.unsyncedRetentionWiper = LiveAppGraphFactory.makeUnsyncedRetentionWiper(persistence: launchStore)
         let host = makeStackHost()
         let config = makeStackConfig(host: host)

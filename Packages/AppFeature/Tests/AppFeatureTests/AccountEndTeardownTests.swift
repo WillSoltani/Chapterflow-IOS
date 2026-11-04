@@ -542,6 +542,13 @@ struct AccountEndTeardownTests {
         }, owedPurge: NoopAccountPurgeDebtSettlement(), notices: NoticeRecorder(), spotlight: Counter())
         await model.reconcileCurrentSession()
         let scope = try #require(model.activeSessionScope)
+        // A probe in the wiper's seat (no graph here, so none is bound): what
+        // the shell showed when the account's wipe ran.
+        let wipes = Box<[(accountID: String, handedBack: Bool)]>([])
+        session.unsyncedRetentionWiper = { accountID in
+            wipes.value.append((accountID, model.sessionScopePhase == .active || model.showsSignOutFailure))
+            return nil
+        }
         let notices = NoticeRecorder()
         let settings = SettingsModel(
             repository: LiveSettingsRepository(client: client),
@@ -568,6 +575,10 @@ struct AccountEndTeardownTests {
         #expect(try tokens.load() == nil)
         #expect(!model.showsSignOutFailure)
         #expect(notices.recorded == [.deactivated])
+        // Its unsynced writes are kept: the wipe runs once whichever way the
+        // local sign-out went, never over a scope handed back as active.
+        #expect(wipes.value.map(\.accountID) == [accountA])
+        #expect(!wipes.value.contains { $0.handedBack }, "active scope or sign-out failure seen at the wipe")
     }
 
     /// The production settings model is handed the deactivation teardown, not
