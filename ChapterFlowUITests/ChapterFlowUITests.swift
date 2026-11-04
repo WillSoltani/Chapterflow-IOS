@@ -603,7 +603,7 @@ final class BootstrapStoreResetUITests: CFUITestCase {
         assertExists(retry)
         retry.tap()
         assertExists(failure, message: "Try Again alone must not get past a damaged store")
-        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertFalse(shellIsShowing(), "Try Again alone must not reach the tab shell")
 
         let reset = app.buttons["store-reset"]
         assertExists(reset, message: "A damaged store should offer the consented reset")
@@ -620,7 +620,28 @@ final class BootstrapStoreResetUITests: CFUITestCase {
         // An alert's button can surface twice in the accessibility tree.
         confirmation.buttons["Reset"].firstMatch.tap()
 
-        assertShellLoaded()
+        // The shell in either size class: a tab bar on iPhone, the top tab row
+        // on a regular-width iPad (OD-16), which exposes no TabBar.
+        XCTAssertTrue(waitUntil(timeout: 60) { self.shellIsShowing() }, "The reset should reach the tab shell")
         XCTAssertFalse(failure.exists)
+    }
+
+    /// The tab shell is up: a tab bar, or at least two primary tabs on screen
+    /// as controls the user could hit (the regular-width shell's signature,
+    /// the same test `JourneyRobot.waitForShell` makes).
+    private func shellIsShowing() -> Bool {
+        if app.tabBars.firstMatch.exists { return true }
+        let hittableTabs = JourneyRobot.primaryTabTitles.filter { title in
+            app.buttons.matching(NSPredicate(format: "label == %@", title))
+                .allElementsBoundByIndex.contains { $0.isHittable }
+        }
+        return hittableTabs.count >= 2
+    }
+
+    /// Polls `condition` until it holds or `timeout` passes; cannot hang.
+    private func waitUntil(timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
+        if condition() { return true }
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 }
