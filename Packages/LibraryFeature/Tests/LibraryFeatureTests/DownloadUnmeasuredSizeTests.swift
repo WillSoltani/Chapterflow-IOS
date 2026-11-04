@@ -91,6 +91,20 @@ struct DownloadUnmeasuredSizeTests {
         #expect(row?.size == nil, "an unreadable size is unknown, never a measured 0")
     }
 
+    @Test("a segment the live download lands while its size is unreadable is recorded as unknown, not 0")
+    func liveDownloadWithAnUnreadableSizeRecordsNil() async throws {
+        let harness = try await DownloadHarness.make(namespace: "account-v1-08-live")
+
+        try await DownloadFileSize.$readerOverride.withValue({ _ in nil }) {
+            try await harness.runDownloadToCompletion()
+        }
+
+        let bg = BackgroundStore(modelContainer: harness.resources.controller.container)
+        let row = try await bg.segmentRow(segmentId: DownloadHarness.segmentStorageId)
+        #expect(row != nil, "the live download stored its segment")
+        #expect(row?.size == nil, "an unreadable size is unknown, never a measured 0")
+    }
+
     @Test("an unreadable offline-plan record makes the plan bytes unknown")
     func unreadablePlanRecordIsUnknown() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "cf-plan-\(UUID().uuidString)")

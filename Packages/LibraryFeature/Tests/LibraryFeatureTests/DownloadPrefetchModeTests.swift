@@ -55,7 +55,8 @@ struct DownloadPrefetchModeTests {
         await stack.manager.cancelAll()
 
         let prefetch = try await BackgroundPrefetchHarness.make(serving: .mock)
-        await prefetch.manager.prefetchNextChapters(userId: Self.account)
+        let prefetched = await prefetch.manager.prefetchNextChaptersTallied(userId: Self.account)
+        #expect(prefetched == BackgroundPrefetchTally(prefetched: 1, refused: 0, failed: 0))
         let prefetchReads = await prefetch.mock.recordedEndpoints.filter(Self.isChapterOrQuizGet)
         #expect(prefetchReads.map(\.path) == [
             "/book/books/\(BackgroundPrefetchHarness.bookId)/chapters/3",
@@ -180,7 +181,11 @@ struct DownloadPrefetchModeTests {
     @Test("a background prefetch skips a refused chapter with one request and stores nothing")
     func backgroundPrefetchSkipsRefusedBooksWithoutRetry() async throws {
         let harness = try await BackgroundPrefetchHarness.make(serving: .refusal(Self.bookNotStartedBody))
-        await harness.manager.prefetchNextChapters(userId: Self.account)
+        let tally = await harness.manager.prefetchNextChaptersTallied(userId: Self.account)
+
+        // Counted as a refusal (the one count-only line), never as a failed
+        // prefetch with its own per-book warning.
+        #expect(tally == BackgroundPrefetchTally(prefetched: 0, refused: 1, failed: 0))
 
         let requests = RefusalRoutes.shared.requests(under: "/book/books/\(harness.bookIdServed)")
         #expect(requests.map(\.path) == ["/book/books/\(harness.bookIdServed)/chapters/3"])

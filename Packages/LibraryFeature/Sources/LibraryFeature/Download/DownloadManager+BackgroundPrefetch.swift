@@ -42,29 +42,40 @@ extension DownloadManager {
     ///
     /// Respects task cancellation between books.
     public func prefetchNextChapters(userId: String) async {
-        guard acceptsNewWork else { return }
+        _ = await prefetchNextChaptersTallied(userId: userId)
+    }
+
+    /// One BG prefetch pass, and what it came to. A refused chapter is skipped
+    /// for this pass: never retried here, never compensated for by a request
+    /// that would start the book, and logged only as part of one count-only
+    /// line (invariant 41). Any other failure is a warning of its own.
+    func prefetchNextChaptersTallied(userId: String) async -> BackgroundPrefetchTally {
+        var tally = BackgroundPrefetchTally()
+        guard acceptsNewWork else { return tally }
         let bg = BackgroundStore(modelContainer: container)
         let inProgress = (try? await bg.inProgressBookStates(userId: userId)) ?? []
-        guard !inProgress.isEmpty else { return }
+        guard !inProgress.isEmpty else { return tally }
 
         logger.info("BGSync: prefetching next chapters for \(inProgress.count) book(s)")
 
-        // A refused chapter is skipped for this pass: never retried here, never
-        // compensated for by a request that would start the book (invariant 41).
-        var refused = 0
         for entry in inProgress {
             if Task.isCancelled || !acceptsNewWork { break }
-            let wasRefused = await prefetchNextChapter(
+            switch await prefetchNextChapter(
                 bookId: entry.bookId,
                 currentChapterId: entry.currentChapterId,
                 userId: userId,
                 bg: bg
-            )
-            if wasRefused { refused += 1 }
+            ) {
+            case .nothingToFetch: break
+            case .prefetched: tally.prefetched += 1
+            case .refused: tally.refused += 1
+            case .failed: tally.failed += 1
+            }
         }
-        if refused > 0 {
-            logger.info("BGSync: prefetch skipped \(refused) refused chapter(s)")
+        if tally.refused > 0 {
+            logger.info("BGSync: prefetch skipped \(tally.refused) refused chapter(s)")
         }
+        return tally
     }
 
     /// The refusal `error` stands for, logging a 400 once with no identifier: it
@@ -79,18 +90,17 @@ extension DownloadManager {
 
     // MARK: - Private helpers
 
-    /// - Returns: `true` when the server refused the read-only read.
     private func prefetchNextChapter(
         bookId: String,
         currentChapterId: String,
         userId: String,
         bg: BackgroundStore
-    ) async -> Bool {
-        guard acceptsNewWork, !Task.isCancelled else { return false }
+    ) async -> BackgroundPrefetchOutcome {
+        guard acceptsNewWork, !Task.isCancelled else { return .nothingToFetch }
         // Need the manifest to map chapterId → number and find the next one.
         guard let manifest = try? await bg.cachedManifest(bookId: bookId, userId: userId),
               let currentIndex = manifest.chapters.firstIndex(where: { $0.chapterId == currentChapterId }),
-              currentIndex + 1 < manifest.chapters.count else { return false }
+              currentIndex + 1 < manifest.chapters.count else { return .nothingToFetch }
 
         let nextChapter = manifest.chapters[currentIndex + 1]
 
@@ -99,7 +109,7 @@ extension DownloadManager {
             bookId: bookId,
             chapterNumber: nextChapter.number,
             userId: userId
-        )) == true { return false }
+        )) == true { return .nothingToFetch }
 
         do {
             try await downloadChapter(
@@ -109,14 +119,32 @@ extension DownloadManager {
                 bg: bg
             )
             logger.info("BGSync: prefetched ch\(nextChapter.number) of \(bookId)")
+            return .prefetched
         } catch is DownloadRefusal {
             // Counted by the caller's one count-only line.
-            return true
+            return .refused
         } catch {
             logger.warning("BGSync: prefetch failed for \(bookId) ch\(nextChapter.number): \(error)")
+            return .failed
         }
-        return false
     }
+}
+
+/// What one book's next-chapter prefetch came to.
+enum BackgroundPrefetchOutcome: Sendable {
+    /// No next chapter, no cached manifest, already cached, or the pass stopped.
+    case nothingToFetch
+    case prefetched
+    /// The server refused the read-only read (``DownloadRefusal``): skipped.
+    case refused
+    case failed
+}
+
+/// The counts one BG prefetch pass ends with.
+struct BackgroundPrefetchTally: Sendable, Equatable {
+    var prefetched = 0
+    var refused = 0
+    var failed = 0
 }
 
 // MARK: - Refusals of the read-only read (H5, invariants 41-42)
