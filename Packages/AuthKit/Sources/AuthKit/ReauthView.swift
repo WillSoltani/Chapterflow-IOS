@@ -59,7 +59,7 @@ public struct StepUpReauthenticationForm: View {
                 Text("Confirm it's you with \(provider.displayName) to continue.")
                     .font(.cf(.subhead))
                 Button {
-                    Task { await sessionManager.reauthenticateWithProvider(on: presentation) }
+                    Task { await submitProvider() }
                 } label: {
                     Text("Continue with \(provider.displayName)").frame(maxWidth: .infinity, minHeight: Space.xxxl)
                 }
@@ -101,8 +101,20 @@ public struct StepUpReauthenticationForm: View {
         guard !password.isEmpty, !isVerifying else { return }
         let entered = password
         password = ""
-        let surface = presentation
-        Task { await sessionManager.reauthenticate(password: entered, on: surface) }
+        Task { await submitPassword(entered) }
+    }
+
+    /// The password confirmation the form's Continue button and Return key
+    /// send, on this form's own surface: the session resumes the waiters that
+    /// surface hosts (an in-place surface's included) and no other.
+    func submitPassword(_ entered: String) async {
+        await sessionManager.reauthenticate(password: entered, on: presentation)
+    }
+
+    /// The provider confirmation the form's provider button sends, on this
+    /// form's own surface (see ``submitPassword(_:)``).
+    func submitProvider() async {
+        await sessionManager.reauthenticateWithProvider(on: presentation)
     }
 }
 

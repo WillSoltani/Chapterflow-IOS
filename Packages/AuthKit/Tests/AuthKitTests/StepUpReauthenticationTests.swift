@@ -364,6 +364,94 @@ struct StepUpReauthenticationTests {
         #expect(session.authState == .signedIn(harness.identity))
     }
 
+    // MARK: The form confirms on the surface that draws it
+
+    @Test("the in-place form's password confirmation is on its own surface: its waiter and the sheet's resume")
+    func inlineFormPasswordConfirmsOnItsOwnSurface() async throws {
+        let harness = try makeHarness()
+        let session = harness.session
+        let inline = await registerWaiter(harness, presentation: .inline)
+        let sheet = Task { try await session.stepUp(forAccountID: subjectA) }
+        await waitForStepUpWaiters(2, on: session)
+        // With a sheet waiter too, the session alone would read the sheet: only
+        // the form saying where it is drawn resumes the in-place waiter.
+        #expect(session.stepUpPresentation == .sheet)
+
+        let form = StepUpReauthenticationForm(sessionManager: session, presentation: .inline)
+        let attempt = start { await form.submitPassword("correct horse") }
+        try #require(await eventually { await harness.client.signInCallCount >= 1 })
+        await harness.client.releaseSignIn(with: .success(.signedIn))
+        #expect(await eventually { attempt.isDone })
+
+        guard case .success? = await resolution(of: inline), case .success? = await resolution(of: sheet) else {
+            Issue.record("a confirmation on the in-place form must resume the waiter it asked for")
+            return
+        }
+        #expect(session.authState == .signedIn(harness.identity))
+    }
+
+    @Test("the sheet's form confirms on the sheet: a waiter an in-place surface parked replays nothing")
+    func sheetFormPasswordConfirmsOnTheSheet() async throws {
+        let harness = try makeHarness()
+        let session = harness.session
+        let inline = await registerWaiter(harness, presentation: .inline)
+        let sheet = Task { try await session.stepUp(forAccountID: subjectA) }
+        await waitForStepUpWaiters(2, on: session)
+
+        let form = StepUpReauthenticationForm(sessionManager: session)
+        let attempt = start { await form.submitPassword("correct horse") }
+        try #require(await eventually { await harness.client.signInCallCount >= 1 })
+        await harness.client.releaseSignIn(with: .success(.signedIn))
+        #expect(await eventually { attempt.isDone })
+
+        guard case .success? = await resolution(of: sheet) else {
+            Issue.record("the sheet's waiter must resume")
+            return
+        }
+        expectReauthRequired(await resolution(of: inline))
+    }
+
+    @Test("the in-place form's provider confirmation is on its own surface: its waiter and the sheet's resume")
+    func inlineFormProviderConfirmsOnItsOwnSurface() async throws {
+        let harness = try makeHarness(cognitoUsername: "Google_1234567890", config: makeFederatedConfig())
+        let session = harness.session
+        let inline = await registerWaiter(harness, presentation: .inline)
+        let sheet = Task { try await session.stepUp(forAccountID: subjectA) }
+        await waitForStepUpWaiters(2, on: session)
+        #expect(session.stepUpPresentation == .sheet)
+
+        let form = StepUpReauthenticationForm(sessionManager: session, presentation: .inline)
+        let attempt = start { await form.submitProvider() }
+        #expect(await eventually { attempt.isDone })
+
+        guard case .success? = await resolution(of: inline), case .success? = await resolution(of: sheet) else {
+            Issue.record("a confirmation on the in-place form must resume the waiter it asked for")
+            return
+        }
+        #expect(await harness.client.hostedUIProviders == [.google])
+        #expect(session.authState == .signedIn(harness.identity))
+    }
+
+    /// The view half the tests above cannot press: the form's controls send
+    /// exactly those submits, and nothing else in the file re-authenticates.
+    @Test("the form's controls send its own submits")
+    func formControlsSendItsSubmits() throws {
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Sources/AuthKit/ReauthView.swift"),
+            encoding: .utf8
+        )
+        #expect(view.contains("Task { await submitProvider() }"))
+        #expect(view.contains("Task { await submitPassword(entered) }"))
+        #expect(view.contains(".onSubmit(confirmPassword)"))
+        #expect(view.contains("Button(action: confirmPassword)"))
+        #expect(view.components(separatedBy: "sessionManager.reauthenticate(").count == 2)
+        #expect(view.contains("await sessionManager.reauthenticate(password: entered, on: presentation)"))
+        #expect(view.components(separatedBy: "sessionManager.reauthenticateWithProvider(").count == 2)
+        #expect(view.contains("await sessionManager.reauthenticateWithProvider(on: presentation)"))
+    }
+
     // MARK: WIPER, the entry surface's half
 
     @Test("the sign-out retention warning is handed over once, and a zero is never handed over")
