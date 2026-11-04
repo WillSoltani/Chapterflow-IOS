@@ -124,9 +124,9 @@ struct AuthErrorMappingTests {
     func notAuthorizedByPath() {
         let refused = AuthError.notAuthorized("User cannot be confirmed. Current status is CONFIRMED", "Check", nil)
         let wrongCredentials = "The email or password is incorrect."
-        #expect(mapSessionError(refused, path: .signIn).appErrorMessage == wrongCredentials)
-        #expect(mapSessionError(refused, path: .accountRequest).appErrorMessage == Self.generic)
-        let confirm = mapSessionError(refused, path: .confirmSignUp).appErrorMessage
+        #expect(mapAuthRequestError(refused, path: .signIn).appErrorMessage == wrongCredentials)
+        #expect(mapAuthRequestError(refused, path: .accountRequest).appErrorMessage == Self.generic)
+        let confirm = mapAuthRequestError(refused, path: .confirmSignUp).appErrorMessage
         #expect(confirm != wrongCredentials)
         #expect(confirm?.contains("may already be verified") == true)
     }
@@ -135,15 +135,15 @@ struct AuthErrorMappingTests {
 
     @Test(
         "no typed sign-in copy reaches refresh or restore, and none of it signs out",
-        arguments: [SessionOperationPath.refresh, .restore]
+        arguments: [AuthRequestPath.refresh, .restore]
     )
-    func sessionPathsStayTransient(_ path: SessionOperationPath) {
+    func sessionPathsStayTransient(_ path: AuthRequestPath) {
         for category in Self.categories where category.group != "rate limited" {
-            let mapped = mapSessionError(amplifyShape(category.cognito), path: path)
+            let mapped = mapAuthRequestError(amplifyShape(category.cognito), path: path)
             #expect((mapped as? AppError)?.code == "auth_service", "\(category.name)")
             #expect(SessionFailureClass(classifying: mapped) == .transient, "\(category.name)")
         }
-        let exhausted = mapSessionError(amplifyShape(.failedAttemptsLimitExceeded), path: path)
+        let exhausted = mapAuthRequestError(amplifyShape(.failedAttemptsLimitExceeded), path: path)
         #expect(SessionFailureClass(classifying: exhausted) == .transient)
     }
 

@@ -55,7 +55,7 @@ public final class AuthService {
         do {
             return try await sessionClient.signUp(username: username, password: password, email: email, name: name)
         } catch {
-            throw mapSessionError(error, path: .accountRequest)
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
@@ -63,7 +63,7 @@ public final class AuthService {
         do {
             try await sessionClient.confirmSignUp(username: username, code: code)
         } catch {
-            throw mapSessionError(error, path: .confirmSignUp)
+            throw mapAuthRequestError(error, path: .confirmSignUp)
         }
     }
 
@@ -71,7 +71,7 @@ public final class AuthService {
         do {
             try await sessionClient.resendCode(username: username)
         } catch {
-            throw mapSessionError(error, path: .accountRequest)
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
@@ -79,7 +79,7 @@ public final class AuthService {
         do {
             try await sessionClient.resetPassword(username: username)
         } catch {
-            throw mapSessionError(error, path: .accountRequest)
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
@@ -91,7 +91,7 @@ public final class AuthService {
         do {
             try await sessionClient.confirmResetPassword(username: username, newPassword: newPassword, code: code)
         } catch {
-            throw mapSessionError(error, path: .accountRequest)
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
@@ -114,7 +114,7 @@ public final class AuthService {
                 )
             }
         } catch {
-            throw mapSessionError(error)
+            throw mapAuthRequestError(error, path: .signIn)
         }
     }
 
@@ -139,7 +139,7 @@ public final class AuthService {
             // The same cancel, if it ever arrives thrown rather than returned.
             return nil
         } catch {
-            throw mapSessionError(error)
+            throw mapAuthRequestError(error, path: .signIn)
         }
     }
 
@@ -156,7 +156,7 @@ public final class AuthService {
             }
             return try await verify(snapshot, knownFreshness: freshness)
         } catch {
-            throw mapSessionError(error, path: .restore)
+            throw mapAuthRequestError(error, path: .restore)
         }
     }
 
@@ -164,7 +164,7 @@ public final class AuthService {
         do {
             return try await requireVerifiedSession(forceRefresh: true)
         } catch {
-            throw mapSessionError(error, path: .refresh)
+            throw mapAuthRequestError(error, path: .refresh)
         }
     }
 
@@ -222,11 +222,6 @@ public final class AuthService {
             measuredFreshness: knownFreshness == nil ? freshness : nil
         )
     }
-}
-
-/// Sign-in's mapping (unchanged); restore and refresh pass their own path.
-private func mapSessionError(_ error: Error) -> Error {
-    mapSessionError(error, path: .signIn)
 }
 
 /// The one Amplify-to-app mapping behind sign-in, sign-up, confirm, resend,
