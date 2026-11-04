@@ -39,16 +39,13 @@ struct NotebookOutboxIntegrityTests {
         await server.release()
         await drain.value
 
-        // The drain's own row settled; the edit made during it is still owed.
-        #expect(await repo.queuedEditContent(forEntryId: Support.noteId) == "typed during the drain")
-        let rows = try Support.rows(in: container)
-        #expect(rows.count == 1)
-        #expect(try rows.first?.decodePayload(as: NotebookWritePayload.self).entryId == Support.noteId)
-
-        // And the next pass sends it.
-        await engine.drainAndWait(userId: Support.account)
+        // The drain's own row settled, and the edit made during it was not lost.
+        // W5-SYNC-RESILIENCE (CL-076, invariant 1): a pass sweeps again for rows
+        // written behind its cursor, so the same pass sends the edit, with the
+        // text the reader typed. At the base it waited for the next pass.
         #expect(await server.mutations().last?.body?["content"] as? String == "typed during the drain")
         #expect(try Support.rows(in: container).isEmpty)
+        #expect(await repo.queuedEditContent(forEntryId: Support.noteId) == nil)
     }
 
     @Test("an undecodable legacy blob is kept byte-for-byte and reported")
