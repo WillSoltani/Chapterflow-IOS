@@ -22,6 +22,11 @@ public enum AccountLifecycleNotice: String, Sendable, Equatable, CaseIterable {
     case deletedWithDataRemaining
     /// The account was deactivated and comes back on the next sign-in.
     case deactivated
+    /// The server reported the account deleted (deleted on the web or by an
+    /// admin) and this session ended, before any local purge had run. The purge
+    /// is owed and runs at the next launch; nothing has measured it, so this
+    /// says nothing was removed yet (REMOTE-DELETE, CL-026).
+    case deletedOnServer
     /// Cognito ended the session: a refresh proved it unrecoverable, or a launch
     /// found a prior session it could not restore. Never recorded for a sign-out
     /// the reader asked for, a launch with no session, or a transient failure.
@@ -47,6 +52,11 @@ public enum AccountLifecycleNotice: String, Sendable, Equatable, CaseIterable {
             """
         case .deactivated:
             return "Your account is deactivated. Sign in again to reactivate it."
+        case .deletedOnServer:
+            return String(localized: """
+            This account was deleted, so you've been signed out. Its data on this device \
+            hasn't been removed yet.
+            """)
         case .sessionExpired:
             return String(localized: "Your session expired. Sign in again to continue.")
         }

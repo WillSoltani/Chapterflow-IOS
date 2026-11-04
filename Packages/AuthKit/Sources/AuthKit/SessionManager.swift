@@ -31,6 +31,11 @@ public final class SessionManager {
     @ObservationIgnored
     public var unsyncedRetentionWiper: (@MainActor @Sendable (String) throws -> UnsyncedRetentionWarning?)?
 
+    /// Installed by `SessionCoordinator`: ends the session of an account the
+    /// server reported deleted (REMOTE-DELETE, SessionManager+AccountDeletion.swift).
+    @ObservationIgnored
+    public var serverDeletedAccountHandler: (@MainActor (String) -> Void)?
+
     let tokenStore: any TokenStoring
     let authService: AuthService?
     /// The device-level notice and mirror-debt records (SessionEndRecords.swift).
