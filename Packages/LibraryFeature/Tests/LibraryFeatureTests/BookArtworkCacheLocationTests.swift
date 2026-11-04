@@ -53,6 +53,35 @@ struct BookArtworkCacheLocationTests {
         #expect(left.isSubset(of: ["Cache.db", "Cache.db-wal", "Cache.db-shm"]), "left after erase: \(left)")
     }
 
+    /// A fetch that finished just before an erase resumes on the loader after it
+    /// (the erase clears, then waits): what it brought back must not repopulate
+    /// the cache the erase just emptied. A fetch that began after the erase keeps
+    /// its cover as usual.
+    @Test("a fetch begun before an erase keeps nothing it brought back; one begun after it does")
+    func fetchBegunBeforeAnEraseKeepsNothing() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cf-artwork-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let loader = BookArtworkLoader(configuration: BookArtworkLoader.makeConfiguration(directory: directory))
+        let raw = "https://app.chapterflow.ca/covers/book-erase.jpg"
+        let url = try #require(BookArtworkURL(raw))
+        let pixelSize = CGSize(width: 40, height: 56)
+        let response = try #require(HTTPURLResponse(
+            url: url.url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "image/jpeg"]
+        ))
+        let payload = BookArtworkPayload(data: makeCoverJPEG(width: 80, height: 112), response: response)
+        let key = DecodedThumbnailKey(url: url, pixelSize: pixelSize)
+
+        let begunBeforeErase = await loader.eraseGeneration
+        await loader.eraseCachedArtwork()
+        #expect(await loader.keep(payload, as: key, pixelSize: pixelSize, fetchedIn: begunBeforeErase) == nil)
+        #expect(await loader.cachedImage(for: raw, pixelSize: pixelSize) == nil, "a pre-erase fetch repopulated the cache")
+
+        let begunAfterErase = await loader.eraseGeneration
+        #expect(await loader.keep(payload, as: key, pixelSize: pixelSize, fetchedIn: begunAfterErase) != nil)
+        #expect(await loader.cachedImage(for: raw, pixelSize: pixelSize) != nil)
+    }
+
     @Test("no URLCache in the loader is built without a directory")
     func everyCoverCacheNamesItsDirectory() throws {
         let source = try String(

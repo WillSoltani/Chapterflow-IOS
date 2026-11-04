@@ -145,7 +145,7 @@ actor BookArtworkLoader: BookArtworkLoading {
     private var inFlight: [BookArtworkURL: InFlight] = [:]
     private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
     private var releaseObservers: [any NSObjectProtocol] = []
-    private var eraseGeneration = 0 // bumped by an erase: a fetch begun before it stores nothing
+    private(set) var eraseGeneration = 0 // bumped by an erase: a fetch begun before it stores nothing
     private var releaseCenter: NotificationCenter?
 
     init(configuration: URLSessionConfiguration? = nil) {
@@ -205,23 +205,7 @@ actor BookArtworkLoader: BookArtworkLoading {
                 inFlight[artworkURL] = nil
             }
             try Task.checkCancellation()
-            // An erase ran while this fetch was out: nothing it fetched is kept.
-            guard generation == eraseGeneration else { return nil }
-
-            guard let image = Self.downsample(payload.data, to: pixelSize) else {
-                return nil
-            }
-            decoded.insert(image, for: thumbnailKey)
-
-            cache.storeCachedResponse(
-                CachedURLResponse(
-                    response: payload.response,
-                    data: payload.data,
-                    storagePolicy: .allowed
-                ),
-                for: request
-            )
-            return image
+            return keep(payload, as: thumbnailKey, pixelSize: pixelSize, fetchedIn: generation)
         } catch {
             if inFlight[artworkURL]?.id == flight.id,
                flight.task.isCancelled || !Task.isCancelled {
@@ -300,6 +284,18 @@ actor BookArtworkLoader: BookArtworkLoading {
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) { done.resume() }
         }
         cache.removeAllCachedResponses()
+    }
+
+    /// Keeps what a fetch brought back: the decoded thumbnail and the encoded response.
+    /// Nothing is kept when an erase ran after the fetch began (`generation` was the erase
+    /// count then): a fetch that finished just before the erase resumes after it.
+    func keep(_ payload: BookArtworkPayload, as key: DecodedThumbnailKey, pixelSize: CGSize, fetchedIn generation: Int)
+        -> CGImage? {
+        guard generation == eraseGeneration, let image = Self.downsample(payload.data, to: pixelSize) else { return nil }
+        decoded.insert(image, for: key)
+        let response = CachedURLResponse(response: payload.response, data: payload.data, storagePolicy: .allowed)
+        cache.storeCachedResponse(response, for: Self.makeRequest(for: key.url.url))
+        return image
     }
 
     /// Starts releasing the decoded store when the system reports memory
@@ -399,7 +395,7 @@ actor BookArtworkLoader: BookArtworkLoading {
     }
 }
 
-private struct BookArtworkPayload: Sendable {
+struct BookArtworkPayload: Sendable {
     let data: Data
     let response: HTTPURLResponse
 }
