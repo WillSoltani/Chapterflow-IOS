@@ -617,7 +617,8 @@ final class BootstrapStoreResetUITests: CFUITestCase {
             ).firstMatch.exists,
             "An unreadable store must say plainly that unsent changes may be lost"
         )
-        confirmation.buttons["Reset"].tap()
+        // An alert's button can surface twice in the accessibility tree.
+        confirmation.buttons["Reset"].firstMatch.tap()
 
         assertShellLoaded()
         XCTAssertFalse(failure.exists)

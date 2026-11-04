@@ -237,11 +237,12 @@ struct StoreResetControls: View {
         return nil
     }
 
+    /// Presented while the flow is confirming. Dismissal is not a decision: the
+    /// alert sets this to `false` when either button is tapped, before the
+    /// button's action runs, so cancelling here would cancel a confirmed reset.
+    /// Only the two buttons move the flow on.
     private var isConfirming: Binding<Bool> {
-        Binding(
-            get: { confirmation != nil },
-            set: { presented in if !presented { flow.cancel() } }
-        )
+        Binding(get: { confirmation != nil }, set: { _ in })
     }
 }
 
