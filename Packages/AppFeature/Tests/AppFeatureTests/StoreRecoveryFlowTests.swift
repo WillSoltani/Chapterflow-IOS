@@ -5,6 +5,7 @@ import CoreKit
 import Foundation
 import Networking
 import Persistence
+import SQLite3
 import SwiftData
 import SwiftUI
 import SyncEngine
@@ -30,10 +31,14 @@ struct StoreRecoveryFlowTests {
         ids: [String],
         heldIds: [String] = [],
         userId: String = "account-a",
-        deviceOnly: Bool = false
+        deviceOnly: Bool = false,
+        inboxValue: String? = nil
     ) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let schema = Schema(deviceOnly ? [PendingMutation.self, CachedAskThread.self, CachedQuizState.self] : [PendingMutation.self])
+        var models: [any PersistentModel.Type] = deviceOnly
+            ? [PendingMutation.self, CachedAskThread.self, CachedQuizState.self] : [PendingMutation.self]
+        if inboxValue != nil { models.append(CachedKeyValue.self) }
+        let schema = Schema(models)
         let container = try ModelStoreOpener.open(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
         let context = ModelContext(container)
         for id in ids + heldIds {
@@ -60,7 +65,30 @@ struct StoreRecoveryFlowTests {
                 dataJSON: #"{"draft":true}"#, statusRaw: QuizCacheStatus.draftPendingOnline.rawValue
             ))
         }
+        if let inboxValue {
+            context.insert(CachedKeyValue(
+                key: AccountScopedCache.key(userId: userId, name: ImportedCaptureInbox.storeKey), value: inboxValue
+            ))
+        }
         try context.save()
+    }
+
+    /// Runs `sql` on the closed store with SQLite, damaging one table of a store
+    /// that stays readable. It must change at least one row.
+    private static func damage(_ url: URL, _ sql: String) throws {
+        var handle: OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let database = handle else {
+            throw DamageFailure(sql: sql)
+        }
+        sqlite3_busy_timeout(database, 30_000)
+        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK, sqlite3_changes(database) > 0 else {
+            throw DamageFailure(sql: sql)
+        }
+    }
+
+    private struct DamageFailure: Error {
+        let sql: String
     }
 
     private static func tempRoot() -> URL {
@@ -265,6 +293,55 @@ struct StoreRecoveryFlowTests {
         let content = StoreResetContent(salvage: try await loader.measureStoreSalvage())
         #expect(content.keeps.contains("can't read every unsent change"))
         #expect(!content.message.contains("no unsent changes"))
+        #expect(content.deviceOnly == [Self.deviceOnlyMayBeLost])
+    }
+
+    private static let deviceOnlyMayBeLost =
+        "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost."
+
+    /// One kind of device-only content a READABLE store cannot hand back.
+    enum DeviceOnlyDamage: String, CaseIterable, Sendable, CustomTestStringConvertible {
+        case askThreadWithoutMessages, quizDraftWithoutAnswers, inboxRecordNotJSON
+        var testDescription: String { rawValue }
+    }
+
+    /// Unknown is never "none": a kind the measurement could not read is named as
+    /// possibly lost, the kinds it could read are still named as kept, and the
+    /// outbox count stays known.
+    @Test(
+        "the confirmation says device-only content it cannot read may be lost, and still names what it keeps",
+        arguments: DeviceOnlyDamage.allCases
+    )
+    func confirmationSaysUnreadableDeviceOnlyContentMayBeLost(_ damage: DeviceOnlyDamage) async throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appending(path: "ChapterFlow.store")
+        let at = Date(timeIntervalSinceReferenceDate: 800_000_200)
+        let captures = try #require(String(bytes: JSONEncoder().encode([
+            ImportedCapture(id: "cap-a", kind: .text, text: "a passage", capturedAt: at, importedAt: at),
+        ]), encoding: .utf8))
+        try autoreleasepool {
+            try Self.writeUnopenableStore(
+                at: storeURL, ids: ["mut-1", "mut-2"], deviceOnly: true,
+                inboxValue: damage == .inboxRecordNotJSON ? "not the inbox's JSON" : captures
+            )
+        }
+        switch damage {
+        case .askThreadWithoutMessages: try Self.damage(storeURL, "UPDATE ZCACHEDASKTHREAD SET ZMESSAGESJSON = NULL")
+        case .quizDraftWithoutAnswers: try Self.damage(storeURL, "UPDATE ZCACHEDQUIZSTATE SET ZDATAJSON = NULL")
+        case .inboxRecordNotJSON: break
+        }
+        let loader = DefaultAppPersistenceLoader.privateStoreForTesting(
+            storeURL: storeURL, downloadRoot: root.appending(path: "Downloads")
+        )
+
+        let content = StoreResetContent(salvage: try await loader.measureStoreSalvage())
+        #expect(content.keeps.contains("2 unsent changes will be kept and sent"))
+        #expect(content.deviceOnly.last == Self.deviceOnlyMayBeLost)
+        #expect(content.message.contains(Self.deviceOnlyMayBeLost))
+        #expect(content.deviceOnly.contains { $0.contains("1 Ask conversation will be kept") } == (damage != .askThreadWithoutMessages))
+        #expect(content.deviceOnly.contains { $0.contains("1 unsubmitted quiz will be kept") } == (damage != .quizDraftWithoutAnswers))
+        #expect(content.deviceOnly.contains { $0.contains("1 imported capture will be kept") } == (damage != .inboxRecordNotJSON))
     }
 
     /// What the confirmation names: the unsent changes it will send, the held
@@ -293,6 +370,7 @@ struct StoreRecoveryFlowTests {
         #expect(content.deviceOnly.contains { $0.contains("1 Ask conversation will be kept") })
         #expect(content.deviceOnly.contains { $0.contains("1 unsubmitted quiz will be kept") })
         #expect(!content.message.localizedCaseInsensitiveContains("fetched again"))
+        #expect(!content.message.contains(Self.deviceOnlyMayBeLost), "everything here was read")
         #expect(content.discards.contains("anything else kept only on this device is lost"))
 
         await flow.confirm()

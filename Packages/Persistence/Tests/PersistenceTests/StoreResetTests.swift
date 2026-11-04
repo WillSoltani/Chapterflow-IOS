@@ -42,6 +42,20 @@ private enum FutureShapeStore {
         try writeMetadata(database, metadata)
     }
 
+    /// Runs `sql` on the closed store with SQLite: how a test damages one table
+    /// of a store that stays readable. It must change at least one row.
+    static func damage(_ url: URL, _ sql: String) throws {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let database = handle else {
+            sqlite3_close(handle)
+            throw ReshapeFailure(step: "open")
+        }
+        defer { sqlite3_close(database) }
+        sqlite3_busy_timeout(database, 30_000)
+        try execute(database, sql)
+        guard sqlite3_changes(database) > 0 else { throw ReshapeFailure(step: "\(sql) changed no row") }
+    }
+
     struct ReshapeFailure: Error {
         let step: String
     }
@@ -322,6 +336,71 @@ struct StoreResetTests {
         #expect(inbox.map(\.value) == [captures])
         #expect(try context.fetch(FetchDescriptor<PendingMutation>()).map(\.statusRaw).sorted()
             == Self.threeRows.map(\.statusRaw).sorted())
+    }
+
+    /// One kind of device-only content a READABLE store cannot hand back: a row
+    /// with no value in a column its model requires, an inbox record with no
+    /// value, or an inbox record that reads but is not the inbox's JSON.
+    enum DeviceOnlyDamage: String, CaseIterable, Sendable, CustomTestStringConvertible {
+        case askThreadWithoutMessages, quizDraftWithoutAnswers, inboxRecordWithoutValue, inboxRecordNotJSON
+        var testDescription: String { rawValue }
+    }
+
+    /// `nil` is unknown, never "none" (`StoreSalvage`): the damaged kind alone is
+    /// unknown, every other kind is still counted and kept, and an inbox record
+    /// that reads but does not decode is still kept whole.
+    @Test(
+        "device-only content a readable store cannot hand back measures as unknown, and the rest is counted and kept",
+        arguments: DeviceOnlyDamage.allCases
+    )
+    func unreadableDeviceOnlyContentMeasuresUnknown(_ damage: DeviceOnlyDamage) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-reset-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = root.appending(path: "ChapterFlow.store")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let at = Date(timeIntervalSinceReferenceDate: 800_000_200)
+        let captures = try #require(String(bytes: JSONEncoder().encode([
+            ImportedCapture(id: "cap-a", kind: .text, text: "a passage", capturedAt: at, importedAt: at),
+        ]), encoding: .utf8))
+        let inboxKey = AccountScopedCache.key(userId: "user-1", name: ImportedCaptureInbox.storeKey)
+        let inboxValue = damage == .inboxRecordNotJSON ? "not the inbox's JSON" : captures
+        try Self.writeFutureStore(at: store, rows: Self.threeRows) { context in
+            context.insert(CachedAskThread(
+                threadId: "user-1:book-1", userId: "user-1", bookId: "book-1", bookTitle: "A Book",
+                messagesJSON: #"[{"role":"user","text":"why?"}]"#, messageCount: 1, lastUpdatedAt: at
+            ))
+            context.insert(CachedQuizState(
+                rowId: "user-1:book-1:1", userId: "user-1", bookId: "book-1", chapterNumber: 1,
+                dataJSON: #"{"draft":true}"#, statusRaw: QuizCacheStatus.draftPendingOnline.rawValue, cachedAt: at
+            ))
+            context.insert(CachedKeyValue(key: inboxKey, value: inboxValue, updatedAt: at))
+        }
+        switch damage {
+        case .askThreadWithoutMessages:
+            try FutureShapeStore.damage(store, "UPDATE ZCACHEDASKTHREAD SET ZMESSAGESJSON = NULL")
+        case .quizDraftWithoutAnswers:
+            try FutureShapeStore.damage(store, "UPDATE ZCACHEDQUIZSTATE SET ZDATAJSON = NULL")
+        case .inboxRecordWithoutValue:
+            try FutureShapeStore.damage(store, "UPDATE ZCACHEDKEYVALUE SET ZVALUE = NULL WHERE ZKEY = '\(inboxKey)'")
+        case .inboxRecordNotJSON:
+            break
+        }
+        let loader = DefaultAppPersistenceLoader(storage: .privateStore(store), downloadRoot: root.appending(path: "Downloads"))
+
+        let salvage = try await loader.measureStoreSalvage()
+        let inboxUnknown = damage == .inboxRecordWithoutValue || damage == .inboxRecordNotJSON
+        #expect(salvage.askThreadCount == (damage == .askThreadWithoutMessages ? nil : 1))
+        #expect(salvage.quizDraftCount == (damage == .quizDraftWithoutAnswers ? nil : 1))
+        #expect(salvage.importedCaptureCount == (inboxUnknown ? nil : 1))
+        #expect(salvage.recoverableCount == 3, "unreadable device-only content never makes the outbox unknown")
+
+        _ = try await loader.resetStore(keeping: salvage)
+        let context = ModelContext(try await loader.load().controller.container)
+        #expect(try context.fetchCount(FetchDescriptor<CachedAskThread>()) == (damage == .askThreadWithoutMessages ? 0 : 1))
+        #expect(try context.fetchCount(FetchDescriptor<CachedQuizState>()) == (damage == .quizDraftWithoutAnswers ? 0 : 1))
+        let inbox = try context.fetch(FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == inboxKey }))
+        #expect(inbox.map(\.value) == (damage == .inboxRecordWithoutValue ? [] : [inboxValue]))
+        #expect(try context.fetchCount(FetchDescriptor<PendingMutation>()) == 3)
     }
 
     @Test("a file that is not a database measures as unknown, and the reset still reaches a working store")
