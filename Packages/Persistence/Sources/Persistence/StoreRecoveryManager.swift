@@ -1,5 +1,4 @@
 import Foundation
-import os
 import SQLite3
 import SwiftData
 
@@ -119,9 +118,10 @@ public enum StoreResetFailure: Error, Equatable, Sendable {
 /// only `accounts/<namespace>/ChapterFlow.private.store` under its own root.
 /// Neither can reach the other's store or `AppGroupSnapshot.store`.
 ///
-/// Logs carry fixed event names and counts only: no path, account or payload (OD-15).
+/// It emits no diagnostics of its own: every result (the measured salvage, the
+/// restored count, the failure case) is returned to the screen that asked, and
+/// nothing here may carry a path, account or payload anywhere (OD-15).
 enum StoreRecoveryManager {
-    private static let logger = Logger(subsystem: "com.chapterflow.ios", category: "StoreRecovery")
     static let storeFileSuffixes = ["", "-wal", "-shm"]
 
     // MARK: Locations
@@ -142,7 +142,6 @@ enum StoreRecoveryManager {
     static func measureSalvage(storeURL url: URL) -> StoreSalvage {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: url.path) else {
-            logger.info("store.salvage.measured unreadable")
             return .unreadable
         }
         let scratch = fileManager.temporaryDirectory
@@ -155,14 +154,9 @@ enum StoreRecoveryManager {
                 try fileManager.copyItem(atPath: url.path + suffix, toPath: copy.path + suffix)
             }
         } catch {
-            logger.info("store.salvage.measured unreadable")
             return .unreadable
         }
-        let salvage = SalvageReader(url: copy).read()
-        logger.info(
-            "store.salvage.measured recoverable=\(salvage.recoverableCount ?? -1, privacy: .public) legacy=\(salvage.unrecoverableLegacyCount ?? -1, privacy: .public)"
-        )
-        return salvage
+        return SalvageReader(url: copy).read()
     }
 
     // MARK: Reset
@@ -175,7 +169,6 @@ enum StoreRecoveryManager {
             do {
                 try fileManager.removeItem(atPath: url.path + suffix)
             } catch {
-                logger.error("store.reset.failed removal")
                 throw StoreResetFailure.removal
             }
         }
@@ -214,12 +207,9 @@ enum StoreRecoveryManager {
             }
             if context.hasChanges { try context.save() }
         } catch {
-            logger.error("store.reset.failed rebuild")
             throw StoreResetFailure.rebuild
         }
-        let restored = salvage.readableCount
-        logger.info("store.reset.completed restored=\(restored, privacy: .public)")
-        return StoreResetOutcome(restoredCount: restored)
+        return StoreResetOutcome(restoredCount: salvage.readableCount)
     }
 }
 
@@ -289,7 +279,7 @@ private struct SalvageReader {
         var total = 0
         for table in ["ZPENDINGANNOTATIONUPLOAD", "ZPENDINGREVIEWGRADE", "ZPENDINGCOMMITMENTUPLOAD", "ZPENDINGSCENARIOUPLOAD"]
         where present.contains(table) {
-            guard let count = try? rows(in: database, "SELECT COUNT(*) FROM \(table)") { try $0.int(0) }.first else {
+            guard let count = try? rows(in: database, "SELECT COUNT(*) FROM \(table)", { try $0.int(0) }).first else {
                 return nil
             }
             total += count
