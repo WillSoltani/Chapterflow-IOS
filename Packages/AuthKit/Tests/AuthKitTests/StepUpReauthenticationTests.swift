@@ -291,6 +291,79 @@ struct StepUpReauthenticationTests {
         #expect(session.stepUpPresentation == nil)
     }
 
+    // MARK: A surface's waiter belongs to that surface (invariants 13 and 14)
+
+    @Test("an in-place surface going away fails only its own waiter; the sheet's waiter stays")
+    func inlineSurfaceDismissalResolvesOnlyItsWaiter() async throws {
+        let harness = try makeHarness()
+        let session = harness.session
+        let inline = await registerWaiter(harness, presentation: .inline)
+        let sheet = Task { try await session.stepUp(forAccountID: subjectA) }
+        await waitForStepUpWaiters(2, on: session)
+
+        AccountStepUp(session: session, accountID: subjectA).cancel()
+
+        expectReauthRequired(await resolution(of: inline))
+        #expect(session.stepUpWaiterCount == 1, "the sheet's waiter is not the dismissed surface's")
+        #expect(session.authState == .reauthRequired)
+        #expect(session.stepUpPresentation == .sheet)
+
+        session.cancelStepUp()
+        expectReauthRequired(await resolution(of: sheet))
+
+        // Alone, the dismissed surface's waiter leaves the session signed in:
+        // nothing was consumed.
+        let alone = await registerWaiter(harness, presentation: .inline)
+        AccountStepUp(session: session, accountID: subjectA).cancel()
+        expectReauthRequired(await resolution(of: alone))
+        #expect(session.authState == .signedIn(harness.identity))
+        #expect(session.stepUpWaiterCount == 0)
+        #expect(await harness.client.signOutCallCount == 0)
+    }
+
+    @Test("a confirmation on the app's sheet resumes the sheet's waiter and replays nothing an in-place surface parked")
+    func sheetConfirmationResumesOnlySheetWaiters() async throws {
+        let harness = try makeHarness()
+        let session = harness.session
+        let inline = await registerWaiter(harness, presentation: .inline)
+        let sheet = Task { try await session.stepUp(forAccountID: subjectA) }
+        await waitForStepUpWaiters(2, on: session)
+
+        let attempt = start { await session.reauthenticate(password: "correct horse", on: .sheet) }
+        try #require(await eventually { await harness.client.signInCallCount >= 1 })
+        await harness.client.releaseSignIn(with: .success(.signedIn))
+        #expect(await eventually { attempt.isDone })
+
+        guard case .success? = await resolution(of: sheet) else {
+            Issue.record("the sheet's waiter must resume")
+            return
+        }
+        expectReauthRequired(await resolution(of: inline))
+        #expect(session.authState == .signedIn(harness.identity))
+        #expect(session.stepUpWaiterCount == 0)
+        #expect(try harness.store.load() == harness.renewed)
+    }
+
+    @Test("a confirmation on the in-place surface resumes its own waiter and the sheet's")
+    func inlineConfirmationResumesEveryWaiter() async throws {
+        let harness = try makeHarness()
+        let session = harness.session
+        let inline = await registerWaiter(harness, presentation: .inline)
+        let sheet = Task { try await session.stepUp(forAccountID: subjectA) }
+        await waitForStepUpWaiters(2, on: session)
+
+        let attempt = start { await session.reauthenticate(password: "correct horse", on: .inline) }
+        try #require(await eventually { await harness.client.signInCallCount >= 1 })
+        await harness.client.releaseSignIn(with: .success(.signedIn))
+        #expect(await eventually { attempt.isDone })
+
+        guard case .success? = await resolution(of: inline), case .success? = await resolution(of: sheet) else {
+            Issue.record("both waiters must resume for a confirmation on the surface that asked")
+            return
+        }
+        #expect(session.authState == .signedIn(harness.identity))
+    }
+
     // MARK: WIPER, the entry surface's half
 
     @Test("the sign-out retention warning is handed over once, and a zero is never handed over")

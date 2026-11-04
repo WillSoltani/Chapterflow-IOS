@@ -111,7 +111,8 @@ struct AccountDeletionReauthTests {
         // Hosted in the delete sheet: the app's Reauth sheet is not presented.
         #expect(confirmed.session.stepUpPresentation == .inline)
 
-        confirmed.session.stepUpCompleted()
+        // Confirmed in the delete sheet, the surface that asked.
+        confirmed.session.stepUpCompleted(confirmedOn: .inline)
         try #require(await eventually { deletion.isDone }, "the deletion never finished")
 
         #expect(confirmed.repository.deleteCount == 2)
@@ -133,6 +134,89 @@ struct AccountDeletionReauthTests {
         #expect(!AccountDeletionBlock.needsFreshSignIn.message.contains("Sign out, sign in"))
         #expect(cancelled.session.authState == .signedIn(try #require(cancelled.session.currentIdentity)),
                 "cancelling the confirmation keeps the reader signed in")
+    }
+
+    // MARK: Dismissal resolves the waiter (invariants 13 and 14)
+
+    @Test("dismissing the delete sheet mid-confirmation ends the deletion; a later step-up elsewhere replays nothing")
+    func dismissedSheetsDeletionIsNeverReplayed() async throws {
+        let harness = try makeHarness(suite: "test.settings.delete.reauth.dismissed.\(UUID().uuidString)")
+        let deletion = start { await harness.model.confirmDelete() }
+        await waitForIdentityConfirmation(harness)
+        #expect(DeleteAccountSheet.blocksInteractiveDismissal(isLoading: false, stage: harness.model.deletionStage),
+                "a swipe-down cannot hide a confirmation in progress")
+
+        // The sheet goes away however it went: its disappearance handler.
+        DeleteAccountSheet.surfaceDidDisappear(stage: harness.model.deletionStage)
+        try #require(await eventually { deletion.isDone }, "dismissal must resolve the parked deletion")
+
+        #expect(harness.model.deletionStage == .blocked(.needsFreshSignIn))
+        #expect(!harness.model.isDangerousOperationInProgress)
+        #expect(harness.session.stepUpWaiterCount == 0)
+        #expect(harness.session.authState == .signedIn(try #require(harness.session.currentIdentity)),
+                "nothing was consumed, so the reader stays signed in")
+
+        // Export (any other surface) asks for a step-up on the app's sheet,
+        // and the reader confirms there.
+        let export = Task { try await harness.session.stepUp(forAccountID: accountID, presentation: .sheet) }
+        try #require(await eventually { harness.session.stepUpWaiterCount == 1 })
+        harness.session.stepUpCompleted(confirmedOn: .sheet)
+        _ = try await export.value
+
+        #expect(harness.repository.deleteCount == 1, "the abandoned deletion is never sent again")
+        #expect(harness.erasure.erasedAccountIDs.isEmpty)
+        #expect(harness.model.deletionStage == .blocked(.needsFreshSignIn))
+    }
+
+    @Test("a step-up confirmed on the app's sheet never resumes the delete sheet's waiter")
+    func sheetConfirmationDoesNotReplayTheInlineDeletion() async throws {
+        let harness = try makeHarness(suite: "test.settings.delete.reauth.othersurface.\(UUID().uuidString)")
+        let deletion = start { await harness.model.confirmDelete() }
+        await waitForIdentityConfirmation(harness)
+        let export = Task { try await harness.session.stepUp(forAccountID: accountID, presentation: .sheet) }
+        try #require(await eventually { harness.session.stepUpWaiterCount == 2 })
+
+        harness.session.stepUpCompleted(confirmedOn: .sheet)
+        _ = try await export.value
+        try #require(await eventually { deletion.isDone }, "the deletion must end, not wait")
+
+        #expect(harness.repository.deleteCount == 1)
+        #expect(harness.erasure.erasedAccountIDs.isEmpty)
+        #expect(harness.model.deletionStage == .blocked(.needsFreshSignIn))
+    }
+
+    @Test("reopening the sheet while a deletion waits keeps its stage, never the plain form")
+    func reopeningKeepsThePendingStage() async throws {
+        let harness = try makeHarness(suite: "test.settings.delete.reauth.reopen.\(UUID().uuidString)")
+        let deletion = start { await harness.model.confirmDelete() }
+        await waitForIdentityConfirmation(harness)
+
+        await harness.model.prepareDeletion()
+
+        #expect(harness.model.deletionStage == .confirmingIdentity(harness.stepUp))
+        #expect(harness.model.deletionDisclosure != nil, "the disclosure is still measured")
+        harness.session.cancelStepUp()
+        try #require(await eventually { deletion.isDone })
+        #expect(harness.model.deletionStage == .blocked(.needsFreshSignIn))
+        #expect(harness.repository.deleteCount == 1)
+    }
+
+    /// The view half the model tests cannot drive: the sheet confirms on its
+    /// own surface, cannot be swiped away while a deletion is pending, and
+    /// resolves its waiter when it disappears.
+    @Test("the delete sheet hosts its step-up as its own surface and resolves it on dismissal")
+    func deleteSheetWiresItsSurface() throws {
+        let sheet = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Sources/SettingsFeature/DeleteAccountSheet.swift"),
+            encoding: .utf8
+        )
+        #expect(sheet.contains("StepUpReauthenticationForm(sessionManager: stepUp.session, presentation: .inline)"))
+        #expect(sheet.contains(".interactiveDismissDisabled(Self.blocksInteractiveDismissal(isLoading: isLoading, stage: stage))"))
+        #expect(sheet.contains(".onDisappear { Self.surfaceDidDisappear(stage: stage) }"))
+        #expect(DeleteAccountSheet.blocksInteractiveDismissal(isLoading: true, stage: .idle))
+        #expect(!DeleteAccountSheet.blocksInteractiveDismissal(isLoading: false, stage: .idle))
     }
 
     @Test("without a step-up wired, a stale sign-in blocks after one request, as before")

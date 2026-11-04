@@ -12,11 +12,19 @@ import SwiftUI
 /// confirmation that fails signs the reader out (O2 Q1).
 public struct StepUpReauthenticationForm: View {
     let sessionManager: SessionManager
+    /// The surface drawing this form. A confirmation resumes the waiters that
+    /// surface hosts; one hosted somewhere else in place never replays for it.
+    let presentation: StepUpPresentation
     let onCancel: () -> Void
     @State private var password = ""
 
-    public init(sessionManager: SessionManager, onCancel: @escaping () -> Void = {}) {
+    public init(
+        sessionManager: SessionManager,
+        presentation: StepUpPresentation = .sheet,
+        onCancel: @escaping () -> Void = {}
+    ) {
         self.sessionManager = sessionManager
+        self.presentation = presentation
         self.onCancel = onCancel
     }
 
@@ -51,7 +59,7 @@ public struct StepUpReauthenticationForm: View {
                 Text("Confirm it's you with \(provider.displayName) to continue.")
                     .font(.cf(.subhead))
                 Button {
-                    Task { await sessionManager.reauthenticateWithProvider() }
+                    Task { await sessionManager.reauthenticateWithProvider(on: presentation) }
                 } label: {
                     Text("Continue with \(provider.displayName)").frame(maxWidth: .infinity, minHeight: Space.xxxl)
                 }
@@ -93,7 +101,8 @@ public struct StepUpReauthenticationForm: View {
         guard !password.isEmpty, !isVerifying else { return }
         let entered = password
         password = ""
-        Task { await sessionManager.reauthenticate(password: entered) }
+        let surface = presentation
+        Task { await sessionManager.reauthenticate(password: entered, on: surface) }
     }
 }
 

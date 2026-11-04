@@ -68,6 +68,14 @@ public struct AccountStepUp: Sendable, Equatable {
         try await session.stepUp(forAccountID: accountID, presentation: .inline)
     }
 
+    /// The hosting surface went away (invariant 14: dismissal resolves the
+    /// waiter). Its waiter fails with `reauth_required` and replays nothing;
+    /// a waiter another surface hosts is left alone.
+    @MainActor
+    public func cancel() {
+        session.cancelInlineStepUp(forAccountID: accountID)
+    }
+
     public static func == (lhs: AccountStepUp, rhs: AccountStepUp) -> Bool {
         lhs.session === rhs.session && lhs.accountID == rhs.accountID
     }
@@ -135,7 +143,13 @@ extension SessionManager {
     /// The generation-bound resume. Reached in production only from
     /// `runStepUpAttempt` (below), after a fresh re-authentication of the
     /// same subject in the same generation; never from a view.
-    func stepUpCompleted() {
+    ///
+    /// `presentation` is the surface the reader confirmed on. A waiter a
+    /// surface hosts in place (the delete sheet) resumes only for a
+    /// confirmation on that surface: confirmed on the app's Reauth sheet, the
+    /// reader never confirmed the action that surface asked about, so its
+    /// waiter fails with `reauth_required` and replays nothing (invariant 13).
+    func stepUpCompleted(confirmedOn presentation: StepUpPresentation = .sheet) {
         guard case .reauthRequired = authState,
               let identity = currentIdentity,
               !stepUpWaiters.isEmpty,
@@ -144,10 +158,37 @@ extension SessionManager {
               }) else {
             return
         }
-        let waiters = stepUpWaiters
+        var waiters = stepUpWaiters
+        var unconfirmed: [StepUpWaiter] = []
+        if presentation == .sheet {
+            for id in inlineStepUpWaiterIDs {
+                if let waiter = waiters.removeValue(forKey: id) { unconfirmed.append(waiter) }
+            }
+        }
         stepUpWaiters.removeAll()
+        pruneStepUpBookkeeping()
         authState = .signedIn(identity)
         for waiter in waiters.values { waiter.continuation.resume() }
+        for waiter in unconfirmed { waiter.continuation.resume(throwing: AppError.reauthRequired) }
+    }
+
+    /// The surface hosting `accountID`'s in-place step-up went away. Its
+    /// waiters fail with `reauth_required`, so nothing they parked is replayed
+    /// by a later confirmation anywhere else. A waiter the app's sheet hosts
+    /// stays. With no waiter left and no attempt running, the session is back
+    /// to signed in: nothing was consumed.
+    func cancelInlineStepUp(forAccountID accountID: String) {
+        let ids = inlineStepUpWaiterIDs.filter { stepUpWaiters[$0]?.identity.subject == accountID }
+        guard !ids.isEmpty else { return }
+        let waiters = ids.compactMap { stepUpWaiters.removeValue(forKey: $0) }
+        pruneStepUpBookkeeping()
+        for waiter in waiters { waiter.continuation.resume(throwing: AppError.reauthRequired) }
+        if stepUpWaiters.isEmpty, stepUpAttempt != .verifying,
+           case .reauthRequired = authState,
+           let currentIdentity {
+            stepUpAttempt = .idle
+            authState = .signedIn(currentIdentity)
+        }
     }
 
     public func stepUpCancelled() async {
@@ -250,16 +291,18 @@ extension SessionManager {
         return .password(email: email)
     }
 
-    /// Re-authenticates an email account with its password.
-    public func reauthenticate(password: String) async {
+    /// Re-authenticates an email account with its password, entered on
+    /// `surface` (`nil`: wherever ``stepUpPresentation`` draws the step-up).
+    public func reauthenticate(password: String, on surface: StepUpPresentation? = nil) async {
         guard case .password(let email) = stepUpMethod, !password.isEmpty else { return }
-        await runStepUpAttempt(.password(username: email, password: password))
+        await runStepUpAttempt(.password(username: email, password: password), on: surface)
     }
 
-    /// Re-authenticates a federated account through its own provider.
-    public func reauthenticateWithProvider() async {
+    /// Re-authenticates a federated account through its own provider, started
+    /// from `surface` (`nil`: wherever ``stepUpPresentation`` draws it).
+    public func reauthenticateWithProvider(on surface: StepUpPresentation? = nil) async {
         guard case .provider(let provider) = stepUpMethod else { return }
-        await runStepUpAttempt(.provider(provider))
+        await runStepUpAttempt(.provider(provider), on: surface)
     }
 
     /// The reader closed the step-up without confirming. Nothing was consumed,
@@ -279,12 +322,13 @@ extension SessionManager {
 
     /// One step-up attempt. Nothing outside the flow sees `.signedOut` while
     /// it runs: the state stays `.reauthRequired` until it ends.
-    private func runStepUpAttempt(_ credential: StepUpCredential) async {
+    private func runStepUpAttempt(_ credential: StepUpCredential, on surface: StepUpPresentation?) async {
         guard case .reauthRequired = authState, let identity = currentIdentity,
               let service = authService, signInFlight == nil, !isSigningOut,
-              stepUpAttempt != .verifying, !stepUpWaiters.isEmpty else { return }
+              stepUpAttempt != .verifying, !stepUpWaiters.isEmpty,
+              let confirmedOn = surface ?? stepUpPresentation else { return }
         let generation = sessionGeneration
-        stepUpAttemptPresentation = stepUpPresentation
+        stepUpAttemptPresentation = confirmedOn
         stepUpAttempt = .verifying
 
         // 1. A forced refresh proves Cognito reachable and this session's
@@ -347,7 +391,7 @@ extension SessionManager {
         // the generation-bound completion (invariant 12).
         if let authTime = jwtClaimDate("auth_time", in: candidate.tokens.idToken),
            authTime.timeIntervalSince1970 >= began.timeIntervalSince1970.rounded(.down) {
-            stepUpCompleted()
+            stepUpCompleted(confirmedOn: confirmedOn)
         }
         pruneStepUpBookkeeping()
         if case .reauthRequired = authState {

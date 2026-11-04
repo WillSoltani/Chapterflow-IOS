@@ -48,6 +48,28 @@ struct DeleteAccountSheet: View {
             }
             .task { await onPrepare() }
         }
+        // While a deletion is in flight, or waits on the reader to confirm who
+        // they are, the only way out is a control that resolves it (the
+        // form's Cancel). A swipe-down would hide a deletion that is still
+        // pending.
+        .interactiveDismissDisabled(Self.blocksInteractiveDismissal(isLoading: isLoading, stage: stage))
+        .onDisappear { Self.surfaceDidDisappear(stage: stage) }
+    }
+
+    /// Whether a swipe-down may close the sheet.
+    static func blocksInteractiveDismissal(isLoading: Bool, stage: AccountDeletionStage) -> Bool {
+        if isLoading { return true }
+        if case .confirmingIdentity = stage { return true }
+        return false
+    }
+
+    /// The sheet is gone however it went (invariant 14: dismissal resolves the
+    /// waiter). A confirmation this sheet was hosting is cancelled: the
+    /// deletion it parked fails with `reauth_required` and is never replayed
+    /// by a step-up confirmed anywhere else.
+    static func surfaceDidDisappear(stage: AccountDeletionStage) {
+        guard case .confirmingIdentity(let stepUp) = stage else { return }
+        stepUp.cancel()
     }
 
     // MARK: - Confirm identity (STEPUP)
@@ -57,7 +79,7 @@ struct DeleteAccountSheet: View {
     /// and the deletion is sent once more when it succeeds.
     private func confirmIdentitySection(_ stepUp: AccountStepUp) -> some View {
         Section {
-            StepUpReauthenticationForm(sessionManager: stepUp.session)
+            StepUpReauthenticationForm(sessionManager: stepUp.session, presentation: .inline)
                 .padding(.vertical, .cfSpacing8)
         } header: {
             Text("Confirm it's you")

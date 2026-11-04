@@ -37,7 +37,10 @@ extension SettingsModel {
             bytes = books.reduce(Int64(0)) { $0 + $1.totalBytes }
         }
         try? workPermit.commit(ticket) {
-            deletionStage = .idle
+            // A deletion still in flight, or waiting on the reader to confirm
+            // who they are, keeps its stage: reopening the sheet shows where
+            // it stands, never the plain form over a pending request.
+            if !isDangerousOperationInProgress { deletionStage = .idle }
             deletionDisclosure = AccountDeletionDisclosure(
                 unsyncedWriteCount: unsynced,
                 downloadedBookCount: bookCount,
