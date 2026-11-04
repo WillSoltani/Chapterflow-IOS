@@ -42,10 +42,22 @@ public enum AppGroupAccountKeys {
     /// that is not this account's, and only the keys in
     /// ``removedWholesale`` are deleted outright.
     ///
-    /// What that leaves behind, stated rather than hidden: an element the build
-    /// cannot decode is carried across, because nothing can read whose capture
-    /// it is, and destroying another account's work is the worse of the two
-    /// errors. Its content is unreadable to this build either way.
+    /// What that leaves behind, stated rather than hidden. Three kinds of
+    /// element survive the rewrite:
+    /// - a row stamped for a DIFFERENT account, which is that account's work;
+    /// - a row staged as unattributed (no account was published when it was
+    ///   saved), which decodes, keeps its text and is offered to the next
+    ///   account that opens, and which may have been this account's;
+    /// - an element this build cannot decode, because nothing can read whose
+    ///   capture it is.
+    ///
+    /// The last two are the residue an erasure cannot rule out: they are
+    /// counted after the rewrite (``AppGroupPurgeOutcome/unattributedCaptureResidue``)
+    /// and a receipt that carries any of them is not complete
+    /// (``AccountErasureReceipt/isComplete``). Destroying another account's
+    /// work is the worse of the two errors; whether the unattributed rows staged
+    /// during the erased account's session should go too is an owner question
+    /// (CAPTURE-RESIDUE, CL-029), not a decision this code makes.
     public static var extensionStaging: [String] {
         removedWholesale + [ExtensionOutbox.outboxKey]
     }
@@ -61,8 +73,8 @@ public enum AppGroupAccountKeys {
     /// control navigation.
     ///
     /// The shipping app has no writer for these — `AppModel` only PRESERVES
-    /// them, because WP-ID-01A found them ownerless and WP-ID-01B has not yet
-    /// given them an owner. They are erased here anyway: an account that is
+    /// them, because WP-ID-01A found them ownerless and WP-ID-01B stamped only
+    /// the widget snapshot, not these keys. They are erased here anyway: an account that is
     /// gone must not leave its reading minutes on the device for a later
     /// migration to credit to whoever signs in next.
     ///
@@ -120,9 +132,17 @@ public enum AppGroupContainerPaths {
     /// account was reading, so it goes with the account.
     public static let widgetArtworkDirectory = WidgetArtworkStore.directoryName
 
-    /// The tree ``FileStore/appGroup(subdirectory:)`` roots at: downloaded
-    /// audio and chapter payloads in the shared container.
+    /// The tree ``FileStore/appGroup(storageNamespace:subdirectory:)`` roots
+    /// at: downloaded audio and chapter payloads in the shared container, one
+    /// subtree per account namespace.
     public static let sharedDownloadsDirectory = "Downloads"
+
+    /// One account's own part of the shared download tree,
+    /// `Downloads/<storageNamespace>` (SHARED-DL, CL-162). An erasure removes
+    /// this and nothing else under ``sharedDownloadsDirectory``.
+    public static func sharedDownloadsSubtree(storageNamespace: String) -> String {
+        "\(sharedDownloadsDirectory)/\(storageNamespace)"
+    }
 
     /// A SQLite store plus the two sidecars it writes beside itself. Removing
     /// the store alone would leave the account's rows readable from the
@@ -177,13 +197,22 @@ public struct NoopWidgetSurfaceRefresh: WidgetSurfaceRefreshing {
 public struct AppGroupPurgeOutcome: Sendable, Equatable {
     public let erased: [AccountLocalStore]
     public let failed: [AccountLocalStore]
+    /// How many staged captures the purge left that might have been the erased
+    /// account's: rows staged as unattributed plus elements this build cannot
+    /// decode, counted by a re-read after the rewrite. `nil` when the staging
+    /// could not be read at all, which is unknown and never zero (CL-029).
+    public let unattributedCaptureResidue: Int?
 
-    public init(erased: [AccountLocalStore], failed: [AccountLocalStore]) {
+    public init(erased: [AccountLocalStore], failed: [AccountLocalStore], unattributedCaptureResidue: Int?) {
         self.erased = erased
         self.failed = failed
+        self.unattributedCaptureResidue = unattributedCaptureResidue
     }
 
-    /// True only when every App Group store was measured gone.
+    /// True only when every App Group store was measured gone. This is the
+    /// stores' answer, and what settles a purge debt; the residue is disclosed
+    /// beside it (``AccountErasureReceipt/isComplete``), never folded in, so a
+    /// residue the policy keeps cannot keep a debt owed forever.
     public var isComplete: Bool { failed.isEmpty }
 }
 
@@ -260,7 +289,13 @@ public struct AppGroupAccountPurge {
     ///   this account instead of emptied; there is no default, because a caller
     ///   that got one for free would be silently destroying whatever the other
     ///   accounts on the device had staged.
-    public func purge(accountFingerprint: String) async -> AppGroupPurgeOutcome {
+    /// - Parameter storageNamespace: the erased account's namespace, which
+    ///   addresses its own subtree of the shared download tree (SHARED-DL,
+    ///   CL-162). Both production callers pass it. `nil` names no account, so
+    ///   nothing under the tree is removed, and the store is reported cleared
+    ///   only when the tree holds nothing at all: no account's files are taken
+    ///   on a guess, and none is claimed gone without a look.
+    public func purge(accountFingerprint: String, storageNamespace: String? = nil) async -> AppGroupPurgeOutcome {
         var erased: [AccountLocalStore] = []
         var failed: [AccountLocalStore] = []
         func record(_ store: AccountLocalStore, cleared: Bool) {
@@ -299,7 +334,8 @@ public struct AppGroupAccountPurge {
             cleared: stagingKeysCleared && capturesCleared
         )
 
-        // The shared download tree, and only that. `ChapterFlow.store` is in
+        // This account's subtree of the shared download tree, and only that:
+        // another account's subtree is its own (SHARED-DL). `ChapterFlow.store` is in
         // this container too and is deliberately left where it is: it holds the
         // guest catalog and search index rather than this account's rows, and
         // this process has it OPEN — the sign-out that runs next on the
@@ -308,17 +344,60 @@ public struct AppGroupAccountPurge {
         // live connection corrupts the database, and the re-read below would
         // have reported the file gone without answering that. See
         // ``AccountErasureExclusion/appGroupSharedAppStore``.
-        record(
-            .appGroupSharedDownloads,
-            cleared: removeContainerItems([AppGroupContainerPaths.sharedDownloadsDirectory])
-        )
+        record(.appGroupSharedDownloads, cleared: purgeSharedDownloads(storageNamespace: storageNamespace))
+
+        // Counted after the rewrite, by a re-read: what the staging still holds
+        // that might have been this account's (CL-029).
+        let residue = unattributedCaptureResidue()
 
         // Last, and only here. WidgetKit re-renders from what it can read now;
         // asking for that before the removals would have re-rendered the
         // deleted account's data instead of the widget's empty state.
         widgets.reloadWidgetSurfaces()
 
-        return AppGroupPurgeOutcome(erased: erased.sorted(), failed: failed.sorted())
+        return AppGroupPurgeOutcome(
+            erased: erased.sorted(),
+            failed: failed.sorted(),
+            unattributedCaptureResidue: residue
+        )
+    }
+
+    /// The staged captures that might have been any account's: rows staged as
+    /// unattributed, plus elements this build cannot decode. Rows stamped for an
+    /// account are that account's and are not counted. `nil` when the staging
+    /// cannot be addressed or its payload cannot be walked: an unread count is
+    /// unknown, never zero.
+    public func unattributedCaptureResidue() -> Int? {
+        guard let staging else { return nil }
+        let staged = ExtensionOutbox.stagedCaptures(in: staging.data(forKey: ExtensionOutbox.outboxKey))
+        guard !staged.payloadIsUnreadable, !staged.storageIsUnavailable else { return nil }
+        let unattributed = staged.rows.filter { row in
+            if case .unattributed = row.attribution { return true }
+            return false
+        }
+        return unattributed.count + staged.unreadableRowCount
+    }
+
+    /// Removes the erased account's own subtree of the shared download tree and
+    /// re-reads. With no namespace, nothing is removed and the store counts as
+    /// cleared only when the tree holds nothing anybody could own.
+    private func purgeSharedDownloads(storageNamespace: String?) -> Bool {
+        guard let storageNamespace else { return sharedDownloadsTreeIsEmpty() }
+        guard DefaultAccountPersistenceLoader.isValid(storageNamespace: storageNamespace) else { return false }
+        return removeContainerItems([
+            AppGroupContainerPaths.sharedDownloadsSubtree(storageNamespace: storageNamespace),
+        ])
+    }
+
+    private func sharedDownloadsTreeIsEmpty() -> Bool {
+        guard let containerRoot else { return false }
+        let tree = containerRoot.appending(path: AppGroupContainerPaths.sharedDownloadsDirectory)
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: tree.path(percentEncoded: false)) else { return true }
+        guard let items = try? manager.contentsOfDirectory(atPath: tree.path(percentEncoded: false)) else {
+            return false
+        }
+        return items.isEmpty
     }
 
     /// Drops the staged captures stamped for this account and keeps the rest.
