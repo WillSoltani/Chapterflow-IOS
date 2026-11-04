@@ -46,6 +46,17 @@ public protocol TokenProviding: Sendable {
     /// restored from local evidence) for the account that token belongs to
     /// (RECONNECT, Invariant 18). A forwarding wrapper must forward it.
     func authenticatedRequestSucceeded(with token: String) async
+
+    /// The server refused an auth-required request from this provider's account
+    /// with `403 account_deleted` (`_lib/account-guard.ts:119-125`): the account
+    /// was deleted on the web or by an admin (REMOTE-DELETE, CL-026).
+    ///
+    /// Emitted BESIDE the thrown error, which stays
+    /// `.server(code: "account_deleted", …, refusal: .forbidden)` so a surface
+    /// that reads it keeps working and no exhaustive `AppError` switch changes.
+    /// A generic 403 never emits it. A forwarding wrapper must forward it, bound
+    /// to the account its requests carry, or a deleted account stays signed in.
+    func accountDeletedByServer() async
 }
 
 public extension TokenProviding {
@@ -59,4 +70,16 @@ public extension TokenProviding {
 
     /// No-op fallback for providers with no degraded state to leave.
     func authenticatedRequestSucceeded(with token: String) async {}
+
+    /// No-op fallback for providers with no session to end.
+    func accountDeletedByServer() async {}
+}
+
+extension AppError {
+    /// The account-guard refusal for a deleted account, and nothing else: a
+    /// generic 403 is `.forbidden` and never matches.
+    var isAccountDeletedRefusal: Bool {
+        guard case let .server(code, _, _, refusal) = self else { return false }
+        return refusal == .forbidden && code == AppError.ForbiddenReason.accountDeleted.rawValue
+    }
 }
