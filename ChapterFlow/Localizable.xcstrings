@@ -3303,6 +3303,26 @@
         }
       }
     },
+    "Continue with Apple" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Apple"
+          }
+        }
+      }
+    },
+    "Continue with Google" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Google"
+          }
+        }
+      }
+    },
     "Continue — Finish Setup Later" : {
       "localizations" : {
         "en" : {
@@ -12942,6 +12962,16 @@
         }
       }
     },
+    "We couldn't open the sign-in page. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't open the sign-in page. Please try again."
+          }
+        }
+      }
+    },
     "We couldn't send the code. Check the email address and try again." : {
       "localizations" : {
         "en" : {
@@ -13938,6 +13968,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your selection: %@"
+          }
+        }
+      }
+    },
+    "Your session expired. Sign in again to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your session expired. Sign in again to continue."
           }
         }
       }
