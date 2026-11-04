@@ -100,6 +100,43 @@ struct ReadingDayTimezoneTests {
         #expect(!liveKey.contains("Tokyo"))
     }
 
+    /// The foreground heartbeat claims its interval with `beginPost`, which is
+    /// where the zone is captured. A refused heartbeat re-sends the SAME interval
+    /// on the next tick; after the reader's zone changed it still says where it
+    /// was measured.
+    @Test("a heartbeat carries the zone it was measured in, and its retry keeps it after the zone changes")
+    func heartbeatCarriesItsMeasuredZoneThroughARetry() async throws {
+        let container = try makeContainer()
+        let client = MockAPIClient()
+        await client.setStub(.failure(.server(code: "internal", message: "down", requestId: nil)), for: Self.path)
+        let permit = SessionWorkPermit()
+        let clock = TestClock()
+        let controller = ReadingSessionController(
+            bookId: "atomic-habits", repository: repository(client, container: container), workPermit: permit, now: clock.read
+        )
+        controller.reportInterval = .seconds(3_600)
+        let ticket = try permit.begin()
+        controller.start(ticket: ticket, chapterId: "ch-ah-1")
+        clock.advance(30)
+        controller.markActivity()
+
+        await ReadingDayZone.$override.withValue(Self.measuredZone) {
+            await controller.reportNow(ticket: ticket)
+        }
+        let measured = try await sentBodies(client)
+        await ReadingDayZone.$override.withValue(Self.replayZone) {
+            await controller.reportNow(ticket: ticket)
+        }
+
+        let sent = try await sentBodies(client)
+        #expect(!measured.isEmpty, "the heartbeat posted live")
+        #expect(sent.count > measured.count, "the refused heartbeat is sent again on the next tick")
+        #expect(sent.allSatisfy { $0.body["timezone"] as? String == "Asia/Tokyo" }, "\(sent.map(\.body))")
+        #expect(Set(sent.map(\.key)).count == 1, "the retry is the same interval under the same key")
+        controller.end(ticket: ticket, leavingForeground: true)
+        await controller.settle()
+    }
+
     @Test("a zone with no IANA name is never sent: the field is omitted live and on the replay")
     func nonIANAZoneIsOmitted() async throws {
         let container = try makeContainer()
