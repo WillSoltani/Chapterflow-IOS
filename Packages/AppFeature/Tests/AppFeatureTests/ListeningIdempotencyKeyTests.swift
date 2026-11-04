@@ -85,7 +85,8 @@ struct ListeningIdempotencyKeyTests {
         let post = try ReadingDayZone.$override.withValue(measured) {
             var accrual = ReadingSessionAccrual(startedAt: start)
             accrual.observeActivity(at: start.addingTimeInterval(30))
-            return try #require(accrual.beginPost(at: start.addingTimeInterval(30)))
+            let claimed = accrual.beginPost(at: start.addingTimeInterval(30))
+            return try #require(claimed)
         }
         #expect(post.timezone == "Asia/Tokyo")
         let key = ListeningSessionKey.mutationId(
