@@ -52,6 +52,11 @@ struct BookArtworkURL: Hashable, Sendable {
     }
 }
 
+/// The process's cover cache, for account erasure (CL-176; the call site is a later-wave follow-up).
+public enum BookArtworkCache {
+    public static func eraseAll() async { await BookArtworkLoader.shared.eraseCachedArtwork() }
+}
+
 actor BookArtworkLoader: BookArtworkLoading {
     static let memoryCapacity = 24 * 1_024 * 1_024
     static let diskCapacity = 128 * 1_024 * 1_024
@@ -140,8 +145,7 @@ actor BookArtworkLoader: BookArtworkLoading {
     private var inFlight: [BookArtworkURL: InFlight] = [:]
     private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
     private var releaseObservers: [any NSObjectProtocol] = []
-    /// Bumped by ``eraseCachedArtwork()``: a fetch begun before an erase stores nothing.
-    private var eraseGeneration = 0
+    private var eraseGeneration = 0 // bumped by an erase: a fetch begun before it stores nothing
     private var releaseCenter: NotificationCenter?
 
     init(configuration: URLSessionConfiguration? = nil) {
@@ -281,20 +285,16 @@ actor BookArtworkLoader: BookArtworkLoading {
 
     // MARK: - Erase (CL-176)
 
-    /// Erases every cached cover: stored responses and their bodies on disk, the
-    /// decoded thumbnails, and fetches still out (which then store nothing). Only
-    /// `URLCache`'s own SQLite index (`Cache.db`, `-wal`, `-shm`) stays, with no
-    /// response in it: unlinking it under the live connection is the corruption
-    /// path (`AccountErasureExclusion.appGroupSharedAppStore`).
+    /// Erases every cached cover: responses, bodies, decoded thumbnails, fetches still out.
+    /// `URLCache`'s own SQLite index stays, empty: unlinking it under the live connection
+    /// is the corruption path (`AccountErasureExclusion.appGroupSharedAppStore`).
     func eraseCachedArtwork() async {
         eraseGeneration += 1
         for flight in inFlight.values { flight.task.cancel() }
         inFlight.removeAll()
         decoded.removeAll()
-        // A write still pending when a removal lands survives it (measured: one
-        // pass straight after a store left every response readable), so a second
-        // pass follows once it has landed. A bounded wait, not a proof: URLCache
-        // gives no completion signal. Uncancellable, so an asked-for erase finishes.
+        // A write pending when a removal lands survives it (measured), so a second pass
+        // follows; a bounded, uncancellable wait, not a proof (no completion signal).
         cache.removeAllCachedResponses()
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) { done.resume() }
