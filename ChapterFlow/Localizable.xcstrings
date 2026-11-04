@@ -2640,6 +2640,16 @@
         }
       }
     },
+    "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost."
+          }
+        }
+      }
+    },
     "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted." : {
       "localizations" : {
         "en" : {
@@ -2857,6 +2867,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking offline copy…"
+          }
+        }
+      }
+    },
+    "Checking the library" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking the library"
           }
         }
       }
@@ -4971,6 +4991,16 @@
         }
       }
     },
+    "Everything else this library stores on this device is deleted and fetched again when it reopens. Downloaded books need to be downloaded again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything else this library stores on this device is deleted and fetched again when it reopens. Downloaded books need to be downloaded again."
+          }
+        }
+      }
+    },
     "Everything you have done on this device has synced." : {
       "localizations" : {
         "en" : {
@@ -5695,6 +5725,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "If this happens…"
+          }
+        }
+      }
+    },
+    "If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted."
           }
         }
       }
@@ -9311,6 +9351,36 @@
         }
       }
     },
+    "Reset" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset"
+          }
+        }
+      }
+    },
+    "Reset Library on This Device?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Library on This Device?"
+          }
+        }
+      }
+    },
+    "Reset Library…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Library…"
+          }
+        }
+      }
+    },
     "Reset Password" : {
       "localizations" : {
         "en" : {
@@ -9337,6 +9407,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reset to Global Defaults"
+          }
+        }
+      }
+    },
+    "Resetting the library" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetting the library"
           }
         }
       }
@@ -10328,6 +10408,16 @@
         }
       }
     },
+    "Shows what a reset keeps and deletes before anything is deleted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows what a reset keeps and deletes before anything is deleted"
+          }
+        }
+      }
+    },
     "Sign In Again" : {
       "localizations" : {
         "en" : {
@@ -10515,6 +10605,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Some of your profile couldn't be loaded. Pull down to try again."
+          }
+        }
+      }
+    },
+    "Some older queued changes may be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some older queued changes may be lost."
           }
         }
       }
@@ -11525,6 +11625,16 @@
         }
       }
     },
+    "The library couldn't be reset. Nothing more was deleted. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The library couldn't be reset. Nothing more was deleted. Try again."
+          }
+        }
+      }
+    },
     "The quiz changed on the server. Review it before submitting again." : {
       "localizations" : {
         "en" : {
@@ -11682,6 +11792,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Then I will…"
+          }
+        }
+      }
+    },
+    "There are no unsent changes to keep." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There are no unsent changes to keep."
           }
         }
       }
@@ -13522,6 +13642,16 @@
         }
       }
     },
+    "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted."
+          }
+        }
+      }
+    },
     "Your account is paused and you are signed out. Sign in again to reactivate it. Nothing is deleted. A subscription bought on the web stops renewing at the end of the current period; an App Store subscription is managed in the App Store." : {
       "localizations" : {
         "en" : {
@@ -14046,6 +14176,16 @@
         }
       }
     },
+    "^[%lld older queued change](inflect: true) can't be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld older queued change](inflect: true) can't be kept."
+          }
+        }
+      }
+    },
     "^[%lld review](inflect: true) due" : {
       "localizations" : {
         "en" : {
@@ -14072,6 +14212,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld streak shield](inflect: true) held"
+          }
+        }
+      }
+    },
+    "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens."
           }
         }
       }
