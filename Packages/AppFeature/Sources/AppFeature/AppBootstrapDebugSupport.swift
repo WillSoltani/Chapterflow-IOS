@@ -14,6 +14,10 @@ public enum AppBootstrapDebugMode: Sendable {
     /// Try Again fails until the person confirms the consented reset, which
     /// runs the production salvage and reset (CL-063 XCUI journey).
     case damagedStoreUntilReset
+    /// The signed-in account's store will not open (its file is not a
+    /// database) until the person confirms the consented reset on the account
+    /// failure screen; the app-level store is the usual hermetic one.
+    case damagedAccountStoreUntilReset
 }
 
 public extension AppBootstrapCoordinator {
@@ -27,7 +31,7 @@ public extension AppBootstrapCoordinator {
         var storeResetter: (any AppStoreResetting)?
         let graphFactory: any AppGraphFactory
         let protectedDataAvailability: any ProtectedDataAvailabilityProviding
-        let accountStoreRecovery = AccountStoreRecovery.live()
+        var accountStoreRecovery = AccountStoreRecovery.live()
 
         switch debugMode {
         case .live:
@@ -38,6 +42,16 @@ public extension AppBootstrapCoordinator {
             let damaged = DefaultAppPersistenceLoader.hermeticDamagedStoreTestStorage()
             loader = damaged
             storeResetter = damaged
+            graphFactory = LiveAppGraphFactory(accountStoreRecovery: accountStoreRecovery)
+            protectedDataAvailability = DebugAvailableProtectedDataProvider()
+        case .damagedAccountStoreUntilReset:
+            let recorder = AccountStoreOpenRecorder()
+            accountStoreRecovery = AccountStoreRecovery(
+                recorder: recorder,
+                loader: .hermeticDamagedStoreForTesting(recorder: recorder),
+                protectedData: DebugAvailableProtectedDataProvider()
+            )
+            loader = hermeticLoader
             graphFactory = LiveAppGraphFactory(accountStoreRecovery: accountStoreRecovery)
             protectedDataAvailability = DebugAvailableProtectedDataProvider()
         case .suspendStorage:

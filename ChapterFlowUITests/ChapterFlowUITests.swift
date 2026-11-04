@@ -25,6 +25,9 @@ enum TestEnv {
     /// A real on-disk store that is not a database: storage fails, Try Again
     /// included, until the consented reset runs (CL-063).
     static let damagedBootstrapStore = "CF_BOOTSTRAP_DAMAGED_STORE"
+    /// The signed-in account's on-disk store is not a database: the account
+    /// failure screen shows, Try Again included, until its consented reset.
+    static let damagedAccountStore = "CF_SESSION_DAMAGED_ACCOUNT_STORE"
     /// Set to "1" to enable the optional smoke lane (hits real prod API, non-blocking).
     static let realAPI     = "CF_REAL_API"
     /// Set to "1", with the hermetic bypass, to delete the account's durable
@@ -625,11 +628,53 @@ final class BootstrapStoreResetUITests: CFUITestCase {
         XCTAssertTrue(waitUntil(timeout: 60) { self.shellIsShowing() }, "The reset should reach the tab shell")
         XCTAssertFalse(failure.exists)
     }
+}
 
+/// CL-063, the account half: a signed-in account whose store will not open
+/// reaches the account failure screen, which offers the same consented reset.
+/// The screen finds the reset through the environment `ConfiguredAppRootView`
+/// mounts on the shell, so this journey fails if that mount, the view's
+/// controls or the account seam is missing.
+final class AccountStoreResetUITests: CFUITestCase {
+    override var extraLaunchEnvironment: [String: String] {
+        [TestEnv.damagedAccountStore: "1"]
+    }
+
+    func testAccountStoreFailureOffersConsentedResetAndReachesTheShell() {
+        let failure = app.descendants(matching: .any)["session-scope-recovery"]
+        assertExists(failure, message: "An account store that will not open should reach the account failure screen")
+
+        // Try Again alone re-runs the same failing open.
+        let retry = app.buttons["session-scope-retry"]
+        assertExists(retry)
+        retry.tap()
+        assertExists(failure, message: "Try Again alone must not get past a damaged account store")
+        XCTAssertFalse(shellIsShowing(), "Try Again alone must not reach the tab shell")
+
+        let reset = app.buttons["store-reset"]
+        assertExists(reset, message: "A damaged account store should offer the consented reset")
+        reset.tap()
+
+        let confirmation = app.alerts["Reset Library on This Device?"]
+        assertExists(confirmation, message: "The reset must ask before deleting anything")
+        XCTAssertTrue(
+            confirmation.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS %@", "can't read every unsent change")
+            ).firstMatch.exists,
+            "An unreadable store must say plainly that unsent changes may be lost"
+        )
+        confirmation.buttons["Reset"].firstMatch.tap()
+
+        XCTAssertTrue(waitUntil(timeout: 60) { self.shellIsShowing() }, "The reset should reach the tab shell")
+        XCTAssertFalse(failure.exists)
+    }
+}
+
+private extension CFUITestCase {
     /// The tab shell is up: a tab bar, or at least two primary tabs on screen
     /// as controls the user could hit (the regular-width shell's signature,
     /// the same test `JourneyRobot.waitForShell` makes).
-    private func shellIsShowing() -> Bool {
+    func shellIsShowing() -> Bool {
         if app.tabBars.firstMatch.exists { return true }
         let hittableTabs = JourneyRobot.primaryTabTitles.filter { title in
             app.buttons.matching(NSPredicate(format: "label == %@", title))
@@ -639,7 +684,7 @@ final class BootstrapStoreResetUITests: CFUITestCase {
     }
 
     /// Polls `condition` until it holds or `timeout` passes; cannot hang.
-    private func waitUntil(timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
+    func waitUntil(timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
         if condition() { return true }
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed

@@ -91,6 +91,11 @@ public protocol AccountPersistenceLoading: Sendable {
 public struct DefaultAccountPersistenceLoader: AccountPersistenceLoading {
     private let accountsRootProvider: @Sendable () throws -> URL
     private let recorder: AccountStoreOpenRecorder?
+    #if DEBUG
+    /// Runs on each namespace root before its store opens. Only the hermetic
+    /// damaged-store factory below sets it.
+    private var prepareNamespaceRoot: (@Sendable (URL) -> Void)?
+    #endif
 
     /// Creates the production loader rooted in Application Support.
     /// - Parameter recorder: receives each load's outcome, for the recovery screen.
@@ -154,6 +159,9 @@ public struct DefaultAccountPersistenceLoader: AccountPersistenceLoading {
             throw AccountPersistenceLoadFailure.requiredAccountDirectory
         }
         StoreProtection.protectDirectory(at: namespaceRoot)
+        #if DEBUG
+        prepareNamespaceRoot?(namespaceRoot)
+        #endif
 
         try Task.checkCancellation()
 
@@ -256,6 +264,26 @@ public extension DefaultAccountPersistenceLoader {
     /// outside Persistence. Debug only.
     static func forTesting(accountsRoot: URL, recorder: AccountStoreOpenRecorder? = nil) -> Self {
         Self(accountsRoot: accountsRoot, recorder: recorder)
+    }
+
+    /// A production loader over a fresh temporary accounts root whose stores
+    /// will not open until they are reset: the first open of each namespace
+    /// finds a store file that is not a SQLite database. A Try Again finds the
+    /// same bytes; the consented reset replaces them with a real store, which
+    /// later opens find. The XCUI account store-reset journey uses it so the
+    /// production measure, reset and reopen run end to end. Debug only.
+    static func hermeticDamagedStoreForTesting(recorder: AccountStoreOpenRecorder? = nil) -> Self {
+        let root = FileManager.default.temporaryDirectory.appending(
+            path: "cf-hermetic-damaged-accounts-\(UUID().uuidString)",
+            directoryHint: .isDirectory
+        )
+        var loader = Self(accountsRoot: root, recorder: recorder)
+        loader.prepareNamespaceRoot = { namespaceRoot in
+            let store = storeURL(namespaceRoot: namespaceRoot)
+            guard !FileManager.default.fileExists(atPath: store.path) else { return }
+            try? Data("not a SQLite database".utf8).write(to: store)
+        }
+        return loader
     }
 }
 
