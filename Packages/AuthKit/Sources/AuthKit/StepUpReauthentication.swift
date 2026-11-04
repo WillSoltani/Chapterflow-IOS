@@ -132,8 +132,9 @@ extension SessionManager {
         }
     }
 
-    /// Internal until a real Cognito step-up challenge can supply a
-    /// generation-bound proof. The current UI never calls this method.
+    /// The generation-bound resume. Reached in production only from
+    /// `runStepUpAttempt` (below), after a fresh re-authentication of the
+    /// same subject in the same generation; never from a view.
     func stepUpCompleted() {
         guard case .reauthRequired = authState,
               let identity = currentIdentity,

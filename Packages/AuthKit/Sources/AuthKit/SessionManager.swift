@@ -24,10 +24,10 @@ public final class SessionManager {
 
     /// Injected by the persistence-owning composition layer (AppFeature) so
     /// sign-out can wipe the rebuildable server cache while RETAINING the
-    /// signed-out account's unsynced writes and surfacing a typed warning. When
-    /// unset, sign-out clears only the token mirror — binding a real
-    /// `ModelContext`-backed wiper is a routed follow-up in the composition
-    /// layer (the `ModelContext` lives outside AuthKit's roots).
+    /// signed-out account's unsynced writes and surfacing a typed warning.
+    /// `SessionCoordinator` binds it to the active scope's own account store
+    /// when the scope activates and removes it when the scope ends (WIPER,
+    /// CL-025). When unset, sign-out clears only the token mirror.
     @ObservationIgnored
     public var unsyncedRetentionWiper: (@MainActor @Sendable (String) throws -> UnsyncedRetentionWarning?)?
 
