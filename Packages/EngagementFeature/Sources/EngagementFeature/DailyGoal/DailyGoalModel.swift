@@ -205,7 +205,18 @@ public final class DailyGoalModel {
     /// Today's minutes as this scope measured them, or `nil` when unloaded or unknown.
     private func measuredTodayMinutes() -> Int? {
         guard let loaded else { return nil }
-        return readingDayClock.today().minutes(in: loaded.dashboard)
+        return Self.todayMinutes(in: loaded.dashboard, clock: readingDayClock)
+    }
+
+    /// Today's minutes for `dashboard`, or `nil` when unknown — the one answer
+    /// the screen and the App Group publish share. A zone-bucketed body answers
+    /// with its own `todayReadingMinutes` while its `readingDayToday` is still the
+    /// date in its zone (H6, invariant 47); a body without `readingDayTimezone`
+    /// keeps W0-ENGAGE02's UTC interim (``ReadingDayClock``).
+    nonisolated static func todayMinutes(in dashboard: Dashboard, clock: ReadingDayClock) -> Int? {
+        guard dashboard.isZoneBucketed else { return clock.today().minutes(in: dashboard) }
+        guard let day = ReaderDay(dashboard), day.isCurrent(at: clock.now()) else { return nil }
+        return dashboard.todayReadingMinutes
     }
 
     private func rebuildState() {
@@ -222,6 +233,7 @@ public final class DailyGoalModel {
     /// A day after the one the server answered on is unknown, not "no
     /// reading": offline, a cached answer says nothing about later days.
     static func state(goal: Int, dashboard: Dashboard, clock: ReadingDayClock) -> DailyGoalState {
+        if dashboard.isZoneBucketed { return readerDayState(goal: goal, dashboard: dashboard, clock: clock) }
         let instant = clock.now()
         let today = clock.today(at: instant)
         let week = clock.serverDays(count: 7, at: instant).map { day in
@@ -249,5 +261,102 @@ public final class DailyGoalModel {
             weekGap: weekGap,
             daysAreUTC: clock.deviceTimeZone().secondsFromGMT(for: instant) != 0
         )
+    }
+}
+
+// MARK: - The reader's own day (H6, OD-29, invariant 47)
+
+extension DailyGoalModel {
+    /// The state for a body the server bucketed by the reader's zone: today is
+    /// its `readingDayToday`, the bars are the seven dates ending there read from
+    /// `readingDays` by those keys, and today's minutes are its
+    /// `todayReadingMinutes`. Labels name the server's own date strings; no zone
+    /// is compared with the one the app sent (`Intl` may rename it).
+    ///
+    /// A cached answer whose `readingDayToday` is no longer the date in that
+    /// zone says nothing about today, which is then unknown.
+    static func readerDayState(goal: Int, dashboard: Dashboard, clock: ReadingDayClock) -> DailyGoalState {
+        let historyGap: DailyGoalGap? = switch dashboard.readingHistory {
+        case .recorded: nil
+        case .withheld(.historyOff): .historyOff
+        case .withheld(.readFailed), nil: .notReported
+        }
+        guard let day = ReaderDay(dashboard) else {
+            // Zone-bucketed with no usable date: nothing can be placed on a day.
+            return DailyGoalState(goalMinutes: goal, todayMinutes: nil, weekActivity: [], todayGap: historyGap, weekGap: .notReported)
+        }
+        let isCurrent = day.isCurrent(at: clock.now())
+        let week = day.days(count: 7).map { entry in
+            let isTodayKey = entry.key == day.today
+            return DailyGoalDay(
+                date: entry.start,
+                minutesRead: isTodayKey ? dashboard.todayReadingMinutes : dashboard.readingHistory?.minutes(onDayKey: entry.key),
+                dailyGoal: goal,
+                dayKey: entry.key,
+                isToday: isTodayKey && isCurrent,
+                labelTimeZone: ReaderDay.keyTimeZone
+            )
+        }
+        var weekGap = historyGap
+        if weekGap == nil, week.allSatisfy({ $0.minutesRead == nil }) { weekGap = .notReported }
+        return DailyGoalState(
+            goalMinutes: goal,
+            todayMinutes: isCurrent ? dashboard.todayReadingMinutes : nil,
+            weekActivity: week,
+            todayGap: historyGap ?? .notReported,
+            weekGap: weekGap,
+            daysAreUTC: false
+        )
+    }
+}
+
+/// The server's today in the reader's zone, from a zone-bucketed dashboard.
+struct ReaderDay {
+    /// Day keys are calendar dates, so they are stepped and labelled in one fixed
+    /// zone: the key's own date, never the device's.
+    static let keyTimeZone: TimeZone = .gmt
+
+    /// `readingDayToday`.
+    let today: String
+    /// `readingDayTimezone` as a zone, or `nil` when this device cannot resolve it.
+    let zone: TimeZone?
+    private let todayStart: Date
+
+    init?(_ dashboard: Dashboard) {
+        guard let zoneName = dashboard.readingDayTimezone,
+              let today = dashboard.readingDayToday,
+              let start = Self.start(ofKey: today) else { return nil }
+        self.today = today
+        self.zone = TimeZone(identifier: zoneName)
+        self.todayStart = start
+    }
+
+    /// Whether `readingDayToday` is still the date at `instant` in the server's
+    /// zone. A zone this device cannot resolve cannot be checked: `false`.
+    func isCurrent(at instant: Date) -> Bool {
+        guard let zone else { return false }
+        return ReadingDayClock.dayKey(for: instant, in: zone) == today
+    }
+
+    /// The `count` dates ending at ``today``, oldest first.
+    func days(count: Int) -> [(key: String, start: Date)] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Self.keyTimeZone
+        return (0..<count).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: todayStart) else { return nil }
+            return (ReadingDayClock.dayKey(for: day, in: Self.keyTimeZone), day)
+        }
+    }
+
+    /// Midnight of a `yyyy-MM-dd` key in ``keyTimeZone``, or `nil` when it is not one.
+    static func start(ofKey key: String) -> Date? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard key.count == 10, parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = keyTimeZone
+        let components = DateComponents(year: parts[0], month: parts[1], day: parts[2])
+        guard let date = calendar.date(from: components),
+              ReadingDayClock.dayKey(for: date, in: keyTimeZone) == key else { return nil }
+        return date
     }
 }

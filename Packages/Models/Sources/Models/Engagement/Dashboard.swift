@@ -4,7 +4,12 @@
 public struct Dashboard: Codable, Sendable {
     public let currentStreak: Int
     public let longestStreak: Int
-    public let todayReadingMinutes: Int
+    /// Today's minutes on the reader's own day (``readingDayToday``), as the
+    /// server confirmed them (W2-BE-READING-DAY, OD-29). `nil` is unknown: the
+    /// server sent `null` (history off, or a read failed) or, with no
+    /// ``readingDayTimezone``, a server that does not bucket by zone yet. Never
+    /// read as 0.
+    public let todayReadingMinutes: Int?
     public let weeklyGoalMinutes: Int
     public let weeklyReadMinutes: Int
     public let booksStarted: Int
@@ -32,11 +37,22 @@ public struct Dashboard: Codable, Sendable {
     /// because nothing was read. Readers of the minutes treat such a day — and
     /// every day of an unstamped record — as unknown.
     public let readingHistoryAsOfDayKey: String?
+    /// The zone the server bucketed this body's reading days in (`Intl`'s
+    /// canonical name, e.g. `Asia/Calcutta` for a sent `Asia/Kolkata`). Present
+    /// on every zone-bucketed body; `nil` means the server does not bucket by the
+    /// reader's zone yet, and its day keys are UTC (W0-ENGAGE02's interim).
+    public let readingDayTimezone: String?
+    /// The server's today (`yyyy-MM-dd`) in ``readingDayTimezone``.
+    public let readingDayToday: String?
+
+    /// Whether the server bucketed this body by the reader's zone. Inferred only
+    /// from ``readingDayTimezone``, never from ``todayReadingMinutes``.
+    public var isZoneBucketed: Bool { readingDayTimezone != nil }
 
     public init(
         currentStreak: Int,
         longestStreak: Int,
-        todayReadingMinutes: Int,
+        todayReadingMinutes: Int?,
         weeklyGoalMinutes: Int,
         weeklyReadMinutes: Int,
         booksStarted: Int,
@@ -47,7 +63,9 @@ public struct Dashboard: Codable, Sendable {
         dueReviewCount: Int,
         continueBook: DashboardBookEntry?,
         readingHistory: DashboardReadingHistory? = nil,
-        readingHistoryAsOfDayKey: String? = nil
+        readingHistoryAsOfDayKey: String? = nil,
+        readingDayTimezone: String? = nil,
+        readingDayToday: String? = nil
     ) {
         self.currentStreak = currentStreak
         self.longestStreak = longestStreak
@@ -63,6 +81,8 @@ public struct Dashboard: Codable, Sendable {
         self.continueBook = continueBook
         self.readingHistory = readingHistory
         self.readingHistoryAsOfDayKey = readingHistoryAsOfDayKey
+        self.readingDayTimezone = readingDayTimezone
+        self.readingDayToday = readingDayToday
     }
 
     /// This dashboard, stamped as the server's answer on server day `dayKey`.
@@ -73,7 +93,8 @@ public struct Dashboard: Codable, Sendable {
             weeklyReadMinutes: weeklyReadMinutes, booksStarted: booksStarted,
             booksCompleted: booksCompleted, flowPoints: flowPoints, tier: tier,
             tierProgress: tierProgress, dueReviewCount: dueReviewCount, continueBook: continueBook,
-            readingHistory: readingHistory, readingHistoryAsOfDayKey: dayKey
+            readingHistory: readingHistory, readingHistoryAsOfDayKey: dayKey,
+            readingDayTimezone: readingDayTimezone, readingDayToday: readingDayToday
         )
     }
 
@@ -109,11 +130,15 @@ public struct DashboardBookEntry: Codable, Sendable {
 /// synthesizes the iOS `Dashboard` from that aggregate: `flowPoints` ←
 /// `insightPointsBalance`, `booksStarted` ← the progress-entry count, and
 /// `readingHistory` ← `readingDays` read the way the route qualifies it (see
-/// ``DashboardReadingHistory``). The counters the aggregate cannot provide
-/// (streaks, `todayReadingMinutes`, due reviews, continue-book) are adapter
-/// placeholders, 0 or nil. Nothing that states a value to the reader may read
-/// them: the Daily Goal and the App Group snapshot read `readingHistory`,
-/// `/me/streak` and `/me/reviews?mode=stats`, or say "unknown".
+/// ``DashboardReadingHistory``). W2-BE-READING-DAY's additions are read as
+/// optional (backend `f6c776d`, `me/dashboard/route.ts:155-184`):
+/// `readingDayTimezone`, `readingDayToday`, and `todayReadingMinutes`, whose
+/// `null` and absence are both `nil` (unknown) and are told apart by
+/// `readingDayTimezone`. The counters the aggregate cannot provide (streaks, due
+/// reviews, continue-book) are adapter placeholders, 0 or nil. Nothing that
+/// states a value to the reader may read them: the Daily Goal and the App Group
+/// snapshot read `readingHistory`, `/me/streak` and `/me/reviews?mode=stats`, or
+/// say "unknown".
 public struct DashboardResponse: Codable, Sendable {
     public let dashboard: Dashboard
 
@@ -124,6 +149,7 @@ public struct DashboardResponse: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case dashboard
         case insightPointsBalance, progress
+        case todayReadingMinutes, readingDayTimezone, readingDayToday
     }
 
     private struct ProgressStub: Decodable {
@@ -139,10 +165,12 @@ public struct DashboardResponse: Codable, Sendable {
         let points = container.decodeFirst(Int.self, keys: [.insightPointsBalance]) ?? 0
         let started =
             ((try? container.decodeLossy(ProgressStub.self, forKey: .progress)) ?? []).count
+        // A mistyped value is unknown, never a 0 or a zone (CR2-…-05).
+        let readerZone = (try? container.decodeIfPresent(String.self, forKey: .readingDayTimezone)) ?? nil
         self.dashboard = Dashboard(
             currentStreak: 0,
             longestStreak: 0,
-            todayReadingMinutes: 0,
+            todayReadingMinutes: (try? container.decodeIfPresent(Int.self, forKey: .todayReadingMinutes)) ?? nil,
             weeklyGoalMinutes: 0,
             weeklyReadMinutes: 0,
             booksStarted: started,
@@ -152,7 +180,9 @@ public struct DashboardResponse: Codable, Sendable {
             tierProgress: nil,
             dueReviewCount: 0,
             continueBook: nil,
-            readingHistory: DashboardReadingHistory.fromAggregate(decoder))
+            readingHistory: DashboardReadingHistory.fromAggregate(decoder),
+            readingDayTimezone: readerZone.flatMap { $0.isEmpty ? nil : $0 },
+            readingDayToday: (try? container.decodeIfPresent(String.self, forKey: .readingDayToday)) ?? nil)
     }
 
     public func encode(to encoder: any Encoder) throws {
